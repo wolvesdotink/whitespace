@@ -11,9 +11,9 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use ws_core::{
-    AccountStanding, AppState, BlockCheck, CollaborationChange, CollaborationChanged,
-    CollaborationRequests, FollowGraph, LookupError, LookupFuture, Page, Position, RequestPlace,
-    Standing, begin_read_as, begin_write, begin_write_as, begin_write_on, hex, one_more, publish,
+    AccountStanding, AppState, BlockCheck, CollaborationChange, CollaborationChanged, FollowGraph,
+    Page, Position, RequestPlace, Standing, begin_read_as, begin_write, begin_write_as,
+    begin_write_on, hex, one_more, publish,
 };
 use ws_protocol::AccountId;
 
@@ -25,6 +25,9 @@ const OPEN_DAYS: i32 = 30;
 const DECLINED_DAYS: i32 = 30;
 /// The same after one that the sender took back.
 const WITHDRAWN_DAYS: i32 = 7;
+/// How long after it was sent a request that a decision removed stands in the
+/// way of a new one to the same account.
+const REMOVED_DAYS: i32 = 30;
 /// How many open requests an account has sent at most.
 const OPEN_LIMIT: i64 = 20;
 /// How many requests an account sends in 24 hours at most.
@@ -154,6 +157,8 @@ pub(crate) struct Request {
     pub(crate) ended_at: Option<OffsetDateTime>,
     /// Whether both sides signed a version of the terms.
     agreed: bool,
+    /// Whether a decision of a moderator withholds it.
+    pub(crate) removed: bool,
     /// Whether the hub deleted the account of the other side.
     pub(crate) other_gone: bool,
 }
@@ -170,6 +175,7 @@ type Row = (
     OffsetDateTime,
     Option<OffsetDateTime>,
     bool,
+    bool,
 );
 
 macro_rules! columns {
@@ -177,12 +183,25 @@ macro_rules! columns {
         "id, sender, recipient, title, brief,
          CASE WHEN state = 0 AND expires_at <= now() THEN 4::smallint ELSE state END,
          sent_at, expires_at, ended_at,
-         EXISTS (SELECT 1 FROM collaborations.agreed a WHERE a.request = requests.id)"
+         EXISTS (SELECT 1 FROM collaborations.agreed a WHERE a.request = requests.id),
+         removed_by <> '{}'"
     };
 }
 
 fn from_row(row: Row) -> Result<Request, Failure> {
-    let (id, sender, recipient, title, brief, state, sent_at, expires_at, ended_at, agreed) = row;
+    let (
+        id,
+        sender,
+        recipient,
+        title,
+        brief,
+        state,
+        sent_at,
+        expires_at,
+        ended_at,
+        agreed,
+        removed,
+    ) = row;
     Ok(Request {
         id,
         sender: AccountId::from_bytes(sender),
@@ -194,6 +213,7 @@ fn from_row(row: Row) -> Result<Request, Failure> {
         expires_at,
         ended_at,
         agreed,
+        removed,
         other_gone: false,
     })
 }
@@ -358,11 +378,13 @@ pub(crate) async fn send(
     let (asked, between, open, today): (bool, bool, i64, i64) = sqlx::query_as(
         "SELECT coalesce(bool_or(sender = $1 AND recipient = $2
                     AND ((state = $3 AND ended_at > now() - make_interval(days => $4))
-                      OR (state = $5 AND ended_at > now() - make_interval(days => $6)))), false),
+                      OR (state = $5 AND ended_at > now() - make_interval(days => $6))
+                      OR (removed_by <> '{}'
+                          AND sent_at > now() - make_interval(days => $7)))), false),
                 coalesce(bool_or(live AND (sender = $2 OR recipient = $2)), false),
                 count(*) FILTER (WHERE live AND sender = $1),
                 count(*) FILTER (WHERE sender = $1 AND sent_at > now() - interval '24 hours')
-         FROM (SELECT *, state = 0 AND expires_at > now() AS live
+         FROM (SELECT *, state = 0 AND expires_at > now() AND removed_by = '{}' AS live
                FROM collaborations.requests
                WHERE sender = $1 OR (sender = $2 AND recipient = $1)) r",
     )
@@ -372,6 +394,7 @@ pub(crate) async fn send(
     .bind(DECLINED_DAYS)
     .bind(WITHDRAWN)
     .bind(WITHDRAWN_DAYS)
+    .bind(REMOVED_DAYS)
     .fetch_one(&mut *tx)
     .await?;
     if between {
@@ -383,7 +406,7 @@ pub(crate) async fn send(
     if asked {
         return Err(Failure::refuse(
             Code::AskedRecently,
-            "The account declined a request of the caller less than 30 days ago, or the caller took one back less than 7 days ago.",
+            "The account declined a request of the caller less than 30 days ago, the caller took one back less than 7 days ago, or a moderator removed one sent less than 30 days ago.",
         ));
     }
     if open >= OPEN_LIMIT {
@@ -472,6 +495,7 @@ pub(crate) async fn answer(
     .fetch_optional(&mut *tx)
     .await?;
     let found = row.map(from_row).transpose()?.into_iter().collect();
+    let found = without_removed(found);
     let found = without_hidden(&mut tx, others.hiding(), caller, List::Received, found).await?;
     let found = found.first().ok_or_else(not_found)?;
     let (wanted, stored) = if accept {
@@ -533,13 +557,15 @@ pub(crate) async fn withdraw(
     Ok(())
 }
 
-/// Which of the two lists of an account.
+/// Which of the lists of an account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum List {
     /// The requests it sent.
     Sent,
     /// The requests it received.
     Received,
+    /// Those it received that it can answer no more, as [`batch`] says.
+    Ended,
 }
 
 impl List {
@@ -548,6 +574,7 @@ impl List {
         match self {
             Self::Sent => 's',
             Self::Received => 'r',
+            Self::Ended => 'e',
         }
     }
 
@@ -555,16 +582,37 @@ impl List {
     pub(crate) const fn other(self, request: &Request) -> AccountId {
         match self {
             Self::Sent => request.recipient,
-            Self::Received => request.sender,
+            Self::Received | Self::Ended => request.sender,
         }
     }
 }
 
+/// `requests` without the open ones that a decision withholds, and without the
+/// title and the brief of the answered ones.
+fn without_removed(requests: Vec<Request>) -> Vec<Request> {
+    let mut shown = Vec::new();
+    for mut request in requests {
+        if request.removed {
+            if !matches!(
+                request.state,
+                RequestState::Accepted | RequestState::Declined
+            ) {
+                continue;
+            }
+            request.title.clear();
+            request.brief.clear();
+        }
+        shown.push(request);
+    }
+    shown
+}
+
 /// `requests` of the `list` of `account` without those it may not read. A block
 /// and a closed account hide only a received one that is open: an answered one
-/// ends in no other way, so its absence would tell of the block. Of a side that
-/// the hub deleted, the other keeps what both signed terms for, without the
-/// words of that side.
+/// ends in no other way, so its absence would tell of the block. The list of
+/// the ended ones then holds it, where it looks like one that was taken back.
+/// Of a side that the hub deleted, the other keeps what both signed terms for,
+/// without the words of that side.
 async fn without_hidden(
     conn: &mut PgConnection,
     (standing, blocks): Hiding<'_>,
@@ -575,7 +623,7 @@ async fn without_hidden(
     let sides: Vec<AccountId> = requests.iter().map(|r| list.other(r)).collect();
     let gone = standing.deleted(conn, &sides).await?;
     let mut hidden = Vec::new();
-    if list == List::Received {
+    if list != List::Sent {
         hidden.extend(standing.hidden(conn, &sides).await?);
         hidden.extend(blocks.blocked_among(conn, account, &sides).await?);
     }
@@ -583,47 +631,24 @@ async fn without_hidden(
     for mut request in requests {
         let other = list.other(&request);
         request.other_gone = gone.contains(&other);
-        if request.other_gone && list == List::Received {
+        if request.other_gone && list != List::Sent {
             request.title.clear();
             request.brief.clear();
         }
         let is_hidden = request.state == RequestState::Open && hidden.contains(&other);
-        if !is_hidden && (request.agreed || !request.other_gone) {
+        let is_listed = match list {
+            List::Sent | List::Received => !is_hidden,
+            List::Ended => is_hidden || request.state != RequestState::Open,
+        };
+        if is_listed && (request.agreed || !request.other_gone) {
             shown.push(request);
         }
     }
     Ok(shown)
 }
 
-/// The module's [`CollaborationRequests`], for the app state.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct RequestRecords;
-
-impl CollaborationRequests for RequestRecords {
-    fn request_places<'a>(
-        &'a self,
-        conn: &'a mut PgConnection,
-        standing: &'a dyn AccountStanding,
-        blocks: &'a dyn BlockCheck,
-        account: &'a AccountId,
-        ids: &'a [[u8; 16]],
-    ) -> LookupFuture<'a, Vec<([u8; 16], RequestPlace)>> {
-        Box::pin(async move {
-            let places = places(conn, (standing, blocks), account, ids).await;
-            places.map_err(|failure| match failure {
-                Failure::Database(err) => LookupError::Database(err),
-                Failure::Busy => LookupError::Busy,
-                Failure::Internal(what) => LookupError::Internal(what),
-                Failure::Refused { .. } | Failure::Suspended(_) | Failure::Answered(_) => {
-                    LookupError::Internal("a read of requests was refused")
-                }
-            })
-        })
-    }
-}
-
 /// What `account` is to each of the requests `ids`.
-async fn places(
+pub(crate) async fn places(
     conn: &mut PgConnection,
     hiding: Hiding<'_>,
     account: &AccountId,
@@ -641,7 +666,7 @@ async fn places(
     .fetch_all(&mut *conn)
     .await?;
     let requests = rows.into_iter().map(from_row);
-    let requests = requests.collect::<Result<Vec<_>, _>>()?;
+    let requests = without_removed(requests.collect::<Result<Vec<_>, _>>()?);
     let (sent, received): (Vec<_>, Vec<_>) =
         requests.into_iter().partition(|r| r.sender == *account);
     let mut places = Vec::new();
@@ -663,7 +688,13 @@ async fn places(
 
 /// Up to `batch` requests of `account` after the position `after`, newest
 /// first, without those it may not read, and where to read on, or `None` at
-/// the end. Without `all`, those that were withdrawn or expired are left out.
+/// the end. With `all`, every one it sent, with its own words also after a
+/// decision removed them. Without, those that were withdrawn or expired are
+/// left out, unless this is the list of them.
+///
+/// That one holds for 60 days from its sending what was taken back, expired, or
+/// is open and hidden, for example behind a block. The reader must not learn
+/// which of these it was, so the time it is listed does not count from its end.
 pub(crate) async fn batch(
     conn: &mut PgConnection,
     hiding: Hiding<'_>,
@@ -674,23 +705,31 @@ pub(crate) async fn batch(
     all: bool,
 ) -> Result<(Vec<Request>, Option<Position>), Failure> {
     macro_rules! select {
-        ($side:literal) => {
+        ($which:literal) => {
             sqlx::query_as(concat!(
                 "SELECT ",
                 columns!(),
                 " FROM collaborations.requests WHERE ",
-                $side,
-                " = $1
-                  AND (sent_at, id) < (coalesce($2, 'infinity'), coalesce($3, ''::bytea))
-                  AND ($5 OR state IN (1, 2) OR (state = 0 AND expires_at > now()))
+                $which,
+                " AND (sent_at, id) < (coalesce($2, 'infinity'), coalesce($3, ''::bytea))
                  ORDER BY sent_at DESC, id DESC
                  LIMIT $4"
             ))
         };
     }
     let query = match list {
-        List::Sent => select!("sender"),
-        List::Received => select!("recipient"),
+        List::Sent => select!(
+            "sender = $1
+             AND ($5 OR state IN (1, 2) OR (state = 0 AND expires_at > now()))"
+        ),
+        List::Received => select!(
+            "recipient = $1
+             AND ($5 OR state IN (1, 2) OR (state = 0 AND expires_at > now()))"
+        ),
+        List::Ended => select!(
+            "recipient = $1
+             AND ($5 OR state IN (0, 3)) AND sent_at > now() - interval '60 days'"
+        ),
     };
     let rows: Vec<Row> = query
         .bind(id(account))
@@ -704,6 +743,11 @@ pub(crate) async fn batch(
     let requests = rows.into_iter().map(from_row);
     let requests = requests.collect::<Result<Vec<_>, _>>()?;
     let next = requests.last().filter(|_| full).map(|r| (r.sent_at, r.id));
+    let requests = if all {
+        requests
+    } else {
+        without_removed(requests)
+    };
     let shown = without_hidden(conn, hiding, account, list, requests).await?;
     Ok((shown, next))
 }

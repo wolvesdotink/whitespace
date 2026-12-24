@@ -57,6 +57,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/collaborations/requests/ended": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The requests you received and can answer no more.
+         * @description For 60 days from their sending, the last one sent first. Such a request was
+         *     taken back, it expired, or its sender is closed or behind a block. Nothing
+         *     says which. They are there to be read and reported.
+         */
+        get: operations["list_ended_requests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/collaborations/requests/received": {
         parameters: {
             query?: never;
@@ -5685,13 +5707,21 @@ export interface components {
             /** @description The id, 32 lowercase hex digits. */
             id: string;
             /**
+             * @description Whether a moderator removed it. Neither side writes or signs terms any
+             *     more. Absent when false.
+             */
+            removed?: boolean;
+            /**
              * Format: int64
              * @description When it was sent, in seconds since the Unix epoch.
              */
             sent_at: number;
             /** @description Where it stands. */
             state: components["schemas"]["RequestState"];
-            /** @description The title. Empty if the account that wrote it is deleted. */
+            /**
+             * @description The title. Empty if the account that wrote it is deleted, or if
+             *     `removed`.
+             */
             title: string;
         };
         /** @description The body of `POST /collaborations/requests`. */
@@ -5764,6 +5794,11 @@ export interface components {
              *     project also after that is gone.
              */
             project?: string | null;
+            /**
+             * @description Whether a moderator removed the request. Neither side writes or signs
+             *     any more, and `versions` holds only what both signed. Absent when false.
+             */
+            removed?: boolean;
             /** @description The side that reads. */
             side: components["schemas"]["CollaborationSide"];
             /**
@@ -6650,6 +6685,32 @@ export interface components {
          * @enum {string}
          */
         EndReason: "giver" | "cannot_receive" | "money_back" | "charge_failed" | "terms_changed" | "not_renewed";
+        /**
+         * @description A request that the account received and can answer no more. It names no
+         *     reason and no time of its end.
+         */
+        EndedCollaborationRequest: {
+            /** @description Who sent it, 32 lowercase hex digits. */
+            account: string;
+            /** @description What the work was about. */
+            brief: string;
+            /** @description The id, 32 lowercase hex digits. */
+            id: string;
+            /**
+             * Format: int64
+             * @description When it was sent, in seconds since the Unix epoch.
+             */
+            sent_at: number;
+            /** @description The title. */
+            title: string;
+        };
+        /** @description One page of requests that ended, the last one sent first. */
+        EndedCollaborationRequestPage: {
+            /** @description The cursor of the next page, or null on the last one. */
+            next_cursor?: string | null;
+            /** @description The requests. */
+            requests: components["schemas"]["EndedCollaborationRequest"][];
+        };
         /** @description The answer to an enrolment. */
         Enrolled: {
             /** @description The staff id of the member, 32 lowercase hex digits. */
@@ -11089,6 +11150,58 @@ export interface operations {
             };
         };
     };
+    list_ended_requests: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. Without it, the first page. */
+                cursor?: string;
+                /** @description How many entries a page holds at most, by default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["EndedCollaborationRequestPage"];
+                };
+            };
+            /** @description `invalid_cursor`, `invalid_limit`, `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_received_requests: {
         parameters: {
             query?: {
@@ -11416,7 +11529,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `terms_changed`, `page_not_public`. */
+            /** @description `terms_changed`, `page_not_public`, `request_removed`. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -11556,7 +11669,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `terms_changed`, `version_limit_reached`. */
+            /** @description `terms_changed`, `version_limit_reached`, `request_removed`. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

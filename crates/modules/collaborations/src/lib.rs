@@ -28,6 +28,7 @@
 
 mod error;
 mod export;
+mod moderation;
 mod routes;
 mod store;
 mod terms;
@@ -40,11 +41,12 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription, Task};
 
 pub use error::Code;
+pub use moderation::RequestRecords;
 pub use routes::{
     CollaborationReach, CollaborationRequest, CollaborationRequestInput, CollaborationRequestPage,
-    RequestsFromSetting,
+    EndedCollaborationRequest, EndedCollaborationRequestPage, RequestsFromSetting,
 };
-pub use store::{RequestRecords, RequestState, RequestsFrom};
+pub use store::{RequestState, RequestsFrom};
 pub use terms_routes::{
     CollaborationPartInput, CollaborationPartKind, CollaborationSide, CollaborationSignature,
     CollaborationSignatureInput, CollaborationTerms, CollaborationTermsInput, CollaborationVersion,
@@ -55,8 +57,8 @@ const REMOVAL_INTERVAL: Duration = Duration::from_secs(3600);
 
 /// In the [`AppState`] of a hub where an account can take requests from
 /// everyone or from accounts it follows ([`AppState::with_extension`]). No hub
-/// installs it before step 2 of `docs/decisions/0011-collaborations.md`, with
-/// which a request can be reported.
+/// installs it before step 2 of `docs/decisions/0011-collaborations.md` is
+/// complete: a request can be reported, but no app has the form yet.
 #[derive(Debug, Clone, Copy)]
 pub struct RequestsOpen;
 
@@ -92,6 +94,11 @@ impl Module for Collaborations {
                 3,
                 "the project of a request",
                 include_str!("../migrations/0003_project.sql"),
+            ),
+            Migration::new(
+                4,
+                "requests that a decision withholds",
+                include_str!("../migrations/0004_removed_by.sql"),
             ),
         ]
     }

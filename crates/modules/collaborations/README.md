@@ -14,6 +14,7 @@ Every route is signed. The account that acts or reads is the signer. On the thre
 | `POST /collaborations/requests` | The caller asks an account to work together. A retry with the same `creation_key` returns the request that is there and compares nothing of the body | 201 sent, 200 there already, 400, 401, 409, 410, 413, 422 |
 | `GET /collaborations/requests/sent` | The requests the caller sent that are open, accepted or declined, newest first, in pages | 200, 400, 401, 410, 413 |
 | `GET /collaborations/requests/received` | The same of those the caller received | 200, 400, 401, 410, 413 |
+| `GET /collaborations/requests/ended` | The requests the caller received and can answer no more, for 60 days from their sending | 200, 400, 401, 410, 413 |
 | `POST /collaborations/requests/{id}/accept` | The caller accepts a request they received | 204, 400, 401, 404, 409, 410, 413 |
 | `POST /collaborations/requests/{id}/decline` | The caller declines one | 204, 400, 401, 404, 409, 410, 413 |
 | `DELETE /collaborations/requests/{id}` | The caller takes back a request they sent. 204 also when there is none to take back | 204, 400, 401, 409, 410, 413 |
@@ -27,31 +28,44 @@ Bodies:
 
 - `GET` and `PUT /collaborations/requests-from`: `{"requests_from": "everyone"|"verified_organisations"|"following"|"nobody"}`. `following` means the accounts that the one who is asked follows.
 - `GET /collaborations/reach/{account}`: `{"reachable": true}`.
-- `POST /collaborations/requests`: `{"account": "<32 hex digits>", "title": "...", "brief": "...", "creation_key": "<32 hex digits>"}`. Answers a request: `{"id", "account", "title", "brief", "state", "sent_at", "expires_at", "ended_at"?}`. `account` is always the other side, and missing once its account is deleted. `ended_at` is there once it was answered.
+- `POST /collaborations/requests`: `{"account": "<32 hex digits>", "title": "...", "brief": "...", "creation_key": "<32 hex digits>"}`. Answers a request: `{"id", "account", "title", "brief", "state", "sent_at", "expires_at", "ended_at"?}`. `account` is always the other side, and missing once its account is deleted. `ended_at` is there once it was answered. `removed` is there, and true, once a moderator removed an answered one, whose `title` and `brief` are then empty.
 - `GET /collaborations/requests/sent` and `/received`: `{"requests": [<a request>], "next_cursor": "..."|null}`, with a `cursor` and a `limit` of 1 to 100, 50 by default.
+- `GET /collaborations/requests/ended`: the same pages, with `{"id", "account", "title", "brief", "sent_at"}` for each request.
 - `POST /collaborations/requests/{id}/terms`: `{"number": 1, "owner": "first"|"second", "answer_days": 7, "change_rounds": 2, "public_days": 90, "shares_figures": true, "title": "...", "agreed": "...", "parts": [{"kind": "post"|"story", "by": "first"|"second", "last_day": 20833, "shows": "..."}], "note": "..."}`. The first side is who sent the request. `last_day` counts days since 1970-01-01.
 - `POST /collaborations/requests/{id}/signatures`: `{"number": 1, "signature": "<envelope>"}`.
-- All three routes of the terms answer `{"side", "holds": 1|null, "project": "<32 hex digits>"|null, "versions": [{"number", "written_by", "written_at", "note", "terms", "signatures": [{"side", "account", "signature", "received_at"}]}]}`. `side` is the side that reads, `holds` the number of the version that holds, `project` the project they have, and `terms` the exact bytes that a side signs. Bytes are in base64url without padding.
+- All three routes of the terms answer `{"side", "holds": 1|null, "project": "<32 hex digits>"|null, "versions": [{"number", "written_by", "written_at", "note", "terms", "signatures": [{"side", "account", "signature", "received_at"}]}]}`. `side` is the side that reads, `holds` the number of the version that holds, `project` the project they have, and `terms` the exact bytes that a side signs. `removed` is there, and true, once a moderator removed the request. Bytes are in base64url without padding.
 
 A title has 1 to 100 characters by the rules of a display name, a brief 1 to 2000 with at most 60 line breaks by the rules of a bio (`ws_core::text`).
 
-The codes of these routes: `not_reachable` (422), `requests_closed` (403), `request_open`, `asked_recently`, `open_request_limit_reached`, `daily_request_limit_reached` and `request_answered` (409), `request_not_found` (404), `invalid_title` and `invalid_brief` (400). Those of the terms: `invalid_terms` and `invalid_note` (400), `terms_changed`, `version_limit_reached` and `page_not_public` (409), `last_day_passed` and `not_reachable` (422), and for a signature that does not verify the code of section 8 of the [protocol](../../../docs/protocol/collaborations.md): 403 for a wrong key, signature or person, 422 for other terms or a time that lies ahead, 400 for bytes that do not parse. `src/error.rs` lists every code.
+The codes of these routes: `not_reachable` (422), `requests_closed` (403), `request_open`, `asked_recently`, `open_request_limit_reached`, `daily_request_limit_reached` and `request_answered` (409), `request_not_found` (404), `invalid_title` and `invalid_brief` (400). Those of the terms: `invalid_terms` and `invalid_note` (400), `terms_changed`, `version_limit_reached`, `page_not_public` and `request_removed` (409), `last_day_passed` and `not_reachable` (422), and for a signature that does not verify the code of section 8 of the [protocol](../../../docs/protocol/collaborations.md): 403 for a wrong key, signature or person, 422 for other terms or a time that lies ahead, 400 for bytes that do not parse. `src/error.rs` lists every code.
 
 ## Who may ask whom
 
 `not_reachable` stands for every reason alike: the setting, a block in either direction, the caller's own account, and one that is closed, deleted or unknown. It comes before every other refusal of a request, so the rest tell the caller only about their own.
 
-Until step 2 of the decision nobody can report a request. So without `RequestsOpen` in its state, which no hub has yet, the hub refuses the settings `everyone` and `following` with `requests_closed`. No organisation sends or receives a request before that step either. An account with the setting `verified_organisations` therefore receives none, and that is the setting of everybody who chose nothing.
+Until step 2 of the decision is complete nobody can report a request in the app. So without `RequestsOpen` in its state, which no hub has yet, the hub refuses the settings `everyone` and `following` with `requests_closed`. No organisation sends or receives a request before that step either. An account with the setting `verified_organisations` therefore receives none, and that is the setting of everybody who chose nothing.
 
-One request between two accounts is open at a time, whoever asked. After a no the same account asks again in 30 days, and whoever said no may ask at once. Whoever takes a request back asks the same account again in 7 days. An account has at most 20 open requests it sent and sends at most 10 in 24 hours, those it took back included.
+One request between two accounts is open at a time, whoever asked. After a no the same account asks again in 30 days, and whoever said no may ask at once. Whoever takes a request back asks the same account again in 7 days, and whoever sent one that a moderator removed 30 days after its sending. An account has at most 20 open requests it sent and sends at most 10 in 24 hours, those it took back included.
 
 ## States
 
-A request is open for 30 days. Then it is expired. An accepted or a declined one stays in both lists. A withdrawn or an expired one leaves them and answers 404 `request_not_found` to whoever it asked.
+A request is open for 30 days. Then it is expired. An accepted or a declined one stays in both lists. A withdrawn or an expired one leaves them and answers 404 `request_not_found` to whoever it asked. That account still finds it in the list of the ended ones, to read and to report it.
 
-While a block stands between the two or a moderator has closed the sender's account, the one who is asked neither sees an open request nor answers it. To the sender it stays open. Once the block is lifted it is there again, if it has not expired. A request that was answered stays in the list: it can neither expire nor be withdrawn, so its absence would tell of the block.
+While a block stands between the two or a moderator has closed the sender's account, the one who is asked neither answers an open request nor sees it in the list of those they received. It stands among the ended ones, so that somebody can block first and report then. To the sender it stays open. Once the block is lifted it is back in its list, if it has not expired. A request that was answered stays in the list: it can neither expire nor be withdrawn, so its absence would tell of the block.
 
 A task of the worker removes a request that was declined, withdrawn or never answered 184 days after its end, once an hour. An accepted one stays, because the later steps build on it.
+
+The list of the ended ones never says why a request is there: a withdrawal, the 30 days, a block or a closed account. It has no time of the end, and keeps each for 60 days from its sending, whatever ended it. Otherwise somebody could tell a block by the other side.
+
+## A removal by a moderator
+
+The [moderation module](../moderation/README.md) asks `RequestRecords` for what one side wrote in a request: the title and the brief, if it sent it, and the newest version of its terms with the note. A side can report it in whatever state it is, also behind a block. A removal puts the id of its case into `removed_by`, and a reversal takes it out. While one is there:
+
+- Nobody finds or accepts an open request. A new one between the two may be sent, by its sender after 30 days.
+- An answered one stays in both lists, without its title and brief.
+- Neither side writes or signs terms: `request_removed`. Both read the versions that both signed, with their bytes and signatures and without the notes, and no other version.
+- The export of each side has the same, and beside it that side's own title, brief, versions and notes.
+- The project stays as it is. It has its own report.
 
 ## Terms
 
@@ -79,11 +93,11 @@ The deletion of an account removes its setting and every request it sent or rece
 
 A request for which both sides signed terms stays for the other side until its account is deleted too. It keeps the versions that both signed, with both signatures and with the person who signed. The title and the brief, if the deleted account wrote them, its notes and every other version go.
 
-The section `collaborations` of the export has a `setting`, if the account chose one, a `request_sent` for every request it sent, in every state, and a `request_received` for each that its own list shows. That leaves out the withdrawn and the expired ones, which the hub removes 184 days after their end, and open ones behind a block, of which the file would tell. After an accepted request follows a `terms` for each version of its terms.
+The section `collaborations` of the export has a `setting`, if the account chose one, a `request_sent` for every request it sent, in every state, and a `request_received` for each that its own list shows. That leaves out the withdrawn and the expired ones, which the hub removes 184 days after their end, and open ones that are behind a block or that a moderator removed. After an accepted request follows a `terms` for each version of its terms.
 
 ## Storage
 
-Four tables: `sides`, with an account and who may ask it, `requests`, `terms` with a row for each version, and `signatures`. The view `agreed` names the versions that both sides signed. Whoever sends a request locks the rows of both sides in `sides`, in the order of their ids, after the standing of both accounts. So the setting, the limits and the rule of one open request hold for two that are sent at once. Whoever writes or signs terms locks the row of the request after the accounts and the block, so of two at once the second sees the version of the first.
+Four tables: `sides`, with an account and who may ask it, `requests`, `terms` with a row for each version, and `signatures`. The view `agreed` names the versions that both sides signed. Whoever sends a request locks the rows of both sides in `sides`, in the order of their ids, after the standing of both accounts. So the setting, the limits and the rule of one open request hold for two that are sent at once. Whoever writes or signs terms locks the row of the request after the accounts and the block, so of two at once the second sees the version of the first. A report takes the same lock shared and a removal takes it alone, so the case has the newest words, and nobody accepts, writes or signs beside a removal. That is why `removed_by` is a column of `requests`.
 
 ## Decisions
 
@@ -106,8 +120,11 @@ The decisions of the product are in 0011. Those of this step:
 | The owner in a newer version | Stays as in the version that holds | A new version hands the project over: the project may have another owner by then, or be gone, and a signature would move what a member decided there |
 | When the project is made | With the first terms that hold, and never again | Again after it was deleted: whoever deleted it wanted it gone |
 | A no | The sender is not told, and sees it in their list | A notification: it would hand somebody a rejection at a time they did not choose, and there is nothing to do |
+| What both signed, after a removal | It stays, with its bytes and both signatures, and `removed` tells the app to say that a decision ended the writing | Withholding the version that holds the removed words: each side needs it to prove what was agreed, and could still show it from its export |
+| Asking again after a removal | The sender after 30 days from the sending, as after a no; the other side at once | At once: the same words could come again within the minute. Never: the next request can be a decent one, and there is a report for it |
+| How long an ended request can be read | 60 days from its sending: its 30 days, and 30 more to report it | Counting from the end: an open one behind a block has none, so it would stand there longer than the others |
 | How far ahead a last day lies | At most 366 days | No limit: a mistyped year holds both sides to a part that never comes due |
 
 ## Not here yet
 
-Organisations, figures and reports of a request (step 2). The routes of the terms take an organisation as a side already, but no request has one before that step. The message thread, drafts and money. While a part is open, both sides can leave the project already and its owner can archive it; the step with the drafts ends that.
+Requests of and to organisations and the forms of the apps to report one (step 2), and figures in a request (step 22). The routes of the terms take an organisation as a side already, but no request has one before that step. The message thread, drafts and money. While a part is open, both sides can leave the project already and its owner can archive it; the step with the drafts ends that.

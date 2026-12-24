@@ -40,12 +40,38 @@ They meet through traits in `ws-core`, as today. Rejected: all of it in `payment
 | `open` | Sent | The other side is notified once |
 | `accepted` | The other side takes it | Terms can be written |
 | `declined` | The other side declines | The sender reads that, without a reason. No new request from them to this account for 30 days |
-| `withdrawn` | The sender takes it back | It leaves both lists |
-| `expired` | 30 days without an answer | It leaves both lists |
+| `withdrawn` | The sender takes it back | It leaves both lists. Whoever was asked finds it under "Requests that ended" |
+| `expired` | 30 days without an answer | The same |
 
 **Limits.** One open request between the same two sides, 20 open ones that a side has sent, 10 new ones a day. Whoever takes a request back asks the same side again after 7 days. An organisation counts as one side, whoever acts.
 
-**Reports.** The recipient can report a request, also after its sender withdrew it. That opens a case of a new kind with the title and the brief as they were. The brief is plain text on the hub, and the form says so. Rejected: the brief as the first message of an encrypted thread. An admin who joins later could not read it, and a recipient without a device that takes messages could not get it. Until reports are built, the hub refuses the settings "everyone" and "accounts they follow", so nobody receives what they cannot report.
+**The brief** is plain text on the hub, and the form says so. Rejected: the brief as the first message of an encrypted thread. An admin who joins later could not read it, and a recipient without a device that takes messages could not get it.
+
+### Reports
+
+Until reports are built, the hub refuses the settings "everyone" and "accounts they follow", so nobody receives what they cannot report. The first four points are for the owner to confirm, questions 10 to 13.
+
+**A. What a removal does.** The hub holds the words, so the outcome is `removed`, as for a post.
+
+- An open request ends: it leaves every list, and nobody can accept it.
+- Of an accepted one the title and the brief go, and neither side writes or signs any more.
+- What both signed stays readable for both, whole and with both signatures, also if it holds the very words the case was about. Beside it stands one sentence that a decision ended the writing, the same for both sides. It does not say who reported. Each side's export has the signed bytes too. The project they have stays, and has its own report.
+- A reversal brings all of it back, an open request only while its 30 days run.
+- It counts as a removal when a later decision asks for earlier ones.
+
+Rejected: hiding only the words, because a person could still accept what they cannot read. Rejected: hiding terms that both signed, because each side needs them to prove what was agreed, and a sentence in their place proves nothing.
+
+**B. What a report is about.** One report covers everything the other side wrote in the request: the title and the brief, if that side sent it, and the texts and the note of the newest terms it wrote. So the sender can report whoever was asked, too. The case keeps a copy from the moment of the first report, because the other side can write a new version a second later. A moderator reads the copy, and beside it whether a newer version exists. A report of changed words opens a case of its own, as for a profile. Rejected: the request alone, with a block as the way out of bad terms. A block ends the writing, but no moderator would ever read it.
+
+**C. A request that is over can still be reported.** "Requests that ended", behind a button below "Requests to you", holds for 60 days from its sending what was taken back or expired, only to read and to report. An open one behind a block stands there too, so somebody can block first and report then. The list gives no reason and no time for the end, and counts from the sending, so nobody can tell a block by the other side from a request that was taken back. Rejected: showing them in the normal list, against the table above.
+
+**D. The sender can tell who reported.** A request has one recipient, and the statement of reasons has to name the content. The form says so before the report is sent. Rejected: a statement without the content, which nobody can contest.
+
+**E. A report answers nothing.** The request stays open, and the person declines it or blocks the account. Rejected: declining at once, which tells the sender within the minute.
+
+**F. Only the two sides report**, with an account, also behind a block. There is no report without an account and no order of an authority, because nobody else can know a request. For an organisation its owners and admins report, and the statement about what it wrote goes to the organisation by the rules of its posts. Rejected: a report by link, as for a post. The hub could not tell a side from somebody who guesses ids.
+
+**G. Figures attached to a request come later**, in step 22. The settings do not need them, and they need new questions to the social and the posts module. Rejected: holding back the reports for them.
 
 ## 3. The thread
 
@@ -124,8 +150,8 @@ The second signature creates the project in the same transaction, with the owner
 
 | | Both sides | Staff with a case | Everybody |
 |---|---|---|---|
-| The request and the figures in it | yes | the title and the brief, after a report | no |
-| Terms, notes, signatures | yes | yes, after an objection | no |
+| The request and the figures in it | yes | the title and the brief, after a report of who wrote them | no |
+| Terms, notes, signatures | yes | yes, after an objection. After a report the texts and the note of one version | no |
 | Drafts and what was said about them | yes | yes, after an objection | no |
 | The thread | the people in it | reported messages only | no |
 | Price, and whether it is paid | yes | yes | never |
@@ -202,12 +228,12 @@ One switch in `ws-core`, `PaidWorkOpen`, which no hub sets. Without it, terms wi
 
 ## 13. Building it
 
-Each step is one change, or several where it is above 500 lines. Sizes are lines of source without tests, with comments and route descriptions. The first estimate was 9,150 lines in all. Step 1 came to 1,450 instead of 500, because nine routes, two tables, the export and the deletion need more than was counted. The other steps that add routes or tables, and the protocol step, which every client has to learn, are corrected by that. The app steps stay as estimated, but for step 6. It has the lists of requests now, which stood in step 3, because nobody finds the terms without them. Cut into its five parts, it comes to 1,950 instead of 500. All steps together come to about 16,100 lines, so 14,650 remain.
+Each step is one change, or several where it is above 500 lines. Sizes are lines of source without tests, with comments and route descriptions. The first estimate was 9,150 lines in all. Step 1 came to 1,450 instead of 500, because nine routes, two tables, the export and the deletion need more than was counted. The other steps that add routes or tables, and the protocol step, which every client has to learn, are corrected by that. The app steps stay as estimated, but for step 6. It has the lists of requests now, which stood in step 3, because nobody finds the terms without them. Cut into its five parts, it comes to 1,950 instead of 500. Step 2 grew from 900 to 2,100, because a new kind of content touches every list and every read of the moderation module, and its figures became step 22. All steps together come to about 17,600 lines.
 
 | Step | What | Needs | Lines |
 |---|---|---|---|
 | 1 | The module with requests between people: the setting, limits, states, export, deletion. Built | Nothing | 1,450 |
-| 2 | Requests of and to organisations, figures attached, reports of a request, also of a withdrawn one. Then the hub takes the settings "everyone" and "accounts they follow", and no app offers them before | 1 | 900 |
+| 2 | Reports of a request, also of a withdrawn one, in the hub (1,150) and in both apps (350). Then requests of and to organisations, in the hub (300) and in the app (300). Then the hub takes the settings "everyone" and "accounts they follow", and no app offers them before | 1 | 2,100 |
 | 3 | App: the setting, the button on pages, writing a request. Then the app offers all of step 6 to everybody | 2, 6 | 350 |
 | 4 | Protocol: the signed terms, with test vectors and the client core | Nothing | 1,000 |
 | 5 | Terms: versions, notes, signing, and the project that the second signature creates. Built | 1, 4, step 13b of 0007 | 1,000 |
@@ -227,6 +253,7 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | 18 | Partnerships in the hub, on the monthly support | 14, 16 | 1,000 |
 | 19 | Partnerships in the app, on both pages and in the composer | 17, 18 | 500 |
 | 20 | The report category for a missing label, and the platform's mark | Nothing | 300 |
+| 22 | Figures attached to a request (section 2) | 2 | 300 |
 | 21 | One paid part and one month from the request to the payout, in both apps against the double | 17, 19 | tests |
 | | **`PaidWorkOpen` can be set** | the answers of section 12, step 17 of 0006 | |
 
@@ -241,6 +268,13 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 7. **Does a creator's page name an organisation that hides the partnership on its own page?** Recommendation: yes. The posts name it anyway.
 8. **May the directory show the band at all?** The plan says so. It is the one exception to "nobody else sees your numbers". Recommendation: yes, monthly and in these five steps.
 9. **Shall work without a price open before paid work?** Recommendation: yes. It waits for no lawyer and shows whether the flow is right before money depends on it.
+
+For the owner to confirm, built as section 2 says under "Reports":
+
+10. **Does a removed request end the work of the two, while what both signed stays readable for both?** Recommendation: yes (A).
+11. **Does one report cover the request and the newest terms of the other side?** Recommendation: yes (B).
+12. **May somebody read and report a request for 60 days, also after its sender took it back?** Recommendation: yes (C).
+13. **Is it right that the sender can tell who reported, and that the form says so before?** Recommendation: yes (D).
 
 ## What this changes elsewhere
 

@@ -187,6 +187,10 @@ pub struct CollaborationTerms {
     /// created, 32 lowercase hex digits. Null while there is none. It names the
     /// project also after that is gone.
     pub project: Option<String>,
+    /// Whether a moderator removed the request. Neither side writes or signs
+    /// any more, and `versions` holds only what both signed. Absent when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
     /// The newest version, the one before it and the one that holds, newest
     /// first, each once.
     pub versions: Vec<CollaborationVersion>,
@@ -197,6 +201,7 @@ fn view(terms: Versions) -> CollaborationTerms {
         side: terms.side.into(),
         holds: terms.holds,
         project: terms.project.map(|project| hex(&project)),
+        removed: terms.removed,
         versions: terms.versions.into_iter().map(version_view).collect(),
     }
 }
@@ -321,7 +326,7 @@ async fn read_collaboration_terms(
         (status = 400, description = "`malformed`, `invalid_title`, `invalid_terms`, `invalid_note`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`request_not_found`, `organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`terms_changed`, `version_limit_reached`.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`terms_changed`, `version_limit_reached`, `request_removed`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`not_reachable`, `last_day_passed`.", body = Problem, content_type = "application/problem+json"),
@@ -372,7 +377,7 @@ async fn write_collaboration_terms(
         (status = 401, description = "The signature of the request is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`wrong_signer`: the key is no device key of the caller, or was revoked. `bad_signature`, `wrong_account`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`request_not_found`, `organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`terms_changed`, `page_not_public`.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`terms_changed`, `page_not_public`, `request_removed`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`not_reachable`, `last_day_passed`, `terms_mismatch`, `not_yet_valid`.", body = Problem, content_type = "application/problem+json"),

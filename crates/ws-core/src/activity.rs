@@ -7,6 +7,7 @@ use std::any::Any;
 
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
+use utoipa::ToSchema;
 use ws_protocol::AccountId;
 
 use crate::usage::parse_account;
@@ -430,8 +431,60 @@ pub enum RequestPlace {
     Side,
 }
 
-/// The requests to work together of an account. The collaborations module
-/// implements it.
+/// What one side of a request to work together wrote in it: the words a case
+/// about it keeps. The hub vouches for them, since the sender signs none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct RequestWords {
+    /// The title. Empty if the other side sent the request.
+    pub title: String,
+    /// The brief. Empty like the title.
+    pub brief: String,
+    /// The newest version of the terms that this side wrote, or null.
+    pub terms: Option<RequestTermsWords>,
+}
+
+/// The texts of one version of the terms.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct RequestTermsWords {
+    /// The number of the version, from 1.
+    pub number: u32,
+    /// Its title.
+    pub title: String,
+    /// What else the sides would agree on. May be empty.
+    pub agreed: String,
+    /// What each part shows, in their order.
+    pub parts: Vec<String>,
+    /// The note beside the terms. May be empty.
+    pub note: String,
+}
+
+/// A request as the other side reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportedRequest {
+    /// The side whose words they are.
+    pub author: AccountId,
+    /// The words.
+    pub words: RequestWords,
+    /// When that side wrote the last of them, in seconds since the Unix epoch.
+    pub written_at: i64,
+}
+
+/// A request that a case names, as it is now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldRequest {
+    /// The number of the newest version of the terms that the side the case is
+    /// about wrote, or `None` without one.
+    pub newest: Option<u32>,
+    /// Whether a decision withholds the request.
+    pub withheld: bool,
+}
+
+/// The requests to work together of an account, for the notifications module,
+/// and their words, for the moderation module, which keeps cases about them.
+/// The collaborations module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction, at `READ COMMITTED`. The ones
+/// that lock come after [`AccountStanding::lock_standing`] and before any lock
+/// of the caller's own schema.
 pub trait CollaborationRequests: Any + Send + Sync + 'static {
     /// The [`RequestPlace`] of `account` in each request of `ids` that its own
     /// lists show and in which it has one. So the answer keeps to the same
@@ -445,4 +498,49 @@ pub trait CollaborationRequests: Any + Send + Sync + 'static {
         account: &'a AccountId,
         ids: &'a [[u8; 16]],
     ) -> LookupFuture<'a, Vec<([u8; 16], RequestPlace)>>;
+
+    /// What the other side than `reporter` wrote in `request`, in whatever
+    /// state it is, or `None` when `reporter` is no side of it, the other side
+    /// wrote nothing, a decision withholds it or it does not exist. With
+    /// `lock`, both sides write no more until the caller's transaction ends.
+    /// Whose words they are never changes, so a caller asks without a lock
+    /// first, and then locks that account. It says nothing of blocks: whoever
+    /// blocked the other side may report it.
+    fn reported_request<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+        reporter: &'a AccountId,
+        lock: bool,
+    ) -> LookupFuture<'a, Option<ReportedRequest>>;
+
+    /// `request` as it is now, for a moderator who reads the case about what
+    /// `author` wrote in it, or `None` once it is gone. Locks nothing.
+    fn held_request<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+        author: &'a AccountId,
+    ) -> LookupFuture<'a, Option<HeldRequest>>;
+
+    /// Withholds `request` for the decision of the case `case_id`, until
+    /// [`lift_request`](Self::lift_request) for every case that withheld it:
+    /// nobody accepts it, neither side writes or signs, and both read of it
+    /// only the terms that both signed. A second call changes nothing. Returns
+    /// whether the request is there.
+    fn withhold_request<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, bool>;
+
+    /// Lifts the withholding by the case `case_id`, once a moderator reversed
+    /// that case's decision. A second call changes nothing.
+    fn lift_request<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()>;
 }
