@@ -1,10 +1,10 @@
 //! Publishing a story, and answering a retry of it.
 
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
-    ActingRole, AppState, Caller, HubDirectory, HubRecordSigner, KeyDirectory, ManifestReceipt,
-    ManifestRecords, ManifestUse, ObjectHints, PageStanding, Recording, SignedRequest, Standing,
-    may_act, plays_as_signed, read_as_member,
+    ActingRole, AppState, Caller, ContentCases, HubDirectory, HubRecordSigner, KeyDirectory,
+    ManifestReceipt, ManifestRecords, ManifestUse, ObjectHints, PageStanding, Recording,
+    ShowsImage, SignedRequest, Standing, may_act, plays_as_signed, read_as_member,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::limits::STORY_LIFETIME_SECS;
@@ -32,8 +32,8 @@ pub(crate) enum Outcome {
 }
 
 /// The row of an earlier publication: whether the story was deleted, as
-/// which one a moderator's removal withholds counts, P, and the record of
-/// one that was not.
+/// which one that is withheld by a case its author may know of counts, P, and
+/// the record of one that was not.
 type Earlier = (bool, i64, Option<Vec<u8>>);
 
 /// What a publication asks the rest of the hub.
@@ -75,8 +75,11 @@ pub(crate) async fn publish(
     lock_story(&mut tx, &signed.content_id()).await?;
     hub.directory.check_configuration(&mut tx).await?;
     let outcome = decide(&mut tx, state, hub, asked, signed, project, mention).await;
-    if mention.is_some() && matches!(outcome, Ok(Outcome::Published(_))) {
-        mention_changed(&mut tx, &signed.content_id()).await?;
+    if matches!(outcome, Ok(Outcome::Published(_))) {
+        if mention.is_some() {
+            mention_changed(&mut tx, &signed.content_id()).await?;
+        }
+        hold_matched(&mut tx, state, hub, signed).await?;
     }
     // The new row and its event are the last writes, so a refusal has written
     // the clock reading and nothing else.
@@ -85,6 +88,37 @@ pub(crate) async fn publish(
     }
     outcome
 }
+
+/// Withholds the story `signed`, which `tx` just published, if a list of known
+/// pictures knows a picture of it, see [`ws_core::ContentCases::hold`].
+async fn hold_matched(
+    tx: &mut Transaction<'static, Postgres>,
+    state: &AppState,
+    hub: Hub<'_>,
+    signed: &SignedStory,
+) -> Result<(), Failure> {
+    let content = signed.unverified_content().map_err(Failure::protocol)?;
+    let account = signed.unverified_account().map_err(Failure::protocol)?;
+    let Some(manifest) = content.manifest() else {
+        return Ok(());
+    };
+    let matched = hub.manifests.matched_images(tx, &manifest).await?;
+    if matched.is_empty() {
+        return Ok(());
+    }
+    let story = ShowsImage::Story(signed.content_id());
+    let held = cases(state)?.hold(state, tx, story, &account, &matched);
+    Ok(held.await?)
+}
+
+fn cases(state: &AppState) -> Result<&dyn ContentCases, Failure> {
+    let cases = state.content_cases();
+    cases.ok_or(Failure::Internal("the app has no moderation cases"))
+}
+
+/// Whether its author deleted the story, the case that withholds it, when it was
+/// published, and its record.
+type EarlierRow = (bool, Option<Vec<u8>>, i64, Option<Vec<u8>>);
 
 /// [`publish`] in the transaction of `conn`, which holds the story id's
 /// lock.
@@ -105,14 +139,24 @@ async fn decide(
     // An ended story that only a case keeps is refused as one whose row is
     // gone, or a retry would tell its author of a report. It ended, so the
     // verification refuses it at any P after now.
-    let earlier: Option<Earlier> = sqlx::query_as(concat!(
-        "SELECT deleted OR withheld_by IS NOT NULL, published_at, record
+    let row: Option<EarlierRow> = sqlx::query_as(concat!(
+        "SELECT deleted OR author_deleted, withheld_by, published_at, record
          FROM stories.stories WHERE story_id = $1 AND ",
         author_sees!(),
     ))
     .bind(&story_id.to_bytes()[..])
     .fetch_optional(&mut *conn)
     .await?;
+    let earlier: Option<Earlier> = match row {
+        Some((deleted, Some(case), at, record)) => {
+            let case = <[u8; 16]>::try_from(case)
+                .map_err(|_| Failure::Internal("a stored case id is not 16 bytes"))?;
+            let told = cases(state)?.told(conn, case).await?;
+            Some((deleted || told, at, record))
+        }
+        Some((deleted, None, at, record)) => Some((deleted, at, record)),
+        None => None,
+    };
     if earlier.is_none()
         && hub.videos == VideoStories::Off
         && matches!(claimed, Some(StoryContent::Video { .. }))

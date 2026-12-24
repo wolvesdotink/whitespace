@@ -5,7 +5,9 @@
 # a day after its entry, and again a day after the last alert. The line holds
 # three numbers and that yes or no, nothing of a case or a person.
 # Rings the people on call, as calls.sh says, while an order is not decided:
-# whoever entered it moved its mail, and orders.sh is silent then.
+# whoever entered it moved its mail, and orders.sh is silent then. Rings them
+# also while a post or a story is withheld that shows a picture on a list of
+# known pictures of child abuse, from the moment it was.
 # Runs as postgres, from whitespace-cases.timer on the database server.
 set -euo pipefail
 # shellcheck source=calls.sh
@@ -15,7 +17,8 @@ cd "$STATE_DIRECTORY"
 # one that replays its log shows cases that are long decided.
 psql -qAt -v ON_ERROR_STOP=1 -v now="$now" whitespace >rows <<'SQL'
 SELECT pg_is_in_recovery() OR num_nulls(to_regclass('moderation.cases'), to_regclass('moderation.orders'),
-  to_regclass('moderation.reports'), to_regclass('moderation.complaints')) > 0 AS early \gset
+  to_regclass('moderation.reports'), to_regclass('moderation.complaints'),
+  to_regclass('moderation.known_images')) > 0 AS early \gset
 \if :early
 \quit
 \endif
@@ -27,6 +30,9 @@ UNION ALL SELECT 'complaint ' || seq FROM moderation.complaints WHERE state = 'o
 UNION ALL SELECT concat_ws(' ', 'undecided', seq, received_at, entered_at) FROM moderation.orders o
 WHERE EXISTS (SELECT FROM moderation.ordered n JOIN moderation.cases c USING (case_id)
               WHERE n.order_id = o.order_id AND c.state = 'open')
+UNION ALL SELECT concat_ws(' ', 'matched', 'match' || seq, min(held_at))
+FROM moderation.cases JOIN moderation.known_images USING (case_id)
+WHERE state = 'open' GROUP BY seq
 -- An order needs no answer if no authority wrote it. A moderator says so of
 -- the whole order, or of each case it has.
 UNION ALL SELECT 'unanswered ' || seq FROM moderation.orders o
@@ -39,16 +45,19 @@ WHERE answered_at IS NULL AND entered_at <= :now - 86400
 SQL
 failed=0
 while read -r kind seq received entered; do
-  [ "$kind" = undecided ] || continue
+  [ "$kind" = undecided ] || [ "$kind" = matched ] || continue
   this=$(call "$received" "$now")
-  # Whoever entered it is awake, so the calls begin with the next one.
-  [ "$this" = "$(call "$received" "$entered")" ] || echo "$seq $received $this"
+  # Whoever entered an order is awake, so its calls begin with the next one.
+  [ "$kind" = undecided ] && [ "$this" = "$(call "$received" "$entered")" ] || echo "$seq $received $this"
 done <rows >due
+what="orders of authorities"
+! grep -q '^match' due || what="matches with a list of known pictures"
+! grep -q '^match' due || ! grep -q '^[0-9]' due || what="orders of authorities and matches with a list of known pictures"
 # Without a mailbox for authorities nobody is on call. The case is in the
 # alert below all the same, whether these calls arrive or not.
 WAKE_URLS=${WAKE_URLS:-}
-ring "orders of authorities wait for a decision" || failed=1
-grep -v '^undecided ' rows >now || exit "$failed"
+ring "$what wait for a decision" || failed=1
+grep -Ev '^(undecided|matched) ' rows >now || exit "$failed"
 # What the last alert counted; its age is the alert's. A clock that was set
 # back leaves it younger than now, and then its age says nothing.
 [ -e told ] || : >told

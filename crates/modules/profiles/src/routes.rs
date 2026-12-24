@@ -338,7 +338,16 @@ async fn own_view(state: &AppState, own: OwnProfile) -> Result<OwnProfileView, F
         let of_page = pictures.held(&mut conn, &[profile.account]).await;
         for of_page in of_page.map_err(lookup_failure)? {
             match of_page.removed_by {
-                Some(case_id) => removed.push((ProfileField::Picture, case_id.to_vec())),
+                // `GET /moderation/held` tells of one that waits for a decision.
+                Some(case_id) => {
+                    let told = match state.content_cases() {
+                        Some(cases) => cases.told(&mut conn, case_id).await,
+                        None => Ok(true),
+                    };
+                    if told.map_err(lookup_failure)? {
+                        removed.push((ProfileField::Picture, case_id.to_vec()));
+                    }
+                }
                 None => picture = Some(of_page.picture.to_text()),
             }
         }

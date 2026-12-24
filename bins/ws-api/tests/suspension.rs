@@ -907,6 +907,7 @@ async fn a_closed_account_reaches_only_what_it_reads_contests_and_leaves_with(po
     let expected = [
         "GET /comments/withheld/{comment_id}",
         "GET /identity/accounts/{account}/keys",
+        "GET /moderation/held",
         "GET /moderation/reports",
         "GET /moderation/statements",
         "GET /notifications/mine",

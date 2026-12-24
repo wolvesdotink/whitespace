@@ -49,6 +49,8 @@ export type Frame =
       readonly image: DecodedImage;
       /** Set when it is the hub's preview, which nothing the author signed names. */
       readonly preview?: true;
+      /** Set when a list of known pictures knows it: it shows grey and blurred until a press of its own. */
+      readonly known?: boolean;
     }
   | { readonly kind: "failed"; readonly failure: ImageFailure };
 
@@ -79,6 +81,8 @@ export type OpenDeps = {
    * none; rejects without an answer. Absent for an image no case names.
    */
   readonly preview?: (original: string, signal: AbortSignal) => Promise<Uint8Array | null>;
+  /** The originals of the case that a list of known pictures knows. */
+  readonly known?: ReadonlySet<string>;
 };
 
 /**
@@ -98,6 +102,7 @@ export async function openImage(
 ): Promise<Frame | null> {
   const { mediaType } = image;
   if (mediaType === null || !deps.types.includes(mediaType)) return failed("unshowable");
+  const known = deps.known?.has(image.original) === true;
   let elsewhere = false;
   const addresses: ProviderAddresses = async (provider, lookup) => {
     const found = await deps.addresses(provider, lookup);
@@ -125,21 +130,23 @@ export async function openImage(
           return signal.aborted ? null : failed("unreachable");
         }
         if (preview === null) return failed("no_preview");
-        const frame = await decodedFrame(deps, preview, "image/webp", signal);
+        const frame = await decodedFrame(deps, preview, "image/webp", known, signal);
         return frame?.kind === "shown" ? { ...frame, preview: true } : frame;
       }
     }
   }
-  return decodedFrame(deps, result.bytes, mediaType, signal);
+  return decodedFrame(deps, result.bytes, mediaType, known, signal);
 }
 
 /**
- * The picture of a reported page, from the hub's answer to `read`. Nobody
- * signed it: that it is the page's is the hub's word, as with the page's name.
+ * The picture of a reported page, from the hub's answer to `read`, and whether
+ * a list of known pictures knows it. Nobody signed it: that it is the page's is
+ * the hub's word, as with the page's name.
  */
 export async function openPicture(
   read: (signal: AbortSignal) => Promise<Response>,
   decode: ImageDecoder,
+  known: boolean,
   signal: AbortSignal,
 ): Promise<Frame | null> {
   let bytes: Uint8Array;
@@ -150,13 +157,14 @@ export async function openPicture(
   } catch {
     return signal.aborted ? null : failed("unreachable");
   }
-  return decodedFrame({ decode }, bytes, "image/jpeg", signal);
+  return decodedFrame({ decode }, bytes, "image/jpeg", known, signal);
 }
 
 async function decodedFrame(
   deps: Pick<OpenDeps, "decode">,
   bytes: Uint8Array,
   mediaType: string,
+  known: boolean,
   signal: AbortSignal,
 ): Promise<Frame | null> {
   const size = headerSize(bytes, mediaType);
@@ -168,7 +176,7 @@ async function decodedFrame(
     decoded.release();
     return null;
   }
-  return { kind: "shown", image: decoded };
+  return { kind: "shown", image: decoded, ...(known && { known }) };
 }
 
 /**

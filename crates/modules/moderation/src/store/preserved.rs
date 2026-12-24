@@ -26,16 +26,18 @@ use crate::hex;
 /// Keeps `content` for the case `case_id`, decided at `decided_at`: for the
 /// 184 days in which a decision can be contested, since no six months are
 /// longer. Content the hub no longer holds leaves nothing to keep, nor does a
-/// profile or a page that is gone: nobody could contest the decision.
+/// profile or a page that is gone: nobody could contest the decision. Returns
+/// whether the case keeps something. A second call leaves the copy as it was
+/// and keeps it for the longer of the two times.
 pub(super) async fn preserve(
     conn: &mut PgConnection,
     with: &Restrictions<'_>,
     case_id: [u8; 16],
     content: &Content,
     decided_at: i64,
-) -> Result<(), Failure> {
+) -> Result<bool, Failure> {
     let Some(copy) = copy(conn, with, content).await? else {
-        return Ok(());
+        return Ok(false);
     };
     let profile = match &content.author {
         Some(author) => with.profiles.held_profile(conn, author, None).await?,
@@ -49,19 +51,22 @@ pub(super) async fn preserve(
         "handle": profile.map(|profile| profile.words.handle),
         "content": copy,
     });
-    sqlx::query("INSERT INTO moderation.preserved (case_id, until, content) VALUES ($1, $2, $3)")
-        .bind(&case_id[..])
-        .bind(decided_at.saturating_add(COMPLAINT_SECS))
-        .bind(Json(copy))
-        .execute(&mut *conn)
-        .await?;
+    sqlx::query(
+        "INSERT INTO moderation.preserved AS p (case_id, until, content) VALUES ($1, $2, $3)
+         ON CONFLICT (case_id) DO UPDATE SET until = greatest(p.until, excluded.until)",
+    )
+    .bind(&case_id[..])
+    .bind(decided_at.saturating_add(COMPLAINT_SECS))
+    .bind(Json(copy))
+    .execute(&mut *conn)
+    .await?;
     if let Named::Post(id) | Named::Story(id) = &content.named {
         with.delisting.keep_media(conn, id, case_id).await?;
     }
     if let (Some(pictures), Some(picture)) = (with.pictures, &content.picture) {
         pictures.keep(conn, picture, case_id).await?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// The words and the signed records of `content` as the hub holds them now.
@@ -197,7 +202,8 @@ pub(super) async fn release(
 
 /// Ends what the case `case_id` keeps if only orders of authorities started it
 /// and none of them is one any more. A removal as terrorist content keeps its
-/// copy, and so does a case whose keeping an owner made longer.
+/// copy, and so does a case whose keeping an owner made longer, and one of a
+/// known picture.
 pub(super) async fn release_unordered(
     conn: &mut PgConnection,
     delisting: &dyn MediaDelisting,
@@ -213,6 +219,7 @@ pub(super) async fn release_unordered(
         "SELECT EXISTS (
              SELECT FROM moderation.preserved p JOIN moderation.decisions d USING (case_id)
              WHERE case_id = $1 AND NOT d.terrorist AND p.until = d.decided_at + $2
+               AND NOT EXISTS (SELECT FROM moderation.known_images k WHERE k.case_id = $1)
                AND NOT EXISTS (SELECT FROM moderation.ordered n
                                JOIN moderation.orders o USING (order_id)
                                WHERE n.case_id = $1 AND o.kind = 'terrorist'
@@ -252,7 +259,7 @@ pub(crate) async fn clear_preserved(
 
 /// The case, the kind of content and the first end of what is kept of each
 /// removal of content of `account` after the case id `after`, by case id, at
-/// most [`BATCH`]. After its first end it is left out, so that nobody reads
+/// most [`BATCH`], without a removal its author may not read yet. After its first end it is left out, so that nobody reads
 /// here that an authority asked for longer.
 pub(crate) async fn export_preserved(
     conn: &mut PgConnection,
@@ -260,10 +267,11 @@ pub(crate) async fn export_preserved(
     after: &[u8],
 ) -> Result<Vec<(Vec<u8>, String, i64)>, Failure> {
     Ok(sqlx::query_as(
-        "SELECT case_id, c.kind, d.decided_at + $4
+        "SELECT case_id, c.kind, coalesce(d.told_at, d.decided_at) + $4
          FROM moderation.preserved JOIN moderation.cases c USING (case_id)
               JOIN moderation.decisions d USING (case_id)
-         WHERE c.author = $1 AND case_id > $2 AND d.decided_at + $4 > extract(epoch FROM now())
+         WHERE c.author = $1 AND case_id > $2 AND NOT d.untold
+               AND coalesce(d.told_at, d.decided_at) + $4 > extract(epoch FROM now())
          ORDER BY case_id LIMIT $3",
     )
     .bind(&account.as_bytes()[..])

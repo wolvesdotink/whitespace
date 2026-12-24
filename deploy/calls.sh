@@ -23,6 +23,7 @@ line() {
     { waiting++; if (waiting == 1 || age > oldest) oldest = age; if (waiting == 1 || age < newest) newest = age }
     END {
       if (waiting) wait = what ": " waiting ", the oldest for " oldest " minutes, the newest for " newest ". An order about terrorist content leaves 60"
+      if (what ~ /^matches/) sub(/\. An order[^;]*$/, "", wait)
       print host ": " wait (waiting && away ? "; " : "") away
     }' "$1"
 }

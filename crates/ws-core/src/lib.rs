@@ -56,6 +56,8 @@
 //!   header with the hub directory key that the directory module holds.
 //! - [`migrate`](crate::migrate()): each module owns the Postgres schema
 //!   named after it and migrates it independently of the others.
+//! - [`ModerationScanner`]: how the media module asks a list of known
+//!   pictures of child abuse about a picture.
 //! - [`CommentReviewer`]: how the comments module asks a reviewer about
 //!   the manner of a comment, which the binaries hand it.
 //! - [`PushProvider`]: how the notifications module wakes a device through
@@ -157,6 +159,7 @@ mod event;
 mod export;
 mod failure;
 mod hex;
+mod known_images;
 mod limit;
 mod message_tagger;
 mod migrate;
@@ -214,6 +217,11 @@ pub use export::{
 };
 pub use failure::{Failure, RefusalCode};
 pub use hex::{hex, parse_hex};
+#[cfg(any(test, feature = "testing"))]
+pub use known_images::TestList;
+pub use known_images::{
+    KnownImage, MatchedImage, ModerationScanner, ScannerError, ScannerFuture, ShowsImage,
+};
 pub use limit::{
     AccountLimit, LIMIT_CLASS_EXTENSION, LimitClass, OpenToClosed, OpenToPaused, OpenToSuspended,
     RATE_LIMITED, RateLimited, UnknownLimitClass, classify, limited, open_to_closed,

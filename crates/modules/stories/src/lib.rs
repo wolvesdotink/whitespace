@@ -66,9 +66,9 @@ use sqlx::PgConnection;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AppState, KeyDirectory, LookupFuture, ManifestUse, ManifestUsers, Migration,
-    Module, Subscription, Task,
+    Module, ShowsImage, Subscription, Task,
 };
-use ws_protocol::ContentId;
+use ws_protocol::{AccountId, ContentId};
 
 pub use bodies::{
     DisplayHints, FollowedStories, FollowedStory, NewStory, StoryDirectory, StoryOrder, StoryPage,
@@ -146,6 +146,23 @@ impl<P: ManifestUsers> ManifestUsers for ChainedManifestUsers<P> {
                 Some(manifest) => Ok(Some(manifest)),
                 None => Ok(store::manifest_of(conn, content_id).await?),
             }
+        })
+    }
+
+    fn contents<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, Vec<(ShowsImage, AccountId)>> {
+        Box::pin(async move {
+            let mut contents = self.posts.contents(conn, manifest_id).await?;
+            let stories = store::stories_of(conn, manifest_id).await?;
+            contents.extend(
+                stories
+                    .into_iter()
+                    .map(|(id, by)| (ShowsImage::Story(id), by)),
+            );
+            Ok(contents)
         })
     }
 }

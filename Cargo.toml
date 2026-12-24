@@ -149,6 +149,7 @@ ws-process = { path = "crates/ws-process" }
 ws-protocol = { path = "crates/ws-protocol" }
 ws-reviewer-http = { path = "crates/ws-reviewer-http" }
 ws-s3 = { path = "crates/ws-s3" }
+ws-shield = { path = "crates/ws-shield" }
 ws-storage = { path = "crates/ws-storage" }
 ws-storage-http = { path = "crates/ws-storage-http" }
 ws-web-push = { path = "crates/ws-web-push" }

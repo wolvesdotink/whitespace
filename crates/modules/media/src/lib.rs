@@ -96,6 +96,14 @@
 //! viewers get the photos there through the hub, and [`write_relayed`] reports
 //! what that sent.
 //!
+//! # Known pictures
+//!
+//! A hub with a [`ws_core::ModerationScanner`]
+//! ([`HostedMedia::with_known_images`]) asks a list of known pictures of child
+//! abuse about each picture it scans, with fingerprints alone, and
+//! [`ask_about_waiting_pictures`] asks again when the list gave no answer. A
+//! picture on the list is served to nobody ([`withheld`]).
+//!
 //! # Account deletion
 //!
 //! The module handles `identity.account_deleted`: the handler removes the
@@ -121,8 +129,8 @@
 //!
 //! - Manifests with an AVIF or HEIC image, which the hub refuses with
 //!   `media_type_not_supported`.
-//! - A scan of what an image or a video shows (moderation). The scans check
-//!   the structure, the limits and the metadata.
+//! - A scan of what a video shows (moderation). The scans check the structure,
+//!   the limits and the metadata.
 //! - Previews in the feed (posts section 10.4).
 //! - Videos and sound on storage nodes.
 //! - Usage metering.
@@ -168,6 +176,7 @@ mod export;
 mod hooks;
 mod hosted;
 mod keys;
+mod known;
 mod nodes;
 mod peaks;
 mod photos;
@@ -202,6 +211,7 @@ pub use hosted::{
     MIN_LEASE_TERM_SECS, ProviderStorage, ScanSize, SettingsError, StorageFailure, StorageFuture,
 };
 pub use keys::{GrantKey, parse_grant_verifying_key};
+pub use known::withheld;
 pub use nodes::{NodeAccess, NodeFuture, Nodes, check_nodes, renew_node_leases};
 pub use photos::{PHOTO_POLL_SECS, make_next_photo_versions};
 pub use records::{Delister, MediaRecords};
@@ -213,7 +223,7 @@ pub use routes::{
     BODY_LIMIT_BYTES, ConnectBody, GrantBody, GrantView, ManifestView, NO_STORE, NewManifest,
     NodeView, ObjectView, OwnNodeView, PictureView, ReceiptView, ScanView,
 };
-pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner, scans};
+pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner, Shown, scans};
 pub use store::preserved::{Preserved, preserved};
 pub use store::{
     GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH, RENEW_MARGIN_SECS,
@@ -352,6 +362,21 @@ impl Module for Media {
                 "pictures of pages",
                 include_str!("../migrations/0020_pictures.sql"),
             ),
+            Migration::new(
+                21,
+                "what a list of known pictures said",
+                include_str!("../migrations/0021_known_images.sql"),
+            ),
+            Migration::new(
+                22,
+                "known pictures whose posts are withheld",
+                include_str!("../migrations/0022_known_images_held.sql"),
+            ),
+            Migration::new(
+                23,
+                "known pictures of pages",
+                include_str!("../migrations/0023_known_pictures.sql"),
+            ),
         ]
     }
 
@@ -379,7 +404,30 @@ impl Module for Media {
     }
 }
 
-/// Why [`renew_leases`] or [`check_nodes`] failed.
+/// How often the binary should call [`ask_about_waiting_pictures`].
+pub const ASK_AGAIN_SECS: u64 = 300;
+
+/// Asks the list of known pictures again about each picture for which it gave
+/// no answer, until it gives none, which a hub without a list does not. Then
+/// withholds what people published before the list knew a picture of it.
+///
+/// # Errors
+///
+/// A [`RenewError`] if the database fails.
+pub async fn ask_about_waiting_pictures(state: &AppState) -> Result<(), RenewError> {
+    let failed = |failure: error::Failure| RenewError(format!("{failure:?}"));
+    let list = state.extension::<HostedMedia>();
+    if let Some(list) = list.and_then(|hosted| hosted.known.as_ref()) {
+        known::ask_waiting(state.pool(), list)
+            .await
+            .map_err(failed)?;
+    }
+    known::hold_matched(state).await.map_err(failed)?;
+    known::hold_pictures(state).await.map_err(failed)
+}
+
+/// Why [`renew_leases`], [`check_nodes`] or [`ask_about_waiting_pictures`]
+/// failed.
 #[derive(Debug)]
 pub struct RenewError(String);
 

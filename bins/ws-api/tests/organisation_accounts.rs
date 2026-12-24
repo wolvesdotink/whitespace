@@ -16,7 +16,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments::{comment, comment_id, review, send};
 use common::devices::{self, Device, Setup, hex, manual_registry};
 use common::reports::{Site, id, removal, removed, reversed, text};
-use common::storage::{PROVIDER, TempDir, grant_body, manifest, photo_post, upload};
+use common::storage::{PROVIDER, TempDir, grant_body, manifest, photo_post, set_picture, upload};
 use common::{LEGAL_TEXTS, Reply, get, hub, lock_waiters, relay, run_outbox, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -1671,6 +1671,24 @@ async fn an_organisation_keeps_what_its_editors_upload(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn an_organisation_reads_that_the_picture_of_its_page_waits(pool: PgPool) {
+    let (site, _hosted, _dir) = storing(&pool, Arc::default()).await;
+    let org = with_account(&site).await;
+    let picture = common::images::jpeg(64, 64, 1);
+    let named = ContentId::of(&picture);
+    let known = "INSERT INTO media.known_images (content_id, state, list, category, exact)
+                 VALUES ($1, 'match', 'test list', 'test', true)";
+    let known = sqlx::query(known).bind(named.to_bytes().to_vec());
+    known.execute(&pool).await.unwrap();
+    worked(&set_picture(&site.setup, &site.owner, &id(&org), &picture).await);
+    let passed = ws_media::ask_about_waiting_pictures(&site.setup.state).await;
+    passed.unwrap_or_else(|err| panic!("{err}"));
+    let held = of_org("/moderation/held", &org);
+    let held = site.own(&site.owner, &held).await["held"].clone();
+    assert_eq!(held[0]["picture"], named.to_text(), "{held}");
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_node_is_an_organisations_once_an_owner_connects_it_as_such(pool: PgPool) {
     let node_access = Arc::new(AnyNode::default());
     let (site, _hosted, _dir) = storing(&pool, node_access.clone()).await;
@@ -2531,6 +2549,7 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     "GET /comments/mine",
     "GET /comments/withheld/{comment_id}",
     "GET /comments/{comment_id}",
+    "GET /moderation/held",
     "GET /moderation/reports",
     "GET /moderation/statements",
     "POST /moderation/open-reports/state",
@@ -3992,6 +4011,7 @@ const NO_READ_OF_ANOTHERS_STORY: &[&str] = &[
     "GET /notifications/mine",
     // What the caller reported, or a decision about it.
     "GET /moderation/reports",
+    "GET /moderation/held",
     "GET /moderation/statements",
     "POST /moderation/open-reports/state",
     // For moderators, about a case or an order.

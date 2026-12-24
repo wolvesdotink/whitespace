@@ -1232,7 +1232,8 @@ async fn answer(
 /// verifies it as any post. That route still answers `post_not_found` for
 /// it, to everyone: a withheld post is never served under the address
 /// everyone asks. A post id the caller did not write, one that is
-/// published, deleted or never existed, and a withheld post the hub may
+/// published, deleted or never existed, one that waits for a check by a
+/// person (`GET /moderation/held`), and a withheld post the hub may
 /// not serve for a reason of its keys or its manifest all get the same
 /// 404. The read writes nothing.
 ///
@@ -1302,6 +1303,12 @@ async fn get_withheld_post(
     pick(signed.query_pairs(), [b"organisation"])?;
     no_body(signed.body())?;
     let whose = reading_member(&state, &signed, ActingRole::Admin).await?;
+    let unknown = || {
+        Failure::refuse(
+            Code::PostNotFound,
+            "No post of the caller with this id is withheld.",
+        )
+    };
     let mut found = None;
     for _ in 0..READ_ATTEMPTS {
         let (served, case) = store::read_withheld(
@@ -1314,18 +1321,18 @@ async fn get_withheld_post(
             &post_id,
         )
         .await?
-        .ok_or_else(|| {
-            Failure::refuse(
-                Code::PostNotFound,
-                "No post of the caller with this id is withheld.",
-            )
-        })?;
+        .ok_or_else(unknown)?;
         if let Some(answers) = directory_answers(&state, &served, None).await? {
             found = Some((served, case, answers));
             break;
         }
     }
     let (served, case, directory) = found.ok_or(Failure::Busy)?;
+    let mut conn = state.pool().acquire().await?;
+    if !cases(&state)?.told(&mut conn, case).await? {
+        return Err(unknown());
+    }
+    drop(conn);
     Ok(Json(WithheldPostAnswer {
         answer: answer(&state, &served, directory).await?,
         case_id: text::hex(&case),

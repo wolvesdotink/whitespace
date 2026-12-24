@@ -27,6 +27,7 @@ const NUMBERS: components["schemas"]["TransparencyNumbers"] = {
     illegal_from_a_newer_hub: 100,
   }),
   decisions: tally(51, {}, 10_800),
+  known_images: tally(12, { confirmed: 7, refuted: 5 }),
   measures: tally(null),
   complaints: tally(12, { author: 7, reporter: 5 }),
   complaint_decisions: tally(28, { author_stands: 11, author_reversed: 9, reporter_stands: 8 }),
@@ -79,6 +80,9 @@ it("tells the newest year in words, and another one a press away", async () => {
     "Hate (against the guidelines)",
   ]);
   expect(reports.getAllByTestId("cost-amount")[0]).toHaveTextContent("1,100");
+  const decisions = await part("decisions");
+  expect(decisions.getByText(/^12 cases were decided after a match with a list/)).toBeOnTheScreen();
+  expect(decisions.getByText("The match was wrong")).toBeOnTheScreen();
   const complaints = await part("complaints");
   expect(complaints.getByText(/ 9 of these 28 complaints changed the/)).toBeOnTheScreen();
   // A complaint can be about the ground of a removal, so its outcome says nothing of what is up.

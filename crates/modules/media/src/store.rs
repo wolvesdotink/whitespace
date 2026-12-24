@@ -427,7 +427,7 @@ use crate::hosted::{
 };
 use crate::keys::GrantKey;
 use crate::nodes::Node;
-use crate::scan::{self, Verdict};
+use crate::scan::{self, Shown, Verdict};
 use crate::text;
 use crate::video::VIDEO_TYPES;
 
@@ -529,7 +529,10 @@ pub(crate) fn account_lock_key(account: &AccountId) -> i32 {
 
 /// Takes the advisory lock of `manifest_id`, exclusively, for the rest of
 /// the transaction.
-async fn lock_manifest(conn: &mut PgConnection, manifest_id: &ContentId) -> Result<(), Failure> {
+pub(crate) async fn lock_manifest(
+    conn: &mut PgConnection,
+    manifest_id: &ContentId,
+) -> Result<(), Failure> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
         .bind(MANIFEST_LOCK_CLASS)
         .bind(manifest_lock_key(manifest_id))
@@ -1610,7 +1613,7 @@ fn verdict_key(
         id: entry.id(),
         size: text::u64_to_db(size.get())?,
         media_type: i32::from(entry.media_type().code()),
-        scanner: hosted.scanner.version().to_owned(),
+        scanner: hosted.verdicts_of(),
     };
     Ok(Some((key, size)))
 }
@@ -1659,18 +1662,24 @@ async fn scan_in_turn(
         Fetched::SizeMismatch => return Ok(Scanned::SizeMismatch),
         Fetched::HashMismatch => return Ok(Scanned::HashMismatch),
     };
-    let (verdict, shown) = scan_bytes(&job.hosted, bytes, job.image).await?;
-    let hints = shown.as_ref().map(|(hints, _)| hints);
+    let (verdict, shown) =
+        scan_bytes(&job.pool, &job.hosted, &job.key.id, bytes, job.image).await?;
+    let hints = shown.as_ref().map(|shown| &shown.hints);
     keep_verdict(&job.pool, &job.key, verdict, hints).await?;
     Ok(Scanned::Verdict(verdict))
 }
 
-/// Scans `bytes` on a blocking thread. The caller holds a scan slot.
+/// Scans `bytes`, the picture `id`, on a blocking thread, and asks the list of
+/// known pictures about one it accepts, if the hub has a list. Every picture
+/// passes here, and its verdict is kept after this returned. The caller holds a
+/// scan slot.
 async fn scan_bytes(
+    pool: &PgPool,
     hosted: &HostedMedia,
+    id: &ContentId,
     bytes: Vec<u8>,
     image: ImageType,
-) -> Result<(Verdict, Option<(DisplayHints, Preview)>), Failure> {
+) -> Result<(Verdict, Option<Shown>), Failure> {
     let scanner = Arc::clone(&hosted.scanner);
     let answer = tokio::task::spawn_blocking(move || scanner.scan(&bytes, image))
         .await
@@ -1679,7 +1688,11 @@ async fn scan_bytes(
         error!(detail, "media: the scanner met a defect of its own");
         Failure::Internal("the scanner met a defect")
     })?;
-    Ok((verdict, answer.ok()))
+    let shown = answer.ok();
+    if let (Some(list), Some(shown)) = (&hosted.known, &shown) {
+        list.check(pool, id, &shown.fingerprints).await?;
+    }
+    Ok((verdict, shown))
 }
 
 /// What a kept verdict is kept under, see [`crate::scan`].

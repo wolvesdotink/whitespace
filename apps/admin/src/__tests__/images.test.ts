@@ -11,7 +11,7 @@ import type {
 } from "@whitespace/crypto";
 import { png, pngClaiming } from "@whitespace/crypto/test-png";
 import type { DecodedImage } from "@whitespace/crypto/web-decoder";
-import { delistedOf, type Frame, openImage, readOriginal } from "../moderation/images";
+import { delistedOf, type Frame, openImage, openPicture, readOriginal } from "../moderation/images";
 import type { Decision, StoryShown } from "../moderation/words";
 
 const HUB = "http://127.0.0.1:4000";
@@ -177,12 +177,26 @@ const webp = new Uint8Array(30);
 webp.set(Buffer.from("RIFF\0\0\0\0WEBPVP8L\0\0\0\0"));
 webp.set([0x2f, 3, 0xc0, 0, 0], 20);
 
-test.each<[string, DownloadResult, () => Promise<Uint8Array | null>, Frame]>([
+test.each<[string, DownloadResult, () => Promise<Uint8Array | null>, Frame, boolean?]>([
   [
     "an image the hub does not hold shows as the hub's preview",
     notServed(attempt("status", 404)),
     async () => webp,
     { kind: "shown", image: decoded, preview: true },
+  ],
+  [
+    "a picture that a list knows is marked, to show grey and blurred at first",
+    bytes(png(4, 4, 1)),
+    async () => null,
+    { kind: "shown", image: decoded, known: true },
+    true,
+  ],
+  [
+    "so is the preview of one",
+    notServed(attempt("status", 404)),
+    async () => webp,
+    { kind: "shown", image: decoded, known: true, preview: true },
+    true,
   ],
   [
     "without a preview it says so",
@@ -202,7 +216,7 @@ test.each<[string, DownloadResult, () => Promise<Uint8Array | null>, Frame]>([
     async () => webp,
     failed("altered"),
   ],
-])("%s", async (_, result, preview, expected) => {
+])("%s", async (_, result, preview, expected, known = false) => {
   const deps = {
     download: async () => result,
     addresses: async () => [HUB],
@@ -210,8 +224,23 @@ test.each<[string, DownloadResult, () => Promise<Uint8Array | null>, Frame]>([
     decode: async () => decoded,
     types: ["image/png"],
     preview,
+    known: new Set(known ? [image.original] : []),
   };
   expect(await openImage(deps, image, new AbortController().signal)).toEqual(expected);
+});
+
+test("the picture of a page that a list knows is marked too", async () => {
+  // The header of a JPEG image of 64 by 64 pixels.
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 64, 0, 64, 1, 1, 0x11, 0]);
+  const open = (known: boolean) =>
+    openPicture(
+      async () => new Response(jpeg),
+      async () => decoded,
+      known,
+      new AbortController().signal,
+    );
+  expect(await open(true)).toEqual({ kind: "shown", image: decoded, known: true });
+  expect(await open(false)).toEqual({ kind: "shown", image: decoded });
 });
 
 const post = (delisted: string[]): PostRead => ({

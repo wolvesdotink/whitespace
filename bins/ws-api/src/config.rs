@@ -34,6 +34,7 @@
 //! | `WS_STRIPE_KEY`, `WS_STRIPE_WEBHOOK_SECRETS`, `WS_STRIPE_LIVE`, `WS_PAYMENTS_APP_URL` | unset: no payments | The payment provider. See [`Config::payments`] |
 //! | `WS_PAYMENTS_ALSO` | unset: none | What is open besides one gift to a person. See [`Config::payments`] |
 //! | `WS_PAYMENTS_GIVER_CAP_CENTS`, `WS_PAYMENTS_RECIPIENT_CAP_CENTS`, `WS_PAYMENTS_RESERVE_CENTS`, `WS_PAYMENTS_PAYOUT_FROM_CENTS` | 25000, 100000, 50000, 2500 | The limits of payments. See [`Config::payments`] |
+//! | `WS_SHIELD_USER`, `WS_SHIELD_PASSWORD` | unset: no list is asked | The access to a list of known pictures of child abuse. See [`Config::shield`] |
 
 //!
 //! Hosted storage, see [`HostedConfig`]. With none of the twelve settings
@@ -76,6 +77,7 @@ use ws_identity::SignUp;
 use ws_media::{GrantKey, Transcoders};
 use ws_protocol::identity::Audience;
 use ws_protocol::{KeyId, ProviderId, UnixTime, check_base_url};
+use ws_shield::Shield;
 use ws_stories::VideoStories;
 use zeroize::Zeroizing;
 
@@ -589,6 +591,10 @@ pub struct Config {
     /// `WS_TRANSCODER_URLS`: the servers that make smaller versions of videos.
     /// `None` leaves each video as it was uploaded.
     pub transcoders: Option<Transcoders>,
+    /// `WS_SHIELD_USER` and `WS_SHIELD_PASSWORD`: the list of known pictures of
+    /// child abuse that the hub asks about each picture in hosted storage. Both
+    /// or none, and only with hosted storage. `None` asks nobody.
+    pub shield: Option<Shield>,
 }
 
 /// The path the hub serves its hosted provider under. The base URL must
@@ -701,13 +707,15 @@ impl Config {
         let media_key = media_key(vars, &root_key)?;
         let legal_texts = legal_texts(vars)?;
         let payments = Payments::from_vars(vars, legal_texts.as_ref())?;
+        let hosted = hosted(vars, grant_key.as_ref(), &media_key)?;
         Ok(Self {
             common,
             audience,
             certificates,
             directory_key: directory_key(vars, &root_key)?,
             franking_keys: franking_keys(vars, &root_key)?,
-            hosted: hosted(vars, grant_key.as_ref(), &media_key)?,
+            shield: shield(vars, hosted.is_some())?,
+            hosted,
             media_key,
             grant_key: grant_key.map(|key| key.verifying_key().clone()),
             providers: providers(vars)?,
@@ -757,6 +765,44 @@ fn transcoders(vars: &Vars<'_>) -> Result<Option<Transcoders>, ConfigError> {
             })
         })
         .transpose()
+}
+
+const SHIELD_USER: &str = "WS_SHIELD_USER";
+const SHIELD_PASSWORD: &str = "WS_SHIELD_PASSWORD";
+
+/// The list to ask. An operator who sets a part of it, or sets it on a hub
+/// that looks at no picture, would believe that it is asked.
+fn shield(vars: &Vars<'_>, hosted: bool) -> Result<Option<Shield>, ConfigError> {
+    let refused = |var, reason: &str| ConfigError {
+        var,
+        reason: reason.to_owned(),
+    };
+    let password = vars.get(SHIELD_PASSWORD).map(Zeroizing::new);
+    let (user, password) = match (vars.get(SHIELD_USER), password) {
+        (None, None) => return Ok(None),
+        (Some(user), Some(password)) => (user, password),
+        (Some(_), None) => {
+            return Err(refused(
+                SHIELD_PASSWORD,
+                "is not set, and WS_SHIELD_USER is",
+            ));
+        }
+        (None, Some(_)) => {
+            return Err(refused(
+                SHIELD_USER,
+                "is not set, and WS_SHIELD_PASSWORD is",
+            ));
+        }
+    };
+    if !hosted {
+        return Err(refused(
+            SHIELD_USER,
+            "is set, but the hub asks about the pictures in hosted storage, which is off",
+        ));
+    }
+    Shield::new(&user, &password)
+        .map(Some)
+        .map_err(|err| refused(SHIELD_USER, &err.to_string()))
 }
 
 const FIRST_OWNER_KEY: &str = "WS_STAFF_FIRST_OWNER_KEY";
@@ -2510,6 +2556,30 @@ mod tests {
             (BASE_URL, HUB_URL),
             (GRANT_KEY_SEED, GRANT_SEED),
         ]
+    }
+
+    /// Half a setting, or one without hosted storage, would leave the operator
+    /// in the belief that a list is asked.
+    #[test]
+    fn a_list_of_known_pictures_is_asked_with_its_whole_access_alone() {
+        let storage = with_storage_pairs();
+        let bare = vec![("DATABASE_URL", URL)];
+        let (user, password) = ((SHIELD_USER, "hub"), (SHIELD_PASSWORD, "pass word"));
+        let read = |base: &[(&'static str, &'static str)], set: &[(&'static str, &'static str)]| {
+            parse(&[base, set].concat())
+        };
+        assert!(read(&storage, &[]).unwrap().shield.is_none());
+        let config = read(&storage, &[user, password]).unwrap();
+        assert!(config.shield.is_some());
+        assert!(!format!("{config:?}").contains("pass word"));
+        for (base, set, named) in [
+            (&storage, &[user][..], SHIELD_PASSWORD),
+            (&storage, &[password][..], SHIELD_USER),
+            (&storage, &[(SHIELD_USER, "a:b"), password][..], SHIELD_USER),
+            (&bare, &[user, password][..], SHIELD_USER),
+        ] {
+            assert_eq!(read(base, set).unwrap_err().var, named);
+        }
     }
 
     #[test]

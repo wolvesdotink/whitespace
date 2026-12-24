@@ -374,7 +374,9 @@ pub async fn claim(config: &HostedConfig, pool: PgPool) -> Result<Claimed, Hoste
         .map_err(|err| storage(&err))?;
     Ok(Claimed {
         pool,
-        state: state.renewed_by(config.provider_id, ws_media::renewed_objects),
+        state: state
+            .renewed_by(config.provider_id, ws_media::renewed_objects)
+            .withheld_by(ws_media::withheld),
         backend,
         claim,
         first_step_pause: FIRST_STEP_PAUSE,

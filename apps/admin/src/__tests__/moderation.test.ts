@@ -115,6 +115,11 @@ test.each([
     "Order of an authority, without a deadline. Post. Opened Jan 1, 2026, 12:00 AM. 1 report. Reported as: spam.",
   ],
   [
+    "a match with a list of known pictures",
+    { ...summary(0, true, "story", "scan"), categories: [] },
+    "Story with a picture from a list of known pictures of child abuse. Opened Jan 1, 2026, 12:00 AM. 0 reports.",
+  ],
+  [
     "an appeal of a comment",
     summary(0, false, "comment", "appeal"),
     "Appeal: the comment's writer asks for a second look. Opened Jan 1, 2026, 12:00 AM.",

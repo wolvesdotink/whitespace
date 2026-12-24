@@ -22,6 +22,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use tokio::sync::mpsc::Receiver;
+use ws_core::ModerationScanner;
 use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, MAX_OBJECT_SIZE};
 use ws_protocol::{AccountId, ContentId, ObjectVerifier, ProviderId, check_base_url};
 use ws_storage::{
@@ -30,6 +31,7 @@ use ws_storage::{
 };
 
 use crate::keys::GrantKey;
+use crate::known::List;
 use crate::scan::{ImageScanner, SCAN_SLOTS, ScanGate, Scanner};
 
 /// A future of a [`HostedStorage`] method.
@@ -478,6 +480,7 @@ pub struct HostedMedia {
     pub(crate) limits: Limits,
     pub(crate) scanner: Arc<dyn Scanner>,
     pub(crate) scans: Arc<ScanGate>,
+    pub(crate) known: Option<List>,
 }
 
 impl HostedMedia {
@@ -513,6 +516,7 @@ impl HostedMedia {
             limits,
             scanner: Arc::new(ImageScanner::new()),
             scans: ScanGate::new(NonZeroUsize::new(SCAN_SLOTS).unwrap_or(NonZeroUsize::MIN)),
+            known: None,
         })
     }
 
@@ -522,6 +526,21 @@ impl HostedMedia {
         self.scanner = scanner;
         self.scans = ScanGate::new(slots);
         self
+    }
+
+    /// The same hosted storage, asking `list` about every picture before it
+    /// keeps a verdict of it. What was scanned without a list is scanned and
+    /// asked about at its next registration, and not before.
+    #[must_use]
+    pub fn with_known_images(mut self, list: Arc<dyn ModerationScanner>) -> Self {
+        self.known = Some(List::new(list));
+        self
+    }
+
+    /// The name the verdicts of this hub are kept under.
+    pub(crate) fn verdicts_of(&self) -> String {
+        let asked = if self.known.is_some() { " known" } else { "" };
+        format!("{}{asked}", self.scanner.version())
     }
 
     /// The hosted provider's id.
@@ -559,6 +578,7 @@ impl fmt::Debug for HostedMedia {
             .field("limits", &self.limits)
             .field("scanner", &self.scanner)
             .field("scans", &self.scans)
+            .field("asks_a_list", &self.known.is_some())
             .finish()
     }
 }

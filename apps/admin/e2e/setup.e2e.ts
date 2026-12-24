@@ -2239,6 +2239,22 @@ test("a moderator plays the video of a reported story, whose pieces come through
   await expect(page.locator("video")).toHaveJSProperty("ended", true);
   await expect(page.getByTestId("unseen")).toHaveCount(0);
   await checkStep(page, "reported video story, played", shoot);
+
+  // Once a list knows the video's picture, play comes only after the picture showed clearly.
+  const content_id = pieces()[0]?.line.split("/images/")[1];
+  await page.route(`**/moderation/cases/${caseId}`, async (route) => {
+    const response = await route.fetch();
+    const known_images = [{ content_id, list: "A list", category: "A category", exact: true }];
+    await route.fulfill({ response, json: { ...(await response.json()), known_images } });
+  });
+  await page.reload();
+  await button("case.recording_show").click();
+  await expect(page.getByTestId("recording-1").locator("img")).toBeVisible();
+  await expect(page.getByText(en["case.recording_known"])).toBeVisible();
+  await expect(button("player.start")).toHaveCount(0);
+  await checkStep(page, "reported video story, known", shoot);
+  await button("case.recording_clear").click();
+  await expect(button("player.start").last()).toBeVisible();
   expect(pieces().length).toBeGreaterThan(1);
   expect(pieces().every(({ signed }) => signed)).toBe(true);
   expect(violations).toEqual([]);

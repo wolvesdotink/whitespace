@@ -304,6 +304,12 @@ pub enum StaffAction {
     OrderAnswer,
     /// An owner published the transparency numbers of a finished year.
     TransparencyPublish,
+    /// An owner let the author of a removal read it, whose pictures are those
+    /// that a list of known pictures knows.
+    MatchTell,
+    /// A moderator asked to see a picture of a case that a list of known pictures
+    /// knows. The entry commits before the hub answers the picture.
+    MatchView,
 }
 
 impl StaffAction {
@@ -348,6 +354,8 @@ impl StaffAction {
         StaffAction::OrderEnter,
         StaffAction::OrderAnswer,
         StaffAction::TransparencyPublish,
+        StaffAction::MatchTell,
+        StaffAction::MatchView,
     ];
 
     /// The stable name of the action, as the log stores and answers it.
@@ -392,6 +400,8 @@ impl StaffAction {
             StaffAction::OrderEnter => "order_enter",
             StaffAction::OrderAnswer => "order_answer",
             StaffAction::TransparencyPublish => "transparency_publish",
+            StaffAction::MatchTell => "match_tell",
+            StaffAction::MatchView => "match_view",
         }
     }
 }
@@ -453,11 +463,13 @@ impl StaffAction {
             | StaffAction::AccountExport
             | StaffAction::AccountDelete
             | StaffAction::TransparencyPublish
+            | StaffAction::MatchTell
             | StaffAction::KeptExport
             | StaffAction::KeptExtend => Permission::ManageStaff,
             StaffAction::OrderEnter
             | StaffAction::OrderAnswer
             | StaffAction::CaseRead
+            | StaffAction::MatchView
             | StaffAction::CaseDecide
             | StaffAction::MediaDelist
             | StaffAction::AccountSuspend

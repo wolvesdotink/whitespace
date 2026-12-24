@@ -7,13 +7,14 @@
 use sqlx::PgConnection;
 use ws_core::{
     AppState, ConnectedNodes, DerivationView, HeldPicture, LookupError, LookupFuture,
-    ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting, NodeAddress, ObjectHints,
-    PagePictures, Recording,
+    ManifestReceipt, ManifestRecords, ManifestUsers, MatchedImage, MediaDelisting, NodeAddress,
+    ObjectHints, PagePictures, Recording,
 };
 use ws_protocol::{AccountId, ContentId, ProviderId};
 
 use crate::error::Failure;
 use crate::hosted::HostedMedia;
+use crate::known;
 use crate::routes::{derivation_views, directory};
 use crate::store::{self, nodes, photos, pictures, preserved, previews};
 
@@ -137,6 +138,14 @@ impl ManifestRecords for MediaRecords {
         manifest_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<(ContentId, ContentId)>> {
         Box::pin(async move { store::delisted(conn, manifest_ids).await.map_err(lookup) })
+    }
+
+    fn matched_images<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, Vec<MatchedImage>> {
+        Box::pin(async move { known::matched(conn, manifest_id).await.map_err(lookup) })
     }
 }
 
@@ -263,5 +272,13 @@ impl<U: ManifestUsers> MediaDelisting for Delister<U> {
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move { preserved::release(conn, case_id).await.map_err(lookup) })
+    }
+
+    fn refute_images<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        images: &'a [ContentId],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move { known::refute(conn, images).await.map_err(lookup) })
     }
 }

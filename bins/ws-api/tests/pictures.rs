@@ -108,6 +108,29 @@ impl Site {
         verified.execute(self.setup.state.pool()).await.unwrap();
     }
 
+    /// A list of known pictures knows `picture` from now on.
+    async fn knows(&self, picture: &[u8]) {
+        let sql = "INSERT INTO media.known_images (content_id, state, list, category, exact)
+                   VALUES ($1, 'match', 'test list', 'test', true)";
+        let known = sqlx::query(sql).bind(ContentId::of(picture).to_bytes().to_vec());
+        known.execute(self.setup.state.pool()).await.unwrap();
+    }
+
+    /// The open cases, after what the worker does every five minutes.
+    async fn held_cases(&self) -> Vec<Value> {
+        let passed = ws_media::ask_about_waiting_pictures(&self.setup.state).await;
+        passed.unwrap_or_else(|err| panic!("{err}"));
+        let queue = self.staff("GET", "/moderation/cases", None).await;
+        queue["cases"].as_array().unwrap().clone()
+    }
+
+    /// The pictures that the owner reads as waiting.
+    async fn waiting(&self) -> Vec<Value> {
+        let list = self.own(&self.owner, "/moderation/held").await;
+        let held = list["held"].as_array().unwrap().iter();
+        held.map(|entry| entry["picture"].clone()).collect()
+    }
+
     /// The bytes the case `case_id` shows its moderator for `picture`.
     async fn evidence(&self, case_id: &str, picture: &[u8]) -> Option<Vec<u8>> {
         let path = format!("/moderation/cases/{case_id}/images/{}", named(picture));
@@ -390,4 +413,157 @@ async fn a_picture_that_was_replaced_stays_as_long_as_its_case_needs_it(pool: Pg
     assert_eq!(site.evidence(&case, &first).await, None);
     let again = set_picture(&site.setup, &site.owner, &page, &first).await;
     again.assert_problem(StatusCode::CONFLICT);
+}
+
+/// Before and after the match, for each kind of page.
+#[sqlx::test(migrations = false)]
+async fn a_known_picture_of_a_page_shows_to_nobody_until_a_person_says_that_it_is_none(
+    pool: PgPool,
+) {
+    let (site, _hosted, _dir) = start(&pool).await;
+    site.has_profile().await;
+    let (owner, person) = (&site.owner, id(&site.owner));
+    let organisation = site.page("/organisations").await;
+    let project = site.page("/projects").await;
+    let pages = [
+        (&person, json!({"kind": "profile", "author": person})),
+        (
+            &organisation,
+            json!({"kind": "organisation", "author": null, "organisation_id": organisation}),
+        ),
+        (
+            &project,
+            json!({"kind": "project", "author": null, "project_id": project}),
+        ),
+    ];
+    for (at, (page, content)) in pages.iter().enumerate() {
+        let seed = u8::try_from(at).unwrap() * 10;
+        let (first, second) = (jpeg(64, 64, seed + 1), jpeg(64, 64, seed + 2));
+        site.sets(owner, page, &first).await;
+        assert!(site.member_reads(owner, page, &first).await);
+        site.knows(&first).await;
+        assert!(!site.member_reads(owner, page, &first).await);
+        for picture in [&first, &second] {
+            if picture == &second {
+                site.knows(picture).await;
+                site.sets(owner, page, picture).await;
+            }
+            let cases = site.held_cases().await;
+            assert_eq!(cases.len(), 1, "{cases:?}");
+            assert_eq!(cases[0]["started_by"], "scan");
+            assert_eq!(&cases[0]["content"], content);
+            if picture == &second {
+                // The page takes it again as any other, and it stays with its case.
+                site.sets(owner, page, picture).await;
+                assert_eq!(site.held_cases().await, cases);
+            }
+            assert!(!site.member_reads(owner, page, picture).await);
+            let case = text(&cases[0]["case_id"]);
+            let path = format!(
+                "/moderation/cases/{case}/images/{}?known=true",
+                named(picture)
+            );
+            let by = (&site.moderator, site.moderator_id.as_str());
+            let bytes = staff_reply(&site.setup, by, "GET", &path, None).await;
+            assert_eq!(&bytes.body[..], &picture[..]);
+
+            let no_action = json!({"outcome": "no_action", "explanation": "It shows a lake.",
+                                   "known_images": [named(picture)]});
+            site.decide(&case, no_action).await;
+            assert!(site.member_reads(owner, page, picture).await);
+            assert!(site.held_cases().await.is_empty());
+        }
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn whose_picture_is_known_reads_nothing_of_its_removal_until_an_owner_says_so(pool: PgPool) {
+    let (site, _hosted, _dir) = start(&pool).await;
+    site.has_profile().await;
+    let (owner, person) = (&site.owner, id(&site.owner));
+    let organisation = site.page("/organisations").await;
+    let told = async || {
+        site.run_outbox().await;
+        let list = site.own(owner, "/notifications/mine").await;
+        let list = list["notifications"].as_array().unwrap().iter();
+        let mut kinds: Vec<_> = list.map(|entry| text(&entry["about"]["kind"])).collect();
+        kinds.sort();
+        kinds
+    };
+    let mut decided = Vec::new();
+    for (page, kind, seed) in [(&person, "profile", 1), (&organisation, "organisation", 2)] {
+        let picture = jpeg(64, 64, seed);
+        site.knows(&picture).await;
+        site.sets(owner, page, &picture).await;
+        let case = text(&site.held_cases().await[0]["case_id"]);
+        let mut removal = json!({"outcome": "removed", "ground": "illegal", "law": "Section 184b",
+                                 "explanation": "It shows abuse.", "matched": true,
+                                 "known_images": [named(&picture)]});
+        let path = format!("/moderation/cases/{case}/decision");
+        if kind == "profile" {
+            removal["fields"] = json!(["display_name"]);
+        }
+        let (_, refused) = site.try_staff("POST", &path, Some(removal.clone())).await;
+        assert_eq!(refused["pointer"], "/fields", "{refused}");
+        removal["fields"] = json!(["picture"]);
+        assert!(site.decide(&case, removal).await["untold_until"].is_i64());
+        decided.push((page, kind, picture, case));
+    }
+    let statements = async |kind: &str| {
+        let list = site.own(owner, "/moderation/statements").await;
+        list[format!("{kind}_statements")].as_array().unwrap().len()
+    };
+    assert!(told().await.is_empty());
+    let profile = site.own(owner, "/profiles/me").await;
+    assert_eq!(profile["picture"], Value::Null);
+    let export = site.export(owner).await;
+    for (_, kind, picture, case) in &decided {
+        assert!(!profile.to_string().contains(case), "{profile}");
+        assert!(!export.contains(case), "{export}");
+        let mut lines = export.lines();
+        let line = lines.find(|line| line.contains(&named(picture))).unwrap();
+        let line: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(line["data"]["removed"], false, "{line}");
+        assert_eq!(statements(kind).await, 0);
+    }
+    assert_eq!(site.waiting().await, [named(&decided[0].2)]);
+    // Another picture takes its place, and it comes back as any other could.
+    for (page, _, picture, _) in &decided {
+        site.sets(owner, page, &jpeg(64, 64, 9)).await;
+        assert!(!site.waiting().await.contains(&json!(named(picture))));
+        site.sets(owner, page, picture).await;
+        assert!(site.held_cases().await.is_empty());
+        assert!(!site.member_reads(owner, page, picture).await);
+        let profile = site.own(owner, "/profiles/me").await;
+        assert_eq!(profile["picture"], Value::Null);
+    }
+    assert_eq!(site.waiting().await, [named(&decided[0].2)]);
+
+    for (page, kind, picture, case) in &decided {
+        let notice = format!("/moderation/cases/{case}/notice");
+        let (status, _) = site.try_staff("POST", &notice, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(statements(kind).await, 1);
+        let again = set_picture(&site.setup, owner, page, picture).await;
+        assert_eq!(again.json()["code"], "picture_removed");
+    }
+    assert_eq!(told().await, ["picture_removed", "profile_removed"]);
+    assert!(site.waiting().await.is_empty());
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_picture_that_is_none_the_list_knows_stays_when_other_parts_go(pool: PgPool) {
+    let (site, _hosted, _dir) = start(&pool).await;
+    site.has_profile().await;
+    let (page, picture) = (id(&site.owner), jpeg(64, 64, 1));
+    site.knows(&picture).await;
+    site.sets(&site.owner, &page, &picture).await;
+    let case = text(&site.held_cases().await[0]["case_id"]);
+    let mut removal = removed();
+    removal["fields"] = json!(["display_name"]);
+    removal["matched"] = json!(false);
+    removal["known_images"] = json!([named(&picture)]);
+    let decided = site.decide(&case, removal).await;
+    assert_eq!(decided["withheld_fields"], json!(["display_name"]));
+    assert!(site.shows(&page, &picture).await);
 }

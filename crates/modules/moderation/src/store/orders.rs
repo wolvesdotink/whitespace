@@ -148,7 +148,8 @@ pub(crate) async fn enter_order(
 
 /// The case of what an order of `kind` names as `reported`: content that is
 /// shown to people opens one or joins the open one, by the check of a report.
-/// Of other content it is the case whose removal withholds it and stands, if
+/// Of other content it is the open case that withholds it for a known picture
+/// ([`super::hold`]), or the case whose removal withholds it and stands, if
 /// one does, and an order against terrorist content starts the keeping there if
 /// it does not run ([`preserve`]).
 async fn case_of(
@@ -181,6 +182,19 @@ async fn case_of(
             return Err(Failure::Internal("an order names no request"));
         }
     };
+    let waits: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT case_id FROM moderation.cases c
+         WHERE kind = $1 AND content_id = $2 AND state = 'open'
+           AND EXISTS (SELECT FROM moderation.known_images k WHERE k.case_id = c.case_id)
+         FOR NO KEY UPDATE",
+    )
+    .bind(of.as_str())
+    .bind(&id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if let Some(case_id) = waits {
+        return id16(case_id).map(Some);
+    }
     // A reversal and another order wait for these rows, or committed before the
     // next statement: so no copy outlives a reversal, and one order starts the
     // keeping. The case of an open appeal is not among them: its decision takes

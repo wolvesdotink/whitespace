@@ -4,6 +4,7 @@ use sqlx::{Postgres, Transaction};
 use ws_core::StaffCaller;
 
 use super::decisions::{Decision, Made, Restrictions, Withheld, field_names, record_decision};
+use super::known::matched;
 use super::orders::unanswered;
 use super::{Content, Named, id16, lock_author, open_case, random_id};
 use crate::StartedBy;
@@ -218,6 +219,13 @@ pub(super) async fn remove_on_reversal(
     };
     if !locked {
         return Ok(Removed::Changed);
+    }
+    if !matched(tx, case_id).await?.is_empty() {
+        return Err(Failure::refuse(
+            Code::ReversalNotBuilt,
+            "The content waits for a decision about a known picture: decide its open case first, \
+             and then this complaint.",
+        ));
     }
     // An order may have joined the open case.
     if let Some((_, detail)) = unanswered(tx, case_id, caller, &removal.ruling).await? {

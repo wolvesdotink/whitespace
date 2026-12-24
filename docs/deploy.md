@@ -122,6 +122,7 @@ The hub opens without these, and you can add each one later. What is no secret g
 | Web push | `web-push.key`, which `keys.sh new` makes | `WS_WEB_PUSH_CONTACT` | The hub wakes no browser. Whoever has the app closed learns of a stranger's sign-in only when they open it |
 | Pushes to iPhones | `apple.p8`, the key file as Apple gives it out | `WS_APPLE_PUSH_KEY_ID`, `WS_APPLE_PUSH_TEAM_ID`, `WS_APPLE_PUSH_TOPIC` | The same on an iPhone |
 | Pushes to Android phones | `google.json`, the key file as Google gives it out | Nothing | The same on an Android phone |
+| [List of known pictures of child abuse](#a-list-of-known-pictures-of-child-abuse) | `shield.password` | `WS_SHIELD_USER` | Nobody asks whether a picture is a known one. Moderators learn of it from a report alone |
 | Comment reviewer | `reviewer.token`, if the model server asks for one | `WS_REVIEWER_URL`, `WS_REVIEWER_MODEL` | **Every comment waits, and nobody but its writer sees it** |
 
 [`ws-phone-push`](../crates/ws-phone-push/README.md) says step by step where Apple and Google give out the files and the ids. Which model reviews comments, and on which server, is not decided yet, so on a new hub comments wait. The worker sends their text to `WS_REVIEWER_URL` unencrypted: the model server belongs on the private network.
@@ -132,6 +133,14 @@ A `~/whitespace-keys` made before `keys.sh new` made a key for web push gets one
 # offline machine
 ~/whitespace-tools/deploy/keys.sh web-push ~/whitespace-keys
 ```
+
+### A list of known pictures of child abuse
+
+Off until you have an access to [Shield](https://projectarachnid.com/en/) and add it: [decision 0010](decisions/0010-known-images.md) says what you ask Shield and the lawyer before, and what you add to the [privacy statement](legal-texts.md#privacy-statement). Write the password into `secrets/shield.password`, on one line, and the user name into the site file as `WS_SHIELD_USER`, then `pack` and copy as for a renewal, to both servers.
+
+From that start on the hub asks Shield about each picture that somebody uploads, and **it never looks at the pictures that are already published**. It sends fingerprints and no picture. A match hides the post, the story or the picture of a page, and its case calls the people on call until somebody decides it, so set up [the calls](#the-mailbox-for-authorities) first. The hub's own storage gives a matched picture to nobody, wherever it stands. The case of a post or a story opens at once, that of the picture of a page within five minutes. A picture that was uploaded and never published gets none.
+
+`journalctl -u ws@api -o cat | grep Shield` on the hub shows that it is on. Then publish a photo and look into the same log: a warning that the list did not answer says why. When a picture waits for an answer for more than an hour, the database server tells you. Its post shows meanwhile. If the line stays although Shield answers, it has no answer for that one picture: look at the post yourself.
 
 After each change here, copy `~/whitespace-keys` to the second disk again, or a later `pack` from that copy switches the part off. Then run `pack` and the commands after it as for a renewal, without `certify`. For the comment reviewer, carry `database` to its server in the same way too: that server tells you of a comment that waits, and only if its own site file names the reviewer.
 
@@ -282,7 +291,7 @@ You can go back a step at any time, for example to `nobody` while spam comes in.
 | At once | systemd starts a service again that failed |
 | Every minute at the latest | The database's log goes to the backups |
 | Every minute, day and night | The database server looks into the mailbox for authorities and calls the people on call while a mail lies in its inbox |
-| Every four minutes, day and night | The database server calls the people on call while an order of an authority is entered and not decided |
+| Every four minutes, day and night | The database server calls the people on call while an order of an authority is entered and not decided, or a post or a story is withheld for a picture that a list of known pictures of child abuse knows |
 | Every four minutes, day and night | The database server posts one line when a new case or complaint waits for a moderator: how many wait, whether one was reported as against the law, and how many orders of authorities have no answer. Again when a waiting case is first reported so, when an order is decided and has no answer a day after its entry, and a day after the last alert if anything still waits. An alert that did not arrive is tried again |
 | Every five minutes | The database server keeps the hash of the staff log's newest entry in a file of root, and looks whether the log still says what it said at the last one. "When the staff log was changed" says what to do if not |
 | Every five minutes | `watch.sh` on each server looks whether its services and background steps run, whether the hub answers at its public address with something from the database, and, on the database server, whether a comment waits for its review or a video for its smaller versions for more than an hour, and whether the payments add up. A fault that is still there a minute later is posted once when it begins and once, with `over:` before it, when it ends. A line that did not arrive is tried again |

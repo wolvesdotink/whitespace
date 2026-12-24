@@ -13,6 +13,7 @@ import { Announcements } from "../components/Announcements";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type {
   AccountApi,
+  HeldEntry,
   Outcome,
   OwnNumbers,
   OwnProfile,
@@ -184,6 +185,20 @@ describe("the header", () => {
     expect(screen.queryByText(/^Whitespace removed your handle/)).toBeNull();
     expect(screen.getByRole("link", { name: en["ownProfile.removedAction"] })).toBeOnTheScreen();
   });
+
+  it.each<[string, Outcome<readonly HeldEntry[]>, number]>([
+    ["something waits", { ok: true, value: [{ post_id: "1".repeat(66), since: 1 }] }, 1],
+    ["nothing waits", { ok: true, value: [] }, 0],
+    ["the hub does not answer", { ok: false, problem: { kind: "unreachable" } }, 0],
+  ])(
+    "leads to what waits for a person's check only while something does: %s",
+    async (_, held, lines) => {
+      await renderProfile({ ...fakeApi({}).api, readHeld: async () => held });
+      await screen.findByRole("heading", { name: "Quill" });
+      expect(screen.queryAllByText(en["ownProfile.waits"])).toHaveLength(lines);
+      expect(screen.queryAllByRole("link", { name: en["statements.link"] })).toHaveLength(lines);
+    },
+  );
 
   it("leads from a removed goal to the goal, which the form for the profile lacks", async () => {
     const removed_fields = [{ field: "goal", case_id: "1d".repeat(16) }] as const;

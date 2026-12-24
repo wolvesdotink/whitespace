@@ -1,6 +1,6 @@
 # 0010: known images of child abuse are found before anybody sees them
 
-Status: proposed, 23 December 2026. The fingerprint is built, in `crates/ws-imaging`; nothing asks a list. The reading of the law is ours, no lawyer checked it.
+Status: proposed, 23 December 2026. Built and switched off: the fingerprint, in `crates/ws-imaging`, the question to a list, in `crates/modules/media`, the client for Shield, in `crates/ws-shield`, the case about a post, a story or the picture of a page, in `crates/modules/moderation`, and what a moderator sees and decides of it, in `apps/admin`. No hub asks a list until its operator has an access and sets it ([how](../deploy.md#a-list-of-known-pictures-of-child-abuse)). The reading of the law is ours, no lawyer checked it.
 
 The plan says that the hub scans media at publish time (line 418) and that a hit of the scan is a case (line 461). Today the scan reads whether a file is safe to open, not what it shows. This page proposes what looks at the picture, and what the owner has to do for it.
 
@@ -9,7 +9,7 @@ The plan says that the hub scans media at publish time (line 418) and that a hit
 1. The hub decodes every picture already before it accepts it. From the decoded picture it computes a fingerprint, PDQ: 256 bits that stay nearly the same when a picture is resized or saved again. The method is open, and there is a Rust version.
 2. It asks a list whether the fingerprint is close to one of a known picture. Only the fingerprint leaves the hub: no picture, no account, no address.
 3. Without a match the hub notes for the picture's content id that it was checked and when, and nothing about who sent it.
-4. With a match the post, the story or the profile is stored and withheld from the first moment, by a case that says `scan` started it. Nobody sees the content while the case is open, and nobody can be sent its media.
+4. With a match the post, the story or the picture of a page is stored and withheld from the first moment, by a case that says `scan` started it. The page itself stays. Nobody sees the content while the case is open, and nobody can be sent its media.
 5. A person decides, never the list. "It matches": the removal delists the picture everywhere, closes the account as grave, and the operator tells the police (article 18 of the Digital Services Act, [decision 0009](0009-orders-of-authorities.md)). "It does not": the post appears.
 
 The interface is `ModerationScanner` in `ws-core`, which the plan names: fingerprints go in; for each, nothing or a match comes out, with the list, its category, and whether it is exact or near. A list of another provider, or one on our own server, is another implementation.
@@ -22,6 +22,10 @@ The interface is `ModerationScanner` in `ws-core`, which the plan names: fingerp
 - The author reads that the post waits for a person's check. Proposal: not why, until the police had time to act. Whether we may keep that back, and how long, is a question for the lawyer.
 - Kept with the case: the content id, the list, the category, the time. The picture stays with the storage provider, served to nobody, until the police have it or say that they do not need it. Then it is deleted.
 - The yearly report counts matches and how many a person confirmed.
+
+**Built so (23 December 2026), for the lawyer to confirm.** The post stays in the author's list of what waits until they may read the removal: from the word of an owner that the police agree, and at the latest 28 days after the decision. If the moderator closes the account, the author learns that at once, and not why.
+
+One answer covers all known pictures of a case. If one match is right and another wrong, the moderator says that it matches, and the wrongly matched picture stays withheld with the rest.
 
 ## When the list does not answer
 
@@ -56,9 +60,14 @@ Rejected: sending the pictures themselves, which finds a little more and hands e
 
 **What only the owner can do**
 
-1. Sign up at Shield as the operator, and ask three things in writing: whether fingerprints alone are welcome, what they keep of a request, and under which contract data goes to Canada.
-2. Ask the lawyer: whether a moderator may open such a picture as part of their work (section 184b, paragraph 5, of the German Criminal Code excepts professional duties); whether we may keep the reason from the author, and how long; whether a data protection impact assessment is due, which we expect.
+1. Sign up at Shield as the operator, and ask in writing: whether fingerprints alone are welcome, what they keep of a request, and under which contract data goes to Canada. And for the program: whether a fingerprint without a match gets `null` or `no-known-match`, how many requests a minute they take, and which quality a fingerprint needs: the hub sends those of 50 and more, as PDQ advises.
+2. Ask the lawyer: whether a moderator may open such a picture as part of their work (section 184b, paragraph 5, of the German Criminal Code excepts professional duties); the two questions about the notice below; whether a data protection impact assessment is due, which we expect.
 3. Say yes or no to three points: a match hides the post before a person looked; a post appears when the list does not answer within ten seconds; no list for terrorist content at the start.
+
+**The lawyer's questions about the notice**
+
+1. May we keep the statement of reasons from the author until the police agree, at most 28 days? Article 17 of the Digital Services Act asks for it at the latest when the restriction begins, so the wait needs a reason in other law. Recommendation: wait, with that end, since a person who is told at once can destroy evidence. If the answer is no, `NOTICE_WAITS_SECS` becomes 0 and the statement goes out within the hour.
+2. If the moderator closes the account, may the author learn at once that it is closed, and not why? Every request of the account is refused from then on, so the closing cannot stay hidden. Recommendation: yes, the notification goes out at once, and the reason follows with the statement.
 
 ## Sources
 

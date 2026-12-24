@@ -11,7 +11,7 @@ use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::AccountId;
 
 use super::Reply;
-use super::devices::{Device, Setup, hex};
+use super::devices::{Device, Setup, hex, now};
 use super::staff::{enrolled_owner, staff_call};
 use super::storage::{TempDir, start_hosted};
 
@@ -99,6 +99,16 @@ impl Site {
         let (status, answer) = self.try_staff(method, path, body).await;
         assert!(status.is_success(), "{path}: {status} {answer}");
         answer
+    }
+
+    /// Enters an order against terrorist content that names `named` alone.
+    pub async fn enter(&self, reference: &str, named: Value) -> Value {
+        let order = json!({"kind": "terrorist", "authority": "Office of the Interior",
+            "country": "DE", "cross_border": false, "reference": reference,
+            "legal_basis": "Article 3", "received_at": now().as_secs(),
+            "territory": "The Union", "redress": "The administrative court"});
+        let body = json!({"order": order, "content": [named]});
+        self.staff("POST", "/moderation/orders", Some(body)).await
     }
 
     pub async fn decide(&self, case_id: &str, decision: Value) -> Value {

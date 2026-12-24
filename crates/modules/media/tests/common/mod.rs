@@ -50,7 +50,7 @@ use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_imaging::Preview;
 use ws_media::{
     Apply, Fetched, GrantKey, HostedMedia, HostedStorage, LeaseAnswer, Limits, Media, MediaRecords,
-    ScanSize, Scanner, StorageFailure, StorageFuture,
+    ScanSize, Scanner, Shown, StorageFailure, StorageFuture,
 };
 use ws_protocol::{
     AccountId, ConnectionStatement, ContentId, KeyId, LeaseAcknowledgement, Manifest, MediaType,
@@ -638,7 +638,7 @@ impl Scanner for PassScanner {
         &self,
         bytes: &[u8],
         _: ws_imaging::ImageType,
-    ) -> Result<(ws_imaging::DisplayHints, Preview), ws_imaging::DeriveError> {
+    ) -> Result<Shown, ws_imaging::DeriveError> {
         Ok(test_shown(bytes))
     }
 }
@@ -664,15 +664,20 @@ impl ws_core::DerivationSigner for TestMediaKey {
 }
 
 /// What the test scanners derive from `bytes`: the same hints each time, and a
-/// preview of its own.
-pub fn test_shown(bytes: &[u8]) -> (ws_imaging::DisplayHints, Preview) {
+/// preview and a fingerprint of its own.
+pub fn test_shown(bytes: &[u8]) -> Shown {
+    let [_, fingerprint @ ..] = ContentId::of(bytes).to_bytes();
     let preview = Preview {
         image_type: ws_imaging::ImageType::Webp,
         width: 4,
         height: 3,
         bytes: ContentId::of(bytes).to_bytes().repeat(10),
     };
-    (test_hints(), preview)
+    Shown {
+        hints: test_hints(),
+        preview,
+        fingerprints: vec![fingerprint],
+    }
 }
 
 /// The display hints the test scanners give for every image they accept.

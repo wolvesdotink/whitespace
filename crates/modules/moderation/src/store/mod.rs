@@ -31,14 +31,16 @@
 //! | Transaction | Locks |
 //! |---|---|
 //! | [`report`] | 1; 2 the reporter's account, if they have one, and the author of the post or the story, and for a comment its writer, or the profile's account; 3, shared, for a comment, a profile, an organisation or a request; 5 the open case, by opening or finding it |
-//! | [`enter_order`] | for each piece of content 1, 2 the author, 3 and 5, all as [`report`] takes them, or 5 the closed cases about content that nobody is shown, shared; the row of an order entered before, if it changes; 9 |
+//! | [`enter_order`] | for each piece of content 1, 2 the author, 3 and 5, all as [`report`] takes them, or 5 the open case that withholds it for a known picture, or the closed cases about content that nobody is shown, shared; the row of an order entered before, if it changes; 9 |
 //! | [`answer_order`] | the order's row; 9 |
+//! | [`hold`] | in the transaction of a publication, which has 1 for itself, or in one of its own: 1; 2 the author; 5 the open case, by opening or finding it |
 //! | [`appeal`] | 2 the writer; 3; 5 the appeal's case, by inserting it: an earlier one is read without a lock |
-//! | [`decide`] a report's case | for one that calls reports unfounded, among 6 their reporters' earlier ones of other cases that were; for a removal 1, 2 the organisation that published it and its owners, or 2 and 3, and 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
+//! | [`decide`] a report's case | for one that calls reports unfounded, among 6 their reporters' earlier ones of other cases that were; for no action on one with a known picture 1; for a removal 1, 2 the organisation that published it and its owners, or 2 and 3, and 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
 //! | [`decide`] an appeal's case | 5; for an upheld one 1, 2 the writer and the post's author, whether a block stands between them through [`ws_core::BlockCheck`], then what a pass of the review takes: the switch, 3, the position and the hub clock; for a rejected one 3; 9 |
 //! | [`complain`] | for an organisation 2 the person who acts for it, and its row, shared; 2 the complainant and the organisations they own; 7, by inserting it |
 //! | [`complain_with_code`] | 7, by inserting it |
 //! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 3 alone for an organisation, whose case names no author; for a comment, a story, a profile or an organisation 5 the contested case; 4, 5 the removal's case, 6 its reports and those of the contested case at once; 7; of 8 the suspension alone, for the author's; without a removal, 6 the reports it lifts a mark of, which nobody holds who waits for this complaint's row; 9 |
+//! | [`tell`] | 5; 9 |
 //! | [`end_suspension`] | 5 with its decision; 7 the author's, shared; 8; 9 |
 //! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_media`], [`read_case_profile`], [`read_case_page`], [`read_case_request`] | 9 |
 //! | [`publish_year`] | the year's row, by inserting it; 9 |
@@ -91,6 +93,7 @@ mod cases;
 mod complaints;
 mod decisions;
 mod earlier;
+mod known;
 mod orders;
 mod own;
 mod preserved;
@@ -125,6 +128,7 @@ pub(crate) use complaints::{
 };
 pub(crate) use decisions::{Basis, Decided, Decision, Restrictions, Ruling, Sanction, decide};
 pub(crate) use earlier::Earlier;
+pub(crate) use known::{expect_known, held, hold, tell, tell_due, told};
 pub(crate) use orders::{Which, answer_order, enter_order, orders};
 pub(crate) use own::{
     OwnDecision, OwnReport, Review, Statement, TimePosition, Verdict, export_statements,
@@ -393,6 +397,15 @@ pub(crate) struct Content {
 }
 
 impl Content {
+    /// The page whose picture the case can be about.
+    fn page(&self) -> Option<AccountId> {
+        match (&self.named, self.author) {
+            (Named::Page { id, .. }, _) => Some(AccountId::from_bytes(*id)),
+            (Named::Profile(_), author) => author,
+            _ => None,
+        }
+    }
+
     /// What the column `content_id` holds: the id of the content, and for a
     /// profile or a page the content id of whose it is, its words and its
     /// picture, so that the same words and picture of the same account or

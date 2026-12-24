@@ -241,7 +241,7 @@ use utoipa_axum::router::OpenApiRouter;
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
     AccountExport, AppState, HeldPost, LookupError, LookupFuture, ManifestRecords, ManifestUse,
-    ManifestUsers, Migration, Module, Pages, PublishedPosts, Subscription, Task,
+    ManifestUsers, Migration, Module, Pages, PublishedPosts, ShowsImage, Subscription, Task,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -484,6 +484,20 @@ impl ManifestUsers for PostsManifests {
             store::post_manifest(conn, post_id)
                 .await
                 .map_err(lookup_error)
+        })
+    }
+
+    fn contents<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, Vec<(ShowsImage, AccountId)>> {
+        Box::pin(async move {
+            let posts = store::posts_of(conn, manifest_id)
+                .await
+                .map_err(lookup_error)?;
+            let posts = posts.into_iter();
+            Ok(posts.map(|(id, by)| (ShowsImage::Post(id), by)).collect())
         })
     }
 }

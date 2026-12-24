@@ -7,7 +7,7 @@ import type { VerifiedImage } from "@whitespace/crypto";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { PHOTO_MAX_HEIGHT, Photo, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { useText } from "../i18n";
 import { canRetry, type Frame, type ImageFailure, type OpenedImage } from "./images";
@@ -34,11 +34,22 @@ export type Open = (image: OpenedImage, signal: AbortSignal) => Promise<Frame | 
 
 export type ImageFrames = {
   readonly frameOf: (image: VerifiedImage) => Frame;
-  /** How many images showed in this visit of the case, covered again or not. */
+  /** How many images showed clearly in this visit of the case, covered again or not. */
   readonly seen: number;
   readonly show: (image: VerifiedImage) => void;
   readonly cover: (image: VerifiedImage) => void;
+  /** Shows a known picture as it is, once `show` showed it grey and blurred. */
+  readonly clear: (image: VerifiedImage) => void;
 };
+
+/** A picture that a list of known pictures knows, in grey and too blurred to make out, while `on`. */
+export function Blurred({ on, children }: { on: boolean; children: ReactNode }) {
+  return (
+    <View style={{ overflow: "hidden" }}>
+      <View style={on && { filter: "grayscale(1) blur(32px)" }}>{children}</View>
+    </View>
+  );
+}
 
 /**
  * The frames of a post's images, keyed by block. An image of `delisted` is
@@ -99,16 +110,23 @@ export function useImageFrames(open: Open | null, delisted: ReadonlySet<string>)
           original: image.original,
           release: frame.image.release,
         });
-        setSeen((now) => new Set(now).add(image.block));
+        if (!frame.known) setSeen((now) => new Set(now).add(image.block));
       }
       set(image.block, frame);
     });
+  };
+  const clear = (image: VerifiedImage) => {
+    const frame = frames.get(image.block);
+    if (frame?.kind !== "shown") return;
+    const { known: _, ...shown } = frame;
+    set(image.block, shown);
+    setSeen((now) => new Set(now).add(image.block));
   };
   const frameOf = (image: VerifiedImage): Frame =>
     delisted.has(image.original)
       ? { kind: "failed", failure: "delisted" }
       : (frames.get(image.block) ?? COVERED);
-  return { frameOf, seen: seen.size, show, cover };
+  return { frameOf, seen: seen.size, show, cover, clear };
 }
 
 /**
@@ -162,6 +180,7 @@ function ImageFrame({
   const at = { position, count };
   const alt = altOf(image.altText);
   const shown = frame.kind === "shown" ? frame.image : null;
+  const known = frame.kind === "shown" && frame.known === true;
   const label =
     shown === null
       ? t("case.image_label_covered", at)
@@ -175,25 +194,29 @@ function ImageFrame({
         ? t("case.image_loading", at)
         : frame.kind === "failed"
           ? t(FAILURES[frame.failure])
-          : frame.preview
-            ? t("case.image_preview")
-            : null;
+          : known
+            ? t("case.image_known")
+            : frame.preview
+              ? t("case.image_preview")
+              : null;
   const delisted = frame.kind === "failed" && frame.failure === "delisted";
   return (
     <View style={{ gap: theme.space.xs }} testID={`image-${position}`}>
       <Text variant="caption" tone="muted">
         {t("case.image", at)}
       </Text>
-      <Photo
-        ratio={ratioOf(image.aspectRatio)}
-        maxHeight={PHOTO_MAX_HEIGHT}
-        label={label}
-        {...(shown !== null && {
-          uri: shown.uri,
-          size: { width: shown.width, height: shown.height },
-        })}
-        testID={`image-${position}-frame`}
-      />
+      <Blurred on={known}>
+        <Photo
+          ratio={ratioOf(image.aspectRatio)}
+          maxHeight={PHOTO_MAX_HEIGHT}
+          label={label}
+          {...(shown !== null && {
+            uri: shown.uri,
+            size: { width: shown.width, height: shown.height },
+          })}
+          testID={`image-${position}-frame`}
+        />
+      </Blurred>
       <Text aria-live="polite">{status}</Text>
       {described && <AltText text={image.altText} />}
       {!delisted && (
@@ -202,6 +225,9 @@ function ImageFrame({
             label={t(frame.kind === "covered" ? "case.image_show" : "case.image_cover", at)}
             onPress={() => (frame.kind === "covered" ? frames.show(image) : frames.cover(image))}
           />
+          {known && (
+            <PillButton label={t("case.image_clear", at)} onPress={() => frames.clear(image)} />
+          )}
           {frame.kind === "failed" && canRetry(frame.failure) && (
             <PillButton label={t("case.image_retry")} onPress={() => frames.show(image)} />
           )}

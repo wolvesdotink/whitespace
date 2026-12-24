@@ -380,8 +380,9 @@ export function statementText(statement: Statement): StatementText {
 
   const removal = removedContent(statement);
   known.push(removal !== null);
-  known.push(startedBy === "report");
+  known.push(startedBy === "report" || startedBy === "scan");
   if (startedBy === "report") facts.push({ id: "statements.startedByReport" });
+  if (startedBy === "scan") facts.push({ id: "statements.startedByScan" });
   // Every other sentence of the decision speaks of removed content, so none
   // of them stands for a content without words or another outcome.
   if (removal !== null) {

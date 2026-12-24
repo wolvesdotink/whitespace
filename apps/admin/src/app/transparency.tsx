@@ -20,7 +20,7 @@ type Draft = components["schemas"]["TransparencyDraft"];
 type Counted = components["schemas"]["Tally"];
 
 const REPORTED = ["reports", "decisions", "measures", "complaints", "complaint_decisions"] as const;
-const TALLIES = [...REPORTED, "appeals", "appeal_decisions", "reviewer"] as const;
+const TALLIES = [...REPORTED, "known_images", "appeals", "appeal_decisions", "reviewer"] as const;
 
 const WORDS = {
   submit: "transparency.publish",
@@ -163,9 +163,11 @@ function Years({ client, owner }: { client: StaffClient; owner: boolean }) {
         </Panel>
       )}
       {draft !== null &&
-        TALLIES.map((name) => (
-          <Tally key={name} name={name} exact={draft.exact[name]} everybody={draft.public[name]} />
-        ))}
+        TALLIES.map((name) => {
+          const { [name]: exact } = draft.exact;
+          const { [name]: everybody } = draft.public;
+          return exact && everybody && <Tally key={name} {...{ name, exact, everybody }} />;
+        })}
     </>
   );
 }

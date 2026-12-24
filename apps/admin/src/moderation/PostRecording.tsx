@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useText } from "../i18n";
 import { type Frame, readOriginal } from "./images";
-import { AltText, FAILURES, type Open } from "./PostImages";
+import { AltText, Blurred, FAILURES, type Open } from "./PostImages";
 import { plain } from "./words";
 
 export type PostRecordingProps = {
@@ -23,6 +23,8 @@ export type PostRecordingProps = {
     readonly recordings: CasePostRead["recordings"];
     readonly open: Open | null;
     readonly load: LoadObject | null;
+    /** The originals that a list of known pictures knows. */
+    readonly known: ReadonlySet<string>;
   };
   /** The originals the hub delisted. */
   delisted: ReadonlySet<string>;
@@ -32,14 +34,15 @@ export type PostRecordingProps = {
 
 /**
  * One video or sound. "Show" fetches its picture alone, and the player
- * fetches what plays once the moderator presses play. "Cover", a delisting
- * and leaving the case take both off the page.
+ * fetches what plays once the moderator presses play. If a list knows the
+ * picture, it shows blurred and there is no play until a press of its own.
+ * "Cover", a delisting and leaving the case take both off the page.
  */
 export function PostRecording({
   block,
   position,
   count,
-  content: { recordings, open, load },
+  content: { recordings, open, load, known },
   delisted: gone,
   onPlays,
 }: PostRecordingProps) {
@@ -47,11 +50,14 @@ export function PostRecording({
   const theme = useTheme();
   const [pressed, setPressed] = useState(false);
   const [frame, setFrame] = useState<Frame | null>(null);
+  const [clear, setClear] = useState(false);
   const objects = recordings.get(block.recordingOriginal ?? "") ?? "unreachable";
   // Without its picture it still plays, but not without another of its parts.
   const delisted = objects === "removed" || gone.has(block.recordingOriginal ?? "");
   const pictureDelisted = gone.has(block.imageOriginal ?? "");
   const shown = pressed && !delisted;
+  // From the case and not from the picture, which may load late or not at all.
+  const blurred = shown && !clear && known.has(block.imageOriginal ?? "");
   const video = block.kind === "video";
   const at = { medium: video ? "video" : "sound", position, count };
   useEffect(() => {
@@ -77,20 +83,22 @@ export function PostRecording({
     return readOriginal(objects, load, signal);
   };
   const picture = (start?: () => void) => (
-    <Photo
-      ratio={(block.width ?? 1) / (block.height ?? 1)}
-      maxHeight={PHOTO_MAX_HEIGHT}
-      label={t(shown ? "case.recording_picture" : "case.recording_picture_covered", at)}
-      {...(frame?.kind === "shown" && { uri: frame.image.uri })}
-      {...(start !== undefined && { press: { label: "", icon: "play", onPress: start } })}
-    />
+    <Blurred on={blurred}>
+      <Photo
+        ratio={(block.width ?? 1) / (block.height ?? 1)}
+        maxHeight={PHOTO_MAX_HEIGHT}
+        label={t(shown ? "case.recording_picture" : "case.recording_picture_covered", at)}
+        {...(frame?.kind === "shown" && { uri: frame.image.uri })}
+        {...(start !== undefined && { press: { label: "", icon: "play", onPress: start } })}
+      />
+    </Blurred>
   );
   const pictureStatus = () => {
     if (pictureDelisted && !delisted) return t(FAILURES.delisted);
-    if (!shown || frame?.kind === "shown") return null;
-    return frame?.kind === "failed"
-      ? t(FAILURES[frame.failure])
-      : t("case.recording_picture_loading", at);
+    if (!shown) return null;
+    if (frame?.kind === "failed") return t(FAILURES[frame.failure]);
+    if (blurred) return t("case.recording_known");
+    return frame === null ? t("case.recording_picture_loading", at) : null;
   };
   const pictured = video || block.imageOriginal !== null;
   return (
@@ -101,11 +109,11 @@ export function PostRecording({
       {block.title !== null && (
         <Text>{t("case.recording_title", { title: plain(block.title) })}</Text>
       )}
-      {!shown && pictured && picture()}
+      {(!shown || blurred) && pictured && picture()}
       {!shown && (
         <Text>{t(delisted ? "case.recording_delisted" : "case.recording_covered", at)}</Text>
       )}
-      {shown && (
+      {shown && !blurred && (
         <Player
           video={video}
           name={t("case.recording", at)}
@@ -149,11 +157,17 @@ export function PostRecording({
       {block.imageOriginal !== null && <Text aria-live="polite">{pictureStatus()}</Text>}
       {pictured && <AltText text={block.altText} />}
       {!delisted && (
-        <View style={{ flexDirection: "row" }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
           <PillButton
             label={t(shown ? "case.recording_cover" : "case.recording_show", at)}
-            onPress={() => setPressed(!shown)}
+            onPress={() => {
+              setPressed(!shown);
+              setClear(false);
+            }}
           />
+          {blurred && (
+            <PillButton label={t("case.recording_clear", at)} onPress={() => setClear(true)} />
+          )}
         </View>
       )}
     </View>

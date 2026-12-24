@@ -310,7 +310,7 @@ use ws_core::{
     AccountStanding, ActingRole, AppState, CommentLimit, ContentCases, DeviceKeyRecord,
     FollowGraph, HeldManifest, HeldPost, HubDirectory, ImageHints, KeyDirectory, ManifestReceipt,
     ManifestRecords, ManifestReleased, ManifestUse, PageKind, PageStanding, Pages, PostStanding,
-    SignedRequest, Standing, acting_account, may_act, publish as publish_event,
+    ShowsImage, SignedRequest, Standing, acting_account, may_act, publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
@@ -548,24 +548,48 @@ struct Earlier {
     record: Option<Vec<u8>>,
 }
 
+/// Whether its author deleted the post, the case that withholds it, when it
+/// arrived, and its record.
+type EarlierRow = (bool, Option<Vec<u8>>, i64, Option<Vec<u8>>);
+
 /// A withheld post counts as deleted, so that a retry of its publication
-/// looks as it would for a deleted post.
-async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<Earlier>, Failure> {
-    let row: Option<(bool, i64, Option<Vec<u8>>)> = sqlx::query_as(
-        "SELECT deleted OR withheld_by IS NOT NULL, received_at, record
+/// looks as it would for a deleted post. One whose author may not know of the
+/// case yet counts as published, unless they deleted it since.
+async fn earlier(
+    state: &AppState,
+    conn: &mut PgConnection,
+    post_id: &ContentId,
+) -> Result<Option<Earlier>, Failure> {
+    let row: Option<EarlierRow> = sqlx::query_as(
+        "SELECT deleted OR delete_on_lift, withheld_by, received_at, record
          FROM posts.posts WHERE post_id = $1",
     )
     .bind(&post_id.to_bytes()[..])
     .fetch_optional(&mut *conn)
     .await?;
-    row.map(|(deleted, received_at, record)| {
-        Ok(Earlier {
-            deleted,
-            received_at: UnixTime::from_secs(text::time_from_db(received_at)?),
-            record,
-        })
-    })
-    .transpose()
+    let Some((deleted, withheld_by, received_at, record)) = row else {
+        return Ok(None);
+    };
+    let removed = match withheld_by {
+        Some(case) if !deleted => told(state, conn, &case).await?,
+        Some(_) | None => false,
+    };
+    Ok(Some(Earlier {
+        deleted: deleted || removed,
+        received_at: UnixTime::from_secs(text::time_from_db(received_at)?),
+        record,
+    }))
+}
+
+/// Whether the author of a post that `case` withholds may know of that case,
+/// see [`ContentCases::told`].
+async fn told(state: &AppState, conn: &mut PgConnection, case: &[u8]) -> Result<bool, Failure> {
+    let case = <[u8; 16]>::try_from(case)
+        .map_err(|_| Failure::Internal("a stored case id is not 16 bytes"))?;
+    let cases = state
+        .content_cases()
+        .ok_or(Failure::Internal("the app has no moderation cases"))?;
+    Ok(cases.told(conn, case).await?)
 }
 
 /// Publishes `post` for the account of the device that signed the publication
@@ -593,7 +617,8 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 ///    with it: received at the receipt time and
 ///    published at the publication time. Store the envelope, the record,
 ///    the publication request, whose comments the post takes and the event,
-///    take the next
+///    withhold a post with a picture that a list of known pictures knows
+///    ([`ContentCases::hold`]), take the next
 ///    sequence number, and commit.
 ///
 /// A retry of a published or deleted post id, and a post the checks of
@@ -637,7 +662,7 @@ pub(crate) async fn publish(
     // one, until the commit: another process may have started with other
     // keys or certificates, such as a revocation of this media key.
     hub.check_configuration(&mut tx).await?;
-    let earlier = earlier(&mut tx, &post_id).await?;
+    let earlier = earlier(state, &mut tx, &post_id).await?;
     // The manifest the post names, locked before any key: the media module
     // takes a manifest's lock first, then the keys, then the clock. Its
     // id comes from the payload before the signature is checked, only to
@@ -898,6 +923,17 @@ pub(crate) async fn publish(
             .ok_or(Failure::Internal("the app has no comments to limit"))?
             .limit_comments(&mut tx, &post_id, &account, limit)
             .await?;
+    }
+    if let Some(id) = &manifest_id {
+        let matched = records.matched_images(&mut tx, id).await?;
+        if !matched.is_empty() {
+            let post = ShowsImage::Post(post_id);
+            state
+                .content_cases()
+                .ok_or(Failure::Internal("the app has no moderation cases"))?
+                .hold(state, &mut tx, post, &account, &matched)
+                .await?;
+        }
     }
     hook!(env, PublishRecorded);
     tx.commit().await?;
@@ -2088,6 +2124,26 @@ pub(crate) async fn post_manifest(
             .map_err(|_| Failure::Internal("a manifest id that does not parse"))
     })
     .transpose()
+}
+
+/// The posts that name `manifest_id` and are not deleted, with their accounts.
+pub(crate) async fn posts_of(
+    conn: &mut PgConnection,
+    manifest_id: &ContentId,
+) -> Result<Vec<(ContentId, AccountId)>, Failure> {
+    let posts: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT post_id, account FROM posts.posts WHERE manifest_id = $1 AND NOT deleted",
+    )
+    .bind(&manifest_id.to_bytes()[..])
+    .fetch_all(conn)
+    .await?;
+    let posts = posts.iter().map(|(post, account)| {
+        Ok((
+            text::post_id_from_db(post)?,
+            text::account_from_db(account)?,
+        ))
+    });
+    posts.collect()
 }
 
 /// Who still needs `manifest_id` for a post that names it. Locks nothing, see

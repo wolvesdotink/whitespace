@@ -94,6 +94,7 @@ export function when(intl: IntlShape, seconds: number): string {
 
 /**
  * What a row of the queue says: whether an authority ordered it and by when,
+ * whether a list of known pictures started it,
  * what the case names, when it opened, how many reports, whether one says
  * illegal, and every category they named.
  */
@@ -106,13 +107,18 @@ export function caseRow(intl: IntlShape, summary: CaseSummary): string {
       { opened: when(intl, summary.opened_at) },
     );
   }
-  if (startedBy !== "report" && startedBy !== "order") {
+  if (!["report", "order", "scan"].includes(startedBy)) {
     return intl.formatMessage(
       { id: "moderation.row_unknown" },
       { opened: when(intl, summary.opened_at) },
     );
   }
-  const id = summary.illegal ? "moderation.row_illegal" : "moderation.row";
+  const id =
+    startedBy === "scan"
+      ? "moderation.row_scan"
+      : summary.illegal
+        ? "moderation.row_illegal"
+        : "moderation.row";
   const row = intl.formatMessage(
     { id },
     {
@@ -566,7 +572,8 @@ export function reversedOf(view: CaseView): boolean {
 
 /**
  * What a decision did beyond what the moderator gave, on content of
- * `kind`: for no action, that a complaint reversed it with a removal
+ * `kind`: whether its pictures are those that a list knows, and until when at
+ * the latest the author reads nothing of it; for no action, that a complaint reversed it with a removal
  * (`reversed`), and why an order was not followed; for a removal, that it withholds the content, or that a
  * complaint reversed it, and that it orders its media delisted,
  * which a reversal leaves; or, for a removal of content already gone
@@ -582,6 +589,10 @@ export function decisionNotes(
 ): readonly (readonly [AdminMessageId, Record<string, string | number>])[] {
   const outcome = outcomeOf(decision);
   const notes: [AdminMessageId, Record<string, string | number>][] = [];
+  if (decision.matched != null)
+    notes.push([decision.matched ? "case.matched" : "case.not_matched", {}]);
+  if (decision.untold_until != null)
+    notes.push(["case.untold", { until: decision.untold_until * 1000 }]);
   if (outcome === "no_action") {
     if (reversed) notes.push(["case.reversed_no_action", { kind }]);
     const reason = decision.not_followed ?? null;

@@ -149,6 +149,7 @@ test("the author reads why a moderator removed their post, with the redress and 
   await expect(page.getByTestId("statement-explanation")).toHaveAttribute("lang", "");
   expect(sent).toEqual([
     { method: "GET", path: "/moderation/statements", signed: true },
+    { method: "GET", path: "/moderation/held", signed: true },
     { method: "GET", path: `/posts/withheld/${postId}`, signed: true },
   ]);
   await expectNoHorizontalOverflow(page, "statements");
@@ -211,6 +212,7 @@ test("the author reads why a moderator removed their post, with the redress and 
   await expect(complain).toHaveCount(0);
   expect(sent).toEqual([
     { method: "GET", path: "/moderation/statements", signed: true },
+    { method: "GET", path: "/moderation/held", signed: true },
     { method: "GET", path: `/posts/withheld/${postId}`, signed: true },
     { method: "POST", path: "/moderation/complaints", signed: true },
   ]);
@@ -252,7 +254,10 @@ test("the author reads why a moderator removed their post, with the redress and 
   await expect(statement.getByText(text("statements.postTitle"))).toHaveCount(0);
   await expect(statement.getByText(text("statements.incomplete"))).toHaveCount(0);
   await expect(complain).toHaveCount(0);
-  expect(afterReversal).toEqual([{ method: "GET", path: "/moderation/statements", signed: true }]);
+  expect(afterReversal).toEqual([
+    { method: "GET", path: "/moderation/statements", signed: true },
+    { method: "GET", path: "/moderation/held", signed: true },
+  ]);
   await expectAccessible(page, "reversed statement");
 
   // The complainant's notification of the decided complaint leads to the decisions.
@@ -449,6 +454,7 @@ test("the writer of a removed comment reads the statement with the comment and c
   await expect(statement.getByTestId("statement-complaint")).toHaveText(lodgedOn(received));
   expect(sent).toEqual([
     { method: "GET", path: "/moderation/statements", signed: true },
+    { method: "GET", path: "/moderation/held", signed: true },
     { method: "GET", path: `/comments/withheld/${commentId}`, signed: true },
     { method: "POST", path: "/moderation/complaints", signed: true },
   ]);

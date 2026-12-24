@@ -1120,7 +1120,7 @@ describe("searchProfiles", () => {
   });
 });
 
-it("reads the statements and the reports about projects and requests to work together", async () => {
+it("reads what waits, and the statements and the reports about projects and requests to work together", async () => {
   const { hub, api } = await signedIn();
   const lists = ["", "comment_", "story_", "profile_", "organisation_"];
   for (const [route, of] of [
@@ -1137,6 +1137,8 @@ it("reads the statements and the reports about projects and requests to work tog
     };
     hub.queue(route, { status: 200, body });
   }
+  hub.queue("GET /moderation/held", { status: 200, body: { held: [{ post_id: B, since: 1 }] } });
+  expect(await api.readHeld()).toEqual({ ok: true, value: [{ post_id: B, since: 1 }] });
   expect(await api.readStatements(null)).toMatchObject({
     value: {
       projectStatements: [{ project_id: B }],

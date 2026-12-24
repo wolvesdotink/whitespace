@@ -417,7 +417,8 @@ impl World {
             PROVIDER,
             backend.clone(),
             PgStateStore::new(provider_pool.clone())
-                .renewed_by(PROVIDER, ws_media::renewed_objects),
+                .renewed_by(PROVIDER, ws_media::renewed_objects)
+                .withheld_by(ws_media::withheld),
             HubKeys::new(grant_key.verifying_key().clone()),
             clock.clone(),
             options,
@@ -537,7 +538,7 @@ impl World {
     }
 
     async fn served(&self, id: ContentId) -> bool {
-        match self.provider.open(id, None).await {
+        match self.provider.open_range(id, None).await {
             Ok(_) => true,
             Err(ProviderError::Refused(Refusal::NotFound)) => false,
             Err(err) => panic!("{err}"),
@@ -1036,6 +1037,33 @@ async fn photos_wait_while_renewals_fail_unless_their_owner_deletes_them(pool: P
     assert_eq!((report.renewed, report.failed), (1, 0));
     assert!(world.served(photos[0].0).await);
     assert!(!world.served(photos[1].0).await);
+}
+
+/// A picture on a list of known pictures is downloaded by nobody, while the hub
+/// itself still has it: the same picture uploaded again is no missing object,
+/// which would tell its author.
+#[sqlx::test(migrations = false)]
+async fn a_withheld_picture_is_served_to_nobody_and_still_registered(pool: PgPool) {
+    let world = World::new(pool).await;
+    let quill = world.site.creator(account(1), 1).await;
+    let bytes = object(1, 2500);
+    let id = world.upload(&quill, &bytes).await;
+    let publish = async |created_at| {
+        let envelope = quill.manifest_with(&[Item::of(&bytes)], created_at, None);
+        let reply = world.site.register(&quill, &envelope).await;
+        reply.assert_status(StatusCode::CREATED);
+    };
+    publish(START).await;
+    assert!(world.served(id).await);
+    let matched = "INSERT INTO media.known_images (content_id, state, list, category, exact)
+                   VALUES ($1, 'match', 'test list', 'test', true)";
+    let matched = sqlx::query(matched).bind(id.to_bytes().to_vec());
+    matched.execute(&world.pool).await.unwrap();
+    assert!(!world.served(id).await);
+    publish(START - 1).await;
+    let refuted = "UPDATE media.known_images SET state = 'refuted'";
+    sqlx::query(refuted).execute(&world.pool).await.unwrap();
+    assert!(world.served(id).await);
 }
 
 /// Deletion stops renewal. A hub and provider that are down when the
@@ -3002,7 +3030,7 @@ async fn a_story_gets_the_segments_that_were_gone(pool: PgPool) {
 /// What the scan of the photo `bytes` would give as its preview.
 /// The preview the test scanner gives the photo of `seed`.
 fn preview(seed: u8) -> Vec<u8> {
-    test_shown(&object(seed, 2500)).1.bytes
+    test_shown(&object(seed, 2500)).preview.bytes
 }
 
 impl World {

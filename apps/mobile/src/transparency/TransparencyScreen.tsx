@@ -14,7 +14,7 @@ import { useYears, type Year } from "./useYears";
 /** The page's parts, each with the tallies it tells of, in the order things happen. */
 const PARTS = [
   ["reports", ["reports"]],
-  ["decisions", ["decisions", "measures"]],
+  ["decisions", ["decisions", "known_images", "measures"]],
   ["complaints", ["complaints", "complaint_decisions"]],
   ["reviewer", ["reviewer", "appeals", "appeal_decisions"]],
 ] as const;
@@ -99,14 +99,11 @@ function Numbers({ year, numbers, published_at }: Year) {
             {intl.formatMessage({ id: `transparency.part.${part}` })}
           </Text>
           <Text tone="muted">{intl.formatMessage({ id: `transparency.about.${part}` })}</Text>
-          {tallies.map((told) => (
-            <Tally
-              key={told}
-              told={told}
-              tally={numbers[told]}
-              from={late && told === "reviewer" ? from : null}
-            />
-          ))}
+          {tallies.map((told) => {
+            const { [told]: tally } = numbers;
+            const since = late && told === "reviewer" ? from : null;
+            return tally && <Tally key={told} told={told} tally={tally} from={since} />;
+          })}
         </Panel>
       ))}
       <Panel gap="lg">

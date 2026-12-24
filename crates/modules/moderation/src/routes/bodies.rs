@@ -166,7 +166,7 @@ pub struct CaseSummary {
     pub case_id: String,
     /// What the case names.
     pub content: ContentRef,
-    /// What started the case: `report`, `appeal` or `order`.
+    /// What started the case: `report`, `appeal`, `order` or `scan`.
     pub started_by: StartedBy,
     /// When the case opened, in seconds since the Unix epoch.
     pub opened_at: i64,
@@ -608,7 +608,7 @@ pub struct CaseView {
     /// published it in its own name. No decision suspends or closes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author_organisation: Option<String>,
-    /// What started the case: `report`, `appeal` or `order`.
+    /// What started the case: `report`, `appeal`, `order` or `scan`.
     pub started_by: StartedBy,
     /// Where the case stands.
     pub state: CaseState,
@@ -644,6 +644,50 @@ pub struct CaseView {
     /// The orders of authorities that name the content, the one entered last
     /// first.
     pub orders: Vec<OrderView>,
+    /// The pictures of the content that a list of known pictures of child abuse
+    /// knows. The hub withholds the content while the case is open. Then no
+    /// action says that the pictures are none of those, and shows it. Absent
+    /// when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known_images: Vec<KnownImageView>,
+}
+
+/// A picture that a list knows, as the list says it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct KnownImageView {
+    /// The content id of the picture, 66 lowercase hex digits.
+    pub content_id: String,
+    /// The name of the list.
+    pub list: String,
+    /// What the list calls this kind of picture, in its own words.
+    pub category: String,
+    /// Whether the fingerprint is the one on the list, and not only close.
+    pub exact: bool,
+}
+
+/// The posts and stories of an account that wait for a person's check.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct HeldList {
+    /// What waits, the last one first. At most 50.
+    pub held: Vec<HeldEntry>,
+}
+
+/// A post, a story or the picture of a page that nobody sees until a person
+/// looked at it, or whose removal its author cannot read yet.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct HeldEntry {
+    /// The post id, 66 lowercase hex digits. Absent for the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_id: Option<String>,
+    /// The story id, 66 lowercase hex digits. Absent for the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story_id: Option<String>,
+    /// The content id of the picture of the page, 66 lowercase hex digits.
+    /// Absent for the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    /// Since when it waits, in seconds since the Unix epoch.
+    pub since: i64,
 }
 
 #[expect(
@@ -920,6 +964,18 @@ pub struct NewDecision {
     /// and then required: why the order is not followed.
     #[serde(default)]
     pub not_followed: Option<NotFollowed>,
+    /// For `removed` in a case with `known_images` only, and then required:
+    /// whether they are the pictures of child abuse that the list knows. True
+    /// takes the ground `illegal`. The author then reads nothing of the removal
+    /// until an owner says so, at the latest after 28 days, and the hub keeps
+    /// what it removes as it keeps terrorist content.
+    #[serde(default)]
+    pub matched: Option<bool>,
+    /// The `content_id` of each of the case's `known_images` that the moderator
+    /// had before them. The hub decides nothing if a list knows others by now.
+    /// Absent means none.
+    #[serde(default)]
+    pub known_images: Vec<String>,
 }
 
 /// A decision as the hub holds it: what the moderator gave, and what the
@@ -989,6 +1045,14 @@ pub struct DecisionView {
     /// Absent for every other decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_followed: Option<NotFollowed>,
+    /// Whether the case's `known_images` are the pictures that the list knows.
+    /// Absent for every decision but a removal of such a case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched: Option<bool>,
+    /// Until when at the latest the author reads nothing of the decision, in
+    /// seconds since the Unix epoch. Absent once they can read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub untold_until: Option<i64>,
     /// The staff id of the moderator who decided, 32 lowercase hex digits.
     pub staff: String,
     /// When the hub recorded the decision, in seconds since the Unix

@@ -96,6 +96,7 @@ async fn a_year_counts_each_thing_once_in_the_year_it_happened(pool: PgPool) {
         "reports": tally(json!({"illegal_hate": 1, "guideline_spam": 3}), None),
         // The mean would be 500 seconds.
         "decisions": tally(json!({"no_action": 2, "removed_illegal": 2}), Some(100)),
+        "known_images": tally(json!({}), None),
         "measures": tally(
             json!({"closed_grave": 1, "suspended_illegal": 2, "reports_warned": 1,
                    "reports_set_aside": 1}),

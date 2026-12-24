@@ -19,6 +19,7 @@ import {
   type Field,
   GROUNDS,
   type Ground,
+  matchedDraft,
   notFollowedFor,
   offeredFields,
   offeredSanctions,
@@ -52,6 +53,7 @@ export function DecisionForm({
   caseId,
   content,
   startedBy,
+  known,
   reports,
   orders,
   me,
@@ -64,8 +66,10 @@ export function DecisionForm({
   caseId: string;
   /** What the case names and what the page shows of it. */
   content: Shown;
-  /** What started the case: `report`, `appeal` or `order`. */
+  /** What started the case: `report`, `appeal`, `order` or `scan`. */
   startedBy: string;
+  /** The content ids of the pictures that a list of known pictures knows, as the page names them. */
+  known: readonly string[];
   reports: readonly ReportView[];
   /** The orders of authorities that name the content. */
   orders: readonly OrderView[];
@@ -83,7 +87,7 @@ export function DecisionForm({
   const t = useText();
   const theme = useTheme();
   const { kind } = content;
-  const [draft, setDraft] = useState<Draft>(() => draftFor(orders));
+  const [draft, setDraft] = useState<Draft>(() => draftFor(orders, known));
   const [errors, setErrors] = useState<readonly Field[]>([]);
   const sending = useSending(
     (body: Parameters<StaffClient["decide"]>[1], signal) => client.decide(caseId, body, signal),
@@ -146,7 +150,10 @@ export function DecisionForm({
             options={outcomes.map((value) => ({
               value,
               label: t(`decide.outcome_${value}`, { kind }),
-              hint: outcomeHintOf(t, value, content, suspend || closings.length > 0, outcome),
+              hint:
+                known.length > 0 && value === "no_action"
+                  ? t("decide.outcome_no_action_known_hint", { kind })
+                  : outcomeHintOf(t, value, content, suspend || closings.length > 0, outcome),
             }))}
             chosen={outcome}
             onChoose={(value) => change({ outcome: value }, "outcome")}
@@ -169,6 +176,22 @@ export function DecisionForm({
               />
               {!reasons.includes("not_an_order") && <Text>{t("decide.not_followed_second")}</Text>}
             </>
+          )}
+          {removes && known.length > 0 && (
+            <Choice
+              label={t("decide.matched")}
+              options={(["yes", "no"] as const).map((value) => ({
+                value,
+                label: t(`decide.matched_${value}`),
+                hint: t(`decide.matched_${value}_hint`, { kind }),
+              }))}
+              chosen={draft.matched === null ? null : draft.matched ? "yes" : "no"}
+              onChoose={(value) =>
+                change(matchedDraft(value === "yes", record, offeredFields(content)), "matched")
+              }
+              error={errorOf("matched")}
+              disabled={locked}
+            />
           )}
           {removes && (
             <RemovalFields
@@ -610,9 +633,9 @@ export function RemovalFields({
       )}
       <Choice
         label={t("decide.ground")}
-        options={GROUNDS.filter((value) => value === "illegal" || draft.ordered === null).map(
-          (value) => ({ value, label: t(`decide.ground_${value}`) }),
-        )}
+        options={GROUNDS.filter(
+          (value) => value === "illegal" || (draft.ordered === null && draft.matched !== true),
+        ).map((value) => ({ value, label: t(`decide.ground_${value}`) }))}
         chosen={ground}
         onChoose={(value) => change({ ground: value }, "ground")}
         error={errorOf("ground") ?? errorOf("delist_media")}

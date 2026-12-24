@@ -369,6 +369,24 @@ pub(crate) async fn release_manifest(
     publish_event(tx, &event).await
 }
 
+/// The stories that name `manifest_id` and are not deleted, with their
+/// accounts, also those that ended.
+pub(crate) async fn stories_of(
+    conn: &mut PgConnection,
+    manifest_id: &ContentId,
+) -> Result<Vec<(ContentId, AccountId)>, LookupError> {
+    let stories: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT story_id, account FROM stories.stories WHERE manifest_id = $1 AND NOT deleted",
+    )
+    .bind(&manifest_id.to_bytes()[..])
+    .fetch_all(conn)
+    .await?;
+    let stories = stories
+        .iter()
+        .map(|(story, account)| Ok((content_id_from_db(story)?, account_from_db(account)?)));
+    Ok(stories.collect::<Result<_, Failure>>()?)
+}
+
 /// Who still needs `manifest_id` at `now` for a story that names it. Once a
 /// story ended that is moderators alone, also before [`remove_ended`] found
 /// whether a case needs it. Locks nothing, see [`ws_core::ManifestUsers`] for

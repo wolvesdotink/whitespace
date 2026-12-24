@@ -213,6 +213,8 @@ export type PostsPage = {
  * has words for.
  */
 export type Statement = components["schemas"]["Statement"];
+/** A post or a story that waits for a person's check, by its id, and since when. */
+export type HeldEntry = components["schemas"]["HeldEntry"];
 
 /**
  * A report of a post, with `comment_id` of a comment under it, or with
@@ -669,6 +671,11 @@ export interface AccountApi extends BlocksApi {
    * of it may read. Signed.
    */
   readStatements(cursor: string | null, organisation?: string): Promise<Outcome<StatementsPage>>;
+  /**
+   * What of this account, or of `organisation` as far as this member may read
+   * it, nobody else sees until a person checked it, the last one first. Signed.
+   */
+  readHeld(organisation?: string): Promise<Outcome<readonly HeldEntry[]>>;
   /**
    * One of this account's posts that a moderation decision withheld,
    * verified as the own posts are, or `null` when the hub serves none: it
@@ -2889,6 +2896,12 @@ export class SessionController {
             nextCursor: next_cursor ?? null,
           },
         };
+      },
+      readHeld: async (organisation) => {
+        const answer = await hub.get("/moderation/held", askedFor(organisation));
+        return answer.ok
+          ? { ok: true, value: answer.data.held }
+          : { ok: false, problem: problemOf(answer.error, "signed") };
       },
       readReports: async (cursor, organisation) => {
         const answer = await hub.get("/moderation/reports", {

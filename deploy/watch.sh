@@ -2,8 +2,8 @@
 # Tells ALERT_URL once when a fault begins and once when it is over: a
 # service or a background step that failed, a hub that does not answer at its
 # public address, a comment that waits for its review for more than an hour, a
-# video that waits as long for its smaller versions, payments that do not add
-# up.
+# video that waits as long for its smaller versions, a picture that waits as
+# long for the list of known pictures, payments that do not add up.
 # Runs as root from whitespace-watch.timer, on every server. check.sh says
 # once a day what is slow to look at.
 set -uo pipefail
@@ -52,6 +52,18 @@ SELECT EXISTS (SELECT FROM media.renditions WHERE state = 'working' AND postpone
 SQL
     ) || echo "nobody can tell whether videos wait for their smaller versions"
     [ "$waits" != t ] || echo "a video waits for its smaller versions for more than an hour"
+  fi
+  # Shield did not answer, or never does about this picture. The content shows.
+  if [ -n "${WS_SHIELD_USER:-}" ]; then
+    waits=$(cd / && runuser -u postgres -- psql -qAt -v ON_ERROR_STOP=1 whitespace <<'SQL'
+SELECT pg_is_in_recovery() OR to_regclass('media.known_images') IS NULL AS early \gset
+\if :early
+\quit
+\endif
+SELECT EXISTS (SELECT FROM media.known_images WHERE state = 'waiting' AND since < now() - interval '1 hour');
+SQL
+    ) || echo "nobody can tell whether pictures wait for the list of known pictures"
+    [ "$waits" != t ] || echo "a picture waits for the list of known pictures for more than an hour"
   fi
   # Without a reviewer every comment waits, and ws-worker says so at its start.
   [ -n "${WS_REVIEWER_URL:-}" ] || return 0
