@@ -10,10 +10,9 @@ import { FormButtons, Warning } from "../members/form";
 import { Section } from "../members/Section";
 import type { Change } from "../members/useChange";
 import type { TermsInput } from "./api";
-import type { Who } from "./TermsText";
+import { dateOf, type Who } from "./TermsText";
 import {
   dayIn,
-  endOf,
   inputOf,
   isLate,
   isTooLong,
@@ -233,7 +232,7 @@ function Choice({
   );
 }
 
-/** In how many days a part goes live, with the day and the time that this means below it. */
+/** In how many days a part goes live, with the day that this means below it. */
 function DaysField({
   part,
   held,
@@ -263,7 +262,10 @@ function DaysField({
       hint={
         lastDay === null
           ? intl.formatMessage({ id: "collaborations.write.daysHint" })
-          : intl.formatMessage({ id: "collaborations.terms.partUntil" }, { date: endOf(lastDay) })
+          : intl.formatMessage(
+              { id: "collaborations.terms.partUntil" },
+              { day: dateOf(intl, lastDay) },
+            )
       }
       {...(error !== false && { error })}
       disabled={disabled}

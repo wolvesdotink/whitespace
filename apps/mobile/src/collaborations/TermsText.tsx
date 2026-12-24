@@ -8,6 +8,10 @@ import { Section } from "../members/Section";
 
 const DAY = 86_400_000;
 
+/** The date of `day`, the same for both sides: a day of the terms is one in UTC, wherever the reader is. */
+export const dateOf = (intl: IntlShape, day: number) =>
+  intl.formatDate(day * DAY, { dateStyle: "long", timeZone: "UTC" });
+
 /** Whom the terms name, as the reader sees it: `null` for the reader. */
 export type Who = (side: TermsSide) => string | null;
 
@@ -146,8 +150,7 @@ function PartPanel({
 }) {
   const intl = useIntl();
   const name = who(by);
-  // The day ends in UTC, so the reader sees when that is where they are.
-  const date = new Date((lastDay + 1) * DAY);
+  const day = dateOf(intl, lastDay);
   return (
     <Panel testID="terms-part">
       {isNew && (
@@ -160,7 +163,7 @@ function PartPanel({
       </Text>
       <Text>{shows}</Text>
       <Text tone="muted">
-        {intl.formatMessage({ id: "collaborations.terms.partUntil" }, { date })}
+        {intl.formatMessage({ id: "collaborations.terms.partUntil" }, { day })}
       </Text>
     </Panel>
   );

@@ -1816,7 +1816,7 @@
   "collaborations.terms.parts": "Parts",
   "collaborations.terms.part": "{kind, select, post {Post} other {Story}} by {who}",
   "collaborations.terms.partYou": "{kind, select, post {Post} other {Story}} by you",
-  "collaborations.terms.partUntil": "Goes live by {date, date, long}, {date, time, short}",
+  "collaborations.terms.partUntil": "Goes live by the end of {day} (UTC)",
   "collaborations.sign.sign": "Sign",
   "collaborations.sign.signVersion": "Sign version {number}",
   "collaborations.sign.unconfirmed": "You cannot sign this version, because your device cannot confirm the other signature.",

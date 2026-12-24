@@ -136,9 +136,10 @@ it("writes the first version from the request, once nothing is missing", async (
   expect(sends(1)).toBeDisabled();
   await enter("part-shows", "The first hour.");
   await enter("part-days", "0");
-  // Each day ends in UTC, whatever the zone of the reader.
-  const end = new Intl.DateTimeFormat("en", { dateStyle: "long" }).format((TODAY + 1) * DAY);
-  expect(screen.getByTestId("part-fields")).toHaveTextContent(new RegExp(end));
+  // The day that is signed, a day in UTC, whatever the zone of the reader.
+  expect(screen.getByTestId("part-fields")).toHaveTextContent(
+    /by the end of January 10, 2027 \(UTC\)/,
+  );
   await press(en["collaborations.write.addPart"]);
   const [, second] = screen.getAllByTestId("part-fields");
   if (second === undefined) throw new Error("no second part");
