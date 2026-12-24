@@ -177,6 +177,9 @@ async fn case_of(
         Reported::Profile(account) => (ContentKind::Profile, account.as_bytes().to_vec()),
         Reported::Page(PageOf::Organisation, id) => (ContentKind::Organisation, id.to_vec()),
         Reported::Page(PageOf::Project, id) => (ContentKind::Project, id.to_vec()),
+        Reported::Request(_) => {
+            return Err(Failure::Internal("an order names no request"));
+        }
     };
     // A reversal and another order wait for these rows, or committed before the
     // next statement: so no copy outlives a reversal, and one order starts the

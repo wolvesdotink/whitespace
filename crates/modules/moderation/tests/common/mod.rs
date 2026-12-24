@@ -37,12 +37,13 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt;
 use ws_core::{
-    AccountStanding, AppState, Caller, CommentLimit, CommentOf, HeldComment, HeldPage, HeldPost,
-    HeldProfile, HeldStory, LookupFuture, ManifestRecords, MediaDelisting, ModuleRegistry,
-    PageWords, Problem, ProfileField, ProfileWords, PublishedComments, PublishedPages,
-    PublishedPosts, PublishedProfiles, PublishedStories, RequestVerifier, ReviewCounts,
-    StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture,
-    StaffRequestVerifier, StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
+    AccountStanding, AppState, BlockCheck, Caller, CollaborationRequests, CommentLimit, CommentOf,
+    HeldComment, HeldPage, HeldPost, HeldProfile, HeldRequest, HeldStory, LookupFuture,
+    ManifestRecords, MediaDelisting, ModuleRegistry, PageWords, Problem, ProfileField,
+    ProfileWords, PublishedComments, PublishedPages, PublishedPosts, PublishedProfiles,
+    PublishedStories, ReportedRequest, RequestPlace, RequestVerifier, ReviewCounts, StaffAction,
+    StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier,
+    StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -600,6 +601,60 @@ impl PublishedPages for NoOrganisations {
     }
 }
 
+/// Holds no request to work together: `bins/ws-api/tests/request_reports.rs`
+/// runs the cases of requests against the real module.
+pub struct NoRequests;
+
+impl CollaborationRequests for NoRequests {
+    fn request_places<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a dyn AccountStanding,
+        _: &'a dyn BlockCheck,
+        _: &'a AccountId,
+        _: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<([u8; 16], RequestPlace)>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn reported_request<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        _: &'a AccountId,
+        _: bool,
+    ) -> LookupFuture<'a, Option<ReportedRequest>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn held_request<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        _: &'a AccountId,
+    ) -> LookupFuture<'a, Option<HeldRequest>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn withhold_request<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        _: [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn lift_request<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        _: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 /// Records each post whose media a decision lists, on the decision's
 /// connection.
 pub struct Delisting;
@@ -797,6 +852,7 @@ impl Site {
             .with_published_profiles(NoProfiles)
             .with_published_organisations(NoOrganisations)
             .with_published_projects(NoOrganisations)
+            .with_collaboration_requests(NoRequests)
             .with_media_delisting(Delisting)
             .with_account_standing(Standings)
             .with_block_check(TestBlockCheck)

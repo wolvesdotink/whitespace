@@ -18,8 +18,8 @@ use serde::Serialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AccountStanding, AppState, LimitClass, ProfileWords, PublishedComments, PublishedPosts,
-    PublishedProfiles, PublishedStories, StaffLog, limited, open_to_closed,
+    AccountStanding, AppState, CollaborationRequests, LimitClass, ProfileWords, PublishedComments,
+    PublishedPosts, PublishedProfiles, PublishedStories, StaffLog, limited, open_to_closed,
 };
 
 use crate::error::Failure;
@@ -29,14 +29,14 @@ use crate::store::{self, Named, PageOf, PageSources, Written};
 pub use bodies::{
     AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList,
     CaseOrganisation, CaseOrganisationState, CasePost, CasePostState, CaseProfile,
-    CaseProfileState, CaseProfileWords, CaseProject, CaseStory, CaseStoryState, CaseSummary,
-    CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary,
-    ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView, NewAppeal, NewComplaint,
-    NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport, NewSuspensionEnd,
-    OtherRead, OwnOrganisationReport, OwnProfileReport, OwnProjectReport, OwnReport,
-    OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived,
-    ReportView, ReporterRecord, Statement, StatementList, StatementOrganisation, StatementProject,
-    SuspensionEnd, Unfounded,
+    CaseProfileState, CaseProfileWords, CaseProject, CaseRequest, CaseRequestState, CaseStory,
+    CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
+    ComplaintSummary, ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView, NewAppeal,
+    NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport,
+    NewSuspensionEnd, OtherRead, OwnOrganisationReport, OwnProfileReport, OwnProjectReport,
+    OwnReport, OwnReportDecision, OwnReportList, OwnRequestReport, OwnStoryReport,
+    ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReporterRecord, Statement,
+    StatementList, StatementOrganisation, StatementProject, SuspensionEnd, Unfounded,
 };
 pub use orders::{
     NamedContent, NewOrder, Order, OrderAnswer, OrderList, OrderView, OrderedContent,
@@ -91,6 +91,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(staff::get_case_organisation),
         ))
         .routes(limited(LimitClass::Staff, routes!(staff::get_case_project)))
+        .routes(limited(LimitClass::Staff, routes!(staff::get_case_request)))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_case)))
         .routes(limited(LimitClass::Staff, routes!(staff::end_suspension)))
         .routes(open_to_closed(limited(
@@ -164,6 +165,13 @@ fn pages(state: &AppState) -> Result<PageSources<'_>, Failure> {
     })
 }
 
+fn requests(state: &AppState) -> Result<&dyn CollaborationRequests, Failure> {
+    wired(
+        state.collaboration_requests(),
+        "the app has no requests to work together",
+    )
+}
+
 fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     wired(state.account_standing(), "the app has no account standing")
 }
@@ -180,6 +188,7 @@ fn reporting(state: &AppState) -> Result<store::Reporting<'_>, Failure> {
         profiles: profiles(state)?,
         pages: pages(state)?,
         read: state.pages(),
+        requests: requests(state)?,
         standing: standing(state)?,
     })
 }
@@ -192,6 +201,7 @@ fn restrictions(state: &AppState) -> Result<store::Restrictions<'_>, Failure> {
         stories: stories(state)?,
         profiles: profiles(state)?,
         pages: pages(state)?,
+        requests: requests(state)?,
         manifests: state.manifest_records(),
         delisting: wired(state.media_delisting(), "the app has no delist list")?,
         standing: standing(state)?,
@@ -235,6 +245,7 @@ fn content_ref(content: &store::Content) -> ContentRef {
         story_id: None,
         organisation_id: None,
         project_id: None,
+        collaboration_request_id: None,
     };
     match &content.named {
         Named::Post(id) => named.post_id = Some(id.to_text()),
@@ -251,6 +262,7 @@ fn content_ref(content: &store::Content) -> ContentRef {
             PageOf::Organisation => named.organisation_id = Some(hex(id)),
             PageOf::Project => named.project_id = Some(hex(id)),
         },
+        Named::Request { id, .. } => named.collaboration_request_id = Some(hex(id)),
     }
     named
 }

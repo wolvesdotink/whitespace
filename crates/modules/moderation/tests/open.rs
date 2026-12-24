@@ -48,7 +48,7 @@ async fn a_report_without_an_account_is_read_with_its_code_alone(pool: PgPool) {
     let state = |entry: &Value| {
         json!({"reports": [entry], "comment_reports": [], "story_reports": [],
                "profile_reports": [], "organisation_reports": [],
-               "project_reports": [], "next_cursor": null})
+               "project_reports": [], "request_reports": [], "next_cursor": null})
     };
     assert_eq!(
         open(&site, "/state", &code).await,

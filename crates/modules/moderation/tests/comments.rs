@@ -383,7 +383,7 @@ async fn a_removal_withholds_the_comment_and_a_reversal_of_the_writers_complaint
     assert_eq!(
         page,
         json!({"statements": [], "story_statements": [], "profile_statements": [],
-               "organisation_statements": [], "project_statements": [],
+               "organisation_statements": [], "project_statements": [], "request_statements": [],
                "next_cursor": null,
                "comment_statements": [{"case_id": case_id,
                    "content": {"kind": "comment", "author": hex(writer.as_bytes()),

@@ -2181,6 +2181,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/moderation/cases/{case_id}/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The request to work together a case names. Requires `moderate`.
+         * @description The words that one side had written when the case opened, which the case is
+         *     about: the title and the brief, if it sent the request, and its newest terms
+         *     with their note. It can write other terms at any time, so the answer says
+         *     whether it did, and `state` whether a removal withholds the request or the
+         *     hub no longer has it. The answer never says who the other side is.
+         */
+        get: operations["get_case_request"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/moderation/cases/{case_id}/story": {
         parameters: {
             query?: never;
@@ -2328,7 +2352,8 @@ export interface paths {
         /**
          * Report a post, a comment, a story, a profile or an organisation without an
          *     account.
-         * @description Takes what `POST /moderation/reports` takes, by the same rules, with a
+         * @description Takes what `POST /moderation/reports` takes, by the same rules, but for a
+         *     request to work together, which only its two sides report, with a
          *     `request_id` the client chose, and not signed. The answer carries a code,
          *     the only way to read what became of the report: the hub stores its digest,
          *     sends no email and cannot give the code again. The same `request_id` again
@@ -2469,13 +2494,16 @@ export interface paths {
         get: operations["list_own_reports"];
         put?: never;
         /**
-         * Report a post, a comment, a story, a profile, an organisation or a project.
+         * Report a post, a comment, a story, a profile, an organisation, a project or a
+         *     request to work together.
          * @description The signed-in caller tells the platform that a published post, a comment
          *     others can see under it, a live story, the profile of an account, or the
          *     public page of an organisation or a project is illegal or breaks the guideline. A report
          *     of a profile or an organisation is about the words it shows when the hub
          *     takes the report: once its owner changes them, a report opens a case of its
-         *     own. A report of illegal content is a notice of
+         *     own. The same holds for a report of a request to work together, which is
+         *     about what the other side wrote in it, in whatever state it is; only its two
+         *     sides can send one. A report of illegal content is a notice of
          *     article 16 of the Digital Services Act: it states good faith and, outside child sexual abuse
          *     material, gives the reporter's name and email address. The report opens a
          *     case for the content, or joins its open case. The answer is the reporter's
@@ -2508,7 +2536,8 @@ export interface paths {
          *
          *     Each decision of a moderator that restricts content the caller wrote,
          *     newest first: today a removal that withheld a post, a comment, a story or
-         *     the page of an organisation, one from the caller's
+         *     the page of an organisation, one of what the caller wrote in a request to work
+         *     together, one from the caller's
          *     profile, or one that suspended the caller until `suspended_until` or closed
          *     their account, the statements about each kind but posts in a list of
          *     their own. A statement about a profile gives the words the case is about,
@@ -2593,7 +2622,7 @@ export interface paths {
          *     them, each a pointer to where they read it. The kinds are
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
-         *     `organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,
+         *     `organisation_removed`, `project_removed`, `request_removed`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `followed`, `organisation_invited`, `project_invited`,
@@ -5238,6 +5267,11 @@ export interface components {
             /** @description The case id, 32 lowercase hex digits. */
             case_id: string;
             /** @enum {string} */
+            kind: "request_removed";
+        } | {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
             kind: "account_suspended";
         } | {
             /** @description The case id, 32 lowercase hex digits. */
@@ -5771,6 +5805,27 @@ export interface components {
             /** @description Who reads its page now. */
             state: components["schemas"]["CaseOrganisationState"];
         };
+        /**
+         * @description The request to work together a case names: what one of its two sides, the
+         *     author of the case, wrote in it.
+         */
+        CaseRequest: {
+            /** @description The request's id, 32 lowercase hex digits. */
+            collaboration_request_id: string;
+            /**
+             * @description Whether the same side wrote a newer version of the terms since. The case
+             *     is not about that one.
+             */
+            has_newer_terms: boolean;
+            reported?: components["schemas"]["RequestWords"] | null;
+            /** @description Where it stands now. */
+            state: components["schemas"]["CaseRequestState"];
+        };
+        /**
+         * @description Where the request to work together that a case names stands now.
+         * @enum {string}
+         */
+        CaseRequestState: "shown" | "withheld" | "gone";
         /**
          * @description Where a case stands.
          * @enum {string}
@@ -6399,7 +6454,7 @@ export interface components {
          * @description What kind of content a case names.
          * @enum {string}
          */
-        ContentKind: "post" | "comment" | "story" | "profile" | "organisation" | "project";
+        ContentKind: "post" | "comment" | "story" | "profile" | "organisation" | "project" | "request";
         /** @description The content a case names. */
         ContentRef: {
             /**
@@ -6409,6 +6464,11 @@ export interface components {
              *     which has owners and no author.
              */
             author?: string | null;
+            /**
+             * @description For a request to work together only: its id, 32 lowercase hex digits.
+             *     Read the words through `GET /moderation/cases/{case_id}/request`.
+             */
+            collaboration_request_id?: string | null;
             /** @description For a comment only: the comment id, 66 lowercase hex digits. */
             comment_id?: string | null;
             /** @description What kind of content. */
@@ -8162,10 +8222,11 @@ export interface components {
         };
         /**
          * @description A report of a post, of a comment under a post, of a story, of a profile,
-         *     or of an organisation. It names a post by `post_id`, a comment by
-         *     `post_id` and `comment_id`, and with one member alone a story by
-         *     `story_id`, a profile by `account` and an organisation by
-         *     `organisation_id`.
+         *     of an organisation, of a project or of a request to work together. It names
+         *     a post by `post_id`, a comment by `post_id` and `comment_id`, and with one
+         *     member alone a story by `story_id`, a profile by `account`, an organisation
+         *     by `organisation_id`, a project by `project_id` and a request by
+         *     `collaboration_request_id`.
          */
         NewReport: {
             /**
@@ -8176,6 +8237,14 @@ export interface components {
             account?: string | null;
             /** @description What the report says is wrong. */
             category: components["schemas"]["ReportCategory"];
+            /**
+             * @description For a report of what the other side wrote in a request to work together:
+             *     the id of the request, 32 lowercase hex digits. Only the two sides
+             *     report it. The report is about the title and the brief, if that side
+             *     sent the request, and about the newest terms it wrote, as they are when
+             *     the hub takes it.
+             */
+            collaboration_request_id?: string | null;
             /**
              * @description For a report of a comment only: the comment id, 66 lowercase hex
              *     digits, as the comments routes name a comment.
@@ -8941,8 +9010,34 @@ export interface components {
             project_reports: components["schemas"]["OwnProjectReport"][];
             /** @description The reports of posts, newest first. */
             reports: components["schemas"]["OwnReport"][];
+            /**
+             * @description The reports of requests to work together, newest first, apart for the
+             *     same reason.
+             */
+            request_reports: components["schemas"]["OwnRequestReport"][];
             /** @description The reports of stories, newest first, apart for the same reason. */
             story_reports: components["schemas"]["OwnStoryReport"][];
+        };
+        /**
+         * @description A report of what the other side wrote in a request to work together, with
+         *     the decision of its case.
+         */
+        OwnRequestReport: {
+            /** @description What the caller said is wrong. */
+            category: components["schemas"]["ReportCategory"];
+            /** @description The request the report named, 32 lowercase hex digits. */
+            collaboration_request_id: string;
+            decision?: components["schemas"]["OwnReportDecision"] | null;
+            /**
+             * Format: int64
+             * @description When the hub received the report, in seconds since the Unix epoch.
+             */
+            received_at: number;
+            /**
+             * @description The report id, 32 lowercase hex digits, as the confirmation gave
+             *     it.
+             */
+            report_id: string;
         };
         /** @description A report of a story the caller sent, with the decision of its case. */
         OwnStoryReport: {
@@ -10113,6 +10208,33 @@ export interface components {
          * @enum {string}
          */
         RequestState: "open" | "accepted" | "declined" | "withdrawn" | "expired";
+        /** @description The texts of one version of the terms. */
+        RequestTermsWords: {
+            /** @description What else the sides would agree on. May be empty. */
+            agreed: string;
+            /** @description The note beside the terms. May be empty. */
+            note: string;
+            /**
+             * Format: int32
+             * @description The number of the version, from 1.
+             */
+            number: number;
+            /** @description What each part shows, in their order. */
+            parts: string[];
+            /** @description Its title. */
+            title: string;
+        };
+        /**
+         * @description What one side of a request to work together wrote in it: the words a case
+         *     about it keeps. The hub vouches for them, since the sender signs none.
+         */
+        RequestWords: {
+            /** @description The brief. Empty like the title. */
+            brief: string;
+            terms?: components["schemas"]["RequestTermsWords"] | null;
+            /** @description The title. Empty if the other side sent the request. */
+            title: string;
+        };
         /**
          * @description Who may send an account a request.
          * @enum {string}
@@ -10473,6 +10595,7 @@ export interface components {
             published_at?: number | null;
             /** @description How far the decision reaches. */
             reach: components["schemas"]["Reach"];
+            request?: components["schemas"]["RequestWords"] | null;
             /**
              * Format: int64
              * @description When a moderator reversed the decision on a complaint, in seconds
@@ -10566,6 +10689,12 @@ export interface components {
              *     each with the reported words in `project`.
              */
             project_statements: components["schemas"]["Statement"][];
+            /**
+             * @description The statements about what the caller wrote in requests to work together,
+             *     newest first, each with these words in `request`, apart for the same
+             *     reason and under the same bound.
+             */
+            request_statements: components["schemas"]["Statement"][];
             /** @description The statements about posts, newest first. */
             statements: components["schemas"]["Statement"][];
             /**
@@ -16703,6 +16832,56 @@ export interface operations {
             };
         };
     };
+    get_case_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The case id, 32 lowercase hex digits. */
+                case_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CaseRequest"];
+                };
+            };
+            /** @description `malformed`: the case id does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `moderate`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `case_not_found`: no case has this id. `request_not_found`: the case names no request to work together. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_case_story: {
         parameters: {
             query?: never;
@@ -17050,7 +17229,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`, `comment_not_found`, `story_not_found`, `profile_not_found`, `organisation_not_found` or `project_not_found`, as for `POST /moderation/reports`. */
+            /** @description `post_not_found`, `comment_not_found`, `story_not_found`, `profile_not_found`, `organisation_not_found` or `project_not_found`, as for `POST /moderation/reports`. `request_not_found` for every request to work together. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -17432,7 +17611,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. `project_not_found`, for a report of a project: no project with this id has a public page. Content of an account a moderator's decision closed answers as content that is not there. */
+            /** @description `post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. `project_not_found`, for a report of a project: no project with this id has a public page. `request_not_found`, for a report of a request to work together: the caller is no side of a request with this id, or the other side wrote nothing in it, or a moderator removed it. Content of an account a moderator's decision closed answers as content that is not there, but for a request. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

@@ -9449,6 +9449,95 @@
         "x-whitespace-limit-class": "staff"
       }
     },
+    "/moderation/cases/{case_id}/request": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The request to work together a case names. Requires `moderate`.",
+        "description": "The words that one side had written when the case opened, which the case is\nabout: the title and the brief, if it sent the request, and its newest terms\nwith their note. It can write other terms at any time, so the answer says\nwhether it did, and `state` whether a removal withholds the request or the\nhub no longer has it. The answer never says who the other side is.",
+        "operationId": "get_case_request",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "description": "The case id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the case id does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`case_not_found`: no case has this id. `request_not_found`: the case names no request to work together.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
     "/moderation/cases/{case_id}/story": {
       "get": {
         "tags": [
@@ -10018,7 +10107,7 @@
           "moderation"
         ],
         "summary": "Report a post, a comment, a story, a profile or an organisation without an\naccount.",
-        "description": "Takes what `POST /moderation/reports` takes, by the same rules, with a\n`request_id` the client chose, and not signed. The answer carries a code,\nthe only way to read what became of the report: the hub stores its digest,\nsends no email and cannot give the code again. The same `request_id` again\nanswers the first report with the same code and changes nothing.",
+        "description": "Takes what `POST /moderation/reports` takes, by the same rules, but for a\nrequest to work together, which only its two sides report, with a\n`request_id` the client chose, and not signed. The answer carries a code,\nthe only way to read what became of the report: the hub stores its digest,\nsends no email and cannot give the code again. The same `request_id` again\nanswers the first report with the same code and changes nothing.",
         "operationId": "post_open_report",
         "requestBody": {
           "content": {
@@ -10062,7 +10151,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`, `comment_not_found`, `story_not_found`, `profile_not_found`, `organisation_not_found` or `project_not_found`, as for `POST /moderation/reports`.",
+            "description": "`post_not_found`, `comment_not_found`, `story_not_found`, `profile_not_found`, `organisation_not_found` or `project_not_found`, as for `POST /moderation/reports`. `request_not_found` for every request to work together.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10646,8 +10735,8 @@
         "tags": [
           "moderation"
         ],
-        "summary": "Report a post, a comment, a story, a profile, an organisation or a project.",
-        "description": "The signed-in caller tells the platform that a published post, a comment\nothers can see under it, a live story, the profile of an account, or the\npublic page of an organisation or a project is illegal or breaks the guideline. A report\nof a profile or an organisation is about the words it shows when the hub\ntakes the report: once its owner changes them, a report opens a case of its\nown. A report of illegal content is a notice of\narticle 16 of the Digital Services Act: it states good faith and, outside child sexual abuse\nmaterial, gives the reporter's name and email address. The report opens a\ncase for the content, or joins its open case. The answer is the reporter's\nconfirmation. Reporting the same content again while its case is open\nanswers the first report and changes nothing. Nobody but staff who moderate\nlearns of a report.",
+        "summary": "Report a post, a comment, a story, a profile, an organisation, a project or a\nrequest to work together.",
+        "description": "The signed-in caller tells the platform that a published post, a comment\nothers can see under it, a live story, the profile of an account, or the\npublic page of an organisation or a project is illegal or breaks the guideline. A report\nof a profile or an organisation is about the words it shows when the hub\ntakes the report: once its owner changes them, a report opens a case of its\nown. The same holds for a report of a request to work together, which is\nabout what the other side wrote in it, in whatever state it is; only its two\nsides can send one. A report of illegal content is a notice of\narticle 16 of the Digital Services Act: it states good faith and, outside child sexual abuse\nmaterial, gives the reporter's name and email address. The report opens a\ncase for the content, or joins its open case. The answer is the reporter's\nconfirmation. Reporting the same content again while its case is open\nanswers the first report and changes nothing. Nobody but staff who moderate\nlearns of a report.",
         "operationId": "post_report",
         "requestBody": {
           "content": {
@@ -10711,7 +10800,7 @@
             }
           },
           "404": {
-            "description": "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. `project_not_found`, for a report of a project: no project with this id has a public page. Content of an account a moderator's decision closed answers as content that is not there.",
+            "description": "`post_not_found`: no published post has this id. `comment_not_found`, for a report of a comment: no comment that others can see has this id under this post. `story_not_found`, for a report of a story: no live story has this id, the same for one that ended, was deleted or is withheld. `profile_not_found`, for a report of a profile: no account with this id shows a profile, the same for an account without one, a deleted one, one that never was and one whose profile is withheld. `organisation_not_found`, for a report of an organisation: no organisation with this id has a public page, the same for an unverified one, one whose page a moderator removed, one that closed and one that never was. `project_not_found`, for a report of a project: no project with this id has a public page. `request_not_found`, for a report of a request to work together: the caller is no side of a request with this id, or the other side wrote nothing in it, or a moderator removed it. Content of an account a moderator's decision closed answers as content that is not there, but for a request.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10765,7 +10854,7 @@
           "moderation"
         ],
         "summary": "The statements of reasons about the caller's own content, or about what an\norganisation published.",
-        "description": "With `organisation` an owner or an admin of an organisation that has a voice\nkey reads the statements about its page and what it published in its own\nname. Every other member reads there those about the posts and stories they published\nthemselves, and complains about none: they are the organisation's.\nUntil it has a key, its owners read those about its page among their own.\n\nEach decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe page of an organisation, one from the caller's\nprofile, or one that suspended the caller until `suspended_until` or closed\ntheir account, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
+        "description": "With `organisation` an owner or an admin of an organisation that has a voice\nkey reads the statements about its page and what it published in its own\nname. Every other member reads there those about the posts and stories they published\nthemselves, and complains about none: they are the organisation's.\nUntil it has a key, its owners read those about its page among their own.\n\nEach decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe page of an organisation, one of what the caller wrote in a request to work\ntogether, one from the caller's\nprofile, or one that suspended the caller until `suspended_until` or closed\ntheir account, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
         "operationId": "list_statements",
         "parameters": [
           {
@@ -11080,7 +11169,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 100 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 100 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -25395,6 +25484,26 @@
           },
           {
             "type": "object",
+            "description": "A moderator's decision removed a request to work together for what the\ncaller wrote in it. Its statement of reasons is the one with this\n`case_id` at `GET /moderation/statements`.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "request_removed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "A moderator's decision suspended the caller's account for a time.\nIts statement of reasons, with the end, is the one with this\n`case_id` at `GET /moderation/statements`.",
             "required": [
               "case_id",
@@ -26670,6 +26779,49 @@
           }
         }
       },
+      "CaseRequest": {
+        "type": "object",
+        "description": "The request to work together a case names: what one of its two sides, the\nauthor of the case, wrote in it.",
+        "required": [
+          "collaboration_request_id",
+          "state",
+          "has_newer_terms"
+        ],
+        "properties": {
+          "collaboration_request_id": {
+            "type": "string",
+            "description": "The request's id, 32 lowercase hex digits."
+          },
+          "has_newer_terms": {
+            "type": "boolean",
+            "description": "Whether the same side wrote a newer version of the terms since. The case\nis not about that one."
+          },
+          "reported": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequestWords",
+                "description": "The words as they were when the case opened, or null once the hub\ndeleted the account of who wrote them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/CaseRequestState",
+            "description": "Where it stands now."
+          }
+        }
+      },
+      "CaseRequestState": {
+        "type": "string",
+        "description": "Where the request to work together that a case names stands now.",
+        "enum": [
+          "shown",
+          "withheld",
+          "gone"
+        ]
+      },
       "CaseState": {
         "type": "string",
         "description": "Where a case stands.",
@@ -27828,7 +27980,8 @@
           "story",
           "profile",
           "organisation",
-          "project"
+          "project",
+          "request"
         ]
       },
       "ContentRef": {
@@ -27844,6 +27997,13 @@
               "null"
             ],
             "description": "The account id of the author of the post or the story, of the\ncomment's writer, or of the profile, 32 lowercase hex digits, or null\nonce the hub deleted that account. Always null for an organisation,\nwhich has owners and no author."
+          },
+          "collaboration_request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a request to work together only: its id, 32 lowercase hex digits.\nRead the words through `GET /moderation/cases/{case_id}/request`."
           },
           "comment_id": {
             "type": [
@@ -30999,7 +31159,7 @@
       },
       "NewReport": {
         "type": "object",
-        "description": "A report of a post, of a comment under a post, of a story, of a profile,\nor of an organisation. It names a post by `post_id`, a comment by\n`post_id` and `comment_id`, and with one member alone a story by\n`story_id`, a profile by `account` and an organisation by\n`organisation_id`.",
+        "description": "A report of a post, of a comment under a post, of a story, of a profile,\nof an organisation, of a project or of a request to work together. It names\na post by `post_id`, a comment by `post_id` and `comment_id`, and with one\nmember alone a story by `story_id`, a profile by `account`, an organisation\nby `organisation_id`, a project by `project_id` and a request by\n`collaboration_request_id`.",
         "required": [
           "category",
           "ground",
@@ -31016,6 +31176,13 @@
           "category": {
             "$ref": "#/components/schemas/ReportCategory",
             "description": "What the report says is wrong."
+          },
+          "collaboration_request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a report of what the other side wrote in a request to work together:\nthe id of the request, 32 lowercase hex digits. Only the two sides\nreport it. The report is about the title and the brief, if that side\nsent the request, and about the newest terms it wrote, as they are when\nthe hub takes it."
           },
           "comment_id": {
             "type": [
@@ -32384,7 +32551,8 @@
           "story_reports",
           "profile_reports",
           "organisation_reports",
-          "project_reports"
+          "project_reports",
+          "request_reports"
         ],
         "properties": {
           "comment_reports": {
@@ -32429,12 +32597,59 @@
             },
             "description": "The reports of posts, newest first."
           },
+          "request_reports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnRequestReport"
+            },
+            "description": "The reports of requests to work together, newest first, apart for the\nsame reason."
+          },
           "story_reports": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/OwnStoryReport"
             },
             "description": "The reports of stories, newest first, apart for the same reason."
+          }
+        }
+      },
+      "OwnRequestReport": {
+        "type": "object",
+        "description": "A report of what the other side wrote in a request to work together, with\nthe decision of its case.",
+        "required": [
+          "report_id",
+          "received_at",
+          "category",
+          "collaboration_request_id"
+        ],
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/ReportCategory",
+            "description": "What the caller said is wrong."
+          },
+          "collaboration_request_id": {
+            "type": "string",
+            "description": "The request the report named, 32 lowercase hex digits."
+          },
+          "decision": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OwnReportDecision",
+                "description": "The decision of the report's case, or null while the case is open."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received the report, in seconds since the Unix epoch."
+          },
+          "report_id": {
+            "type": "string",
+            "description": "The report id, 32 lowercase hex digits, as the confirmation gave\nit."
           }
         }
       },
@@ -34605,6 +34820,73 @@
           "expired"
         ]
       },
+      "RequestTermsWords": {
+        "type": "object",
+        "description": "The texts of one version of the terms.",
+        "required": [
+          "number",
+          "title",
+          "agreed",
+          "parts",
+          "note"
+        ],
+        "properties": {
+          "agreed": {
+            "type": "string",
+            "description": "What else the sides would agree on. May be empty."
+          },
+          "note": {
+            "type": "string",
+            "description": "The note beside the terms. May be empty."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number of the version, from 1.",
+            "minimum": 0
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What each part shows, in their order."
+          },
+          "title": {
+            "type": "string",
+            "description": "Its title."
+          }
+        }
+      },
+      "RequestWords": {
+        "type": "object",
+        "description": "What one side of a request to work together wrote in it: the words a case\nabout it keeps. The hub vouches for them, since the sender signs none.",
+        "required": [
+          "title",
+          "brief"
+        ],
+        "properties": {
+          "brief": {
+            "type": "string",
+            "description": "The brief. Empty like the title."
+          },
+          "terms": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequestTermsWords",
+                "description": "The newest version of the terms that this side wrote, or null."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string",
+            "description": "The title. Empty if the other side sent the request."
+          }
+        }
+      },
       "RequestsFrom": {
         "type": "string",
         "description": "Who may send an account a request.",
@@ -35307,6 +35589,17 @@
             "$ref": "#/components/schemas/Reach",
             "description": "How far the decision reaches."
           },
+          "request": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequestWords",
+                "description": "For a request to work together only: the caller's words in it that the\ndecision is about, as they were when the case opened."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reversed_at": {
             "type": [
               "integer",
@@ -35409,7 +35702,8 @@
           "story_statements",
           "profile_statements",
           "organisation_statements",
-          "project_statements"
+          "project_statements",
+          "request_statements"
         ],
         "properties": {
           "comment_statements": {
@@ -35446,6 +35740,13 @@
               "$ref": "#/components/schemas/Statement"
             },
             "description": "The statements about projects the caller owns now, by the same rule,\neach with the reported words in `project`."
+          },
+          "request_statements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Statement"
+            },
+            "description": "The statements about what the caller wrote in requests to work together,\nnewest first, each with these words in `request`, apart for the same\nreason and under the same bound."
           },
           "statements": {
             "type": "array",

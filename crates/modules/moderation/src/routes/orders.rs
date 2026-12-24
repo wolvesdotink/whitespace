@@ -20,7 +20,9 @@ use crate::{Category, NotFollowed, OrderEffect, OrderKind, hex};
 /// What an order names: a post by `post_id`, a comment by `post_id` and
 /// `comment_id`, and with one member alone a story, a profile by the id of its
 /// account, an organisation or a project.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct NamedContent {
     /// The post id, 66 lowercase hex digits.

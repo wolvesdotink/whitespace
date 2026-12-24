@@ -1,8 +1,8 @@
 # Whitespace moderation requests, version 1
 
-What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, how either complains about it, and how a moderator decides the complaint. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case, complaint, organisation and project ids 32 digits, post, comment and story ids 66. Times are seconds since the Unix epoch.
+What a client sends to report content, what staff who moderate read and decide, what the author of removed content reads, what the reporter reads of the decision, how either complains about it, and how a moderator decides the complaint. A report, a read of the statements, a read of one's own reports and a complaint are an account's request, signed as section 10 of [the identity protocol](identity.md) says. The staff routes are staff requests, signed as [staff requests](staff.md) says, and require the permission `moderate`. Ids are lowercase hex: account ids and report, case, complaint, organisation, project and request ids 32 digits, post, comment and story ids 66. Times are seconds since the Unix epoch.
 
-## 1. Reporting a post, a comment, a story, a profile, an organisation or a project
+## 1. Reporting a post, a comment, a story, a profile, an organisation, a project or a request
 
 `POST /moderation/reports`, signed by the reporter's account:
 
@@ -17,6 +17,7 @@ What a client sends to report content, what staff who moderate read and decide, 
 - `account` is sent for a report of a profile only, and then without another id: `{"account": "6a1d...0f", "category": "harassment", ...}`, the account whose profile it is.
 - `organisation_id` is sent for a report of an organisation only, and then without another id: `{"organisation_id": "c4d2...90", "category": "fraud", ...}`.
 - `project_id` is sent for a report of a project only, and then without another id: `{"project_id": "b3e1...47", "category": "fraud", ...}`.
+- `collaboration_request_id` is sent for a report of a request to work together only, and then without another id: `{"collaboration_request_id": "5e90...b2", "category": "harassment", ...}`.
 - `category` is one of `violence_or_threat`, `harassment`, `hate`, `sexual_content`, `child_sexual_abuse`, `self_harm`, `fraud`, `intellectual_property`, `privacy`, `spam`, `other`.
 - `ground` is `illegal` or `guideline`.
 - `explanation` is 1 to 2000 characters, not only white space, with no control character but line feed and tab.
@@ -32,6 +33,8 @@ The hub takes a report of a profile that everyone can read when the report arriv
 The hub takes a report of an organisation whose page everyone with an account can read when the report arrives, a verified one. As for a profile, the report is about the words the page has at that moment, its name, description, links, website and legal notice. The hub keeps them with the case, and a report after a change opens a case of its own.
 
 The hub takes a report of a project that is public. A project has a name, a description and links, and neither a website nor a legal notice. Apart from that this document means a project too where it speaks of an organisation without a voice key, under the names that section 3.6 lists.
+
+The hub takes a report of a request to work together from one of its two sides, whatever became of the request and also behind a block. The report is about what the other side wrote: the title and the brief, if that side sent the request, and the newest version of the terms it wrote, with the note. The hub keeps these words with the case, and a report after a change opens a case of its own. A request has one other side, so whoever is reported can tell who reported them: a client MUST say so before it sends the report. The hub does not answer the request: a client offers to decline it or to block the account beside the report.
 
 The answer, 201 for a new report and 200 when the account reported this content in its open case before (the first report, unchanged):
 
@@ -52,6 +55,7 @@ A person without an account sends the same body to `POST /moderation/open-report
 | `profile_not_found` | 404 | For a report of a profile: the hub shows no profile of this account. An account without a profile, one whose profile a moderator removed, a deleted or closed account and an id no account has all get this same answer |
 | `organisation_not_found` | 404 | For a report of an organisation: no organisation with this id has a public page. An unverified one, one whose page a moderator removed, one that closed and an id no organisation has all get this same answer |
 | `project_not_found` | 404 | For a report of a project: no project with this id has a public page. One that is not public, one whose page a moderator removed and an id no project has all get this same answer |
+| `request_not_found` | 404 | For a report of a request to work together: the signer is no side of a request with this id, the other side wrote nothing in it, or a moderator removed it. An id no request has gets this same answer, and so does every such report without an account |
 | `reports_set_aside` | 403 | The hub sets the reports of this account aside until the member `until`, in seconds since the Unix epoch (section 4.3), and `category` is not `child_sexual_abuse`, `violence_or_threat` or `self_harm`. A client MUST say that a report in these categories still goes through. A repeat of a report whose case is still open answers it as before |
 | `account_deleted` | 410 | The hub deleted the reporter's account |
 | `invalid_report` | 422 | A member breaks a rule of the list above; `pointer` names it: `/explanation`, `/good_faith`, `/name` or `/email` |
@@ -292,6 +296,27 @@ A case of a project names it as `{"kind": "project", "author": null, "project_id
 - The owner alone gets a notification of kind `project_removed`. An archived project can have no owner: then nobody is told, and nobody can complain. Whoever owns the project at the time of the read finds the statement in `project_statements`, with the reported words in `project`: `{"name": "Fern Film", "description": "The reported words"}`.
 - One's own reports of projects are in `project_reports`, each with `project_id`.
 
+### 3.7 The request to work together a case names
+
+A case of a request names the side whose words it is about as its author: `{"kind": "request", "author": "6a1d...0f", "collaboration_request_id": "5e90...b2"}`. Two open cases can name one request, each about other words or about the other side. `GET /moderation/cases/{case_id}/request` gives staff with `moderate` these words:
+
+```json
+{"collaboration_request_id": "5e90...b2", "state": "shown",
+ "reported": {"title": "A walk by the harbour", "brief": "The reported words",
+              "terms": {"number": 3, "title": "Harbour", "agreed": "",
+                        "parts": ["Your street."], "note": "The reported note"}},
+ "has_newer_terms": true}
+```
+
+- `state` is `shown`, `withheld` by a removal, or `gone`, which the hub no longer has, or whose author it deleted.
+- `reported` holds the words that side had written when the case opened. `title` and `brief` are empty if the other side sent the request, and `terms` is null if this one wrote no version. It is null once the hub deleted the account.
+- `has_newer_terms` says that the same side wrote another version since. A client MUST say so. The case is not about that one, and a removal still withholds the whole request.
+- The answer does not name the other side, as no read of a case names a reporter.
+
+A removal withholds the request for both sides, see "A removal by a moderator" in the README of the collaborations module: nobody accepts it, neither side writes or signs, and both read only the terms that both signed. The author gets a notification of kind `request_removed` and finds the statement in `request_statements`, with `reported` as `request`. One's own reports of requests are in `request_reports`, each with `collaboration_request_id`.
+
+`malformed`, `case_not_found`, the staff refusals and the entry `case_read` are those of section 3; a case of anything else answers `request_not_found` (404).
+
 ## 4. Deciding a case
 
 `POST /moderation/cases/{case_id}/decision`. The body holds the facts of a statement of reasons that the moderator gives (article 17(3) of the Digital Services Act):
@@ -306,7 +331,7 @@ A case of a project names it as `{"kind": "project", "author": null, "project_id
 - `ground` is sent with `removed` only, and is then required: `illegal` or `guideline`.
 - `law` is sent with the ground `illegal` only, and is then required: the law the content breaks, 1 to 200 characters on one line, not only white space, with no control character and no line or paragraph separator.
 - `rule` is sent with the ground `guideline` only, and is then required: the guideline rule the content breaks, one of the categories of section 1.
-- `delist_media` is true only with the ground `illegal` on a case of a post or a story, and absent or false otherwise; absent means false. True on a removal that withheld the content delists every object of the content's media (section 5). A comment, a profile and an organisation have no media.
+- `delist_media` is true only with the ground `illegal` on a case of a post or a story, and absent or false otherwise; absent means false. True on a removal that withheld the content delists every object of the content's media (section 5). A comment, a profile, an organisation and a request have no media.
 - `terrorist` is true only with the ground `illegal`, on a case of anything a report can name, and absent or false otherwise; absent means false. True says that the content is terrorist content as article 2(7) of Regulation (EU) 2021/784 defines it. The hub then keeps what it removes for 184 days (section 5.1).
 - `suspend_until` is sent with `removed` only: the decision also suspends the content's author until this time, in seconds since the Unix epoch, 1 to 184 days from now by the hub clock. Absent or null means no suspension. It is refused for a case of an organisation and of what one published in its own name.
 - `close_account` is sent with `removed` only, and never with `suspend_until`: the decision also closes the account of the content's author, without an end. Its value says what the closing rests on: `after_suspension`, an earlier decision suspended the account, or `grave`, with the ground `illegal` only, the moderator's word that the content is so grave that no warning is due. Absent or null means the account stays open. A case of an organisation, and of what one published in its own name, refuses it too: closing is for a person.

@@ -62,6 +62,7 @@
 //! | `GET /moderation/cases/{case_id}/profile` | The words a case about a profile is about, beside what it says now |
 //! | `GET /moderation/cases/{case_id}/project` | The same for a project |
 //! | `GET /moderation/cases/{case_id}/organisation` | The words a case about an organisation is about, beside what its page says now |
+//! | `GET /moderation/cases/{case_id}/request` | The words of a request to work together a case is about, and whether it still stands |
 //! | `POST /moderation/cases/{case_id}/decision` | Decides the case |
 //! | `POST /moderation/cases/{case_id}/suspension-end` | Ends the suspension the decision made, before its time |
 //! | `GET /moderation/statements` | The statements of reasons about the caller's own content |
@@ -121,16 +122,16 @@ use ws_protocol::ContentId;
 pub use routes::{
     AppealReceived, AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList,
     CaseOrganisation, CaseOrganisationState, CasePost, CasePostState, CaseProfile,
-    CaseProfileState, CaseProfileWords, CaseProject, CaseStory, CaseStoryState, CaseSummary,
-    CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived, ComplaintSummary,
-    ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView, EXPLANATION_MAX_CHARS,
-    NamedContent, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint,
-    NewOrder, NewRemoval, NewReport, NewSuspensionEnd, Order, OrderAnswer, OrderList, OrderView,
-    OrderedContent, OtherRead, OwnOrganisationReport, OwnProfileReport, OwnProjectReport,
-    OwnReport, OwnReportDecision, OwnReportList, OwnStoryReport, ReplacingRemoval, ReportCode,
-    ReportReceived, ReportView, ReporterRecord, Statement, StatementList, StatementOrganisation,
-    StatementProject, SuspensionEnd, TransparencyDraft, TransparencyYear, TransparencyYears,
-    Unfounded,
+    CaseProfileState, CaseProfileWords, CaseProject, CaseRequest, CaseRequestState, CaseStory,
+    CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintReceived,
+    ComplaintSummary, ComplaintView, Contact, ContentRef, CountedRemoval, DecisionView,
+    EXPLANATION_MAX_CHARS, NamedContent, NewAppeal, NewComplaint, NewComplaintDecision,
+    NewDecision, NewOpenComplaint, NewOrder, NewRemoval, NewReport, NewSuspensionEnd, Order,
+    OrderAnswer, OrderList, OrderView, OrderedContent, OtherRead, OwnOrganisationReport,
+    OwnProfileReport, OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList,
+    OwnRequestReport, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
+    ReporterRecord, Statement, StatementList, StatementOrganisation, StatementProject,
+    SuspensionEnd, TransparencyDraft, TransparencyYear, TransparencyYears, Unfounded,
 };
 pub use transparency::{SMALLEST_SHOWN, Tally, TransparencyNumbers};
 
@@ -461,6 +462,9 @@ closed_set! {
         Organisation = "organisation",
         /// A project, by the words its page had when the case opened.
         Project = "project",
+        /// What one side wrote in a request to work together, by the words it
+        /// had when the case opened.
+        Request = "request",
     }
 }
 
@@ -743,6 +747,11 @@ impl Module for Moderation {
                 36,
                 "the title of a person",
                 include_str!("../migrations/0036_title.sql"),
+            ),
+            Migration::new(
+                37,
+                "cases of requests to work together",
+                include_str!("../migrations/0037_request_cases.sql"),
             ),
         ]
     }

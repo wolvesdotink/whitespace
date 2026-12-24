@@ -16,7 +16,10 @@
 //! [`About::OrganisationRemoved`] and `moderation.organisation_removed`
 //! ([`ws_core::OrganisationRemoved`]) for an organisation the account owns,
 //! [`About::ProjectRemoved`] and `moderation.project_removed`
-//! ([`ws_core::ProjectRemoved`]) for a project it owns, and
+//! ([`ws_core::ProjectRemoved`]) for a project it owns,
+//! [`About::RequestRemoved`] and `moderation.request_removed`
+//! ([`ws_core::RequestRemoved`]) for what it wrote in a request to work
+//! together, and
 //! [`About::AccountSuspended`] and `moderation.account_suspended`
 //! ([`ws_core::AccountSuspended`]) for a decision that suspended the account,
 //! or [`About::AccountClosed`] for one that closed it.
@@ -106,8 +109,8 @@ use ws_core::{
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Followed, FormerOwnerLogin,
     KeyShared, Migration, Module, MonthlySupportChanged, OrganisationRemoved, PayoutFailed,
     PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
-    ReportDecided, StoryRemoved, Subscription, SupportReceived, SupportWentBack, SuspensionEnded,
-    Task, WebsiteUnproven,
+    ReportDecided, RequestRemoved, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
+    SuspensionEnded, Task, WebsiteUnproven,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
@@ -252,6 +255,11 @@ impl Module for Notifications {
                 "website_unproven",
                 include_str!("../migrations/0025_website_unproven.sql"),
             ),
+            Migration::new(
+                26,
+                "request_removed",
+                include_str!("../migrations/0026_request_removed.sql"),
+            ),
         ]
     }
 
@@ -269,6 +277,7 @@ impl Module for Notifications {
             events::notify::<ProfileRemoved>("notify_profile_removed"),
             events::notify::<OrganisationRemoved>("notify_organisation_removed"),
             events::notify::<ProjectRemoved>("notify_project_removed"),
+            events::notify::<RequestRemoved>("notify_request_removed"),
             events::notify::<AccountSuspended>("notify_account_suspended"),
             events::notify::<SuspensionEnded>("notify_suspension_ended"),
             events::notify::<CommentPublished>("notify_post_commented"),
