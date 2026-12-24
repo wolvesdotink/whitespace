@@ -115,7 +115,7 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AppState, CancellationToken, ContentCases, LookupFuture, Migration, Module,
-    PublishedPages, Subscription, Task, TaskExit,
+    PublishedComments, PublishedPages, Subscription, Task, TaskExit,
 };
 use ws_protocol::ContentId;
 
@@ -130,8 +130,9 @@ pub use routes::{
     OrderAnswer, OrderList, OrderView, OrderedContent, OtherRead, OwnOrganisationReport,
     OwnProfileReport, OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList,
     OwnRequestReport, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
-    ReporterRecord, Statement, StatementList, StatementOrganisation, StatementProject,
-    SuspensionEnd, TransparencyDraft, TransparencyYear, TransparencyYears, Unfounded,
+    ReporterRecord, ReviewStatement, Statement, StatementList, StatementOrganisation,
+    StatementProject, StatementReview, SuspensionEnd, TransparencyDraft, TransparencyYear,
+    TransparencyYears, Unfounded,
 };
 pub use transparency::{SMALLEST_SHOWN, Tally, TransparencyNumbers};
 
@@ -166,6 +167,18 @@ macro_rules! closed_set {
             }
         }
     };
+}
+
+closed_set! {
+    /// What the review decided of a comment it did not publish.
+    ReviewOutcome {
+        /// The program held it.
+        Held = "held",
+        /// The program sent it back, for the writer to send in other words.
+        Rephrase = "rephrase",
+        /// The program could not judge it, so nobody found anything wrong.
+        Unreviewable = "unreviewable",
+    }
 }
 
 closed_set! {
@@ -368,8 +381,9 @@ pub enum Complaint {
     Possible,
     /// The platform does not take a complaint about this decision from the
     /// reader: an appeal's decision, which the appeal itself was the complaint
-    /// against the reviewer's verdict, or one about a post or a story that they published
-    /// for an organisation, whose owners and admins complain.
+    /// against the review, one about a post or a story that they published for
+    /// an organisation, whose owners and admins complain, or one of the review
+    /// about a comment that is gone.
     NotAvailable,
     /// The hub received the reader's complaint, and no moderator has
     /// decided it yet.
@@ -574,11 +588,17 @@ pub struct Moderation {
 }
 
 impl Moderation {
-    /// The module. `organisations` and `projects` say in its export, which has
-    /// no [`AppState`], whose pages the account owns.
-    pub fn new(organisations: impl PublishedPages, projects: impl PublishedPages) -> Self {
+    /// The module. In its export, which has no [`AppState`], `organisations`
+    /// and `projects` say whose pages the account owns, and `comments` what the
+    /// review decided of its comments.
+    pub fn new(
+        organisations: impl PublishedPages,
+        projects: impl PublishedPages,
+        comments: impl PublishedComments,
+    ) -> Self {
         Self {
             export: export::ReportsExport {
+                comments: Arc::new(comments),
                 organisations: Arc::new(organisations),
                 projects: Arc::new(projects),
             },
@@ -802,7 +822,7 @@ impl Module for Moderation {
 mod tests {
     use super::{
         CaseState, Category, Closing, ComplaintOutcome, ContentKind, Ground, NotCounted,
-        NotFollowed, OrderEffect, OrderKind, Outcome, Party, Reach, StartedBy,
+        NotFollowed, OrderEffect, OrderKind, Outcome, Party, Reach, ReviewOutcome, StartedBy,
     };
 
     /// What serde sends for each value of a closed set, beside its text.
@@ -832,7 +852,8 @@ mod tests {
             NotCounted,
             NotFollowed,
             OrderEffect,
-            OrderKind
+            OrderKind,
+            ReviewOutcome
         ) {
             assert_eq!(sent, Some(serde_json::Value::from(text)));
         }

@@ -4,7 +4,10 @@ use std::collections::HashMap;
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
-use ws_core::{AccountStanding, PublishedPosts, PublishedStories};
+use ws_core::{
+    AccountStanding, PublishedComments, PublishedPosts, PublishedStories, ReviewDecision,
+    ReviewDecisions,
+};
 use ws_protocol::{AccountId, ContentId};
 
 use super::cases::COMPLAINT_SECS;
@@ -12,7 +15,7 @@ use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
 use super::unfounded::unfounded;
 use super::{
-    Content, PAGE, PageSources, Person, Received, begin, content, content_columns,
+    Content, Named, PAGE, PageSources, Person, Received, begin, content, content_columns,
     exported_pages_of, id16, pages_of, received,
 };
 use crate::error::Failure;
@@ -31,11 +34,46 @@ pub(crate) struct Statement {
     pub(crate) reversed_at: Option<i64>,
     /// The first end of what the hub keeps of terrorist content, until then.
     pub(crate) kept_until: Option<i64>,
+    /// For the decision of an appeal, what the review had decided.
+    pub(crate) review: Option<ReviewDecision>,
+}
+
+impl Statement {
+    fn position(&self) -> TimePosition {
+        (self.decided.decided_at, self.case_id)
+    }
+
+    /// The comment whose appeal this decides, if it decides one.
+    fn appealed_comment(&self) -> Option<ContentId> {
+        match self.content.named {
+            Named::Comment { comment_id, .. } if self.decided.started_by == StartedBy::Appeal => {
+                Some(comment_id)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// A comment of the reader that the review did not publish, and whether they
+/// can ask a person or did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Review {
+    pub(crate) decision: ReviewDecision,
+    pub(crate) complaint: Complaint,
+}
+
+/// A page of what a reader reads of the decisions about them, each list newest
+/// first, with the position of the last of both if more may follow.
+pub(crate) struct StatementPage {
+    pub(crate) statements: Vec<Statement>,
+    pub(crate) reviews: Vec<Review>,
+    pub(crate) next: Option<TimePosition>,
 }
 
 /// A position in a list that runs newest first: a time and an id, the
 /// list sorted by the first, then the second. An author's statements use
-/// the decision's time and its case id, a reporter's reports the time
+/// the decision's time and its case id, or the position of the review's
+/// decision, a reporter's reports the time
 /// received and the report id.
 pub(crate) type TimePosition = (i64, [u8; 16]);
 
@@ -47,6 +85,8 @@ pub(crate) type TimePosition = (i64, [u8; 16]);
 /// that was gone before it restricted nothing the author had not removed
 /// themselves. One as terrorist content is listed all the same, since the hub
 /// may keep a copy of what it still held.
+/// Also what the review decided of `author`'s comments, until a moderator
+/// decided the appeal.
 /// With `member`, who published some of the organisation `author`'s posts and
 /// stories, only the decisions about those, none of which they can complain
 /// about.
@@ -56,10 +96,11 @@ pub(crate) async fn statements(
     pool: &PgPool,
     sources: PageSources<'_>,
     standing: &dyn AccountStanding,
+    comments: &dyn PublishedComments,
     author: &AccountId,
     member: Option<(&AccountId, &dyn PublishedPosts, &dyn PublishedStories)>,
     after: Option<TimePosition>,
-) -> Result<Vec<Statement>, Failure> {
+) -> Result<StatementPage, Failure> {
     let theirs = match member {
         Some((member, posts, stories)) => {
             Some(published_by(pool, author, member, posts, stories).await?)
@@ -67,7 +108,15 @@ pub(crate) async fn statements(
         None => None,
     };
     let pages = pages_of(&mut *begin(pool).await?, sources, standing, author).await?;
-    listed(&mut *pool.acquire().await?, author, pages, theirs, after).await
+    listed(
+        &mut *pool.acquire().await?,
+        comments,
+        author,
+        pages,
+        theirs,
+        after,
+    )
+    .await
 }
 
 /// [`statements`] of all that `author` published, as `author` reads them, on
@@ -76,11 +125,12 @@ pub(crate) async fn export_statements(
     conn: &mut PgConnection,
     sources: PageSources<'_>,
     standing: &dyn AccountStanding,
+    comments: &dyn PublishedComments,
     author: &AccountId,
     after: Option<TimePosition>,
-) -> Result<Vec<Statement>, Failure> {
+) -> Result<StatementPage, Failure> {
     let pages = exported_pages_of(conn, sources, standing, author).await?;
-    listed(conn, author, pages, None, after).await
+    listed(conn, comments, author, pages, None, after).await
 }
 
 /// The page of [`statements`] about what `author` wrote and about `pages`.
@@ -88,11 +138,12 @@ pub(crate) async fn export_statements(
 /// complain about.
 async fn listed(
     conn: &mut PgConnection,
+    comments: &dyn PublishedComments,
     author: &AccountId,
     pages: Vec<Vec<u8>>,
     theirs: Option<Vec<Vec<u8>>>,
     after: Option<TimePosition>,
-) -> Result<Vec<Statement>, Failure> {
+) -> Result<StatementPage, Failure> {
     let member = theirs.is_some();
     let (decided_at, case_id) = after.unzip();
     let rows = sqlx::query(concat!(
@@ -128,7 +179,8 @@ async fn listed(
     let case_ids = case_ids(&rows)?;
     let reversed = reversals(conn, &case_ids).await?;
     let lodged = lodged(conn, Party::Author, &Person::Account(*author), &case_ids).await?;
-    rows.iter()
+    let statements = rows
+        .iter()
         .zip(&case_ids)
         .map(|(row, case_id)| {
             let decided = decided(row)?;
@@ -145,9 +197,96 @@ async fn listed(
                 complaint,
                 reversed_at: reversed.get(case_id).copied(),
                 kept_until: row.try_get("kept_until")?,
+                review: None,
             })
         })
-        .collect()
+        .collect::<Result<_, Failure>>()?;
+    with_reviews(conn, comments, author, statements, after).await
+}
+
+/// `statements`, the page after `after`, together with what the review decided
+/// of `author`'s comments: beside the decision of an appeal, and for every
+/// comment without one in a list of its own.
+async fn with_reviews(
+    conn: &mut PgConnection,
+    comments: &dyn PublishedComments,
+    author: &AccountId,
+    mut statements: Vec<Statement>,
+    after: Option<TimePosition>,
+) -> Result<StatementPage, Failure> {
+    // The comment, the case, when the writer appealed, whether it is decided.
+    let appeals: Vec<(Vec<u8>, Vec<u8>, i64, bool)> = sqlx::query_as(
+        "SELECT c.content_id, c.case_id, c.opened_at, d.case_id IS NOT NULL
+         FROM moderation.cases c LEFT JOIN moderation.decisions d USING (case_id)
+         WHERE c.author = $1 AND c.started_by = 'appeal'",
+    )
+    .bind(&author.as_bytes()[..])
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut decided = Vec::new();
+    let mut open = HashMap::new();
+    for (comment_id, case_id, lodged_at, is_decided) in appeals {
+        let comment_id = ContentId::from_bytes(&comment_id)
+            .map_err(|_| Failure::Internal("a stored content id does not parse"))?;
+        if is_decided {
+            decided.push(comment_id);
+        } else {
+            let complaint_id = hex(&case_id);
+            open.insert(
+                comment_id,
+                Complaint::Lodged {
+                    complaint_id,
+                    lodged_at,
+                },
+            );
+        }
+    }
+    let ids: Vec<ContentId> = statements
+        .iter()
+        .filter_map(Statement::appealed_comment)
+        .collect();
+    let of = comments.review_decisions(conn, author, ReviewDecisions::Of(&ids));
+    let mut of: HashMap<ContentId, ReviewDecision> = of
+        .await?
+        .into_iter()
+        .map(|review| (review.comment_id, review))
+        .collect();
+    for statement in &mut statements {
+        statement.review = statement.appealed_comment().and_then(|id| of.remove(&id));
+    }
+    let page = ReviewDecisions::Page {
+        without: &decided,
+        after,
+        limit: PAGE,
+    };
+    let mut reviews: Vec<Review> = comments
+        .review_decisions(conn, author, page)
+        .await?
+        .into_iter()
+        .map(|decision| Review {
+            complaint: match open.remove(&decision.comment_id) {
+                Some(lodged) => lodged,
+                None if decision.appealable => Complaint::Possible,
+                None => Complaint::NotAvailable,
+            },
+            decision,
+        })
+        .collect();
+    let mut positions: Vec<TimePosition> = statements.iter().map(Statement::position).collect();
+    positions.extend(reviews.iter().map(|review| review.decision.position));
+    positions.sort_unstable_by(|a, b| b.cmp(a));
+    let next = usize::try_from(PAGE)
+        .ok()
+        .and_then(|page| positions.get(page.checked_sub(1)?).copied());
+    if let Some(last) = next {
+        statements.retain(|statement| statement.position() >= last);
+        reviews.retain(|review| review.decision.position >= last);
+    }
+    Ok(StatementPage {
+        statements,
+        reviews,
+        next,
+    })
 }
 
 /// The ids of the posts and stories of `organisation` that a case names and

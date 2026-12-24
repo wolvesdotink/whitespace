@@ -225,6 +225,7 @@ const textShown = (state: string, reason: string | null = null) =>
 test.each<[string, CommentShown | null, string | null]>([
   ["held, the state the writer appeals", textShown("held", "mockery"), null],
   ["rephrase, the state the writer appeals", textShown("rephrase", "personal_attack"), null],
+  ["unreviewable, the state the writer appeals", textShown("unreviewable"), null],
   [
     "published, already published",
     textShown("published"),

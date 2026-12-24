@@ -1,6 +1,6 @@
 //! The review queue and its verdicts.
 
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, AppState, BlockCheck, KeyDirectory, PublishedPosts, ReviewCounts, Standing,
     Verdict,
@@ -244,7 +244,7 @@ pub(crate) async fn apply(
             .bind(reason.code())
             .execute(&mut *tx)
             .await?;
-            publish_decided(&mut tx, &due.comment_id, due.account.as_bytes()).await?;
+            record_decision(&mut tx, due, state, Some(reason.code())).await?;
             format!("{}_{}", state.as_str(), reason.code())
         }
     };
@@ -260,6 +260,29 @@ pub(crate) async fn apply(
     .await?;
     tx.commit().await?;
     Ok(Applied::Decided)
+}
+
+/// Records that the review of `due` ended in `state`, for the statement its
+/// writer reads, and publishes `comments.comment_decided`. The caller changed
+/// the comment's row in this transaction, so an erasure of the writer that
+/// waits for the row removes the record too.
+async fn record_decision(
+    tx: &mut Transaction<'static, Postgres>,
+    due: &Due,
+    state: State,
+    reason: Option<&str>,
+) -> Result<(), Failure> {
+    sqlx::query(
+        "INSERT INTO comments.review_decisions (comment_id, account, verdict, reason, decided_at)
+         VALUES ($1, $2, $3, $4, floor(extract(epoch FROM now()))::bigint)",
+    )
+    .bind(&due.comment_id.to_bytes()[..])
+    .bind(&due.account.as_bytes()[..])
+    .bind(state.as_str())
+    .bind(reason)
+    .execute(&mut **tx)
+    .await?;
+    publish_decided(tx, &due.comment_id, due.account.as_bytes()).await
 }
 
 /// See [`ws_core::PublishedComments::review_counts`].
@@ -346,7 +369,7 @@ pub(crate) async fn fail(
     .await?
     .rows_affected();
     if changed > 0 && state == State::Unreviewable {
-        publish_decided(&mut tx, &due.comment_id, due.account.as_bytes()).await?;
+        record_decision(&mut tx, due, state, None).await?;
     }
     tx.commit().await?;
     Ok(match (changed, state) {

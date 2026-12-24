@@ -166,6 +166,15 @@ impl Fixture {
             (&statement["outcome"], &statement["complaint"]),
             (&json!(outcome), &json!({"state": "not_available"}))
         );
+        // It names what the review had decided, and stands in its place.
+        assert_eq!(
+            (
+                &statement["review"]["outcome"],
+                &statement["review"]["reason"]
+            ),
+            (&json!("held"), &json!("threat"))
+        );
+        assert_eq!(read["review_statements"], json!([]));
         let body = json!({"case_id": case, "explanation": "I disagree."}).to_string();
         let signed = self
             .setup
@@ -175,6 +184,34 @@ impl Fixture {
             (refused.status, refused.json()["code"].as_str()),
             (StatusCode::NOT_FOUND, Some("decision_not_found"))
         );
+    }
+
+    /// What `reader` reads of the decisions of the review about their comments:
+    /// the comment, the post, the outcome, the reason and the complaint.
+    async fn reviews(&self, reader: &Device) -> Vec<Value> {
+        let read = self
+            .setup
+            .call(reader, "GET", "/moderation/statements")
+            .await
+            .json();
+        let reviews = read["review_statements"].as_array().cloned();
+        let reviews = reviews.unwrap_or_else(|| panic!("{read}"));
+        let mut shown: Vec<Value> = reviews
+            .iter()
+            .map(|entry| {
+                let review = &entry["review"];
+                assert!(review["decided_at"].is_i64(), "{entry}");
+                json!([
+                    entry["comment_id"],
+                    entry["post_id"],
+                    review["outcome"],
+                    review["reason"],
+                    entry["complaint"]
+                ])
+            })
+            .collect();
+        shown.sort_by_key(|entry| entry[2].to_string());
+        shown
     }
 
     /// The comment of `case` cannot be published any more: upholding is
@@ -318,6 +355,135 @@ async fn who_may_appeal_and_the_one_404_for_everything_else(pool: PgPool) {
         );
     }
     assert_eq!(f.own_view(&h).await["appeal"], "open");
+}
+
+#[sqlx::test(migrations = false)]
+async fn only_the_writer_reads_what_the_review_decided_and_where_their_appeal_stands(pool: PgPool) {
+    let f = fixture(pool).await;
+    let (s, writer) = (&f.setup, &f.writer);
+    let h = held(s, writer, &f.post).await;
+    let envelope = comment(writer, &f.post, "You should rethink your life.");
+    let sent_back = comment_id(&envelope);
+    send(s, writer, &envelope).await;
+    review_with(s, RephrasingReviewer).await;
+    let entry = |id: &str, outcome: &str, reason: &str, complaint: Value| {
+        json!([id, f.post, outcome, reason, complaint])
+    };
+    let possible = json!({"state": "possible"});
+    let rephrase = |complaint| entry(&sent_back, "rephrase", "personal_attack", complaint);
+    assert_eq!(
+        f.reviews(writer).await,
+        [
+            entry(&h, "held", "threat", possible.clone()),
+            rephrase(possible.clone())
+        ]
+    );
+    assert_eq!(f.reviews(&f.author).await, Vec::<Value>::new());
+    for (reader, holds) in [(writer, true), (&f.author, false)] {
+        let bundle = s.export(reader).await.1.unwrap_or_default();
+        let bundle = String::from_utf8_lossy(&bundle);
+        assert_eq!(bundle.contains("\"review_statement\""), holds);
+        assert_eq!(bundle.contains(&h), holds);
+    }
+
+    let (_, received) = appeal(s, writer, &h).await;
+    let lodged = json!({
+        "state": "lodged",
+        "complaint_id": received["case_id"],
+        "lodged_at": received["received_at"],
+    });
+    s.call(writer, "DELETE", &format!("/comments/{sent_back}"))
+        .await;
+    assert_eq!(
+        f.reviews(writer).await,
+        [
+            entry(&h, "held", "threat", lodged),
+            rephrase(json!({"state": "not_available"}))
+        ]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_writer_of_a_comment_that_could_not_be_reviewed_can_ask_a_person(pool: PgPool) {
+    let f = fixture(pool).await;
+    let ids = [
+        held(&f.setup, &f.writer, &f.post).await,
+        held(
+            &f.setup,
+            &f.writer,
+            &publish(&f.setup, &f.author, "Another.").await,
+        )
+        .await,
+    ];
+    sqlx::raw_sql(
+        "UPDATE comments.comments SET state = 'unreviewable', reason = NULL;
+         UPDATE comments.review_decisions SET verdict = 'unreviewable', reason = NULL;",
+    )
+    .execute(f.setup.state.pool())
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    for (id, outcome, state) in [
+        (&ids[0], "appeal_upheld", json!(["published", null])),
+        (
+            &ids[1],
+            "appeal_rejected",
+            json!(["unreviewable", "rejected"]),
+        ),
+    ] {
+        let (status, received) = appeal(&f.setup, &f.writer, id).await;
+        assert_eq!(status, StatusCode::CREATED, "{received}");
+        let case = case_id(&received);
+        let read = f.read(&format!("/moderation/cases/{case}/comment")).await;
+        assert_eq!(
+            (&read["state"], &read["reason"]),
+            (&json!("unreviewable"), &Value::Null)
+        );
+        let body = json!({"outcome": outcome, "explanation": "I read it."});
+        assert_eq!(
+            decide(&f, f.by_mod(), &case, body).await.0,
+            StatusCode::CREATED
+        );
+        let own = f.own_view(id).await;
+        assert_eq!(json!([own["state"], own["appeal"]]), state);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_pages_of_statements_hold_each_decision_of_a_moderator_and_of_the_review_once(
+    pool: PgPool,
+) {
+    let f = fixture(pool).await;
+    let h = held(&f.setup, &f.writer, &f.post).await;
+    let case = case_id(&appeal(&f.setup, &f.writer, &h).await.1);
+    let body = json!({"outcome": "appeal_rejected", "explanation": "I read it."});
+    decide(&f, f.by_mod(), &case, body).await;
+    // Sixty decisions of the review around the moderator's, one a second.
+    sqlx::query(
+        "INSERT INTO comments.review_decisions (comment_id, account, verdict, reason, decided_at)
+         SELECT decode('01' || repeat(lpad(n::text, 2, '0'), 32), 'hex'), $1, 'held', 'threat',
+                extract(epoch FROM now())::bigint + n - 30
+         FROM generate_series(1, 60) AS n",
+    )
+    .bind(&f.writer.account.as_bytes()[..])
+    .execute(f.setup.state.pool())
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+
+    let mut path = "/moderation/statements".to_owned();
+    let mut pages = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    loop {
+        let read = f.setup.call(&f.writer, "GET", &path).await.json();
+        let list = |name: &str| read[name].as_array().cloned().unwrap_or_default();
+        let (decided, reviews) = (list("comment_statements"), list("review_statements"));
+        seen.extend(reviews.iter().map(|entry| entry["comment_id"].to_string()));
+        pages.push((decided.len(), reviews.len()));
+        let Some(cursor) = read["next_cursor"].as_str() else {
+            break;
+        };
+        path = format!("/moderation/statements?cursor={cursor}");
+    }
+    assert_eq!((pages, seen.len()), (vec![(1, 49), (0, 11)], 60));
 }
 
 #[sqlx::test(migrations = false)]

@@ -27,7 +27,7 @@ pub(crate) async fn appeal(
     let Some(post_id) = found else {
         return Err(Failure::refuse(
             Code::CommentNotFound,
-            "No comment of this account in held or rephrase state has this id.",
+            "No comment of this account that the review did not publish has this id.",
         ));
     };
     let now = db_now(&mut tx).await?;

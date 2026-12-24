@@ -485,6 +485,7 @@ fn keys_of(value: &Value, keys: &mut BTreeSet<String>) {
 async fn reset(site: &Site) {
     sqlx::query(
         "TRUNCATE comments.comments, comments.commented_posts, comments.closed_posts,
+                  comments.review_decisions,
                   test_posts.posts, test_directory.devices, test_identity.accounts,
                   test_identity.deleted, ws_core.events CASCADE",
     )

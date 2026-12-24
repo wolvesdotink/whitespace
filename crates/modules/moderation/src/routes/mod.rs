@@ -35,14 +35,15 @@ pub use bodies::{
     NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport,
     NewSuspensionEnd, OtherRead, OwnOrganisationReport, OwnProfileReport, OwnProjectReport,
     OwnReport, OwnReportDecision, OwnReportList, OwnRequestReport, OwnStoryReport,
-    ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReporterRecord, Statement,
-    StatementList, StatementOrganisation, StatementProject, SuspensionEnd, Unfounded,
+    ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReporterRecord, ReviewStatement,
+    Statement, StatementList, StatementOrganisation, StatementProject, StatementReview,
+    SuspensionEnd, Unfounded,
 };
 pub use orders::{
     NamedContent, NewOrder, Order, OrderAnswer, OrderList, OrderView, OrderedContent,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
-pub(crate) use people::statement_view;
+pub(crate) use people::{review_view, statement_view};
 pub use transparency::{TransparencyDraft, TransparencyYear, TransparencyYears};
 
 /// The routes, with their rate limit classes: a report, an appeal and a

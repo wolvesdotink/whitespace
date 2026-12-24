@@ -1,6 +1,9 @@
 import { Panel, Text } from "@whitespace/ui";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
+import { View } from "react-native";
+import { CommentAction } from "../comments/CommentAction";
+import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { languageName } from "../compose/rules";
 import { isolate } from "../i18n/isolate";
@@ -11,8 +14,14 @@ import { storesFor } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import { Complaint } from "./Complaint";
 import { DecisionsPage, type DecisionsWords, say, UNKNOWN_LANGUAGE } from "./DecisionsPage";
-import { type ContentOfStatement, readStatementsPage, type StatementEntry } from "./read";
-import { inVoice, removedContent, statementText } from "./sentences";
+import {
+  type ContentOfStatement,
+  type DecisionEntry,
+  type ReviewEntry,
+  readStatementsPage,
+  type StatementEntry,
+} from "./read";
+import { inVoice, removedContent, reviewText, statementText } from "./sentences";
 
 function languageOf(language: string | null): Record<string, unknown> {
   return language === null ? UNKNOWN_LANGUAGE : { lang: language };
@@ -58,15 +67,19 @@ export function StatementsScreen({
       words={organisation === undefined ? WORDS : VOICE_WORDS}
       testID="statements"
     >
-      {(entry) => (
-        <StatementPanel
-          key={entry.id}
-          api={api}
-          entry={entry}
-          list={list}
-          organisation={organisation}
-        />
-      )}
+      {(entry) =>
+        entry.kind === "review" ? (
+          <ReviewPanel key={entry.id} api={api} entry={entry} list={list} />
+        ) : (
+          <StatementPanel
+            key={entry.id}
+            api={api}
+            entry={entry}
+            list={list}
+            organisation={organisation}
+          />
+        )
+      }
     </DecisionsPage>
   );
 }
@@ -78,7 +91,7 @@ function StatementPanel({
   organisation,
 }: {
   api: AccountApi;
-  entry: StatementEntry;
+  entry: DecisionEntry;
   list: PagedList<StatementEntry>;
   organisation: string | undefined;
 }) {
@@ -147,14 +160,98 @@ function StatementPanel({
         complaint={entry.statement.complaint}
         name={intl.formatMessage({ id: NAMED_LABELS.complain.name }, { date })}
         onLodged={(complaint) => {
-          list.update(entry.id, (current) => ({
-            ...current,
-            statement: { ...current.statement, complaint },
-          }));
+          list.update(entry.id, (current) =>
+            current.kind === "decision"
+              ? { ...current, statement: { ...current.statement, complaint } }
+              : current,
+          );
           storesFor(api).announcer.say("complaint.received");
         }}
         text={text.complaint}
       />
+      {text.redress.map((line) => (
+        <Text key={line.id}>{say(intl, line)}</Text>
+      ))}
+      <Text variant="caption" tone="muted" selectable>
+        {intl.formatMessage({ id: "statements.reference" }, { caseId: entry.id })}
+      </Text>
+    </Panel>
+  );
+}
+
+/**
+ * What the review decided of a comment, with its text while it is still
+ * there, and the button that asks a person to look at it.
+ */
+function ReviewPanel({
+  api,
+  entry,
+  list,
+}: {
+  api: AccountApi;
+  entry: ReviewEntry;
+  list: PagedList<StatementEntry>;
+}) {
+  const intl = useIntl();
+  const { content, statement } = entry;
+  const text = reviewText(statement);
+  const date = new Date(statement.review.decided_at * 1000);
+  const asked = useRef<FocusTarget>(null);
+  const ask = async () => {
+    const answer = await api.appealComment(entry.id);
+    if (!answer.ok) return answer;
+    const { case_id: complaint_id, received_at: lodged_at } = answer.value;
+    list.update(entry.id, (current) =>
+      current.kind === "review"
+        ? {
+            ...current,
+            statement: {
+              ...current.statement,
+              complaint: { state: "lodged", complaint_id, lodged_at },
+            },
+          }
+        : current,
+    );
+    storesFor(api).announcer.say("comments.appealOpen");
+    focus(asked.current);
+    return { ok: true } as const;
+  };
+  return (
+    <Panel gap="md" testID="review-statement">
+      <Text variant="title" level={2}>
+        {intl.formatMessage({ id: "statements.heading" }, { date })}
+      </Text>
+      {!text.complete && <Text>{intl.formatMessage({ id: "statements.incomplete" })}</Text>}
+      {[...text.decision, ...text.facts].map((line) => (
+        <Text key={line.id}>{say(intl, line)}</Text>
+      ))}
+      {content.kind !== "none" && (
+        <>
+          <Text variant="label" level={3}>
+            {intl.formatMessage({ id: "statements.review.commentTitle" })}
+          </Text>
+          <RemovedContent content={content} ofComment retry={() => void list.refresh()} />
+        </>
+      )}
+      <Text variant="label" level={3}>
+        {intl.formatMessage({ id: "statements.redressTitle" })}
+      </Text>
+      {text.complaint !== null && (
+        <View ref={asked} tabIndex={-1} testID="review-asked">
+          <Text>{say(intl, text.complaint)}</Text>
+        </View>
+      )}
+      {statement.complaint.state === "possible" && (
+        <View style={{ flexDirection: "row" }}>
+          <CommentAction
+            testID="ask-person"
+            labels={NAMED_LABELS.askPerson}
+            values={{ date }}
+            question="comments.appealConfirmDelete"
+            run={ask}
+          />
+        </View>
+      )}
       {text.redress.map((line) => (
         <Text key={line.id}>{say(intl, line)}</Text>
       ))}

@@ -140,7 +140,8 @@ async function readComplaints(
     api.readReports(null, organisation),
   ]);
   if (statements.ok) {
-    const { nextCursor: _, ...lists } = statements.value;
+    // Asking a person to look at a comment has a notification of its own.
+    const { nextCursor: _, reviewStatements: _reviews, ...lists } = statements.value;
     for (const { complaint, reversed_at } of Object.values(lists).flat()) {
       add(complaint, reversed_at);
     }

@@ -39,7 +39,7 @@ export function CommentAction({
   testID,
 }: {
   labels: { readonly label: MessageId; readonly name: MessageId };
-  values: Record<string, string>;
+  values: Record<string, string | Date>;
   question?: MessageId;
   run: () => Promise<ActionResult>;
   testID?: string;

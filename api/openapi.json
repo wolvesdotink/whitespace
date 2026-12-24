@@ -9265,8 +9265,8 @@
         "tags": [
           "moderation"
         ],
-        "summary": "Appeal a reviewer's verdict on a comment.",
-        "description": "The writer of a comment in `held` or `rephrase` state appeals against\nthe reviewer's verdict. The appeal opens a case that a moderator\nreads and decides. One appeal per comment: appealing again answers the\nfirst, unchanged. The rate limit class is `report`.",
+        "summary": "Appeal what the review decided of a comment.",
+        "description": "The writer of a comment in `held`, `rephrase` or `unreviewable` state asks\nthat a person decides about it. The appeal opens a case that a moderator\nreads and decides. One appeal per comment: appealing again answers the\nfirst, unchanged. The rate limit class is `report`.",
         "operationId": "post_appeal",
         "requestBody": {
           "content": {
@@ -9320,7 +9320,7 @@
             }
           },
           "404": {
-            "description": "`comment_not_found`: no comment of this account in held or rephrase state has this id.",
+            "description": "`comment_not_found`: no comment of this account that the review did not publish has this id.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11761,7 +11761,7 @@
           "moderation"
         ],
         "summary": "The statements of reasons about the caller's own content, or about what an\norganisation published.",
-        "description": "With `organisation` an owner or an admin of an organisation that has a voice\nkey reads the statements about its page and what it published in its own\nname. Every other member reads there those about the posts and stories they published\nthemselves, and complains about none: they are the organisation's.\nUntil it has a key, its owners read those about its page among their own.\n\nEach decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe page of an organisation, one of what the caller wrote in a request to work\ntogether, one from the caller's\nprofile, or one that suspended the caller until `suspended_until` or closed\ntheir account, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
+        "description": "With `organisation` an owner or an admin of an organisation that has a voice\nkey reads the statements about its page and what it published in its own\nname. Every other member reads there those about the posts and stories they published\nthemselves, and complains about none: they are the organisation's.\nUntil it has a key, its owners read those about its page among their own.\n\nEach decision of a moderator that restricts content the caller wrote,\nnewest first: today a removal that withheld a post, a comment, a story or\nthe page of an organisation, one of what the caller wrote in a request to work\ntogether, one from the caller's\nprofile, or one that suspended the caller until `suspended_until` or closed\ntheir account, the statements about each kind but posts in a list of\ntheir own. A statement about a profile gives the words the case is about,\nand which of them the decision removed, if any. The comments of the caller\nthat the review did not publish stand in `review_statements`, each until a\nmoderator decided its appeal. A statement says which content, what was decided, how far it reaches\nand until when, when, what started the case and that a person decided, the\nground with the law or the guideline rule, the moderator's explanation,\nwhether the media of the post or the story was delisted, and whether the\nplatform takes a complaint about it. It never says who reported, how often,\nor what a report said, and never names the moderator. A decision of no\naction is not listed. Reading writes nothing. Pass `cursor` from the last\npage for the next.",
         "operationId": "list_statements",
         "parameters": [
           {
@@ -28245,6 +28245,7 @@
           "withheld",
           "held",
           "rephrase",
+          "unreviewable",
           "deleted",
           "gone"
         ]
@@ -29536,7 +29537,7 @@
           },
           {
             "type": "object",
-            "description": "The platform does not take a complaint about this decision from the\nreader: an appeal's decision, which the appeal itself was the complaint\nagainst the reviewer's verdict, or one about a post or a story that they published\nfor an organisation, whose owners and admins complain.",
+            "description": "The platform does not take a complaint about this decision from the\nreader: an appeal's decision, which the appeal itself was the complaint\nagainst the review, one about a post or a story that they published for\nan organisation, whose owners and admins complain, or one of the review\nabout a comment that is gone.",
             "required": [
               "state"
             ],
@@ -32484,7 +32485,7 @@
       },
       "NewAppeal": {
         "type": "object",
-        "description": "An appeal against the reviewer's verdict on a comment.",
+        "description": "An appeal about a comment that the review did not publish.",
         "required": [
           "comment_id"
         ],
@@ -37036,6 +37037,45 @@
           }
         }
       },
+      "ReviewOutcome": {
+        "type": "string",
+        "description": "What the review decided of a comment it did not publish.",
+        "enum": [
+          "held",
+          "rephrase",
+          "unreviewable"
+        ]
+      },
+      "ReviewStatement": {
+        "type": "object",
+        "description": "The statement of reasons about a comment that the review did not publish.\nOnly its writer sees the comment, everywhere and with no end, unless an\nappeal publishes it.",
+        "required": [
+          "comment_id",
+          "review",
+          "complaint"
+        ],
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "description": "The comment id, 66 lowercase hex digits."
+          },
+          "complaint": {
+            "$ref": "#/components/schemas/Complaint",
+            "description": "Whether the writer can ask a person: `possible` through\n`POST /moderation/appeals`, `lodged` with the appeal's case id as\n`complaint_id`, or `not_available` once the writer deleted or replaced\nthe comment, or it went with its post."
+          },
+          "post_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the post it answers, or null once the comment went with the\npost."
+          },
+          "review": {
+            "$ref": "#/components/schemas/StatementReview",
+            "description": "What the review decided."
+          }
+        }
+      },
       "RevocationKindView": {
         "type": "string",
         "description": "Which statement revoked a device key.",
@@ -37703,6 +37743,17 @@
             "format": "int64",
             "description": "When a moderator reversed the decision on a complaint, in seconds\nsince the Unix epoch, or null while it stands. A reversed removal no\nlonger withholds the post; media it delisted stays delisted."
           },
+          "review": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StatementReview",
+                "description": "For the decision of an appeal only: what the review had decided. Absent\nalso when the hub no longer holds that."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rule": {
             "oneOf": [
               {
@@ -37798,7 +37849,8 @@
           "profile_statements",
           "organisation_statements",
           "project_statements",
-          "request_statements"
+          "request_statements",
+          "review_statements"
         ],
         "properties": {
           "comment_statements": {
@@ -37842,6 +37894,13 @@
               "$ref": "#/components/schemas/Statement"
             },
             "description": "The statements about what the caller wrote in requests to work together,\nnewest first, each with these words in `request`, apart for the same\nreason and under the same bound."
+          },
+          "review_statements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewStatement"
+            },
+            "description": "The statements about comments that the review did not publish, newest\nfirst, apart for the same reason and under the same bound. Once a\nmoderator decided the appeal of one, that decision stands in\n`comment_statements` in its place."
           },
           "statements": {
             "type": "array",
@@ -37913,6 +37972,32 @@
           "name": {
             "type": "string",
             "description": "The name."
+          }
+        }
+      },
+      "StatementReview": {
+        "type": "object",
+        "description": "What the review decided of a comment that it did not publish. A program\nread the text and its language, and nothing else; no person did, and no\nreport started it.",
+        "required": [
+          "outcome",
+          "decided_at"
+        ],
+        "properties": {
+          "decided_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When, in seconds since the Unix epoch."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ReviewOutcome",
+            "description": "What was decided."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reason, a rule of the comment guideline: `personal_attack`,\n`mockery`, `demeaning_language`, `threat` or `sexual_remark`. Null for\n`unreviewable`, which finds nothing against the comment."
           }
         }
       },
@@ -38709,11 +38794,11 @@
         "properties": {
           "appeal_decisions": {
             "$ref": "#/components/schemas/Tally",
-            "description": "Appeals decided by a moderator: the verdict `stands` or is `reversed`."
+            "description": "Appeals decided by a moderator: the comment stays unpublished,\n`stands`, or is published, `reversed`."
           },
           "appeals": {
             "$ref": "#/components/schemas/Tally",
-            "description": "Appeals received against the reviewer's verdict on a comment."
+            "description": "Appeals received about comments that the review did not publish."
           },
           "complaint_decisions": {
             "$ref": "#/components/schemas/Tally",

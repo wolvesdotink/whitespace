@@ -241,15 +241,22 @@ export function commentSentence(
 
 /**
  * The sentence, with its values, that the appeal can no longer publish the
- * comment, or `null` when it can (`held` or `rephrase`), when its state is
- * not known, and while the read runs.
+ * comment, or `null` when it can, when its state is not known, and while the
+ * read runs.
  */
 export function appealCommentNotice(
   shown: CommentShown | null,
 ): readonly [AdminMessageId, { readonly state: string }] | null {
   const state = shown?.kind === "text" ? shown.state : shown?.kind === "gone" ? "gone" : null;
-  if (state === null || state === "held" || state === "rephrase") return null;
-  return ["case.appeal_comment_notice", { state }];
+  switch (state) {
+    case null:
+    case "held":
+    case "rephrase":
+    case "unreviewable":
+      return null;
+    default:
+      return ["case.appeal_comment_notice", { state }];
+  }
 }
 
 /**

@@ -427,13 +427,13 @@ test.each<[string, NewDecision, string, Kind?]>([
   [
     "appeal upheld",
     { outcome: "appeal_upheld", explanation: why },
-    "Decide: the reviewer was wrong. The comment is published for everyone now. The writer reads the decision and your explanation among their decisions.",
+    "Decide: the comment is published for everyone now. The writer reads the decision and your explanation among their decisions.",
     "comment",
   ],
   [
     "appeal rejected",
     { outcome: "appeal_rejected", explanation: why },
-    "Decide: the reviewer's verdict stands. The writer reads the decision and your explanation among their decisions.",
+    "Decide: the comment stays unpublished. The writer reads the decision and your explanation among their decisions.",
     "comment",
   ],
   // The content may be gone already, so it never says that it stays.

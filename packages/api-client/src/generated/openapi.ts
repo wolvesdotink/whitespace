@@ -2009,9 +2009,9 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Appeal a reviewer's verdict on a comment.
-         * @description The writer of a comment in `held` or `rephrase` state appeals against
-         *     the reviewer's verdict. The appeal opens a case that a moderator
+         * Appeal what the review decided of a comment.
+         * @description The writer of a comment in `held`, `rephrase` or `unreviewable` state asks
+         *     that a person decides about it. The appeal opens a case that a moderator
          *     reads and decides. One appeal per comment: appealing again answers the
          *     first, unchanged. The rate limit class is `report`.
          */
@@ -2669,7 +2669,9 @@ export interface paths {
          *     profile, or one that suspended the caller until `suspended_until` or closed
          *     their account, the statements about each kind but posts in a list of
          *     their own. A statement about a profile gives the words the case is about,
-         *     and which of them the decision removed, if any. A statement says which content, what was decided, how far it reaches
+         *     and which of them the decision removed, if any. The comments of the caller
+         *     that the review did not publish stand in `review_statements`, each until a
+         *     moderator decided its appeal. A statement says which content, what was decided, how far it reaches
          *     and until when, when, what started the case and that a person decided, the
          *     ground with the law or the guideline rule, the moderator's explanation,
          *     whether the media of the post or the story was delisted, and whether the
@@ -5981,7 +5983,7 @@ export interface components {
          * @description Who the comment a case names is served to now.
          * @enum {string}
          */
-        CaseCommentState: "published" | "hidden" | "withheld" | "held" | "rephrase" | "deleted" | "gone";
+        CaseCommentState: "published" | "hidden" | "withheld" | "held" | "rephrase" | "unreviewable" | "deleted" | "gone";
         /**
          * @description The key directory's answers a moderator needs to verify the post, the
          *     comment or the story a case names, as the public reads serve them
@@ -8311,7 +8313,7 @@ export interface components {
              */
             deletion: string;
         };
-        /** @description An appeal against the reviewer's verdict on a comment. */
+        /** @description An appeal about a comment that the review did not publish. */
         NewAppeal: {
             /** @description The comment id, 66 lowercase hex digits. */
             comment_id: string;
@@ -10803,6 +10805,34 @@ export interface components {
             root_key: string;
         };
         /**
+         * @description What the review decided of a comment it did not publish.
+         * @enum {string}
+         */
+        ReviewOutcome: "held" | "rephrase" | "unreviewable";
+        /**
+         * @description The statement of reasons about a comment that the review did not publish.
+         *     Only its writer sees the comment, everywhere and with no end, unless an
+         *     appeal publishes it.
+         */
+        ReviewStatement: {
+            /** @description The comment id, 66 lowercase hex digits. */
+            comment_id: string;
+            /**
+             * @description Whether the writer can ask a person: `possible` through
+             *     `POST /moderation/appeals`, `lodged` with the appeal's case id as
+             *     `complaint_id`, or `not_available` once the writer deleted or replaced
+             *     the comment, or it went with its post.
+             */
+            complaint: components["schemas"]["Complaint"];
+            /**
+             * @description The id of the post it answers, or null once the comment went with the
+             *     post.
+             */
+            post_id?: string | null;
+            /** @description What the review decided. */
+            review: components["schemas"]["StatementReview"];
+        };
+        /**
          * @description Which statement revoked a device key.
          * @enum {string}
          */
@@ -11137,6 +11167,7 @@ export interface components {
              *     longer withholds the post; media it delisted stays delisted.
              */
             reversed_at?: number | null;
+            review?: components["schemas"]["StatementReview"] | null;
             rule?: components["schemas"]["ReportCategory"] | null;
             /**
              * @description What started the case: `report`, a person's report, `order`, an order
@@ -11230,6 +11261,13 @@ export interface components {
              *     reason and under the same bound.
              */
             request_statements: components["schemas"]["Statement"][];
+            /**
+             * @description The statements about comments that the review did not publish, newest
+             *     first, apart for the same reason and under the same bound. Once a
+             *     moderator decided the appeal of one, that decision stands in
+             *     `comment_statements` in its place.
+             */
+            review_statements: components["schemas"]["ReviewStatement"][];
             /** @description The statements about posts, newest first. */
             statements: components["schemas"]["Statement"][];
             /**
@@ -11261,6 +11299,26 @@ export interface components {
             links?: string[];
             /** @description The name. */
             name: string;
+        };
+        /**
+         * @description What the review decided of a comment that it did not publish. A program
+         *     read the text and its language, and nothing else; no person did, and no
+         *     report started it.
+         */
+        StatementReview: {
+            /**
+             * Format: int64
+             * @description When, in seconds since the Unix epoch.
+             */
+            decided_at: number;
+            /** @description What was decided. */
+            outcome: components["schemas"]["ReviewOutcome"];
+            /**
+             * @description The reason, a rule of the comment guideline: `personal_attack`,
+             *     `mockery`, `demeaning_language`, `threat` or `sexual_remark`. Null for
+             *     `unreviewable`, which finds nothing against the comment.
+             */
+            reason?: string | null;
         };
         /**
          * @description The key directory's answers a viewer needs to verify the stories of an
@@ -11707,9 +11765,12 @@ export interface components {
          *     docs/protocol/moderation.md lists the kinds and what counts when.
          */
         TransparencyNumbers: {
-            /** @description Appeals decided by a moderator: the verdict `stands` or is `reversed`. */
+            /**
+             * @description Appeals decided by a moderator: the comment stays unpublished,
+             *     `stands`, or is published, `reversed`.
+             */
             appeal_decisions: components["schemas"]["Tally"];
-            /** @description Appeals received against the reviewer's verdict on a comment. */
+            /** @description Appeals received about comments that the review did not publish. */
             appeals: components["schemas"]["Tally"];
             /**
              * @description Complaints decided: the decision contested `stands` or is
@@ -17287,7 +17348,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `comment_not_found`: no comment of this account in held or rephrase state has this id. */
+            /** @description `comment_not_found`: no comment of this account that the review did not publish has this id. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

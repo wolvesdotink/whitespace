@@ -66,4 +66,6 @@ export const NAMED_LABELS = {
   /** The button that takes the giver's name off a list, with whose list it is in its name. */
   takeNameOff: { label: "money.supporters.takeOff", name: "money.supporters.takeOffName" },
   appealComment: { label: "comments.appeal", name: "comments.appealName" },
+  /** The same beside the decision about it, with the time of the decision in its name. */
+  askPerson: { label: "comments.appeal", name: "statements.review.askName" },
 } as const satisfies Record<string, { label: MessageId; name: MessageId }>;

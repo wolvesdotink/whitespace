@@ -217,6 +217,9 @@ export type ReportReceipt = components["schemas"]["ReportReceived"] & { readonly
 
 /** The hub's confirmation of a complaint: its id and when the hub received it. */
 export type ComplaintReceived = components["schemas"]["ComplaintReceived"];
+export type AppealReceived = components["schemas"]["AppealReceived"];
+/** What the review decided of one of this account's comments, as the hub sent it. */
+export type ReviewStatement = components["schemas"]["ReviewStatement"];
 
 /** What the hub's answer to a complaint, signed or with a code, means. */
 export function complaintOutcome(
@@ -247,6 +250,8 @@ export type StatementsPage = {
   readonly projectStatements: readonly Statement[];
   /** The statements about what this account wrote in requests to work together on the same page, newest first. */
   readonly requestStatements: readonly Statement[];
+  /** The comments of this account that the review did not publish, on the same page, newest first. */
+  readonly reviewStatements: readonly ReviewStatement[];
   readonly nextCursor: string | null;
 };
 
@@ -888,20 +893,20 @@ export interface AccountApi extends BlocksApi {
   /** Deletes one of the account's comments, in any state. Deleting it twice is safe. */
   deleteComment(commentId: string): Promise<Outcome<null>>;
   /**
-   * Appeals a held or sent-back comment to a moderator. The hub answers a
+   * Appeals a comment that the review did not publish to a moderator. The hub answers a
    * repeat with the first appeal, so sending the same again after a lost
    * answer changes nothing. A comment id that is not one gets `appeal_gone`
    * without a request. Signed.
    */
-  appealComment(commentId: string): Promise<Outcome<null>>;
+  appealComment(commentId: string): Promise<Outcome<AppealReceived>>;
   /**
-   * The account's own comments under the post `postId` that are not
-   * published, newest first. The hub lists them for every post at once,
+   * The account's own comments under the post `postId`, or with null under
+   * any post, that are not published, newest first. The hub lists them for every post at once,
    * so this reads each page of that list, up to `OWN_COMMENTS_PAGES`, and
-   * keeps the ones under this post. A comment that no device of the account
+   * keeps the ones asked for. A comment that no device of the account
    * signed is left out and sets `failed`.
    */
-  readOwnComments(postId: string, signal: AbortSignal): Promise<Outcome<OwnComments>>;
+  readOwnComments(postId: string | null, signal?: AbortSignal): Promise<Outcome<OwnComments>>;
   /**
    * One of the account's comments if it is published, verified as the own
    * comments are. `null` for one that is gone, in another state or does not verify.
@@ -2824,6 +2829,7 @@ export class SessionController {
           organisation_statements,
           project_statements,
           request_statements,
+          review_statements,
           next_cursor,
         } = answer.data;
         return {
@@ -2831,12 +2837,13 @@ export class SessionController {
           value: {
             statements,
             commentStatements: comment_statements,
-            // A hub from before reports of stories, profiles, pages or requests sends no such list.
+            // A hub from before one of these kinds sends no such list.
             storyStatements: story_statements ?? [],
             profileStatements: profile_statements ?? [],
             organisationStatements: organisation_statements ?? [],
             projectStatements: project_statements ?? [],
             requestStatements: request_statements ?? [],
+            reviewStatements: review_statements ?? [],
             nextCursor: next_cursor ?? null,
           },
         };
@@ -3434,7 +3441,7 @@ export class SessionController {
         const answer = await hub.post("/moderation/appeals", {
           body: { comment_id: commentId },
         });
-        if (answer.ok) return { ok: true, value: null };
+        if (answer.ok) return { ok: true, value: answer.data };
         const { error } = answer;
         if (error.kind === "problem" && error.is("comment_not_found")) {
           return { ok: false, problem: { kind: "appeal_gone" } };
@@ -3442,7 +3449,9 @@ export class SessionController {
         return { ok: false, problem: problemOf(error, "signed") };
       },
       readOwnComments: async (postId, signal) => {
-        if (!isPostId(postId)) return { ok: true, value: { comments: [], failed: false } };
+        if (postId !== null && !isPostId(postId)) {
+          return { ok: true, value: { comments: [], failed: false } };
+        }
         const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
         const viewer = await ownPins();
         if (viewer === null) return unexpected;
@@ -3459,7 +3468,7 @@ export class SessionController {
               viewer,
               account,
               limit: OWN_COMMENTS_PAGE,
-              signal,
+              ...(signal !== undefined && { signal }),
               ...(cursor !== null && { cursor }),
             });
           } catch {
@@ -3470,7 +3479,8 @@ export class SessionController {
           if (!live() || this.#othersPins !== viewer) return unexpected;
           failed ||= page.failed > 0;
           for (const { comment, state, reason, appeal } of page.comments) {
-            if (comment.postIdText !== postId || state === "published") continue;
+            const asked = postId === null || comment.postIdText === postId;
+            if (!asked || state === "published") continue;
             own.push({
               id: comment.commentIdText,
               text: comment.text,

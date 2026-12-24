@@ -61,7 +61,7 @@
 //! | [`withhold`], [`lift`] and [`set_appeal`], in a moderation decision | 6 |
 //! | [`published`], in a report | 6 shared, after the report took 1 and 2 |
 //! | [`held`], in a moderator's read of a case | nothing |
-//! | [`erase`], [`remove_post`], one batch, and [`release`] | the rows they delete or keep, nothing else |
+//! | [`erase`], [`remove_post`], one batch, [`release`] and [`clear_decisions`] | the rows they delete or keep, nothing else |
 //!
 //! The posts module takes the post id first and then the account's
 //! standing; the identity module takes an account's standing, then its
@@ -126,8 +126,8 @@ use crate::text;
 
 pub(crate) use accounts::{Exported, erase, export_page, limits_page, remove_post};
 pub(crate) use moderation::{
-    appealable, decided, held, lift, publish_appealed, published, recent_writers, release,
-    set_appeal, withhold,
+    appealable, clear_decisions, decided, held, lift, publish_appealed, published, recent_writers,
+    release, review_decisions, set_appeal, withhold,
 };
 pub(crate) use queue::{
     Applied, Due, Failed, MAX_REVIEW_DELAY, apply, claim, clock, defer, fail, may_publish,

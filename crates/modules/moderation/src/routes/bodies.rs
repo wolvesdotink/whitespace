@@ -9,7 +9,7 @@ use ws_core::{DerivationView, PageWords, ProfileField, RequestWords};
 use super::orders::OrderView;
 use crate::{
     CaseState, Category, Closing, Complaint, ComplaintOutcome, ContentKind, Ground, NotFollowed,
-    Outcome, Party, Reach, StartedBy, UnfoundedMeasure,
+    Outcome, Party, Reach, ReviewOutcome, StartedBy, UnfoundedMeasure,
 };
 
 /// A report of a post, of a comment under a post, of a story, of a profile,
@@ -290,6 +290,8 @@ pub enum CaseCommentState {
     Held,
     /// Sent back by the reviewer with a reason: only the writer sees it.
     Rephrase,
+    /// The reviewer could not judge it: only the writer sees it.
+    Unreviewable,
     /// To a moderator alone, through the case, while the case needs it: the
     /// writer deleted it, or it went with its post.
     Deleted,
@@ -1122,6 +1124,44 @@ pub struct Statement {
     /// since the Unix epoch, or null while it stands. A reversed removal no
     /// longer withholds the post; media it delisted stays delisted.
     pub reversed_at: Option<i64>,
+    /// For the decision of an appeal only: what the review had decided. Absent
+    /// also when the hub no longer holds that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<StatementReview>,
+}
+
+/// What the review decided of a comment that it did not publish. A program
+/// read the text and its language, and nothing else; no person did, and no
+/// report started it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StatementReview {
+    /// What was decided.
+    pub outcome: ReviewOutcome,
+    /// The reason, a rule of the comment guideline: `personal_attack`,
+    /// `mockery`, `demeaning_language`, `threat` or `sexual_remark`. Null for
+    /// `unreviewable`, which finds nothing against the comment.
+    pub reason: Option<String>,
+    /// When, in seconds since the Unix epoch.
+    pub decided_at: i64,
+}
+
+/// The statement of reasons about a comment that the review did not publish.
+/// Only its writer sees the comment, everywhere and with no end, unless an
+/// appeal publishes it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ReviewStatement {
+    /// The comment id, 66 lowercase hex digits.
+    pub comment_id: String,
+    /// The id of the post it answers, or null once the comment went with the
+    /// post.
+    pub post_id: Option<String>,
+    /// What the review decided.
+    pub review: StatementReview,
+    /// Whether the writer can ask a person: `possible` through
+    /// `POST /moderation/appeals`, `lodged` with the appeal's case id as
+    /// `complaint_id`, or `not_available` once the writer deleted or replaced
+    /// the comment, or it went with its post.
+    pub complaint: Complaint,
 }
 
 /// A page of the caller's statements.
@@ -1153,6 +1193,11 @@ pub struct StatementList {
     /// newest first, each with these words in `request`, apart for the same
     /// reason and under the same bound.
     pub request_statements: Vec<Statement>,
+    /// The statements about comments that the review did not publish, newest
+    /// first, apart for the same reason and under the same bound. Once a
+    /// moderator decided the appeal of one, that decision stands in
+    /// `comment_statements` in its place.
+    pub review_statements: Vec<ReviewStatement>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
@@ -1365,7 +1410,7 @@ pub struct OwnReportList {
     pub next_cursor: Option<String>,
 }
 
-/// An appeal against the reviewer's verdict on a comment.
+/// An appeal about a comment that the review did not publish.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewAppeal {

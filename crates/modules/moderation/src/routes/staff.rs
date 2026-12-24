@@ -529,6 +529,7 @@ pub(super) async fn get_case_comment(
             CommentStanding::Withheld => CaseCommentState::Withheld,
             CommentStanding::Held => CaseCommentState::Held,
             CommentStanding::Rephrase => CaseCommentState::Rephrase,
+            CommentStanding::Unreviewable => CaseCommentState::Unreviewable,
             CommentStanding::Deleted => CaseCommentState::Deleted,
         },
         reason: held.reason,

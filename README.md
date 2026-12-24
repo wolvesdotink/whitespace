@@ -767,7 +767,7 @@ The moderation module in `crates/modules/moderation` holds reports and the cases
 | `POST /moderation/open-reports` | no | The same report without an account, but for a request to work together. The answer gives the code that reads what became of it |
 | `POST /moderation/open-reports/state` | no | The report a code stands for, with the decision of its case |
 | `POST /moderation/open-reports/complaint` | no | Complain about that decision with the code |
-| `POST /moderation/appeals` | yes | Appeal a held or rephrase comment. The appeal opens a case a moderator decides |
+| `POST /moderation/appeals` | yes | Appeal what the review decided of a comment it did not publish. The appeal opens a case a moderator decides |
 | `GET /moderation/cases` | by a moderator | The open cases, those an authority ordered first, then those with an `illegal` report, then oldest first, in pages |
 | `GET /moderation/cases/{case_id}` | by a moderator | One case with its reports, and an entry in the staff log |
 | `GET /moderation/cases/{case_id}/post` | by a moderator | The post a case is about, also while a removal withholds it or after its author deleted it, or that it is gone, and an entry in the staff log |

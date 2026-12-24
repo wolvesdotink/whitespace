@@ -870,6 +870,13 @@ describe("comments", () => {
         failed: true,
       },
     });
+    // Only the comments of the post asked for, or those of any post.
+    const ids = async (post: string | null) => {
+      const read = await api.readOwnComments(post);
+      return read.ok && read.value.comments.map(({ id }) => id);
+    };
+    expect(await ids(`01${"f".repeat(64)}`)).toEqual([]);
+    expect(await ids(null)).toEqual(["1", "2"]);
   });
 
   it("of the own account are read no further than OWN_COMMENTS_PAGES pages", async () => {
@@ -1068,6 +1075,7 @@ it("reads the statements and the reports about projects and requests to work tog
       ...none,
       [`project_${of}`]: [{ project_id: B }],
       [`request_${of}`]: [{ collaboration_request_id: B }],
+      [`review_${of}`]: [{ comment_id: B }],
       next_cursor: null,
     };
     hub.queue(route, { status: 200, body });
@@ -1076,6 +1084,7 @@ it("reads the statements and the reports about projects and requests to work tog
     value: {
       projectStatements: [{ project_id: B }],
       requestStatements: [{ collaboration_request_id: B }],
+      reviewStatements: [{ comment_id: B }],
     },
   });
   expect(await api.readReports(null)).toMatchObject({

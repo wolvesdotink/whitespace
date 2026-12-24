@@ -2,7 +2,14 @@
 // with the removed post or comment it is about, read and checked with the
 // page.
 
-import type { AccountApi, Outcome, Post, Statement, WithheldComment } from "../session/controller";
+import type {
+  AccountApi,
+  Outcome,
+  Post,
+  ReviewStatement,
+  Statement,
+  WithheldComment,
+} from "../session/controller";
 import type { Problem } from "../session/problems";
 import { inBatches } from "../state/accountStores";
 import { newestFirst, type Page } from "../state/pagedList";
@@ -25,12 +32,23 @@ export type ContentOfStatement =
    */
   | { readonly kind: "none" };
 
-export type StatementEntry = {
-  /** The case id. */
+/** A moderator's decision, by its case id. */
+export type DecisionEntry = {
+  readonly kind: "decision";
   readonly id: string;
   readonly statement: Statement;
   readonly content: ContentOfStatement;
 };
+
+/** What the review decided of a comment, by the comment's id. */
+export type ReviewEntry = {
+  readonly kind: "review";
+  readonly id: string;
+  readonly statement: ReviewStatement;
+  readonly content: ContentOfStatement;
+};
+
+export type StatementEntry = DecisionEntry | ReviewEntry;
 
 /**
  * How many posts and comments one page reads at once. The hub's
@@ -73,8 +91,41 @@ async function readWithheld(
 }
 
 /**
+ * The text of each comment of `reviews` that is still there, all from the
+ * list of the own unpublished comments, which holds each of them. Without
+ * one, or for a page of comments that are all gone, nothing is asked.
+ */
+async function readReviewed(
+  api: AccountApi,
+  reviews: readonly ReviewStatement[],
+): Promise<(review: ReviewStatement) => ContentOfStatement> {
+  const isGone = (review: ReviewStatement) => review.complaint.state === "not_available";
+  if (reviews.every(isGone)) return () => ({ kind: "none" });
+  const own = await api.readOwnComments(null);
+  return (review) => {
+    if (isGone(review)) return { kind: "none" };
+    if (!own.ok) return { kind: "failed", problem: own.problem };
+    const found = own.value.comments.find(({ id }) => id === review.comment_id);
+    if (found !== undefined) {
+      return { kind: "comment", comment: { kind: "text", text: found.text, language: null } };
+    }
+    return own.value.failed
+      ? { kind: "comment", comment: { kind: "unverified" } }
+      : { kind: "gone" };
+  };
+}
+
+/** When an entry was decided, and its place among those of the same second, as the hub orders them. */
+const decidedAt = (entry: StatementEntry) =>
+  entry.kind === "review" ? entry.statement.review.decided_at : entry.statement.decided_at;
+// A comment id without its first byte, which is the same for all, as long as a case id.
+const placeOf = (entry: StatementEntry) =>
+  entry.kind === "review" ? entry.id.slice(2, 34) : entry.id;
+
+/**
  * Reads one page of statements about posts, comments, stories, the profile,
- * organisations, projects and requests to work together, as one list in the
+ * organisations, projects and requests to work together, and of the comments
+ * the review did not publish, as one list in the
  * hub's order, newest first and by case id within a second; then the content of each that is still withheld, a few
  * at once. The statement about a profile, a page or a request holds its words,
  * so there is nothing to read. With `organisation`, those about it.
@@ -94,37 +145,48 @@ export async function readStatementsPage(
     organisationStatements,
     projectStatements,
     requestStatements,
+    reviewStatements,
     nextCursor,
   } = answer.value;
-  const merged = newestFirst(
-    [
-      statements,
-      commentStatements,
-      storyStatements,
-      profileStatements,
-      organisationStatements,
-      projectStatements,
-      requestStatements,
-    ],
-    (statement) => statement.decided_at,
-    (statement) => statement.case_id,
-  );
+  const decisions = [
+    ...statements,
+    ...commentStatements,
+    ...storyStatements,
+    ...profileStatements,
+    ...organisationStatements,
+    ...projectStatements,
+    ...requestStatements,
+  ];
   const toRead = new Map<string, Withheld>();
-  for (const statement of merged) {
+  for (const statement of decisions) {
     const withheld = withheldOf(statement);
     if (withheld !== null) toRead.set(keyOf(withheld), withheld);
   }
   const contents = new Map<string, ContentOfStatement>();
-  await inBatches([...toRead], READS_AT_ONCE, async ([key, withheld]) => {
-    contents.set(key, await readWithheld(api, withheld, organisation));
-  });
-  const items = merged.map((statement): StatementEntry => {
+  const [reviewed] = await Promise.all([
+    readReviewed(api, reviewStatements),
+    inBatches([...toRead], READS_AT_ONCE, async ([key, withheld]) => {
+      contents.set(key, await readWithheld(api, withheld, organisation));
+    }),
+  ]);
+  const decided = decisions.map((statement): StatementEntry => {
     const withheld = withheldOf(statement);
     const content: ContentOfStatement =
       withheld === null
         ? { kind: "none" }
         : (contents.get(keyOf(withheld)) ?? { kind: "failed", problem: { kind: "unexpected" } });
-    return { id: statement.case_id, statement, content };
+    return { kind: "decision", id: statement.case_id, statement, content };
   });
-  return { ok: true, value: { items, nextCursor } };
+  const reviews = reviewStatements.map(
+    (statement): StatementEntry => ({
+      kind: "review",
+      id: statement.comment_id,
+      statement,
+      content: reviewed(statement),
+    }),
+  );
+  return {
+    ok: true,
+    value: { items: newestFirst([decided, reviews], decidedAt, placeOf), nextCursor },
+  };
 }

@@ -7,10 +7,18 @@ import { loadCrypto } from "@whitespace/crypto";
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { fireEvent, screen, within } from "expo-router/testing-library";
 import { createIntl } from "react-intl";
-import type { Post, Statement, WithheldComment } from "../session/controller";
+import type {
+  Outcome,
+  OwnComments,
+  Post,
+  ReviewStatement,
+  Statement,
+  WithheldComment,
+} from "../session/controller";
 import type { Problem } from "../session/problems";
 import { StatementsScreen } from "../statements/StatementsScreen";
-import { inVoice, RULES, statementText } from "../statements/sentences";
+import { inVoice, RULES, reviewText, statementText } from "../statements/sentences";
+import { confirm, own } from "../testing/comments";
 import { fakeHub } from "../testing/fakeHub";
 import { imagePost, memoryApi, OWN, photo, refused, textPost } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
@@ -690,6 +698,156 @@ describe("the page", () => {
     await renderScreens(empty.api, { index: () => <StatementsScreen api={empty.api} /> });
     expect(await screen.findByText(en["statements.empty"])).toBeOnTheScreen();
     expect(screen.queryByTestId("statement")).toBeNull();
+  });
+});
+
+describe("a comment the review did not publish", () => {
+  /** What the review decided of the comment, `change` over a held one that its writer can ask a person about. */
+  function review(change: Partial<ReviewStatement["review"]> = {}, id = COMMENT): ReviewStatement {
+    return {
+      comment_id: id,
+      post_id: POST,
+      review: { outcome: "held", reason: "threat", decided_at: DECIDED, ...change },
+      complaint: { state: "possible" },
+    };
+  }
+  const UNREVIEWABLE = { outcome: "unreviewable", reason: null } as const;
+  const GONE = { ...review(), complaint: { state: "not_available" } } as const;
+
+  function said(statement: ReviewStatement, locale: "en" | "de" = "en"): string[] {
+    const intl = createIntl({ locale, messages: MESSAGES[locale], timeZone: "UTC" });
+    const text = reviewText(statement);
+    expect(text.complete).toBe(true);
+    const complaint = text.complaint === null ? [] : [text.complaint];
+    return [...text.decision, ...text.facts, ...complaint].map((line) =>
+      intl.formatMessage({ id: line.id }, line.values),
+    );
+  }
+
+  it("is said with its rule, that a program decided and that a person can look, in both languages", () => {
+    expect(said(review())).toEqual([
+      "On January 15, 2027, Whitespace decided not to publish your comment.",
+      "Only you see it. That holds everywhere on Whitespace, in every country, and has no end date.",
+      "The decision says the comment breaks the comment guideline, rule “threat”.",
+      "This comment reads as a threat.",
+      "A program decided this by automated means. It reads the text of every new comment. No person took part, and no report started it. The program does not get your name, the post or your earlier comments.",
+      "You can ask a person to look at this comment, once and free of charge. That is your complaint to Whitespace.",
+    ]);
+    expect(said(review(), "de")).toEqual([
+      "Am 15. Januar 2027 hat Whitespace entschieden, deinen Kommentar nicht zu veröffentlichen.",
+      "Nur du siehst ihn. Das gilt überall auf Whitespace, in jedem Land, und hat kein Enddatum.",
+      "Laut der Entscheidung verstößt der Kommentar gegen die Richtlinie für Kommentare, Regel „Drohung“.",
+      "Dieser Kommentar liest sich wie eine Drohung.",
+      "Ein Programm hat das automatisiert entschieden. Es liest den Text jedes neuen Kommentars. Kein Mensch war beteiligt, und keine Meldung hat es ausgelöst. Das Programm bekommt weder deinen Namen noch den Beitrag noch deine früheren Kommentare.",
+      "Du kannst eine Person bitten, sich diesen Kommentar anzusehen, einmal und kostenlos. Das ist deine Beschwerde bei Whitespace.",
+    ]);
+  });
+
+  it("is said without a finding when the program could not judge it, in both languages", () => {
+    const [ended, , nothing, program] = said(review(UNREVIEWABLE));
+    expect(ended).toBe(
+      "On January 15, 2027, the review of your comment ended without a result, so Whitespace did not publish it.",
+    );
+    expect(nothing).toBe(en["statements.review.notJudged"]);
+    expect(program).toMatch(
+      /^A program reviews every new comment. No person has judged this one, /,
+    );
+    for (const locale of ["en", "de"] as const) {
+      expect(said(review(UNREVIEWABLE), locale).join(" ")).not.toMatch(
+        /decided|decision|guideline|entschieden|Entscheidung|Richtlinie/,
+      );
+    }
+  });
+
+  it("is said to be out of sight no longer once it is gone, and offers nobody to look", () => {
+    const sentences = said(GONE);
+    expect(sentences.at(-1)).toBe(en["statements.review.gone"]);
+    expect(sentences.join(" ")).not.toMatch(/Only you see it|You can ask/);
+  });
+
+  it("says that it is not whole for an outcome or a reason without words", () => {
+    for (const change of [{ reason: "spam" }, { outcome: "shadowed" }]) {
+      const later: ReviewStatement = Object.assign(review(), {
+        review: { ...review().review, ...change },
+      });
+      expect(reviewText(later).complete).toBe(false);
+    }
+  });
+
+  it("stands among the other decisions in the hub's order, with its text from one read of all", async () => {
+    const at = (digit: string) => `01${digit.repeat(64)}`;
+    const memory = memoryApi({
+      statements: [statement({ case_id: "5".repeat(32), decided_at: DECIDED })],
+      reviewStatements: [review({}, at("6")), review(UNREVIEWABLE, at("4"))],
+      ownComments: new Map([
+        [POST, [own(at("6"), "held", "threat"), own(at("4"), "unreviewable")]],
+      ]),
+    });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    expect(await screen.findByText(`Words of ${at("6")}.`)).toBeOnTheScreen();
+    expect(screen.getByText(`Words of ${at("4")}.`)).toBeOnTheScreen();
+    expect(screen.getAllByText(/^Reference: /)).toEqual(
+      [at("6"), "5".repeat(32), at("4")].map((id) => screen.getByText(`Reference: ${id}`)),
+    );
+    expect(memory.count("GET /comments/mine")).toBe(1);
+  });
+
+  it.each<[string, Outcome<OwnComments>, string]>([
+    ["could not be read", refused({ kind: "unreachable" }), en["problem.unreachable"]],
+    [
+      "does not verify",
+      { ok: true, value: { comments: [], failed: true } },
+      en["statements.commentUnverified"],
+    ],
+  ])("keeps its reasons when its text %s", async (_, answer, sentence) => {
+    const memory = memoryApi({ reviewStatements: [review()] });
+    memory.queue("readOwnComments", answer);
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    const panel = within(await screen.findByTestId("review-statement"));
+    expect(panel.getByText(sentence)).toBeOnTheScreen();
+    expect(panel.getByText(en["comments.reason.threat"])).toBeOnTheScreen();
+  });
+
+  it("asks a person to look after a question, and says since when it waits", async () => {
+    const memory = memoryApi({ reviewStatements: [review(), { ...GONE, comment_id: POST }] });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    // The one that is gone offers no such button.
+    await fireEvent.press(await screen.findByTestId("ask-person"));
+    expect(memory.count("POST /moderation/appeals")).toBe(0);
+    await confirm(en["comments.appeal"]);
+    expect(
+      await screen.findByText(
+        "On January 16, 2027, you asked a person to look at this comment. No moderator has decided yet.",
+      ),
+    ).toBeOnTheScreen();
+    expect(screen.queryByTestId("ask-person")).toBeNull();
+    expect(memory.count("POST /moderation/appeals")).toBe(1);
+  });
+
+  it("is named with its rule in the decision of the person who looked", () => {
+    const intl = createIntl({ locale: "en", messages: en, timeZone: "UTC" });
+    const appeal = (change: Partial<ReviewStatement["review"]>) => {
+      const { decision, complete } = statementText(
+        aboutComment({
+          outcome: "appeal_rejected",
+          started_by: "appeal",
+          complaint: { state: "not_available" },
+          decided_at: DECIDED + 86_400,
+          ...{ ground: null, law: null, review: review(change).review },
+        }),
+      );
+      expect(complete).toBe(true);
+      return decision.map((line) => intl.formatMessage({ id: line.id }, line.values));
+    };
+    const stays = "A moderator read your comment again on January 16, 2027. It stays unpublished.";
+    expect(appeal({})).toEqual([
+      stays,
+      "Before that, on January 15, 2027, a program had decided not to publish it, by the rule “threat” of the comment guideline.",
+    ]);
+    expect(appeal(UNREVIEWABLE)).toEqual([
+      stays,
+      "Before that, on January 15, 2027, a program had not published it because it could not judge it.",
+    ]);
   });
 });
 

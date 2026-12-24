@@ -318,6 +318,12 @@ async fn a_comment_the_reviewer_never_answers_becomes_unreviewable_after_five_co
         assert_eq!(body["state"], "unreviewable");
         assert_eq!(body["reason"], serde_json::Value::Null);
         assert_eq!(body["record"], serde_json::Value::Null);
+        let decisions = site.decisions(writer).await;
+        let decided: Vec<_> = decisions
+            .iter()
+            .map(|decision| (decision.verdict, decision.appealable))
+            .collect();
+        assert_eq!(decided, [(ws_core::ReviewVerdict::Unreviewable, true)]);
     }
     let told: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM ws_core.events WHERE topic = 'comments.comment_decided'",

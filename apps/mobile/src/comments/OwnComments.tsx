@@ -11,6 +11,7 @@ import { PostMenu } from "../profile/PostMenu";
 import type { AccountApi, OwnComments as Own, OwnComment } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
+import { REASONS } from "../statements/sentences";
 import { type ActionResult, CommentAction } from "./CommentAction";
 
 /** The account's own comments under a post that are not published, as the hub last listed them. */
@@ -26,14 +27,6 @@ const STATES: Record<OwnComment["state"], MessageId> = {
   unreviewable: "comments.state.unreviewable",
   hidden: "comments.state.hidden",
   unknown: "comments.state.unknown",
-};
-
-const REASONS: Record<NonNullable<OwnComment["reason"]>, MessageId> = {
-  personal_attack: "comments.reason.personal_attack",
-  mockery: "comments.reason.mockery",
-  demeaning_language: "comments.reason.demeaning_language",
-  threat: "comments.reason.threat",
-  sexual_remark: "comments.reason.sexual_remark",
 };
 
 /**
@@ -73,9 +66,14 @@ function namedBy(comment: OwnComment) {
   return { text: isolate(excerptOf(comment.text.replace(/\s+/g, " "), 40)) };
 }
 
-/** Whether an own comment offers the appeal: held or sent back, and never appealed. */
+/** Whether the review decided not to publish an own comment, or could not judge it: the decisions page says why. */
+function isDecided(comment: OwnComment): boolean {
+  return comment.state === "held" || canReplace(comment);
+}
+
+/** Whether an own comment offers the appeal: the review did not publish it, and it was never appealed. */
 export function canAppeal(comment: OwnComment): boolean {
-  return comment.appeal === null && (comment.state === "held" || comment.state === "rephrase");
+  return comment.appeal === null && isDecided(comment);
 }
 
 /** Whether an own comment can be sent in other words, or again: the hub takes it in `replaces`. */
@@ -334,7 +332,7 @@ export const OwnComments = memo(function OwnComments({
                 text={comment.text}
                 onDelete={() => onDelete(comment.id)}
               >
-                {(isReplacing || offersReplace || canAppeal(comment)) && (
+                {(isReplacing || isDecided(comment)) && (
                   <View
                     style={{
                       flexDirection: "row",
@@ -363,11 +361,18 @@ export const OwnComments = memo(function OwnComments({
                         labels={NAMED_LABELS.appealComment}
                         values={namedBy(comment)}
                         question={
-                          canWrite && comment.state === "rephrase"
+                          canWrite && canReplace(comment)
                             ? "comments.appealConfirmReplace"
                             : "comments.appealConfirmDelete"
                         }
                         run={() => onAppeal(comment.id)}
+                      />
+                    )}
+                    {isDecided(comment) && (
+                      <PillButton
+                        testID="appeal-decisions-link"
+                        label={intl.formatMessage({ id: "comments.appealDecisionsLink" })}
+                        {...linkTo("/decisions")}
                       />
                     )}
                   </View>
@@ -378,14 +383,9 @@ export const OwnComments = memo(function OwnComments({
                   </Text>
                 )}
                 {comment.appeal === "rejected" && (
-                  <View style={{ gap: theme.space.sm }} testID="appeal-rejected">
-                    <Text>{intl.formatMessage({ id: "comments.appealRejected" })}</Text>
-                    <PillButton
-                      testID="appeal-decisions-link"
-                      label={intl.formatMessage({ id: "comments.appealDecisionsLink" })}
-                      {...linkTo("/decisions")}
-                    />
-                  </View>
+                  <Text testID="appeal-rejected">
+                    {intl.formatMessage({ id: "comments.appealRejected" })}
+                  </Text>
                 )}
                 {comment.reason !== null && (
                   <Text>{intl.formatMessage({ id: REASONS[comment.reason] })}</Text>
