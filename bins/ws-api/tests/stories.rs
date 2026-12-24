@@ -55,7 +55,8 @@ async fn row(setup: &Setup, reader: &Device) -> Vec<(String, String)> {
         .into_iter()
         .flatten()
         .map(|entry| {
-            assert_eq!(entry.as_object().map(serde_json::Map::len), Some(2));
+            assert_eq!(entry.as_object().map(serde_json::Map::len), Some(3));
+            assert_eq!(entry["kind"], "person");
             let text = |key: &str| entry[key].as_str().unwrap_or_default().to_owned();
             (text("account"), text("newest_story_id"))
         })

@@ -2435,25 +2435,43 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     "POST /moderation/orders/{order_id}/answer",
 ];
 
-/// Whether `part` of the API description `doc` names a post, itself, as a
+/// Whether `part` of the API description `doc` has one of `names`, itself, as a
 /// parameter or in a schema it refers to.
-fn names_a_post(doc: &Value, part: &Value, seen: &mut Vec<String>) -> bool {
+fn has_a_name(doc: &Value, part: &Value, names: &[&str], seen: &mut Vec<String>) -> bool {
     let Value::Object(members) = part else {
         let mut items = part.as_array().into_iter().flatten();
-        return items.any(|item| names_a_post(doc, item, seen));
+        return items.any(|item| has_a_name(doc, item, names, seen));
     };
     if let Some(schema) = members.get("$ref").and_then(Value::as_str) {
         let new = !seen.contains(&schema.to_owned());
         seen.push(schema.to_owned());
         let schema = doc.pointer(schema.trim_start_matches('#')).unwrap();
-        return new && names_a_post(doc, schema, seen);
+        return new && has_a_name(doc, schema, names, seen);
     }
-    let names = ["post", "post_id", "post_ids"];
     let parameter = members.get("name").and_then(Value::as_str);
     let properties = members.get("properties").and_then(Value::as_object);
     properties.is_some_and(|all| names.iter().any(|name| all.contains_key(*name)))
         || parameter.is_some_and(|name| names.contains(&name))
-        || members.values().any(|part| names_a_post(doc, part, seen))
+        || members
+            .values()
+            .any(|part| has_a_name(doc, part, names, seen))
+}
+
+/// The operations of the API whose description has one of `names`.
+fn named_by(names: &[&str]) -> BTreeSet<String> {
+    let doc = ws_api::openapi(&ws_app::registry().unwrap()).unwrap();
+    let doc = serde_json::to_value(doc).unwrap();
+    let mut naming = BTreeSet::new();
+    for (path, item) in doc["paths"].as_object().unwrap() {
+        for (method, operation) in item.as_object().unwrap() {
+            let parts = ["parameters", "requestBody", "responses"].map(|part| &operation[part]);
+            let named = |part| has_a_name(&doc, part, names, &mut Vec::new());
+            if parts.into_iter().any(named) {
+                naming.insert(format!("{} {path}", method.to_uppercase()));
+            }
+        }
+    }
+    naming
 }
 
 /// Fails also for a new operation that names a post and is neither asked here
@@ -2489,19 +2507,7 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
     let pages = [Some(&*id(&org)), Some(&*project)];
     place(setup, &author, &post, pages, true).await;
 
-    let doc = ws_api::openapi(&ws_app::registry().unwrap()).unwrap();
-    let doc = serde_json::to_value(doc).unwrap();
-    let mut naming = BTreeSet::new();
-    for (path, item) in doc["paths"].as_object().unwrap() {
-        for (method, operation) in item.as_object().unwrap() {
-            let parts = ["parameters", "requestBody", "responses"].map(|part| &operation[part]);
-            let named = |part| names_a_post(&doc, part, &mut Vec::new());
-            if parts.into_iter().any(named) {
-                naming.insert(format!("{} {path}", method.to_uppercase()));
-            }
-        }
-    }
-
+    let naming = named_by(&["post", "post_id", "post_ids"]);
     let report = json!({"category": "hate", "ground": "guideline", "post_id": post,
                         "explanation": "It mocks."});
     let mut about_comment = report.clone();
@@ -3645,6 +3651,230 @@ async fn what_was_commented_in_a_private_project_stays_with_its_members(pool: Pg
     assert_eq!(site.own(leaves, &own).await["state"], "published");
     worked(&setup.call(leaves, "DELETE", &own).await);
     assert_eq!(comments_of(&site, owner, &there).await, all[1..]);
+}
+
+/// The operations that name a story and show nobody one of somebody else, as
+/// [`NO_READ_OF_ANOTHERS_POST`].
+const NO_READ_OF_ANOTHERS_STORY: &[&str] = &[
+    // For its author, the members of the organisation that is, or the owner and
+    // the admins of its project.
+    "DELETE /stories/{story_id}",
+    "DELETE /stories/{story_id}/pages/{project}",
+    "GET /stories/{story_id}/publisher",
+    "PUT /stories/{story_id}",
+    // What the caller reported, or a decision about it.
+    "GET /moderation/reports",
+    "GET /moderation/statements",
+    "POST /moderation/open-reports/state",
+    // For moderators, about a case or an order.
+    "GET /moderation/cases",
+    "GET /moderation/cases/{case_id}",
+    "GET /moderation/cases/{case_id}/story",
+    "GET /moderation/complaints",
+    "GET /moderation/orders",
+    "POST /moderation/orders",
+    "POST /moderation/orders/{order_id}/answer",
+];
+
+/// What the hub answers `by`, who publishes a story of `author` in `project`,
+/// and the story's id.
+async fn story_in(
+    setup: &Setup,
+    (by, author): (&Device, &Device),
+    project: &str,
+    text: &str,
+) -> (Reply, String) {
+    let story = story_by(setup, author, author, text);
+    let body = json!({"story": b64(&story), "project": project});
+    let story = stories::id(&story);
+    let path = format!("/stories/{story}");
+    (tell(setup, by, "PUT", &path, &body).await, story)
+}
+
+/// Fails also for a new operation that names a story and is neither asked here
+/// nor in the list above.
+#[sqlx::test(migrations = false)]
+async fn a_story_in_a_project_is_for_who_reads_the_project(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, stranger) = (&site.setup, &site.owner, &site.reporter);
+    let (author, member) = (setup.device().await, setup.device().await);
+    let (admin, editor) = (setup.device().await, setup.device().await);
+    let (org, project) = (with_account(&site).await, project(&site, "02").await);
+    join(setup, owner, &admin, &path(&org), "admin").await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let project_path = format!("/projects/{project}");
+    for who in [&author, &member] {
+        join(setup, owner, who, &project_path, "contributor").await;
+    }
+    let place_of_org = invited(setup, owner, &org, &project_path, "contributor").await;
+    let accept = as_org(&format!("{place_of_org}/accept"), &org);
+    worked(&setup.call(&admin, "POST", &accept).await);
+
+    let mut early = Vec::new();
+    for (who, may) in [
+        ((stranger, stranger), false),
+        ((&editor, &org), false),
+        ((&author, &author), true),
+        ((&admin, &org), true),
+    ] {
+        let (reply, story) = story_in(setup, who, &project, "Early moss.").await;
+        if may {
+            assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+            early.push(story);
+        } else {
+            refused(&reply, 404, "page_not_found");
+        }
+    }
+    let list = format!("/stories/by-project/{project}");
+    let public = |page: &str| get(&format!("/stories/by-account/{page}"));
+    let shown = async |request| {
+        let mut ids = stories::ids(&setup.send(request).await.json());
+        ids.sort();
+        ids
+    };
+    let ids = |stories: &[&String]| {
+        let mut ids: Vec<String> = stories.iter().map(|&id| id.clone()).collect();
+        ids.sort();
+        ids
+    };
+    let row = "/stories/following";
+    let naming = named_by(&["story", "story_id", "newest_story_id"]);
+    for (by, reads) in [
+        (&member, true),
+        (&admin, true),
+        (&editor, false),
+        (stranger, false),
+    ] {
+        let reported = json!({"category": "hate", "ground": "guideline", "story_id": early[0],
+                              "explanation": "It mocks.", "request_id": id(by).repeat(2)});
+        let mut signed = reported.clone();
+        signed.as_object_mut().unwrap().remove("request_id");
+        let opened = "/moderation/open-reports";
+        let asked = [
+            ("GET /stories/by-account/{account}", public(&project)),
+            ("GET /stories/by-account/{account}", public(&id(&author))),
+            ("GET /stories/by-account/{account}", public(&id(&org))),
+            (
+                "GET /stories/by-project/{project}",
+                setup.signed(by, "GET", &list, ""),
+            ),
+            ("GET /stories/following", setup.signed(by, "GET", row, "")),
+            (
+                "POST /moderation/reports",
+                setup.signed(by, "POST", "/moderation/reports", &signed.to_string()),
+            ),
+            (
+                "POST /moderation/open-reports",
+                devices::request("POST", opened, reported.to_string(), None),
+            ),
+        ];
+        let mut known: BTreeSet<String> = asked.iter().map(|asked| asked.0.to_owned()).collect();
+        known.extend(NO_READ_OF_ANOTHERS_STORY.iter().map(|&o| o.to_owned()));
+        assert_eq!(naming, known);
+        for (operation, request) in asked {
+            let signed = request.headers().contains_key("whitespace-signature");
+            let reply = setup.send(request).await;
+            let body = String::from_utf8_lossy(&reply.body);
+            let reports = operation.starts_with("POST");
+            let found = reply.status.is_success() && (reports || body.contains(&early[0]));
+            let expected = reads && signed && !operation.ends_with("/following");
+            assert_eq!(found, expected, "{operation} {}: {body}", reply.status);
+        }
+    }
+
+    // What was sent while it was private stays with the members.
+    run(site.setup.state.pool(), PUBLIC).await;
+    assert_eq!(shown(public(&project)).await, [""; 0]);
+    let (_, by_author) = story_in(setup, (&author, &author), &project, "Moss.").await;
+    run(
+        site.setup.state.pool(),
+        "UPDATE stories.stories SET published_at = published_at - 9",
+    )
+    .await;
+    let (_, by_member) = story_in(setup, (&member, &member), &project, "More moss.").await;
+    let late = [&by_author, &by_member];
+    let all = [&early[0], &early[1], &by_author, &by_member];
+    assert_eq!(shown(public(&project)).await, ids(&late));
+    assert_eq!(shown(public(&id(&author))).await, [""; 0]);
+    let read = async |by: &Device| shown(setup.signed(by, "GET", &list, "")).await;
+    assert_eq!(read(&member).await, ids(&all));
+    assert_eq!(read(stranger).await, ids(&late));
+
+    // The row names the newest that counts for its reader.
+    let newest = async |by: &Device| {
+        let found = site.own(by, row).await["accounts"].clone();
+        let one = |found: &Value| [found["account"].clone(), found["newest_story_id"].clone()];
+        let entries = found.as_array().unwrap().iter();
+        assert!(entries.clone().all(|entry| entry["kind"] == "project"));
+        entries.map(one).collect::<Vec<_>>()
+    };
+    for by in [stranger, &member] {
+        let followed = follow_page(setup, by, &project).await.0;
+        assert_eq!(followed, StatusCode::CREATED);
+    }
+    assert_eq!(newest(stranger).await, [[json!(project), json!(by_member)]]);
+    assert_eq!(newest(&member).await, [[json!(project), json!(by_author)]]);
+    let block = format!("/social/blocks/{}", id(stranger));
+    let blocked = setup.call(&member, "PUT", &block).await;
+    assert_eq!(blocked.status, StatusCode::CREATED, "{:?}", blocked.body);
+    assert_eq!(newest(stranger).await, [[json!(project), json!(by_author)]]);
+
+    // An author who shows their stories to signed-in people does so here too.
+    let of_signed_in = json!({"readers": "signed_in"});
+    let set = tell(setup, &author, "PUT", "/identity/readers", &of_signed_in).await;
+    worked(&set);
+    assert_eq!(shown(public(&project)).await, ids(&[&by_member]));
+
+    // Once off the project it is its author's alone.
+    let off = format!("/stories/{by_author}/pages/{project}");
+    refused(
+        &setup.call(&member, "DELETE", &off).await,
+        404,
+        "page_not_found",
+    );
+    worked(&setup.call(owner, "DELETE", &off).await);
+    assert_eq!(
+        read(&member).await,
+        ids(&[&early[0], &early[1], &by_member])
+    );
+    assert_eq!(newest(stranger).await, [[""; 2]; 0]);
+    let reported = site
+        .report_of(stranger, json!({"story_id": by_author}))
+        .await;
+    refused(&reported, 404, "story_not_found");
+    assert_eq!(read(&author).await, ids(&all));
+    let own = site.own(&author, &list).await["stories"].clone();
+    let marked = own
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["taken_off"] == true);
+    let marked: Vec<_> = marked.map(|story| story["story_id"].clone()).collect();
+    assert_eq!(marked, [json!(by_author)]);
+
+    worked(
+        &setup
+            .call(&author, "POST", &format!("{project_path}/leave"))
+            .await,
+    );
+    assert!(!read(&author).await.contains(&early[0]));
+    let bundle = site.export(&author).await;
+    let mut lines = bundle.lines();
+    let entry = lines.find(|line| line.contains(&early[0])).unwrap();
+    assert!(entry.contains("\"for_members\":true"), "{entry}");
+    let mut off = bundle.lines().filter(|line| line.contains(&by_author));
+    assert!(off.any(|entry| entry.contains("\"taken_off\":true")));
+
+    // The project's end takes them away at once, also from a page that a
+    // moderator had removed.
+    assert_eq!(shown(public(&project)).await, ids(&[&by_member]));
+    for end in [
+        "UPDATE projects.projects SET removed_by = ARRAY['\\x01'::bytea]",
+        "DELETE FROM projects.projects",
+    ] {
+        run(site.setup.state.pool(), end).await;
+        assert_eq!(shown(public(&project)).await, [""; 0], "{end}");
+    }
 }
 
 #[sqlx::test(migrations = false)]

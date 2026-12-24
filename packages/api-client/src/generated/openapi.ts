@@ -4833,6 +4833,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/stories/by-project/{project}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The live stories of a project, for its members.
+         * @description As `GET /stories/by-account/{account}`, also while the project is not
+         *     public, and with those sent while it was not. The caller is a member of it,
+         *     or an owner or admin of an organisation that is one. Everybody else reads
+         *     what everyone does. The caller's own story that was taken off the project is
+         *     there too, with `taken_off`.
+         */
+        get: operations["project_stories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/stories/following": {
         parameters: {
             query?: never;
@@ -4841,13 +4865,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The accounts you follow that have a live story.
-         * @description Each account the caller follows of which `GET
+         * The accounts and projects you follow that have a live story.
+         * @description Each account or project the caller follows of which `GET
          *     /stories/by-account/{account}` would serve at least one story by the
          *     same reading of the hub clock, with the story id of the newest of them,
          *     newest first by that story's publication time, and among stories of
          *     the same second by story id, highest first. At most 500. The caller's
-         *     own stories are not in it. The answer holds no story: the app reads and
+         *     own stories are not in it, and in a project those of an account that one of
+         *     the two blocks do not count either. The answer holds no story: the app reads and
          *     verifies an account's stories by account when the person opens them,
          *     so this answer is a hint. The hub stores nothing about the call.
          */
@@ -4875,6 +4900,11 @@ export interface paths {
          *     binds the story id in its path. A story can name an organisation as its
          *     account, signed with its voice key: then the request is signed by a device
          *     key of an editor, an admin or an owner of it, whom no public read names.
+         *     With `project` the story is in that project and not on its account's page:
+         *     of a member of it, or of an organisation that is one, for which its owners
+         *     and admins ask. One sent while the project is private is for its members
+         *     alone, also once the project is public. A retry that names another project,
+         *     or none, changes nothing: the story stays where its first publication put it.
          *     For a text story, the hub checks the
          *     publish rule of the text. For an image or a video story, the manifest
          *     must already be published (`PUT /media/manifests/{id}`), must have an
@@ -4903,6 +4933,29 @@ export interface paths {
          *     organisation, whoever published it.
          */
         delete: operations["delete_story"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stories/{story_id}/pages/{project}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take a story off a project.
+         * @description The owner or an admin of the project takes a story off it, which its author
+         *     alone reads from then on, until it ends, and nobody if it is in the voice of
+         *     an organisation. Idempotent: 204 also when the story is not in the project,
+         *     or no story has this id.
+         */
+        delete: operations["delete_story_page"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6804,12 +6857,14 @@ export interface components {
             /** @description How the list is sorted. */
             rule: components["schemas"]["StoryOrder"];
         };
-        /** @description A followed account with a live story. */
+        /** @description A followed account or project with a live story. */
         FollowedStory: {
-            /** @description The account, 32 lowercase hex digits. */
+            /** @description The account or the project, 32 lowercase hex digits. */
             account: string;
+            /** @description What it is. */
+            kind: components["schemas"]["PageKind"];
             /**
-             * @description The story id of the account's newest live story, 66 lowercase hex
+             * @description The story id of its newest live story, 66 lowercase hex
              *     digits, for the app to tell whether the person has opened it.
              */
             newest_story_id: string;
@@ -7933,6 +7988,11 @@ export interface components {
         };
         /** @description A story to publish. */
         NewStory: {
+            /**
+             * @description The project to show it in, 32 lowercase hex digits. Without it the story
+             *     is on its account's page.
+             */
+            project?: string | null;
             /**
              * @description The story envelope the creator's device key signed, structure type
              *     34 of docs/protocol/stories.md, in base64url without padding.
@@ -10281,7 +10341,7 @@ export interface components {
          * @enum {string}
          */
         StoryOrder: "newest_first";
-        /** @description An account's live stories. */
+        /** @description The live stories of an account or a project. */
         StoryPage: {
             /** @description The directory answers for every story of the answer. */
             directory: components["schemas"]["StoryDirectory"];
@@ -10340,12 +10400,22 @@ export interface components {
              *     padding, or null for a text story.
              */
             manifest?: string | null;
+            /**
+             * @description The project the story is in, 32 lowercase hex digits. Absent for one on
+             *     its account's page.
+             */
+            project?: string;
             /** @description The publication record, in base64url without padding. */
             publication: string;
             /** @description The story envelope, in base64url without padding. */
             story: string;
             /** @description The story id, 66 lowercase hex digits. */
             story_id: string;
+            /**
+             * @description `true` for the caller's own story that an owner or admin took off the
+             *     project, which nobody else reads. Absent for every other.
+             */
+            taken_off?: boolean;
         };
         SupportCheckout: {
             /**
@@ -24087,6 +24157,67 @@ export interface operations {
             };
         };
     };
+    project_stories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The live stories, newest first. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["StoryPage"];
+                };
+            };
+            /** @description `malformed`: the project id does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error. */
+            500: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable` or `busy`, as for `GET /stories/by-account/{account}`. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     following_stories: {
         parameters: {
             query?: never;
@@ -24193,8 +24324,20 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `page_not_found`: the caller, or the organisation the story names, is in no open project with this id, or the caller is no admin or owner of the organisation. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
             409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account, asked for a story in a project. */
+            410: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -24263,6 +24406,71 @@ export interface operations {
                 };
             };
             /** @description `story_not_found`: the hub holds no story of the caller, or of the organisation, with this id. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_story_page: {
+        parameters: {
+            query?: {
+                /** @description The id of an organisation that owns the project or is an admin of it, 32 lowercase hex digits. The caller is an owner or admin of the organisation. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The story id, 66 lowercase hex digits. */
+                story_id: string;
+                /** @description The project, 32 lowercase hex digits. */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The story does not show in the project. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the path does not parse, or the request has a body or another query than `organisation`. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_suspended`: a suspended person takes nothing off for an organisation. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `page_not_found`: the caller is neither owner nor admin of a project with this id. `organisation_not_found`: the caller is no owner or admin of an organisation with this id. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

@@ -43,7 +43,17 @@ async fn write(
         let page = store::export_page(conn, account, after.clone())
             .await
             .map_err(export_error)?;
-        for (story_id, published_at, envelope, record, published_by) in &page {
+        for (
+            story_id,
+            published_at,
+            envelope,
+            record,
+            published_by,
+            project,
+            for_members,
+            taken_off,
+        ) in &page
+        {
             let id = ContentId::from_bytes(story_id)
                 .map_err(|_| ExportError::Internal("a story id that does not parse"))?
                 .to_text();
@@ -55,6 +65,9 @@ async fn write(
                         "published_at": published_at,
                         "envelope": URL_SAFE_NO_PAD.encode(envelope),
                         "record": URL_SAFE_NO_PAD.encode(record),
+                        "project": project.as_deref().map(crate::routes::hex),
+                        "for_members": for_members,
+                        "taken_off": taken_off,
                     }),
                 ),
                 _ => (

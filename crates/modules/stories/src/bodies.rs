@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use ws_core::DerivationView;
+use ws_core::{DerivationView, PageKind};
 
 /// A story to publish.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -11,6 +11,10 @@ pub struct NewStory {
     /// The story envelope the creator's device key signed, structure type
     /// 34 of docs/protocol/stories.md, in base64url without padding.
     pub story: String,
+    /// The project to show it in, 32 lowercase hex digits. Without it the story
+    /// is on its account's page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 /// A published story's id and its publication record.
@@ -46,6 +50,15 @@ pub struct StoryView {
     pub story: String,
     /// The publication record, in base64url without padding.
     pub publication: String,
+    /// The project the story is in, 32 lowercase hex digits. Absent for one on
+    /// its account's page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub project: Option<String>,
+    /// `true` for the caller's own story that an owner or admin took off the
+    /// project, which nobody else reads. Absent for every other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub taken_off: bool,
     /// The media manifest envelope the story names, in base64url without
     /// padding, or null for a text story.
     pub manifest: Option<String>,
@@ -108,7 +121,7 @@ pub enum StoryOrder {
     NewestFirst,
 }
 
-/// An account's live stories.
+/// The live stories of an account or a project.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct StoryPage {
     /// The live stories, in the order of `rule`, at most 50.
@@ -119,12 +132,14 @@ pub struct StoryPage {
     pub rule: StoryOrder,
 }
 
-/// A followed account with a live story.
+/// A followed account or project with a live story.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct FollowedStory {
-    /// The account, 32 lowercase hex digits.
+    /// The account or the project, 32 lowercase hex digits.
     pub account: String,
-    /// The story id of the account's newest live story, 66 lowercase hex
+    /// What it is.
+    pub kind: PageKind,
+    /// The story id of its newest live story, 66 lowercase hex
     /// digits, for the app to tell whether the person has opened it.
     pub newest_story_id: String,
 }

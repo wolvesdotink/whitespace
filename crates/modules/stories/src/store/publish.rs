@@ -3,7 +3,8 @@
 use sqlx::PgConnection;
 use ws_core::{
     ActingRole, AppState, Caller, HubDirectory, HubRecordSigner, KeyDirectory, ManifestReceipt,
-    ManifestRecords, ManifestUse, ObjectHints, Recording, SignedRequest, may_act, plays_as_signed,
+    ManifestRecords, ManifestUse, ObjectHints, PageStanding, Recording, SignedRequest, Standing,
+    may_act, plays_as_signed,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::limits::STORY_LIFETIME_SECS;
@@ -13,7 +14,10 @@ use ws_protocol::post::{
 use ws_protocol::story::{SignedStory, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ObjectRole, UnixTime};
 
-use super::{begin, lock_story, manifest_use, media_key_of, time_from_db, time_to_db};
+use super::{
+    account_deleted, begin, lock_story, manifest_use, media_key_of, page_not_found, projects,
+    time_from_db, time_to_db,
+};
 use crate::VideoStories;
 use crate::error::{Code, Failure};
 
@@ -43,7 +47,8 @@ pub(crate) struct Hub<'a> {
 }
 
 /// Publishes a story for the account of the signed request `asked`, or for
-/// the organisation it names if [`voice_of`] lets the caller, or returns the
+/// the organisation it names if [`voice_of`] lets the caller, in `project` if
+/// [`lock_project`] lets them, or returns the
 /// record of an earlier publication of the same story id while the story is
 /// live. Section 10 of the stories protocol: the checks with the hub clock
 /// as now and P, the receipt and publication time, the same reading; then
@@ -63,11 +68,12 @@ pub(crate) async fn publish(
     hub: Hub<'_>,
     asked: &SignedRequest,
     signed: &SignedStory,
+    project: Option<AccountId>,
 ) -> Result<Outcome, Failure> {
     let mut tx = begin(state.pool()).await?;
     lock_story(&mut tx, &signed.content_id()).await?;
     hub.directory.check_configuration(&mut tx).await?;
-    let outcome = decide(&mut tx, state, hub, asked, signed).await;
+    let outcome = decide(&mut tx, state, hub, asked, signed, project).await;
     // The new row is the last write, so a refusal has written the clock
     // reading and nothing else.
     if !matches!(outcome, Err(Failure::Database(_))) {
@@ -84,6 +90,7 @@ async fn decide(
     hub: Hub<'_>,
     asked: &SignedRequest,
     signed: &SignedStory,
+    project: Option<AccountId>,
 ) -> Result<Outcome, Failure> {
     let story_id = signed.content_id();
     // A payload that does not parse names none, and verification below
@@ -131,6 +138,12 @@ async fn decide(
     let voice = voice_of(conn, state, asked, signed, earlier.is_none()).await?;
     let caller = asked.caller();
     let account = voice.unwrap_or(caller.account());
+    let for_members = match (&earlier, project) {
+        (None, Some(project)) => {
+            lock_project(conn, state, &caller.account(), voice, project).await?
+        }
+        _ => false,
+    };
     let signer = signed.signer_key_id();
     let asking = voice.map(|_| caller);
     let keys = lock_signers(conn, hub, &account, signer, receipt.as_ref(), asking).await?;
@@ -205,8 +218,8 @@ async fn decide(
     sqlx::query(
         "INSERT INTO stories.stories
              (story_id, account, published_at, envelope, signer_key_id, record, manifest_id,
-              published_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+              published_by, project, for_members)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(&story_id.to_bytes()[..])
     .bind(&account.as_bytes()[..])
@@ -216,6 +229,8 @@ async fn decide(
     .bind(&record)
     .bind(manifest_id.map(|id| id.to_bytes().to_vec()))
     .bind(asking.map(|member| member.account().as_bytes().to_vec()))
+    .bind(project.map(|project| project.as_bytes().to_vec()))
+    .bind(for_members)
     .execute(&mut *conn)
     .await?;
     Ok(Outcome::Published(record))
@@ -262,6 +277,45 @@ async fn voice_of(
         ));
     }
     Ok(Some(organisation))
+}
+
+/// Locks `project`, so that a story of `person`, or of the organisation `voice`
+/// that they are at least an admin of, may stand in it until the transaction
+/// ends. Returns whether only its members read the project now.
+///
+/// # Errors
+///
+/// `page_not_found` for a project that whoever the story names is not in, or
+/// that is archived.
+async fn lock_project(
+    conn: &mut PgConnection,
+    state: &AppState,
+    person: &AccountId,
+    voice: Option<AccountId>,
+    project: AccountId,
+) -> Result<bool, Failure> {
+    let (pages, places) = projects(state)?;
+    let missing = Failure::Internal("the app has no account standing");
+    let standing = state.account_standing().ok_or(missing)?;
+    let of_person = standing.lock_standing(conn, &[*person]).await?;
+    if of_person.contains(&Standing::Deleted) {
+        return Err(account_deleted());
+    }
+    let admin = ActingRole::Admin;
+    if let Some(organisation) = &voice
+        && !may_act(state, conn, person, organisation, admin, &[]).await?
+    {
+        return Err(page_not_found());
+    }
+    let author = voice.unwrap_or(*person);
+    if !places.may_post(conn, &author, project.as_bytes()).await? {
+        return Err(page_not_found());
+    }
+    // Read under the project's lock.
+    let known = pages.known(conn, &[project]).await?;
+    Ok(known
+        .iter()
+        .any(|(_, standing)| *standing == PageStanding::Unverified))
 }
 
 /// Locks for `account`, whose story it is, the story's signing key `signer`

@@ -652,6 +652,7 @@ export const storyProblemCodes = [
   "story_deleted",
   "page_not_public",
   "story_not_found",
+  "page_not_found",
   "account_deleted",
 ] as const;
 

@@ -13,12 +13,16 @@
 //! ([`HubDirectory::check_configuration`]), for one with media the
 //! manifest's lock shared ([`ManifestRecords::lock_manifest`]), for one
 //! that names an organisation the accounts of the caller and of the
-//! organisation and then its row, all shared ([`ws_core::may_act`]), the
+//! organisation and then its row, all shared ([`ws_core::may_act`]), for one
+//! in a project the caller's account and that project's row, shared
+//! ([`ws_core::ProjectPlaces::may_post`]), the
 //! shared locks on the story's signing key and the manifest's, and for an
 //! organisation on the key that asked, in ascending key id order
 //! ([`KeyDirectory::lock_device_key`]), then
 //! the hub clock row ([`KeyDirectory::hub_clock`]), and writes only
-//! its own new row after it. A deletion takes the story id lock, then the
+//! its own new row after it. Taking a story off a project takes the story id
+//! lock, then the story's row, the accounts and the project's row. A deletion
+//! takes the story id lock, then the
 //! story's row, then for an organisation what [`ws_core::may_act`] locks,
 //! then the account's standing shared. A report, a decision or
 //! a reversal of the moderation module takes the story's row before any
@@ -27,8 +31,8 @@
 //! locked one. The erasure of an account takes its own rows and those it
 //! published for an organisation, in the order of their ids.
 //! So the order is: story id locks, configuration row, manifest locks, a
-//! story's row that exists, account rows, the row of an organisation, device
-//! key rows, clock row, new rows. No transaction that holds one of this
+//! story's row that exists, account rows, the row of an organisation, that of a
+//! project, device key rows, clock row, new rows. No transaction that holds one of this
 //! module's rows waits for the clock row, and the removal of ended stories
 //! waits for no row. So no two transactions wait for each other in a cycle.
 //!
@@ -62,7 +66,8 @@ mod read;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, ContentCases, KeyDirectory, LookupError,
-    ManifestReleased, ManifestUse, SignedRequest, Standing, acting_account,
+    ManifestReleased, ManifestUse, PageKind, Pages, ProjectPlaces, ProjectsOpen, SignedRequest,
+    Standing, acting_account,
 };
 use ws_protocol::limits::STORY_LIFETIME_SECS;
 use ws_protocol::post::SignedPublication;
@@ -147,6 +152,68 @@ fn account_deleted() -> Failure {
     Failure::refuse(Code::AccountDeleted, "The hub deleted this account.")
 }
 
+fn page_not_found() -> Failure {
+    Failure::refuse(
+        Code::PageNotFound,
+        "No project with this id takes this from the caller.",
+    )
+}
+
+/// What answers for the projects of a hub that has opened them.
+fn projects(state: &AppState) -> Result<(&dyn Pages, &dyn ProjectPlaces), Failure> {
+    let open = state.extension::<ProjectsOpen>();
+    let mut pages = state.pages().into_iter();
+    let pages = pages.find(|pages| pages.kind() == PageKind::Project);
+    let found = open.and(pages).zip(state.project_places());
+    found.ok_or_else(page_not_found)
+}
+
+/// Takes the story `story_id` off `project`, of which the account that `signed`
+/// acts for, the caller's or an organisation's they are at least an admin of,
+/// is the owner or an admin. Then its author alone reads it. Changes nothing if
+/// it is not there.
+///
+/// # Errors
+///
+/// Those of [`acting_account`], and `page_not_found` for everybody else.
+pub(crate) async fn take_off(
+    state: &AppState,
+    standing: &dyn AccountStanding,
+    signed: &SignedRequest,
+    story_id: &ContentId,
+    project: &AccountId,
+) -> Result<(), Failure> {
+    let (_, places) = projects(state)?;
+    let mut tx = begin(state.pool()).await?;
+    lock_story(&mut tx, story_id).await?;
+    // The story's row before any account, as in [`delete`].
+    sqlx::query("SELECT 1 FROM stories.stories WHERE story_id = $1 FOR UPDATE")
+        .bind(&story_id.to_bytes()[..])
+        .execute(&mut *tx)
+        .await?;
+    let account = acting_account(state, &mut tx, signed, ActingRole::Admin).await?;
+    let standings = standing.lock_standing(&mut tx, &[account]).await?;
+    if standings.contains(&Standing::Deleted) {
+        return Err(account_deleted());
+    }
+    if !places
+        .manages(&mut tx, &account, project.as_bytes())
+        .await?
+    {
+        return Err(page_not_found());
+    }
+    sqlx::query(
+        "UPDATE stories.stories SET taken_off = true
+         WHERE story_id = $1 AND project = $2 AND NOT deleted",
+    )
+    .bind(&story_id.to_bytes()[..])
+    .bind(&project.as_bytes()[..])
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Deletes the story `story_id` of the account that `signed` acts for, the
 /// caller's or that of an organisation they are at least an editor of
 /// (section 5 of the stories protocol, as posts section 5.3) and publishes
@@ -214,7 +281,7 @@ async fn drop_bytes(conn: &mut PgConnection, stories: &[Vec<u8>]) -> Result<(), 
         "UPDATE stories.stories
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
              manifest_id = NULL, withheld_by = NULL, author_deleted = false,
-             published_by = NULL
+             published_by = NULL, project = NULL, for_members = false, taken_off = false
          WHERE story_id = ANY($1)",
     )
     .bind(stories)
@@ -449,13 +516,17 @@ pub(crate) async fn voice_page(
 
 /// One row of the account for the export: the story id, P, and for a
 /// story its author did not delete its envelope, its record and the member who
-/// published it for an organisation, until that member is erased.
+/// published it for an organisation, until that member is erased, its project,
+/// whether it is for the members alone and whether it was taken off.
 pub(crate) type ExportRow = (
     Vec<u8>,
     i64,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    bool,
+    bool,
 );
 
 /// The rows of `account` its author learns of after `after`, a publication
@@ -468,7 +539,8 @@ pub(crate) async fn export_page(
     Ok(sqlx::query_as(concat!(
         "SELECT story_id, published_at, CASE WHEN NOT author_deleted THEN envelope END,
                 CASE WHEN NOT author_deleted THEN record END,
-                CASE WHEN NOT author_deleted THEN published_by END
+                CASE WHEN NOT author_deleted THEN published_by END,
+                project, for_members, taken_off
          FROM stories.stories
          WHERE account = $1 AND (published_at, story_id) > ($2, $3) AND ",
         author_sees!(),

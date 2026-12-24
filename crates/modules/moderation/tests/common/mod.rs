@@ -450,7 +450,7 @@ impl PublishedStories for NoStories {
         &'a self,
         _: &'a mut PgConnection,
         _: &'a ContentId,
-    ) -> LookupFuture<'a, Option<AccountId>> {
+    ) -> LookupFuture<'a, Option<ws_core::LiveStory>> {
         Box::pin(async { Ok(None) })
     }
 

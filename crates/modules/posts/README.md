@@ -173,7 +173,7 @@ What an author decides holds on a page as on their profile: their posts are not 
 
 When an organisation closes, its page comes off the posts and they stay where else they show. When a public project ends, the same, except a post its author left behind, which then shows nowhere until they say so. The posts of a project that never was public show nowhere afterwards, neither on a timeline nor on the page of an organisation, until their author says so.
 
-One act of somebody else still makes private posts public: when the owner announces a private project, everyone reads the posts of its present members 7 days later. **Projects stay closed until step 14d of the decision has a rule for stories.**
+One act of somebody else still makes private posts public: when the owner announces a private project, everyone reads the posts of its present members 7 days later.
 
 A limit: a node serves an original by its content id without asking the hub, so whoever read a post while they could, before it became private or before they left its project, can still fetch its media at the address they know.
 

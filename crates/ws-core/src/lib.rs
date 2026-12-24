@@ -247,12 +247,13 @@ pub use records::{
     BlockCheck, CommentOf, CommentStanding, ConnectedNodes, ContentCases, DecidedComment,
     DerivationView, DeviceKeyRecord, FollowGraph, GoalWordRecords, GoalWords, GoalWordsRefused,
     HUB_KEY_UNUSABLE, HeldComment, HeldContent, HeldManifest, HeldPage, HeldPost, HeldProfile,
-    HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords, LegalNotice, LocationView,
-    LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUse, ManifestUsers,
-    MediaDelisting, NodeAddress, ObjectHints, PageStanding, PageWords, PostStanding, ProfileField,
-    ProfileWords, PublishedComments, PublishedPages, PublishedPosts, PublishedProfiles,
-    PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey, Recording, ReviewCounts,
-    SignedAnswers, Standing, StoryStanding, plays_as_signed, without_blocked,
+    HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords, LegalNotice, LiveStory,
+    LocationView, LookupError, LookupFuture, ManifestReceipt, ManifestRecords, ManifestUse,
+    ManifestUsers, MediaDelisting, NodeAddress, ObjectHints, PageStanding, PageWords, PostStanding,
+    ProfileField, ProfileWords, PublishedComments, PublishedPages, PublishedPosts,
+    PublishedProfiles, PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey,
+    Recording, ReviewCounts, SignedAnswers, Standing, StoryStanding, plays_as_signed,
+    without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, organisation_query, path_id, path_ids};
 pub use review::{

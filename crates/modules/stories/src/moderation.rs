@@ -2,8 +2,8 @@
 
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
-    HeldManifest, HeldStory, KeyDirectory, LookupFuture, ManifestRecords, PublishedStories,
-    StoryStanding,
+    HeldManifest, HeldStory, KeyDirectory, LiveStory, LookupFuture, ManifestRecords,
+    PublishedStories, StoryStanding,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -40,7 +40,7 @@ impl StoryRecords {
 /// and manifest id.
 type HeldRow = (bool, bool, bool, Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
 
-/// The account of a story and the manifest it names.
+/// The account of a story, and the manifest it names or its project.
 type Named = (Vec<u8>, Option<Vec<u8>>);
 
 impl PublishedStories for StoryRecords {
@@ -80,18 +80,25 @@ impl PublishedStories for StoryRecords {
         &'a self,
         conn: &'a mut PgConnection,
         story_id: &'a ContentId,
-    ) -> LookupFuture<'a, Option<AccountId>> {
+    ) -> LookupFuture<'a, Option<LiveStory>> {
         Box::pin(async move {
             let ended = ended_by(self.directory.peek_hub_clock(conn).await?)?;
-            let account: Option<Vec<u8>> = sqlx::query_scalar(
-                "SELECT account FROM stories.stories WHERE story_id = $1
-                 AND NOT deleted AND withheld_by IS NULL AND published_at > $2 FOR SHARE",
+            let row: Option<Named> = sqlx::query_as(
+                "SELECT account, CASE WHEN for_members THEN project END FROM stories.stories WHERE story_id = $1
+                 AND NOT deleted AND withheld_by IS NULL AND NOT taken_off
+                 AND published_at > $2 FOR SHARE",
             )
             .bind(&story_id.to_bytes()[..])
             .bind(ended)
             .fetch_optional(&mut *conn)
             .await?;
-            Ok(account.as_deref().map(account_from_db).transpose()?)
+            let Some((account, project)) = row else {
+                return Ok(None);
+            };
+            Ok(Some(LiveStory {
+                author: account_from_db(&account)?,
+                project: project.as_deref().map(account_from_db).transpose()?,
+            }))
         })
     }
 
