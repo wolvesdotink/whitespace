@@ -1,9 +1,9 @@
-//! Whether what a notification says of a comment, a follow, an invitation or
-//! a place in a project still stands, and what more there is to say of it,
-//! from the modules that own them.
+//! Whether what a notification says of a comment, a follow, an invitation, a
+//! place in a project or a request to work together still stands, and what more
+//! there is to say of it, from the modules that own them.
 
 use sqlx::PgConnection;
-use ws_core::{ActingRole, AppState, DecidedComment, ProjectPlace, without_blocked};
+use ws_core::{ActingRole, AppState, DecidedComment, ProjectPlace, RequestPlace, without_blocked};
 use ws_protocol::{AccountId, ContentId};
 
 use crate::error::Failure;
@@ -26,23 +26,28 @@ pub(crate) struct Known {
 /// that is no longer open, a project that `account` no longer owns, what
 /// concerns the money of an organisation that it no longer owns, a project
 /// that does not go public any more or that `account` left, a key of an
-/// organisation of which `account` is no owner or admin any more, comments
+/// organisation of which `account` is no owner or admin any more, a request
+/// that no longer waits for the answer of `account`, or that is gone after it
+/// was accepted, comments
 /// and a follow of accounts that are deleted or closed, and a follow and an
 /// invitation of an account that a block separates from `account`. No block
 /// is asked about for a comment: the comments module hides it when `account`
 /// blocks its writer, and it stays public under the writer's own block,
-/// which leaving it out would tell. Without `projects_too` it leaves out every
-/// project: those of an organisation are for whoever acts for it there. Of a
-/// post in a private project it tells only if `person`, who asks, is in it.
+/// which leaving it out would tell. The collaborations module says which
+/// requests a block hides, for the same reason. Without `all` it leaves out
+/// every project and every request: those of an organisation are for whoever
+/// acts for it there. Of a post in a private project it tells only if
+/// `person`, who asks, is in it.
 pub(crate) async fn ended(
     state: &AppState,
     conn: &mut PgConnection,
     account: &AccountId,
-    (person, projects_too): (&AccountId, bool),
+    (person, all): (&AccountId, bool),
     rows: &[Stored],
 ) -> Result<(Vec<i64>, Known), Failure> {
     let (mut posts, mut followers, mut inviting) = (Vec::new(), Vec::new(), Vec::new());
     let (mut projects, mut own, mut owned) = (Vec::new(), Vec::new(), Vec::new());
+    let mut requests = Vec::new();
     // What stands, each with an account behind it.
     let mut stands: Vec<(Subject, Option<AccountId>)> = Vec::new();
     for row in rows {
@@ -57,6 +62,10 @@ pub(crate) async fn ended(
             Subject::OrganisationPayoutFailed(_) | Subject::OrganisationLoginOpen(_) => {
                 owned.push(row.subject);
             }
+            Subject::CollaborationRequested(id)
+            | Subject::CollaborationAccepted(id)
+            | Subject::TermsWritten(id)
+            | Subject::TermsSigned(id) => requests.push(id),
             // What a person got stays theirs to read of, also when it went back.
             Subject::SupportReceived(_) => stands.push((row.subject, None)),
             Subject::KeyShared(id) => {
@@ -121,7 +130,7 @@ pub(crate) async fn ended(
         owned.retain(|subject| now.iter().any(|id| subject.id() == id));
         stands.extend(owned.into_iter().map(|subject| (subject, None)));
     }
-    if projects_too && !projects.is_empty() {
+    if all && !projects.is_empty() {
         let places = state.project_places().ok_or(UNWIRED)?;
         let places = places.project_places(conn, account, &projects).await?;
         stands.extend(places.into_iter().map(|(id, place)| match place {
@@ -132,6 +141,22 @@ pub(crate) async fn ended(
                 (Subject::ProjectAnnounced(id), None)
             }
         }));
+    }
+    if all && !requests.is_empty() {
+        let places = state.collaboration_requests().ok_or(UNWIRED)?;
+        let standing = state.account_standing().ok_or(UNWIRED)?;
+        let blocks = state.block_check().ok_or(UNWIRED)?;
+        let places = places.request_places(conn, standing, blocks, account, &requests);
+        for (id, place) in places.await? {
+            match place {
+                RequestPlace::Asked => stands.push((Subject::CollaborationRequested(id), None)),
+                RequestPlace::Side => stands.extend([
+                    (Subject::CollaborationAccepted(id), None),
+                    (Subject::TermsWritten(id), None),
+                    (Subject::TermsSigned(id), None),
+                ]),
+            }
+        }
     }
     if !stands.is_empty() {
         let blocks = state.block_check().ok_or(UNWIRED)?;

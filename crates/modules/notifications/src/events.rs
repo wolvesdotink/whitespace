@@ -10,12 +10,13 @@ use sqlx::PgConnection;
 use tracing::warn;
 use ws_core::{
     AccountDeleted, AccountExport, AccountInvited, AccountKeysChanged, AccountStanding,
-    AccountSuspended, AppState, BlockCheck, CommentDecided, CommentPublished, CommentRemoved,
-    ComplaintDecided, Delivery, DeviceRevoked, Event, ExportError, ExportFuture, ExportSink,
-    Followed, FormerOwnerLogin, HandlerError, KeyShared, MonthlyChange, MonthlySupportChanged,
-    OrganisationRemoved, PayoutFailed, PostRemoved, ProfileRemoved, ProjectAnnounced,
-    ProjectPlaceOffered, ProjectRemoved, ReportDecided, StoryRemoved, Subscription,
-    SupportReceived, SupportWentBack, SuspensionEnded, parse_hex,
+    AccountSuspended, AppState, BlockCheck, CollaborationChange, CollaborationChanged,
+    CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Delivery, DeviceRevoked,
+    Event, ExportError, ExportFuture, ExportSink, Followed, FormerOwnerLogin, HandlerError,
+    KeyShared, MonthlyChange, MonthlySupportChanged, OrganisationRemoved, PayoutFailed,
+    PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
+    ReportDecided, StoryRemoved, Subscription, SupportReceived, SupportWentBack, SuspensionEnded,
+    parse_hex,
 };
 use ws_protocol::AccountId;
 
@@ -73,6 +74,19 @@ impl Notice for KeyShared {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let organisation = parse_hex(self.organisation.as_bytes())?;
         Some((account(&self.account)?, Subject::KeyShared(organisation)))
+    }
+}
+
+impl Notice for CollaborationChanged {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let subject = match self.change {
+            CollaborationChange::Requested => Subject::CollaborationRequested,
+            CollaborationChange::Accepted => Subject::CollaborationAccepted,
+            CollaborationChange::Written => Subject::TermsWritten,
+            CollaborationChange::Signed => Subject::TermsSigned,
+        };
+        let request = parse_hex(self.request.as_bytes())?;
+        Some((account(&self.account)?, subject(request)))
     }
 }
 

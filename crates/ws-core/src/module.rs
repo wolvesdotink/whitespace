@@ -8,7 +8,7 @@ use std::sync::Arc;
 use sqlx::PgPool;
 use utoipa_axum::router::OpenApiRouter;
 
-use crate::activity::{OpenInvitations, ProjectPlaces};
+use crate::activity::{CollaborationRequests, OpenInvitations, ProjectPlaces};
 use crate::auth::RequestVerifier;
 use crate::dispatch::Subscription;
 use crate::export::{AccountExport, ExportHeaderSigner};
@@ -54,6 +54,7 @@ pub struct AppState {
     open_invitations: Option<Arc<dyn OpenInvitations>>,
     project_places: Option<Arc<dyn ProjectPlaces>>,
     project_founding: Option<Arc<dyn ProjectFounding>>,
+    collaboration_requests: Option<Arc<dyn CollaborationRequests>>,
     account_standing: Option<Arc<dyn AccountStanding>>,
     reading_access: Option<Arc<dyn ReadingAccess>>,
     account_suspension: Option<Arc<dyn AccountSuspension>>,
@@ -98,6 +99,7 @@ impl AppState {
             open_invitations: None,
             project_places: None,
             project_founding: None,
+            collaboration_requests: None,
             account_standing: None,
             reading_access: None,
             account_suspension: None,
@@ -178,6 +180,12 @@ impl AppState {
     /// Sets the source of invitations to projects and of who owns them.
     pub fn with_project_places(mut self, places: impl ProjectPlaces) -> Self {
         self.project_places = Some(Arc::new(places));
+        self
+    }
+
+    /// Sets the source of requests to work together.
+    pub fn with_collaboration_requests(mut self, requests: impl CollaborationRequests) -> Self {
+        self.collaboration_requests = Some(Arc::new(requests));
         self
     }
 
@@ -405,6 +413,11 @@ impl AppState {
         self.project_places.as_deref()
     }
 
+    /// The source of requests to work together, if one is set.
+    pub fn collaboration_requests(&self) -> Option<&dyn CollaborationRequests> {
+        self.collaboration_requests.as_deref()
+    }
+
     /// What makes the project that two accounts agreed on, if one is set.
     pub fn project_founding(&self) -> Option<&dyn ProjectFounding> {
         self.project_founding.as_deref()
@@ -562,6 +575,10 @@ impl fmt::Debug for AppState {
             .field("open_invitations", &self.open_invitations.is_some())
             .field("project_places", &self.project_places.is_some())
             .field("project_founding", &self.project_founding.is_some())
+            .field(
+                "collaboration_requests",
+                &self.collaboration_requests.is_some(),
+            )
             .field("account_standing", &self.account_standing.is_some())
             .field("reading_access", &self.reading_access.is_some())
             .field("account_suspension", &self.account_suspension.is_some())

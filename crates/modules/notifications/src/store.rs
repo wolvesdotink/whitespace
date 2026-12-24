@@ -14,17 +14,19 @@ use ws_protocol::AccountId;
 use crate::error::Failure;
 
 /// How many notifications of decisions about an account, of projects that go
-/// public and of keys that new devices got the hub keeps, the newest by `seq`: more pages than anybody reads.
+/// public, of keys that new devices got and of requests to work together that
+/// were accepted the hub keeps, the newest by `seq`: more pages than anybody
+/// reads.
 pub const KEPT: i64 = 500;
 
 /// How many notifications of each kind of [`FREQUENT`] the hub keeps for an
-/// account, the newest by `seq`. The seven kinds together stay below a
+/// account, the newest by `seq`. The eight kinds together stay below a
 /// [`PAGE`], so nobody can push the newest decision off the first one.
 pub const ACTIVITY_KEPT: i64 = 12;
 
 /// The kinds that people cause as often as they like: other accounts, and
 /// with the comments it sends the account itself.
-const FREQUENT: [&str; 7] = [
+const FREQUENT: [&str; 8] = [
     "post_commented",
     "followed",
     "organisation_invited",
@@ -32,6 +34,7 @@ const FREQUENT: [&str; 7] = [
     "project_invited",
     "project_owned",
     "support_received",
+    "collaboration_requested",
 ];
 
 /// The kind of a project that goes public. None may go unread, since a member
@@ -42,14 +45,34 @@ const ANNOUNCED: &str = "project_announced";
 /// unread, since the device can be a thief's, and one organisation makes one.
 const KEY_SHARED: &str = "key_shared";
 
+/// The kinds of a request that the other side accepted, wrote terms for or
+/// signed. One request makes one of each, and only the account itself sends or
+/// accepts the request.
+const ACCEPTED: &str = "collaboration_accepted";
+const WRITTEN: &str = "terms_written";
+const SIGNED: &str = "terms_signed";
+
 /// The kinds that owners of an organisation read while they own it. None may
 /// go unread, since its money depends on it, and each organisation makes one of
 /// each.
-const OWNERS: [&str; 2] = ["organisation_payout_failed", "organisation_login_open"];
+const PAYOUT_FAILED: &str = "organisation_payout_failed";
+const LOGIN_OPEN: &str = "organisation_login_open";
+
+/// The kinds under the bound for decisions that a list leaves out once what
+/// they say has ended.
+const ENDING: [&str; 7] = [
+    ANNOUNCED,
+    KEY_SHARED,
+    ACCEPTED,
+    WRITTEN,
+    SIGNED,
+    PAYOUT_FAILED,
+    LOGIN_OPEN,
+];
 
 /// How many notifications one page of the route holds: more than
-/// [`ACTIVITY_KEPT`] of each of the seven kinds.
-pub const PAGE: i64 = 90;
+/// [`ACTIVITY_KEPT`] of each of the eight kinds.
+pub const PAGE: i64 = 100;
 
 /// How many rows one read of the export takes.
 pub(crate) const BATCH: i64 = 100;
@@ -128,6 +151,14 @@ pub(crate) enum Subject {
     /// Somebody stopped owning the organisation with this id, which the account
     /// owned then, and may still have a login at the payment provider.
     OrganisationLoginOpen([u8; 16]),
+    /// The request to work together with this id asks the account.
+    CollaborationRequested([u8; 16]),
+    /// The other side accepted the account's request with this id.
+    CollaborationAccepted([u8; 16]),
+    /// The other side wrote terms for the request with this id.
+    TermsWritten([u8; 16]),
+    /// The other side signed terms of the request with this id.
+    TermsSigned([u8; 16]),
 }
 
 impl Subject {
@@ -160,8 +191,12 @@ impl Subject {
             Self::MonthlyCommissionChanged(_) => "monthly_commission_changed",
             Self::PayoutFailed(_) => "payout_failed",
             Self::KeyShared(_) => KEY_SHARED,
-            Self::OrganisationPayoutFailed(_) => "organisation_payout_failed",
-            Self::OrganisationLoginOpen(_) => "organisation_login_open",
+            Self::OrganisationPayoutFailed(_) => PAYOUT_FAILED,
+            Self::OrganisationLoginOpen(_) => LOGIN_OPEN,
+            Self::CollaborationRequested(_) => "collaboration_requested",
+            Self::CollaborationAccepted(_) => ACCEPTED,
+            Self::TermsWritten(_) => WRITTEN,
+            Self::TermsSigned(_) => SIGNED,
         }
     }
 
@@ -193,7 +228,11 @@ impl Subject {
             | Self::PayoutFailed(id)
             | Self::KeyShared(id)
             | Self::OrganisationPayoutFailed(id)
-            | Self::OrganisationLoginOpen(id) => id,
+            | Self::OrganisationLoginOpen(id)
+            | Self::CollaborationRequested(id)
+            | Self::CollaborationAccepted(id)
+            | Self::TermsWritten(id)
+            | Self::TermsSigned(id) => id,
             Self::PostCommented(id) | Self::CommentDecided(id) => id,
         }
     }
@@ -233,8 +272,12 @@ impl Subject {
             "monthly_commission_changed" => Self::MonthlyCommissionChanged,
             "payout_failed" => Self::PayoutFailed,
             KEY_SHARED => Self::KeyShared,
-            "organisation_payout_failed" => Self::OrganisationPayoutFailed,
-            "organisation_login_open" => Self::OrganisationLoginOpen,
+            PAYOUT_FAILED => Self::OrganisationPayoutFailed,
+            LOGIN_OPEN => Self::OrganisationLoginOpen,
+            "collaboration_requested" => Self::CollaborationRequested,
+            ACCEPTED => Self::CollaborationAccepted,
+            WRITTEN => Self::TermsWritten,
+            SIGNED => Self::TermsSigned,
             "post_commented" | "comment_decided" => {
                 let make = match kind {
                     "post_commented" => Self::PostCommented,
@@ -277,9 +320,10 @@ fn stored(rows: Vec<Row>) -> Result<Vec<Stored>, Failure> {
 /// Adds the notification of `subject` for `account`, made at `made_at`, or
 /// moves the one of a post up for a later comment, the one of a comment for
 /// the decision of its appeal, the one of a project that is announced
-/// again after its owner called it off, and the one of an organisation when
-/// another new device gets a key. Then removes what is
-/// beyond the bounds, [`ACTIVITY_KEPT`] and [`KEPT`]. A redelivery changes
+/// again after its owner called it off, the one of an organisation when
+/// another new device gets a key, and those of a request for later terms and
+/// signatures. Then removes what is beyond the bounds, [`ACTIVITY_KEPT`] and
+/// [`KEPT`]. A redelivery changes
 /// nothing. Neither does an event for an account that is neither of a person
 /// nor of an organisation, or of a follower that is not active. An
 /// organisation learns how many follow it, never who, so its followers make
@@ -313,7 +357,8 @@ pub(crate) async fn add(
          WHERE n.kind IN ('post_commented', 'comment_decided', 'project_announced',
                           'monthly_charge_failed', 'monthly_terms_changed',
                           'monthly_commission_changed', 'key_shared', 'organisation_payout_failed',
-                          'organisation_login_open')
+                          'organisation_login_open', 'terms_written',
+                          'terms_signed')
              AND n.made_at < $5",
     )
     .bind(account.as_bytes().as_slice())
@@ -342,7 +387,7 @@ pub(crate) async fn add(
 }
 
 /// The notifications that a list leaves out once what they say has ended, of
-/// the kinds of [`FREQUENT`], [`ANNOUNCED`], [`KEY_SHARED`] and [`OWNERS`], with a `seq` above `newer_than`
+/// the kinds of [`FREQUENT`] and [`ENDING`], with a `seq` above `newer_than`
 /// and below `older_than`.
 pub(crate) async fn activity(
     conn: &mut PgConnection,
@@ -352,14 +397,13 @@ pub(crate) async fn activity(
 ) -> Result<Vec<Stored>, Failure> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT seq, kind, subject, made_at FROM notifications.notifications
-         WHERE account = $1 AND seq > $2 AND (kind = ANY($3) OR kind = ANY($5) OR kind = ANY($6)) AND seq < $4",
+         WHERE account = $1 AND seq > $2 AND (kind = ANY($3) OR kind = ANY($5)) AND seq < $4",
     )
     .bind(account.as_bytes().as_slice())
     .bind(newer_than)
     .bind(FREQUENT)
     .bind(older_than.unwrap_or(i64::MAX))
-    .bind(OWNERS)
-    .bind([ANNOUNCED, KEY_SHARED])
+    .bind(ENDING)
     .fetch_all(conn)
     .await?;
     stored(rows)

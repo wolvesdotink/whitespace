@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 use ws_collaborations::{Collaborations, RequestsOpen};
-use ws_core::{AppState, FollowGraph, LookupFuture};
+use ws_core::{AppState, FollowGraph, LookupFuture, parse_hex};
 use ws_protocol::AccountId;
 
 pub use site::*;
@@ -103,6 +103,22 @@ impl Site {
     pub async fn withdraw(&self, who: u8, id: &str) -> Reply {
         let path = format!("/requests/{id}");
         self.ask("DELETE", account(who), &path).await
+    }
+
+    /// Whom the module told of the request `id`, and what, oldest first.
+    pub async fn told(&self, id: &str) -> Vec<(AccountId, String)> {
+        let told: Vec<(String, String)> = sqlx::query_as(
+            "SELECT payload ->> 'account', payload ->> 'change' FROM ws_core.events
+             WHERE topic = 'collaborations.changed' AND payload ->> 'request' = $1
+             ORDER BY id",
+        )
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap();
+        let account = |hex: &str| AccountId::from_bytes(parse_hex(hex.as_bytes()).unwrap());
+        let told = told.into_iter();
+        told.map(|(who, change)| (account(&who), change)).collect()
     }
 
     /// The ids and states in the list `sent` or `received` of `who`.

@@ -25,6 +25,8 @@ import {
 } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
+jest.mock("../collaborations/offered", () => ({ COLLABORATIONS_OFFERED: true }));
+
 const en = MESSAGES.en;
 const CASE = "9".repeat(32);
 const REPORT = "7".repeat(32);
@@ -169,6 +171,30 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     { kind: "key_shared", organisation: CASE },
     "notifications.keyShared",
     [`/organisation-devices/${CASE}`],
+  ],
+  [
+    "a request to work together",
+    { kind: "collaboration_requested", request: CASE },
+    "notifications.collaborationRequested",
+    ["/working-together"],
+  ],
+  [
+    "a request of the account that somebody accepted",
+    { kind: "collaboration_accepted", request: CASE },
+    "notifications.collaborationAccepted",
+    [`/request-terms/${CASE}`],
+  ],
+  [
+    "terms that the other side wrote",
+    { kind: "terms_written", request: CASE },
+    "notifications.termsWritten",
+    [`/request-terms/${CASE}`],
+  ],
+  [
+    "terms that the other side signed",
+    { kind: "terms_signed", request: CASE },
+    "notifications.termsSigned",
+    [`/request-terms/${CASE}`],
   ],
   [
     "an invitation to a project",

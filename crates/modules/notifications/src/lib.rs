@@ -99,11 +99,12 @@ use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountExport, AccountInvited, AccountSuspended, AppState, CommentDecided, CommentPublished,
-    CommentRemoved, ComplaintDecided, Followed, FormerOwnerLogin, KeyShared, Migration, Module,
-    MonthlySupportChanged, OrganisationRemoved, PayoutFailed, PostRemoved, ProfileRemoved,
-    ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved, ReportDecided, StoryRemoved,
-    Subscription, SupportReceived, SupportWentBack, SuspensionEnded, Task,
+    AccountExport, AccountInvited, AccountSuspended, AppState, CollaborationChanged,
+    CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Followed, FormerOwnerLogin,
+    KeyShared, Migration, Module, MonthlySupportChanged, OrganisationRemoved, PayoutFailed,
+    PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
+    ReportDecided, StoryRemoved, Subscription, SupportReceived, SupportWentBack, SuspensionEnded,
+    Task,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
@@ -238,6 +239,11 @@ impl Module for Notifications {
                 "support_went_back",
                 include_str!("../migrations/0023_support_went_back.sql"),
             ),
+            Migration::new(
+                24,
+                "collaborations",
+                include_str!("../migrations/0024_collaborations.sql"),
+            ),
         ]
     }
 
@@ -269,6 +275,7 @@ impl Module for Notifications {
             events::notify::<PayoutFailed>("notify_payout_failed"),
             events::notify::<KeyShared>("notify_key_shared"),
             events::notify::<FormerOwnerLogin>("notify_former_owner_login"),
+            events::notify::<CollaborationChanged>("notify_collaboration"),
             events::wake_on_changed_keys(),
             events::end_target_on_revocation(),
             events::erase_on_deletion(),

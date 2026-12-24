@@ -44,7 +44,7 @@ pub use routes::{
     CollaborationReach, CollaborationRequest, CollaborationRequestInput, CollaborationRequestPage,
     RequestsFromSetting,
 };
-pub use store::{RequestState, RequestsFrom};
+pub use store::{RequestRecords, RequestState, RequestsFrom};
 pub use terms_routes::{
     CollaborationPartInput, CollaborationPartKind, CollaborationSide, CollaborationSignature,
     CollaborationSignatureInput, CollaborationTerms, CollaborationTermsInput, CollaborationVersion,
