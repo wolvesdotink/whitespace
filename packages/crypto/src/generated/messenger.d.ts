@@ -11,7 +11,10 @@
  * - `{"ask": account}`: ask the directory for the account, hand what
  *   [`ViewerState::key_standings`](crate::ViewerState::key_standings) makes of
  *   the answer to [`learn`](Self::learn) and repeat the operation.
- * - `null`: the messenger refused, and nothing changed.
+ * - `null`: the messenger refused, and nothing changed. `{"refused": why}` is
+ *   the same for a group that would hold too many devices, `group_full`, or
+ *   get too many at once, `too_many_added`, and for an account that nobody can
+ *   take out before it is back with a device, `no_device`.
  * - `{"outcome": what}`: it worked. Write each row of [`changes`](Self::changes) with the
  *   [`change`](Self::change) of it, all or none, and call
  *   [`saved`](Self::saved), which gives the result. `outcome` is what the
@@ -21,6 +24,11 @@
 export class Messenger {
     free(): void;
     [Symbol.dispose](): void;
+    /**
+     * The other accounts in a conversation, as `ws_mls::Messenger::accounts`
+     * says it.
+     */
+    accounts(conversation: string): string[];
     /**
      * Takes the hub's answer to the [`request`](Self::request): the code of
      * its refusal, or `None`.
@@ -36,6 +44,14 @@ export class Messenger {
      */
     changes(): string[];
     /**
+     * Whether a group can have this name.
+     *
+     * # Errors
+     *
+     * The code of the first rule that it breaks.
+     */
+    checkName(name: string): void;
+    /**
      * Whether a text can be sent.
      *
      * # Errors
@@ -44,19 +60,29 @@ export class Messenger {
      */
     check(text: string): void;
     /**
-     * Starts a conversation with `account`. Outcome: its id.
+     * Starts a direct chat with the one of `accounts`, or a group with
+     * several. Outcome: its id.
      */
-    create(account: string, packages: string[], now: bigint): string;
+    create(accounts: string[], packages: string[], now: bigint): string;
     /**
      * The ids of the device keys in a conversation.
      */
     devices(conversation: string): string[];
+    /**
+     * Encrypts the name of a group under the id `message`, as
+     * [`encrypt`](Self::encrypt) does a text.
+     */
+    encryptName(conversation: string, message: string, name: string, now: bigint): string;
     /**
      * Encrypts a text under the id `message` of 32 hex digits. `reply_to`
      * names what it answers: a message that `reply_account` sent, or without
      * an account a story by its content id. Result: the message for the hub.
      */
     encrypt(conversation: string, message: string, text: string, reply_to: string | null | undefined, reply_account: string | null | undefined, now: bigint): string;
+    /**
+     * Makes the request that takes `account` out of a group.
+     */
+    expel(conversation: string, account: string, now: bigint): string;
     /**
      * Before the first entry of a page of the queue: from now on only a new
      * answer of the directory says that it does not list a device. With
@@ -73,6 +99,11 @@ export class Messenger {
      * A name for a row in the place of one that would tell the store something.
      */
     hide(name: string): string;
+    /**
+     * Makes the request that brings `accounts` into a group, with `packages` of
+     * their devices.
+     */
+    invite(conversation: string, accounts: string[], packages: string[], now: bigint): string;
     /**
      * Takes what the directory says of `account`, as
      * [`ViewerState::key_standings`](crate::ViewerState::key_standings)
@@ -107,10 +138,11 @@ export class Messenger {
     /**
      * Processes an entry of the queue as the hub served it, with the tree of
      * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
-     * `changed`, `devices_go`, `ended`, `repeated`, `refused` or `stuck`. The
-     * `evidence` of a message is what a report of it needs beside the text,
-     * the group, the sender and the time, or `null` for one that nobody can
-     * report: one that this version cannot show, or that came without a tag.
+     * `name`, `changed`, `devices_go`, `ended`, `repeated`, `refused` or
+     * `stuck`. The `evidence` of a message is what a report of it needs beside
+     * the text, the group, the sender and the time, or `null` for one that
+     * nobody can report: one that this version cannot show, or that came
+     * without a tag.
      * An entry that this version cannot read is refused.
      */
     process(entry: string, tree: string | null | undefined, now: bigint): string;
@@ -154,16 +186,21 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_messenger_free: (a: number, b: number) => void;
+    readonly messenger_accounts: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_answered: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly messenger_change: (a: number, b: number, c: number) => [number, number];
     readonly messenger_changes: (a: number) => [number, number];
     readonly messenger_check: (a: number, b: number, c: number) => [number, number];
+    readonly messenger_checkName: (a: number, b: number, c: number) => [number, number];
     readonly messenger_create: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly messenger_devices: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_encrypt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: bigint) => [number, number, number, number];
+    readonly messenger_encryptName: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: bigint) => [number, number, number, number];
+    readonly messenger_expel: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly messenger_forget: (a: number, b: number) => void;
     readonly messenger_from_keys: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly messenger_hide: (a: number, b: number, c: number) => [number, number];
+    readonly messenger_invite: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: bigint) => [number, number, number, number];
     readonly messenger_learn: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly messenger_leave: (a: number, b: number, c: number, d: bigint) => [number, number, number, number];
     readonly messenger_listed: (a: number, b: number, c: number) => [number, number, number, number];

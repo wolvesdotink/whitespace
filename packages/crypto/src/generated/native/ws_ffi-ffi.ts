@@ -412,6 +412,11 @@ const DEFINITIONS = {
       ret: FfiType.Handle,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_method_messenger_accounts": {
+      args: [FfiType.Handle, FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_method_messenger_answered": {
       args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.RustBuffer,
@@ -432,6 +437,11 @@ const DEFINITIONS = {
       ret: FfiType.Void,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_method_messenger_check_name": {
+      args: [FfiType.Handle, FfiType.RustBuffer],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_method_messenger_create": {
       args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.RustBuffer,
@@ -447,6 +457,16 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_method_messenger_encrypt_name": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_messenger_expel": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_method_messenger_forget": {
       args: [FfiType.Handle, FfiType.Int8],
       ret: FfiType.Void,
@@ -454,6 +474,11 @@ const DEFINITIONS = {
     },
     "uniffi_ws_ffi_fn_method_messenger_hide": {
       args: [FfiType.Handle, FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_messenger_invite": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
@@ -957,6 +982,11 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_checksum_method_messenger_accounts": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_ffi_checksum_method_messenger_answered": {
       args: [],
       ret: FfiType.UInt16,
@@ -977,6 +1007,11 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_checksum_method_messenger_check_name": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_ffi_checksum_method_messenger_create": {
       args: [],
       ret: FfiType.UInt16,
@@ -992,12 +1027,27 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_checksum_method_messenger_encrypt_name": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_messenger_expel": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_ffi_checksum_method_messenger_forget": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
     "uniffi_ws_ffi_checksum_method_messenger_hide": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_messenger_invite": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -1536,15 +1586,20 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_constructor_exportrequest_generate(account: Uint8Array, hubRootKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_exportrequest_body(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_constructor_messenger_open(session: bigint, names: Uint8Array, values: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_method_messenger_accounts(uniffiSelf: bigint, conversation: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_answered(uniffiSelf: bigint, conversation: Uint8Array, refusal: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_change(uniffiSelf: bigint, name: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_changes(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_check(uniffiSelf: bigint, text: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
-    uniffi_ws_ffi_fn_method_messenger_create(uniffiSelf: bigint, account: Uint8Array, packages: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_messenger_check_name(uniffiSelf: bigint, name: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_ffi_fn_method_messenger_create(uniffiSelf: bigint, accounts: Uint8Array, packages: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_devices(uniffiSelf: bigint, conversation: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_encrypt(uniffiSelf: bigint, conversation: Uint8Array, message: Uint8Array, text: Uint8Array, replyTo: Uint8Array, replyAccount: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_messenger_encrypt_name(uniffiSelf: bigint, conversation: Uint8Array, message: Uint8Array, name: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_messenger_expel(uniffiSelf: bigint, conversation: Uint8Array, account: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_forget(uniffiSelf: bigint, all: number, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_method_messenger_hide(uniffiSelf: bigint, name: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_messenger_invite(uniffiSelf: bigint, conversation: Uint8Array, accounts: Uint8Array, packages: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_learn(uniffiSelf: bigint, account: Uint8Array, standings: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_method_messenger_leave(uniffiSelf: bigint, conversation: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_listed(uniffiSelf: bigint, account: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -1645,15 +1700,20 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_constructor_exportrequest_generate(): number;
     uniffi_ws_ffi_checksum_method_exportrequest_body(): number;
     uniffi_ws_ffi_checksum_constructor_messenger_open(): number;
+    uniffi_ws_ffi_checksum_method_messenger_accounts(): number;
     uniffi_ws_ffi_checksum_method_messenger_answered(): number;
     uniffi_ws_ffi_checksum_method_messenger_change(): number;
     uniffi_ws_ffi_checksum_method_messenger_changes(): number;
     uniffi_ws_ffi_checksum_method_messenger_check(): number;
+    uniffi_ws_ffi_checksum_method_messenger_check_name(): number;
     uniffi_ws_ffi_checksum_method_messenger_create(): number;
     uniffi_ws_ffi_checksum_method_messenger_devices(): number;
     uniffi_ws_ffi_checksum_method_messenger_encrypt(): number;
+    uniffi_ws_ffi_checksum_method_messenger_encrypt_name(): number;
+    uniffi_ws_ffi_checksum_method_messenger_expel(): number;
     uniffi_ws_ffi_checksum_method_messenger_forget(): number;
     uniffi_ws_ffi_checksum_method_messenger_hide(): number;
+    uniffi_ws_ffi_checksum_method_messenger_invite(): number;
     uniffi_ws_ffi_checksum_method_messenger_learn(): number;
     uniffi_ws_ffi_checksum_method_messenger_leave(): number;
     uniffi_ws_ffi_checksum_method_messenger_listed(): number;

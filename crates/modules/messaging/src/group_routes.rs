@@ -160,6 +160,10 @@ pub struct GroupOrigin {
     /// in and takes them out. Absent once that account is deleted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub founder: Option<String>,
+    /// Whether the account of the device was not in the group before, and no
+    /// device of it acknowledged its welcome yet. A device whose person blocks
+    /// somebody in there then leaves (messaging section 7.2).
+    pub invited: bool,
 }
 
 /// One entry of the calling device's queue.
@@ -421,6 +425,7 @@ async fn read_queue(
         tag: entry.tag.as_deref().map(hex),
         group: entry.of_group.then(|| GroupOrigin {
             founder: entry.founder.as_deref().map(hex),
+            invited: entry.invited,
         }),
         data: URL_SAFE_NO_PAD.encode(&entry.data),
     });

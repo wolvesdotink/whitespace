@@ -440,7 +440,10 @@ async fn only_the_founder_brings_people_in_and_takes_them_out(pool: PgPool) {
     )
     .await;
     let welcome = &queue(&site, &dave).await["entries"][0];
-    assert_eq!(welcome["group"], json!({"founder": hex(&[1; 16])}));
+    assert_eq!(
+        welcome["group"],
+        json!({"founder": hex(&[1; 16]), "invited": true})
+    );
     join(&site, &mut dave).await;
     takes(
         &site,
@@ -478,6 +481,11 @@ async fn only_the_founder_brings_people_in_and_takes_them_out(pool: PgPool) {
     assert_eq!(site.exported_groups(account(3)).await, [left]);
     let founded = &site.exported_groups(account(1)).await[0];
     assert_eq!(founded["founder"], true);
+    // Nor does the export of a member name who left.
+    assert_eq!(
+        founded["other_accounts"],
+        json!([hex(&[2; 16]), hex(&[4; 16])])
+    );
 
     // The two of a direct chat have no founder.
     let page = site.device(account(9));
@@ -488,6 +496,24 @@ async fn only_the_founder_brings_people_in_and_takes_them_out(pool: PgPool) {
     let entry = &queue(&site, &page).await["entries"][0];
     assert_eq!(entry["kind"], "welcome");
     assert!(entry.get("group").is_none());
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_second_device_is_invited_only_until_the_first_took_its_welcome(pool: PgPool) {
+    let site = site(pool).await;
+    let [mut alice, mut bob, mut carol, mut phone, laptop] =
+        [1, 2, 3, 4, 4].map(|n| site.device(account(n)));
+    let others = &mut [&mut bob, &mut carol];
+    group(&site, &mut alice, 7, others).await;
+    let both = [&phone, &laptop];
+    takes(&site, &mut alice, &both, &[], others).await;
+    let mut invited = Vec::new();
+    for device in both {
+        invited.push(queue(&site, device).await["entries"][0]["group"]["invited"].clone());
+    }
+    join(&site, &mut phone).await;
+    invited.push(queue(&site, &laptop).await["entries"][0]["group"]["invited"].clone());
+    assert_eq!(invited, [true, true, false]);
 }
 
 #[sqlx::test(migrations = false)]
@@ -505,10 +531,16 @@ async fn a_member_does_what_has_to_be_done_after_the_founder_left(pool: PgPool) 
     // The founder goes, who asked for it, and a device of bob comes and goes.
     let mut tablet = site.device(account(1));
     takes(&site, &mut bob, &[&tablet], &[], &mut []).await;
+    let welcome = &queue(&site, &tablet).await["entries"][0];
+    let origin = json!({"founder": hex(&[2; 16]), "invited": false});
+    assert_eq!(welcome["group"], origin);
     join(&site, &mut tablet).await;
     takes(&site, &mut bob, &[], &[&tablet], &mut []).await;
-    // A revoked device, whose person comes back with the next one.
+    // A revoked device, whose person comes back with the next one, also after a
+    // block.
     revoke(&site, &carol);
+    let block = (account(3), account(5));
+    site.others.world().blocks.insert(block);
     takes(&site, &mut bob, &[], &[&carol], &mut []).await;
     let next = site.device(account(3));
     takes(&site, &mut bob, &[&next], &[], &mut []).await;
@@ -518,8 +550,10 @@ async fn a_member_does_what_has_to_be_done_after_the_founder_left(pool: PgPool) 
     site.delete(tx, account(6)).await;
     site.deliver(&AccountDeleted::new(&account(6))).await;
     takes(&site, &mut bob, &[], &[&erin, &finn], &mut []).await;
-    // And nobody else.
+    // And nobody else. Bob learns of no block.
     let dave = site.device(account(4));
+    let block = (account(4), account(3));
+    site.others.world().blocks.insert(block);
     let refused = refuses(&site, &mut bob, &[&dave], &[]).await;
     refused.assert_refused(403, "not_founder");
     let refused = refuses(&site, &mut bob, &[&alice], &[]).await;

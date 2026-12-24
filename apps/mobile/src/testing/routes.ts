@@ -21,6 +21,8 @@ import FollowersScreen from "../app/followers";
 import FollowingScreen from "../app/following";
 import FootprintScreen from "../app/footprint";
 import FreeSoftwareScreen from "../app/free-software";
+import GroupScreen from "../app/group/[group]";
+import GroupMembersScreen from "../app/group-members/[group]";
 import HiddenCommentsScreen from "../app/hidden-comments/[post]";
 import NotificationsScreen from "../app/inbox";
 import InvitationScreen from "../app/invitation";
@@ -28,6 +30,7 @@ import KeptStoriesRoute from "../app/kept-stories";
 import LegalRoute from "../app/legal-texts/[document]";
 import LikersScreen from "../app/likes/[post]";
 import MembersPostsScreen from "../app/members-posts/[project]";
+import NewGroupScreen from "../app/new-group";
 import NewOrganisationScreen from "../app/new-organisation";
 import NewProjectScreen from "../app/new-project";
 import NewRecoveryWordsScreen from "../app/new-recovery-words";
@@ -126,6 +129,9 @@ export const ROUTES = {
   "organisation-export/[organisation]": OrganisationExportScreen,
   "organisation-footprint/[organisation]": OrganisationFootprintScreen,
   "organisation-inbox/[organisation]": OrganisationInboxScreen,
+  "group/[group]": GroupScreen,
+  "group-members/[group]": GroupMembersScreen,
+  "new-group": NewGroupScreen,
   "your-projects": ProjectsScreen,
   "working-together": RequestsScreen,
   "ask/[handle]": AskScreen,

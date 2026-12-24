@@ -6,7 +6,18 @@ import { View } from "react-native";
 import { isolate } from "../i18n/isolate";
 import type { Story } from "../session/controller";
 import { dateOf } from "../statements/sentences";
+import { type NameOf, shownName } from "./group";
 import type { OverState, ThreadLine } from "./store";
+
+/** Whose lines they are, and what the people in them are called. */
+export type Among = {
+  readonly own: string;
+  readonly nameOf: NameOf;
+  /** The other person of a direct chat, or `null` in a group. */
+  readonly other: string | null;
+  /** Who started the group. */
+  readonly founder: string | null;
+};
 
 type Written = Extract<MessageLine, { kind: "message" }>;
 type Changed = Extract<MessageLine, { kind: "devices" }>;
@@ -29,20 +40,66 @@ const OVER = {
   stuck: "messages.over.stopped",
 } as const satisfies Record<OverState, MessageId>;
 
-export function stateMessage(line: Written, own: string): MessageId {
-  return line.account === own ? OWN[line.state] : "messages.line.received";
+/** Why a group is over on this device. */
+export const GROUP_OVER = {
+  left: "messages.group.over.left",
+  gone: "messages.group.over.gone",
+  behind: "messages.group.over.behind",
+  refused: "messages.group.over.refused",
+  ended: "messages.group.over.ended",
+  stuck: "messages.group.over.stopped",
+} as const satisfies Record<OverState, MessageId>;
+
+/** Those of a group, which name nobody. */
+const GROUP_OWN = {
+  ...OWN,
+  refused: "messages.group.refused",
+  late: "messages.group.late",
+} as const satisfies Record<Written["state"], MessageId>;
+
+/** What stands under a message, and whose name is in it. */
+export function stateOf(line: Written, { own, other }: Among) {
+  if (line.account !== own) return { id: "messages.line.received", whose: line.account } as const;
+  return { id: (other === null ? GROUP_OWN : OWN)[line.state], whose: other ?? own } as const;
 }
 
+/** A sentence about what an account did, or what happened to it. */
+type Said = { readonly id: MessageId; readonly whose: string };
+
 /** What a change of the devices means for the person, by whose they are. */
-function changeMessages({ added, removed }: Changed, own: string): MessageId[] {
-  const mine = ({ account }: { account: string }) => account === own;
-  const theirs = ({ account }: { account: string }) => account !== own;
+function changeMessages({ added, removed, came, went }: Changed, among: Among): Said[] {
+  const { own, other } = among;
+  const [isNew, isGone] = other === null ? [came, went] : [[], []];
+  const of = (devices: Changed["added"], but: readonly string[]) => {
+    const accounts = new Set(devices.map(({ account }) => account));
+    return [...accounts].filter((account) => !but.includes(account));
+  };
+  const say = (id: MessageId) => (whose: string) => ({ id, whose });
+  const device = (mine: MessageId, theirs: MessageId) => (whose: string) =>
+    say(whose === own ? mine : theirs)(whose);
   return [
-    ...(added.some(mine) ? (["messages.devices.ownAdded"] as const) : []),
-    ...(added.some(theirs) ? (["messages.devices.added"] as const) : []),
-    ...(removed.some(mine) ? (["messages.devices.ownRemoved"] as const) : []),
-    ...(removed.some(theirs) ? (["messages.devices.removed"] as const) : []),
+    ...isNew.map(say("messages.group.came")),
+    ...of(added, isNew).map(device("messages.devices.ownAdded", "messages.devices.added")),
+    ...isGone.map(say("messages.group.went")),
+    ...of(removed, isGone).map(device("messages.devices.ownRemoved", "messages.devices.removed")),
   ];
+}
+
+/** What an event says. */
+function eventMessages(line: Exclude<ThreadLine, { kind: "message" }>, among: Among): Said[] {
+  const { own, other, founder } = among;
+  switch (line.kind) {
+    case "devices":
+      return changeMessages(line, among);
+    case "hidden":
+      return [{ id: "messages.group.hidden", whose: line.account }];
+    case "name": {
+      const whose = founder ?? "";
+      return [{ id: whose === own ? "messages.group.ownNamed" : "messages.group.named", whose }];
+    }
+    case "over":
+      return [{ id: (other === null ? GROUP_OVER : OVER)[line.state], whose: other ?? own }];
+  }
 }
 
 /**
@@ -53,13 +110,11 @@ function changeMessages({ added, removed }: Changed, own: string): MessageId[] {
  */
 function Answered({
   line: { account, replyTo },
-  own,
-  name,
+  among: { own, nameOf },
   stories,
 }: {
   line: Written;
-  own: string;
-  name: string;
+  among: Among;
   stories: readonly Story[];
 }) {
   const intl = useIntl();
@@ -77,7 +132,7 @@ function Answered({
   return (
     <View testID="answered-story">
       <Text variant="caption" tone="muted">
-        {intl.formatMessage({ id: whose }, { name })}
+        {intl.formatMessage({ id: whose }, { name: nameOf(story.account) })}
       </Text>
       <Text variant="caption" tone="muted" numberOfLines={3}>
         {wordsOf(content, intl)}
@@ -102,17 +157,17 @@ function wordsOf(content: Story["content"], intl: IntlShape): string {
 /** One line of a conversation: a message with whose it is, when it came and what became of it, or an event. */
 export function LineView({
   line,
-  own,
-  name,
+  among,
   stories,
 }: {
   line: ThreadLine;
-  own: string;
-  name: string;
+  among: Among;
   stories: readonly Story[];
 }) {
   const intl = useIntl();
+  const { own, nameOf } = among;
   if (line.kind === "message") {
+    const { id, whose } = stateOf(line, among);
     return (
       <View
         role="listitem"
@@ -120,23 +175,23 @@ export function LineView({
         style={{ alignSelf: line.account === own ? "flex-end" : "flex-start", maxWidth: "85%" }}
       >
         <Panel gap="xs" padding="lg">
-          <Answered line={line} own={own} name={name} stories={stories} />
+          <Answered line={line} among={among} stories={stories} />
           <Text tone={line.text === null ? "muted" : "default"}>
             {line.text ?? intl.formatMessage({ id: "messages.unreadable" })}
           </Text>
           <Text variant="caption" tone="muted">
-            {intl.formatMessage({ id: stateMessage(line, own) }, { name, date: dateOf(line.at) })}
+            {intl.formatMessage({ id }, { name: nameOf(whose), date: dateOf(line.at) })}
           </Text>
         </Panel>
       </View>
     );
   }
-  const said = line.kind === "over" ? [OVER[line.state]] : changeMessages(line, own);
+  const group = line.kind === "name" ? isolate(shownName(line.name)) : "";
   return (
     <View role="listitem" testID={line.kind}>
-      {said.map((id) => (
-        <Text key={id} variant="caption" tone="muted" align="center">
-          {intl.formatMessage({ id }, { name })}
+      {eventMessages(line, among).map(({ id, whose }) => (
+        <Text key={`${id}-${whose}`} variant="caption" tone="muted" align="center">
+          {intl.formatMessage({ id }, { name: nameOf(whose), group })}
         </Text>
       ))}
     </View>

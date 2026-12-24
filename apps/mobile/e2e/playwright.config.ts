@@ -22,8 +22,8 @@ export default defineConfig({
   outputDir: resultsDir,
   globalSetup: "./global-setup.ts",
   // Shorter than the CI step's 20 minutes, so Playwright stops the run and
-  // writes its report before the step is killed. The slower half of the
-  // suite takes 9 to 12 minutes on CI's runners, by how fast the runner is.
+  // writes its report before the step is killed. CI runs a third of the
+  // suite on each machine.
   globalTimeout: ci ? 18 * 60_000 : 0,
   fullyParallel: true,
   forbidOnly: ci,

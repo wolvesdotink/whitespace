@@ -9,6 +9,7 @@ import { Text } from "react-native";
 import type { AccountApi, Story } from "../session/controller";
 import { StoriesScreen } from "../stories/StoriesScreen";
 import { inSentence } from "../testing/fixtures";
+import { NO_GROUPS } from "../testing/groups";
 import { memoryApi, OWN, profileOf } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
@@ -51,8 +52,17 @@ async function viewer(account = B, organisation: string | null = null) {
     time: NOW,
   });
   const sent: MessageLine[] = [];
-  const open: Conversation = { id: "1", with: B, state: "open", lines: 0, at: null, unread: false };
+  const open: Conversation = {
+    id: "1",
+    with: B,
+    group: null,
+    state: "open",
+    lines: 0,
+    at: null,
+    unread: false,
+  };
   const messages: Awaited<ReturnType<AccountApi["openMessages"]>> = {
+    ...NO_GROUPS,
     conversations: [open],
     sync: async () => null,
     seen: async () => {},

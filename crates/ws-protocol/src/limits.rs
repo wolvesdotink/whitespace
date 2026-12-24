@@ -185,6 +185,14 @@ pub const MAX_MESSAGE_TEXT_CLUSTERS: usize = 2000;
 /// [`MAX_MESSAGE_TEXT_CLUSTERS`].
 pub const MAX_MESSAGE_TEXT_BYTES: usize = 10_000;
 
+/// Most grapheme clusters in the name of a group, as in a display name. Not a
+/// parser limit, like [`MAX_MESSAGE_TEXT_CLUSTERS`].
+pub const MAX_GROUP_NAME_CLUSTERS: usize = 50;
+
+/// Most bytes of UTF-8 in the name of a group. Not a parser limit, like
+/// [`MAX_MESSAGE_TEXT_CLUSTERS`].
+pub const MAX_GROUP_NAME_BYTES: usize = 1000;
+
 /// Most code points in one grapheme cluster of a post's text. Not a parser
 /// limit, like [`MAX_POST_TEXT_CLUSTERS`].
 pub const MAX_CLUSTER_CHARS: usize = 16;

@@ -5,6 +5,7 @@ import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen } from "expo-router/testing-library";
 import { ReportMessagesScreen } from "../messages/ReportMessagesScreen";
 import type { AccountApi, NewReport } from "../session/controller";
+import { NO_GROUPS } from "../testing/groups";
 import { memoryApi, OWN, profileOf } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
@@ -28,9 +29,10 @@ async function open(
   const memory = memoryApi({ profiles: new Map([[ADA, profileOf(ADA, "ada", "Ada")]]) });
   const conversations = Object.entries(lines).map(([id, all]) => ({
     ...({ id, with: ADA, state: id === OLD ? "left" : "open", lines: all.length } as const),
-    ...{ at: 1_800_000_000, unread: false },
+    ...{ group: null, at: 1_800_000_000, unread: false },
   }));
   const messages: Awaited<ReturnType<AccountApi["openMessages"]>> = {
+    ...NO_GROUPS,
     conversations,
     sync: async () => null,
     seen: async () => {},

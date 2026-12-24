@@ -275,6 +275,7 @@ type Row = (
     Option<Vec<u8>>,
     bool,
     Option<Vec<u8>>,
+    bool,
 );
 
 /// An entry of a queue as the device reads it.
@@ -292,6 +293,9 @@ pub struct Entry {
     /// account that started the group, unless that was deleted.
     pub of_group: bool,
     pub founder: Option<Vec<u8>>,
+    /// Whether the account of the device came into the group with it, and none
+    /// of its devices took a welcome since.
+    pub invited: bool,
 }
 
 /// The oldest entries of the queue of `device`, and the groups in which it
@@ -304,13 +308,16 @@ pub async fn read(
     let (mut tx, _) = store::begin(state, &[account]).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT number, kind, group_id, data, received_at, sender_account, sender_device, tag,
-             of_group, founder FROM (
+             of_group, founder, invited FROM (
              SELECT e.number, m.kind, m.group_id, m.data, m.received_at,
                  m.sender_account, m.sender_device, m.tag,
                  g.group_id IS NOT NULL AND g.direct IS NULL AS of_group, g.founder,
+                 coalesce(b.invited, FALSE) AS invited,
                  sum(octet_length(m.data)) OVER (ORDER BY e.number) - octet_length(m.data) AS before
              FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id
                  LEFT JOIN messaging.groups g ON g.group_id = m.group_id AND m.kind = 'welcome'
+                 LEFT JOIN messaging.members b
+                     ON b.group_id = g.group_id AND b.device_key_id = e.device_key_id
              WHERE e.device_key_id = $1 ORDER BY e.number LIMIT $2
          ) page WHERE before < $3 ORDER BY number",
     )
@@ -328,8 +335,19 @@ pub async fn read(
     .await?;
     tx.commit().await?;
     let entry = |row: Row| {
-        let (number, kind, group_id, data, received_at, account, device, tag, of_group, founder) =
-            row;
+        let (
+            number,
+            kind,
+            group_id,
+            data,
+            received_at,
+            account,
+            device,
+            tag,
+            of_group,
+            founder,
+            invited,
+        ) = row;
         let kind = EntryKind::ALL.into_iter().find(|k| k.as_str() == kind);
         Ok(Entry {
             number,
@@ -341,6 +359,7 @@ pub async fn read(
             tag,
             of_group,
             founder,
+            invited,
         })
     };
     let entries = rows
@@ -371,7 +390,10 @@ pub async fn tree(
     Ok(tree)
 }
 
-/// Removes the entries of `device` up to the number `up_to`.
+/// Removes the entries of `device` up to the number `up_to`. A welcome among
+/// them makes the account a member that is in the group: its other devices are
+/// not `invited` any more, or one that comes later would leave for a block that
+/// was made since.
 pub async fn acknowledge(
     state: &AppState,
     account: AccountId,
@@ -380,7 +402,24 @@ pub async fn acknowledge(
 ) -> Result<(), Failure> {
     let (mut tx, _) = store::begin(state, &[account]).await?;
     let device = device.as_bytes().to_vec();
-    lock(&mut tx, &device).await?;
+    sqlx::query(
+        "SELECT 1 FROM messaging.queues WHERE account = $1 ORDER BY device_key_id FOR UPDATE",
+    )
+    .bind(&account.as_bytes()[..])
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE messaging.members SET invited = FALSE
+         WHERE account = $1 AND invited AND group_id IN (
+             SELECT m.group_id
+             FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id
+             WHERE e.device_key_id = $2 AND e.number <= $3 AND m.kind = 'welcome')",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(&device)
+    .bind(up_to)
+    .execute(&mut *tx)
+    .await?;
     remove(&mut tx, &[device], up_to, None).await?;
     Ok(tx.commit().await?)
 }

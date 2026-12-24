@@ -23,7 +23,10 @@ use ws_crypto::{SignatureAlgorithm, SigningKey, SymmetricKey, keyed_hash};
 use ws_protocol::{
     AccountId, ContentId, Error, Extension, KeyId, StructureType, TaggedFields, UnixTime,
     identity::{MlsKeyCertificate, SignedMlsKeyCertificate},
-    message::{MessageContent, MessageId, MessageRef, ReplyTo, encode_text, evidence, frank, open},
+    message::{
+        MessageContent, MessageId, MessageRef, ReplyTo, encode_group_name, encode_text, evidence,
+        frank, open,
+    },
     post::KeyStatus,
     post::PublishCode,
 };
@@ -377,6 +380,7 @@ fn message_outcome(application_data: &[u8], commitment: &[u8]) -> Result<Value, 
                 ReplyTo::Story(story) => story.to_text(),
             }),
         }),
+        MessageContent::GroupName(name) => json!({ "id": id, "group_name": name }),
         MessageContent::Unsupported(kind) => json!({ "id": id, "unsupported_type": kind }),
     })
 }
@@ -404,6 +408,14 @@ fn messages() -> Vec<Value> {
     assert_eq!(encoded, plaintext(2, &to_story, &[0]));
     let long = encode_text(id, &"a".repeat(2001), None);
     assert_eq!(long, Err(PublishCode::TooLong));
+    let named = plaintext(129, b"\x00\x05Choir", &[0]);
+    assert_eq!(encode_group_name(id, "Choir").unwrap(), named);
+    let long = encode_group_name(id, &"a".repeat(51));
+    assert_eq!(long, Err(PublishCode::TooLong));
+    for name in ["", "a\nb"] {
+        let refused = encode_group_name(id, name);
+        assert_eq!(refused, Err(PublishCode::InvalidFormat), "{name:?}");
+    }
     let version_2 = [&[2], &text[1..]].concat();
 
     let one = |body: &[u8]| plaintext(1, body, &[0]);
@@ -431,6 +443,18 @@ fn messages() -> Vec<Value> {
         (
             "story-reply-trailing-byte-in-body",
             two(&[&to_story[..], &[0]].concat()),
+            bad,
+        ),
+        ("group-name", named, None),
+        ("group-name-empty", plaintext(129, &[0, 0], &[0]), bad),
+        (
+            "group-name-line-break",
+            plaintext(129, b"\x00\x03a\nb", &[0]),
+            bad,
+        ),
+        (
+            "group-name-trailing-byte-in-body",
+            plaintext(129, b"\x00\x01a\x00", &[0]),
             bad,
         ),
         ("text-optional-extension", optional, None),

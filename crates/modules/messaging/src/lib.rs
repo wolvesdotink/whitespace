@@ -105,6 +105,11 @@ impl Module for Messaging {
             ),
             Migration::new(8, "fetches", include_str!("../migrations/0008_fetches.sql")),
             Migration::new(9, "founder", include_str!("../migrations/0009_founder.sql")),
+            Migration::new(
+                10,
+                "invited",
+                include_str!("../migrations/0010_invited.sql"),
+            ),
         ]
     }
 

@@ -313,6 +313,43 @@
       "name": "story-reply-trailing-byte-in-body"
     },
     {
+      "application_data": "011d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d8100000007000543686f6972006b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "commitment": "34cb3a8d0dc21e1ab969a7f1d9bd8b28b60ef0181c13d45901c60a1c27462dc2",
+      "expected": {
+        "group_name": "Choir",
+        "id": "1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d",
+        "result": "ok"
+      },
+      "name": "group-name"
+    },
+    {
+      "application_data": "011d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d81000000020000006b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "commitment": "66848c55a6415fa49a820975f1ea1bbd2360ebdf7b8d1f84ec9bb49d9b306e81",
+      "expected": {
+        "code": "malformed",
+        "result": "error"
+      },
+      "name": "group-name-empty"
+    },
+    {
+      "application_data": "011d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d81000000050003610a62006b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "commitment": "bd889cc1a5e65af025d84107a70ab173f9a8ff81c9f1c2212fb6455e465dc85d",
+      "expected": {
+        "code": "malformed",
+        "result": "error"
+      },
+      "name": "group-name-line-break"
+    },
+    {
+      "application_data": "011d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d810000000400016100006b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+      "commitment": "3eb845529e7b401a53ae35b1154ee79e29c31bcb3e698a624596827c067b5b40",
+      "expected": {
+        "code": "malformed",
+        "result": "error"
+      },
+      "name": "group-name-trailing-byte-in-body"
+    },
+    {
       "application_data": "011d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d0100000008000548656c6c6f000100070001786b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
       "commitment": "51ccf1e46027267b1e704f13aaf54c2fa89ef0b3d5cca26420b4e43552ec7c3f",
       "expected": {

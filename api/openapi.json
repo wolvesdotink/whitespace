@@ -32058,6 +32058,9 @@
       "GroupOrigin": {
         "type": "object",
         "description": "What the hub knows of a group that is no direct chat.",
+        "required": [
+          "invited"
+        ],
         "properties": {
           "founder": {
             "type": [
@@ -32065,6 +32068,10 @@
               "null"
             ],
             "description": "The account that started it, 32 hex digits, which alone brings people\nin and takes them out. Absent once that account is deleted."
+          },
+          "invited": {
+            "type": "boolean",
+            "description": "Whether the account of the device was not in the group before, and no\ndevice of it acknowledged its welcome yet. A device whose person blocks\nsomebody in there then leaves (messaging section 7.2)."
           }
         }
       },
