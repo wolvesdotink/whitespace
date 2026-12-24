@@ -20,6 +20,8 @@ const f = loadFixture();
 const REQUEST = "07".repeat(16);
 const FIRST = toHex(f.account);
 const SECOND = "bd".repeat(16);
+/** Signs for the second side where that is an organisation. */
+const MEMBER = "be".repeat(16);
 const STAND_IN = new Uint8Array([1]);
 
 let crypto: WhitespaceCrypto;
@@ -58,6 +60,7 @@ async function read(
   other: Record<string, (cache?: RequestCache) => Response> = {},
   standIn?: { readonly forItself: boolean },
   removed = false,
+  sides: { readonly organisations?: readonly string[]; readonly organisation?: string } = {},
 ) {
   const directory = `/directory/accounts/${FIRST}`;
   const answers: Record<string, object> = {
@@ -66,17 +69,20 @@ async function read(
       holds: 9,
       project: null,
       ...(removed && { removed }),
+      organisations: sides.organisations ?? [],
       versions,
     },
     "/directory/hub-keys": { certificates: f.hubKeyCertificates.map(toBase64Url) },
     [`${directory}/root-key`]: { statement: toBase64Url(f.rootKeyStatement), changes: [] },
     [`${directory}/key-standings`]: { answers: [toBase64Url(f.active.standing)] },
-    [`/directory/accounts/${SECOND}/key-standings`]: { answers: [] },
-    [`/directory/accounts/${SECOND}/root-key`]: {
+  };
+  for (const account of [SECOND, MEMBER]) {
+    answers[`/directory/accounts/${account}/key-standings`] = { answers: [] };
+    answers[`/directory/accounts/${account}/root-key`] = {
       statement: toBase64Url(f.rootKeyStatement),
       changes: [],
-    },
-  };
+    };
+  }
   const client = createApiClient({
     baseUrl: "https://hub.test",
     signer: () => "c2ln",
@@ -96,7 +102,14 @@ async function read(
     standIn !== undefined && given.signature.length === STAND_IN.length
       ? { signedAt: f.now, ...standIn }
       : verify(given);
-  return readTermsOf({ client, crypto, viewer, account: FIRST, request: REQUEST });
+  const { organisation } = sides;
+  return readTermsOf({
+    client,
+    crypto,
+    viewer,
+    request: REQUEST,
+    ...(organisation === undefined ? { account: FIRST } : { account: SECOND, organisation }),
+  });
 }
 
 /** The versions of a read that went through, and the one that holds. */
@@ -136,14 +149,29 @@ test("the newest version with verified signatures of both sides holds", async ()
   expect((await shown([version(), older], {}, signed)).holds).toBe(1);
 });
 
-test("a signature that somebody else made for a side does not count", async () => {
-  const { versions, holds } = await shown(
-    [version({ signatures: both })],
-    {},
-    { forItself: false },
-  );
-  expect(versions[0]?.signatures).toEqual({ first: "verified", second: "failed" });
-  expect(holds).toBeNull();
+test.each([
+  ["an organisation, by a member", true, false, "verified"],
+  ["an organisation, by its own account", true, true, "failed"],
+  ["a person, by themselves", false, true, "verified"],
+  ["a person, by somebody else", false, false, "failed"],
+] as const)("a signature for %s: %#", async (_, isOrganisation, forItself, state) => {
+  const sides = { organisations: isOrganisation ? ["second"] : [] };
+  const signer = forItself ? SECOND : MEMBER;
+  const signatures = [signature("first", FIRST), signature("second", signer, STAND_IN)];
+  const read = await shown([version({ signatures })], {}, { forItself }, false, sides);
+  expect(read.versions[0]?.signatures).toEqual({ first: "verified", second: state });
+  expect(read.versions[0]?.signers).toEqual({ first: FIRST, second: signer });
+  expect(read.organisations).toEqual({ first: false, second: isOrganisation });
+});
+
+test("the hub cannot make a person who reads an organisation, nor the other way round", async () => {
+  // The first side is the reader: its own signature counts only as the device knows it.
+  const lie = await shown([version()], {}, undefined, false, { organisations: ["first"] });
+  expect(lie.versions[0]?.signatures.first).toBe("verified");
+  const acting = { organisation: FIRST, organisations: [] };
+  const own = await shown([version()], {}, undefined, false, acting);
+  expect(own.versions[0]?.terms?.title).toBe("The harbour");
+  expect(own.versions[0]?.signatures.first).toBe("failed");
 });
 
 test.each([

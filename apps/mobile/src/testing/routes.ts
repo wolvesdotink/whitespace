@@ -10,6 +10,7 @@ import ProfileScreen from "../app/(tabs)/profile";
 import AccountScreen from "../app/account";
 import StoriesScreen from "../app/account-stories/[account]";
 import AskScreen from "../app/ask/[handle]";
+import AskOrganisationScreen from "../app/ask-organisation/[organisation]";
 import BlockedAccountsScreen from "../app/blocked-accounts";
 import ConversationScreen from "../app/conversation/[account]";
 import DecisionsScreen from "../app/decisions";
@@ -41,6 +42,7 @@ import OrganisationInboxScreen from "../app/organisation-inbox/[organisation]";
 import OrganisationPageScreen from "../app/organisation-page/[organisation]";
 import OrganisationPostsScreen from "../app/organisation-posts/[organisation]";
 import OrganisationProjectsScreen from "../app/organisation-projects/[organisation]";
+import OrganisationReportsScreen from "../app/organisation-reports/[organisation]";
 import OwnComputersScreen from "../app/own-computers";
 import PhotoComputerRoute from "../app/photo-computer";
 import CostsScreen from "../app/platform-costs";
@@ -114,6 +116,7 @@ export const ROUTES = {
   "conversation/[account]": ConversationScreen,
   "organisation-blocks/[organisation]": OrganisationBlocksScreen,
   "organisation-decisions/[organisation]": OrganisationDecisionsScreen,
+  "organisation-reports/[organisation]": OrganisationReportsScreen,
   "organisation-devices/[organisation]": OrganisationDevicesScreen,
   "organisation-computer/[organisation]": OrganisationComputerScreen,
   "organisation-export/[organisation]": OrganisationExportScreen,
@@ -122,6 +125,7 @@ export const ROUTES = {
   "your-projects": ProjectsScreen,
   "working-together": RequestsScreen,
   "ask/[handle]": AskScreen,
+  "ask-organisation/[organisation]": AskOrganisationScreen,
   "request-terms/[request]": TermsScreen,
   "new-project": NewProjectScreen,
   "project/[project]": ProjectScreen,

@@ -40,6 +40,8 @@ export interface TermsVersion {
   /** The exact bytes of `terms`, which a signature covers. */
   readonly bytes: Uint8Array;
   readonly signatures: Readonly<Record<TermsSide, TermsSignatureState>>;
+  /** The account of whoever signed for each side, hex. For a person it is the side's own. */
+  readonly signers: Readonly<Record<TermsSide, string | null>>;
 }
 
 /** Where the terms of a request stand, for one of its sides. */
@@ -57,12 +59,18 @@ export interface TermsRead {
    * and `versions` holds only what both signed.
    */
   readonly removed: boolean;
+  /**
+   * Which sides are organisations, for each of which somebody else signs. Of
+   * the other side it is the hub's word: show the name of who signed for it.
+   */
+  readonly organisations: Readonly<Record<TermsSide, boolean>>;
 }
 
 /**
- * Reads the terms of the accepted `request` (hex) for `account` (hex), one of
- * its sides, and verifies the signatures with `viewer`. A signature must be of
- * the side itself: no side is an organisation yet. An answer that is missing,
+ * Reads the terms of the accepted `request` (hex) for one of its sides,
+ * `account` (hex), or the `organisation` it acts for, and verifies the
+ * signatures with `viewer`. The signature of a person must be by that person,
+ * and that of an organisation by anybody but it. An answer that is missing,
  * of the hub or of its directory, fails the whole read, so a signature is
  * never called false for want of a key.
  */
@@ -71,14 +79,22 @@ export async function readTermsOf(options: {
   readonly crypto: WhitespaceCrypto;
   readonly viewer: ViewerState;
   readonly account: string;
+  readonly organisation?: string;
   readonly request: string;
 }): Promise<
   { readonly ok: true; readonly read: TermsRead } | { readonly ok: false; readonly error: ApiError }
 > {
-  const { client, crypto, viewer, account, request } = options;
-  const answer = await client.get("/collaborations/requests/{id}/terms", { path: { id: request } });
+  const { client, crypto, viewer, account, organisation, request } = options;
+  const answer = await client.get("/collaborations/requests/{id}/terms", {
+    path: { id: request },
+    query: actingFor(organisation),
+  });
   if (!answer.ok) return answer;
   const { side, project, removed, versions } = answer.data;
+  // Of its own side the device knows what it is, whatever the hub says.
+  const isOrganisation = (of: TermsSide) =>
+    of === side ? organisation !== undefined : answer.data.organisations.includes(of);
+  const organisations = { first: isOrganisation("first"), second: isOrganisation("second") };
 
   // The newest version first: the others are between the same two, or not shown.
   let sides: CollaborationTerms["accounts"] | null = null;
@@ -89,7 +105,7 @@ export async function readTermsOf(options: {
     const isOurs =
       terms?.requestText === request &&
       terms.number === served.number &&
-      terms.accounts[side] === account &&
+      terms.accounts[side] === (organisation ?? account) &&
       (sides ?? terms.accounts).first === terms.accounts.first &&
       (sides ?? terms.accounts).second === terms.accounts.second;
     if (isOurs) sides = terms.accounts;
@@ -117,6 +133,8 @@ export async function readTermsOf(options: {
 
   const checked = await checkWithPins(client, viewer, undefined, (failed) =>
     readable.map(({ served, bytes, terms }): TermsVersion => {
+      const signerOf = (of: TermsSide) =>
+        served.signatures.find((one) => one.side === of)?.account ?? null;
       const stateOf = (of: TermsSide): TermsSignatureState => {
         const given = served.signatures.find((one) => one.side === of);
         if (given === undefined) return "missing";
@@ -131,7 +149,7 @@ export async function readTermsOf(options: {
             side: of,
             receivedAt: unixSeconds(given.received_at),
           });
-          return forItself && terms !== null ? "verified" : "failed";
+          return forItself !== organisations[of] && terms !== null ? "verified" : "failed";
         } catch (error: unknown) {
           failed(given.account, error);
           return "failed";
@@ -145,6 +163,7 @@ export async function readTermsOf(options: {
         terms,
         bytes,
         signatures: { first: stateOf("first"), second: stateOf("second") },
+        signers: { first: signerOf("first"), second: signerOf("second") },
       };
     }),
   );
@@ -159,13 +178,15 @@ export async function readTermsOf(options: {
       holds: agreed.length === 0 ? null : Math.max(...agreed),
       project: project ?? null,
       removed: removed === true,
+      organisations,
     },
   };
 }
 
 /**
  * Signs `version` for `side`, as `readTermsOf` read it for the screen on which
- * the person agreed, and sends the signature. The hub refuses it with
+ * the person agreed, and sends the signature, for the `organisation` that is
+ * the side if there is one. The hub refuses it with
  * `terms_changed` once there is a newer version, and takes a second one for
  * the same version as the first. Throws for a version without `terms`, which
  * nobody saw, and with the codes of collaborations protocol section 6 for
@@ -174,20 +195,25 @@ export async function readTermsOf(options: {
 export async function signTermsOf(options: {
   readonly client: ApiClient;
   readonly session: Session;
+  readonly organisation?: string;
   readonly request: string;
   readonly side: TermsSide;
   readonly version: TermsVersion;
   readonly signedAt: UnixSeconds;
 }): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: ApiError }> {
-  const { client, session, request, side, version, signedAt } = options;
+  const { client, session, organisation, request, side, version, signedAt } = options;
   if (version.terms === null) throw new TypeError("nobody can read these terms");
   const signature = toBase64Url(session.signTerms(version.bytes, side, { signedAt }));
   const answer = await client.post("/collaborations/requests/{id}/signatures", {
     path: { id: request },
+    query: actingFor(organisation),
     body: { number: version.number, signature },
   });
   return answer.ok ? { ok: true } : answer;
 }
+
+const actingFor = (organisation: string | undefined) =>
+  organisation === undefined ? {} : { organisation };
 
 /** The bytes of a version. Text that is no base64url gives none, which no version is. */
 function bytesOf(terms: Served["terms"]): Uint8Array {

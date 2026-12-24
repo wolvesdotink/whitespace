@@ -3,12 +3,7 @@
 // a reload starts from nothing.
 
 import { useEffect, useSyncExternalStore } from "react";
-import {
-  type EndedEntry,
-  endedRequestsOf,
-  type RequestEntry,
-  requestsOf,
-} from "../collaborations/requests";
+import { RequestLists } from "../collaborations/requests";
 import { type Device, type DeviceList, devicesList } from "../devices/devices";
 import { ReplacementStore } from "../devices/replacement";
 import type { SeenUntil } from "../feed/rules";
@@ -22,13 +17,14 @@ import { PushStore } from "../push/push";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
 import type {
   AccountApi,
+  AccountsPage,
   Outcome,
   Post,
   PostsPage,
   PublicProfile,
   VisitorApi,
 } from "../session/controller";
-import { pageRefusal } from "../session/problems";
+import { type PageKind, pageRefusal } from "../session/problems";
 import { readStatementsPage, type StatementEntry } from "../statements/read";
 import { OpenedStories } from "../stories/opened";
 import { Announcer } from "./announcer";
@@ -39,7 +35,7 @@ import { ImageStore } from "./images";
 import { KeptWords } from "./keptWords";
 import { LikeStore } from "./likes";
 import { NodeChoices } from "./nodeChoices";
-import { PagedList, type PageReader } from "./pagedList";
+import { type Page, PagedList, type PageReader } from "./pagedList";
 import { SeenStore } from "./seen";
 import { StoryDraftStore } from "./storyDraft";
 import { StoryRowStore } from "./storyRow";
@@ -107,11 +103,8 @@ export type AccountStores = {
   readonly organisations: PagedList<OrganisationEntry>;
   /** The same for projects, and whether each is archived. */
   readonly projects: PagedList<ProjectEntry>;
-  /** The requests to work together that the account received, and those it sent. An answer edits them. */
-  readonly requestsReceived: PagedList<RequestEntry>;
-  readonly requestsSent: PagedList<RequestEntry>;
-  /** The requests to the account that it can answer no more. */
-  readonly requestsEnded: PagedList<EndedEntry>;
+  /** The requests to work together of the account, and of each organisation it acted for. */
+  readonly requests: RequestLists;
   /** Whether the hub holds a notification newer than the highest this device showed. */
   readonly newNotifications: NewNotifications;
   /** The same for the list of an organisation the account acts for. */
@@ -247,9 +240,7 @@ export function storesFor(api: AccountApi): AccountStores {
     ),
     organisations: new PagedList((cursor) => api.organisations.list(cursor)),
     projects: new PagedList((cursor) => api.projects.list(cursor)),
-    requestsReceived: requestsOf(api, "received"),
-    requestsSent: requestsOf(api, "sent"),
-    requestsEnded: endedRequestsOf(api),
+    requests: new RequestLists(api),
     newNotifications,
     newNotificationsOf: (organisation) => {
       const mark = marks.get(organisation) ?? markOf(organisation);
@@ -268,8 +259,7 @@ export function storesFor(api: AccountApi): AccountStores {
     // The hub takes this device's requests, so no refusal of a block still holds.
     const { statements, reports, notifications, organisations, projects } = made;
     const lists = [feed, ownPosts, statements, reports, notifications, organisations, projects];
-    const requests = [made.requestsReceived, made.requestsSent, made.requestsEnded];
-    for (const held of [...lists, ...requests, draft]) held.afterBlock();
+    for (const held of [...lists, ...made.requests.all(), draft]) held.afterBlock();
   });
   stores.set(api, made);
   return made;
@@ -297,7 +287,7 @@ export function authorOf(post: Post): string | null {
   return post.kind === "unverified" ? null : post.author;
 }
 
-/** How many profile lookups run at once for one page. */
+/** How many lookups of profiles, or of public pages, run at once for one page. */
 const LOOKUPS_AT_ONCE = 4;
 
 /**
@@ -404,6 +394,49 @@ export async function bylinesOf(
     bylines.set(account, read.ok ? read.value : { kind: "unknown" });
   });
   return bylines;
+}
+
+/** An account in a list, with what names it. */
+export type Person = {
+  readonly id: string;
+  readonly byline: Byline;
+  /** Of an organisation or project: its name, or null when the hub did not give it. */
+  readonly page?: { readonly kind: PageKind; readonly name: string | null };
+};
+
+/** Reads the profile of each account of a page for its row, or the public page of an organisation or project. */
+export async function withBylines(
+  api: AccountApi,
+  { accounts, pages = new Map(), nextCursor }: AccountsPage,
+): Promise<Outcome<Page<Person>>> {
+  return { ok: true, value: { items: await peopleOf(api, accounts, pages), nextCursor } };
+}
+
+/** What names each of `accounts`, of which `pages` says the organisations and projects. */
+export async function peopleOf(
+  api: AccountApi,
+  accounts: readonly string[],
+  pages: ReadonlyMap<string, PageKind>,
+): Promise<Person[]> {
+  const names = new Map<string, string>();
+  const [bylines] = await Promise.all([
+    bylinesOf(
+      api,
+      accounts.filter((account) => !pages.has(account)),
+    ),
+    inBatches([...pages], LOOKUPS_AT_ONCE, async ([id, kind]) => {
+      const read = await api[`${kind}s`].readPublicPage(id);
+      if (read.ok) names.set(id, read.value.name);
+    }),
+  ]);
+  return accounts.map((account): Person => {
+    const kind = pages.get(account);
+    return {
+      id: account,
+      byline: bylines.get(account) ?? { kind: "unknown" },
+      ...(kind !== undefined && { page: { kind, name: names.get(account) ?? null } }),
+    };
+  });
 }
 
 /** Runs `run` for each value, at most `size` at once. */

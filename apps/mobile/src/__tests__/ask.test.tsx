@@ -92,6 +92,15 @@ it("sends only what the hub takes: both texts, neither too long", async () => {
   expect(button(en["collaborations.ask.send"])).toBeDisabled();
 });
 
+it("sends nothing until it knows who can ask", async () => {
+  const memory = hub();
+  memory.queue("readMayAsk", refused({ kind: "unreachable" }));
+  await write(memory);
+  expect(button(en["collaborations.ask.send"])).toBeDisabled();
+  await fireEvent.press(button(en["common.tryAgain"]));
+  await waitFor(() => expect(button(en["collaborations.ask.send"])).toBeEnabled());
+});
+
 it("sends the same request again after a lost answer, and lets nobody change it before", async () => {
   const memory = hub();
   memory.queue("sendRequest", refused({ kind: "unreachable" }));

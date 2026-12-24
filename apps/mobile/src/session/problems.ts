@@ -256,9 +256,14 @@ const COLLABORATION_MESSAGES = {
   asked_recently: "collaborations.error.askedRecently",
   open_request_limit_reached: "collaborations.error.openLimit",
   daily_request_limit_reached: "collaborations.error.dailyLimit",
+  page_not_public: "collaborations.error.pageNotPublic",
+  // Of every route on which an account acts for an organisation.
+  organisation_not_found: "collaborations.error.organisationGone",
   // The app's own: see `sendRequest` in collaborations/api.ts.
   cannot_ask: "collaborations.error.cannotAsk",
-} as const satisfies Partial<Record<CollaborationProblemCode | "cannot_ask", MessageId>>;
+} as const satisfies Partial<
+  Record<CollaborationProblemCode | "organisation_not_found" | "cannot_ask", MessageId>
+>;
 
 export type PaymentRefusal = keyof typeof PAYMENT_MESSAGES;
 
@@ -405,6 +410,8 @@ export type Problem =
         | "comments"
         | "blocks"
         | "decisions"
+        | "reports"
+        | "reports_set_aside"
         | "notifications"
         | "usage"
         | "posts"

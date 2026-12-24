@@ -219,10 +219,13 @@ it("says that a change of who may ask failed, and shows what still holds", async
   );
 });
 
-it("asks the hub for each list and change by its own route", async () => {
+it.each([
+  ["the account", null, ""],
+  ["an organisation", "d".repeat(32), `organisation=${"d".repeat(32)}`],
+])("asks the hub for each list and change by its own route, for %s", async (_, by, signed) => {
   const asked: string[] = [];
   const sent: unknown[] = [];
-  const api = collaborationsApi(
+  const own = collaborationsApi(
     createApiClient({
       baseUrl: "https://hub.example",
       signer: () => "AAAA",
@@ -235,7 +238,7 @@ it("asks the hub for each list and change by its own route", async () => {
           requests_from: "following",
           reachable: true,
         };
-        if (String(url).endsWith("/collaborations/requests")) {
+        if (new URL(String(url)).pathname === "/collaborations/requests") {
           sent.push(await new Response(init?.body).json());
           const { status, body } = problem(422, "not_reachable");
           return new Response(JSON.stringify(body), {
@@ -249,13 +252,17 @@ it("asks the hub for each list and change by its own route", async () => {
       },
     }),
     {
-      readTerms: async (id) => {
-        asked.push(`terms of ${id}`);
+      readTerms: async (id, organisation) => {
+        asked.push(`terms of ${id} for ${organisation}`);
         return refused({ kind: "unreachable" });
       },
-      signTerms: async () => refused({ kind: "unexpected" }),
+      signTerms: async (id, side, _, organisation) => {
+        asked.push(`${side} signs ${id} for ${organisation}`);
+        return refused({ kind: "unexpected" });
+      },
     },
   );
+  const api = own.of(by);
   const first = await api.readRequests("received", null);
   expect(first).toMatchObject({ ok: true, value: { nextCursor: "older" } });
   await api.readRequests("sent", "older");
@@ -276,20 +283,32 @@ it("asks the hub for each list and change by its own route", async () => {
   const limits = { answer_days: 7, change_rounds: 2, public_days: 90, shares_figures: true };
   const terms = { title: "Night Shift", agreed: "", note: "", owner: "first" } as const;
   await api.writeTerms("1", { number: 1, ...limits, ...terms, parts: [...parts] });
+  const nothing = { first: null, second: null };
+  const missing = { first: "missing", second: "missing" } as const;
+  const version = { number: 1, writtenBy: "first", writtenAt: 1, note: "", terms: null } as const;
+  await api.signTerms("1", "second", {
+    ...version,
+    bytes: new Uint8Array(),
+    signatures: missing,
+    signers: nothing,
+  });
   // An address somebody typed: no request carries it.
   expect(await api.readTerms("../me")).toMatchObject({ problem: { code: "request_not_found" } });
+  const at = (path: string) => (signed === "" ? path : `${path}?${signed}`);
+  const older = signed === "" ? "?cursor=older" : `?${signed}&cursor=older`;
   expect(asked).toEqual([
-    "GET /collaborations/requests/received",
-    "GET /collaborations/requests/sent?cursor=older",
-    "GET /collaborations/requests/ended?cursor=older",
-    "GET /collaborations/requests-from",
-    "PUT /collaborations/requests-from",
-    `GET /collaborations/reach/${MIRA}`,
-    "POST /collaborations/requests",
-    "POST /collaborations/requests/1/accept",
-    "POST /collaborations/requests/1/decline",
-    "DELETE /collaborations/requests/1",
-    `terms of ${"1".repeat(32)}`,
-    "POST /collaborations/requests/1/terms",
+    at("GET /collaborations/requests/received"),
+    `GET /collaborations/requests/sent${older}`,
+    `GET /collaborations/requests/ended${older}`,
+    at("GET /collaborations/requests-from"),
+    at("PUT /collaborations/requests-from"),
+    at(`GET /collaborations/reach/${MIRA}`),
+    at("POST /collaborations/requests"),
+    at("POST /collaborations/requests/1/accept"),
+    at("POST /collaborations/requests/1/decline"),
+    at("DELETE /collaborations/requests/1"),
+    `terms of ${"1".repeat(32)} for ${by}`,
+    at("POST /collaborations/requests/1/terms"),
+    `second signs 1 for ${by}`,
   ]);
 });

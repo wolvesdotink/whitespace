@@ -1,7 +1,7 @@
 import type { TermsRead, TermsSide, TermsSignatureState, TermsVersion } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text } from "@whitespace/ui";
-import { type ReactNode, useCallback, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
@@ -15,47 +15,66 @@ import { useRead } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { BylineView } from "../page/Timeline";
-import { bylineOf, nameOf } from "../people/PeopleList";
-import { pageHref } from "../people/routes";
+import { nameOf, personByline } from "../people/PeopleList";
 import { useLeave } from "../people/useLeave";
 import { projectHref } from "../projects/routes";
 import { ReportPageLink } from "../report/ReportLink";
 import type { AccountApi, Outcome } from "../session/controller";
-import { type Byline, bylinesOf, storesFor } from "../state/accountStores";
+import { type Byline, bylinesOf, type Person, storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
+import { ActsFor, nameOfOwn } from "./ActsFor";
 import type { TermsInput } from "./api";
-import { REQUESTS_PATH, reportRequestHref } from "./routes";
+import { sidesOf } from "./requests";
+import { reportRequestHref, requestsPath } from "./routes";
 import { TermsForm } from "./TermsForm";
 import { saysTheSame, TermsText, type Who } from "./TermsText";
 import { draftOf, type TermsDraft } from "./termsDraft";
 
+const SIDES: readonly TermsSide[] = ["first", "second"];
 const otherSide = (side: TermsSide): TermsSide => (side === "first" ? "second" : "first");
 
 type Shown = TermsRead & {
   /**
-   * The account on the other side: by the terms themselves, or by the list
-   * that led here while nobody wrote any. `null` if neither is there.
+   * The other side: by the terms themselves, or by the list that led here
+   * while nobody wrote any. `null` if neither is there.
    */
-  readonly other: { readonly account: string; readonly byline: Byline } | null;
+  readonly other: Person | null;
+  /** The name of the organisation for which the account acts, if it does. */
+  readonly own: string | null;
+  /** What names whoever signed for a side that is an organisation, by account. */
+  readonly signers: ReadonlyMap<string, Byline>;
   /** The title of the request, if the list that led here has it. */
   readonly title: string;
 };
 
-async function readShown(api: AccountApi, request: string): Promise<Outcome<Shown>> {
-  const answer = await api.collaborations.readTerms(request);
+async function readShown(
+  api: AccountApi,
+  request: string,
+  organisation: string | null,
+): Promise<Outcome<Shown>> {
+  const [answer, own] = await Promise.all([
+    api.collaborations.of(organisation).readTerms(request),
+    organisation === null ? null : nameOfOwn(api, organisation),
+  ]);
   if (!answer.ok) return answer;
-  const { side, versions } = answer.value;
-  const { requestsReceived, requestsSent } = storesFor(api);
-  const lists = [requestsReceived, requestsSent].flatMap((list) => list.getSnapshot().items);
+  if (own?.ok === false) return own;
+  const { side, versions, organisations } = answer.value;
+  const { received, sent } = storesFor(api).requests.of(organisation);
+  const lists = [received, sent].flatMap((list) => list.getSnapshot().items);
   const asked = lists.find(({ id }) => id === request);
   const title = asked?.title ?? "";
   const account =
     versions.find(({ terms }) => terms !== null)?.terms?.accounts[otherSide(side)] ??
     (versions.length === 0 ? asked?.account : null) ??
     null;
-  if (account === null) return { ok: true, value: { ...answer.value, title, other: null } };
-  const byline = (await bylinesOf(api, [account])).get(account) ?? { kind: "unknown" };
-  return { ok: true, value: { ...answer.value, title, other: { account, byline } } };
+  const others =
+    account === null ? [] : [{ account, isOrganisation: organisations[otherSide(side)] }];
+  const signed = SIDES.filter((of) => organisations[of]).flatMap((of) =>
+    versions.flatMap(({ signers }) => signers[of] ?? []),
+  );
+  const [named, signers] = await Promise.all([sidesOf(api, others), bylinesOf(api, signed)]);
+  const other = named.get(account ?? "") ?? null;
+  return { ok: true, value: { ...answer.value, title, other, own: own?.value ?? null, signers } };
 }
 
 /**
@@ -66,15 +85,24 @@ async function readShown(api: AccountApi, request: string): Promise<Outcome<Show
  * moderator removed the request, one sentence says so in the place of both, the
  * same for the two sides, and what both signed stays.
  */
-export function TermsScreen({ api, request }: { api: AccountApi; request: string }) {
+export function TermsScreen({
+  api,
+  request,
+  organisation = null,
+}: {
+  api: AccountApi;
+  request: string;
+  /** For which organisation the account acts, if it is not a side itself. */
+  organisation?: string | null;
+}) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const leave = useLeave(REQUESTS_PATH);
+  const leave = useLeave(requestsPath(organisation));
   // Going back keeps the draft while the page is open. Only "Cancel" drops it.
   const [draft, setDraft] = useState<TermsDraft | null>(null);
   const [opened, setWriting] = useState(false);
   const [answer, again] = useRead(
-    useCallback(() => readShown(api, request), [api, request]),
+    useCallback(() => readShown(api, request, organisation), [api, request, organisation]),
     false,
   );
   // A draft for a request that was removed meanwhile has nowhere to go.
@@ -127,13 +155,13 @@ export function TermsScreen({ api, request }: { api: AccountApi; request: string
         />
       ),
     );
-  const { other, versions, project, side, holds, title, removed } = shown;
+  const { other, own, versions, project, side, holds, title, removed } = shown;
   const who = whoOf(shown, intl, "collaborations.terms.nobody");
   const newest = versions[0];
   const write = (input: TermsInput) =>
     void change.run(
       async () => {
-        const written = await api.collaborations.writeTerms(request, input);
+        const written = await api.collaborations.of(organisation).writeTerms(request, input);
         if (written.ok) await again();
         return written;
       },
@@ -169,23 +197,20 @@ export function TermsScreen({ api, request }: { api: AccountApi; request: string
     );
   return page(
     <>
+      {own !== null && <ActsFor name={own} />}
       {other !== null && (
         <View>
           <Text variant="caption" tone="muted">
             {intl.formatMessage({ id: "collaborations.terms.with" })}
           </Text>
-          <BylineView
-            byline={bylineOf(other.byline, intl, (handle) =>
-              linkTo(pageHref(handle, other.account)),
-            )}
-          />
+          <BylineView byline={personByline(other, intl, linkTo)} />
         </View>
       )}
       {removed && <Text>{intl.formatMessage({ id: "collaborations.removed" })}</Text>}
       {newest === undefined ? (
         !removed && <Text>{intl.formatMessage({ id: "collaborations.terms.none" })}</Text>
       ) : (
-        <Versions {...{ api, request, shown, change, who }} read={again} />
+        <Versions {...{ api, request, organisation, shown, change, who }} read={again} />
       )}
       {/* What this app cannot show, nobody replaces unseen. */}
       {newest?.terms !== null && !removed && (
@@ -212,7 +237,7 @@ export function TermsScreen({ api, request }: { api: AccountApi; request: string
         other !== null &&
         (side === "second" || versions.some(({ writtenBy }) => writtenBy !== side)) && (
           <ReportPageLink
-            href={reportRequestHref(request)}
+            href={reportRequestHref(request, organisation)}
             labels="reportRequest"
             name={title || (newest?.terms?.title ?? "")}
           />
@@ -225,14 +250,25 @@ export function TermsScreen({ api, request }: { api: AccountApi; request: string
 function whoOf({ side, other }: Shown, intl: IntlShape, nobody: MessageId): Who {
   return (of) => {
     if (of === side) return null;
-    if (other?.byline.kind !== "profile") return intl.formatMessage({ id: nobody });
-    // With the handle, which is nobody else's, also if somebody calls themselves "you".
-    const values = {
-      name: isolate(nameOf(other.byline, intl)),
-      handle: isolate(other.byline.profile.handle),
-    };
-    return intl.formatMessage({ id: "collaborations.terms.person" }, values);
+    if (other?.page?.name != null) return organisationLine(other.page.name, intl);
+    return other?.byline.kind === "profile"
+      ? personLine(other.byline, intl)
+      : intl.formatMessage({ id: nobody });
   };
+}
+
+/** So that nobody takes it for a person of that name. */
+const organisationLine = (name: string, intl: IntlShape) =>
+  intl.formatMessage({ id: "collaborations.terms.organisation" }, { name: isolate(name) });
+
+function personLine(byline: Byline, intl: IntlShape): string {
+  if (byline.kind !== "profile") return intl.formatMessage({ id: "people.noProfile" });
+  // With the handle, which is nobody else's, also if somebody calls themselves "you".
+  const values = {
+    name: isolate(nameOf(byline, intl)),
+    handle: isolate(byline.profile.handle),
+  };
+  return intl.formatMessage({ id: "collaborations.terms.person" }, values);
 }
 
 /** The version that came while the person wrote, above their form. */
@@ -266,6 +302,7 @@ function Newer({
 type Signing = {
   readonly api: AccountApi;
   readonly request: string;
+  readonly organisation: string | null;
   readonly change: Change;
   /** Reads the terms again. */
   readonly read: () => Promise<unknown>;
@@ -275,12 +312,14 @@ type Signing = {
 function Versions({
   api,
   request,
-  shown: { side, versions, holds, project },
+  organisation,
+  shown,
   change,
   who,
   read,
 }: Signing & { shown: Shown; who: Who }) {
   const intl = useIntl();
+  const { side, versions, holds, project, own } = shown;
   const [showsHolding, setShowsHolding] = useState(false);
   const start = useRef<FocusTarget>(null);
   const holding = versions.find(({ number }) => number === holds);
@@ -308,7 +347,7 @@ function Versions({
                 )}
           </Text>
         </View>
-        <Signatures {...{ signatures, who, side }} />
+        <Signatures {...{ version, who, shown }} reader={api.account} />
         <Holds {...{ version, holds }} />
         {holding !== undefined && holding !== newest && (
           <PillButton
@@ -349,7 +388,7 @@ function Versions({
           {signatures[side] === "missing" && (
             <Sign
               key={number}
-              {...{ api, request, change, read, side, version, project }}
+              {...{ api, request, organisation, change, read, side, version, project, own }}
               who={who(otherSide(side)) ?? ""}
               signed={() => focus(start.current)}
             />
@@ -376,24 +415,42 @@ const SIGNED = {
 } as const satisfies Record<string, Record<TermsSignatureState, MessageId>>;
 
 function Signatures({
-  signatures,
+  version: { signatures, signers },
+  shown: { side, own, organisations, signers: named },
   who,
-  side,
+  reader,
 }: {
-  signatures: TermsVersion["signatures"];
+  version: TermsVersion;
+  shown: Shown;
   who: Who;
-  side: TermsSide;
+  /** The account that reads. */
+  reader: string;
 }) {
   const intl = useIntl();
   return [side, otherSide(side)].map((of) => {
-    const name = who(of);
+    const name = of === side && own !== null ? organisationLine(own, intl) : who(of);
     const state = signatures[of];
+    const signer = signers[of];
+    const byline = organisations[of] && state === "verified" ? named.get(signer ?? "") : undefined;
     return (
-      <Text key={of}>
-        {name === null
-          ? intl.formatMessage({ id: SIGNED.you[state] })
-          : intl.formatMessage({ id: SIGNED.other[state] }, { who: name })}
-      </Text>
+      <Fragment key={of}>
+        <Text>
+          {name === null
+            ? intl.formatMessage({ id: SIGNED.you[state] })
+            : intl.formatMessage({ id: SIGNED.other[state] }, { who: name })}
+        </Text>
+        {/* Only the hub says that they may, so the reader learns who it was. */}
+        {byline !== undefined && (
+          <Text>
+            {signer === reader
+              ? intl.formatMessage({ id: "collaborations.terms.signedByYou" })
+              : intl.formatMessage(
+                  { id: "collaborations.terms.signedBy" },
+                  { person: personLine(byline, intl) },
+                )}
+          </Text>
+        )}
+      </Fragment>
     );
   });
 }
@@ -421,6 +478,8 @@ function Holds({ version, holds }: { version: TermsVersion; holds: number | null
 function Sign({
   api,
   request,
+  organisation,
+  own,
   change,
   read,
   side,
@@ -432,6 +491,8 @@ function Sign({
   side: TermsSide;
   version: TermsVersion;
   project: string | null;
+  /** The name of the organisation the person signs for, if they do. */
+  own: string | null;
   who: string;
   /** Runs once the page shows the signature. */
   signed: () => void;
@@ -445,7 +506,7 @@ function Sign({
   const sign = () =>
     void change.run(
       async () => {
-        const answer = await api.collaborations.signTerms(request, side, version);
+        const answer = await api.collaborations.of(organisation).signTerms(request, side, version);
         if (answer.ok) await read();
         return answer;
       },
@@ -457,10 +518,17 @@ function Sign({
     );
   return confirming ? (
     <Confirm
-      question={intl.formatMessage(
-        { id: `collaborations.sign.${theirs === "verified" ? "holds" : "waits"}` },
-        { number, who, project: project === null ? "none" : "made" },
-      )}
+      question={[
+        ...(own === null
+          ? []
+          : [
+              intl.formatMessage({ id: "collaborations.sign.for" }, { organisation: isolate(own) }),
+            ]),
+        intl.formatMessage(
+          { id: `collaborations.sign.${theirs === "verified" ? "holds" : "waits"}` },
+          { number, who, project: project === null ? "none" : "made" },
+        ),
+      ].join(" ")}
       confirmLabel={intl.formatMessage({ id: "collaborations.sign.sign" })}
       cancelLabel={intl.formatMessage({ id: "common.cancel" })}
       onConfirm={sign}

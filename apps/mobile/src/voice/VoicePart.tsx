@@ -3,6 +3,8 @@ import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
+import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
+import { requestsPath } from "../collaborations/routes";
 import type { FocusTarget } from "../components/focus";
 import { focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
@@ -24,6 +26,7 @@ import {
   organisationInboxHref,
   organisationPostsHref,
   organisationProjectsHref,
+  organisationReportsHref,
 } from "../organisations/routes";
 import { nameOf } from "../people/PeopleList";
 import type { AccountApi, Outcome } from "../session/controller";
@@ -242,6 +245,15 @@ export function VoicePart({
               label={say("projects.voice.title")}
               {...linkTo(organisationProjectsHref(id))}
             />
+            {COLLABORATIONS_OFFERED && (
+              <>
+                <PillButton label={say("collaborations.linkFor")} {...linkTo(requestsPath(id))} />
+                <PillButton
+                  label={say("reports.voice.title")}
+                  {...linkTo(organisationReportsHref(id))}
+                />
+              </>
+            )}
             <PillButton label={say("block.listLink")} {...linkTo(organisationBlocksHref(id))} />
             <PillButton
               label={say("footprint.voice.title")}

@@ -3,17 +3,42 @@ import type { Href } from "expo-router";
 /** The requests of the account. The hub's own paths begin with `/collaborations`. */
 export const REQUESTS_PATH = "/working-together";
 
-/** The terms of one accepted request. */
-export function termsHref(request: string): Href {
-  return { pathname: "/request-terms/[request]", params: { request } };
+/** The requests of `organisation`, for which the account acts, or with `null` its own. */
+export const requestsPath = (organisation: string | null) =>
+  organisation === null
+    ? REQUESTS_PATH
+    : (`${REQUESTS_PATH}?organisation=${encodeURIComponent(organisation)}` as const);
+
+/** The organisation that the address of a page names, or `null`. */
+export function organisationIn(params: {
+  readonly organisation?: string | readonly string[];
+}): string | null {
+  const { organisation = null } = params;
+  return typeof organisation === "string" ? organisation : (organisation?.[0] ?? null);
 }
 
-/** The form that reports what the other side wrote in one request. */
-export function reportRequestHref(request: string): Href {
-  return { pathname: "/report/request/[request]", params: { request } };
+/** The terms of one accepted request of the account, or of `organisation`. */
+export function termsHref(request: string, organisation: string | null = null): Href {
+  return {
+    pathname: "/request-terms/[request]",
+    params: { request, ...(organisation !== null && { organisation }) },
+  };
+}
+
+/** The form that reports what the other side wrote in one request to the account, or to `organisation`. */
+export function reportRequestHref(request: string, organisation: string | null = null): Href {
+  return {
+    pathname: "/report/request/[request]",
+    params: { request, ...(organisation !== null && { organisation }) },
+  };
 }
 
 /** The form that asks the account with `handle` to work together. */
 export function askHref(handle: string): Href {
   return { pathname: "/ask/[handle]", params: { handle } };
+}
+
+/** The form that asks an organisation, by id. */
+export function askOrganisationHref(organisation: string): Href {
+  return { pathname: "/ask-organisation/[organisation]", params: { organisation } };
 }

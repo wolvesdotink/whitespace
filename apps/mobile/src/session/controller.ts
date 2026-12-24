@@ -60,7 +60,7 @@ import {
   recordingRead,
 } from "@whitespace/crypto/feed";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
-import { type CollaborationsApi, collaborationsApi } from "../collaborations/api";
+import { collaborationsApi, type OwnCollaborationsApi } from "../collaborations/api";
 import { problemOfMediaStory } from "../compose/refusals";
 import { type Device, type DeviceList, deviceOf, type Replacements } from "../devices/devices";
 import { answerOf, type ReplacementApi } from "../devices/replacement";
@@ -610,7 +610,7 @@ export interface AccountApi extends BlocksApi {
   readonly projects: ProjectsApi;
   /** The projects of `organisation`, of which this account is an admin or owner. */
   projectsOf(organisation: string): MembershipsApi<Role, ProjectEntry>;
-  readonly collaborations: CollaborationsApi;
+  readonly collaborations: OwnCollaborationsApi;
   readonly money: MoneyApi;
   /** The account id, 32 lowercase hex digits. */
   readonly account: string;
@@ -644,8 +644,12 @@ export interface AccountApi extends BlocksApi {
    * gets `null` without a request. Signed.
    */
   readWithheldComment(commentId: string): Promise<Outcome<WithheldComment | null>>;
-  /** One page of this account's reports with their decisions, newest first. Signed. */
-  readReports(cursor: string | null): Promise<Outcome<ReportsPage>>;
+  /**
+   * One page of this account's reports with their decisions, newest first, or
+   * with `organisation` of those of the organisation, for its owners and
+   * admins. Signed.
+   */
+  readReports(cursor: string | null, organisation?: string): Promise<Outcome<ReportsPage>>;
   /**
    * One page of this account's notifications, newest first; with
    * `newerThan`, only those with a higher id. With `organisation`, those of
@@ -671,9 +675,10 @@ export interface AccountApi extends BlocksApi {
    * the case is open with the first report, so sending the same again
    * after a lost answer changes nothing. A post id or comment id that is
    * not one gets the answer of a post or comment that is gone without a
-   * request. Signed.
+   * request. With `reporter`, an organisation, which reports a request to
+   * work together and nothing else, the report is its own. Signed.
    */
-  reportPost(report: NewReport): Promise<Outcome<ReportReceipt>>;
+  reportPost(report: NewReport, reporter?: string): Promise<Outcome<ReportReceipt>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of the posts of an organisation's or a project's page, each with its own author. */
@@ -2631,9 +2636,9 @@ export class SessionController {
       projects: projectsApi(hub),
       projectsOf: (organisation) => projectsOf(hub, organisation),
       collaborations: collaborationsApi(hub, {
-        readTerms: (request) =>
-          this.#readTerms(env, crypto, hub, { account, request }, live, stored),
-        signTerms: async (request, side, version) => {
+        readTerms: (request, organisation) =>
+          this.#readTerms(env, crypto, hub, { account, request, organisation }, live, stored),
+        signTerms: async (request, side, version, organisation) => {
           const session = this.#session;
           if (!live() || session === undefined || session.accountText !== account) {
             return { ok: false, problem: { kind: "unexpected" } };
@@ -2641,7 +2646,10 @@ export class SessionController {
           try {
             const signedAt = this.#clock(env)();
             const signed = { client: hub, session, request, side, version, signedAt };
-            const answer = await env.core.signTermsOf(signed);
+            const answer = await env.core.signTermsOf({
+              ...signed,
+              ...(organisation !== null && { organisation }),
+            });
             return answer.ok
               ? { ok: true, value: null }
               : { ok: false, problem: problemOf(answer.error, "collaboration") };
@@ -2740,11 +2748,20 @@ export class SessionController {
           },
         };
       },
-      readReports: async (cursor) => {
+      readReports: async (cursor, organisation) => {
         const answer = await hub.get("/moderation/reports", {
-          query: cursor === null ? {} : { cursor },
+          query: {
+            ...(organisation !== undefined && { organisation }),
+            ...(cursor !== null && { cursor }),
+          },
         });
-        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        if (!answer.ok) {
+          const { error } = answer;
+          return {
+            ok: false,
+            problem: lostRole(error) ? REPORTS_LOST : problemOf(error, "signed"),
+          };
+        }
         const {
           reports,
           comment_reports,
@@ -2799,7 +2816,7 @@ export class SessionController {
           ? { ok: false, problem: DECISIONS_LOST }
           : complaintOutcome(answer);
       },
-      reportPost: async (report) => {
+      reportPost: async (report, reporter) => {
         // Comment and story ids have the form of a post id (moderation protocol section 1).
         const story = report.story_id ?? null;
         const profile = report.account ?? null;
@@ -2829,8 +2846,19 @@ export class SessionController {
         if (comment !== null && !isPostId(comment)) {
           return { ok: false, problem: { kind: "comment_gone" } };
         }
-        const answer = await hub.post("/moderation/reports", { body: report });
-        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "report") };
+        const answer = await hub.post("/moderation/reports", {
+          body: report,
+          ...askedFor(reporter),
+        });
+        if (!answer.ok) {
+          const { error } = answer;
+          const problem = problemOf(error, "report");
+          if (reporter === undefined) return { ok: false, problem };
+          if (lostRole(error)) return { ok: false, problem: REPORTS_LOST };
+          return problem.kind === "reports_set_aside"
+            ? { ok: false, problem: { kind: "voice", why: "reports_set_aside" } }
+            : { ok: false, problem };
+        }
         // As for a complaint: an answer without a day the page can show is unreadable.
         const { report_id, received_at }: { report_id: unknown; received_at: unknown } =
           answer.data;
@@ -3806,7 +3834,11 @@ export class SessionController {
     env: Available,
     crypto: WhitespaceCrypto,
     hub: ApiClient,
-    { account, request }: { account: string; request: string },
+    {
+      account,
+      request,
+      organisation,
+    }: { account: string; request: string; organisation: string | null },
     live: () => boolean,
     stored: () => Promise<boolean>,
   ): Promise<Outcome<TermsRead>> {
@@ -3816,7 +3848,11 @@ export class SessionController {
       const viewer =
         this.#othersPins ?? (await this.#newOthersPins(env, crypto, account, live, stored));
       if (viewer === null) return unexpected;
-      const answer = await env.core.readTermsOf({ client: hub, crypto, viewer, account, request });
+      const reading = { client: hub, crypto, viewer, account, request };
+      const answer = await env.core.readTermsOf({
+        ...reading,
+        ...(organisation !== null && { organisation }),
+      });
       if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "collaboration") };
       if (!live() || this.#othersPins !== viewer) return unexpected;
       return { ok: true, value: answer.read };
@@ -4326,6 +4362,9 @@ const lostRole = (error: ApiError) =>
 
 /** The account reads or contests the decisions about an organisation no more. */
 const DECISIONS_LOST = { kind: "voice", why: "decisions" } as const;
+
+/** The account neither reports for an organisation nor reads its reports any more. */
+const REPORTS_LOST = { kind: "voice", why: "reports" } as const;
 
 /** What a change under an own post came to: `"gone"` if the hub holds nothing it can change. */
 function onOwnPost(

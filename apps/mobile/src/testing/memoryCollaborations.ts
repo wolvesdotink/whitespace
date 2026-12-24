@@ -6,23 +6,44 @@ import type {
   CollaborationRequest,
   CollaborationsApi,
   EndedRequest,
+  OwnCollaborationsApi,
   RequestList,
   RequestsFrom,
 } from "../collaborations/api";
 import type { Outcome } from "../session/controller";
 
+type Lists = Record<RequestList, CollaborationRequest[]> & { ended?: readonly EndedRequest[] };
+/** The lists of the own account, and by id those of the organisations it acts for. */
+export type StoredRequests = Lists & { organisations?: Record<string, Lists> };
+
+type Hub = {
+  readonly requests: Pick<string[], "push">;
+  readonly queued: <T>(method: keyof CollaborationsApi) => Promise<Outcome<T>> | undefined;
+  readonly page: <T>(
+    items: readonly T[],
+    cursor: string | null,
+  ) => { items: T[]; nextCursor: string | null };
+};
+
+/** A request for an organisation is recorded with ` for <its id>` behind it. */
 export function memoryCollaborations(
-  lists: Record<RequestList, CollaborationRequest[]> & { ended?: readonly EndedRequest[] },
+  stored: StoredRequests,
   terms: Map<string, TermsRead>,
-  hub: {
-    readonly requests: string[];
-    readonly queued: <T>(method: keyof CollaborationsApi) => Promise<Outcome<T>> | undefined;
-    readonly page: <T>(
-      items: readonly T[],
-      cursor: string | null,
-    ) => { items: T[]; nextCursor: string | null };
-  },
-): CollaborationsApi {
+  hub: Hub,
+): OwnCollaborationsApi {
+  const own: OwnCollaborationsApi = {
+    ...memorySide(stored, terms, hub),
+    of: (organisation) => {
+      if (organisation === null) return own;
+      const push = (request: string) => hub.requests.push(`${request} for ${organisation}`);
+      const lists = stored.organisations?.[organisation] ?? { received: [], sent: [] };
+      return memorySide(lists, terms, { ...hub, requests: { push } });
+    },
+  };
+  return own;
+}
+
+function memorySide(lists: Lists, terms: Map<string, TermsRead>, hub: Hub): CollaborationsApi {
   let requestsFrom: RequestsFrom = "verified_organisations";
   /** Changes what the hub stores, also when only its answer is lost. */
   const write = async (
@@ -114,6 +135,7 @@ export function memoryCollaborations(
           terms: words,
           bytes: new Uint8Array(),
           signatures: { first: "missing", second: "missing" },
+          signers: { first: null, second: null },
         } as const;
         terms.set(request, { ...read, versions: [version, ...read.versions] });
       }),
@@ -124,7 +146,11 @@ export function memoryCollaborations(
         const signed: TermsSignatureState = "verified";
         const versions = read.versions.map((version) =>
           version.number === number
-            ? { ...version, signatures: { ...version.signatures, [side]: signed } }
+            ? {
+                ...version,
+                signatures: { ...version.signatures, [side]: signed },
+                signers: { ...version.signers, [side]: "a".repeat(32) },
+              }
             : version,
         );
         const holds = versions.find(

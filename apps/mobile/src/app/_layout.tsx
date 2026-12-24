@@ -447,6 +447,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "statements.voice.title" }) }}
         />
         <Stack.Screen
+          name="organisation-reports/[organisation]"
+          options={{ title: intl.formatMessage({ id: "reports.voice.title" }) }}
+        />
+        <Stack.Screen
           name="organisation-computer/[organisation]"
           options={{ title: intl.formatMessage({ id: "computer.voice.title" }) }}
         />
@@ -528,6 +532,10 @@ function Routes({
         />
         <Stack.Screen
           name="ask/[handle]"
+          options={{ title: intl.formatMessage({ id: "collaborations.ask.open" }) }}
+        />
+        <Stack.Screen
+          name="ask-organisation/[organisation]"
           options={{ title: intl.formatMessage({ id: "collaborations.ask.open" }) }}
         />
       </Stack.Protected>

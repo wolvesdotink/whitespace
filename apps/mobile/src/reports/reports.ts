@@ -14,9 +14,11 @@ import { newestFirst, type Page } from "../state/pagedList";
 import type { LodgedComplaint } from "../statements/lodgeComplaint";
 import {
   type ComplaintText,
+  complaintInVoice,
   complaintText,
   dateOf,
   type Line,
+  linesInVoice,
   onlyKnownMembers,
   REDRESS,
 } from "../statements/sentences";
@@ -91,7 +93,7 @@ export function linkOf(report: OwnReport): { label: MessageId; href: Href } | nu
 }
 
 /**
- * Reads one page of the account's reports of posts, comments, stories,
+ * Reads one page of the reports of the account, or of `organisation`, of posts, comments, stories,
  * profiles, organisations, projects and requests to work together, as one list
  * in the hub's order, newest first and by report id within a second, each profile with its name.
  */
@@ -99,8 +101,9 @@ export async function readReportsPage(
   api: AccountApi,
   cursor: string | null,
   bylinesOf: (accounts: readonly string[]) => Promise<ReadonlyMap<string, Byline>>,
+  organisation?: string,
 ): Promise<Outcome<Page<ReportEntry>>> {
-  const answer = await api.readReports(cursor);
+  const answer = await api.readReports(cursor, organisation);
   if (!answer.ok) return answer;
   const {
     reports,
@@ -153,6 +156,13 @@ export type ReportText = {
   /** False when a value has no words in this version, which then says so. */
   readonly complete: boolean;
 };
+
+/** `text` for the owners and admins of the organisation that reported. */
+export const reportInVoice = (text: ReportText): ReportText => ({
+  ...text,
+  status: linesInVoice(text.status),
+  complaint: complaintInVoice(text.complaint),
+});
 
 /** The members of a decision this version has words for (section 7). */
 const KNOWN_MEMBERS: ReadonlySet<string> = new Set([

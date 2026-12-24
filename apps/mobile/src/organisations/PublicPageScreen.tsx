@@ -2,6 +2,9 @@ import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useCallback, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { AskLink } from "../collaborations/AskScreen";
+import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
+import { askOrganisationHref } from "../collaborations/routes";
 import { type EntriesWords, PagedEntries } from "../components/PagedEntries";
 import { MEMBER_WORDS } from "../members/MemberScreen";
 import { VOICES_OFFERED } from "../members/offered";
@@ -54,6 +57,9 @@ export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
             </Text>
             <NoticeText notice={legalNotice} />
           </Panel>
+          {COLLABORATIONS_OFFERED && (
+            <AskLink api={api} account={id} href={askOrganisationHref(id)} />
+          )}
           <Members api={api} id={id} />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
             {VOICES_OFFERED && <StoriesLink api={api} account={id} role={role} />}

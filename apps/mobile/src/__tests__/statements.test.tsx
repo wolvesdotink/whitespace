@@ -772,18 +772,19 @@ describe("a complaint", () => {
 
 describe("the decisions about an organisation", () => {
   const NORTH = "b".repeat(32);
-  const ref = (kind: "post" | "story" | "organisation" | "project") => ({
+  const ref = (kind: "post" | "story" | "organisation" | "project" | "request") => ({
     content: {
       kind,
       ...(kind === "organisation" && { organisation_id: NORTH }),
       ...(kind === "project" && { project_id: NORTH }),
-      ...((kind === "post" || kind === "story") && { author: NORTH }),
+      ...((kind === "post" || kind === "story" || kind === "request") && { author: NORTH }),
+      ...(kind === "request" && { collaboration_request_id: NORTH }),
       ...(kind === "post" && { post_id: POST }),
       ...(kind === "story" && { story_id: POST }),
     },
   });
 
-  it.each(["post", "story", "organisation", "project"] as const)(
+  it.each(["post", "story", "organisation", "project", "request"] as const)(
     "speak of a %s as such, and as nothing of the reader's own",
     (kind) => {
       const intl = createIntl({ locale: "en", messages: en });
@@ -813,6 +814,16 @@ describe("the decisions about an organisation", () => {
       }
     },
   );
+
+  it("show the words removed from a request as the organisation's", async () => {
+    const request = { title: "A walk", brief: "Come alone." };
+    const memory = memoryApi({ statements: [statement({ ...ref("request"), request })] });
+    await renderScreens(memory.api, {
+      index: () => <StatementsScreen api={memory.api} organisation={NORTH} />,
+    });
+    expect(await screen.findByText(/Come alone\./)).toBeOnTheScreen();
+    expect(screen.getByText(en["statements.voice.requestTitle"])).toBeOnTheScreen();
+  });
 
   it("show an admin what was removed and take the organisation's complaint", async () => {
     const north = german(DECIDED - 60, NORTH);

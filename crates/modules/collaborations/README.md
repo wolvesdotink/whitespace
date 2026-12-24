@@ -128,4 +128,4 @@ The decisions of the product are in 0011. Those of this step:
 
 ## Not here yet
 
-The screens of the app to work together as an organisation (step 2), and figures in a request (step 22). The message thread, drafts and money. While a part is open, both sides can leave the project already and its owner can archive it; the step with the drafts ends that.
+Figures in a request (step 22). The message thread, drafts and money. While a part is open, both sides can leave the project already and its owner can archive it; the step with the drafts ends that.

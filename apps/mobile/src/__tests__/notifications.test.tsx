@@ -36,7 +36,9 @@ const POST = "01".repeat(33);
 const ADA = "b".repeat(32);
 const NORTH = "c".repeat(32);
 const DECISIONS = `/organisation-decisions/${NORTH}`;
+const REPORTS = `/organisation-reports/${NORTH}`;
 const PROJECTS = `/organisation-projects/${NORTH}`;
+const TERMS = `/request-terms/${CASE}?organisation=${NORTH}`;
 const HIDDEN = { includeHiddenElements: true };
 
 let mockApi: AccountApi | null = null;
@@ -422,7 +424,14 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
   ["a removed story", "story_removed", { case_id: CASE }, /removed a story/, [DECISIONS]],
   ["its removed page", "organisation_removed", { case_id: CASE }, /page of the org/, [DECISIONS]],
   ["a removed project", "project_removed", { case_id: CASE }, /page of a project/, [DECISIONS]],
-  ["a complaint", "complaint_decided", { complaint_id: COMPLAINT }, /a complaint/, [DECISIONS]],
+  [
+    "a complaint",
+    "complaint_decided",
+    { complaint_id: COMPLAINT },
+    /a complaint/,
+    [DECISIONS, REPORTS],
+  ],
+  ["a report", "report_decided", { report_id: REPORT }, /decided on a report of/, [REPORTS]],
   [
     "a comment",
     "post_commented",
@@ -445,6 +454,23 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
     /a project the organisation is in/,
     [PROJECTS],
   ],
+  [
+    "words removed from a request",
+    "request_removed",
+    { case_id: CASE },
+    /for the org/,
+    [DECISIONS],
+  ],
+  [
+    "a request",
+    "collaboration_requested",
+    { request: CASE },
+    /asks the organisation/,
+    [`/working-together?organisation=${NORTH}`],
+  ],
+  ["an accepted request", "collaboration_accepted", { request: CASE }, /accepted a/, [TERMS]],
+  ["written terms", "terms_written", { request: CASE }, /wrote terms/, [TERMS]],
+  ["signed terms", "terms_signed", { request: CASE }, /signed terms/, [TERMS]],
   ["what no organisation gets", "followed", { account: ADA }, /this version of the app/, []],
 ])(
   "an entry of an organisation for %s does not speak of the reader",
@@ -465,15 +491,24 @@ it("shows an organisation its posts and the outcome of its complaints, and leave
       notification(1, { kind: "complaint_decided", complaint_id: REPORT }),
     ],
     posts: new Map([[NORTH, [textPost(POST, NORTH, "Fog over the pier.", 1_800_000_000)]]]),
-    statements: (["upheld", "reversed"] as const).map((outcome) => ({
-      ...{ case_id: CASE, content: { kind: "post", author: NORTH, post_id: POST } },
-      ...{ outcome: "removed", reach: "platform", started_by: "report", automated: false },
-      ...{ decided_at: 1_800_000_000, explanation: "A threat.", media_delisted: false },
-      complaint: {
-        ...{ state: "decided", outcome, ...lodged },
-        complaint_id: outcome === "upheld" ? COMPLAINT : REPORT,
+    statements: [
+      {
+        ...{ case_id: CASE, content: { kind: "post", author: NORTH, post_id: POST } },
+        ...{ outcome: "removed", reach: "platform", started_by: "report", automated: false },
+        ...{ decided_at: 1_800_000_000, explanation: "A threat.", media_delisted: false },
+        complaint: { state: "decided", outcome: "upheld", ...lodged, complaint_id: COMPLAINT },
       },
-    })),
+    ],
+    reports: [
+      {
+        ...{ report_id: CASE, received_at: 1_800_000_000, category: "fraud" },
+        collaboration_request_id: CASE,
+        decision: {
+          ...{ decided_at: 1_800_000_000, outcome: "no_action", automated: false },
+          complaint: { state: "decided", outcome: "reversed", ...lodged, complaint_id: REPORT },
+        },
+      },
+    ],
   });
   const { newNotifications: mark } = storesFor(memory.api);
   await mark.check();
@@ -490,6 +525,7 @@ it("shows an organisation its posts and the outcome of its complaints, and leave
     `GET /notifications/mine?organisation=${NORTH}`,
     expect.stringMatching(/^GET \/posts\//),
     `GET /moderation/statements?organisation=${NORTH}`,
+    `GET /moderation/reports?organisation=${NORTH}`,
   ]);
 });
 

@@ -1,9 +1,11 @@
 import { Panel, PillButton, Text, TextField } from "@whitespace/ui";
-import { useRouter } from "expo-router";
+import { type Href, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
+import { Choices } from "../components/Choices";
+import { ProblemNotice } from "../components/ProblemNotice";
 import { useUnloadGuard } from "../compose/UnloadGuard";
 import { isolate } from "../i18n/isolate";
 import { newCreationKey } from "../members/CreateScreen";
@@ -12,29 +14,28 @@ import { useRead } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { HandleNotice } from "../people/HandleNotice";
 import { useLeave } from "../people/useLeave";
-import { type AccountApi, constructText, type PublicProfile } from "../session/controller";
+import { type AccountApi, constructText } from "../session/controller";
+import { pageRefusal } from "../session/problems";
 import { storesFor } from "../state/accountStores";
-import { askHref, REQUESTS_PATH } from "./routes";
+import { ActsFor } from "./ActsFor";
+import { type Asker, askersOf } from "./askers";
+import { requestsPath } from "./routes";
 import { isTooLong } from "./termsDraft";
 
 /** The most characters the hub takes (crates/modules/collaborations/README.md). */
 const MOST = { title: 100, brief: 2000 } as const;
 
-/** The way from an account's page to the form, for whom the hub says that this account can ask. */
-export function AskLink({ api, profile }: { api: AccountApi; profile: PublicProfile }) {
+/** The way from the page of `account` to the form at `href`, if this account can ask, or an organisation for which it acts. */
+export function AskLink({ api, account, href }: { api: AccountApi; account: string; href: Href }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const { account, handle } = profile;
-  const read = useCallback(() => api.collaborations.readMayAsk(account), [api, account]);
-  const [mayAsk] = useRead(read, false);
-  if (!mayAsk?.ok || !mayAsk.value) return null;
+  const read = useCallback(() => askersOf(api, account), [api, account]);
+  const [askers] = useRead(read, false);
+  if (!askers?.ok || askers.value.length === 0) return null;
   // In a row of its own, so that it moves no other control when the answer comes.
   return (
     <View style={{ width: "100%", alignItems: "flex-start" }}>
-      <PillButton
-        {...linkTo(askHref(handle))}
-        label={intl.formatMessage({ id: "collaborations.ask.open" })}
-      />
+      <PillButton {...linkTo(href)} label={intl.formatMessage({ id: "collaborations.ask.open" })} />
     </View>
   );
 }
@@ -44,7 +45,10 @@ export function AskScreen({ api, handle }: { api: AccountApi; handle: string }) 
   const leave = useLeave();
   const read = useCallback(() => api.readProfileByHandle(handle), [api, handle]);
   const [answer, again] = useRead(read, false);
-  if (answer?.ok && answer.value !== null) return <AskForm api={api} profile={answer.value} />;
+  if (answer?.ok && answer.value !== null) {
+    const { account, display_name, handle: current } = answer.value;
+    return <AskForm api={api} account={account} name={display_name.trim() || `@${current}`} />;
+  }
   return (
     <ActionScreen testID="ask" back={leave}>
       <Panel gap="lg">
@@ -54,16 +58,63 @@ export function AskScreen({ api, handle }: { api: AccountApi; handle: string }) 
   );
 }
 
+/** Asks the organisation `id` to work together. */
+export function AskOrganisationScreen({ api, id }: { api: AccountApi; id: string }) {
+  const intl = useIntl();
+  const leave = useLeave();
+  const read = useCallback(() => api.organisations.readPublicPage(id), [api, id]);
+  const [answer, again] = useRead(read, false);
+  if (answer?.ok) return <AskForm api={api} account={id} name={answer.value.name} />;
+  return (
+    <ActionScreen testID="ask" back={leave}>
+      {answer === null || pageRefusal(answer.problem) === "not_found" ? (
+        <Text aria-live="polite">
+          {intl.formatMessage({
+            id: answer === null ? "organisation.loading" : "organisationPage.missing",
+          })}
+        </Text>
+      ) : (
+        <ProblemNotice
+          problem={answer.problem}
+          action={{
+            label: intl.formatMessage({ id: "common.tryAgain" }),
+            onPress: () => void again(),
+          }}
+        />
+      )}
+    </ActionScreen>
+  );
+}
+
+const ITSELF: Asker = { organisation: null, name: null };
+
 /**
- * The form. As in `CreateScreen`, one creation key keeps a second send after a
+ * The form. It says for whom it asks, and lets the person choose if there is a
+ * choice. As in `CreateScreen`, one creation key keeps a second send after a
  * lost answer from asking twice, and the fields stay locked until an answer
  * says that nothing was sent.
  */
-function AskForm({ api, profile }: { api: AccountApi; profile: PublicProfile }) {
+function AskForm({
+  api,
+  account,
+  name: plain,
+}: {
+  api: AccountApi;
+  account: string;
+  name: string;
+}) {
   const intl = useIntl();
   const router = useRouter();
   const leave = useLeave();
-  const { announcer, requestsSent } = storesFor(api);
+  const { announcer, requests } = storesFor(api);
+  const [askers, askAgain] = useRead(
+    useCallback(() => askersOf(api, account), [api, account]),
+    false,
+  );
+  const [chosen, setChosen] = useState<Asker | null>(null);
+  // With nobody who can ask the hub says why, once the person sends.
+  const offered = askers?.ok && askers.value.length > 0 ? askers.value : [ITSELF];
+  const by = chosen ?? offered[0] ?? ITSELF;
   const [creationKey] = useState(newCreationKey);
   const [typed, setTyped] = useState({ title: "", brief: "" });
   useUnloadGuard(typed.title !== "" || typed.brief !== "");
@@ -78,18 +129,18 @@ function AskForm({ api, profile }: { api: AccountApi; profile: PublicProfile }) 
   const change = useChange(() => {});
   const { busy, failed } = change;
   const lost = failed !== null && failed.again !== null;
-  const name = isolate(profile.display_name.trim() || `@${profile.handle}`);
+  const name = isolate(plain);
   const ready = (["title", "brief"] as const).every(
     (field) => constructText(typed[field]) !== "" && !isTooLong(typed[field], MOST[field]),
   );
   const send = () =>
     change.run(
-      () => api.collaborations.sendRequest({ account: profile.account, ...typed, creationKey }),
+      () => api.collaborations.of(by.organisation).sendRequest({ account, ...typed, creationKey }),
       () => {
         announcer.say("collaborations.ask.said", { name });
         // The page it opens reads the list itself.
-        if (open.current) router.replace(REQUESTS_PATH);
-        else void requestsSent.refresh();
+        if (open.current) router.replace(requestsPath(by.organisation));
+        else void requests.of(by.organisation).sent.refresh();
       },
     );
   const field = (of: keyof typeof MOST) => {
@@ -124,7 +175,7 @@ function AskForm({ api, profile }: { api: AccountApi; profile: PublicProfile }) 
                 id: busy ? "collaborations.ask.sending" : "collaborations.ask.send",
               })}
               onPress={() => void send()}
-              disabled={busy || !ready}
+              disabled={busy || !ready || !askers?.ok}
             />
           )}
         </>
@@ -135,6 +186,30 @@ function AskForm({ api, profile }: { api: AccountApi; profile: PublicProfile }) 
           {intl.formatMessage({ id: "collaborations.ask.heading" }, { name })}
         </Text>
         <Text>{intl.formatMessage({ id: "collaborations.ask.intro" }, { name })}</Text>
+        {askers?.ok === false ? (
+          <ProblemNotice
+            problem={askers.problem}
+            action={{
+              label: intl.formatMessage({ id: "common.tryAgain" }),
+              onPress: () => void askAgain(),
+            }}
+          />
+        ) : offered.length > 1 ? (
+          <Choices question={intl.formatMessage({ id: "collaborations.ask.who" })} testID="ask-who">
+            {offered.map((one) => (
+              <PillButton
+                key={one.organisation}
+                label={one.name ?? intl.formatMessage({ id: "collaborations.write.you" })}
+                variant={one === by ? "primary" : "outline"}
+                active={one === by}
+                onPress={() => setChosen(one)}
+                disabled={busy || lost}
+              />
+            ))}
+          </Choices>
+        ) : (
+          by.name !== null && <ActsFor name={by.name} />
+        )}
         {field("title")}
         {field("brief")}
         <Text testID="ask-readers">
