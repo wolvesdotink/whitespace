@@ -7,7 +7,11 @@ import type { Href } from "expo-router";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { REQUESTS_PATH, termsHref } from "../collaborations/routes";
 import { GIVEN_PATH, MONTHLY_PATH, RECEIVE_PATH, RECEIVED_PATH } from "../money/routes";
-import { ORGANISATIONS_PATH, organisationDevicesHref } from "../organisations/routes";
+import {
+  ORGANISATIONS_PATH,
+  organisationDevicesHref,
+  organisationHref,
+} from "../organisations/routes";
 import { commentsHref } from "../people/routes";
 import { PROJECTS_PATH, projectHref } from "../projects/routes";
 import type { AccountApi, Notification, Outcome, Post } from "../session/controller";
@@ -385,6 +389,22 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       members: new Set(["kind", "organisation"]),
       sentence: "notifications.keyShared",
       links: [{ label: "voice.seeDevices", href: (id) => organisationDevicesHref(id) }],
+    },
+  ],
+  [
+    "website_unproven",
+    {
+      members: new Set(["kind", "organisation"]),
+      sentence: "notifications.websiteUnproven",
+      links: [{ label: "notifications.openOrganisation", href: (id) => organisationHref(id) }],
+    },
+  ],
+  [
+    "verification_ended",
+    {
+      members: new Set(["kind", "organisation"]),
+      sentence: "notifications.verificationEnded",
+      links: [{ label: "notifications.openOrganisation", href: (id) => organisationHref(id) }],
     },
   ],
   [

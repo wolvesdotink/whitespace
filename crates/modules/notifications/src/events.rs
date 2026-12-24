@@ -16,7 +16,7 @@ use ws_core::{
     KeyShared, MonthlyChange, MonthlySupportChanged, OrganisationRemoved, PayoutFailed,
     PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
     ReportDecided, StoryRemoved, Subscription, SupportReceived, SupportWentBack, SuspensionEnded,
-    parse_hex,
+    WebsiteUnproven, parse_hex,
 };
 use ws_protocol::AccountId;
 
@@ -87,6 +87,18 @@ impl Notice for CollaborationChanged {
         };
         let request = parse_hex(self.request.as_bytes())?;
         Some((account(&self.account)?, subject(request)))
+    }
+}
+
+impl Notice for WebsiteUnproven {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let subject = if self.ended {
+            Subject::VerificationEnded
+        } else {
+            Subject::WebsiteUnproven
+        };
+        let organisation = parse_hex(self.organisation.as_bytes())?;
+        Some((account(&self.account)?, subject(organisation)))
     }
 }
 

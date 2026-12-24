@@ -13,7 +13,7 @@ use ws_profiles::Code;
 use ws_profiles::fields::{
     BIO_MAX, BIO_MAX_CHARS, BIO_MAX_LINE_BREAKS, Bio, CLUSTER_MAX, DISPLAY_NAME_MAX,
     DISPLAY_NAME_MAX_CHARS, DisplayName, Field, FieldError, HANDLE_MAX, HANDLE_MIN, Handle,
-    grapheme_len, is_bidi_control,
+    grapheme_len, is_bidi_control, parse_title,
 };
 
 fn code<T>(result: Result<T, FieldError>) -> Option<(Field, Code)> {
@@ -492,6 +492,18 @@ fn every_character_of_the_refused_properties_is_refused_in_plain_text() {
     }
     // About 4,000 characters, besides the 260 variation selectors.
     assert!(checked > 3900, "{checked}");
+}
+
+#[test]
+fn a_check_mark_is_refused_in_a_name_and_a_title_and_stays_in_a_bio() {
+    let marked = "\u{2713} Quill";
+    assert_eq!(name_refused(marked), Some(Code::CheckMark));
+    let title = parse_title(marked).unwrap_err();
+    assert_eq!(
+        (title.field(), title.code()),
+        (Field::Title, Code::CheckMark)
+    );
+    assert!(Bio::parse(marked).is_ok());
 }
 
 #[test]

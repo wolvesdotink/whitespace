@@ -393,6 +393,9 @@ describe("making the page public", () => {
     await press(en["organisation.changeWebsite"]);
     expect(screen.getByText(en["organisation.websiteTakesDown"])).toBeOnTheScreen();
     await press(en["common.cancel"]);
+    // Its code can be read again, to put it back.
+    await press(en["organisation.showCode"]);
+    expect(await screen.findByTestId("website-code")).toBeOnTheScreen();
     // The same website with the port it has anyway stays verified.
     await nameWebsite(`${SITE}:443`, en["organisation.changeWebsite"]);
     expect(await screen.findByText(en["organisation.isPublic"])).toBeOnTheScreen();

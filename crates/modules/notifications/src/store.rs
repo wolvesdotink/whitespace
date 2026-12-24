@@ -159,6 +159,12 @@ pub(crate) enum Subject {
     TermsWritten([u8; 16]),
     /// The other side signed terms of the request with this id.
     TermsSigned([u8; 16]),
+    /// The hub found no code at the website of the organisation with this id,
+    /// which the account owned then.
+    WebsiteUnproven([u8; 16]),
+    /// The verification of the organisation with this id, which the account
+    /// owned then, ended because the code was gone.
+    VerificationEnded([u8; 16]),
 }
 
 impl Subject {
@@ -197,6 +203,8 @@ impl Subject {
             Self::CollaborationAccepted(_) => ACCEPTED,
             Self::TermsWritten(_) => WRITTEN,
             Self::TermsSigned(_) => SIGNED,
+            Self::WebsiteUnproven(_) => "website_unproven",
+            Self::VerificationEnded(_) => "verification_ended",
         }
     }
 
@@ -232,7 +240,9 @@ impl Subject {
             | Self::CollaborationRequested(id)
             | Self::CollaborationAccepted(id)
             | Self::TermsWritten(id)
-            | Self::TermsSigned(id) => id,
+            | Self::TermsSigned(id)
+            | Self::WebsiteUnproven(id)
+            | Self::VerificationEnded(id) => id,
             Self::PostCommented(id) | Self::CommentDecided(id) => id,
         }
     }
@@ -278,6 +288,8 @@ impl Subject {
             ACCEPTED => Self::CollaborationAccepted,
             WRITTEN => Self::TermsWritten,
             SIGNED => Self::TermsSigned,
+            "website_unproven" => Self::WebsiteUnproven,
+            "verification_ended" => Self::VerificationEnded,
             "post_commented" | "comment_decided" => {
                 let make = match kind {
                     "post_commented" => Self::PostCommented,
@@ -321,8 +333,8 @@ fn stored(rows: Vec<Row>) -> Result<Vec<Stored>, Failure> {
 /// moves the one of a post up for a later comment, the one of a comment for
 /// the decision of its appeal, the one of a project that is announced
 /// again after its owner called it off, the one of an organisation when
-/// another new device gets a key, and those of a request for later terms and
-/// signatures. Then removes what is beyond the bounds, [`ACTIVITY_KEPT`] and
+/// another new device gets a key or its website lacks the code again, and those
+/// of a request for later terms and signatures. Then removes what is beyond the bounds, [`ACTIVITY_KEPT`] and
 /// [`KEPT`]. A redelivery changes
 /// nothing. Neither does an event for an account that is neither of a person
 /// nor of an organisation, or of a follower that is not active. An
@@ -358,7 +370,7 @@ pub(crate) async fn add(
                           'monthly_charge_failed', 'monthly_terms_changed',
                           'monthly_commission_changed', 'key_shared', 'organisation_payout_failed',
                           'organisation_login_open', 'terms_written',
-                          'terms_signed')
+                          'terms_signed', 'website_unproven', 'verification_ended')
              AND n.made_at < $5",
     )
     .bind(account.as_bytes().as_slice())

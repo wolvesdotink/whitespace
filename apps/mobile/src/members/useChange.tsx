@@ -37,6 +37,7 @@ export const NAME_REFUSALS: readonly OrganisationRefusal[] = [
   "name_too_short",
   "name_too_long",
   "name_bad_characters",
+  "name_check_mark",
 ];
 export const DESCRIPTION_REFUSALS: readonly OrganisationRefusal[] = [
   "description_too_long",

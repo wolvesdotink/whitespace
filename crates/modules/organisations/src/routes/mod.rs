@@ -204,7 +204,8 @@ fn view(org: store::Organisation) -> OrganisationView {
          headers(("Location" = String, description = "The path."))),
         (status = 200, description = "The creation key was used before.", body = OrganisationView),
         (status = 400, description = "`malformed`, `name_too_short`, `name_too_long`, \
-            `name_bad_characters`, `description_too_long`, `description_bad_characters`, \
+            `name_bad_characters`, `name_check_mark`, `description_too_long`, \
+            `description_bad_characters`, \
             `too_many_line_breaks`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
@@ -295,7 +296,8 @@ async fn get_one(
     responses(
         (status = 200, description = "The organisation after the change.", body = OrganisationView),
         (status = 400, description = "`malformed`, `name_too_short`, `name_too_long`, \
-            `name_bad_characters`, `description_too_long`, `description_bad_characters`, \
+            `name_bad_characters`, `name_check_mark`, `description_too_long`, \
+            `description_bad_characters`, \
             `too_many_line_breaks`, `invalid_links`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),

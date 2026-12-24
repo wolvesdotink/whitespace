@@ -438,7 +438,7 @@ type PathParam = Result<Path<String>, PathRejection>;
         (
             status = 422,
             description = "A field breaks a rule. `code` says which rule: `too_short`, \
-                           `too_long`, `invalid_characters`, `invalid_format`, \
+                           `too_long`, `invalid_characters`, `check_mark`, `invalid_format`, \
                            `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. \
                            `pointer` names the field: `/handle`, `/display_name`, `/bio`, \
                            `/links` or `/title`.",

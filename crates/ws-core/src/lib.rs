@@ -192,7 +192,7 @@ pub use activity::{
     CommentDecided, CommentPublished, Followed, FormerOwnerLogin, KeyShared, MonthlyChange,
     MonthlySupportChanged, OpenInvitations, OwnerLeft, PayoutFailed, ProjectAnnounced,
     ProjectPlace, ProjectPlaceOffered, ProjectPlaces, RequestPlace, SupportReceived,
-    SupportWentBack,
+    SupportWentBack, WebsiteUnproven,
 };
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME,

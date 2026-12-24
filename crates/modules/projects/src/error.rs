@@ -22,6 +22,9 @@ pub enum Code {
     NameTooLong,
     /// `name_bad_characters`: the name holds a refused character.
     NameBadCharacters,
+    /// `name_check_mark`: the name holds a check mark or a symbol that looks
+    /// like a seal.
+    NameCheckMark,
     /// `description_too_long`: the description has more than 300 grapheme
     /// clusters.
     DescriptionTooLong,
@@ -82,6 +85,7 @@ impl RefusalCode for Code {
             Self::NameTooShort => "name_too_short",
             Self::NameTooLong => "name_too_long",
             Self::NameBadCharacters => "name_bad_characters",
+            Self::NameCheckMark => "name_check_mark",
             Self::DescriptionTooLong => "description_too_long",
             Self::DescriptionBadCharacters => "description_bad_characters",
             Self::TooManyLineBreaks => "too_many_line_breaks",
@@ -112,6 +116,7 @@ impl RefusalCode for Code {
             | Self::NameTooShort
             | Self::NameTooLong
             | Self::NameBadCharacters
+            | Self::NameCheckMark
             | Self::DescriptionTooLong
             | Self::DescriptionBadCharacters
             | Self::TooManyLineBreaks

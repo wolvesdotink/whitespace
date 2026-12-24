@@ -23,7 +23,8 @@
 //! name is normalised to NFC, and has 1 to 60 grapheme clusters. At least
 //! one character must be a letter (general category `L`), a number (`N`)
 //! or an emoji (a character with the `Emoji` property outside ASCII). A
-//! name of punctuation, symbols, marks or spaces alone is too short.
+//! name of punctuation, symbols, marks or spaces alone is too short. A name
+//! with a character that [`has_check_mark`] finds is refused.
 //!
 //! # Bio
 //!
@@ -150,6 +151,7 @@ use icu_properties::{CodePointMapData, CodePointSetData};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::canonical_combining_class;
 use unicode_segmentation::UnicodeSegmentation;
+use ws_core::text::{CHECK_MARK_RULE, has_check_mark};
 
 use crate::error::Code;
 
@@ -346,6 +348,9 @@ fn parse_name(field: Field, input: &str) -> Result<String, FieldError> {
     // little and keeps that true for any later Unicode version.
     check_characters(field, &name)?;
     check_text(field, &name, DISPLAY_NAME_MAX, None)?;
+    if has_check_mark(&name) {
+        return Err(FieldError::new(field, Code::CheckMark, CHECK_MARK_RULE));
+    }
     if !name.chars().any(shows_something) {
         return Err(FieldError::new(
             field,

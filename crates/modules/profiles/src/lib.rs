@@ -31,7 +31,7 @@
 //! | Code | Status |
 //! |---|---|
 //! | `malformed`, `query_too_short`, `invalid_sort`, `invalid_cursor`, `invalid_limit` | 400 |
-//! | `too_short`, `too_long`, `invalid_characters`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long`, `handle_reserved` | 422 |
+//! | `too_short`, `too_long`, `invalid_characters`, `check_mark`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long`, `handle_reserved` | 422 |
 //! | `handle_taken`, `handle_held`, `handle_change_too_soon`, `handle_removed`, `value_removed` | 409 |
 //! | `profile_not_found` | 404 |
 //! | `account_deleted` | 410 |

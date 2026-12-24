@@ -10,7 +10,7 @@ use ws_core::{
 };
 use ws_protocol::AccountId;
 
-use crate::error::{Code, Failure};
+use crate::error::{Code, Failure, unpublished};
 use crate::store::{
     ERASE_BATCH, EXPORT_PAGE, ROLE_ADMIN, id, lock_for_member, membership, not_a_member, random_id,
     require_member,
@@ -200,10 +200,7 @@ pub(crate) async fn invite(
         organisation: hex(org),
         account: hex(id(target)),
     };
-    publish(&mut tx, &event).await.map_err(|err| match err {
-        ws_core::Error::Database(err) => Failure::Database(err),
-        _ => Failure::Internal("an event could not be published"),
-    })?;
+    publish(&mut tx, &event).await.map_err(unpublished)?;
     tx.commit().await?;
     let invitation = Invitation {
         id: inv_id,

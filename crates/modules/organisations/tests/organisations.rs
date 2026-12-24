@@ -328,6 +328,7 @@ async fn a_refused_text_names_its_rule(pool: PgPool) {
         (" ", "", "name_too_short"),
         (&long_name, "", "name_too_long"),
         ("Acme\t", "", "name_bad_characters"),
+        ("Acme \u{2705}", "", "name_check_mark"),
         ("Acme", &long_text, "description_too_long"),
         ("Acme", "\u{200B}", "description_bad_characters"),
         ("Acme", "a\n\n\n\n\n\nb", "too_many_line_breaks"),

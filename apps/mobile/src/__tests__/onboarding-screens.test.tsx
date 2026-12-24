@@ -462,6 +462,7 @@ describe("the profile form", () => {
     [{ field: "links", code: "invalid_format" }, "links.error"],
     [{ field: "links", code: "value_removed" }, "links.removed"],
     [{ field: "title", code: "too_long" }, "title.error"],
+    [{ field: "title", code: "check_mark" }, "profileForm.error.checkMark"],
     [{ field: "title", code: "value_removed" }, "title.removed"],
   ] as const)("puts the hub's refusal %j under its field", async (refusal, id) => {
     const { api: accountApi } = api([{ ok: false, problem: { kind: "field", ...refusal } }]);

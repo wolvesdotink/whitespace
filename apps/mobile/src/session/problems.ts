@@ -25,6 +25,7 @@ export const FIELD_CODES = [
   "too_short",
   "too_long",
   "invalid_characters",
+  "check_mark",
   "invalid_format",
   "too_many_line_breaks",
   "cluster_too_long",
@@ -93,6 +94,7 @@ const MEMBER_MESSAGES = {
   name_too_short: "profileForm.error.nameEmpty",
   name_too_long: "profileForm.error.nameTooLong",
   name_bad_characters: "profileForm.error.nameCharacters",
+  name_check_mark: "profileForm.error.checkMark",
   description_too_long: "organisations.error.descriptionTooLong",
   description_bad_characters: "organisations.error.descriptionCharacters",
   too_many_line_breaks: "organisations.error.descriptionLineBreaks",
@@ -1047,8 +1049,13 @@ function fieldMessage(
   code: FieldCode,
   retryAt: number | undefined,
 ): { id: MessageId; values?: Record<string, string | number | Date> } {
-  if (field === "title") return { id: code === "value_removed" ? "title.removed" : "title.error" };
+  // These two have words of their own for every other refusal.
+  if (field === "title" && code !== "check_mark") {
+    return { id: code === "value_removed" ? "title.removed" : "title.error" };
+  }
   switch (code) {
+    case "check_mark":
+      return { id: "profileForm.error.checkMark" };
     case "handle_taken":
       return { id: "profileForm.error.handleTaken" };
     case "handle_held":

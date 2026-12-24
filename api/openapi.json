@@ -10823,7 +10823,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 100 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 100 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nand reading writes nothing.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -11247,7 +11247,7 @@
             }
           },
           "400": {
-            "description": "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`.",
+            "description": "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `name_check_mark`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11765,7 +11765,7 @@
             }
           },
           "400": {
-            "description": "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`, `invalid_links`.",
+            "description": "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `name_check_mark`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`, `invalid_links`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18427,7 +18427,7 @@
             }
           },
           "422": {
-            "description": "A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name`, `/bio`, `/links` or `/title`.",
+            "description": "A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `check_mark`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name`, `/bio`, `/links` or `/title`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18926,7 +18926,7 @@
             }
           },
           "400": {
-            "description": "`malformed`: the body does not parse, the creation key is not 32 lowercase hex digits, or the query has another parameter than `organisation`. `name_too_short`, `name_too_long`, `name_bad_characters`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid.",
+            "description": "`malformed`: the body does not parse, the creation key is not 32 lowercase hex digits, or the query has another parameter than `organisation`. `name_too_short`, `name_too_long`, `name_bad_characters`, `name_check_mark`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19280,7 +19280,7 @@
             }
           },
           "400": {
-            "description": "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`, `invalid_links`.",
+            "description": "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `name_check_mark`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`, `invalid_links`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24570,6 +24570,46 @@
               "request": {
                 "type": "string",
                 "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The hub looked and did not find the code of an organisation that the\ncaller owns at its website or in its DNS. Unless the code comes back,\nthe verification ends.",
+            "required": [
+              "organisation",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "website_unproven"
+                ]
+              },
+              "organisation": {
+                "type": "string",
+                "description": "The organisation's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The verification of an organisation that the caller owns ended, since\nthe code was gone for two weeks. Its page is not public until an owner\nhas the website checked again.",
+            "required": [
+              "organisation",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "verification_ended"
+                ]
+              },
+              "organisation": {
+                "type": "string",
+                "description": "The organisation's id, 32 lowercase hex digits."
               }
             }
           }

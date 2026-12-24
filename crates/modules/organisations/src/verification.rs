@@ -15,16 +15,18 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::http::Method;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::time::Instant;
-use ws_core::{AccountStanding, LegalNotice, RateLimited, begin_write_as, hex};
+use ws_core::{
+    AccountStanding, LegalNotice, RateLimited, WebsiteUnproven, begin_write_as, hex, publish_all,
+};
 use ws_fetch::{
     Answer, CheckedAddress, Egress, FetchError, FetchRequest, Fetcher, Slots, check_address,
     deadline_for_size,
 };
 use ws_protocol::AccountId;
 
-use crate::error::{Code, Failure};
+use crate::error::{Code, Failure, unpublished};
 use crate::store::{Organisation, ROLE_OWNER, lock_for_member, not_a_member, random_id, read};
 
 /// Where a website holds the code. The path never holds the code, so a site
@@ -56,6 +58,14 @@ const SITE_CHECKS: NonZeroU32 = NonZeroU32::MIN.saturating_add(3);
 /// The slots a check takes: one for the file and one for the record.
 const SLOTS_EACH: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
 
+/// How many looks in a row, about one a day, find no code before the
+/// verification ends.
+const LOOKS_UNTIL_THE_END: i16 = 14;
+
+/// The look without the code that has the hub tell the owners again. It
+/// told them first at the first one.
+const REMINDER: i16 = 11;
+
 /// What [`WebsiteReader::read`] returns.
 pub type ReadFuture<'a> = Pin<Box<dyn Future<Output = Result<Answer, FetchError>> + Send + 'a>>;
 
@@ -82,7 +92,7 @@ pub trait WebsiteReader: Send + Sync + 'static {
 /// The guarded fetcher, made at the first check: the worker and the
 /// commands of the hub build the module too and never check.
 #[derive(Default)]
-pub(crate) struct HubReader(OnceLock<Result<Fetcher, FetchError>>);
+pub struct HubReader(OnceLock<Result<Fetcher, FetchError>>);
 
 impl HubReader {
     fn fetcher(&self, egress: &Egress) -> Result<&Fetcher, FetchError> {
@@ -371,9 +381,28 @@ async fn start_check(
     Ok(Start::Fetch(address, code))
 }
 
-/// Looks for the code in the file and the TXT record of the website and, if
-/// one holds it, verifies the organisation. Otherwise the answer speaks of the
-/// file, which says more than a record that is not there. No transaction is open during the fetch, so afterwards the
+/// Whether the file or the TXT record of the website holds `code`. If not, the
+/// answer speaks of the file, which says more than a record that is not there.
+async fn look(
+    reader: &dyn WebsiteReader,
+    egress: &Egress,
+    address: &CheckedAddress,
+    code: &str,
+) -> Result<(), Failure> {
+    // Both at once, so that a website that never answers leaves the request
+    // of a check time to end.
+    let (file, record) = tokio::join!(
+        reader.read(address, egress),
+        reader.has_record(address, code, egress),
+    );
+    if record == Ok(true) {
+        return Ok(());
+    }
+    proves(file, code)
+}
+
+/// Looks for the code at the website and, if it finds it, verifies the
+/// organisation. No transaction is open during the fetch, so afterwards the
 /// caller must still be an owner and the code still the current one.
 pub(crate) async fn check(
     pool: &PgPool,
@@ -387,15 +416,7 @@ pub(crate) async fn check(
         Start::Done(checked) => return Ok(checked),
         Start::Fetch(address, code) => (address, code),
     };
-    // Both at once, so that a website that never answers leaves the request
-    // time to end.
-    let (file, record) = tokio::join!(
-        reader.read(&address, egress),
-        reader.has_record(&address, &code, egress),
-    );
-    if record != Ok(true) {
-        proves(file, &code)?;
-    }
+    look(reader, egress, &address, &code).await?;
 
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     lock_for_owner(&mut tx, org, caller).await?;
@@ -444,4 +465,115 @@ pub(crate) async fn check(
     let verified = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
     tx.commit().await?;
     Ok(Checked::Verified(Box::new(verified)))
+}
+
+/// Looks again at each verified website that is due, one after the other, so
+/// that also after a pause of the hub no wave of requests leaves it. After two
+/// weeks of looks without the code the verification ends. Several processes
+/// may call it at once.
+///
+/// # Errors
+///
+/// Why the database failed. What is left waits for the next call.
+pub async fn look_again(
+    pool: &PgPool,
+    reader: &dyn WebsiteReader,
+    egress: &Egress,
+) -> Result<(), String> {
+    loop {
+        match look_at_next(pool, reader, egress).await {
+            Ok(true) => {}
+            Ok(false) => return Ok(()),
+            Err(failure) => return Err(failure.into_handler_error().to_string()),
+        }
+    }
+}
+
+/// Looks at the website that is due the longest, or returns `false`.
+async fn look_at_next(
+    pool: &PgPool,
+    reader: &dyn WebsiteReader,
+    egress: &Egress,
+) -> Result<bool, Failure> {
+    // The next look stands before this one begins, so no other process takes
+    // the website, and one that stops the hub is not looked at again and again.
+    let due: Option<(Vec<u8>, String, String)> = sqlx::query_as(
+        "UPDATE organisations.verified_websites v SET next_look_at = DEFAULT
+         FROM organisations.organisations o
+         WHERE o.id = v.organisation AND v.website = (
+             SELECT website FROM organisations.verified_websites
+             WHERE next_look_at <= now()
+             ORDER BY next_look_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+         RETURNING o.id, o.website, o.website_code",
+    )
+    .fetch_optional(pool)
+    .await?;
+    let Some((org, website, code)) = due else {
+        return Ok(false);
+    };
+    let address = address(&website).ok_or(Failure::Internal("a stored website is no origin"))?;
+    let found = match look(reader, egress, &address, &code).await {
+        Ok(()) => true,
+        // The hub could not look, which says nothing of the website.
+        Err(
+            Failure::Internal(_)
+            | Failure::Refused {
+                code: Code::WebsiteCheckBusy,
+                ..
+            },
+        ) => return Ok(true),
+        Err(_) => false,
+    };
+    let mut tx = pool.begin().await?;
+    // Nothing to count once the owner named another website meanwhile.
+    let failed: Option<i16> = sqlx::query_scalar(
+        "UPDATE organisations.verified_websites v
+         SET failed_looks = CASE WHEN $3 THEN 0 ELSE v.failed_looks + 1 END
+         FROM organisations.organisations o
+         WHERE v.organisation = $1 AND o.id = $1 AND o.website_code = $2
+         RETURNING v.failed_looks",
+    )
+    .bind(&org)
+    .bind(&code)
+    .bind(found)
+    .fetch_optional(&mut *tx)
+    .await?;
+    match failed {
+        Some(1 | REMINDER) => tell_owners(&mut tx, &org, false).await?,
+        Some(LOOKS_UNTIL_THE_END..) => {
+            sqlx::query("DELETE FROM organisations.verified_websites WHERE organisation = $1")
+                .bind(&org)
+                .execute(&mut *tx)
+                .await?;
+            tell_owners(&mut tx, &org, true).await?;
+        }
+        _ => {}
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Tells each owner that the hub found no code at the website, or with `ended`
+/// that the verification ended.
+async fn tell_owners(
+    tx: &mut Transaction<'_, Postgres>,
+    org: &[u8],
+    ended: bool,
+) -> Result<(), Failure> {
+    let owners: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM organisations.members WHERE organisation = $1 AND role = $2",
+    )
+    .bind(org)
+    .bind(ROLE_OWNER)
+    .fetch_all(&mut **tx)
+    .await?;
+    let events = owners.iter().map(|owner| WebsiteUnproven {
+        organisation: hex(org),
+        account: hex(owner),
+        ended,
+    });
+    publish_all(tx, &events.collect::<Vec<_>>())
+        .await
+        .map_err(unpublished)?;
+    Ok(())
 }

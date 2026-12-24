@@ -15,6 +15,7 @@ pub(crate) fn name(input: &str) -> Result<String, Failure> {
             NameError::TooShort => Code::NameTooShort,
             NameError::TooLong => Code::NameTooLong,
             NameError::BadCharacters => Code::NameBadCharacters,
+            NameError::CheckMark => Code::NameCheckMark,
         };
         Failure::refuse(code, e.detail())
     })
