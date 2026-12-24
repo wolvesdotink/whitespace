@@ -46,7 +46,7 @@ The hub answers any other event and does nothing.
 WS_STRIPE_KEY=sk_test_... cargo run -p ws-stripe --example against_stripe
 ```
 
-It asks three times for a person: to fill in Stripe's form for a recipient, to pay on a page, and to change the recipient's bank. It takes a test key alone, needs no hub and no webhook endpoint, and leaves what it made in the test account.
+It asks for a person: to fill in Stripe's form for a recipient, to pay on two pages, and to change the recipient's bank. Months pass on two clocks of Stripe's in some minutes. It takes a test key alone, needs no hub and no webhook endpoint, and leaves what it made in the test account.
 
 ## Transfers and payouts
 
