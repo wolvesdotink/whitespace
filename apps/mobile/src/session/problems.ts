@@ -386,7 +386,7 @@ export type Problem =
    * The account may not post as the organisation, this device holds no key
    * for it that works, or its page is not public.
    */
-  | { readonly kind: "voice"; readonly why: "role" | "key" | "not_public" }
+  | { readonly kind: "voice"; readonly why: "role" | "key" | "not_public" | "delete" }
   /** The account neither owns nor administers the page it takes a post off (404 `page_not_found`). */
   | { readonly kind: "not_taken_off" }
   /** The organisation a report named has no public page (404 `organisation_not_found`). */

@@ -407,6 +407,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "likers.title" }) }}
         />
         <Stack.Screen
+          name="published-by/[content]"
+          options={{ title: intl.formatMessage({ id: "publishedBy.title" }) }}
+        />
+        <Stack.Screen
           name="post-pages/[post]"
           options={{ title: intl.formatMessage({ id: "places.title" }) }}
         />

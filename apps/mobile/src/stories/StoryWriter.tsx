@@ -49,7 +49,8 @@ import { StoryFrame } from "./StoryFrame";
  * lost answer the screen says above "Try again" that the story may already
  * be published, and after a change of the story that the next press may
  * make a second one. After the hub took the story from a press on this
- * screen, the stories of its author open in the viewer, in place of this screen.
+ * screen, the stories of its author open in the viewer, in place of this screen,
+ * where those of an organisation can be deleted by whoever could publish them.
  */
 export function StoryWriter({
   api,
@@ -133,7 +134,8 @@ export function StoryWriter({
 
   const publish = async () => {
     if (await storyDraft.publish(language, published)) {
-      if (shown.current) router.replace(storiesHref(voice?.id ?? api.account));
+      if (shown.current)
+        router.replace(voice ? storiesHref(voice.id, "editor") : storiesHref(api.account));
     }
   };
 

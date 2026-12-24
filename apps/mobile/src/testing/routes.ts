@@ -41,6 +41,7 @@ import PostPagesScreen from "../app/post-pages/[post]";
 import ProjectScreen from "../app/project/[project]";
 import ProjectPageScreen from "../app/project-page/[project]";
 import ProjectPostsScreen from "../app/project-posts/[project]";
+import PublishedByScreen from "../app/published-by/[content]";
 import RecoveryPhraseScreen from "../app/recovery-phrase";
 import ReportScreen from "../app/report/[post]";
 import ReportOrganisationScreen from "../app/report/organisation/[organisation]";
@@ -81,6 +82,7 @@ export const ROUTES = {
   "likes/[post]": LikersScreen,
   "post-comments/[post]": CommentsScreen,
   "post-pages/[post]": PostPagesScreen,
+  "published-by/[content]": PublishedByScreen,
   "hidden-comments/[post]": HiddenCommentsScreen,
   "report/[post]": ReportScreen,
   "report/organisation/[organisation]": ReportOrganisationScreen,

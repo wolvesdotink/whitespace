@@ -1,4 +1,6 @@
 import type { Href } from "expo-router";
+import type { Role } from "../organisations/api";
+import type { Published } from "../session/controller";
 
 /**
  * The page of the account with `handle`. `account`, when the app knows it,
@@ -18,6 +20,11 @@ export function likersHref(postId: string, organisation?: string): Href {
     pathname: "/likes/[post]",
     params: { post: postId, ...(organisation !== undefined && { organisation }) },
   };
+}
+
+/** Who published a post or a story in the voice of `organisation`. */
+export function publishedByHref(what: Published, content: string, organisation: string): Href {
+  return { pathname: "/published-by/[content]", params: { content, organisation, what } };
 }
 
 /** Where one of the account's own posts shows. */
@@ -64,7 +71,10 @@ export function reportProfileHref(account: string): Href {
   return { pathname: "/report/profile/[account]", params: { account } };
 }
 
-/** The live stories of an account, by id. */
-export function storiesHref(account: string): Href {
-  return { pathname: "/account-stories/[account]", params: { account } };
+/** The live stories of an account, by id. `role` is the account's own in that organisation. */
+export function storiesHref(account: string, role: Role | null = null): Href {
+  return {
+    pathname: "/account-stories/[account]",
+    params: { account, ...(role !== null && { role }) },
+  };
 }

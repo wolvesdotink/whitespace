@@ -461,6 +461,38 @@ describe("a post by an organisation", () => {
     });
   });
 
+  it("is deleted for the organisation, and says so once the account may not", async () => {
+    const { hub, api } = await signedIn();
+    const lost = { ok: false, problem: { kind: "voice", why: "delete" } };
+    const done = { status: 204, body: null };
+    for (const [route, remove] of [
+      ["DELETE /posts/{post_id}", api.deletePost],
+      ["DELETE /stories/{post_id}", api.deleteStory],
+    ] as const) {
+      hub.queue(route, done, problem(404, "organisation_not_found"));
+      expect(await remove(IMAGE_POST_ID, B)).toEqual({ ok: true, value: null });
+      expect(hub.requests.at(-1)).toMatchObject({ query: `organisation=${B}`, signed: true });
+      expect(await remove(IMAGE_POST_ID, B)).toEqual(lost);
+    }
+  });
+
+  it("names who published it to those the hub tells, and nobody by a malformed answer", async () => {
+    const { hub, api } = await signedIn();
+    for (const [route, what] of [
+      ["GET /posts/{post_id}/publisher", "post"],
+      ["GET /stories/{post_id}/publisher", "story"],
+    ] as const) {
+      const by = (published_by: unknown) => ({ status: 200, body: { published_by } });
+      hub.queue(route, by(C), by(null), by("mira"), problem(404, "organisation_not_found"));
+      const read = () => api.readPublisher(what, IMAGE_POST_ID, B);
+      expect(await read()).toEqual({ ok: true, value: { account: C } });
+      expect(hub.requests.at(-1)).toMatchObject({ query: `organisation=${B}`, signed: true });
+      expect(await read()).toEqual({ ok: true, value: { account: null } });
+      expect(await read()).toEqual({ ok: false, problem: { kind: "unexpected" } });
+      expect(await read()).toEqual({ ok: true, value: null });
+    }
+  });
+
   it("goes nowhere as a story whose key ended after this device signed it", async () => {
     const { hub, api } = await signedIn();
     const signed = await api.signStory("Dusk", null, false, null);

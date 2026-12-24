@@ -11,7 +11,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { PersonTitle } from "../page/PersonTitle";
 import { BylineView } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
-import { likersHref, pageHref } from "../people/routes";
+import { likersHref, pageHref, publishedByHref } from "../people/routes";
 import type { PostMenuProps } from "../profile/PostMenu";
 import { ReportPageLink } from "../report/ReportLink";
 import type { AccountApi } from "../session/controller";
@@ -29,15 +29,24 @@ export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
   const intl = useIntl();
   const theme = useTheme();
   const voiceMenu = useCallback(
-    ({ role }: PublicPageOf, post: string): PostMenuProps =>
+    ({ role, manages }: PublicPageOf, post: string): PostMenuProps =>
       role === null
         ? {}
         : {
             links: [
               { href: likersHref(post, id), label: intl.formatMessage({ id: "likers.howMany" }) },
+              ...(manages
+                ? [
+                    {
+                      href: publishedByHref("post", post, id),
+                      label: intl.formatMessage({ id: "publishedBy.title" }),
+                    },
+                  ]
+                : []),
             ],
+            ...(role !== "member" && { onDelete: () => api.deletePost(post, id) }),
           },
-    [intl, id],
+    [api, intl, id],
   );
   return (
     <PublicPage
@@ -49,7 +58,7 @@ export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
       followable={VOICES_OFFERED}
       voiceMenu={voiceMenu}
     >
-      {({ name, website, verifiedAt, legalNotice }) => (
+      {({ name, website, verifiedAt, legalNotice, role }) => (
         <>
           <WebsiteMark website={website} verifiedAt={verifiedAt} />
           <Panel testID="organisation-notice">
@@ -60,7 +69,7 @@ export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
           </Panel>
           <Members api={api} id={id} />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-            {VOICES_OFFERED && <StoriesLink api={api} account={id} />}
+            {VOICES_OFFERED && <StoriesLink api={api} account={id} role={role} />}
             <ReportPageLink
               href={reportOrganisationHref(id)}
               labels="reportOrganisation"

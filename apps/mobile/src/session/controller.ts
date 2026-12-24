@@ -573,6 +573,9 @@ export type PhotoKit = {
   prepare(source: FileBytes, aspect: AspectRatioCode | null): Promise<PhotoPrep>;
 };
 
+/** What an organisation publishes in its voice. */
+export type Published = "post" | "story";
+
 export type Outcome<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly problem: Problem };
@@ -872,8 +875,18 @@ export interface AccountApi {
   publishImageStory(run: ImageStoryRun): Promise<MediaStoryOutcome>;
   /** Advances a video story as `publishImageStory` does a photo story (`publishVideoStory`). */
   publishVideoStory(run: VideoStoryRun): Promise<MediaStoryOutcome>;
-  /** Deletes one of the account's stories, by id. Deleting it twice is safe. */
-  deleteStory(storyId: string): Promise<Outcome<null>>;
+  /**
+   * Which member published a post or a story in the voice of `organisation`,
+   * for its owners and admins, or `null` if it has none with this id or the
+   * account may not know. `account` is `null` once the member deleted theirs.
+   */
+  readPublisher(
+    what: Published,
+    id: string,
+    organisation: string,
+  ): Promise<Outcome<{ readonly account: string | null } | null>>;
+  /** Deletes a story by id, one of the account's or of `organisation`, as `deletePost` does. */
+  deleteStory(storyId: string, organisation?: string): Promise<Outcome<null>>;
   /**
    * The post the composer holds as a new pending post (`preparePost` of
    * `@whitespace/crypto`), or, given `from`, as the next value of that one
@@ -951,8 +964,11 @@ export interface AccountApi {
   placePost(postId: string, places: PostPlaces): Promise<Outcome<null>>;
   /** Takes somebody's post off a page the account owns or administers. Doing it twice is safe. */
   takeOffPage(postId: string, page: string): Promise<Outcome<null>>;
-  /** Deletes one of the account's posts. Deleting it twice is safe. */
-  deletePost(postId: string): Promise<Outcome<null>>;
+  /**
+   * Deletes one of the account's posts, or with `organisation` one in its
+   * voice, whoever published it. Deleting it twice is safe.
+   */
+  deletePost(postId: string, organisation?: string): Promise<Outcome<null>>;
   /**
    * Asks the hub for the account's export, checks it, and hands the file to
    * the platform to keep. The client core verifies and decrypts the sealed
@@ -3073,16 +3089,35 @@ export class SessionController {
           video && ((options) => env.core.publishVideoStory({ ...options, video, bytes })),
         );
       },
-      deleteStory: async (storyId) => {
-        const answer = await env.core.deleteStory({ client: hub, storyId });
-        if (answer.ok) return { ok: true, value: null };
-        // No story of this account has the id any more: it is gone, which
-        // is what the person asked for.
-        if (answer.error.kind === "problem" && answer.error.is("story_not_found")) {
-          return { ok: true, value: null };
+      readPublisher: async (what, id, organisation) => {
+        // Every id of a story has the form of one of a post.
+        if (!isPostId(id) || !isAccountIdValue(organisation)) return { ok: true, value: null };
+        const query = { organisation };
+        const answer =
+          what === "post"
+            ? await hub.get("/posts/{post_id}/publisher", { path: { post_id: id }, query })
+            : await hub.get("/stories/{story_id}/publisher", { path: { story_id: id }, query });
+        if (!answer.ok) {
+          const { error } = answer;
+          const gone = error.kind === "problem" && error.status === 404;
+          return gone
+            ? { ok: true, value: null }
+            : { ok: false, problem: problemOf(error, "signed") };
         }
-        return { ok: false, problem: problemOf(answer.error, "signed") };
+        const by: unknown = answer.data.published_by ?? null;
+        return by === null || isAccountIdValue(by)
+          ? { ok: true, value: { account: by } }
+          : { ok: false, problem: { kind: "unexpected" } };
       },
+      deleteStory: async (storyId, organisation) =>
+        deletedOf(
+          await env.core.deleteStory({
+            client: hub,
+            storyId,
+            ...(organisation !== undefined && { organisation }),
+          }),
+          "story_not_found",
+        ),
       readComments: async (postId, cursor, signal) => {
         if (!isPostId(postId)) return { ok: true, value: null };
         return this.#readComments(
@@ -3519,16 +3554,14 @@ export class SessionController {
           ? { ok: true, value: null }
           : { ok: false, problem: problemOf(answer.error, "take_off") };
       },
-      deletePost: async (postId) => {
-        const answer = await hub.delete("/posts/{post_id}", { path: { post_id: postId } });
-        if (answer.ok) return { ok: true, value: null };
-        // No post of this account has the id any more: it is gone, which is
-        // what the person asked for.
-        if (answer.error.kind === "problem" && answer.error.is("post_not_found")) {
-          return { ok: true, value: null };
-        }
-        return { ok: false, problem: problemOf(answer.error, "signed") };
-      },
+      deletePost: async (postId, organisation) =>
+        deletedOf(
+          await hub.delete("/posts/{post_id}", {
+            path: { post_id: postId },
+            ...(organisation !== undefined && { query: { organisation } }),
+          }),
+          "post_not_found",
+        ),
       readReaders: async () => readersOf(await hub.get("/identity/readers")),
       setReaders: async (readers) =>
         readersOf(await hub.put("/identity/readers", { body: { readers } })),
@@ -4127,6 +4160,21 @@ function onOwnPost(
     return { ok: true, value: "gone" };
   }
   return { ok: false, problem: problemOf(answer.error, "signed") };
+}
+
+/** What a deletion did. `gone` says that nothing has the id any more, which is what the person asked for. */
+function deletedOf(
+  answer: { readonly ok: true } | { readonly ok: false; readonly error: ApiError },
+  gone: "post_not_found" | "story_not_found",
+): Outcome<null> {
+  if (answer.ok) return { ok: true, value: null };
+  const { error } = answer;
+  if (error.kind === "problem" && error.is(gone)) return { ok: true, value: null };
+  const lost = error.kind === "problem" && error.is("organisation_not_found");
+  return {
+    ok: false,
+    problem: lost ? { kind: "voice", why: "delete" } : problemOf(error, "signed"),
+  };
 }
 
 function readersOf(

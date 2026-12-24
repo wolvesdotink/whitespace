@@ -100,7 +100,8 @@ function sendStory(client: ApiClient, story: SignedStory, signal: AbortSignal | 
 }
 
 /**
- * Deletes one of the caller's stories. The hub answers a story it deleted
+ * Deletes one of the caller's stories, or with `organisation` one of that
+ * organisation's, whoever published it. The hub answers a story it deleted
  * before as it answers the first time, so a retry after a lost answer
  * succeeds.
  */
@@ -108,10 +109,14 @@ export async function deleteStory(options: {
   readonly client: ApiClient;
   /** Hex. */
   readonly storyId: string;
+  /** Hex. */
+  readonly organisation?: string;
   readonly signal?: AbortSignal;
 }): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: ApiError }> {
+  const { organisation } = options;
   const answer = await options.client.delete("/stories/{story_id}", {
     path: { story_id: options.storyId },
+    ...(organisation !== undefined && { query: { organisation } }),
     ...(options.signal !== undefined && { signal: options.signal }),
   });
   return answer.ok ? { ok: true } : { ok: false, error: answer.error };
