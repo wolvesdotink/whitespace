@@ -1,5 +1,6 @@
 //! Changing an account's root key: the old and the new root key state
-//! together that the new one takes over, and which devices go on.
+//! together that the new one takes over, and which devices go on. An
+//! organisation that lost the old one states it with the new one alone.
 
 use ws_crypto::{ContentHash, Signature, SigningContext, SigningKey, VerifyingKey};
 
@@ -95,7 +96,7 @@ impl RootKeyChange {
     ///   [`MAX_ROOT_KEY_CHANGE_DEVICES`] devices or too many extensions.
     /// - [`Error::Signing`] if signing fails.
     pub fn sign(
-        mut fields: RootKeyChangeFields,
+        fields: RootKeyChangeFields,
         old_root_key: &SigningKey,
         new_root_key: &SigningKey,
     ) -> Result<SignedRootKeyChange, Error> {
@@ -104,16 +105,7 @@ impl RootKeyChange {
             return Err(Error::UnsupportedAlgorithm);
         }
         let (old, new) = (old_root_key.verifying_key(), new_root_key.verifying_key());
-        let zeros = |hash: &ContentHash| *hash.as_bytes() == [0; 32];
-        if old == new || fields.previous_change.as_ref().is_some_and(zeros) {
-            return Err(Error::Malformed);
-        }
-        if fields.devices.len() > MAX_ROOT_KEY_CHANGE_DEVICES {
-            return Err(Error::OverLimit);
-        }
-        fields.devices.sort_by_key(|(key_id, _)| *key_id);
-        check_devices(&fields.devices)?;
-        fields.extensions = normalize_extensions(fields.extensions)?;
+        let fields = normalized(fields, old, new)?;
         let accepted = accepted_bytes(&fields, old, new)?;
         let acceptance = new_root_key
             .sign(&ROOT_KEY_ACCEPTANCE_CONTEXT, &accepted)
@@ -152,6 +144,26 @@ impl RootKeyChange {
     pub fn to_payload_bytes(&self) -> Result<Vec<u8>, Error> {
         envelope::payload_bytes(self)
     }
+}
+
+/// `fields` in the order the payload has, for a signature about `old` and
+/// `new`. The errors are those of [`RootKeyChange::sign`].
+fn normalized(
+    mut fields: RootKeyChangeFields,
+    old: &VerifyingKey,
+    new: &VerifyingKey,
+) -> Result<RootKeyChangeFields, Error> {
+    let zeros = |hash: &ContentHash| *hash.as_bytes() == [0; 32];
+    if old == new || fields.previous_change.as_ref().is_some_and(zeros) {
+        return Err(Error::Malformed);
+    }
+    if fields.devices.len() > MAX_ROOT_KEY_CHANGE_DEVICES {
+        return Err(Error::OverLimit);
+    }
+    fields.devices.sort_by_key(|(key_id, _)| *key_id);
+    check_devices(&fields.devices)?;
+    fields.extensions = normalize_extensions(fields.extensions)?;
+    Ok(fields)
 }
 
 /// Checks that the key ids of `devices` strictly ascend and that at least
@@ -224,6 +236,53 @@ fn read_root_key(r: &mut Reader<'_>) -> Result<VerifyingKey, Error> {
     VerifyingKey::from_bytes(bytes).map_err(|_| Error::Malformed)
 }
 
+/// Reads what [`write_before_acceptance`] writes, without extensions yet.
+fn read_before_acceptance(
+    r: &mut Reader<'_>,
+) -> Result<(RootKeyChangeFields, VerifyingKey, VerifyingKey), Error> {
+    if r.u8()? != ROOT_KEY_CHANGE_VERSION {
+        return Err(Error::UnknownVersion);
+    }
+    let audience = Audience::from_bytes(r.array()?);
+    let account = AccountId::from_bytes(r.array()?);
+    let old_root_key = read_root_key(r)?;
+    let new_root_key = read_root_key(r)?;
+    if old_root_key == new_root_key {
+        return Err(Error::Malformed);
+    }
+    let previous: [u8; 32] = r.array()?;
+    let previous_change = if previous == [0; 32] {
+        None
+    } else {
+        Some(ContentHash::from_bytes(&previous).map_err(|_| Error::Malformed)?)
+    };
+    let signed_at = UnixTime::from_secs(r.u64()?);
+    let count = usize::from(r.u16()?);
+    if count > MAX_ROOT_KEY_CHANGE_DEVICES {
+        return Err(Error::OverLimit);
+    }
+    let mut devices = Vec::with_capacity(count);
+    for _ in 0..count {
+        let key_id = KeyId::from_bytes(r.array()?);
+        let state = match r.u8()? {
+            1 => DeviceState::GoesOn,
+            2 => DeviceState::Ended,
+            _ => return Err(Error::Malformed),
+        };
+        devices.push((key_id, state));
+    }
+    check_devices(&devices)?;
+    let fields = RootKeyChangeFields {
+        account,
+        audience,
+        previous_change,
+        signed_at,
+        devices,
+        extensions: Vec::new(),
+    };
+    Ok((fields, old_root_key, new_root_key))
+}
+
 impl Sealed for RootKeyChange {}
 
 impl Codec for RootKeyChange {
@@ -235,52 +294,14 @@ impl Codec for RootKeyChange {
 
     fn read_payload(bytes: &[u8]) -> Result<Self, Error> {
         let mut r = Reader::new(bytes);
-        if r.u8()? != ROOT_KEY_CHANGE_VERSION {
-            return Err(Error::UnknownVersion);
-        }
-        let audience = Audience::from_bytes(r.array()?);
-        let account = AccountId::from_bytes(r.array()?);
-        let old_root_key = read_root_key(&mut r)?;
-        let new_root_key = read_root_key(&mut r)?;
-        if old_root_key == new_root_key {
-            return Err(Error::Malformed);
-        }
-        let previous: [u8; 32] = r.array()?;
-        let previous_change = if previous == [0; 32] {
-            None
-        } else {
-            Some(ContentHash::from_bytes(&previous).map_err(|_| Error::Malformed)?)
-        };
-        let signed_at = UnixTime::from_secs(r.u64()?);
-        let count = usize::from(r.u16()?);
-        if count > MAX_ROOT_KEY_CHANGE_DEVICES {
-            return Err(Error::OverLimit);
-        }
-        let mut devices = Vec::with_capacity(count);
-        for _ in 0..count {
-            let key_id = KeyId::from_bytes(r.array()?);
-            let state = match r.u8()? {
-                1 => DeviceState::GoesOn,
-                2 => DeviceState::Ended,
-                _ => return Err(Error::Malformed),
-            };
-            devices.push((key_id, state));
-        }
-        check_devices(&devices)?;
+        let (mut fields, old_root_key, new_root_key) = read_before_acceptance(&mut r)?;
         let signature_len = ROOT_KEY_ALGORITHM.signature_len();
         let acceptance = read_tagged(&mut r, signature_len, ML_DSA_87_SIGNATURE_TAG)?;
         let acceptance = Signature::from_bytes(acceptance).map_err(|_| Error::Malformed)?;
-        let extensions = read_extensions(&mut r)?;
+        fields.extensions = read_extensions(&mut r)?;
         r.finish()?;
         Ok(Self {
-            fields: RootKeyChangeFields {
-                account,
-                audience,
-                previous_change,
-                signed_at,
-                devices,
-                extensions,
-            },
+            fields,
             old_root_key,
             new_root_key,
             acceptance,
@@ -334,5 +355,121 @@ impl Signed<RootKeyChange> {
             .verify(&ROOT_KEY_ACCEPTANCE_CONTEXT, &accepted, &change.acceptance)
             .map_err(|_| Error::BadSignature)?;
         Ok(Verified::new(self.clone(), change))
+    }
+}
+
+/// The statement of an organisation that lost its root key: a new one, which
+/// signs this alone, takes over the account, and which voice keys go on.
+///
+/// It shows that whoever made it holds the new root key, and nothing about the
+/// old one. So a verifier never takes it by itself: see section 20.6 of
+/// `docs/protocol/identity.md`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootKeyReplacement {
+    /// Devices sorted by key id, extensions by type.
+    fields: RootKeyChangeFields,
+    old_root_key: VerifyingKey,
+    new_root_key: VerifyingKey,
+}
+
+/// A root key replacement envelope that has not been verified.
+pub type SignedRootKeyReplacement = Signed<RootKeyReplacement>;
+
+/// A root key replacement whose signature, account, audience and time have
+/// been verified.
+pub type VerifiedRootKeyReplacement = Verified<RootKeyReplacement>;
+
+impl RootKeyReplacement {
+    /// Signs with `new_root_key` that it takes the place of `old_root_key`.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`RootKeyChange::sign`].
+    pub fn sign(
+        fields: RootKeyChangeFields,
+        old_root_key: &VerifyingKey,
+        new_root_key: &SigningKey,
+    ) -> Result<SignedRootKeyReplacement, Error> {
+        if old_root_key.algorithm() != ROOT_KEY_ALGORITHM {
+            return Err(Error::UnsupportedAlgorithm);
+        }
+        let new = new_root_key.verifying_key();
+        let replacement = Self {
+            fields: normalized(fields, old_root_key, new)?,
+            old_root_key: old_root_key.clone(),
+            new_root_key: new.clone(),
+        };
+        envelope::sign(&replacement, new_root_key)
+    }
+
+    /// As [`RootKeyChange::fields`].
+    pub fn fields(&self) -> &RootKeyChangeFields {
+        &self.fields
+    }
+
+    /// The root key that was lost.
+    pub fn old_root_key(&self) -> &VerifyingKey {
+        &self.old_root_key
+    }
+
+    /// The root key that takes over, the signer.
+    pub fn new_root_key(&self) -> &VerifyingKey {
+        &self.new_root_key
+    }
+}
+
+impl Sealed for RootKeyReplacement {}
+
+impl Codec for RootKeyReplacement {
+    fn write_payload(&self, w: &mut Writer) -> Result<(), Error> {
+        write_before_acceptance(&self.fields, &self.old_root_key, &self.new_root_key, w)?;
+        write_extensions(&self.fields.extensions, w)
+    }
+
+    fn read_payload(bytes: &[u8]) -> Result<Self, Error> {
+        let mut r = Reader::new(bytes);
+        let (mut fields, old_root_key, new_root_key) = read_before_acceptance(&mut r)?;
+        fields.extensions = read_extensions(&mut r)?;
+        r.finish()?;
+        Ok(Self {
+            fields,
+            old_root_key,
+            new_root_key,
+        })
+    }
+}
+
+impl Structure for RootKeyReplacement {
+    const STRUCTURE_TYPE: StructureType = StructureType::RootKeyReplacement;
+}
+
+impl Signed<RootKeyReplacement> {
+    /// Verifies the envelope with the new root key it names itself, and
+    /// checks, in this order, that it is for `account`, that it names
+    /// `audience` and that it is not dated in the future. Whether the
+    /// organisation made it, only the person or the website can say.
+    ///
+    /// # Errors
+    ///
+    /// The envelope and payload errors as for
+    /// [`SignedDeviceCertificate::verify`](super::SignedDeviceCertificate),
+    /// then [`Error::WrongAccount`], [`Error::WrongAudience`] and
+    /// [`Error::NotYetValid`].
+    pub fn verify(
+        &self,
+        account: &AccountId,
+        audience: &Audience,
+        now: UnixTime,
+    ) -> Result<VerifiedRootKeyReplacement, Error> {
+        let named = envelope::read_unverified(self)?.new_root_key;
+        let replacement = envelope::open(self, &named)?;
+        if replacement.fields.account != *account {
+            return Err(Error::WrongAccount);
+        }
+        if replacement.fields.audience != *audience {
+            return Err(Error::WrongAudience);
+        }
+        check_not_future(replacement.fields.signed_at, now)?;
+        Ok(Verified::new(self.clone(), replacement))
     }
 }

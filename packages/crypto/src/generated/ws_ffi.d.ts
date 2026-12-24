@@ -426,6 +426,10 @@ export class RootKey {
      */
     phrase(): Uint8Array;
     /**
+     * Signs that this root key takes the place of the lost `old_root_key`.
+     */
+    replaceLost(account: Uint8Array | number[], hub_root_key: Uint8Array | number[], old_root_key: Uint8Array | number[], previous_change: Uint8Array | number[] | null | undefined, keep: Uint8Array[], end: Uint8Array[], signed_at: number): Uint8Array;
+    /**
      * The body of `POST /identity/reservations`.
      */
     reservationBody(): string;
@@ -958,6 +962,10 @@ export class ViewerState {
      */
     knowsRevocation(account: Uint8Array | number[], device_key_id: Uint8Array | number[]): boolean;
     /**
+     * When the last replacement of a lost root key was signed, if any.
+     */
+    lostKeyReplacedAt(account: Uint8Array | number[]): number | undefined;
+    /**
      * A new state for the hub `hub_root_key`.
      */
     constructor(hub_root_key: Uint8Array | number[]);
@@ -965,6 +973,11 @@ export class ViewerState {
      * Pins the account's own root key.
      */
     pinOwnRootKey(account: Uint8Array | number[], root_key: Uint8Array | number[]): void;
+    /**
+     * Pins the root key of an organisation that replaced a lost one, if it
+     * is `agreed`.
+     */
+    pinReplacedRootKey(account: Uint8Array | number[], envelope: Uint8Array | number[], changes: Uint8Array[], agreed: Uint8Array | number[], system_time: number): number;
     /**
      * Pins a root key from a root key statement and the root key changes
      * served with it.
@@ -993,6 +1006,10 @@ export class ViewerState {
      * When the change that replaced the root key was signed, if one did.
      */
     rootKeyReplacedAt(account: Uint8Array | number[], root_key: Uint8Array | number[]): number | undefined;
+    /**
+     * The root key that a root key statement names.
+     */
+    statedRootKey(account: Uint8Array | number[], envelope: Uint8Array | number[], system_time: number): Uint8Array;
     /**
      * Verifies a published comment.
      */
@@ -1222,6 +1239,7 @@ export interface InitOutput {
     readonly rootkey_generate: () => [number, number, number];
     readonly rootkey_keyId: (a: number) => [number, number];
     readonly rootkey_phrase: (a: number) => any;
+    readonly rootkey_replaceLost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
     readonly rootkey_reservationBody: (a: number) => [number, number];
     readonly rootkey_restore: (a: number, b: number) => [number, number, number];
     readonly rootkey_revokeDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
@@ -1325,14 +1343,17 @@ export interface InitOutput {
     readonly viewerstate_exportForDeviceStorage: (a: number) => [number, number];
     readonly viewerstate_keyStandings: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly viewerstate_knowsRevocation: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly viewerstate_lostKeyReplacedAt: (a: number, b: number, c: number) => [number, number, number, number];
     readonly viewerstate_new: (a: number, b: number) => [number, number, number];
     readonly viewerstate_pinOwnRootKey: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly viewerstate_pinReplacedRootKey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly viewerstate_pinRootKey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly viewerstate_pinnedRootKey: (a: number, b: number, c: number) => [number, number, number, number];
     readonly viewerstate_restore: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly viewerstate_rootKeyChanges: (a: number, b: number, c: number) => [number, number, number, number];
     readonly viewerstate_rootKeyChangesNaming: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_rootKeyReplacedAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly viewerstate_statedRootKey: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly viewerstate_verifyDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number, number];
     readonly viewerstate_verifyOwnComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];

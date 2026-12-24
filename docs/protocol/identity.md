@@ -165,7 +165,7 @@ None to the formats. `AccountId` stays 16 bytes. Storage section 12 now refers t
 
 | Key | Parameter set | Held by | Signs |
 |---|---|---|---|
-| root key | ML-DSA-87 | the account holder | device certificates, device revocations, root key changes, account deletions |
+| root key | ML-DSA-87 | the account holder | device certificates, device revocations, root key changes, root key replacements of an organisation, account deletions |
 | device key | ML-DSA-65 | one device | sign-outs, API requests, media manifests (storage section 8), posts (posts protocol, section 6) |
 
 Rules:
@@ -382,6 +382,7 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 21 | account deletion | root key | ML-DSA-87 | `whitespace/identity/v1/account-deletion` |
 | 22 | export header | hub directory key | ML-DSA-65 | `whitespace/identity/v1/export-header` |
 | 23 | receiving key | device key | ML-DSA-65 | `whitespace/identity/v1/receiving-key` |
+| 24 | root key replacement | an organisation's new root key | ML-DSA-87 | `whitespace/identity/v1/root-key-replacement` |
 | 32 | post | device key | ML-DSA-65 | `whitespace/posts/v1/post` |
 | 33 | publication record | hub media key | ML-DSA-65 | `whitespace/posts/v1/publication` |
 | 34 | story | device key | ML-DSA-65 | `whitespace/posts/v1/story` |
@@ -394,7 +395,7 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 80 | terms signature | device key | ML-DSA-65 | `whitespace/collaborations/v1/terms-signature` |
 | none | signed request | device key | ML-DSA-65 | `whitespace/identity/v1/api-request` |
 
-Codes 1 to 6 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 64 and 65 are defined in the comments protocol, `docs/protocol/comments.md`, which reserves codes up to 79 (its section 6.2). Code 80 is defined in the collaborations protocol, `docs/protocol/collaborations.md`, which reserves codes up to 95 (its section 7). Codes 16 to 31 are for identity structures. 19 is the MLS key certificate, defined in `docs/protocol/messaging.md` section 5.2. 20 is the root key change of section 9.6, whose inner signature has the context `whitespace/identity/v1/root-key-acceptance` and no type code. 22 is the export header of section 10.9, the one identity structure a hub key signs. 23 is the receiving key of section 20.3; codes 24 to 31 are not assigned. No other protocol may use a context string that starts with `whitespace/identity/`.
+Codes 1 to 6 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 64 and 65 are defined in the comments protocol, `docs/protocol/comments.md`, which reserves codes up to 79 (its section 6.2). Code 80 is defined in the collaborations protocol, `docs/protocol/collaborations.md`, which reserves codes up to 95 (its section 7). Codes 16 to 31 are for identity structures. 19 is the MLS key certificate, defined in `docs/protocol/messaging.md` section 5.2. 20 is the root key change of section 9.6, whose inner signature has the context `whitespace/identity/v1/root-key-acceptance` and no type code. 22 is the export header of section 10.9, the one identity structure a hub key signs. 23 is the receiving key of section 20.3 and 24 the root key replacement of section 20.6; codes 25 to 31 are not assigned. No other protocol may use a context string that starts with `whitespace/identity/`.
 
 Every purpose outside MLS uses a nonempty FIPS 204 context string, so a signature for MLS cannot verify for another purpose and the reverse (see `ws_crypto::SigningContext`). A device key signs nine kinds of message: manifests, posts, stories, comments, terms of collaborations, sign-outs, requests, MLS key certificates and receiving keys. The hub media key signs three: derivations (storage section 9, which the reference hub does not sign yet), publication records and comment records (comments section 7). Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
@@ -497,6 +498,7 @@ A device that signs out SHOULD send the sign-out to the hub and then delete its 
 | device revocation | the account's root key | any one device key of the account |
 | sign-out | a device key | that device key only |
 | root key change | the account's old and new root key | every device key that it does not list as going on (section 9.6) |
+| root key replacement, of an organisation only | the account's new root key | every voice key that it does not list as going on (section 20.6) |
 | account deletion | the account's root key | every device key of the account, and the account (section 9.5) |
 
 The hub cannot revoke a device key in the sense of this section. It can refuse requests from any key, which is availability and is in its hands anyway.
@@ -967,9 +969,10 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | path | 1 to 2048 bytes |
 | raw query | 0 to 4096 bytes |
 | query pairs | 0 to 128 |
-| device keys listed in a root key change | 1 to 1024 |
-| root key changes of an account | 32, one a year for a working life. A change that lists ten devices takes 15 KB, and 32 of the largest ones 1.8 MB, extensions included |
-| age of a root key change when it is recorded | 86400 seconds, plus the skew |
+| device keys listed in a root key change or replacement | 1 to 1024 |
+| voice keys of an organisation that no change or replacement has ended | 1024 |
+| root key changes of an account | 32, one a year for a working life. A change that lists ten devices takes 15 KB, and 32 of the largest ones 1.8 MB, extensions included. Replacements count, and of an organisation's 32 places the last 8 are for them alone (section 20.6) |
+| age of a root key change or replacement when it is recorded | 86400 seconds, plus the skew |
 | a device key is new | 1209600 seconds (14 days) |
 | clock skew | 300 seconds |
 | replay record lifetime | until the replay clock passes the request time plus 300 seconds |
@@ -1003,7 +1006,7 @@ This document uses the codes of storage section 18 and adds five. An implementat
 | `not_yet_valid` | a time lies more than the allowed skew in the future |
 | `expired` | a request's or account deletion's time lies more than the allowed skew in the past; a root key change reached the hub more than a day and the skew after it was signed |
 | `wrong_account` | a structure or request names another account than expected; also a device revocation for a key that is not a device key of the signing account |
-| `wrong_audience` | an account deletion or a root key change names another hub than the one that verifies it |
+| `wrong_audience` | an account deletion, a root key change or a root key replacement names another hub than the one that verifies it |
 | `broken_chain` | a root key change does not follow the account's recorded changes |
 | `device_too_new` | the device that asks is new, and what it asks for needs one that is not |
 | `device_paused` | a waiting revocation pauses the device key that signed the request |
@@ -1020,7 +1023,7 @@ The file is JSON with these members:
 
 - `keys`: the signing keys by name, as in the storage vectors: `algorithm`, `seed`, `verifying_key` and `key_id`. The key `hub` stands for the hub root key, whose key id is the audience.
 - `accounts`: account ids by name, in hex.
-- `envelopes`: certificate, revocation, sign-out, root key change and account deletion cases. Each has `envelope` (hex), `verify_as` (`device-certificate`, `device-revocation`, `sign-out`, `root-key-change` or `account-deletion`), `key` (the expected signer), `account` (the expected account, by name), `now`, a root key change or account deletion case also `audience_key` (the name of the key whose key id is the verifier's audience), and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the envelope and every parsed field.
+- `envelopes`: certificate, revocation, sign-out, root key change, root key replacement and account deletion cases. Each has `envelope` (hex), `verify_as` (`device-certificate`, `device-revocation`, `sign-out`, `root-key-change`, `root-key-replacement` or `account-deletion`), `key` (the expected signer), `account` (the expected account, by name), `now`, a root key change, root key replacement or account deletion case also `audience_key` (the name of the key whose key id is the verifier's audience), and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the envelope and every parsed field.
 - `queries`: raw query strings with either their canonical pairs, each a list of the name and the value in hex, or the error.
 - `requests`: signed request cases. Each has `headers` (every value of the `Whitespace-Signature` header the request carries, so none or two are possible), `method`, `path`, `query` (raw, without the `?`), `body` (hex), `audience_key` (the name of the key whose key id is the server's audience), `key` (the name of the device key the server looked up), `account` (by name), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", ...}` with the account, key id, time, nonce and the canonical form in hex.
 
@@ -1077,7 +1080,7 @@ The messaging backup, once it exists, follows messaging section 11.2.
 
 ## 20. An organisation's account
 
-[Decision 0007](../decisions/0007-organisation-voice.md) says why an organisation has an account and why its members share one key. This section says what a hub and an app do differently for such an account. A verifier does nothing differently: a post in an organisation's voice verifies like a person's.
+[Decision 0007](../decisions/0007-organisation-voice.md) says why an organisation has an account and why its members share one key. This section says what a hub and an app do differently for such an account. A verifier checks a post in an organisation's voice like a person's. The one difference is a root key that the organisation lost (section 20.6).
 
 ### 20.1 The account and its keys
 
@@ -1183,3 +1186,32 @@ What the code does not show:
 - Whether the organisation's own root key is the right one. A device that gets its first key of an organisation has no root key of it pinned and takes the one that the directory shows. A dishonest hub can give it keys of its own making there. What the device then publishes does not verify for a reader who pinned the real root key.
 
 Rejected alternative: a code of both root keys, as messengers show one for each conversation. The recipient would have to know which owner or admin shares, and pick theirs.
+
+### 20.6 Changing and replacing the root key
+
+**A planned change** is the root key change of section 9.6. The voice keys stand where a person's device keys do.
+
+**A replacement** is for an organisation whose owners have all lost the root key, or whose root key a thief changed. Structure type 24, signed by the new root key alone. The payload is that of section 9.6 without the acceptance: version, audience, account, old root key, new root key, previous change, signed at, the devices and the extension list, with the same rules and the same errors. It is 5277 bytes, 33 more for each voice key listed, and the extension list.
+
+It proves that whoever made it holds the new root key, and nothing about the holder of the old one. That is why it has a type of its own: a verifier that takes it for a root key change would let the hub replace the root key of anybody.
+
+Verifying, with the account and the audience the verifier expects:
+
+1. Parse the payload and verify the envelope by storage section 6.2 as structure type 24, with the new root key that the payload names.
+2. The account differs: `wrong_account`. The audience differs: `wrong_audience`.
+3. Signed at more than 300 seconds after the current time: `not_yet_valid`.
+
+What a verifier does with one that verifies is in directory section 8.7.
+
+**What the hub does.** It takes either in a request that an owner of the organisation signed with a device key of their own account. The device MUST be neither new (section 9.7), `device_too_new`, nor paused. The hub MUST refuse a replacement for a person's account, as if it knew no such account. For a replacement, the organisation's website MUST show the code of the new root key at that time. Then the atomic step of section 9.6 holds, with these differences:
+
+- The request's signer is a device of an owner, so step 3 asks for the role in place of the list.
+- The list MUST hold every voice key of the account that no earlier change ended, and the current voice key MUST go on. So whoever changes the root key cannot take the old posts of the organisation away from its readers by leaving out the key that signed them, and the organisation always has a voice key that works. The rest are listed as ended.
+- It refuses a planned change with `over_limit` once the account has 24 changes, replacements included. So a thief cannot use up all 32 places with planned changes and leave none for the way back. Rejected: a time between two planned changes, which would also keep an owner from changing the root key again after a mistake.
+- It approves no further voice key, `over_limit`, while the account has 1024 that no change ended, revoked ones included. So the list always has room for all of them, and after a replacement, which ends all but one, for new ones.
+
+It takes effect at once, and the hub tells every owner and admin of either.
+
+**After a theft.** A thief with an unlocked device of an owner can make a planned change A from the root key to their own. The way back is a replacement B: its old root key is the thief's, its previous change is A, and it lists the voice keys that the thief added as ended, except the current one, which the owner's app replaces next. For every app that took B, no change or certificate counts any more that the thief's root key or the one before it signs afterwards. An honest hub records nothing from them. A revocation that one of them could make before B still verifies for the voice keys that B ends, with whatever time R the hub names, so against a dishonest hub B does not settle how much of what those keys signed still counts. A second change that the thief signs after A names the same previous change as B, and the hub records one of the two. A change that names B as the one before it needs the signature of B's new root key.
+
+Decision: a type of its own, with the fields of a change. Rejected alternatives: a root key change with an empty acceptance or a flag, which every reader of type 20 would have to refuse by a rule instead of by its type; the signature of the current voice key beside it, because that key can be lost too and former editors have it.

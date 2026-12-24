@@ -168,6 +168,35 @@ pub fn root_key_change(
     hub: &str,
     devices: &[(&str, u8)],
 ) -> Vec<u8> {
+    let mut p = change_payload([old, new], previous, signed, hub, devices);
+    let accepted = [p.as_slice(), &[0]].concat();
+    let acceptance = dkey(new).sign_deterministic(&ROOT_KEY_ACCEPTANCE_CONTEXT, &accepted);
+    p.extend(acceptance.unwrap().as_bytes());
+    p.push(0);
+    envelope(StructureType::RootKeyChange, p, old)
+}
+
+/// A root key replacement envelope by identity section 20.6, as
+/// [`root_key_change`] and signed by `new` alone.
+pub fn root_key_replacement(
+    keys: [&str; 2],
+    previous: Option<&[u8]>,
+    signed: u64,
+    devices: &[(&str, u8)],
+) -> Vec<u8> {
+    let mut p = change_payload(keys, previous, signed, "hub-root", devices);
+    p.push(0);
+    envelope(StructureType::RootKeyReplacement, p, keys[1])
+}
+
+/// What the payloads of both begin with.
+fn change_payload(
+    [old, new]: [&str; 2],
+    previous: Option<&[u8]>,
+    signed: u64,
+    hub: &str,
+    devices: &[(&str, u8)],
+) -> Vec<u8> {
     let mut p = vec![1];
     p.extend(dkey_id(hub));
     p.extend(ACCOUNT);
@@ -182,11 +211,7 @@ pub fn root_key_change(
         p.extend(key_id);
         p.push(state);
     }
-    let accepted = [p.as_slice(), &[0]].concat();
-    let acceptance = dkey(new).sign_deterministic(&ROOT_KEY_ACCEPTANCE_CONTEXT, &accepted);
-    p.extend(acceptance.unwrap().as_bytes());
-    p.push(0);
-    envelope(StructureType::RootKeyChange, p, old)
+    p
 }
 
 /// A key standing payload by section 7.2, with no extensions.

@@ -93,6 +93,10 @@ codes! {
     RevocationMismatch => "revocation_mismatch",
     /// The directory names another root key than the one pinned.
     RootKeyChanged => "root_key_changed",
+    /// The root key changes lead to the statement's root key, but one of them
+    /// is an organisation's replacement of a key it lost, which nobody agreed
+    /// to yet.
+    RootKeyReplaced => "root_key_replaced",
     /// The root key changes served for an account do not form one chain that
     /// leads to its root key.
     BrokenChain => "broken_chain",
@@ -234,6 +238,7 @@ impl From<ws_protocol::Error> for ClientError {
             E::WrongAccount => ErrorCode::WrongAccount,
             E::RevocationMismatch => ErrorCode::RevocationMismatch,
             E::RootKeyChanged => ErrorCode::RootKeyChanged,
+            E::RootKeyReplaced => ErrorCode::RootKeyReplaced,
             E::BrokenChain => ErrorCode::BrokenChain,
             E::RoleConflict => ErrorCode::RoleConflict,
             E::ClockWentBack => ErrorCode::ClockWentBack,
@@ -342,6 +347,7 @@ mod tests {
             E::WrongAccount,
             E::RevocationMismatch,
             E::RootKeyChanged,
+            E::RootKeyReplaced,
             E::BrokenChain,
             E::RoleConflict,
             E::ClockWentBack,

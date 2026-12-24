@@ -30,6 +30,7 @@ export const errorCodes = [
   "wrong_account",
   "revocation_mismatch",
   "root_key_changed",
+  "root_key_replaced",
   "broken_chain",
   "role_conflict",
   "clock_went_back",

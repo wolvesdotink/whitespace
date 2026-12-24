@@ -17,6 +17,8 @@
 //! - [`SignOut`]: a device key revokes itself.
 //! - [`RootKeyChange`]: the old and the new root key state that the new one
 //!   takes over the account, and which devices go on.
+//! - [`RootKeyReplacement`]: the new root key of an organisation that lost
+//!   its old one states the same alone.
 //! - [`AccountDeletion`]: the root key asks one hub to delete the account.
 //! - [`ExportHeader`]: the hub directory key states which sealed export it
 //!   sends to which device, for which request.
@@ -156,5 +158,6 @@ pub use revocation::{
 };
 pub use root_key_change::{
     DeviceState, ROOT_KEY_ACCEPTANCE_CONTEXT, ROOT_KEY_CHANGE_VERSION, RootKeyChange,
-    RootKeyChangeFields, SignedRootKeyChange, VerifiedRootKeyChange,
+    RootKeyChangeFields, RootKeyReplacement, SignedRootKeyChange, SignedRootKeyReplacement,
+    VerifiedRootKeyChange, VerifiedRootKeyReplacement,
 };

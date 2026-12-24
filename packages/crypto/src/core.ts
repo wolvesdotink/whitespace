@@ -971,6 +971,15 @@ export interface RootKeyChange {
 }
 
 /**
+ * What `RootKey.replaceLost` signs: a `RootKeyChange` of an organisation, with
+ * its voice keys for devices, that the lost root key does not sign.
+ */
+export interface RootKeyReplacement extends Omit<RootKeyChange, "newRootKey"> {
+  /** The encoded root key that was lost. */
+  readonly oldRootKey: Uint8Array;
+}
+
+/**
  * An account root key. It reserves the account, certifies device keys and
  * revokes them. Its secret stays in WebAssembly memory: the only ways out are
  * `exportForDeviceStorage` and `phrase`.
@@ -1054,6 +1063,25 @@ export class RootKey {
         input.account,
         input.hubRootKey,
         input.newRootKey.#key,
+        input.previous ?? undefined,
+        [...input.keep],
+        [...input.end],
+        time,
+      ),
+    );
+  }
+
+  /**
+   * Signs, with this root key alone, that it takes the place of the lost one
+   * of an organisation (identity protocol section 20.6). Returns the envelope.
+   */
+  replaceLost(input: RootKeyReplacement): Uint8Array {
+    const time = unixSeconds(input.signedAt);
+    return call(() =>
+      this.#key.replaceLost(
+        input.account,
+        input.hubRootKey,
+        input.oldRootKey,
         input.previous ?? undefined,
         [...input.keep],
         [...input.end],
@@ -1704,8 +1732,9 @@ export class ViewerState {
    * Pins the root key of `account` from a root key statement, or follows
    * `changes`, the root key changes the hub served with it, from the pin
    * (directory protocol section 8.6). Without them, a statement that names
-   * another root key than the pinned one fails with `root_key_changed`.
-   * Returns when the hub signed the statement.
+   * another root key than the pinned one fails with `root_key_changed`, and
+   * with a replacement of a lost key that the pin does not have, it fails with
+   * `root_key_replaced`. Returns when the hub signed the statement.
    */
   pinRootKey(
     account: Uint8Array,
@@ -1714,6 +1743,43 @@ export class ViewerState {
   ): UnixSeconds {
     const now = this.#now();
     return unixSeconds(call(() => this.#state.pinRootKey(account, envelope, [...changes], now)));
+  }
+
+  /**
+   * As `pinRootKey`, and takes a replacement of a lost root key that leads to
+   * `agreed` (directory protocol section 8.7). Only for an organisation.
+   *
+   * `agreed` is the root key whose code the person compared with the website,
+   * kept from when they were asked. `statedRootKey` of the same `envelope`
+   * agrees without asking: pass it only where this device never kept a pin of
+   * the organisation. A statement that names another root key fails with
+   * `root_key_replaced`.
+   */
+  pinReplacedRootKey(
+    account: Uint8Array,
+    envelope: Uint8Array,
+    changes: readonly Uint8Array[],
+    agreed: Uint8Array,
+  ): UnixSeconds {
+    const now = this.#now();
+    return unixSeconds(
+      call(() => this.#state.pinReplacedRootKey(account, envelope, [...changes], agreed, now)),
+    );
+  }
+
+  /** The root key that a root key statement of `account` names, to show its code. Pins nothing. */
+  statedRootKey(account: Uint8Array, envelope: Uint8Array): Uint8Array {
+    const now = this.#now();
+    return call(() => this.#state.statedRootKey(account, envelope, now));
+  }
+
+  /**
+   * When the pinned chain last replaced a lost root key, or `null`. Whoever
+   * made the replacement chose this time, so it can lie before the real one.
+   */
+  lostKeyReplacedAt(account: Uint8Array): UnixSeconds | null {
+    const at = call(() => this.#state.lostKeyReplacedAt(account));
+    return at === undefined ? null : unixSeconds(at);
   }
 
   /** Pins the viewer's own root key, which it knows first hand. */

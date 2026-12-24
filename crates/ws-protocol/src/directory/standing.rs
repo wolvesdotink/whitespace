@@ -8,13 +8,14 @@ use crate::{
     AccountId, Error, KeyId, UnixTime,
     codec::{Reader, Writer, narrow},
     directory::{
-        HubKeyRole, HubKeyStanding, HubKeyring, RootKeyPins, check_fresh, root_key::follow_device,
+        HubKeyRole, HubKeyStanding, HubKeyring, RootKeyPins, RootKeyStep, check_fresh,
+        root_key::follow_device,
     },
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     identity::{
-        SignedDeviceCertificate, SignedDeviceRevocation, SignedRootKeyChange, SignedSignOut,
-        VerifiedDeviceCertificate, VerifiedDeviceRevocation, VerifiedRootKeyChange,
-        VerifiedSignOut,
+        SignedDeviceCertificate, SignedDeviceRevocation, SignedRootKeyChange,
+        SignedRootKeyReplacement, SignedSignOut, VerifiedDeviceCertificate,
+        VerifiedDeviceRevocation, VerifiedSignOut,
     },
     ids::check_not_future,
     limits::MAX_ENVELOPE_LEN,
@@ -37,6 +38,8 @@ pub enum Revocation {
     SignOut(SignedSignOut),
     /// A root key change that ended the device key, structure type 20.
     RootKeyChange(SignedRootKeyChange),
+    /// A root key replacement that ended the device key, structure type 24.
+    RootKeyReplacement(SignedRootKeyReplacement),
 }
 
 impl Revocation {
@@ -46,7 +49,7 @@ impl Revocation {
     /// # Errors
     ///
     /// The errors of [`Signed::from_bytes`], and
-    /// [`Error::WrongStructureType`] if it is none of the three.
+    /// [`Error::WrongStructureType`] if it is none of the four.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         // The layout does not depend on the structure type, so parse it
         // once and look at the type afterwards.
@@ -59,6 +62,9 @@ impl Revocation {
             c if c == StructureType::RootKeyChange.code() => {
                 Ok(Self::RootKeyChange(SignedRootKeyChange::from_bytes(bytes)?))
             }
+            c if c == StructureType::RootKeyReplacement.code() => Ok(Self::RootKeyReplacement(
+                SignedRootKeyReplacement::from_bytes(bytes)?,
+            )),
             _ => Err(Error::WrongStructureType),
         }
     }
@@ -69,6 +75,7 @@ impl Revocation {
             Self::Device(r) => r.as_bytes(),
             Self::SignOut(s) => s.as_bytes(),
             Self::RootKeyChange(c) => c.as_bytes(),
+            Self::RootKeyReplacement(r) => r.as_bytes(),
         }
     }
 }
@@ -81,8 +88,9 @@ pub enum VerifiedRevocation {
     Device(VerifiedDeviceRevocation),
     /// A sign-out, verified with the revoked device key.
     SignOut(VerifiedSignOut),
-    /// The root key change of the pinned chain that ended the device key.
-    RootKeyChange(VerifiedRootKeyChange),
+    /// The root key change or replacement of the pinned chain that ended the
+    /// device key.
+    RootKeyChange(RootKeyStep),
 }
 
 /// The directory's answer for one device key. Structure type 49, signed
@@ -493,10 +501,13 @@ pub(crate) fn check_embedded(
             check_not_future(verified.contents().signed_at(), *revoked_at)?;
             Some(VerifiedRevocation::SignOut(verified))
         }
-        Some((revoked_at, Revocation::RootKeyChange(c))) => {
-            let change = ended_by.filter(|change| change.signed() == c);
+        Some((
+            revoked_at,
+            ended @ (Revocation::RootKeyChange(_) | Revocation::RootKeyReplacement(_)),
+        )) => {
+            let change = ended_by.filter(|change| change.as_bytes() == ended.as_bytes());
             let change = change.ok_or(Error::WrongSigner)?;
-            check_not_future(change.contents().fields().signed_at, *revoked_at)?;
+            check_not_future(change.fields().signed_at, *revoked_at)?;
             Some(VerifiedRevocation::RootKeyChange(change.clone()))
         }
     };
