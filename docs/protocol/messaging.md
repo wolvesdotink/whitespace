@@ -682,8 +682,6 @@ backup key  = the ML-KEM-1024 key pair of the 64-byte seed backup_seed (d, then 
 
 A device has the seed only while the account holder creates the account or types the phrase (identity section 6.2). It then derives the pair, keeps the public half, and wipes the private half with the root key, after it opened what it wants to restore. So what a signed-in device holds opens no backup, its own included.
 
-Where the sealed data lies and its layout are to be defined before the next part of step 11 (section 19).
-
 **The statement.** The root key signs which key the devices seal to. This is an envelope of storage section 6:
 
 | Type code | Structure | Signer | Parameter set | Context string (ASCII) |
@@ -815,7 +813,13 @@ Decisions:
 - **The group id in each line.** Rejected: a number into the list of the index, which would name another conversation once the list changes, while the part stays.
 - **The place beside the time.** The time of a sent message comes from the clock of the device and that of a received one from the hub. Sorted by time alone, an answer could stand above its question. With two backups of one conversation the reader sorts by time across them, because their places count differently.
 
-### 11.5 What a restored device can read
+### 11.5 Where a backup lies
+
+The parts are objects at the hub's provider, with a grant and a lease as for an attachment (sections 10.2 and 10.4) but without a conversation. `PUT /media/backups` brings the sealed index and the content ids of its parts, and the hub renews the leases of the parts while an index of the account names them. It keeps one index for each device, the last one, and returns them to the devices of the account only. `crates/modules/media/README.md` has the routes, limits and decisions.
+
+A new device that has the phrase lists the indexes, opens those it can, loads their parts and verifies all of it. Its own first backup can name their full parts again instead of uploading the same messages anew. `DELETE /media/backups/{device_key_id}` ends one backup. A device that is new (identity section 9.7) ends its own only, so the restored one deletes those it took over once it is no longer new.
+
+### 11.6 What a restored device can read
 
 A restored device reads the history the backup contains. It cannot read what was sent between the backup and its return, because it does not hold the keys of those epochs. It certifies a new MLS signing key, publishes key packages, and waits to be added to its conversations (section 7.7).
 
@@ -1107,7 +1111,7 @@ Each step is small enough for one change and states what it needs from the ones 
 
 10. **Story replies.** Done, in `ws_protocol::message`, `Messages.send` and the story viewer of the app, behind the constant of step 7. Needs: step 7.
 
-11. **Backups.** Needs: step 7. In parts: the backup key, its statement and the hub's routes for it (section 11.2), done; the format of the index and the parts (sections 11.3 and 11.4), done in `ws_protocol::backup`; the hub's storage of them; the backup and the restore in the client; what a replaced phrase does; the pages in the app.
+11. **Backups.** Needs: step 7. In parts: the backup key, its statement and the hub's routes for it (section 11.2), done; the format of the index and the parts (sections 11.3 and 11.4), done in `ws_protocol::backup`; the hub's storage of them (section 11.5), done; the backup and the restore in the client; what a replaced phrase does; the pages in the app.
 
 12. **Reports.** Needs: step 6. In parts: the evidence on the device, done with step 6; the report and its case in the hub, done (moderation sections 1.3 and 3.8); the decision on it with a warning, a suspension or a closed account, and what the reported person reads of it, done (moderation sections 4, 6 and 8); the pages for staff, done (`apps/admin/README.md`); the pages for the reporter and for the person who is warned, done for direct chats (`apps/mobile/README.md`). Not built: the form for messages of a group, which the hub takes from its members. `MESSAGES_OFFERED` can go once the owner opens messages.
 

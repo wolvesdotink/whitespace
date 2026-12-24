@@ -1434,6 +1434,10 @@ export interface paths {
          *     account until the last lease ends. An account gets a first grant for at
          *     most 200 attachments in 24 hours. The same request again gives a new grant
          *     for the same attachment.
+         *
+         *     A part of a backup has no `group_id`. The hub renews its leases while a
+         *     backup of the account names it, and signs a first grant for at most 500 in
+         *     24 hours.
          */
         post: operations["post_attachment"];
         delete?: never;
@@ -1461,6 +1465,59 @@ export interface paths {
          *     one of another account get the same 404.
          */
         delete: operations["delete_attachment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the backups of the account. */
+        get: operations["list_backups"];
+        /**
+         * Bring the backup of this device.
+         * @description It takes the place of the last one of the device (section 11 of
+         *     docs/protocol/messaging.md). The app uploaded the parts before, each under
+         *     a grant of `POST /media/attachments` without a conversation. The hub
+         *     cannot open the index, so the app names the parts beside it. The hub renews
+         *     their leases while an index of the account names them. The bytes of a part
+         *     that none names any more go with its last lease, at most 30 days later.
+         */
+        put: operations["put_backup"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/backups/{device_key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the sealed index of a backup of the account.
+         * @description Any device of the account can. Only the recovery phrase opens it.
+         */
+        get: operations["get_backup"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete the backup of a device of the account.
+         * @description The index is gone at once, and with it the keys of the parts that no other
+         *     index names. Their bytes go with their last leases, at most 30 days later.
+         *     A device that signed in less than 14 days ago deletes its own backup alone.
+         *     Idempotent.
+         */
+        delete: operations["delete_backup"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6158,12 +6215,14 @@ export interface components {
             content_id: string;
             /**
              * @description The conversation it is for, 64 lowercase hex digits. The hub stores it
-             *     with the content id, to end the lease with the conversation.
+             *     with the content id, to end the lease with the conversation. Without
+             *     one the bytes are a part of a backup, see `PUT /media/backups`.
              */
-            group_id: string;
+            group_id?: string | null;
             /**
              * Format: int64
-             * @description The size of the sealed bytes, at most 100 MiB.
+             * @description The size of the sealed bytes, at most 100 MiB, and for a part of a
+             *     backup 1 MiB.
              */
             size: number;
         };
@@ -6204,6 +6263,34 @@ export interface components {
          * @enum {string}
          */
         BackReason: "account_deleted" | "no_owner" | "not_received" | "operator" | "bank";
+        /** @description What a device backs up. */
+        BackupBody: {
+            /**
+             * @description The sealed index of section 11.3 of docs/protocol/messaging.md, in
+             *     base64url without padding.
+             */
+            index: string;
+            /**
+             * @description The content ids of the parts that the index names, 66 lowercase hex
+             *     digits each. The hub keeps them as long as an index names them.
+             */
+            parts: string[];
+        };
+        /** @description The sealed index of a backup. */
+        BackupIndexView: {
+            /** @description As the device brought it, in base64url without padding. */
+            index: string;
+            /**
+             * @description The provider that serves the parts, 64 lowercase hex digits. Null while
+             *     the hub runs without storage of its own.
+             */
+            provider_id?: string | null;
+            /**
+             * Format: int64
+             * @description When the hub got it, by the hub clock, in seconds since the Unix epoch.
+             */
+            written_at: number;
+        };
         /** @description The backup key of the caller's account. */
         BackupKeyView: {
             /**
@@ -6213,6 +6300,42 @@ export interface components {
              *     replaced root key signed.
              */
             statement?: string | null;
+        };
+        /** @description The backups of an account. */
+        BackupList: {
+            /** @description The last one first. */
+            backups: components["schemas"]["BackupView"][];
+        };
+        /** @description When the hub got a backup. */
+        BackupReceipt: {
+            /**
+             * Format: int64
+             * @description By the hub clock, in seconds since the Unix epoch.
+             */
+            written_at: number;
+        };
+        /** @description A backup of the account, without its index. */
+        BackupView: {
+            /**
+             * @description The device that wrote it, by device key id, 64 lowercase hex digits. It
+             *     can be signed out.
+             */
+            device_key_id: string;
+            /**
+             * @description The hash of the backup key that it is sealed to, 64 lowercase hex
+             *     digits.
+             */
+            recipient: string;
+            /**
+             * Format: int64
+             * @description The size of the sealed index in bytes.
+             */
+            size: number;
+            /**
+             * Format: int64
+             * @description When the hub got it, by the hub clock, in seconds since the Unix epoch.
+             */
+            written_at: number;
         };
         /** @description Whether the caller blocks an account. */
         BlockView: {
@@ -16196,7 +16319,7 @@ export interface operations {
                     "application/json": components["schemas"]["GrantView"];
                 };
             };
-            /** @description `malformed`: the body does not parse, or the content id belongs to an attachment of another conversation. `over_limit`: more than 100 MiB. Or the signature header does not parse. */
+            /** @description `malformed`: the body does not parse, or the content id belongs to an attachment of another conversation or to a part of a backup. `over_limit`: more than 100 MiB, or 1 MiB for a part. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -16232,7 +16355,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `rate_limited`: the account is at its limit of concurrent uploads, of unexpired grants or of attachments in 24 hours. Or `rate_limited`: the client sent too many requests of the rate limit class `media_grant`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            /** @description `rate_limited`: the account is at its limit of concurrent uploads, of unexpired grants or of attachments or parts in 24 hours. Or `rate_limited`: the client sent too many requests of the rate limit class `media_grant`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 headers: {
                     /** @description Seconds to wait before asking again. */
@@ -16281,6 +16404,209 @@ export interface operations {
             };
             /** @description `attachment_not_found`: the hub keeps no attachment of the caller with this id. */
             404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_backups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backups, of signed-out devices too. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["BackupList"];
+                };
+            };
+            /** @description `malformed`: the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The sealed index and what it names. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupBody"];
+            };
+        };
+        responses: {
+            /** @description The hub keeps the backup. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["BackupReceipt"];
+                };
+            };
+            /** @description `malformed`: the body or the open part of the index does not parse. `unknown_version`, `unsupported_algorithm`: of the index. `over_limit`: the index is too large, or the account keeps the backups of 20 other devices. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `objects_missing`: the hub keeps no part of the caller with these content ids, in `objects`. The last backup stays. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any backup. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The device that wrote it, 64 lowercase hex digits. */
+                device_key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The index. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["BackupIndexView"];
+                };
+            };
+            /** @description `malformed`: the device key id does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `backup_not_found`: the account keeps no backup of this device. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_backup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The device that wrote it, 64 lowercase hex digits. */
+                device_key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account keeps no backup of this device. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the device key id does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `device_too_new`: the backup is of another device, and this one signed in less than 14 days ago. */
+            403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

@@ -1478,6 +1478,7 @@ mod tests {
         assert_eq!(config.addr.to_string(), "127.0.0.1:8080");
         assert_eq!(config.limits.body_limit, 2_097_152);
         assert!(ws_messaging::GROUP_BODY_LIMIT <= config.limits.body_limit);
+        assert!(ws_media::BACKUP_BODY_LIMIT <= config.limits.body_limit);
         assert_eq!(config.limits.request_timeout, Duration::from_secs(30));
         assert_eq!(config.shutdown_timeout, Duration::from_secs(20));
         assert_eq!(config.common.pool_size, 10);

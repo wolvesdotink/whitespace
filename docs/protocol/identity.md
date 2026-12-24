@@ -634,6 +634,7 @@ Why it names its hub: section 9.5 gives the reason for deletions, and another hu
 A device key is new until the hub clock is 1209600 seconds (14 days) or more after the hub recorded its certificate. The key whose certificate created the account is never new. A root key change does not start the time again.
 
 - **Root key change and account deletion.** The hub accepts one only in a request signed by a device key of the account that is not new, and refuses it with `device_too_new` otherwise. It checks this again in the atomic step.
+- **Backups of messages.** A new device deletes its own and no other: the hub refuses that with `device_too_new` (messaging section 11.5).
 - **Device revocation.** The hub accepts one only in a request signed by a device key of the account, the asking device, which is not the revoked one: a device does not revoke itself, it signs out, and the hub refuses such a revocation with `wrong_signer`. It records or keeps the revocation in one atomic step that excludes every other step for either of the two keys, and checks there again that the asking key is neither revoked nor paused: `wrong_signer` or `device_paused`.
   - The asking device is not new: the hub records the revocation at once, as section 9.4 says.
   - It is new, and the target is new and was recorded before it: `device_too_new`. Of two keys recorded in the same second, the one with the smaller key id counts as recorded before.
