@@ -47,6 +47,9 @@ mod points {
         /// A revocation or sign-out was recorded and is about to commit. It
         /// holds the lock on the key.
         RevocationRecorded,
+        /// A backup key passed its verification and is about to be recorded.
+        /// It holds no lock.
+        BackupKeyVerified,
         /// A root key change passed its verification and is about to start
         /// its atomic step. It holds no lock.
         ChangeVerified,

@@ -1893,3 +1893,56 @@ async fn an_account_spends_one_use_of_its_invitation_and_a_retry_none(pool: PgPo
         }
     }
 }
+
+// PUT and GET /identity/backup-key
+
+/// The statement of the current root key with the highest number holds, and
+/// one of a new root key follows any of the old one.
+#[sqlx::test(migrations = false)]
+async fn an_older_backup_key_never_takes_the_place_of_a_newer_one(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let mut account = hub.create_account().await;
+    let other = hub.create_account().await;
+    assert_eq!(hub.read_backup_key(&account).await, Value::Null);
+    let foreign = hub.backup_key(&account, &other.root, 1);
+    let reply = hub.put_backup_key(&account, &foreign).await;
+    reply.assert_refused(FORBIDDEN, "wrong_signer");
+
+    let first = hub.backup_key(&account, &account.root, 1);
+    hub.clock.set(T0 + 1);
+    let same_number = hub.backup_key(&account, &account.root, 1);
+    let third = hub.backup_key(&account, &account.root, 3);
+    let second = hub.backup_key(&account, &account.root, 2);
+    // A repeat is the answer that got lost.
+    for (envelope, taken) in [
+        (&first, true),
+        (&first, true),
+        (&same_number, false),
+        (&third, true),
+        (&second, false),
+        (&first, false),
+    ] {
+        let reply = hub.put_backup_key(&account, envelope).await;
+        if taken {
+            reply.assert_status(StatusCode::NO_CONTENT);
+        } else {
+            reply.assert_refused(CONFLICT, "broken_chain");
+        }
+    }
+    assert_eq!(hub.read_backup_key(&account).await, b64(&third));
+
+    let new_root = root_key();
+    let change = hub.root_key_change(&account, &new_root, None, &[&account.device], &[]);
+    let changed = hub.change_root_key(&account, &change, &account.device);
+    changed.await.assert_status(StatusCode::CREATED);
+    let late = hub.backup_key(&account, &account.root, 4);
+    account.root = new_root;
+    let reply = hub.put_backup_key(&account, &late).await;
+    reply.assert_refused(FORBIDDEN, "wrong_signer");
+    assert_eq!(hub.read_backup_key(&account).await, b64(&third));
+    let replaced = hub.backup_key(&account, &account.root, 1);
+    let reply = hub.put_backup_key(&account, &replaced).await;
+    reply.assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(hub.read_backup_key(&account).await, b64(&replaced));
+    assert_eq!(hub.read_backup_key(&other).await, Value::Null);
+}

@@ -118,8 +118,9 @@ async fn a_change_that_commits_first_refuses_what_the_old_root_key_signed(pool: 
     assert_eq!(devices.as_array().map(Vec::len), Some(2));
 }
 
-/// A copy of a change and another change of the same root key pass their
-/// verification, then wait for the change.
+/// A copy of a change, another change of the same root key and a backup key
+/// that this root key signed pass their verification, then wait for the
+/// change.
 #[sqlx::test(migrations = false)]
 async fn a_copy_of_a_change_gets_its_receipt_and_another_change_is_refused(pool: PgPool) {
     let (hub, gates) = gated_hub(pool).await;
@@ -133,6 +134,15 @@ async fn a_copy_of_a_change_gets_its_receipt_and_another_change_is_refused(pool:
         verified.reached().await;
         waiting.push((verified, reply));
     }
+    let verified = gates.arm(Point::BackupKeyVerified);
+    let late = hub.backup_key(&account, &account.root, 1);
+    let late = hub.backup_key_request(&account, &late);
+    let reply = tokio::spawn({
+        let hub = hub.clone();
+        async move { hub.send(late).await }
+    });
+    verified.reached().await;
+    waiting.push((verified, reply));
     let recorded = gates.arm(Point::ChangeRecorded);
     let first = spawn_change(&hub, &account, &change);
     recorded.reached().await;
@@ -142,16 +152,17 @@ async fn a_copy_of_a_change_gets_its_receipt_and_another_change_is_refused(pool:
         verified.release();
         replies.push(reply);
     }
-    hub.wait_for_lock_waiters(2).await;
+    hub.wait_for_lock_waiters(3).await;
     recorded.release();
 
     let first = joined(first).await;
     let receipt = first.assert_status(StatusCode::CREATED);
     assert_eq!(receipt, &json!({"recorded_at": T0}));
-    let refused = replies.pop().unwrap_or_else(|| panic!("no reply"));
-    joined(refused)
-        .await
-        .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
+    for refused in replies.split_off(1) {
+        joined(refused)
+            .await
+            .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
+    }
     for copy in replies {
         assert_eq!(joined(copy).await.assert_status(StatusCode::OK), receipt);
     }

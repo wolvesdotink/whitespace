@@ -12,6 +12,8 @@
 //!   signing key for the account.
 //! - [`ReceivingKey`]: a device key names the key to which an
 //!   organisation's keys are encrypted for this device.
+//! - [`BackupKey`]: the root key names the key to which the account's
+//!   devices seal their backups.
 //! - [`DeviceRevocation`]: the root key revokes one device key of the
 //!   account.
 //! - [`SignOut`]: a device key revokes itself.
@@ -117,6 +119,7 @@
 //!   records of requests need storage. [`VerifiedRequest`] lists the replay
 //!   check step by step.
 
+mod backup_key;
 mod certificate;
 mod deletion;
 mod export;
@@ -126,6 +129,10 @@ mod request;
 mod revocation;
 mod root_key_change;
 
+pub use backup_key::{
+    BACKUP_KEY_ALGORITHM, BACKUP_KEY_CONTEXT, BACKUP_KEY_VERSION, BackupKey, SignedBackupKey,
+    VerifiedBackupKey, backup_key_pair,
+};
 pub use certificate::{
     DEVICE_CERTIFICATE_VERSION, DEVICE_KEY_ALGORITHM, DeviceCertificate, ROOT_KEY_ALGORITHM,
     SignedDeviceCertificate, VerifiedDeviceCertificate,

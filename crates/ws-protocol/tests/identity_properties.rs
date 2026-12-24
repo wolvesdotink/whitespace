@@ -14,9 +14,9 @@ use ws_protocol::{
     identity::{
         AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
         DeviceState, HttpRequest, KeyShare, RequestNonce, RequestSignature, RootKeyChange,
-        RootKeyChangeFields, SignOut, SignedAccountDeletion, SignedDeviceCertificate,
-        SignedDeviceRevocation, SignedMlsKeyCertificate, SignedReceivingKey, SignedRootKeyChange,
-        SignedSignOut,
+        RootKeyChangeFields, SignOut, SignedAccountDeletion, SignedBackupKey,
+        SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate,
+        SignedReceivingKey, SignedRootKeyChange, SignedSignOut,
     },
     post::KeyStatus,
 };
@@ -157,7 +157,10 @@ fn opens_as_anything(bytes: &[u8], account: &AccountId) -> bool {
         .and_then(|s| s.verify(root, account, &audience(), now()));
     let receiving = SignedReceivingKey::from_bytes(bytes)
         .and_then(|s| s.verify(device, account, KeyStatus::Active, now()));
+    let backup =
+        SignedBackupKey::from_bytes(bytes).and_then(|s| s.verify(root, account, None, now()));
     receiving.is_ok()
+        || backup.is_ok()
         || cert.is_ok()
         || mls_cert.is_ok()
         || rev.is_ok()
@@ -310,6 +313,7 @@ proptest! {
             StructureType::AccountDeletion,
             StructureType::MlsKeyCertificate,
             StructureType::ReceivingKey,
+            StructureType::BackupKey,
         ]),
     ) {
         let key = match structure {
@@ -353,6 +357,13 @@ proptest! {
             StructureType::ReceivingKey => {
                 if let Ok(v) = SignedReceivingKey::from_bytes(&bytes)
                     .and_then(|s| s.verify(key.verifying_key(), &account, KeyStatus::Active, now()))
+                {
+                    prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
+                }
+            }
+            StructureType::BackupKey => {
+                if let Ok(v) = SignedBackupKey::from_bytes(&bytes)
+                    .and_then(|s| s.verify(key.verifying_key(), &account, None, now()))
                 {
                     prop_assert_eq!(v.contents().to_payload_bytes().unwrap(), payload);
                 }

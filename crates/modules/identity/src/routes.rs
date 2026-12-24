@@ -22,6 +22,7 @@ use ws_protocol::identity::{
 };
 use ws_protocol::{AccountId, KeyId, StructureType};
 
+use crate::backup_key;
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::invitations::{self, SignUp};
@@ -108,6 +109,10 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(
             LimitClass::AccountRead,
             routes!(sharing::voice_key),
+        ))
+        .routes(limited(
+            LimitClass::OwnKeys,
+            routes!(backup_key::get_backup_key, backup_key::put_backup_key),
         ))
         .layer(Extension(Shared { env }))
 }
@@ -483,7 +488,10 @@ fn stored_key(bytes: &[u8]) -> Result<VerifyingKey, Failure> {
 
 /// The current root key of `account`, or `account_deleted` or
 /// `unknown_account`.
-async fn root_key_of(state: &AppState, account: &AccountId) -> Result<VerifyingKey, Failure> {
+pub(crate) async fn root_key_of(
+    state: &AppState,
+    account: &AccountId,
+) -> Result<VerifyingKey, Failure> {
     match store::root_key(state.pool(), account).await? {
         Some(bytes) => stored_key(&bytes),
         None => Err(missing_account(state, account).await),

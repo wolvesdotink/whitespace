@@ -164,6 +164,7 @@
 //! `identity.clock`. It never goes back. The system time comes from a
 //! [`Clock`], which tests replace with a [`ManualClock`].
 
+mod backup_key;
 mod clock;
 mod directory;
 mod env;
@@ -195,6 +196,7 @@ use ws_core::{AccountExport, AppState, CancellationToken, Migration, Module, Tas
 
 use crate::env::Env;
 
+pub use backup_key::{BackupKeyView, NewBackupKey};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use directory::IdentityDirectory;
 pub use env::DELETION_LOCK_TIMEOUT;
@@ -401,6 +403,11 @@ impl Module for Identity {
                 22,
                 "voice keys that are due to be replaced",
                 include_str!("../migrations/0022_voice_losses.sql"),
+            ),
+            Migration::new(
+                23,
+                "keys for backups",
+                include_str!("../migrations/0023_backup_keys.sql"),
             ),
         ]
     }

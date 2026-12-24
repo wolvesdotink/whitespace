@@ -624,7 +624,7 @@ When an account is deleted, its leases are not renewed, and the hosted provider 
 
 ### 11.1 What is backed up
 
-A backup is encrypted with a key derived from the recovery phrase (plan, "Messaging"). What this version backs up:
+Only the recovery phrase opens a backup (plan, "Messaging"). What this version backs up:
 
 - The list of conversations the account belongs to, with their group ids.
 - Message history: the plaintext of messages the device has received and sent, with timestamps, sender account, message type and message id.
@@ -635,21 +635,69 @@ What it does not back up:
 - MLS group state. A backup of it would keep keys that forward secrecy needs deleted.
 - MLS signing keys. A restored device generates new keys and rejoins its groups.
 
-### 11.2 Backup encryption
+### 11.2 The backup key
 
-The key is derived from the recovery phrase using BLAKE3 key derivation:
+A device seals its backups to the backup key, an ML-KEM-1024 key pair that the recovery phrase gives:
 
 ```
-backup_key = derive_key("whitespace/messaging/v1/backup-key", [recovery_phrase_seed])
+half(n)     = derive_key("whitespace/messaging/v1/backup-key", [root_seed, n])     n is one byte, 1 or 2
+backup_seed = half(1) || half(2)
+backup key  = the ML-KEM-1024 key pair of the 64-byte seed backup_seed (d, then z)
 ```
 
-where `recovery_phrase_seed` is the 32-byte seed that the recovery phrase encodes, which is the seed of the root key (identity section 6.1), and `derive_key` is `ws_crypto::derive_key`, BLAKE3 in its key derivation mode. A device has that seed only while the account holder creates the account or types the phrase (identity section 6.2), so it derives the backup key then and stores the backup key, never the seed.
+`root_seed` is the 32-byte seed that the phrase encodes, which is the seed of the root key (identity section 6.1), and `derive_key` is `ws_crypto::derive_key`, BLAKE3 in its key derivation mode, over the 33 bytes of the parts. The phrase then gives two key pairs: the root key straight from the seed, and the backup key through this label, which nothing else uses. Neither tells anything about the other.
 
-The backup is sealed with `SymmetricKey::seal` (XChaCha20-Poly1305), passing the associated data `"whitespace/messaging/v1/backup"` (ASCII). A backup is a single sealed blob. Its binary layout, where it is stored and how a restored device learns that the hub gave it the newest one are to be defined before its build step (section 19, step 11).
+A device has the seed only while the account holder creates the account or types the phrase (identity section 6.2). It then derives the pair, keeps the public half, and wipes the private half with the root key, after it opened what it wants to restore. So what a signed-in device holds opens no backup, its own included.
 
-When the holder replaces the recovery phrase (identity section 9.6), the seed changes, and with it the backup key: how a backup follows, also after a crash in between, and when the hub deletes the one that the old phrase opens, is to be defined with the backup's format.
+Where the sealed data lies and its layout are to be defined before the next part of step 11 (section 19).
 
-Decision: BLAKE3 key derivation with XChaCha20-Poly1305, the primitives `ws-crypto` already has. Rejected alternative: Argon2id on the recovery phrase. It is for passwords, and the phrase encodes a seed with full entropy.
+**The statement.** The root key signs which key the devices seal to. This is an envelope of storage section 6:
+
+| Type code | Structure | Signer | Parameter set | Context string (ASCII) |
+|---|---|---|---|---|
+| 25 | backup key | root key | ML-DSA-87 | `whitespace/identity/v1/backup-key` |
+
+The payload:
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| account | `bytes[16]` | the account id |
+| backup key | `bytes[1569]` | the ML-KEM-1024 encapsulation key: tag byte `0x21`, then the 1568 bytes of FIPS 203 |
+| number | `u32` | 1 or more; the place of the statement among those of the same root key |
+| signed at | `u64` | seconds since the Unix epoch, signer's clock |
+| extensions | extension list | storage section 6.6 |
+
+Parsing, in the order of the fields: version other than 1 gives `unknown_version`; a first byte of the key other than `0x21` `unsupported_algorithm`; a key that FIPS 203 refuses, or the number 0, `malformed`; then no trailing bytes.
+
+Verifying, with the account's current root key as the verifier pinned it (directory section 8.2), and the statement of that root key that the verifier holds already, if any:
+
+1. Verify the envelope by storage section 6.2 as structure type 25, with the root key. Then parse the payload.
+2. The account differs: `wrong_account`.
+3. Signed at more than 300 seconds after the current time: `not_yet_valid`.
+4. The number is lower than the held one's, or it is the same with another key: `broken_chain`.
+
+**Which statement holds.** The root key comes first and the number second. A statement of the current root key beats every one of a root key before it, whatever their numbers. Among those of the same root key the highest number holds. The device that signs takes one more than the number of the statement it holds or gets from the hub, and 1 after a root key change. The time orders nothing, because clocks differ; the app can show it.
+
+**What a device does with an older one.** It keeps the statement it holds, as received. Before a backup it reads the account's root key and changes from the directory, as before any check with the root key, and then the hub's statement:
+
+- The statement was signed by a replaced root key (`wrong_signer`). The device seals nothing to it, and drops the one it holds if the same root key signed that. It makes no backup until a statement of the new root key is there. The device that replaces the phrase has the new root key in memory then and signs it.
+- The number is lower than the held one's, or the same with another key. The device goes on sealing to the key it holds, and sends the hub the held statement again.
+- There is none. If the device holds one of the current root key, it sends that.
+
+So after the phrase was replaced, no hub can hand a device that knows of the change an older key. A device that the hub does not tell of the change goes on with the old key. This is the withheld change of identity section 9.6, which reaches the backup as it reaches everything else, and it ends when the device sees the change.
+
+A thief who has the phrase can sign a statement too, with a key of their own and the highest number. That gives them nothing that the phrase does not, but backups made then do not open with the phrase. So a device that has the phrase MUST compare the key in the statement with the one it derives, and if they differ, sign the right one with the next number. If there is no next number, only a new phrase helps, which the person needs anyway.
+
+**What the hub does.** `PUT /identity/backup-key`, signed by a device key of the account, brings the statement. The hub verifies it with the account's current root key, and compares it with the one it holds in the same atomic step in which it checks that this is still the root key. It refuses one of the same root key with a lower number, or with the same number and other bytes, with `broken_chain`. The same envelope again succeeds. `GET /identity/backup-key` returns the last one to the account's own devices only, also after a root key change. The hub deletes it with the account.
+
+Decisions:
+
+- **A key pair, and only its public half on the device.** Rejected: the symmetric key derived from the phrase that this section had before. Every device would keep a key that opens all backups of the account. A stolen device would then open those written after the theft too, and revoking it would not change the key. After a replaced phrase, every other device would have to ask for the new words. Rejected too: a random key sealed under the phrase. It has the first fault, and needs a new key after each theft, which each device must learn.
+- **ML-KEM-1024 from the seed, with the label of its own.** Rejected: a second secret beside the root key's seed, for which accounts that exist would have no phrase (identity section 6.1). Rejected: Argon2id on the phrase. It is for passwords, and the phrase encodes a seed with full entropy.
+- **The root key signs it, not a device key.** A thief with a stolen device could otherwise name a key of their own, and the other devices would seal the history to it.
+- **A number, not the hash of the statement before.** With a hash, a device that missed one statement cannot tell which of two is newer without all those in between, so the hub would keep and serve a chain. Between two root keys that chain exists already: each root key change names the one before it. Rejected: the time alone, because a clock that ran ahead once would block every statement after it.
+- **The number starts again with a new root key.** Rejected: one count for the account. A thief could take the highest number, and the new phrase of the owner would come too late for it.
 
 ### 11.3 What a restored device can read
 
@@ -820,26 +868,27 @@ The plaintext format has its own version byte (section 9.1). The suite is fixed 
 
 ## 16. Test vectors to produce
 
-`messaging-v1.json` holds the test vectors for the MLS key certificate (item 1 below), for the plaintext of a text message and of an unknown type (item 2), and for the commitment and the hub's tag with the check of a report (item 4). The rest do not exist yet, the other message types among them. The following vectors are needed before version 1 is frozen:
+`messaging-v1.json` holds the test vectors for the MLS key certificate (item 1 below), for the plaintext of a text message and of an unknown type (item 2), and for the commitment and the hub's tag with the check of a report (item 4). `messaging-backup-v1.json` holds those of the backup key (item 5). The rest do not exist yet, the other message types among them. The following vectors are needed before version 1 is frozen:
 
 1. MLS key certificate: signing, parsing and verification, with the same structure as the identity vectors. Good and bad cases: wrong algorithm, wrong account, revoked device key, certificate whose issued at lies in the future (`not_yet_valid`).
 2. Plaintext format: encoding and decoding of each message type, including unknown types and extensions. A message with body length that lets the receiver skip the body and find the extensions.
 3. Attachment encryption: encrypt with known key and associated data `"whitespace/messaging/v1/attachment"`, compute content id, decrypt. The vector stores the sealed ciphertext, since `SymmetricKey::seal` takes no nonce outside tests.
 4. Franking: compute commitment with a known opening key, verify commitment, mismatched commitment, the hub's tag with a known franking key.
-5. Backup key derivation: derive from a known recovery phrase seed, seal with associated data `"whitespace/messaging/v1/backup"` and open. Stored as vector 3.
+5. Backup key: the root key and the backup key that one phrase gives, and the signing, parsing, verification and order of the statement (section 11.2). Done, in `messaging-backup-v1.json`: `phrases` holds the phrase, the seed, the root key, the 64-byte backup seed and the backup key, and `statements` the cases, each with `envelope`, `root_key` (by name), `account`, `now` and `held`: null, or the number and the phrase of the statement that the verifier holds.
 6. The MLS-level group tests from `crates/ws-mls/tests/` extended with credential verification, the leaf extension, and the post-quantum guard across the full flow.
 
-To regenerate `crates/ws-protocol/tests/vectors/messaging-v1.json`:
+To regenerate the two files in `crates/ws-protocol/tests/vectors/`:
 
 ```sh
 WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test messaging_vectors
+WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test backup_key_vectors
 ```
 
 ## 17. Open questions
 
 These are undecided. Each lists the constraints this document puts on the answer.
 
-1. **The recovery phrase and the backup key.** The phrase encodes the 32-byte seed of the root key, and a signed-in device does not keep that key (identity sections 6.1 and 6.2). A device that is to write backups therefore stores the backup key of section 11.2, derived while it had the phrase. What stays open is whether to derive it. A stolen device holds the backup key, and revoking the device does not change it, so the hub must serve a backup only to a device that is not revoked. The alternative is a random backup key sealed under the phrase, which can be replaced after a theft and costs one more secret to carry over.
+1. **The recovery phrase and the backup key.** Decided: a key pair derived from the phrase, whose private half no signed-in device keeps (section 11.2).
 
 2. **MLS key rotation interval.** This version does not say how often a device updates its leaf key by an empty commit. More frequent updates let a group recover sooner from a leaked key. Recommendation: at least every 24 hours while the app is active, and on an app start after a gap of more than 1 hour. At 100 leaves each such commit is about 190 KB for every member, so large groups may need a longer interval.
 
@@ -914,7 +963,7 @@ Each step is small enough for one change and states what it needs from the ones 
 
 10. **Story replies.** The story reply message type. Opening a direct chat from a story. Needs: step 7.
 
-11. **Backups.** The backup format, encryption with the recovery phrase, restore flow. Needs: step 7.
+11. **Backups.** Needs: step 7. In parts: the backup key, its statement and the hub's routes for it (section 11.2), done; the format of the index and the parts; the hub's storage of them; the backup and the restore in the client; what a replaced phrase does; the pages in the app.
 
 12. **Reports.** The reporting flow, the moderation endpoint for messages, and the call of the check that step 6 built. Needs: step 6 and the moderation protocol's change (section 18, item 3).
 

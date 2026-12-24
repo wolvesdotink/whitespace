@@ -5016,6 +5016,153 @@
         "x-whitespace-limit-class": "device_keys"
       }
     },
+    "/identity/backup-key": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Read the key that your devices seal backups to.",
+        "description": "Only for the account's own devices.",
+        "operationId": "get_backup_key",
+        "responses": {
+          "200": {
+            "description": "The statement, or none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupKeyView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "own_keys"
+      },
+      "put": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Set the key that your devices seal backups to.",
+        "description": "The body holds a statement that the account's root key signed, so only\nsomebody with the recovery phrase can set it. A repeat of the one the hub\nhas succeeds.",
+        "operationId": "put_backup_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewBackupKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The hub has the statement."
+          },
+          "400": {
+            "description": "The body, the statement or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`wrong_signer`, `bad_signature`: the statement is not signed by the account's root key. `wrong_account`: it names another account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`broken_chain`: the hub has another statement of the same root key with this number or a higher one. The device reads that one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_yet_valid`: the statement is dated more than 300 seconds ahead.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "own_keys"
+      }
+    },
     "/identity/key-shares": {
       "get": {
         "tags": [
@@ -24982,6 +25129,19 @@
           "bank"
         ]
       },
+      "BackupKeyView": {
+        "type": "object",
+        "description": "The backup key of the caller's account.",
+        "properties": {
+          "statement": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last statement the hub took, a signed envelope in base64url\nwithout padding. Null if the account has none. The device verifies it\nwith the account's current root key: the hub also returns one that a\nreplaced root key signed."
+          }
+        }
+      },
       "BlockView": {
         "type": "object",
         "description": "Whether the caller blocks an account.",
@@ -29046,6 +29206,20 @@
           "comment_id": {
             "type": "string",
             "description": "The comment id, 66 lowercase hex digits."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewBackupKey": {
+        "type": "object",
+        "description": "A backup key, signed by the account's root key.",
+        "required": [
+          "statement"
+        ],
+        "properties": {
+          "statement": {
+            "type": "string",
+            "description": "The signed envelope, in base64url without padding."
           }
         },
         "additionalProperties": false

@@ -81,6 +81,7 @@
 //! | [`sharing::put_share`] | | `FOR SHARE`, in id order, then the organisation's row in its module | the recipient's `FOR SHARE` | no; then the share | |
 //! | [`record_revocation`] of a device revocation | | `FOR SHARE` first | the revoked one and the one that asks `FOR NO KEY UPDATE`, in key id order | last | |
 //! | [`record_root_key_change`] | | `FOR NO KEY UPDATE` first | every one `FOR NO KEY UPDATE`, in key id order | last | |
+//! | [`record_backup_key`], then its row of `backup_keys` | | `FOR SHARE` first | | | |
 //! | [`lock_key_standing`], [`lock_recorded_devices`], for another module | | | one, or several in key id order, `FOR SHARE` | the caller's, last | |
 //! | [`lock_standing`], for another module | | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last | |
 //! | [`lock_to_suspend`], and so [`suspend`], for another module | | `FOR KEY SHARE`, after the caller's locks | every one `FOR NO KEY UPDATE`, in key id order | the caller's, last; a closing takes it with [`lock_hub_clock`], then the shares | |
@@ -173,7 +174,9 @@ use ws_core::{
     RecordedRootKey, Suspended,
 };
 use ws_crypto::ContentHash;
-use ws_protocol::identity::{DeviceState, RootKeyChange, VerifiedRequest, VerifiedRootKeyChange};
+use ws_protocol::identity::{
+    DeviceState, RootKeyChange, VerifiedBackupKey, VerifiedRequest, VerifiedRootKeyChange,
+};
 use ws_protocol::limits::{
     MAX_CLOCK_SKEW_SECS, MAX_ROOT_KEY_CHANGE_AGE_SECS, MAX_ROOT_KEY_CHANGES, NEW_DEVICE_SECS,
 };
@@ -2477,7 +2480,7 @@ async fn erase(
     ] {
         sqlx::query(statement).bind(keys).execute(&mut **tx).await?;
     }
-    // Suspensions, changes and device keys before the account: their foreign
+    // Suspensions, the backup key, changes and device keys before the account: their foreign
     // keys to the account are checked at once, the account's to its creation
     // key at commit.
     for statement in [
@@ -2485,6 +2488,7 @@ async fn erase(
              SELECT account FROM identity.voice_approvals WHERE account = $1 OR owner = $1
              ORDER BY account FOR UPDATE)",
         "DELETE FROM identity.suspensions WHERE account = $1",
+        "DELETE FROM identity.backup_keys WHERE account = $1",
         "DELETE FROM identity.root_key_changes WHERE account = $1",
         "DELETE FROM identity.device_keys WHERE account = $1",
         "DELETE FROM identity.terms_acceptances WHERE account = $1",
@@ -2731,6 +2735,58 @@ pub(crate) async fn set_signed_in_only(
             .execute(pool)
             .await?;
     Ok(updated.rows_affected() == 1)
+}
+
+/// The last backup key statement the hub took for `account`, as received,
+/// also after the root key that signed it was replaced.
+pub(crate) async fn backup_key(
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Option<Vec<u8>>, Failure> {
+    Ok(
+        sqlx::query_scalar("SELECT envelope FROM identity.backup_keys WHERE account = $1")
+            .bind(&account.as_bytes()[..])
+            .fetch_optional(conn)
+            .await?,
+    )
+}
+
+/// Records `statement`, which `root_key` signed, as the backup key of
+/// `account`, unless the hub has another one of that root key with the same
+/// number or a higher one. One of a replaced root key gives way to any.
+pub(crate) async fn record_backup_key(
+    pool: &PgPool,
+    account: &AccountId,
+    root_key: &[u8],
+    statement: &VerifiedBackupKey,
+) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    lock_current_root_key(&mut tx, account, root_key).await?;
+    let recorded = sqlx::query(
+        "INSERT INTO identity.backup_keys AS held (account, root_key_id, number, envelope)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (account) DO UPDATE
+         SET root_key_id = excluded.root_key_id, number = excluded.number,
+             envelope = excluded.envelope
+         WHERE held.root_key_id <> excluded.root_key_id
+            OR held.number < excluded.number
+            OR held.envelope = excluded.envelope",
+    )
+    .bind(&account.as_bytes()[..])
+    .bind(&statement.signer().as_bytes()[..])
+    .bind(i64::from(statement.contents().number()))
+    .bind(statement.as_bytes())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    if recorded.rows_affected() == 0 {
+        return Err(Failure::refuse(
+            Code::BrokenChain,
+            Place::Content,
+            "The hub has another backup key of this root key, with this number or a higher one.",
+        ));
+    }
+    Ok(())
 }
 
 /// The accounts of `accounts` whose content only signed-in people may
