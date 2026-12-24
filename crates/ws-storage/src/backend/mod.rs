@@ -5,13 +5,17 @@
 //! The state store decides which generation is attached to which content
 //! id. So a backend never deletes or serves bytes by content id.
 
+mod exclusive;
 #[cfg(unix)]
 mod fs;
+mod s3;
 
 use std::future::Future;
 
+pub use exclusive::Fence;
 #[cfg(unix)]
-pub use fs::{FsBackend, FsClaim, FsFence};
+pub use fs::{FsBackend, FsClaim};
+pub use s3::{S3Backend, S3Claim, S3Writer};
 
 use crate::{GenerationId, StorageError};
 

@@ -1,5 +1,5 @@
-//! The filesystem backend on its own: crash safety, path safety and range
-//! reads.
+//! The filesystem backend on its own: crash safety and path safety. What
+//! every backend does is in `backends.rs`.
 
 // Every test here uses the filesystem backend, which is Unix only.
 #![cfg(unix)]
@@ -87,54 +87,6 @@ async fn durable_bytes_survive_reopening() {
             .next()
             .is_none()
     );
-}
-
-#[tokio::test]
-async fn range_reads_at_the_edges() {
-    let (_dir, backend) = backend().await;
-    let bytes: Vec<u8> = (0..=255u8).collect();
-    let generation = store(&backend, &bytes).await;
-    assert_eq!(backend.size(generation).await.unwrap(), 256);
-    assert!(matches!(
-        backend.size(GenerationId::random().unwrap()).await,
-        Err(StorageError::MissingGeneration(_))
-    ));
-    assert_eq!(backend.read_range(generation, 0, 1).await.unwrap(), [0]);
-    assert_eq!(backend.read_range(generation, 255, 1).await.unwrap(), [255]);
-    assert_eq!(backend.read_range(generation, 0, 256).await.unwrap(), bytes);
-    assert_eq!(backend.read_range(generation, 256, 0).await.unwrap(), b"");
-    // Past the end is an error, never a short read.
-    assert!(backend.read_range(generation, 255, 2).await.is_err());
-    assert!(backend.read_range(generation, 256, 1).await.is_err());
-    assert!(backend.read_range(generation, u64::MAX, 1).await.is_err());
-}
-
-#[tokio::test]
-async fn a_generation_cannot_be_created_twice() {
-    let (_dir, backend) = backend().await;
-    let generation = store(&backend, b"first").await;
-    assert!(create(&backend, generation).await.is_err());
-    let staged = GenerationId::random().unwrap();
-    let _writer = create(&backend, staged).await.unwrap();
-    assert!(create(&backend, staged).await.is_err());
-    assert_eq!(
-        backend.read_range(generation, 0, 5).await.unwrap(),
-        b"first"
-    );
-}
-
-#[tokio::test]
-async fn delete_is_by_generation_and_idempotent() {
-    let (_dir, backend) = backend().await;
-    let a = store(&backend, b"same bytes").await;
-    let b = store(&backend, b"same bytes").await;
-    delete(&backend, a).await.unwrap();
-    delete(&backend, a).await.unwrap();
-    assert!(backend.read_range(a, 0, 1).await.is_err());
-    assert_eq!(backend.read_range(b, 0, 10).await.unwrap(), b"same bytes");
-    delete(&backend, GenerationId::random().unwrap())
-        .await
-        .unwrap();
 }
 
 #[tokio::test]
@@ -360,22 +312,6 @@ async fn a_claim_keeps_the_root_after_the_last_backend_handle_is_gone() {
     reopened.claim().unwrap();
 }
 
-#[tokio::test]
-async fn a_fence_excludes_every_other_holder_of_its_generation() {
-    let (_dir, backend) = backend().await;
-    let generation = GenerationId::random().unwrap();
-    let held = backend.fence(generation).await.unwrap();
-    // A timeout of zero polls the wait once: it would take a free fence.
-    let again = tokio::time::timeout(std::time::Duration::ZERO, backend.fence(generation));
-    assert!(again.await.is_err(), "the fence was taken twice");
-    drop(held);
-    let fence = backend.fence(generation).await.unwrap();
-    // A fence works only for its own generation.
-    let other = GenerationId::random().unwrap();
-    assert!(backend.create(other, fence).await.is_err());
-    assert!(backend.list().await.unwrap().is_empty());
-}
-
 #[test]
 fn a_fence_stays_held_until_a_dropped_creation_ran() {
     // One blocking thread, which the test keeps busy, so the job of the
@@ -417,30 +353,4 @@ fn a_fence_stays_held_until_a_dropped_creation_ran() {
         backend.delete(generation, fence).await.unwrap();
         assert!(!staged.exists());
     });
-}
-
-#[tokio::test]
-async fn a_fence_works_only_on_the_backend_that_issued_it() {
-    let (dir_a, a) = backend().await;
-    let (dir_b, b) = backend().await;
-    let generation = GenerationId::random().unwrap();
-    // The same generation id in both roots: a staged file in A, a
-    // published one in B.
-    drop(create(&a, generation).await.unwrap());
-    let in_b = store(&b, b"bytes of root b").await;
-
-    // A fence of A is refused by B, for a creation and for a deletion,
-    // and changes nothing there.
-    let fence = a.fence(generation).await.unwrap();
-    assert!(b.create(generation, fence).await.is_err());
-    let fence = a.fence(in_b).await.unwrap();
-    assert!(b.delete(in_b, fence).await.is_err());
-    assert_eq!(b.read_range(in_b, 0, 4).await.unwrap(), b"byte");
-    assert_eq!(b.list().await.unwrap(), vec![in_b]);
-    // A clone of A takes the fences of A.
-    let fence = a.fence(generation).await.unwrap();
-    a.clone().delete(generation, fence).await.unwrap();
-    assert!(a.list().await.unwrap().is_empty());
-    assert!(common::files(dir_a.path()).staging.is_empty());
-    assert!(dir_b.path().join("objects").join(in_b.to_text()).exists());
 }

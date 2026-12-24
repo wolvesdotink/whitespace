@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 base64.workspace = true
+bytes = "1.12.2"
 sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
@@ -18,6 +19,7 @@ tracing.workspace = true
 ws-core.workspace = true
 ws-crypto.workspace = true
 ws-protocol.workspace = true
+ws-s3.workspace = true
 
 # The filesystem backend works on Unix only.
 [target.'cfg(unix)'.dependencies]
@@ -25,6 +27,8 @@ rustix.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+# The bucket in memory for the tests of the bucket backend.
+ws-s3 = { workspace = true, features = ["testing"] }
 # sqlx::test needs "migrate" even with `migrations = false`. Tests only.
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
