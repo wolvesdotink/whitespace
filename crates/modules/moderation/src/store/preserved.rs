@@ -139,6 +139,13 @@ async fn copy(
             let owners: Vec<_> = owners.collect();
             Some(json!({"id": hex(id), "words": words, "owners": owners}))
         }
+        Named::Request { id, words } => {
+            let held = match &content.author {
+                Some(author) => with.requests.held_request(conn, id, author).await?,
+                None => None,
+            };
+            held.map(|_| json!({"id": hex(id), "words": words}))
+        }
     })
 }
 

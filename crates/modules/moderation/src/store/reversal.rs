@@ -73,7 +73,10 @@ pub(super) async fn remove_on_reversal(
     // and before the row of the comment, the profile or the organisation, for the case a
     // removal may insert below.
     let (withheld, author) = match (reversal.removal, &content.named) {
-        (Some(removal), Named::Comment { .. } | Named::Profile(_) | Named::Page { .. }) => {
+        (
+            Some(removal),
+            Named::Comment { .. } | Named::Profile(_) | Named::Page { .. } | Named::Request { .. },
+        ) => {
             let author = lock_author(tx, with.standing, content.author).await?;
             let withheld = with.withhold(tx, content, &removal.fields, case_id).await?;
             (withheld, author)
@@ -85,12 +88,16 @@ pub(super) async fn remove_on_reversal(
         }
         (None, _) => (Withheld::default(), None),
     };
-    // A comment, a story, a profile or an organisation that is gone locks nothing in its
+    // A comment, a story, a profile, a page or a request that is gone locks nothing in its
     // withholding, so the contested case's row puts two reversals that remove on the same
     // decision one after the other. A post id locks whatever became of the
     // post, and a reversal that names no removal makes none.
     let locks_nothing = match content.named {
-        Named::Comment { .. } | Named::Story(_) | Named::Profile(_) | Named::Page { .. } => true,
+        Named::Comment { .. }
+        | Named::Story(_)
+        | Named::Profile(_)
+        | Named::Page { .. }
+        | Named::Request { .. } => true,
         Named::Post(_) => false,
     };
     if locks_nothing && reversal.removal.is_some() {
@@ -190,6 +197,10 @@ pub(super) async fn remove_on_reversal(
             // A deletion since `content` was read took the words with it.
             let named = match (&content.named, author) {
                 (Named::Profile(_), None) => Named::Profile(None),
+                (Named::Request { id, .. }, None) => Named::Request {
+                    id: *id,
+                    words: None,
+                },
                 (named, _) => named.clone(),
             };
             let content = Content { author, named };

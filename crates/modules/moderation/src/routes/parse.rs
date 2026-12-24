@@ -140,14 +140,30 @@ pub(super) fn parse_named(named: &NamedContent) -> Result<Reported, Failure> {
 
 /// The report a body states, or the refusal of its first broken rule.
 pub(super) fn parse_report(body: NewReport) -> Result<store::Report, Failure> {
-    let named = parse_named(&NamedContent {
+    let content = NamedContent {
         post_id: body.post_id,
         comment_id: body.comment_id,
         story_id: body.story_id,
         account: body.account,
         organisation_id: body.organisation_id,
         project_id: body.project_id,
-    })?;
+    };
+    // An order of an authority names no request: nobody outside its two sides
+    // can know its id.
+    let named = match body.collaboration_request_id {
+        None => parse_named(&content)?,
+        Some(id) if content == NamedContent::default() => {
+            let id = parse_hex(id.as_bytes());
+            Reported::Request(id.ok_or_else(|| {
+                malformed("The id of a request to work together is 32 lowercase hex digits.")
+            })?)
+        }
+        Some(_) => {
+            return Err(malformed(
+                "A report of a request to work together names nothing else.",
+            ));
+        }
+    };
     if !bounded(&body.explanation, EXPLANATION_MAX_CHARS) {
         return Err(Failure::invalid(
             "/explanation",

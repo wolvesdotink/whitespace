@@ -3,11 +3,12 @@
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
-    AccountStanding, AccountSuspended, AccountSuspension, AppState, BlockCheck, CommentRemoved,
-    ManifestRecords, MediaDelisting, OrganisationRemoved, PostRemoved, ProfileField,
-    ProfileRemoved, ProfileWords, ProjectRemoved, PublishedComments, PublishedPosts,
-    PublishedProfiles, PublishedStories, ReportDecided, StaffAction, StaffCaller, StaffId,
-    StaffLog, StaffLogEntry, StaffResource, Standing, StoryRemoved,
+    AccountStanding, AccountSuspended, AccountSuspension, AppState, BlockCheck,
+    CollaborationRequests, CommentRemoved, ManifestRecords, MediaDelisting, OrganisationRemoved,
+    PostRemoved, ProfileField, ProfileRemoved, ProfileWords, ProjectRemoved, PublishedComments,
+    PublishedPosts, PublishedProfiles, PublishedStories, ReportDecided, RequestRemoved,
+    StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource, Standing,
+    StoryRemoved,
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
@@ -313,6 +314,7 @@ pub(crate) struct Restrictions<'a> {
     pub(crate) stories: &'a dyn PublishedStories,
     pub(crate) profiles: &'a dyn PublishedProfiles,
     pub(crate) pages: PageSources<'a>,
+    pub(crate) requests: &'a dyn CollaborationRequests,
     /// For what a removal as terrorist content keeps, and nothing else.
     pub(crate) manifests: Option<&'a dyn ManifestRecords>,
     pub(crate) delisting: &'a dyn MediaDelisting,
@@ -384,6 +386,10 @@ impl Restrictions<'_> {
                     },
                 }
             }
+            Named::Request { id, .. } => {
+                let withheld = self.requests.withhold_request(conn, id, case_id);
+                withheld.await?.into()
+            }
         })
     }
 
@@ -450,6 +456,7 @@ impl Restrictions<'_> {
                 }
             }
             Named::Page { of, id, .. } => self.pages.of(*of).lift(tx, id, case_id).await?,
+            Named::Request { id, .. } => self.requests.lift_request(tx, id, case_id).await?,
         }
         Ok(())
     }
@@ -459,7 +466,8 @@ impl Restrictions<'_> {
 /// content through `with`, and for one that withheld it and delists media
 /// lists the media of the post or the story, then stores the decision, closes
 /// the case, publishes [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`]
-/// [`ProfileRemoved`], [`OrganisationRemoved`] or [`ProjectRemoved`] for a removal that withheld the content, and
+/// [`ProfileRemoved`], [`OrganisationRemoved`], [`ProjectRemoved`] or
+/// [`RequestRemoved`] for a removal that withheld the content, and
 /// [`ReportDecided`] for each report that still names its reporter, and
 /// appends its entries to the staff log, see [`log_decision`], on one
 /// transaction. A removal that suspends the author or closes their account
@@ -521,7 +529,11 @@ pub(crate) async fn decide(
         }
         (
             Ruling::AppealUpheld | Ruling::AppealRejected,
-            Named::Post(_) | Named::Story(_) | Named::Profile(_) | Named::Page { .. },
+            Named::Post(_)
+            | Named::Story(_)
+            | Named::Profile(_)
+            | Named::Page { .. }
+            | Named::Request { .. },
         ) => return Err(Failure::Internal("an appeal case names no comment")),
     };
     // Listed with the decision, so the list holds the media if and only if
@@ -805,15 +817,15 @@ fn refuse_outcome_family(started_by: StartedBy, ruling: &Ruling) -> Result<(), F
     Ok(())
 }
 
-/// Refuses a removal of a comment, a profile or an organisation that delists
-/// media, at `pointer`: none of them has any.
+/// Refuses a removal of a comment, a profile, an organisation or a request that
+/// delists media, at `pointer`: none of them has any.
 pub(super) fn refuse_delisting(
     content: &Content,
     decision: &Decision,
     pointer: &'static str,
 ) -> Result<(), Failure> {
     match content.named {
-        Named::Comment { .. } | Named::Profile(_) | Named::Page { .. }
+        Named::Comment { .. } | Named::Profile(_) | Named::Page { .. } | Named::Request { .. }
             if decision.ruling.delists_media() =>
         {
             Err(Failure::invalid_decision(
@@ -825,7 +837,8 @@ pub(super) fn refuse_delisting(
         | Named::Post(_)
         | Named::Story(_)
         | Named::Profile(_)
-        | Named::Page { .. } => Ok(()),
+        | Named::Page { .. }
+        | Named::Request { .. } => Ok(()),
     }
 }
 
@@ -857,8 +870,8 @@ pub(super) fn refuse_fields(
 /// Stores `decision` of the case `case_id`, whose row the caller locked,
 /// closes the case, publishes [`PostRemoved`] for a removal that
 /// withheld a post, [`StoryRemoved`] for one that withheld a story,
-/// [`CommentRemoved`] or [`ProfileRemoved`] for one that withheld a comment
-/// or a profile whose author the case still names, [`OrganisationRemoved`] or
+/// [`CommentRemoved`], [`ProfileRemoved`] or [`RequestRemoved`] for one that
+/// withheld a comment, a profile or a request whose author the case still names, [`OrganisationRemoved`] or
 /// [`ProjectRemoved`] for each account it tells of a page it withheld,
 /// and [`ReportDecided`] for each report that still names its reporter. Keeps
 /// what a removal as terrorist content removes, see [`preserve`].
@@ -929,7 +942,8 @@ pub(super) async fn record_decision(
     .await?;
     let account = author(stored)?.map(|author| hex(author.as_bytes()));
     let published = match (withheld.any, &content.named, account) {
-        (false, _, _) | (true, Named::Comment { .. } | Named::Profile(_), None) => Ok(()),
+        (false, _, _)
+        | (true, Named::Comment { .. } | Named::Profile(_) | Named::Request { .. }, None) => Ok(()),
         (true, Named::Page { of, .. }, _) => {
             let told = withheld.told.iter().map(|to| hex(to.as_bytes()));
             let case_id = hex(&case_id);
@@ -970,6 +984,13 @@ pub(super) async fn record_decision(
         }
         (true, Named::Profile(_), Some(account)) => {
             let event = ProfileRemoved {
+                case_id: hex(&case_id),
+                account,
+            };
+            ws_core::publish(tx, &event).await.map(drop)
+        }
+        (true, Named::Request { .. }, Some(account)) => {
+            let event = RequestRemoved {
                 case_id: hex(&case_id),
                 account,
             };

@@ -1,14 +1,15 @@
 //! What staff read: the queue, a case, and the post, the comment, the story,
-//! the profile or the organisation a case names; and which stories the cases
+//! the profile, the page or the request a case names; and which stories the cases
 //! still need.
 
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
-    AccountStanding, CommentStanding, HeldComment, HeldManifest, HeldPage, HeldPost, HeldProfile,
-    HeldStory, LookupError, ManifestRecords, PageWords, ProfileWords, PublishedComments,
-    PublishedPages, PublishedPosts, PublishedProfiles, PublishedStories, StaffAction, StaffCaller,
-    StaffId, StaffLog, StaffLogEntry, StaffResource,
+    AccountStanding, CollaborationRequests, CommentStanding, HeldComment, HeldManifest, HeldPage,
+    HeldPost, HeldProfile, HeldRequest, HeldStory, LookupError, ManifestRecords, PageWords,
+    ProfileWords, PublishedComments, PublishedPages, PublishedPosts, PublishedProfiles,
+    PublishedStories, RequestWords, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
+    StaffResource,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -405,7 +406,11 @@ pub(crate) async fn read_case_post(
     let (content, _) = case_content(&mut tx, case_id).await?;
     let post_id = match content.named {
         Named::Post(post_id) => post_id,
-        Named::Comment { .. } | Named::Story(_) | Named::Profile(_) | Named::Page { .. } => {
+        Named::Comment { .. }
+        | Named::Story(_)
+        | Named::Profile(_)
+        | Named::Page { .. }
+        | Named::Request { .. } => {
             return Err(Failure::refuse(
                 Code::PostNotFound,
                 "The case is about no post.",
@@ -441,7 +446,11 @@ pub(crate) async fn read_case_comment(
     let (content, started_by) = case_content(&mut tx, case_id).await?;
     let comment_id = match content.named {
         Named::Comment { comment_id, .. } => comment_id,
-        Named::Post(_) | Named::Story(_) | Named::Profile(_) | Named::Page { .. } => {
+        Named::Post(_)
+        | Named::Story(_)
+        | Named::Profile(_)
+        | Named::Page { .. }
+        | Named::Request { .. } => {
             return Err(Failure::refuse(
                 Code::CommentNotFound,
                 "The case names no comment.",
@@ -483,7 +492,11 @@ pub(crate) async fn read_case_story(
     let (content, _) = case_content(&mut tx, case_id).await?;
     let story_id = match content.named {
         Named::Story(story_id) => story_id,
-        Named::Post(_) | Named::Comment { .. } | Named::Profile(_) | Named::Page { .. } => {
+        Named::Post(_)
+        | Named::Comment { .. }
+        | Named::Profile(_)
+        | Named::Page { .. }
+        | Named::Request { .. } => {
             return Err(Failure::refuse(
                 Code::StoryNotFound,
                 "The case names no story.",
@@ -530,7 +543,9 @@ pub(crate) async fn read_case_manifest(
             let held = stories.held_story(&mut tx, &id).await?;
             held.and_then(|held| held.manifest)
         }
-        Named::Comment { .. } | Named::Profile(_) | Named::Page { .. } => None,
+        Named::Comment { .. } | Named::Profile(_) | Named::Page { .. } | Named::Request { .. } => {
+            None
+        }
     };
     commit_read(tx, log, caller, case_id).await?;
     Ok(manifest)
@@ -564,7 +579,11 @@ pub(crate) async fn read_case_profile(
     let (content, _) = case_content(&mut tx, case_id).await?;
     let words = match content.named {
         Named::Profile(words) => words,
-        Named::Post(_) | Named::Comment { .. } | Named::Story(_) | Named::Page { .. } => {
+        Named::Post(_)
+        | Named::Comment { .. }
+        | Named::Story(_)
+        | Named::Page { .. }
+        | Named::Request { .. } => {
             return Err(Failure::refuse(
                 Code::ProfileNotFound,
                 "The case names no profile.",
@@ -612,7 +631,8 @@ pub(crate) async fn read_case_page(
         | Named::Post(_)
         | Named::Comment { .. }
         | Named::Story(_)
-        | Named::Profile(_) => {
+        | Named::Profile(_)
+        | Named::Request { .. } => {
             return Err(match of {
                 PageOf::Organisation => Failure::refuse(
                     Code::OrganisationNotFound,
@@ -625,6 +645,45 @@ pub(crate) async fn read_case_page(
         }
     };
     let now = sources.of(of).held_page(&mut tx, &id).await?;
+    commit_read(tx, log, caller, case_id).await?;
+    Ok((id, reported, now))
+}
+
+/// The id of the request to work together the case `case_id` is about, the words
+/// the case is about, which are gone with the account of who wrote them, and
+/// the request as the collaborations module holds it now, `None` once it is
+/// gone. Writes the entry `case_read` as [`read_case_comment`] does. Refuses an
+/// unknown case with `case_not_found` and a case of other content with
+/// `request_not_found`, and then writes nothing.
+pub(crate) async fn read_case_request(
+    pool: &PgPool,
+    log: &dyn StaffLog,
+    requests: &dyn CollaborationRequests,
+    standing: &dyn AccountStanding,
+    caller: StaffCaller,
+    case_id: [u8; 16],
+) -> Result<([u8; 16], Option<RequestWords>, Option<HeldRequest>), Failure> {
+    let mut tx = begin(pool).await?;
+    let (content, _) = case_content(&mut tx, case_id).await?;
+    let (id, words) = match content.named {
+        Named::Request { id, words } => (id, words),
+        Named::Post(_)
+        | Named::Comment { .. }
+        | Named::Story(_)
+        | Named::Profile(_)
+        | Named::Page { .. } => {
+            return Err(Failure::refuse(
+                Code::RequestNotFound,
+                "The case names no request to work together.",
+            ));
+        }
+    };
+    let (reported, now) = match content.author {
+        Some(author) if standing.deleted(&mut tx, &[author]).await?.is_empty() => {
+            (words, requests.held_request(&mut tx, &id, &author).await?)
+        }
+        Some(_) | None => (None, None),
+    };
     commit_read(tx, log, caller, case_id).await?;
     Ok((id, reported, now))
 }

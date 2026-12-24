@@ -72,6 +72,9 @@ async fn write(
                     };
                     vec![(name, Some(crate::hex(id)))]
                 }
+                Named::Request { id, .. } => {
+                    vec![("collaboration_request_id", Some(crate::hex(id)))]
+                }
             };
             if let Some(data) = data.as_object_mut() {
                 data.extend(

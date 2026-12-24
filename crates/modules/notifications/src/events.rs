@@ -15,8 +15,8 @@ use ws_core::{
     Event, ExportError, ExportFuture, ExportSink, Followed, FormerOwnerLogin, HandlerError,
     KeyShared, MonthlyChange, MonthlySupportChanged, OrganisationRemoved, PayoutFailed,
     PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
-    ReportDecided, StoryRemoved, Subscription, SupportReceived, SupportWentBack, SuspensionEnded,
-    WebsiteUnproven, parse_hex,
+    ReportDecided, RequestRemoved, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
+    SuspensionEnded, WebsiteUnproven, parse_hex,
 };
 use ws_protocol::AccountId;
 
@@ -210,6 +210,13 @@ impl Notice for ProjectRemoved {
     }
 }
 
+impl Notice for RequestRemoved {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let account = self.accounts().into_iter().next()?;
+        Some((account, Subject::RequestRemoved(self.case()?)))
+    }
+}
+
 impl Notice for AccountSuspended {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let account = self.accounts().into_iter().next()?;
@@ -279,7 +286,8 @@ impl<E: Notice> Event for Raw<E> {
 ///
 /// `moderation.post_removed`, `moderation.comment_removed`,
 /// `moderation.story_removed`, `moderation.profile_removed`,
-/// `moderation.organisation_removed` and `moderation.project_removed` exist only if a decision withheld the
+/// `moderation.organisation_removed`, `moderation.project_removed` and
+/// `moderation.request_removed` exist only if a decision withheld the
 /// content, so a removal of
 /// content its author had deleted makes none. `moderation.account_suspended`
 /// comes beside it for a decision that also suspended the author.

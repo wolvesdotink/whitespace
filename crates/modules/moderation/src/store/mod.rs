@@ -13,7 +13,8 @@
 //! 3. the comment's row, through [`ws_core::PublishedComments`], or the
 //!    account's row of the profiles module and the row of the profile's
 //!    handle, through [`ws_core::PublishedProfiles`], or the organisation's
-//!    row, through [`ws_core::PublishedPages`]: shared for a report,
+//!    row, through [`ws_core::PublishedPages`], or the row of a request to work
+//!    together, through [`ws_core::CollaborationRequests`]: shared for a report,
 //!    exclusive to withhold or lift;
 //! 4. the rows of the media module's delist list of the post or the story,
 //!    through [`ws_core::MediaDelisting::delist_media`];
@@ -28,7 +29,7 @@
 //!
 //! | Transaction | Locks |
 //! |---|---|
-//! | [`report`] | 1; 2 the reporter's account, if they have one, and the author of the post or the story, and for a comment its writer, or the profile's account; 3, shared, for a comment, a profile or an organisation; 5 the open case, by opening or finding it |
+//! | [`report`] | 1; 2 the reporter's account, if they have one, and the author of the post or the story, and for a comment its writer, or the profile's account; 3, shared, for a comment, a profile, an organisation or a request; 5 the open case, by opening or finding it |
 //! | [`enter_order`] | for each piece of content 1, 2 the author, 3 and 5, all as [`report`] takes them, or 5 the closed cases about content that nobody is shown, shared; the row of an order entered before, if it changes; 9 |
 //! | [`answer_order`] | the order's row; 9 |
 //! | [`appeal`] | 2 the writer; 3; 5 the appeal's case, by inserting it: an earlier one is read without a lock |
@@ -38,7 +39,7 @@
 //! | [`complain_with_code`] | 7, by inserting it |
 //! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 3 alone for an organisation, whose case names no author; for a comment, a story, a profile or an organisation 5 the contested case; 4, 5 the removal's case, 6 its reports and those of the contested case at once; 7; of 8 the suspension alone, for the author's; without a removal, 6 the reports it lifts a mark of, which nobody holds who waits for this complaint's row; 9 |
 //! | [`end_suspension`] | 5 with its decision; 7 the author's, shared; 8; 9 |
-//! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_manifest`], [`read_case_profile`], [`read_case_page`] | 9 |
+//! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_manifest`], [`read_case_profile`], [`read_case_page`], [`read_case_request`] | 9 |
 //! | [`publish_year`] | the year's row, by inserting it; 9 |
 //! | [`unlink`], one batch | 5, or 6, or 7, or rows of decisions, by case id |
 //! | [`clear_contacts`], one batch | 6 |
@@ -100,11 +101,11 @@ mod unfounded;
 use sqlx::postgres::PgRow;
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
-use ws_core::{AccountStanding, PageWords, ProfileWords, PublishedPages, Standing};
+use ws_core::{AccountStanding, PageWords, ProfileWords, PublishedPages, RequestWords, Standing};
 use ws_protocol::{AccountId, ContentId};
 
 use crate::error::{Code, Failure};
-use crate::{CaseState, ContentKind, StartedBy};
+use crate::{CaseState, ContentKind, StartedBy, hex};
 
 pub(crate) use accounts::{
     BATCH, clear_contacts, clear_owners, export_appeals, export_complaints, export_owned_removals,
@@ -114,7 +115,7 @@ pub(crate) use appeals::appeal;
 pub(crate) use cases::{
     AFTER_URGENT, COMPLAINT_DAYS, NO_DEADLINE, NO_ORDER, Position, needed, queue, read_case,
     read_case_comment, read_case_manifest, read_case_page, read_case_post, read_case_profile,
-    read_case_story,
+    read_case_request, read_case_story,
 };
 pub(crate) use complaints::{
     ComplaintDecided, ComplaintRuling, Contested, Lodged, complain, complain_with_code,
@@ -287,6 +288,13 @@ pub(crate) enum Named {
         id: [u8; 16],
         words: PageWords,
     },
+    /// What the case's author, one of the two sides, wrote in a request to work
+    /// together, by the words it had when the case opened, `None` once their
+    /// account was deleted.
+    Request {
+        id: [u8; 16],
+        words: Option<RequestWords>,
+    },
 }
 
 impl Named {
@@ -300,6 +308,7 @@ impl Named {
                 PageOf::Organisation => ContentKind::Organisation,
                 PageOf::Project => ContentKind::Project,
             },
+            Self::Request { .. } => ContentKind::Request,
         }
     }
 
@@ -307,7 +316,11 @@ impl Named {
     fn under(&self) -> Option<[u8; 33]> {
         match self {
             Self::Comment { post_id, .. } => Some(post_id.to_bytes()),
-            Self::Post(_) | Self::Story(_) | Self::Profile(_) | Self::Page { .. } => None,
+            Self::Post(_)
+            | Self::Story(_)
+            | Self::Profile(_)
+            | Self::Page { .. }
+            | Self::Request { .. } => None,
         }
     }
 }
@@ -349,8 +362,10 @@ impl Content {
     /// What the column `content_id` holds: the id of the content, and for a
     /// profile or a page the content id of whose it is and its words,
     /// so that the same words of the same account or organisation are one
-    /// piece of content. `None` for the profile of a deleted account. No word
-    /// holds a NUL, and only a description is stored empty.
+    /// piece of content. `None` for the profile of a deleted account, and for
+    /// what it wrote in a request, whose content id is that of the request, its
+    /// side and its words: the number of a version is no word, so writing the
+    /// same again makes no other piece. No word holds a NUL.
     fn content_id(&self) -> Option<ContentId> {
         match (&self.named, &self.author) {
             (Named::Post(id) | Named::Story(id), _) => Some(*id),
@@ -384,7 +399,22 @@ impl Content {
                     &texts.into_iter().chain(links).collect::<Vec<_>>(),
                 ))
             }
-            (Named::Profile(_), _) => None,
+            (
+                Named::Request {
+                    id,
+                    words: Some(words),
+                },
+                Some(author),
+            ) => {
+                let side = hex(author.as_bytes());
+                let mut texts = vec![side.as_str(), &words.title, &words.brief];
+                if let Some(terms) = &words.terms {
+                    texts.extend([terms.title.as_str(), &terms.agreed, &terms.note]);
+                    texts.extend(terms.parts.iter().map(String::as_str));
+                }
+                Some(words_id(id, &texts))
+            }
+            (Named::Profile(_) | Named::Request { .. }, _) => None,
         }
     }
 
@@ -392,7 +422,11 @@ impl Content {
     pub(crate) fn words(&self) -> Option<&ProfileWords> {
         match &self.named {
             Named::Profile(words) => words.as_ref(),
-            Named::Post(_) | Named::Comment { .. } | Named::Story(_) | Named::Page { .. } => None,
+            Named::Post(_)
+            | Named::Comment { .. }
+            | Named::Story(_)
+            | Named::Page { .. }
+            | Named::Request { .. } => None,
         }
     }
 }
@@ -406,7 +440,7 @@ fn words_id(whose: &[u8; 16], texts: &[&str]) -> ContentId {
 macro_rules! content_columns {
     () => {
         "c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio, c.goal, c.links,
-         c.title, c.organisation, c.project, c.page"
+         c.title, c.organisation, c.project, c.page, c.request, c.request_words"
     };
 }
 use content_columns;
@@ -430,21 +464,27 @@ async fn open_case(
             PageOf::Organisation => (Some(id), None, Some(Json(words))),
             PageOf::Project => (None, Some(id), Some(Json(words))),
         },
-        Named::Post(_) | Named::Comment { .. } | Named::Story(_) | Named::Profile(_) => {
-            (None, None, None)
-        }
+        Named::Post(_)
+        | Named::Comment { .. }
+        | Named::Story(_)
+        | Named::Profile(_)
+        | Named::Request { .. } => (None, None, None),
+    };
+    let (request, request_words) = match &content.named {
+        Named::Request { id, words } => (Some(id), words.as_ref().map(Json)),
+        _ => (None, None),
     };
     // A no-op update on the conflict returns the open case and locks it.
     let open: Vec<u8> = sqlx::query_scalar(
         "INSERT INTO moderation.cases
              (case_id, kind, author, content_id, post_id, state, opened_at, complaint_id,
               handle, display_name, bio, organisation, page, project, sent_at, goal, links,
-              title, started_by)
+              title, started_by, request, request_words)
          VALUES ($1, $2, $3, $4, $5, $6, floor(extract(epoch FROM now()))::bigint, $7,
                  $8, $9, $10, $11, $12, $13,
                  coalesce($14, (SELECT w.sent_at FROM moderation.complaints k
                                 JOIN moderation.cases w USING (case_id)
-                                WHERE k.complaint_id = $7)), $15, $16, $17, $18)
+                                WHERE k.complaint_id = $7)), $15, $16, $17, $18, $19, $20)
          ON CONFLICT (kind, content_id) WHERE state = 'open'
          DO UPDATE SET state = moderation.cases.state
          RETURNING case_id",
@@ -467,6 +507,8 @@ async fn open_case(
     .bind(words.and_then(|words| words.links.as_ref()))
     .bind(words.and_then(|words| words.title.as_ref()))
     .bind(by.as_str())
+    .bind(request)
+    .bind(request_words)
     .fetch_one(conn)
     .await?;
     id16(open)
@@ -513,6 +555,12 @@ fn content(row: &PgRow) -> Result<Content, Failure> {
         })),
         (Some(ContentKind::Organisation), Some(_), None) => page(PageOf::Organisation)?,
         (Some(ContentKind::Project), Some(_), None) => page(PageOf::Project)?,
+        (Some(ContentKind::Request), _, None) => Named::Request {
+            id: id16(row.try_get("request")?)?,
+            words: row
+                .try_get::<Option<Json<_>>, _>("request_words")?
+                .map(|words| words.0),
+        },
         _ => return Err(Failure::Internal("a stored case names its content wrongly")),
     };
     Ok(Content {

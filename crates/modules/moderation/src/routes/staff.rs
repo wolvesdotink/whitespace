@@ -16,17 +16,17 @@ use ws_protocol::{ContentId, KeyId, UnixTime};
 use super::bodies::{
     AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseOrganisation,
     CaseOrganisationState, CasePost, CasePostState, CaseProfile, CaseProfileState, CaseProject,
-    CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList,
-    ComplaintSummary, ComplaintView, Contact, CountedRemoval, DecisionView, NewComplaintDecision,
-    NewDecision, NewSuspensionEnd, OtherRead, ReportView,
+    CaseRequest, CaseRequestState, CaseStory, CaseStoryState, CaseSummary, CaseView,
+    ComplaintDecisionView, ComplaintList, ComplaintSummary, ComplaintView, Contact, CountedRemoval,
+    DecisionView, NewComplaintDecision, NewDecision, NewSuspensionEnd, OtherRead, ReportView,
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
     one_cursor, parse_decision, parse_hex, parse_removal, parse_unfounded, read_cursor,
 };
 use super::{
-    PROBLEM, answer, comments, content_ref, pages, posts, profiles, restrictions, staff_log,
-    standing, stories, wired, words_view,
+    PROBLEM, answer, comments, content_ref, pages, posts, profiles, requests, restrictions,
+    staff_log, standing, stories, wired, words_view,
 };
 use crate::error::{Code, Failure};
 use crate::hex;
@@ -744,6 +744,54 @@ pub(super) async fn get_case_project(
         state: page_state(now.as_ref()),
         reported,
         now: now.map(|held| held.words),
+    }))
+}
+
+/// The request to work together a case names. Requires `moderate`.
+///
+/// The words that one side had written when the case opened, which the case is
+/// about: the title and the brief, if it sent the request, and its newest terms
+/// with their note. It can write other terms at any time, so the answer says
+/// whether it did, and `state` whether a removal withholds the request or the
+/// hub no longer has it. The answer never says who the other side is.
+#[utoipa::path(
+    get,
+    path = "/cases/{case_id}/request",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The request.", body = CaseRequest),
+        (status = 400, description = "`malformed`: the case id does not parse.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `request_not_found`: the case names no request to work together.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn get_case_request(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<CaseRequest>, Failure> {
+    let (id, reported, now) = store::read_case_request(
+        state.pool(),
+        staff_log(&state)?,
+        requests(&state)?,
+        standing(&state)?,
+        staff.caller(),
+        case_id_of(case_id)?,
+    )
+    .await?;
+    let terms = reported.as_ref().and_then(|words| words.terms.as_ref());
+    Ok(Json(CaseRequest {
+        collaboration_request_id: hex(&id),
+        state: match now {
+            Some(held) if held.withheld => CaseRequestState::Withheld,
+            Some(_) => CaseRequestState::Shown,
+            None => CaseRequestState::Gone,
+        },
+        has_newer_terms: now.and_then(|held| held.newest) > terms.map(|terms| terms.number),
+        reported,
     }))
 }
 

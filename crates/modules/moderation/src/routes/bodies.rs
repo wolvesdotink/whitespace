@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use ws_core::{DerivationView, PageWords, ProfileField};
+use ws_core::{DerivationView, PageWords, ProfileField, RequestWords};
 
 use super::orders::OrderView;
 use crate::{
@@ -13,10 +13,11 @@ use crate::{
 };
 
 /// A report of a post, of a comment under a post, of a story, of a profile,
-/// or of an organisation. It names a post by `post_id`, a comment by
-/// `post_id` and `comment_id`, and with one member alone a story by
-/// `story_id`, a profile by `account` and an organisation by
-/// `organisation_id`.
+/// of an organisation, of a project or of a request to work together. It names
+/// a post by `post_id`, a comment by `post_id` and `comment_id`, and with one
+/// member alone a story by `story_id`, a profile by `account`, an organisation
+/// by `organisation_id`, a project by `project_id` and a request by
+/// `collaboration_request_id`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewReport {
@@ -46,6 +47,13 @@ pub struct NewReport {
     /// same rule.
     #[serde(default)]
     pub project_id: Option<String>,
+    /// For a report of what the other side wrote in a request to work together:
+    /// the id of the request, 32 lowercase hex digits. Only the two sides
+    /// report it. The report is about the title and the brief, if that side
+    /// sent the request, and about the newest terms it wrote, as they are when
+    /// the hub takes it.
+    #[serde(default)]
+    pub collaboration_request_id: Option<String>,
     /// What the report says is wrong.
     pub category: Category,
     /// Whether the reporter holds the post to be illegal or against the
@@ -145,6 +153,10 @@ pub struct ContentRef {
     /// through `GET /moderation/cases/{case_id}/project`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    /// For a request to work together only: its id, 32 lowercase hex digits.
+    /// Read the words through `GET /moderation/cases/{case_id}/request`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collaboration_request_id: Option<String>,
 }
 
 /// An open case as the queue lists it.
@@ -520,6 +532,35 @@ pub struct CaseProject {
     pub reported: PageWords,
     /// What its page says now, null when gone.
     pub now: Option<PageWords>,
+}
+
+/// Where the request to work together that a case names stands now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CaseRequestState {
+    /// Nothing withholds it. Its two sides read it as far as it has not ended.
+    Shown,
+    /// A removal withholds it: nobody accepts it, neither side writes or signs,
+    /// and both read only the terms that both signed.
+    Withheld,
+    /// The hub no longer has it.
+    Gone,
+}
+
+/// The request to work together a case names: what one of its two sides, the
+/// author of the case, wrote in it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CaseRequest {
+    /// The request's id, 32 lowercase hex digits.
+    pub collaboration_request_id: String,
+    /// Where it stands now.
+    pub state: CaseRequestState,
+    /// The words as they were when the case opened, or null once the hub
+    /// deleted the account of who wrote them.
+    pub reported: Option<RequestWords>,
+    /// Whether the same side wrote a newer version of the terms since. The case
+    /// is not about that one.
+    pub has_newer_terms: bool,
 }
 
 /// A case with its reports.
@@ -965,6 +1006,10 @@ pub struct Statement {
     /// For a project only: the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<StatementProject>,
+    /// For a request to work together only: the caller's words in it that the
+    /// decision is about, as they were when the case opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<RequestWords>,
     /// Whether the removal withheld nothing, because the content was gone, a
     /// story had ended or the profile said other words by then. Absent when
     /// it withheld something.
@@ -1072,6 +1117,10 @@ pub struct StatementList {
     /// The statements about projects the caller owns now, by the same rule,
     /// each with the reported words in `project`.
     pub project_statements: Vec<Statement>,
+    /// The statements about what the caller wrote in requests to work together,
+    /// newest first, each with these words in `request`, apart for the same
+    /// reason and under the same bound.
+    pub request_statements: Vec<Statement>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,
@@ -1241,6 +1290,23 @@ pub struct OwnProjectReport {
     pub decision: Option<OwnReportDecision>,
 }
 
+/// A report of what the other side wrote in a request to work together, with
+/// the decision of its case.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OwnRequestReport {
+    /// The report id, 32 lowercase hex digits, as the confirmation gave
+    /// it.
+    pub report_id: String,
+    /// When the hub received the report, in seconds since the Unix epoch.
+    pub received_at: i64,
+    /// What the caller said is wrong.
+    pub category: Category,
+    /// The request the report named, 32 lowercase hex digits.
+    pub collaboration_request_id: String,
+    /// The decision of the report's case, or null while the case is open.
+    pub decision: Option<OwnReportDecision>,
+}
+
 /// A page of the caller's reports.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OwnReportList {
@@ -1259,6 +1325,9 @@ pub struct OwnReportList {
     pub organisation_reports: Vec<OwnOrganisationReport>,
     /// The reports of projects, newest first, apart for the same reason.
     pub project_reports: Vec<OwnProjectReport>,
+    /// The reports of requests to work together, newest first, apart for the
+    /// same reason.
+    pub request_reports: Vec<OwnRequestReport>,
     /// The cursor of the next page, or null on the last page. Treat it as
     /// opaque.
     pub next_cursor: Option<String>,

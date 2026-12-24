@@ -711,6 +711,7 @@ export const moderationProblemCodes = [
   "profile_not_found",
   "organisation_not_found",
   "project_not_found",
+  "request_not_found",
   "report_not_found",
   "year_not_counted",
   "year_not_over",

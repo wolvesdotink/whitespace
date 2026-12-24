@@ -34,6 +34,7 @@ pub(crate) enum Code {
     ProfileNotFound,
     OrganisationNotFound,
     ProjectNotFound,
+    RequestNotFound,
     ReportNotFound,
     ImageNotFound,
     YearNotCounted,
@@ -74,6 +75,7 @@ impl Code {
             Self::ProfileNotFound => "profile_not_found",
             Self::OrganisationNotFound => "organisation_not_found",
             Self::ProjectNotFound => "project_not_found",
+            Self::RequestNotFound => "request_not_found",
             Self::ReportNotFound => "report_not_found",
             Self::YearNotCounted => "year_not_counted",
             Self::YearNotOver => "year_not_over",
@@ -106,6 +108,7 @@ impl Code {
             | Self::ProfileNotFound
             | Self::OrganisationNotFound
             | Self::ProjectNotFound
+            | Self::RequestNotFound
             | Self::ReportNotFound
             | Self::CaseNotFound
             | Self::DecisionNotFound

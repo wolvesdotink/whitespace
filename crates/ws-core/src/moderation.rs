@@ -1,7 +1,8 @@
 //! The events of the moderation module that other modules consume.
 //!
 //! [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`], [`ProfileRemoved`],
-//! [`OrganisationRemoved`], [`AccountSuspended`], [`SuspensionEnded`], [`ReportDecided`] and [`ComplaintDecided`] live here, like [`PostDeleted`](crate::PostDeleted),
+//! [`OrganisationRemoved`], [`ProjectRemoved`], [`RequestRemoved`],
+//! [`AccountSuspended`], [`SuspensionEnded`], [`ReportDecided`] and [`ComplaintDecided`] live here, like [`PostDeleted`](crate::PostDeleted),
 //! so that the posts and notifications modules can subscribe to them without
 //! depending on the moderation module.
 
@@ -233,6 +234,37 @@ impl ProjectRemoved {
 
 impl Event for ProjectRemoved {
     const TOPIC: &'static str = "moderation.project_removed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
+/// `moderation.request_removed`: a moderator decided in the case `case_id`
+/// that a request to work together is no longer shown.
+///
+/// The moderation module publishes it in the decision's transaction for the
+/// side whose words the case is about, which reads the statement with this case
+/// id at `GET /moderation/statements`. The other side is told as a reporter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestRemoved {
+    /// The case id, as 32 lowercase hex digits.
+    pub case_id: String,
+    /// The account of that side, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl RequestRemoved {
+    /// The case id, or `None` if the payload does not hold one.
+    pub fn case(&self) -> Option<[u8; 16]> {
+        crate::usage::parse_account(&self.case_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for RequestRemoved {
+    const TOPIC: &'static str = "moderation.request_removed";
 
     fn accounts(&self) -> Vec<AccountId> {
         crate::usage::parse_account(&self.account)

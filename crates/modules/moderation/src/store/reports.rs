@@ -1,9 +1,10 @@
-//! Reports of posts, comments, stories, profiles and organisations.
+//! Reports of posts, comments, stories, profiles, pages and requests to work
+//! together.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, Pages, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
-    read_as_member,
+    AccountStanding, CollaborationRequests, Pages, PublishedComments, PublishedPosts,
+    PublishedProfiles, PublishedStories, read_as_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -32,6 +33,9 @@ pub(crate) enum Reported {
     Profile(AccountId),
     /// The public page of an organisation.
     Page(PageOf, [u8; 16]),
+    /// What the other side than the reporter wrote in a request to work
+    /// together.
+    Request([u8; 16]),
 }
 
 /// A report as the route checked it.
@@ -178,6 +182,29 @@ pub(super) async fn shown(
                 named: Named::Page { of, id, words },
             }
         }
+        Reported::Request(id) => {
+            // Only a side reads it, so nobody without an account reports it.
+            let reporter = reporter.ok_or_else(request_not_found)?;
+            // Whose words they are never changes, so it is read before the
+            // locks, and the words under them.
+            let read = with.requests.reported_request(tx, &id, reporter, false);
+            let author = read.await?.ok_or_else(request_not_found)?.author;
+            lock_active(tx, with.standing, Some(reporter), &[author]).await?;
+            // The other side goes on reading what a closed account wrote.
+            if !with.standing.deleted(tx, &[author]).await?.is_empty() {
+                return Err(request_not_found());
+            }
+            let read = with.requests.reported_request(tx, &id, reporter, true);
+            let reported = read.await?.ok_or_else(request_not_found)?;
+            let content = Content {
+                author: Some(author),
+                named: Named::Request {
+                    id,
+                    words: Some(reported.words),
+                },
+            };
+            return Ok((content, Some(reported.written_at)));
+        }
         Reported::Comment {
             comment_id,
             post_id,
@@ -223,7 +250,7 @@ pub(super) async fn shown(
         (Named::Comment { comment_id, .. }, _) => with.comments.sent_at(tx, comment_id).await?,
         (Named::Story(id), _) => with.stories.sent_at(tx, id).await?,
         (Named::Profile(_), Some(account)) => with.profiles.sent_at(tx, account).await?,
-        (Named::Profile(_), None) | (Named::Page { .. }, _) => None,
+        (Named::Profile(_), None) | (Named::Page { .. } | Named::Request { .. }, _) => None,
     };
     Ok((content, sent_at))
 }
@@ -273,6 +300,16 @@ async fn reads(
     Ok(read.len() == projects.len())
 }
 
+/// The one answer for a request that does not exist, one the reporter is no
+/// side of, one in which the other side wrote nothing and one a decision
+/// withholds.
+fn request_not_found() -> Failure {
+    Failure::refuse(
+        Code::RequestNotFound,
+        "The other side of no request with this id wrote anything that you can report.",
+    )
+}
+
 fn comment_not_visible() -> Failure {
     Failure::refuse(
         Code::CommentNotFound,
@@ -289,5 +326,6 @@ pub(crate) struct Reporting<'a> {
     pub(crate) pages: PageSources<'a>,
     /// Who reads what is for the members of a project.
     pub(crate) read: Vec<&'a dyn Pages>,
+    pub(crate) requests: &'a dyn CollaborationRequests,
     pub(crate) standing: &'a dyn AccountStanding,
 }

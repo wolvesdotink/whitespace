@@ -175,15 +175,15 @@ pub(crate) async fn export_owned_removals(
 }
 
 /// Takes the account off the cases about its content, with the words of its
-/// profile, off its reports, off its complaints, off the decisions about an
+/// profile and those it wrote in requests to work together, off its reports, off its complaints, off the decisions about an
 /// organisation it owned and off the orders that name its profile, in batches,
 /// each its own transaction. The rows stay. A second run finds nothing to change.
 pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     for sql in [
         "UPDATE moderation.cases
          SET author = NULL, handle = NULL, display_name = NULL, bio = NULL, goal = NULL,
-             links = NULL, title = NULL,
-             content_id = CASE WHEN kind = 'profile' THEN NULL ELSE content_id END
+             links = NULL, title = NULL, request_words = NULL,
+             content_id = CASE WHEN kind IN ('profile', 'request') THEN NULL ELSE content_id END
          WHERE case_id IN (
              SELECT case_id FROM moderation.cases WHERE author = $1
              ORDER BY seq LIMIT $2 FOR UPDATE)",
