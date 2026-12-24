@@ -13,6 +13,7 @@ pub struct Asked {
     /// The method and the path.
     pub line: String,
     pub head: String,
+    pub body: String,
 }
 
 /// A client whose requests get one of the answers each, in their order.
@@ -35,7 +36,14 @@ impl Stub {
                 }
                 let head = String::from_utf8(head).unwrap();
                 let line = head.split(" HTTP/1.1").next().unwrap().to_owned();
-                asked.push(Asked { line, head });
+                let length = head.split("\r\ncontent-length: ").nth(1);
+                let length = length.map_or(0, |rest| {
+                    rest.split("\r\n").next().unwrap().parse().unwrap()
+                });
+                let mut body = vec![0; length];
+                socket.read_exact(&mut body).await.unwrap();
+                let body = String::from_utf8(body).unwrap();
+                asked.push(Asked { line, head, body });
                 // The client may stop reading at its bound and close.
                 let _ = socket.write_all(&answer).await;
             }

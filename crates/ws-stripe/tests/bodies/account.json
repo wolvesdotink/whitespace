@@ -1,0 +1,57 @@
+{
+  "id": "acct_1Nv0FGQ9RKHgCVdK",
+  "object": "account",
+  "business_type": null,
+  "capabilities": {},
+  "charges_enabled": false,
+  "controller": {
+    "fees": {
+      "payer": "application"
+    },
+    "is_controller": true,
+    "losses": {
+      "payments": "application"
+    },
+    "requirement_collection": "stripe",
+    "stripe_dashboard": {
+      "type": "express"
+    },
+    "type": "application"
+  },
+  "country": "US",
+  "created": 1695830751,
+  "default_currency": "usd",
+  "details_submitted": false,
+  "external_accounts": {
+    "object": "list",
+    "data": [],
+    "has_more": false,
+    "total_count": 0,
+    "url": "/v1/accounts/acct_1Nv0FGQ9RKHgCVdK/external_accounts"
+  },
+  "metadata": {},
+  "payouts_enabled": false,
+  "requirements": {
+    "alternatives": [],
+    "current_deadline": null,
+    "currently_due": [
+      "business_profile.mcc",
+      "business_profile.url",
+      "business_type",
+      "external_account",
+      "representative.first_name",
+      "representative.last_name",
+      "tos_acceptance.date",
+      "tos_acceptance.ip"
+    ],
+    "disabled_reason": "requirements.past_due",
+    "errors": [],
+    "pending_verification": []
+  },
+  "tos_acceptance": {
+    "date": null,
+    "ip": null,
+    "user_agent": null
+  },
+  "type": "none"
+}
