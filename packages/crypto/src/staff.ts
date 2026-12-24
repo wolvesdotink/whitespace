@@ -499,6 +499,21 @@ export class StaffClient {
   }
 
   /**
+   * `GET /moderation/cases/{case_id}/request`: the words that one side of a
+   * request to work together had written when its case opened. Nothing signs
+   * them, as with a profile.
+   */
+  caseRequest(
+    caseId: string,
+    signal?: AbortSignal,
+  ): Answer<"get", "/moderation/cases/{case_id}/request"> {
+    return this.#client.get("/moderation/cases/{case_id}/request", {
+      path: { case_id: caseId },
+      ...withSignal(signal),
+    });
+  }
+
+  /**
    * `POST /moderation/cases/{case_id}/decision`: decides an open case and
    * closes it. The same moderator sending the same decision again gets the
    * first one back; any other decision of a closed case gets `case_closed`.

@@ -10,6 +10,8 @@ import type { Page } from "../state/pagedList";
 
 /** A request as the hub shows it to either side. */
 export type CollaborationRequest = components["schemas"]["CollaborationRequest"];
+/** A request to the account that it can answer no more. The hub says neither why nor since when. */
+export type EndedRequest = components["schemas"]["EndedCollaborationRequest"];
 /** What a side writes as a version of the terms. */
 export type TermsInput = components["schemas"]["CollaborationTermsInput"];
 /** Who may ask an account to work together. */
@@ -36,6 +38,8 @@ export interface CollaborationsApi {
     list: RequestList,
     cursor: string | null,
   ): Promise<Outcome<Page<CollaborationRequest>>>;
+  /** One page of the requests to the account that ended, to read and to report. */
+  readEndedRequests(cursor: string | null): Promise<Outcome<Page<EndedRequest>>>;
   /** The terms of an accepted request, each signature checked on this device. */
   readTerms(request: string): Promise<Outcome<TermsRead>>;
   /**
@@ -92,6 +96,14 @@ export function collaborationsApi(
     },
     readRequests: async (list, cursor) => {
       const answer = await hub.get(`/collaborations/requests/${list}`, {
+        query: cursor === null ? {} : { cursor },
+      });
+      if (!answer.ok) return failed(answer);
+      const { requests, next_cursor } = answer.data;
+      return { ok: true, value: { items: requests, nextCursor: next_cursor ?? null } };
+    },
+    readEndedRequests: async (cursor) => {
+      const answer = await hub.get("/collaborations/requests/ended", {
         query: cursor === null ? {} : { cursor },
       });
       if (!answer.ok) return failed(answer);

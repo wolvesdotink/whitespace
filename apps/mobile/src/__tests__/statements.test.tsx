@@ -520,6 +520,31 @@ describe("the page", () => {
     expect(panel.queryByText(en["statements.incomplete"])).toBeNull();
   });
 
+  it("shows what the account wrote in a request, and what the removal ends until it was reversed", async () => {
+    const terms = { number: 3, title: "Day Shift", agreed: "Mira pays.", parts: ["The loft."] };
+    const about = {
+      content: { kind: "request", author: null, collaboration_request_id: "0f".repeat(16) },
+      request: { title: "Night Shift", brief: "Two photos.", terms: { ...terms, note: "Now." } },
+      media_delisted: false,
+    };
+    const reversed = { ...REVERSED, case_id: "8".repeat(32), decided_at: 1 };
+    const memory = memoryApi({
+      statements: [statement(about), statement({ ...about, ...reversed })],
+    });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    const panels = await screen.findAllByTestId("statement");
+    const says = (words: string | RegExp) =>
+      panels.map((panel) => within(panel).queryAllByText(words).length);
+    expect(says("Night Shift\nTwo photos.")).toEqual([1, 1]);
+    expect(says("In version 3 of the terms")).toEqual([1, 1]);
+    expect(says("Day Shift\nMira pays.\nThe loft.\nNow.")).toEqual([1, 1]);
+    expect(says(/^Whitespace removed your words in a request to work together on/)).toEqual([1, 1]);
+    expect(says(en["statements.requestWayBack"])).toEqual([1, 0]);
+    expect(says(/^The reversal brought back what was removed of the request/)).toEqual([0, 1]);
+    expect(says(en["statements.incomplete"])).toEqual([0, 0]);
+    expect(memory.requests).toEqual(["GET /moderation/statements"]);
+  });
+
   it.each<[string, WithheldComment | null, Problem | null, string]>([
     ["read", { kind: "text", text: "A sharp reply.", language: "en" }, null, "A sharp reply."],
     ["gone", null, null, en["statements.commentGone"]],

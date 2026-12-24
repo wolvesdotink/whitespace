@@ -24,11 +24,18 @@ export type ContentRef = components["schemas"]["ContentRef"];
 export type OrderView = components["schemas"]["OrderView"];
 
 /** What a case names, of the kinds this version can show. */
-export type Kind = "post" | "comment" | "story" | "profile" | "organisation" | "project";
+export type Kind =
+  | "post"
+  | "comment"
+  | "story"
+  | "profile"
+  | "organisation"
+  | "project"
+  | "request";
 
 /**
  * What a case names, or `null` for a kind this version does not know, and
- * for a comment, a story, an organisation or a project without its id. The kind is read as a
+ * for a comment, a story, an organisation, a project or a request without its id. The kind is read as a
  * string, see `wordFor`: a later hub may add kinds.
  */
 export function kindOf(content: ContentRef): Kind | null {
@@ -45,6 +52,8 @@ export function kindOf(content: ContentRef): Kind | null {
       return content.organisation_id == null ? null : kind;
     case "project":
       return content.project_id == null ? null : kind;
+    case "request":
+      return content.collaboration_request_id == null ? null : kind;
     default:
       return null;
   }
@@ -444,6 +453,57 @@ export function pageRows(
   ];
 }
 
+/** The words of one side of a request to work together, as the hub's staff read gives them. */
+export type RequestWords = components["schemas"]["RequestWords"];
+
+/**
+ * What this page shows of the reported words in a request to work together,
+ * or why it shows none. `gone` when the hub deleted the account that wrote
+ * them.
+ */
+export type RequestShown =
+  | {
+      readonly kind: "request";
+      readonly reported: RequestWords;
+      /** Whether the same side wrote newer terms since. */
+      readonly newer: boolean;
+      /** Read as a string, as a comment's. */
+      readonly state: string;
+    }
+  | { readonly kind: "gone" }
+  | { readonly kind: "failed"; readonly refusal: Refusal };
+
+export function requestShown(read: Awaited<ReturnType<StaffClient["caseRequest"]>>): RequestShown {
+  if (!read.ok) return { kind: "failed", refusal: refusalOf(read.error) };
+  const { state, reported, has_newer_terms: newer } = read.data;
+  return reported == null ? { kind: "gone" } : { kind: "request", reported, newer, state };
+}
+
+/** A text under its label, with the number of its version or of its part in the label. */
+type RequestRow = readonly [
+  AdminMessageId,
+  { readonly number?: number; readonly place?: number },
+  string,
+];
+
+/** Every text of `words` that is not empty, under its label. */
+export function requestRows(words: RequestWords): readonly RequestRow[] {
+  const { title, brief, terms } = words;
+  const rows: RequestRow[] = [
+    ["case.request_title", {}, title],
+    ["case.request_brief", {}, brief],
+  ];
+  if (terms != null) {
+    rows.push(
+      ["case.request_terms_title", { number: terms.number }, terms.title],
+      ["case.request_agreed", {}, terms.agreed],
+      ...terms.parts.map((text, at) => ["case.request_part", { place: at + 1 }, text] as const),
+      ["case.request_note", {}, terms.note],
+    );
+  }
+  return rows.filter(([, , text]) => text !== "");
+}
+
 /**
  * What a case names and what this page shows of it, as the forms need it.
  * `read` and `shown` are `null` while the read runs, and `seen` counts the
@@ -465,7 +525,8 @@ export type Shown =
       readonly played: number;
     }
   | { readonly kind: "profile"; readonly shown: ProfileShown | null }
-  | { readonly kind: PageKind; readonly shown: PageShown | null };
+  | { readonly kind: PageKind; readonly shown: PageShown | null }
+  | { readonly kind: "request"; readonly shown: RequestShown | null };
 
 /** Whether a complaint reversed the case's decision. */
 export function reversedOf(view: CaseView): boolean {

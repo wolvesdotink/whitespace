@@ -1,6 +1,7 @@
 // A report of a post, of a comment under a post, of a story, of a profile, of
-// an organisation or of a project (moderation protocol section 1): what the form holds, the
-// body it sends, and what the hub's answer makes of the form.
+// an organisation, of a project or of a request to work together (moderation
+// protocol section 1): what the form holds, the body it sends, and what the
+// hub's answer makes of the form.
 
 import type { components } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
@@ -35,8 +36,8 @@ export function isCategory(value: string): value is Category {
 
 /**
  * What a report is about: a post, a comment, which the hub names together
- * with the post it stands under, a story, a profile, an organisation, or a
- * project.
+ * with the post it stands under, a story, a profile, an organisation, a
+ * project, or what the other side wrote in a request to work together.
  */
 export type Subject =
   | { readonly kind: "post"; readonly post: string }
@@ -44,11 +45,18 @@ export type Subject =
   | { readonly kind: "story"; readonly story: string }
   | { readonly kind: "profile"; readonly account: string }
   | { readonly kind: "organisation"; readonly organisation: string }
-  | { readonly kind: "project"; readonly project: string };
+  | { readonly kind: "project"; readonly project: string }
+  | { readonly kind: "request"; readonly request: string };
 
-/** The sentences of the form that name what it reports. */
+/**
+ * The sentences of the form that name what it reports. `notice` says what a
+ * report of this kind gives away or leaves undone, before the person sends it.
+ */
 export const SUBJECT_WORDS: Readonly<
-  Record<Subject["kind"], Readonly<Record<"title" | "intro" | "repeat" | "gone", MessageId>>>
+  Record<
+    Subject["kind"],
+    Readonly<Record<"title" | "intro" | "repeat" | "gone", MessageId> & { notice?: MessageId }>
+  >
 > = {
   post: {
     title: "report.title",
@@ -85,6 +93,13 @@ export const SUBJECT_WORDS: Readonly<
     intro: "report.projectIntro",
     repeat: "report.organisationRepeat",
     gone: "report.organisationGone",
+  },
+  request: {
+    title: "report.requestTitle",
+    intro: "report.requestIntro",
+    notice: "report.requestNotice",
+    repeat: "report.requestRepeat",
+    gone: "report.requestGone",
   },
 };
 
@@ -162,6 +177,7 @@ export function reportBody(subject: Subject, draft: ReportDraft): NewReport | nu
     ...(subject.kind === "profile" && { account: subject.account }),
     ...(subject.kind === "organisation" && { organisation_id: subject.organisation }),
     ...(subject.kind === "project" && { project_id: subject.project }),
+    ...(subject.kind === "request" && { collaboration_request_id: subject.request }),
     ...("post" in subject && { post_id: subject.post }),
     ...(subject.kind === "comment" && { comment_id: subject.comment }),
     category,
@@ -197,6 +213,7 @@ const GONE: readonly Problem["kind"][] = [
   "profile_gone",
   "organisation_gone",
   "project_gone",
+  "request_gone",
 ];
 
 /** What the hub's answer to the report makes of the form. */

@@ -19,7 +19,12 @@ import {
   type TermsRead,
   unixSecondsFromMillis,
 } from "@whitespace/crypto";
-import type { CollaborationRequest, CollaborationsApi, RequestList } from "../collaborations/api";
+import type {
+  CollaborationRequest,
+  CollaborationsApi,
+  EndedRequest,
+  RequestList,
+} from "../collaborations/api";
 import {
   type Device,
   type DeviceList,
@@ -272,7 +277,9 @@ export type World = {
   /** Every project, in the same way. */
   projects: Map<string, StoredProject>;
   /** The requests to work together of the own account, newest first. */
-  collaborations: Record<RequestList, CollaborationRequest[]>;
+  collaborations: Record<RequestList, CollaborationRequest[]> & {
+    ended?: readonly EndedRequest[];
+  };
   /** The terms of its accepted requests, by the id of the request. */
   terms: Map<string, TermsRead>;
 };
@@ -663,6 +670,7 @@ export function memoryApi(
           profileStatements: of("profile"),
           organisationStatements: of("organisation"),
           projectStatements: of("project"),
+          requestStatements: of("request"),
           nextCursor,
         },
       };
@@ -683,6 +691,7 @@ export function memoryApi(
           profileReports: of("profile"),
           organisationReports: of("organisation"),
           projectReports: of("project"),
+          requestReports: of("request"),
           nextCursor,
         },
       };

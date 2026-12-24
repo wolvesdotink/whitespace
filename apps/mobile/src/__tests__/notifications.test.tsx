@@ -124,6 +124,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     ["/decisions"],
   ],
   [
+    "removed words in a request to work together",
+    { kind: "request_removed", case_id: CASE },
+    "notifications.requestRemoved",
+    ["/decisions"],
+  ],
+  [
     "a decided complaint",
     { kind: "complaint_decided", complaint_id: COMPLAINT },
     "notifications.complaintDecided",

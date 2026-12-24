@@ -52,6 +52,11 @@ export interface TermsRead {
   readonly holds: number | null;
   /** The project the two have, by the hub's word, hex. */
   readonly project: string | null;
+  /**
+   * Whether a moderator removed the request: nobody writes or signs any more,
+   * and `versions` holds only what both signed.
+   */
+  readonly removed: boolean;
 }
 
 /**
@@ -73,7 +78,7 @@ export async function readTermsOf(options: {
   const { client, crypto, viewer, account, request } = options;
   const answer = await client.get("/collaborations/requests/{id}/terms", { path: { id: request } });
   if (!answer.ok) return answer;
-  const { side, project, versions } = answer.data;
+  const { side, project, removed, versions } = answer.data;
 
   // The newest version first: the others are between the same two, or not shown.
   let sides: CollaborationTerms["accounts"] | null = null;
@@ -153,6 +158,7 @@ export async function readTermsOf(options: {
       versions: checked,
       holds: agreed.length === 0 ? null : Math.max(...agreed),
       project: project ?? null,
+      removed: removed === true,
     },
   };
 }

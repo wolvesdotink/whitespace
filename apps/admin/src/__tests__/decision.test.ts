@@ -3,6 +3,7 @@ import {
   ApiNetworkError,
   ApiProblem,
   ApiResponseError,
+  type components,
 } from "@whitespace/api-client";
 import type {
   CaseCommentRead,
@@ -76,6 +77,9 @@ import {
   pageShown,
   profileSentence,
   profileShown,
+  type RequestShown,
+  requestRows,
+  requestShown,
   type Shown,
   storySentence,
   storyShown,
@@ -84,6 +88,8 @@ import {
 
 const intl = createIntl({ locale: "en", timeZone: "UTC", messages: ADMIN_MESSAGES.en });
 const t: Format = (id, values) => intl.formatMessage({ id }, values);
+
+type RequestRead = components["schemas"]["CaseRequest"];
 
 const why = "The post calls for violence.";
 /** One report called manifestly unfounded, with a warning. */
@@ -121,6 +127,19 @@ const aStory = (state: string, kind: "text" | "image" | null): Shown => ({
   seen: 0,
   played: 0,
 });
+
+const oneSide = { title: "A walk", brief: "Come alone.", terms: null };
+const requestRead = (state: string, reported: RequestRead["reported"] = oneSide) =>
+  requestShown({
+    ok: true,
+    data: {
+      collaboration_request_id: "06",
+      state,
+      reported,
+      has_newer_terms: false,
+    } as RequestRead,
+  } as Parameters<typeof requestShown>[0]);
+const aRequest = (state: string): Shown => ({ kind: "request", shown: requestRead(state) });
 
 // A row's last column is what the case names, a post when left out.
 test.each<[string, Draft, ReturnType<typeof bodyOf>, Shown?]>([
@@ -319,6 +338,8 @@ test.each<[string, Partial<Draft>, Shown, boolean]>([
   ],
   ["the removal from a deleted account's profile", guideline, goneProfile, true],
   ["the removal of a closed organisation", guideline, closedOrganisation, true],
+  ["the removal of a request the hub no longer has", guideline, aRequest("gone"), true],
+  ["the removal of a request that stands", guideline, aRequest("shown"), false],
   ["an appeal rejected", { outcome: "appeal_rejected" }, goneComment, false],
 ])("the form says whether the author reads the words of %s", (_, given, content, internal) => {
   expect(staysInternal(draft(given), content)).toBe(internal);
@@ -893,6 +914,40 @@ test.each<[string, OrganisationRead, PageWords | null, RegExp, boolean]>([
   expect(shown.kind === "page" ? shown.changed : null).toEqual(changed);
   expect(outcomeHintOf(t, "removed", content, false)).toMatch(removing);
   expect(unseenOf(t, content) !== null).toBe(unseen);
+});
+
+// A removal of a request ends all of it, also newer terms than the reported ones.
+const ends = /^Removing ends the whole request at once: .+ they can tell who reported them/;
+const notRead = requestShown({ ok: false, error: new ApiNetworkError(false) });
+test.each<[string, RequestShown, RegExp, boolean]>([
+  ["that stands", requestRead("shown"), ends, false],
+  ["the hub no longer has", requestRead("gone"), /^The hub no longer has the request/, false],
+  ["of a deleted account", requestRead("gone", null), /^The hub no longer has/, true],
+  ["not read", notRead, ends, true],
+])("a request %s shows as such", (_, shown, removing, unseen) => {
+  const content = { kind: "request", shown } as const;
+  expect(outcomeHintOf(t, "removed", content, false)).toMatch(removing);
+  expect(offersDelisting(content)).toBe(false);
+  expect(unseenOf(t, content)?.includes("without having seen the reported words") ?? false).toBe(
+    unseen,
+  );
+});
+
+test("a moderator reads every text one side wrote, and none it left empty", () => {
+  const terms = {
+    number: 3,
+    title: "Harbour",
+    agreed: "",
+    parts: ["Door.", "Boat."],
+    note: "Now.",
+  };
+  const read = requestRows({ title: "", brief: "", terms });
+  expect(read.map(([label, values, text]) => `${t(label, values)}: ${text}`)).toEqual([
+    "Title of the terms, version 3: Harbour",
+    "What part 1 shows: Door.",
+    "What part 2 shows: Boat.",
+    "Note beside the terms: Now.",
+  ]);
 });
 
 test("a profile reported without a bio offers no bio to remove", () => {

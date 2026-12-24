@@ -19,11 +19,12 @@ import { bylineOf, nameOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { projectHref } from "../projects/routes";
+import { ReportPageLink } from "../report/ReportLink";
 import type { AccountApi, Outcome } from "../session/controller";
 import { type Byline, bylinesOf, storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import type { TermsInput } from "./api";
-import { REQUESTS_PATH } from "./routes";
+import { REQUESTS_PATH, reportRequestHref } from "./routes";
 import { TermsForm } from "./TermsForm";
 import { saysTheSame, TermsText, type Who } from "./TermsText";
 import { draftOf, type TermsDraft } from "./termsDraft";
@@ -61,7 +62,9 @@ async function readShown(api: AccountApi, request: string): Promise<Outcome<Show
  * The terms of one accepted request: the newest version, what it changes, who
  * signed it and which version holds. The words are the ones a signature
  * covers, and "signed" and "holds" are what this device verified. Below them
- * the person signs the newest version, or writes a new one, in place.
+ * the person signs the newest version, or writes a new one, in place. Once a
+ * moderator removed the request, one sentence says so in the place of both, the
+ * same for the two sides, and what both signed stays.
  */
 export function TermsScreen({ api, request }: { api: AccountApi; request: string }) {
   const intl = useIntl();
@@ -69,8 +72,15 @@ export function TermsScreen({ api, request }: { api: AccountApi; request: string
   const leave = useLeave(REQUESTS_PATH);
   // Going back keeps the draft while the page is open. Only "Cancel" drops it.
   const [draft, setDraft] = useState<TermsDraft | null>(null);
-  const [writing, setWriting] = useState(false);
-  useUnloadGuard(draft !== null);
+  const [opened, setWriting] = useState(false);
+  const [answer, again] = useRead(
+    useCallback(() => readShown(api, request), [api, request]),
+    false,
+  );
+  // A draft for a request that was removed meanwhile has nowhere to go.
+  const isRemoved = answer?.ok === true && answer.value.removed;
+  const writing = opened && !isRemoved;
+  useUnloadGuard(draft !== null && !isRemoved);
   const top = useRef<FocusTarget>(null);
   const close = () => {
     change.clear();
@@ -79,10 +89,6 @@ export function TermsScreen({ api, request }: { api: AccountApi; request: string
   };
   const back = writing ? close : leave;
   useSystemBack(back, writing);
-  const [answer, again] = useRead(
-    useCallback(() => readShown(api, request), [api, request]),
-    false,
-  );
   const page = (children: ReactNode) => (
     <ActionScreen
       testID="terms"
@@ -121,7 +127,7 @@ export function TermsScreen({ api, request }: { api: AccountApi; request: string
         />
       ),
     );
-  const { other, versions, project, side, holds, title } = shown;
+  const { other, versions, project, side, holds, title, removed } = shown;
   const who = whoOf(shown, intl, "collaborations.terms.nobody");
   const newest = versions[0];
   const write = (input: TermsInput) =>
@@ -175,13 +181,14 @@ export function TermsScreen({ api, request }: { api: AccountApi; request: string
           />
         </View>
       )}
+      {removed && <Text>{intl.formatMessage({ id: "collaborations.removed" })}</Text>}
       {newest === undefined ? (
-        <Text>{intl.formatMessage({ id: "collaborations.terms.none" })}</Text>
+        !removed && <Text>{intl.formatMessage({ id: "collaborations.terms.none" })}</Text>
       ) : (
         <Versions {...{ api, request, shown, change, who }} read={again} />
       )}
       {/* What this app cannot show, nobody replaces unseen. */}
-      {newest?.terms !== null && (
+      {newest?.terms !== null && !removed && (
         <PillButton
           label={intl.formatMessage({
             id: newest === undefined ? "collaborations.write.first" : "collaborations.write.new",
@@ -200,6 +207,16 @@ export function TermsScreen({ api, request }: { api: AccountApi; request: string
           {...linkTo(projectHref(project))}
         />
       )}
+      {/* The other side wrote the request itself, or a version that stands here. */}
+      {!removed &&
+        other !== null &&
+        (side === "second" || versions.some(({ writtenBy }) => writtenBy !== side)) && (
+          <ReportPageLink
+            href={reportRequestHref(request)}
+            labels="reportRequest"
+            name={title || (newest?.terms?.title ?? "")}
+          />
+        )}
     </>,
   );
 }

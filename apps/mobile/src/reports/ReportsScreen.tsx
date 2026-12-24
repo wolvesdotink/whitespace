@@ -32,6 +32,7 @@ const HEADINGS: Readonly<Record<Subject["kind"], MessageId>> = {
   profile: "reports.profileHeading",
   organisation: "reports.organisationHeading",
   project: "reports.projectHeading",
+  request: "reports.requestHeading",
 };
 
 /** The account's reports, newest first, each with where it stands and, once decided, the redress. */

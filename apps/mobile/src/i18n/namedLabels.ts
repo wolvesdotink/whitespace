@@ -34,6 +34,8 @@ export const NAMED_LABELS = {
   reportOrganisation: { label: "report.open", name: "report.openOrganisationName" },
   /** The same for the page of a project. */
   reportProject: { label: "report.open", name: "report.openOrganisationName" },
+  /** The same for a request to work together, with its title in its name. */
+  reportRequest: { label: "report.open", name: "report.openRequestName" },
   /** The buttons that hide a comment under the own post and show it again, with its writer in their names. */
   hideComment: { label: "comments.hide", name: "comments.hideName" },
   showComment: { label: "comments.showAgain", name: "comments.showAgainName" },

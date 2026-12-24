@@ -55,6 +55,9 @@ import {
   postParts,
   profileSentence,
   profileShown,
+  type RequestShown,
+  requestRows,
+  requestShown,
   type StoryShown,
   storySentence,
   storyShown,
@@ -438,6 +441,18 @@ export function usePage(
   );
 }
 
+/** The reported words of `view`, the case of a request to work together, as `useCaseRead` reads them. */
+export function useRequest(
+  staff: StaffClient,
+  hub: Hub,
+  view: CaseView | null,
+  reversed: boolean,
+): CaseRead<RequestShown> {
+  return useCaseRead(hub, view, reversed, async ({ case_id }, { signal }) =>
+    requestShown(await staff.caseRequest(case_id, signal)),
+  );
+}
+
 /**
  * The reported comment as the hub's staff read gave it: its text with the
  * hub's state, or why it shows none.
@@ -677,6 +692,48 @@ export function ReportedPage({
             )}
           </>
         )}
+        {shown?.kind === "failed" && (
+          <Notice
+            text={t(shown.refusal)}
+            action={{ label: t("moderation.retry"), onPress: retry }}
+          />
+        )}
+      </Panel>
+    </>
+  );
+}
+
+/**
+ * What one side wrote in a request to work together, as the hub's staff read
+ * gave it: its words at the report, whether the request stands and whether
+ * newer terms exist; or why it shows none.
+ */
+export function ReportedRequest({
+  view,
+  request: { shown, outdated, retry },
+}: {
+  view: CaseView;
+  request: CaseRead<RequestShown>;
+}) {
+  const t = useText();
+  return (
+    <>
+      <Text variant="title" level={2}>
+        {t("case.request")}
+      </Text>
+      <Panel>
+        <Text>{t("case.account", { account: authorOf(view.content) })}</Text>
+        {shown === null && <Text>{t("loading")}</Text>}
+        {shown?.kind === "request" && (
+          <>
+            {requestRows(shown.reported).map(([label, values, text]) => (
+              <Quoted key={`${label} ${values.place}`} label={t(label, values)} text={text} />
+            ))}
+            {!outdated && <Text>{t("case.request_state", { state: shown.state })}</Text>}
+            {shown.newer && <Notice text={t("case.request_newer")} />}
+          </>
+        )}
+        {shown?.kind === "gone" && <Notice text={t("case.request_absent")} />}
         {shown?.kind === "failed" && (
           <Notice
             text={t(shown.refusal)}

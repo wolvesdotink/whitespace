@@ -46,6 +46,7 @@ import ReportScreen from "../app/report/[post]";
 import ReportOrganisationScreen from "../app/report/organisation/[organisation]";
 import ReportProfileScreen from "../app/report/profile/[account]";
 import ReportProjectScreen from "../app/report/project/[project]";
+import ReportRequestScreen from "../app/report/request/[request]";
 import ReportStoryScreen from "../app/report/story/[story]";
 import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
@@ -85,6 +86,7 @@ export const ROUTES = {
   "report/organisation/[organisation]": ReportOrganisationScreen,
   "report/profile/[account]": ReportProfileScreen,
   "report/project/[project]": ReportProjectScreen,
+  "report/request/[request]": ReportRequestScreen,
   "report/story/[story]": ReportStoryScreen,
   "report-content": OpenReportScreen,
   "account-stories/[account]": StoriesScreen,

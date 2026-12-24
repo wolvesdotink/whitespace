@@ -70,10 +70,14 @@ export async function isClosedToVisitors(
 const NO_HUB = { ok: false, problem: { kind: "unexpected" } } as const;
 
 /**
- * What an address reports without an account: a story has none of its own, and
- * the page of an organisation or a project shows only to people who are signed in.
+ * What an address reports without an account: a story has none of its own, the
+ * page of an organisation or a project shows only to people who are signed in,
+ * and a request to work together only to its two sides.
  */
-export type Addressed = Exclude<Subject, { kind: "story" | "organisation" | "project" }>;
+export type Addressed = Exclude<
+  Subject,
+  { kind: "story" | "organisation" | "project" | "request" }
+>;
 
 /** The content the address of one of the app's pages names, or null. */
 export function namedBy(

@@ -260,6 +260,7 @@ describe("on a device with an account", () => {
     ["/new-recovery-words", "replace-words"],
     [`/report/profile/${AUTHOR}`, "report"],
     ["/ask/aurelia", "ask-title"],
+    [`/report/request/${AUTHOR}`, "report"],
   ])("a reload of the form %s opens it again", async (url, form) => {
     await reload(url);
     expect(await screen.findByTestId(form)).toBeOnTheScreen();

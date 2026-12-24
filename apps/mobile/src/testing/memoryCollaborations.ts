@@ -5,13 +5,14 @@ import type { TermsRead, TermsSignatureState } from "@whitespace/crypto";
 import type {
   CollaborationRequest,
   CollaborationsApi,
+  EndedRequest,
   RequestList,
   RequestsFrom,
 } from "../collaborations/api";
 import type { Outcome } from "../session/controller";
 
 export function memoryCollaborations(
-  lists: Record<RequestList, CollaborationRequest[]>,
+  lists: Record<RequestList, CollaborationRequest[]> & { ended?: readonly EndedRequest[] },
   terms: Map<string, TermsRead>,
   hub: {
     readonly requests: string[];
@@ -69,6 +70,12 @@ export function memoryCollaborations(
       const answer =
         await hub.queued<ReturnType<typeof hub.page<CollaborationRequest>>>("readRequests");
       return answer ?? { ok: true, value: hub.page(lists[list], cursor) };
+    },
+    readEndedRequests: async (cursor) => {
+      hub.requests.push("GET /collaborations/requests/ended");
+      const answer =
+        await hub.queued<ReturnType<typeof hub.page<EndedRequest>>>("readEndedRequests");
+      return answer ?? { ok: true, value: hub.page(lists.ended ?? [], cursor) };
     },
     readTerms: async (request) => {
       hub.requests.push(`GET /collaborations/requests/${request}/terms`);

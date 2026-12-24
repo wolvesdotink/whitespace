@@ -33,13 +33,13 @@ export type StatementText = {
 
 /**
  * What `statement` removed, for the one decision this version has words
- * for: a post, a comment, a story, a profile or the page of an organisation
- * or a project that was removed; null for any other. Every sentence about the removal and
- * the content itself, and the read of the content, depend on it. The sentences take it as the value `content`.
+ * for: a post, a comment, a story, a profile, the page of an organisation or a
+ * project, or what the account wrote in a request to work together; null for
+ * any other. Every sentence about the removal and the content itself, and the read of the content, depend on it. The sentences take it as the value `content`.
  */
 export function removedContent(
   statement: Statement,
-): "post" | "comment" | "story" | "profile" | "organisation" | "project" | null {
+): "post" | "comment" | "story" | "profile" | "organisation" | "project" | "request" | null {
   // Read as strings: a newer hub may send what the generated types do not name.
   const outcome: string = statement.outcome;
   const kind: string = statement.content.kind;
@@ -51,6 +51,7 @@ export function removedContent(
     case "profile":
     case "organisation":
     case "project":
+    case "request":
       return kind;
     default:
       return null;
@@ -204,6 +205,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "withheld_fields",
   "organisation",
   "project",
+  "request",
   "complaint",
   "reversed_at",
 ]);
@@ -227,7 +229,8 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
  * profile has no photos either. Its statement names each part that was
  * removed, or says that none was, and its owner can replace each at any time.
  * The page of an organisation or a project has none either, and no change of
- * its owners brings it back.
+ * its owners brings it back. Nor has a request to work together, whose removal
+ * ends the writing for both sides.
  * A suspension of the author has a sentence of its own, with its end, which a
  * reversal or a moderator turns to the past, and another for what it rests on
  * while the decision stands: an earlier removal of illegal content, or
@@ -363,6 +366,9 @@ export function statementText(statement: Statement): StatementText {
       }
       if (content === "project" && reversedAt === null) {
         facts.push({ id: "statements.projectWayBack" });
+      }
+      if (content === "request" && reversedAt === null && removedSome) {
+        facts.push({ id: "statements.requestWayBack" });
       }
     } else {
       if (statement.media_delisted) {

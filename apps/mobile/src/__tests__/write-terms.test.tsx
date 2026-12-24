@@ -69,7 +69,9 @@ function hub(versions: TermsVersion[], of: Partial<TermsRead> = {}) {
       ],
       sent: [],
     },
-    terms: new Map([[REQUEST, { side: "second", versions, holds: null, project: null, ...of }]]),
+    terms: new Map([
+      [REQUEST, { side: "second", versions, holds: null, project: null, removed: false, ...of }],
+    ]),
   });
   const written: TermsInput[] = [];
   const { writeTerms } = memory.api.collaborations;
@@ -198,6 +200,7 @@ it("shows a version that came meanwhile above the words, and sends the next numb
     versions: [version({ number: 2, title: "Day Shift" }), version()],
     holds: null,
     project: null,
+    removed: false,
   });
   await press("Send version 2");
   const newer = await screen.findByTestId("terms-newer");
@@ -209,6 +212,24 @@ it("shows a version that came meanwhile above the words, and sends the next numb
     [2, "My title"],
     [3, "My title"],
   ]);
+});
+
+it("closes the form once the request was removed, and says why", async () => {
+  const memory = hub([version()]);
+  await open(memory);
+  await enter("terms-title", "My title");
+  memory.queue("writeTerms", refused({ kind: "collaboration", code: "request_removed" }));
+  memory.world.terms.set(REQUEST, {
+    side: "second",
+    versions: [],
+    holds: null,
+    project: null,
+    removed: true,
+  });
+  await press("Send version 2");
+  expect(await screen.findByText(en["collaborations.error.removed"])).toBeOnTheScreen();
+  expect(await screen.findByText(en["collaborations.removed"])).toBeOnTheScreen();
+  expect(screen.queryByTestId("terms-form")).toBeNull();
 });
 
 it("sends the same again after a lost answer, and offers nothing else until something changes", async () => {

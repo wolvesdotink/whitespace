@@ -483,6 +483,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "collaborations.terms.title" }) }}
         />
         <Stack.Screen
+          name="report/request/[request]"
+          options={{ title: intl.formatMessage({ id: "report.requestTitle" }) }}
+        />
+        <Stack.Screen
           name="ask/[handle]"
           options={{ title: intl.formatMessage({ id: "collaborations.ask.open" }) }}
         />

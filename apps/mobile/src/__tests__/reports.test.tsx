@@ -25,12 +25,14 @@ type Named =
   | { story_id: string }
   | { account: string }
   | { organisation_id: string }
-  | { project_id: string };
+  | { project_id: string }
+  | { collaboration_request_id: string };
 const OF_COMMENT: Named = { post_id: POST, comment_id: COMMENT };
 const OF_STORY: Named = { story_id: STORY };
 const ADA = "a".repeat(32);
 const OF_PROFILE: Named = { account: ADA };
 const OF_ORGANISATION: Named = { organisation_id: ORGANISATION };
+const OF_REQUEST: Named = { collaboration_request_id: ORGANISATION };
 const intl = createIntl({ locale: "en", messages: en });
 
 function report(
@@ -397,6 +399,7 @@ it("leads to what still stands and has an address, and to nothing that a decisio
     report(decided(), REPORT, OF_COMMENT),
     report(null, REPORT, OF_ORGANISATION),
     report(null, REPORT, { project_id: ORGANISATION }),
+    report(null, REPORT, OF_REQUEST),
     report(null, REPORT, OF_PROFILE),
     report(null, REPORT, OF_STORY),
     report(removed),
@@ -416,10 +419,21 @@ it("leads to what still stands and has an address, and to nothing that a decisio
     null,
     null,
     null,
+    null,
     post,
     null,
     post,
   ]);
+});
+
+it("names the request in what was decided about a report of one", () => {
+  const removed = decided({ outcome: "removed", ground: "illegal" });
+  const text = reportText(report(removed, REPORT, OF_REQUEST), NOW);
+  expect(said(text).slice(0, 2)).toEqual([
+    "On January 15, 2027, Whitespace decided to remove the request. If it was gone by then, there was nothing left to remove.",
+    "The decision says the request to work together breaks the law.",
+  ]);
+  expect(text.complete).toBe(true);
 });
 
 describe("the page", () => {
