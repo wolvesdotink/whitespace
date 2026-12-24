@@ -1134,6 +1134,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     let renewal = tokio::spawn(renew_leases(state.clone()));
     let node_renewal = tokio::spawn(renew_node_leases(state.clone()));
     let checks = tokio::spawn(check_nodes(state.clone()));
+    let looks = tokio::spawn(look_at_websites(state.clone()));
     let closing = tokio::spawn(close_cost_months(state));
 
     let claim_lost = hosted
@@ -1152,6 +1153,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     renewal.abort();
     node_renewal.abort();
     checks.abort();
+    looks.abort();
     closing.abort();
     let tasks = scans.iter().chain(&conversions);
     tasks.for_each(tokio::task::JoinHandle::abort);
@@ -1210,6 +1212,25 @@ async fn check_nodes(state: AppState) {
         interval.tick().await;
         if let Err(error) = ws_media::check_nodes(&state).await {
             warn!(%error, "checking storage nodes failed");
+        }
+    }
+}
+
+/// How often the hub asks which verified websites are due for a look.
+const LOOK_INTERVAL: Duration = Duration::from_secs(600);
+
+/// Looks again at the verified websites of organisations that are due, every
+/// [`LOOK_INTERVAL`], the first time at once. Runs until aborted; a look that
+/// the abort cuts off comes again the next day.
+async fn look_at_websites(state: AppState) {
+    let egress = state.extension::<Egress>().cloned().unwrap_or_default();
+    let reader = ws_organisations::HubReader::default();
+    let mut interval = tokio::time::interval(LOOK_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        if let Err(error) = ws_organisations::look_again(state.pool(), &reader, &egress).await {
+            warn!(%error, "looking at verified websites failed");
         }
     }
 }

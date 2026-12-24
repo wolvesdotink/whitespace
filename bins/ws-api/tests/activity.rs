@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{
     AccountDeleted, AccountSuspension, Event, MonthlyChange, MonthlySupportChanged, PayoutFailed,
-    ProfileRemoved, ProjectAnnounced, SupportReceived, SupportWentBack,
+    ProfileRemoved, ProjectAnnounced, SupportReceived, SupportWentBack, WebsiteUnproven,
 };
 use ws_identity::IdentityDirectory;
 
@@ -312,6 +312,24 @@ async fn a_giver_and_a_recipient_are_told_that_money_went_back(pool: PgPool) {
     let about = |kind: &str| json!({"kind": kind, "payment": "01".repeat(16)});
     let kinds = ["support_taken_back", "support_given_back"];
     assert_eq!(shown, kinds.map(about));
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_owner_is_told_of_a_website_without_its_code(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let quill = setup.device().await;
+    for ended in [false, true] {
+        let unproven = WebsiteUnproven {
+            organisation: "01".repeat(16),
+            account: hex(quill.account.as_bytes()),
+            ended,
+        };
+        deliver(&setup, &unproven).await;
+    }
+    let shown = told(&setup, &quill, 0).await;
+    let shown: Vec<_> = shown.into_iter().map(|(_, about)| about).collect();
+    let about = |kind: &str| json!({"kind": kind, "organisation": "01".repeat(16)});
+    assert_eq!(shown, ["verification_ended", "website_unproven"].map(about));
 }
 
 #[sqlx::test(migrations = false)]

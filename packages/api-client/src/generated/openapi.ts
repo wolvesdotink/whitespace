@@ -2543,7 +2543,8 @@ export interface paths {
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,
-         *     `suspension_ended`, `payout_failed`, `comment_not_published`, `appeal_decided`,
+         *     `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
+         *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `followed`, `organisation_invited`, `project_invited`,
          *     `project_owned`, `project_announced`, `key_shared`,
          *     `collaboration_requested`, `collaboration_accepted`, `terms_written`,
@@ -5092,6 +5093,16 @@ export interface components {
             kind: "terms_signed";
             /** @description The request's id, 32 lowercase hex digits. */
             request: string;
+        } | {
+            /** @enum {string} */
+            kind: "website_unproven";
+            /** @description The organisation's id, 32 lowercase hex digits. */
+            organisation: string;
+        } | {
+            /** @enum {string} */
+            kind: "verification_ended";
+            /** @description The organisation's id, 32 lowercase hex digits. */
+            organisation: string;
         };
         /** @description The share a member read and accepts. */
         AcceptInput: {
@@ -17225,7 +17236,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrganisationView"];
                 };
             };
-            /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`. */
+            /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `name_check_mark`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -17496,7 +17507,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrganisationView"];
                 };
             };
-            /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`, `invalid_links`. */
+            /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `name_check_mark`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`, `invalid_links`. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21238,7 +21249,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name`, `/bio`, `/links` or `/title`. */
+            /** @description A field breaks a rule. `code` says which rule: `too_short`, `too_long`, `invalid_characters`, `check_mark`, `invalid_format`, `too_many_line_breaks`, `cluster_too_long` or `handle_reserved`. `pointer` names the field: `/handle`, `/display_name`, `/bio`, `/links` or `/title`. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21500,7 +21511,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectViewResponse"];
                 };
             };
-            /** @description `malformed`: the body does not parse, the creation key is not 32 lowercase hex digits, or the query has another parameter than `organisation`. `name_too_short`, `name_too_long`, `name_bad_characters`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid. */
+            /** @description `malformed`: the body does not parse, the creation key is not 32 lowercase hex digits, or the query has another parameter than `organisation`. `name_too_short`, `name_too_long`, `name_bad_characters`, `name_check_mark`: the name is invalid. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the description is invalid. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21688,7 +21699,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProjectViewResponse"];
                 };
             };
-            /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`, `invalid_links`. */
+            /** @description `malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `name_check_mark`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`, `invalid_links`. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

@@ -197,6 +197,18 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     [`/request-terms/${CASE}`],
   ],
   [
+    "a website without its code",
+    { kind: "website_unproven", organisation: CASE },
+    "notifications.websiteUnproven",
+    [`/organisation/${CASE}`],
+  ],
+  [
+    "a verification that ended",
+    { kind: "verification_ended", organisation: CASE },
+    "notifications.verificationEnded",
+    [`/organisation/${CASE}`],
+  ],
+  [
     "an invitation to a project",
     { kind: "project_invited", project: CASE },
     "notifications.projectInvited",

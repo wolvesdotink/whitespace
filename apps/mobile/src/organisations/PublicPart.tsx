@@ -276,17 +276,21 @@ function WebsitePanel({
           disabled={change.busy}
         />
       )}
+      {website !== null && verifiedAt !== null && (
+        <Text>{intl.formatMessage({ id: "organisation.codeStays" })}</Text>
+      )}
+      {website !== null &&
+        (proof?.website === website ? (
+          <Proof key={proof.code} proof={proof} />
+        ) : (
+          <PillButton
+            label={intl.formatMessage({ id: "organisation.showCode" })}
+            onPress={() => void name(website)}
+            disabled={change.busy}
+          />
+        ))}
       {website !== null && verifiedAt === null && (
         <>
-          {proof?.website === website ? (
-            <Proof key={proof.code} proof={proof} />
-          ) : (
-            <PillButton
-              label={intl.formatMessage({ id: "organisation.showCode" })}
-              onPress={() => void name(website)}
-              disabled={change.busy}
-            />
-          )}
           {page.legalNotice === null ? (
             <Text>{intl.formatMessage({ id: "organisations.error.noticeMissing" })}</Text>
           ) : (

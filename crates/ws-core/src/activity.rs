@@ -116,6 +116,28 @@ impl Event for KeyShared {
     }
 }
 
+/// `organisations.website_unproven`: at a later look, the hub did not find
+/// the code of `organisation` at its verified website, and `account` is an
+/// owner. The organisations module publishes one for each of them at the first
+/// look without the code, before the verification ends, and with the end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebsiteUnproven {
+    /// The organisation's id, as 32 lowercase hex digits.
+    pub organisation: String,
+    /// The owner, as 32 lowercase hex digits.
+    pub account: String,
+    /// Whether the verification ended.
+    pub ended: bool,
+}
+
+impl Event for WebsiteUnproven {
+    const TOPIC: &'static str = "organisations.website_unproven";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
+}
+
 /// `projects.place_offered`: `project` invited `account`, or made it the
 /// owner, by a hand-over or because the owner's account was deleted. The
 /// projects module publishes it in the transaction that writes either, and

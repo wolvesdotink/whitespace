@@ -43,6 +43,28 @@ const LINK_MAX: usize = 200;
 pub const LINKS_RULE: &str = "A page has at most 5 links, each an https:// address of at most 200 \
                               characters with a host name and no user name or password.";
 
+/// The check marks, and the symbols that look like one or like a seal, in a
+/// list that a person wrote: no property of Unicode holds these and no others.
+/// Letters stay out of it, whatever they look like.
+const CHECK_MARKS: [char; 12] = [
+    '\u{2713}',  // check mark
+    '\u{2714}',  // heavy check mark
+    '\u{2611}',  // ballot box with check
+    '\u{2705}',  // white heavy check mark
+    '\u{1F5F8}', // light check mark
+    '\u{1F5F9}', // ballot box with bold check
+    '\u{1FBB1}', // inverse check mark
+    '\u{237B}',  // not check mark
+    '\u{221A}',  // square root
+    '\u{23B7}',  // radical symbol bottom
+    '\u{1F3F5}', // rosette
+    '\u{329E}',  // circled ideograph seal
+];
+
+/// The rule of [`has_check_mark`], suitable as the detail of a problem response.
+pub const CHECK_MARK_RULE: &str = "A name or a title has no check mark and no symbol that looks \
+                                   like a seal: readers could take it for a verification.";
+
 /// The most code points in one grapheme cluster.
 const CLUSTER_MAX: usize = 16;
 
@@ -285,6 +307,11 @@ fn check_text_len(text: &str, max: usize) -> bool {
     len > 0 && len <= max
 }
 
+/// Whether `text` holds a check mark or a symbol that looks like a seal.
+pub fn has_check_mark(text: &str) -> bool {
+    text.contains(CHECK_MARKS)
+}
+
 /// Which rule a name broke.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NameError {
@@ -294,6 +321,8 @@ pub enum NameError {
     TooLong,
     /// The name holds a refused character or an overlong cluster.
     BadCharacters,
+    /// The name breaks [`CHECK_MARK_RULE`].
+    CheckMark,
 }
 
 impl NameError {
@@ -303,6 +332,7 @@ impl NameError {
             Self::TooShort => "A name needs at least one letter, number or emoji.",
             Self::TooLong => "A name has at most 60 characters.",
             Self::BadCharacters => "The name holds a character that is not allowed.",
+            Self::CheckMark => CHECK_MARK_RULE,
         }
     }
 }
@@ -330,8 +360,8 @@ impl DescriptionError {
 }
 
 /// Validates and normalises a name: trimmed of spaces, NFC, 1 to 60
-/// grapheme clusters, at least one letter, number or emoji. The same
-/// rules as the profiles module's display name.
+/// grapheme clusters, at least one letter, number or emoji, and no
+/// character that [`has_check_mark`] finds. The same rules as the profiles module's display name.
 pub fn parse_name(input: &str) -> Result<String, NameError> {
     parse_line(input, NAME_MAX)
 }
@@ -354,6 +384,9 @@ pub fn parse_line(input: &str, max: usize) -> Result<String, NameError> {
     }
     if !check_text_len(&name, max) {
         return Err(NameError::TooLong);
+    }
+    if has_check_mark(&name) {
+        return Err(NameError::CheckMark);
     }
     if !name.chars().any(shows_something) {
         return Err(NameError::TooShort);
@@ -476,6 +509,15 @@ mod tests {
     #[test]
     fn an_emoji_name_passes() {
         assert!(parse_name("\u{1F600}").is_ok());
+    }
+
+    #[test]
+    fn a_name_refuses_check_marks_and_seals_and_no_other_symbol() {
+        for mark in "✓✔☑✅🗸🗹🮱⍻√⎷🏵㊞".chars() {
+            let name = format!("Moss {mark}\u{FE0F}");
+            assert_eq!(parse_name(&name), Err(NameError::CheckMark), "{mark}");
+        }
+        assert!(parse_name("Moss ★ ♥ 🌱 ✗ © Ⓥ").is_ok());
     }
 
     #[test]

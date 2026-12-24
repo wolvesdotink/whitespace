@@ -45,6 +45,9 @@
 //! owners of an organisation get [`About::OrganisationPayoutFailed`] of its own, and
 //! [`About::OrganisationLoginOpen`] once somebody no longer owns it, from
 //! [`ws_core::FormerOwnerLogin`].
+//! [`About::WebsiteUnproven`] and [`About::VerificationEnded`] say that the
+//! website of an organisation the account owns does not hold its code any
+//! more, from [`ws_core::WebsiteUnproven`].
 //! [`About::CommentNotPublished`] and [`About::AppealDecided`] say what became
 //! of a comment of the account, from [`ws_core::CommentDecided`]. The list
 //! leaves out one whose comment, follow, invitation, ownership or
@@ -104,7 +107,7 @@ use ws_core::{
     KeyShared, Migration, Module, MonthlySupportChanged, OrganisationRemoved, PayoutFailed,
     PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
     ReportDecided, StoryRemoved, Subscription, SupportReceived, SupportWentBack, SuspensionEnded,
-    Task,
+    Task, WebsiteUnproven,
 };
 
 pub use push::{NewPushTarget, PushSettings, wake_due};
@@ -244,6 +247,11 @@ impl Module for Notifications {
                 "collaborations",
                 include_str!("../migrations/0024_collaborations.sql"),
             ),
+            Migration::new(
+                25,
+                "website_unproven",
+                include_str!("../migrations/0025_website_unproven.sql"),
+            ),
         ]
     }
 
@@ -276,6 +284,7 @@ impl Module for Notifications {
             events::notify::<KeyShared>("notify_key_shared"),
             events::notify::<FormerOwnerLogin>("notify_former_owner_login"),
             events::notify::<CollaborationChanged>("notify_collaboration"),
+            events::notify::<WebsiteUnproven>("notify_website_unproven"),
             events::wake_on_changed_keys(),
             events::end_target_on_revocation(),
             events::erase_on_deletion(),

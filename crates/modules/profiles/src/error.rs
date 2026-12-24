@@ -19,6 +19,9 @@ pub enum Code {
     TooLong,
     /// `invalid_characters`: a field holds a character it does not allow.
     InvalidCharacters,
+    /// `check_mark`: a display name or a title holds a check mark or a
+    /// symbol that looks like a seal.
+    CheckMark,
     /// `invalid_format`: a handle starts or ends with `_` or `.`, or has
     /// two full stops in a row, or a link breaks a rule.
     InvalidFormat,
@@ -62,11 +65,12 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Malformed,
         Self::TooShort,
         Self::TooLong,
         Self::InvalidCharacters,
+        Self::CheckMark,
         Self::InvalidFormat,
         Self::TooManyLineBreaks,
         Self::ClusterTooLong,
@@ -91,6 +95,7 @@ impl Code {
             Self::TooShort => "too_short",
             Self::TooLong => "too_long",
             Self::InvalidCharacters => "invalid_characters",
+            Self::CheckMark => "check_mark",
             Self::InvalidFormat => "invalid_format",
             Self::TooManyLineBreaks => "too_many_line_breaks",
             Self::ClusterTooLong => "cluster_too_long",
@@ -121,6 +126,7 @@ impl Code {
             Self::TooShort
             | Self::TooLong
             | Self::InvalidCharacters
+            | Self::CheckMark
             | Self::InvalidFormat
             | Self::TooManyLineBreaks
             | Self::ClusterTooLong

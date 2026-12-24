@@ -14,7 +14,7 @@ use tokio::sync::Semaphore;
 use ws_core::{PublishedPages, parse_hex};
 use ws_fetch::{Answer, CheckedAddress, Egress, FetchError};
 use ws_organisations::{
-    OrganisationRecords, Organisations, ReadFuture, RecordFuture, WebsiteReader,
+    OrganisationRecords, Organisations, ReadFuture, RecordFuture, WebsiteReader, look_again,
 };
 
 /// The status and the body of a website, or how the fetch fails.
@@ -277,6 +277,62 @@ async fn the_process_that_the_hub_names_fetches(pool: PgPool) {
         () = hang_up => unreachable!(),
     };
     std::fs::remove_file(socket).unwrap();
+}
+
+/// The page stands until the last look, and one that finds the code or cannot
+/// look tells nobody anything.
+#[sqlx::test]
+async fn a_verification_ends_after_two_weeks_of_looks_without_the_code(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let org = verified(&site, &web, 1).await;
+    site.person(9).await;
+    site.join(&org, 2, 2).await;
+    let code = code(&site, 1, &org, "https://example.org").await;
+    let events = async || -> Vec<Value> {
+        let told = "SELECT payload FROM ws_core.events
+                    WHERE topic = 'organisations.website_unproven' ORDER BY occurred_at";
+        sqlx::query_scalar(told)
+            .fetch_all(&site.pool)
+            .await
+            .unwrap()
+    };
+    let look = async || look_again(&site.pool, &web, &Egress::Own).await.unwrap();
+    let look_when_due = async || {
+        site.run(&["UPDATE organisations.verified_websites SET next_look_at = now()"])
+            .await;
+        look().await;
+    };
+    let fetched = web.fetches();
+    look().await;
+    assert_eq!(web.fetches(), fetched, "none is due yet");
+    look_when_due().await;
+    look().await;
+    assert_eq!(web.fetches(), fetched + 1, "one look when it is due");
+    web.serve("example.org", Err(FetchError::NoProcess));
+    look_when_due().await;
+    assert_eq!(events().await, [] as [Value; 0]);
+
+    let told = |ended: bool| json!({"organisation": org, "account": hex(&[1; 16]), "ended": ended});
+    let mut expected = vec![told(false)];
+    web.serve("example.org", Err(FetchError::Unavailable));
+    look_when_due().await;
+    assert_eq!(events().await, expected);
+    web.serve("example.org", Ok((200, &code)));
+    look_when_due().await;
+    web.serve("example.org", Ok((404, "")));
+    for look in 1..=14 {
+        get(&site, 9, &org).await.assert_status(StatusCode::OK);
+        look_when_due().await;
+        if [1, 11, 14].contains(&look) {
+            expected.push(told(look == 14));
+        }
+        assert_eq!(events().await, expected, "after look {look}");
+    }
+    let page = get(&site, 9, &org).await;
+    page.assert_refused(StatusCode::NOT_FOUND, "not_found");
+    web.serve("example.org", Ok((200, &code)));
+    check(&site, 1, &org).await.assert_status(StatusCode::OK);
+    get(&site, 9, &org).await.assert_status(StatusCode::OK);
 }
 
 /// Two organisations name one website. Each code counts for its own, and

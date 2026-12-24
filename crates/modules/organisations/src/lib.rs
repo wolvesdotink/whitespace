@@ -127,7 +127,7 @@ pub use routes::{
     OrganisationEntry, OrganisationPage, OrganisationView, SetRoleInput, VoiceKeyApproval,
     VoiceKeyInput, VoiceKeyRevocation, VoiceKeyRevoked, WebsiteCode, WebsiteInput, WordsInput,
 };
-pub use verification::{ReadFuture, RecordFuture, WebsiteReader};
+pub use verification::{HubReader, ReadFuture, RecordFuture, WebsiteReader, look_again};
 pub use voice::Roles;
 
 /// The organisations module.
@@ -212,6 +212,11 @@ impl Module for Organisations {
                 10,
                 "hidden memberships",
                 include_str!("../migrations/0010_hidden_memberships.sql"),
+            ),
+            Migration::new(
+                11,
+                "later looks at verified websites",
+                include_str!("../migrations/0011_website_looks.sql"),
             ),
         ]
     }

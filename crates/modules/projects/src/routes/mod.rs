@@ -162,7 +162,7 @@ fn view(project: store::Project) -> ProjectViewResponse {
             status = 400,
             description = "`malformed`: the body does not parse, the creation key is \
                            not 32 lowercase hex digits, or the query has another parameter than `organisation`. \
-                           `name_too_short`, `name_too_long`, `name_bad_characters`: \
+                           `name_too_short`, `name_too_long`, `name_bad_characters`, `name_check_mark`: \
                            the name is invalid. \
                            `description_too_long`, `description_bad_characters`, \
                            `too_many_line_breaks`: the description is invalid.",
@@ -312,7 +312,7 @@ async fn get_project(
     security(("whitespace_signature" = [])),
     responses(
         (status = 200, description = "The project after the change.", body = ProjectViewResponse),
-        (status = 400, description = "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`, `invalid_links`.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `name_check_mark`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`, `invalid_links`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller is a contributor.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),

@@ -271,6 +271,20 @@ pub enum About {
         /// The request's id, 32 lowercase hex digits.
         request: String,
     },
+    /// The hub looked and did not find the code of an organisation that the
+    /// caller owns at its website or in its DNS. Unless the code comes back,
+    /// the verification ends.
+    WebsiteUnproven {
+        /// The organisation's id, 32 lowercase hex digits.
+        organisation: String,
+    },
+    /// The verification of an organisation that the caller owns ended, since
+    /// the code was gone for two weeks. Its page is not public until an owner
+    /// has the website checked again.
+    VerificationEnded {
+        /// The organisation's id, 32 lowercase hex digits.
+        organisation: String,
+    },
 }
 
 /// One notification of the caller.
@@ -415,6 +429,12 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::TermsSigned(request) => About::TermsSigned {
             request: hex(&request),
         },
+        Subject::WebsiteUnproven(organisation) => About::WebsiteUnproven {
+            organisation: hex(&organisation),
+        },
+        Subject::VerificationEnded(organisation) => About::VerificationEnded {
+            organisation: hex(&organisation),
+        },
     };
     Notification {
         id: stored.seq,
@@ -461,7 +481,8 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `post_removed`, `report_decided`, `comment_removed`,
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `project_removed`, `account_suspended`, `account_closed`,
-/// `suspension_ended`, `payout_failed`, `comment_not_published`, `appeal_decided`,
+/// `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
+/// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `followed`, `organisation_invited`, `project_invited`,
 /// `project_owned`, `project_announced`, `key_shared`,
 /// `collaboration_requested`, `collaboration_accepted`, `terms_written`,
