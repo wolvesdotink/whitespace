@@ -16,7 +16,6 @@ import {
   secondAccount,
   signedInAccount,
   writePost,
-  writePosts,
 } from "../support/app";
 import { recordHubRequests } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
@@ -41,16 +40,12 @@ test("the feed shows two accounts' posts newest first, the next page on request,
   await writePost(ada.page, "The oldest post, from Ada.");
   // More than a page between the oldest post and the newest two.
   const fillers = PAGE - 1;
-  await Promise.all([
-    writePosts(
-      ada.page,
-      Array.from({ length: Math.ceil(fillers / 2) }, (_, i) => `Ada, post ${i + 1}.`),
-    ),
-    writePosts(
-      ben.page,
-      Array.from({ length: Math.floor(fillers / 2) }, (_, i) => `Ben, post ${i + 1}.`),
-    ),
-  ]);
+  // In pairs, so that neither has a run, behind whose newest post the others would stand.
+  for (let i = 1; i <= Math.ceil(fillers / 2); i++) {
+    const pair = [writePost(ada.page, `Ada, post ${i}.`)];
+    if (2 * i <= fillers) pair.push(writePost(ben.page, `Ben, post ${i}.`));
+    await Promise.all(pair);
+  }
   await writePost(ben.page, "Ben, second newest.");
   await writePost(ada.page, "Ada, newest.");
 

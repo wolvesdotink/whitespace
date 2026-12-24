@@ -1,6 +1,6 @@
-import { IconButton, StoryRow, Text, useTheme } from "@whitespace/ui";
+import { IconButton, PillButton, StoryRow, Text, useTheme } from "@whitespace/ui";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useIntl } from "react-intl";
 import { AppState, View } from "react-native";
 import { type FocusTarget, focus } from "../components/focus";
@@ -12,8 +12,9 @@ import { nameOf } from "../people/PeopleList";
 import { storiesHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
-import { endOfNew, newestOf } from "./rules";
+import { endOfNew, firstSeen, newestOf } from "./rules";
 import { useEntryItems } from "./useEntryItems";
+import { useRuns } from "./useRuns";
 
 /**
  * The following feed: the posts of the accounts this account follows,
@@ -62,8 +63,25 @@ export function FeedScreen({ api }: { api: AccountApi }) {
     }, [feed]),
   );
 
-  const items = useEntryItems(api, snapshot.items);
   const end = endOfNew(snapshot);
+  const { shown, runs } = useRuns(snapshot.items, firstSeen(snapshot));
+  const entryItems = useEntryItems(api, shown);
+  const items = useMemo(
+    () =>
+      entryItems.map((item) => {
+        const run = runs.get(item.id);
+        if (run === undefined || (item.kind !== "text" && item.kind !== "post")) return item;
+        const label = intl.formatMessage(
+          { id: run.closed ? "feed.openRun" : "feed.closeRun" },
+          { more: run.others, name: isolate(item.byline?.name ?? "") },
+        );
+        return {
+          ...item,
+          below: <PillButton label={label} expanded={!run.closed} onPress={run.toggle} />,
+        };
+      }),
+    [entryItems, runs, intl],
+  );
   const newest = newestOf(snapshot.items);
   // The time never goes back, also when another tab has seen more.
   const onReached = useCallback(() => {

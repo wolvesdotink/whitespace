@@ -71,6 +71,8 @@ export type TimelineItem =
       readonly byline?: TimelineByline;
       /** The post's own controls, such as its menu, at the end of its header. */
       readonly menu?: ReactElement;
+      /** A control under the post, such as the way to the posts it stands for. */
+      readonly below?: ReactElement;
     }
   /**
    * A post of more than text: its blocks in order, where the images that
@@ -84,6 +86,7 @@ export type TimelineItem =
       readonly advertising?: string;
       readonly byline?: TimelineByline;
       readonly menu?: ReactElement;
+      readonly below?: ReactElement;
     }
   /** A post the app cannot show, with a sentence that says why. */
   | { readonly id: string; readonly kind: "notice"; readonly text: string }
@@ -544,14 +547,21 @@ export function Timeline({
             const shown = failed ? (
               <FailedEntry />
             ) : (
-              <TimelineEntry
-                item={item}
-                open={open}
-                toggle={toggle}
-                readMore={readMore}
-                showLess={showLess}
-                images={images?.store}
-              />
+              <>
+                <TimelineEntry
+                  item={item}
+                  open={open}
+                  toggle={toggle}
+                  readMore={readMore}
+                  showLess={showLess}
+                  images={images?.store}
+                />
+                {"below" in item && (
+                  <View style={{ alignItems: "center", paddingTop: theme.space.sm }}>
+                    {item.below}
+                  </View>
+                )}
+              </>
             );
             if (!web) return shown;
             // The name quotes the entry, so one that failed has none.

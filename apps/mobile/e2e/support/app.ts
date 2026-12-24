@@ -353,11 +353,6 @@ export function feedPost(page: Page, body: string) {
   return page.getByTestId("home-feed").getByText(body, { exact: true });
 }
 
-/** Writes each of `bodies` in turn, as `writePost` does. */
-export async function writePosts(page: Page, bodies: readonly string[]): Promise<void> {
-  for (const body of bodies) await writePost(page, body);
-}
-
 /**
  * Deletes the newest own post on the profile tab, after its question, and
  * checks first that it is `body`.
