@@ -74,7 +74,9 @@
 //! the other devices of the account, `identity.device_revoked` a device that
 //! the root key revoked, and a task in the worker sends each a push without
 //! content through a [`ws_core::PushProvider`]. An account that chose so
-//! ([`News`]) gets one also for something new in its list.
+//! ([`News`]) gets one also for something new in its list, and one that chose
+//! so ([`MessageChoice`]) when somebody writes to it, which the messaging
+//! module tells through [`MessageTargets`].
 //!
 //! The module asks [`ws_core::AccountStanding`] whether the account
 //! exists before it writes. It depends on no other module crate and reads
@@ -106,6 +108,7 @@
 mod activity;
 mod error;
 mod events;
+mod messages;
 mod news;
 mod push;
 mod routes;
@@ -124,6 +127,7 @@ use ws_core::{
     SuspensionEnded, Task, WebsiteUnproven,
 };
 
+pub use messages::{MessageChoice, MessageTargets};
 pub use news::News;
 pub use push::{NewPushTarget, PushSettings, wake_due};
 pub use routes::{About, Notification, NotificationList};
@@ -296,6 +300,11 @@ impl Module for Notifications {
                 32,
                 "messages_warned",
                 include_str!("../migrations/0032_messages_warned.sql"),
+            ),
+            Migration::new(
+                33,
+                "message_pushes",
+                include_str!("../migrations/0033_message_pushes.sql"),
             ),
         ]
     }

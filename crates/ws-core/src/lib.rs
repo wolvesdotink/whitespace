@@ -252,7 +252,7 @@ pub use pictures::{HeldPicture, PagePictures, shown_pictures};
 pub use posts::{ManifestReleased, PostDeleted, StoryEnded, StoryMentionChanged};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use project_members::{ProjectFounder, ProjectFounding, ProjectMember, ProjectMembers};
-pub use push::{PushError, PushKind, PushProvider, PushText, Wake, WakeFuture};
+pub use push::{MessagePushes, PushError, PushKind, PushProvider, PushText, Wake, WakeFuture};
 pub use reading::{
     READING_PASS_HEADER, READING_PASS_REFUSED, READING_PASS_SECURITY_SCHEME, Reader, ReadingAccess,
     ReadingPass, SIGN_IN_REQUIRED, sign_in_required,

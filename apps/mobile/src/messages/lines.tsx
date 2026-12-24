@@ -67,11 +67,20 @@ const PHOTO_OWN = {
   late: "messages.photo.late",
 } as const satisfies Record<Written["state"], MessageId>;
 
+/** The same in a group. */
+const GROUP_PHOTO_OWN = {
+  ...OWN,
+  refused: "messages.group.photo.refused",
+  late: "messages.group.photo.late",
+} as const satisfies Record<Written["state"], MessageId>;
+
 /** What stands under a message, and whose name is in it. */
 export function stateOf(line: Written, { own, other }: Among) {
   if (line.account !== own) return { id: "messages.line.received", whose: line.account } as const;
-  const direct = line.photo?.locations.length === 0 ? PHOTO_OWN : OWN;
-  return { id: (other === null ? GROUP_OWN : direct)[line.state], whose: other ?? own } as const;
+  const nowhere = line.photo?.locations.length === 0;
+  const direct = nowhere ? PHOTO_OWN : OWN;
+  const group = nowhere ? GROUP_PHOTO_OWN : GROUP_OWN;
+  return { id: (other === null ? group : direct)[line.state], whose: other ?? own } as const;
 }
 
 /** A sentence about what an account did, or what happened to it. */

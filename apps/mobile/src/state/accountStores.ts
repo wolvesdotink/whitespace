@@ -326,6 +326,7 @@ export function endStores(api: AccountApi): void {
   ended?.keeper.end();
   ended?.storyDraft.end();
   ended?.conversations.close();
+  ended?.replacement.close();
   ended?.kept.end();
 }
 

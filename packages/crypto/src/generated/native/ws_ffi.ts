@@ -593,6 +593,65 @@ const FfiConverterTypeDerivedObject = (() => {
 })();
 
 /**
+ * The cover of a file of sound: a JPEG of any shape.
+ */
+export type DraftCover = {
+    /**
+     * The content id of the JPEG, 33 bytes.
+     */
+    contentId: Uint8Array,
+    /**
+     * Its size in bytes.
+     */
+    size: bigint,
+    /**
+     * The alt text, empty for none.
+     */
+    altText: string
+}
+
+/**
+ * Generated factory for {@link DraftCover} record objects.
+ */
+export const DraftCover = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<DraftCover, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<DraftCover>,
+    });
+})();
+
+const FfiConverterTypeDraftCover = (() => {
+    type TypeName = DraftCover;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                contentId: FfiConverterUint8Array.readFromCursor(c), 
+                size: FfiConverterUInt64.readFromCursor(c), 
+                altText: FfiConverterString.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterUint8Array.writeIntoCursor(value.contentId, c);
+            FfiConverterUInt64.writeIntoCursor(value.size, c);
+            FfiConverterString.writeIntoCursor(value.altText, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterUint8Array.allocationSize(value.contentId) +
+             FfiConverterUInt64.allocationSize(value.size) +
+             FfiConverterString.allocationSize(value.altText);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * What went wrong, as one code out of a closed set.
  *
  * The codes of the protocol documents keep their names: a code that
@@ -1112,7 +1171,11 @@ export type DraftSound = {
     /**
      * The title, never empty.
      */
-    title: string
+    title: string,
+    /**
+     * The picture beside it, if it has one.
+     */
+    cover?: DraftCover
 }
 
 /**
@@ -1139,7 +1202,8 @@ const FfiConverterTypeDraftSound = (() => {
                 contentId: FfiConverterUint8Array.readFromCursor(c), 
                 size: FfiConverterUInt64.readFromCursor(c), 
                 durationMillis: FfiConverterUInt32.readFromCursor(c), 
-                title: FfiConverterString.readFromCursor(c)
+                title: FfiConverterString.readFromCursor(c), 
+                cover: FfiConverterOptionalTypeDraftCover.readFromCursor(c)
             };
         }
         writeIntoCursor(value: TypeName, c: UniffiCursor): void {
@@ -1147,12 +1211,14 @@ const FfiConverterTypeDraftSound = (() => {
             FfiConverterUInt64.writeIntoCursor(value.size, c);
             FfiConverterUInt32.writeIntoCursor(value.durationMillis, c);
             FfiConverterString.writeIntoCursor(value.title, c);
+            FfiConverterOptionalTypeDraftCover.writeIntoCursor(value.cover, c);
         }
         allocationSize(value: TypeName): number {
             return FfiConverterUint8Array.allocationSize(value.contentId) +
              FfiConverterUInt64.allocationSize(value.size) +
              FfiConverterUInt32.allocationSize(value.durationMillis) +
-             FfiConverterString.allocationSize(value.title);
+             FfiConverterString.allocationSize(value.title) +
+             FfiConverterOptionalTypeDraftCover.allocationSize(value.cover);
             
         }
     };
@@ -1720,7 +1786,7 @@ inner: {video: DraftVideo }): Video_ {
 Readonly<{sound: DraftSound}>
     };
     /**
-     * An audio block, without a cover.
+     * An audio block, with its cover if it has one.
      */
     class Sound_ extends UniffiEnum implements Sound__interface {
         /**
@@ -7326,6 +7392,9 @@ const FfiConverterSequenceString = new FfiConverterArray(FfiConverterString);
 // FfiConverter for number | undefined
 const FfiConverterOptionalUInt32 = new FfiConverterOptional(FfiConverterUInt32);
 
+// FfiConverter for DraftCover | undefined
+const FfiConverterOptionalTypeDraftCover = new FfiConverterOptional(FfiConverterTypeDraftCover);
+
 // FfiConverter for string | undefined
 const FfiConverterOptionalString = new FfiConverterOptional(FfiConverterString);
 
@@ -7765,6 +7834,7 @@ export default Object.freeze({
     FfiConverterTypeCollaborationTerms,
     FfiConverterTypeDerivedObject,
     FfiConverterTypeDraftBlock,
+    FfiConverterTypeDraftCover,
     FfiConverterTypeDraftFault,
     FfiConverterTypeDraftImage,
     FfiConverterTypeDraftSound,

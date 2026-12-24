@@ -19,7 +19,7 @@ use crate::organisations::{ActsFor, OrganisationAccounts, VoicesOpen};
 use crate::pages::{PageKind, Pages};
 use crate::pictures::PagePictures;
 use crate::project_members::ProjectFounding;
-use crate::push::{PushKind, PushProvider};
+use crate::push::{MessagePushes, PushKind, PushProvider};
 use crate::reading::ReadingAccess;
 use crate::record_signer::{DerivationSigner, HubRecordSigner};
 use crate::records::{
@@ -71,6 +71,7 @@ pub struct AppState {
     message_tagger: Option<Arc<dyn MessageTagger>>,
     message_checker: Option<Arc<dyn MessageChecker>>,
     conversations: Option<Arc<dyn Conversations>>,
+    message_pushes: Option<Arc<dyn MessagePushes>>,
     message_attachments: Option<Arc<dyn MessageAttachments>>,
     manifest_records: Option<Arc<dyn ManifestRecords>>,
     manifest_users: Option<Arc<dyn ManifestUsers>>,
@@ -123,6 +124,7 @@ impl AppState {
             message_tagger: None,
             message_checker: None,
             conversations: None,
+            message_pushes: None,
             message_attachments: None,
             manifest_records: None,
             manifest_users: None,
@@ -296,6 +298,13 @@ impl AppState {
     /// Sets the source of who is in a conversation.
     pub fn with_conversations(mut self, conversations: impl Conversations) -> Self {
         self.conversations = Some(Arc::new(conversations));
+        self
+    }
+
+    /// Sets who wakes devices for private messages. Without it, the messaging
+    /// module takes no message and hands out no queue.
+    pub fn with_message_pushes(mut self, pushes: impl MessagePushes) -> Self {
+        self.message_pushes = Some(Arc::new(pushes));
         self
     }
 
@@ -538,6 +547,11 @@ impl AppState {
     /// The source of who is in a conversation, if one is set.
     pub fn conversations(&self) -> Option<&dyn Conversations> {
         self.conversations.as_deref()
+    }
+
+    /// Who wakes devices for private messages, if one is set.
+    pub fn message_pushes(&self) -> Option<&dyn MessagePushes> {
+        self.message_pushes.as_deref()
     }
 
     /// The source of the attachments of private messages, if one is set.

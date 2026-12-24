@@ -532,6 +532,15 @@ export interface DraftSound {
   readonly size: number;
   readonly durationMillis: number;
   readonly title: string;
+  readonly cover?: DraftCover;
+}
+
+/** The cover of a file of sound: a JPEG of any shape, which viewers show as a square. */
+export interface DraftCover {
+  /** The content id, 33 bytes. */
+  readonly contentId: Uint8Array;
+  readonly size: number;
+  readonly altText: string;
 }
 
 /** One block of a post to sign. */
@@ -923,6 +932,9 @@ function moduleDraft(module: Module, draft: PostDraft): wasm.PostDraft {
             byteCount(sound.size),
             pixels(sound.durationMillis),
             wellFormed(sound.title),
+            sound.cover && plainCopy(sound.cover.contentId),
+            byteCount(sound.cover?.size ?? 0),
+            wellFormed(sound.cover?.altText ?? ""),
           );
           break;
         }

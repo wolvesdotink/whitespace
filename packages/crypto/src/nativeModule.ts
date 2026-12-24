@@ -159,8 +159,18 @@ class PostDraft extends Owned implements wasm.PostDraft {
     this.draft.blocks.push(native.DraftBlock.Video.new({ video }));
   }
 
-  addSound(contentId: Uint8Array, size: number, durationMillis: number, title: string): void {
-    const sound = { contentId, size: BigInt(size), durationMillis, title };
+  addSound(
+    contentId: Uint8Array,
+    size: number,
+    durationMillis: number,
+    title: string,
+    coverId: Uint8Array | undefined,
+    coverSize: number,
+    altText: string,
+  ): void {
+    const cover = coverId && { contentId: coverId, size: BigInt(coverSize), altText };
+    const file = { contentId, size: BigInt(size), durationMillis, title };
+    const sound = { ...file, ...(cover && { cover }) };
     this.draft.blocks.push(native.DraftBlock.Sound.new({ sound }));
   }
 }

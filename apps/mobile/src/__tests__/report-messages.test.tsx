@@ -11,6 +11,8 @@ import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
 const ADA = "b".repeat(32);
+const BEN = "c".repeat(32);
+const CHOIR = "3".repeat(64);
 const [OLD, NEW] = ["1".repeat(64), "2".repeat(64)];
 const PROOF = { device: "d", epoch: 1, tag: "t", opening_key: "k", plaintext: null };
 const PHOTO = { content_id: "c", key: "k", size: 1, media_type: "image/jpeg", locations: ["p"] };
@@ -21,16 +23,24 @@ const message = (text: string | null, more: Partial<Message> = {}): Message => (
   ...{ evidence: PROOF, state: "received", ...more },
 });
 
-/** Opens the form over a conversation that is over and one that is open, and gives what it sends. */
+/** Opens the form over a conversation that is over and one that is open, or a group, and gives what it sends. */
 async function open(
   lines: Record<string, Message[]>,
   answer?: () => ReturnType<AccountApi["reportPost"]>,
   readable = true,
 ) {
-  const memory = memoryApi({ profiles: new Map([[ADA, profileOf(ADA, "ada", "Ada")]]) });
+  const profiles = new Map([
+    [ADA, profileOf(ADA, "ada", "Ada")],
+    [BEN, profileOf(BEN, "ben", "Ben")],
+  ]);
+  const memory = memoryApi({ profiles });
+  const group = CHOIR in lines;
+  const whose = group
+    ? { with: null, group: { founder: BEN, name: null, full: false } }
+    : { with: ADA, group: null };
   const conversations = Object.entries(lines).map(([id, all]) => ({
-    ...({ id, with: ADA, state: id === OLD ? "left" : "open", lines: all.length } as const),
-    ...{ group: null, at: 1_800_000_000, unread: false },
+    ...({ id, ...whose, state: id === OLD ? "left" : "open", lines: all.length } as const),
+    ...{ at: 1_800_000_000, unread: false },
   }));
   const messages: Awaited<ReturnType<AccountApi["openMessages"]>> = {
     ...noMessages,
@@ -53,7 +63,10 @@ async function open(
       return answer?.() ?? memory.api.reportPost(report);
     },
   };
-  await renderScreens(api, { index: () => <ReportMessagesScreen api={api} account={ADA} /> });
+  const [place, other] = group ? [CHOIR, null] : [ADA, ADA];
+  await renderScreens(api, {
+    index: () => <ReportMessagesScreen api={api} place={place} other={other} />,
+  });
   const boxes = await screen.findAllByTestId("report-message");
   return { sent, boxes };
 }
@@ -119,6 +132,34 @@ it("sends the chosen messages of one conversation in their order, whole, and not
     },
   ]);
   expect(await screen.findByRole("button", { name: en["block.block"] })).toBeOnTheScreen();
+});
+
+it("takes the messages of one person in a group, and names them where the person chooses and blocks", async () => {
+  const { sent, boxes } = await open({
+    [CHOIR]: [
+      message("Mine.", { account: OWN, evidence: null, state: "sent" }),
+      message("I know your door."),
+      message("I bring cake.", { account: BEN }),
+      message("Look outside."),
+    ],
+  });
+  expect(screen.getByText(en["report.groupGuess"])).toBeOnTheScreen();
+  const [first, bens, last] = boxes;
+  if (!first || !bens || !last) throw new Error("three messages");
+  expect(first).toHaveAccessibleName(/^.?Ada.?, .+: .?I know your door\..?$/);
+  expect(bens).toHaveAccessibleName(/^.?Ben.?, .+: .?I bring cake\..?$/);
+  await fireEvent.press(bens);
+  expect(first).toBeDisabled();
+  await fireEvent.press(bens);
+  await fireEvent.press(first);
+  expect(bens).toBeDisabled();
+  expect(last).toBeEnabled();
+  expect(screen.getByTestId("report-messages-why")).toHaveTextContent(en["report.groupOther"]);
+  await send();
+  expect(await screen.findByText(/no longer see what .?Ada.? writes in this group/)).toBeVisible();
+  expect(sent).toMatchObject([
+    { account: ADA, group_id: CHOIR, messages: [{ plaintext: "I know your door." }] },
+  ]);
 });
 
 it("takes 20 messages, and another only in place of one", async () => {

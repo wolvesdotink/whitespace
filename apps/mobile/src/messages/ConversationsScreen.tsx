@@ -8,10 +8,11 @@ import { BylineView, type TimelineByline } from "../page/Timeline";
 import { bylineOf, nameOf } from "../people/PeopleList";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
-import { type Byline, storesFor } from "../state/accountStores";
+import { type Byline, storesFor, useSnapshot } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import { BackupAsk } from "./BackupScreen";
 import { groupTitle, namesIn } from "./group";
+import { RestoreState } from "./RestoreState";
 import { conversationHref, groupHref, NEW_GROUP_PATH } from "./routes";
 import { type Chat, chatsOf } from "./store";
 import { OpeningState, useConversations } from "./useConversations";
@@ -28,6 +29,7 @@ export function ConversationsScreen({ api }: { api: AccountApi }) {
     api,
     api.account,
   );
+  const { restore } = useSnapshot(store.backup);
   const chats = useMemo(() => chatsOf(conversations), [conversations]);
   const { announcer } = storesFor(api);
   const linkTo = useLinkTo();
@@ -52,13 +54,33 @@ export function ConversationsScreen({ api }: { api: AccountApi }) {
     }
     said.current = Math.max(at, said.current ?? 0);
   }, [front, phase, at, inGroup, from, announcer]);
+  const panels = chats.map((chat) => {
+    const { place, group } = chat;
+    if (group !== null) {
+      const name = titleOf(place, group);
+      const link = linkTo(groupHref(place));
+      const label = intl.formatMessage({ id: "messages.group.open" }, { group: isolate(name) });
+      return <ChatPanel key={place} chat={chat} byline={{ name, open: { label, ...link } }} />;
+    }
+    const byline = people.get(place);
+    return byline && <PersonPanel key={place} chat={chat} byline={byline} />;
+  });
+  if (chats.length > 0) {
+    panels.unshift(
+      <Text key="rule" variant="caption" tone="muted">
+        {intl.formatMessage({ id: "messages.rule" })}
+      </Text>,
+    );
+  }
+  const ask = chats.length > 0 && <BackupAsk key="ask" store={store.backup} />;
   return (
     <ActionScreen testID="conversations" back={leave}>
       <Text variant="title" level={1}>
         {intl.formatMessage({ id: "messages.title" })}
       </Text>
       <OpeningState store={store} phase={phase} problem={problem} />
-      {phase === "ready" && problem === null && chats.length === 0 && (
+      <RestoreState store={store.backup} linked />
+      {phase === "ready" && problem === null && chats.length === 0 && restore?.running !== true && (
         <EmptyState
           icon="message"
           title={intl.formatMessage({ id: "messages.emptyTitle" })}
@@ -71,23 +93,8 @@ export function ConversationsScreen({ api }: { api: AccountApi }) {
           {...linkTo(NEW_GROUP_PATH)}
         />
       )}
-      {chats.length > 0 && <BackupAsk store={store.backup} />}
-      {chats.length > 0 && (
-        <Text variant="caption" tone="muted">
-          {intl.formatMessage({ id: "messages.rule" })}
-        </Text>
-      )}
-      {chats.map((chat) => {
-        const { place, group } = chat;
-        if (group !== null) {
-          const name = titleOf(place, group);
-          const link = linkTo(groupHref(place));
-          const label = intl.formatMessage({ id: "messages.group.open" }, { group: isolate(name) });
-          return <ChatPanel key={place} chat={chat} byline={{ name, open: { label, ...link } }} />;
-        }
-        const byline = people.get(place);
-        return byline && <PersonPanel key={place} chat={chat} byline={byline} />;
-      })}
+      {/* What came back shows first. In one list the question keeps its text when it moves. */}
+      {restore === null ? [ask, ...panels] : [...panels, ask]}
     </ActionScreen>
   );
 }

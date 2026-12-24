@@ -528,7 +528,7 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "messages.tabTitle" }) }}
         />
         <Stack.Screen
-          name="report/messages/[account]"
+          name="report/messages/[place]"
           options={{ title: intl.formatMessage({ id: "report.messagesTitle" }) }}
         />
         <Stack.Screen

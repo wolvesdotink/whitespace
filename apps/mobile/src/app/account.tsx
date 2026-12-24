@@ -172,7 +172,7 @@ function SignedInDevice({
           disabled={busy}
         />
         <PillButton
-          label={intl.formatMessage({ id: "news.link" })}
+          label={intl.formatMessage({ id: MESSAGES_OFFERED ? "messagePush.link" : "news.link" })}
           {...linkTo("/news")}
           disabled={busy}
         />

@@ -19,7 +19,7 @@
 use std::time::Duration;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AccountStanding, AppState, KeyDirectory, RateLimited, Standing};
+use ws_core::{AccountStanding, AppState, KeyDirectory, MessagePushes, RateLimited, Standing};
 use ws_crypto::ContentHash;
 use ws_protocol::{AccountId, KeyId, UnixTime, post::KeyStatus};
 
@@ -91,6 +91,13 @@ pub fn directory(state: &AppState) -> Result<&dyn KeyDirectory, Failure> {
     state
         .key_directory()
         .ok_or(Failure::Internal("the app has no key directory"))
+}
+
+/// Who wakes devices for messages.
+pub fn pushes(state: &AppState) -> Result<&dyn MessagePushes, Failure> {
+    state
+        .message_pushes()
+        .ok_or(Failure::Internal("the app wakes nobody for a message"))
 }
 
 /// Makes the publishes and deletes of one account go one after the other

@@ -15,7 +15,8 @@ import { Text } from "./Text";
 export type PhotoProps = {
   /**
    * The frame's width divided by its height. The frame keeps it exactly,
-   * before and after the image arrives, so nothing around it moves.
+   * before and after the image arrives, so nothing around it moves. Only a
+   * `message` that needs more room makes it taller.
    */
   ratio: number;
   /**
@@ -156,11 +157,15 @@ export function Photo({
       {...(testID !== undefined && { testID })}
       style={{
         width: "100%",
-        aspectRatio: safeRatio,
+        ...(showMessage ? { flexDirection: "row" } : { aspectRatio: safeRatio }),
         alignSelf: "center",
         ...(maxHeight !== undefined && { maxWidth: maxHeight * safeRatio }),
       }}
     >
+      {showMessage && (
+        // Beside the words and under them, so the frame is as tall as the taller of the two.
+        <View style={{ width: "100%", aspectRatio: safeRatio, marginEnd: "-100%" }} />
+      )}
       <View
         {...partID(testID, "image")}
         ref={frame}
@@ -253,14 +258,12 @@ export function Photo({
       {message !== undefined && (
         <View
           {...partID(testID, "message")}
-          style={[
-            StyleSheet.absoluteFill,
-            {
-              alignItems: "center",
-              justifyContent: "center",
-              padding: theme.space.lg,
-            },
-          ]}
+          style={{
+            width: "100%",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: theme.space.lg,
+          }}
         >
           <View
             style={{

@@ -1,12 +1,14 @@
 // The backup of the conversations of this device, for the pages that show it.
 // `MessageBackup` of the client core owns whether there is one and when it was
-// written; this turns it on with the root key, and off, and says why the last
-// one is missing.
+// written; this turns it on with the root key, and off, says why the last one
+// is missing, and brings back what other devices backed up.
 
-import type { BackupHalt } from "@whitespace/crypto";
+import type { BackupHalt, Restored } from "@whitespace/crypto";
 import { placeOf } from "../compose/refusals";
+import type { BothWords, Resealed } from "../devices/replacement";
+import { HeldWords } from "../onboarding/heldWords";
 import type { AccountApi } from "../session/controller";
-import { type Problem, problemOf } from "../session/problems";
+import { type Problem, problemOf, problemOfThrown } from "../session/problems";
 import type { DraftClock } from "../state/draft";
 import { MESSAGES_OFFERED } from "./offered";
 
@@ -25,7 +27,40 @@ export type BackupSnapshot = {
    * does, and does not let this device delete them yet. `null`: not known.
    */
   readonly others: "none" | "some" | "too_new" | null;
+  /** Whether one of those opens only with a recovery phrase from before. */
+  readonly behind: boolean;
+  /** The last restore, until the person read it. */
+  readonly restore: Restore | null;
 };
+
+/** What came back from the backups of other devices. */
+export type Restore = {
+  readonly running: boolean;
+  /** When the newest of them was written: nothing that came later is in it. */
+  readonly upto: number | null;
+  /**
+   * Why some did not come, which another try can bring. `parts`: the hub's
+   * storage did not give all, or the recovery phrase was gone too early.
+   */
+  readonly missing: Problem | "parts" | null;
+  /** Whether one opens only with a recovery phrase from before. */
+  readonly earlier: boolean;
+  /** Whether no device of the account wrote one of them as it is. */
+  readonly unverified: boolean;
+};
+
+const RUNNING: Restore = {
+  running: true,
+  upto: null,
+  missing: null,
+  earlier: false,
+  unverified: false,
+};
+
+type Api = Pick<
+  AccountApi,
+  "holdsMessages" | "newestBackup" | "replacement" | "restoreMessages" | "withRootKey"
+>;
 
 function haltOf(halt: BackupHalt | null): BackupSnapshot["halt"] {
   // `state` says that it is gone.
@@ -46,21 +81,30 @@ function haltOf(halt: BackupHalt | null): BackupSnapshot["halt"] {
 }
 
 export class BackupStore {
-  readonly #api: Pick<AccountApi, "holdsMessages" | "withRootKey">;
+  readonly #api: Api;
   readonly #open: () => Promise<Messages>;
   readonly #after: DraftClock["after"];
-  #snapshot: BackupSnapshot = { state: null, halt: null, others: null };
+  readonly #restored: () => void;
+  #snapshot: BackupSnapshot = {
+    ...{ state: null, halt: null, others: null },
+    ...{ behind: false, restore: null },
+  };
+  /** The recovery phrase of a restore, for one more try. */
+  readonly #words = new HeldWords<string>();
+  readonly #stop = new AbortController();
   readonly #listeners = new Set<() => void>();
 
-  /** `open` gives the messages, and loads them if need be. */
+  /** `open` gives the messages, and loads them if need be. `restored` hears that others came. */
   constructor(
-    api: Pick<AccountApi, "holdsMessages" | "withRootKey">,
+    api: Api,
     open: () => Promise<Messages>,
     after: DraftClock["after"],
+    restored: () => void,
   ) {
     this.#api = api;
     this.#open = open;
     this.#after = after;
+    this.#restored = restored;
   }
 
   getSnapshot = (): BackupSnapshot => this.#snapshot;
@@ -102,11 +146,95 @@ export class BackupStore {
     return null;
   }
 
+  /**
+   * Brings back what other devices of the account backed up. `phrase` is what
+   * the person typed. The problem says what is wrong with it; what else
+   * became of the restore is in the snapshot. The phrase stays for one more
+   * try, unless nothing is missing or the person leaves the app.
+   */
+  async restore(phrase: string): Promise<Problem | null> {
+    const right = await this.#api.withRootKey(phrase, async () => null);
+    if (!right.ok) return right.problem;
+    this.#words.hold(phrase);
+    await this.#restore(true);
+    return null;
+  }
+
+  /** Tries once more with the phrase that `restore` got. `false`: it is gone. */
+  again(): boolean {
+    if (this.#words.get() === null) return false;
+    void this.#restore(false);
+    return true;
+  }
+
+  /** `more`: the phrase stays for another try if something is missing. */
+  async #restore(more: boolean): Promise<void> {
+    if (this.#snapshot.restore?.running) return;
+    this.#set({ restore: RUNNING });
+    let restore: Restore | null;
+    try {
+      restore = await this.#bringBack();
+    } catch (error: unknown) {
+      restore = { ...RUNNING, running: false, missing: problemOfThrown(error) };
+    }
+    if (!more || restore === null || restore.missing === null) this.#words.drop();
+    this.#set({ restore });
+    if (restore !== null) this.#restored();
+  }
+
+  /** `null`: there is no backup of another device. */
+  async #bringBack(): Promise<Restore | null> {
+    // Asked first, so an account without a backup loads no messenger.
+    const newest = await this.#api.newestBackup();
+    const ended = { ...RUNNING, running: false };
+    if (!newest.ok) return { ...ended, missing: newest.problem };
+    if (newest.value === null) return null;
+    this.#set({ restore: { ...RUNNING, upto: newest.value } });
+    const messages = await this.#open();
+    const phrase = this.#words.get();
+    if (phrase === null) return { ...ended, missing: "parts" };
+    const answer = await this.#api.restoreMessages(messages, phrase, this.#stop.signal);
+    if (!answer.ok) return { ...ended, missing: answer.problem };
+    const has = (result: Restored["result"]) => answer.value.some((one) => one.result === result);
+    const came = answer.value.filter(({ result }) => result === "whole" || result === "partly");
+    return {
+      running: false,
+      upto: came.length === 0 ? null : Math.max(...came.map((one) => one.writtenAt)),
+      missing: has("partly") ? "parts" : null,
+      earlier: has("other_phrase"),
+      unverified: has("unverified"),
+    };
+  }
+
+  /** The person read what came back. */
+  dismiss = (): void => {
+    this.#words.drop();
+    this.#set({ restore: null });
+  };
+
+  /** Changes the backups that the phrase from before opens to the one that counts, and says what is wrong. */
+  async reseal(words: BothWords): Promise<Extract<Resealed, { readonly problem: Problem }> | null> {
+    const answer = await this.#api.replacement.reseal(words);
+    if ("problem" in answer) return answer;
+    await this.look();
+    return null;
+  }
+
+  /** Stops a restore and lets go of the phrase, once the session is over. */
+  close(): void {
+    this.#stop.abort();
+    this.#words.drop();
+  }
+
   /** Reads whether other devices of the account have backups. */
   async look(): Promise<void> {
     const listed = await (await this.#open()).backup.list();
     if (!listed.ok) return;
-    this.#set({ others: listed.backups.some(({ own }) => !own) ? "some" : "none" });
+    const others = listed.backups.filter(({ own }) => !own);
+    this.#set({
+      others: others.length > 0 ? "some" : "none",
+      behind: others.some(({ behind }) => behind),
+    });
   }
 
   /** Turns the backup of this device off and deletes it, then those of the other devices. */
@@ -129,7 +257,7 @@ export class BackupStore {
       this.#set({ others: tooNew ? "too_new" : "some" });
       return tooNew ? null : problemOf(error, "signed");
     }
-    this.#set({ others: "none" });
+    this.#set({ others: "none", behind: false });
     return null;
   }
 
@@ -168,7 +296,7 @@ export class BackupStore {
 
   #set(change: Partial<BackupSnapshot>): void {
     const next = { ...this.#snapshot, ...change };
-    const keys = ["state", "halt", "others"] as const;
+    const keys = ["state", "halt", "others", "behind", "restore"] as const;
     if (keys.every((key) => next[key] === this.#snapshot[key])) return;
     this.#snapshot = next;
     for (const listener of this.#listeners) listener();

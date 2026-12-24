@@ -20,10 +20,13 @@
 //!   before its costly work, and spends it once it knows it serves the
 //!   request. An account spends at most one part in [`GROUP_PARTS`] of its
 //!   [`LimitClass::MessageSend`] budget on one encrypted group.
+//! - What an account puts into the queues of encrypted groups, as messages,
+//!   commits and new groups, also spends its size, see
+//!   [`RateLimits::messaging`].
 //!
 //! Each budget is a GCRA bucket (the generic cell rate algorithm, a token
 //! bucket that stores one time per key), see [`Quota`]. The state lives in
-//! memory only, in two tables of about [`RateLimits::max_keys`] keys each,
+//! memory only, in three tables of about [`RateLimits::max_keys`] keys each,
 //! each split into shards, see [`Shards`] and [`Table`]. No key is ever
 //! logged, stored or counted elsewhere: an address or an account id used
 //! for limiting never leaves the table. The limits are per process.
@@ -104,19 +107,21 @@ impl Clock for ManualClock {
     }
 }
 
-/// One step of GCRA for a key whose theoretical arrival time is `tat`
+/// One step of GCRA by `cost` requests for a key whose theoretical arrival time is `tat`
 /// (`None` for a key with no state, which is the same as a full bucket).
 ///
 /// All times are nanoseconds of the monotonic clock. Returns the new
 /// theoretical arrival time for an admitted request, or how long the
-/// client must wait for a refused one, which leaves the state as it was.
+/// client must wait for a refused one, which leaves the state as it was. A
+/// cost above the burst counts as the whole burst.
 ///
 /// The quota allows a burst of `burst` requests and one more every
 /// `interval`. A request at `now` is admitted when the bucket, after
 /// adding it, holds no more than `burst` requests' worth of time.
-pub fn gcra(tat: Option<u64>, now: u64, quota: &Quota) -> Result<u64, u64> {
-    let interval = quota.interval_nanos();
+pub fn gcra(tat: Option<u64>, now: u64, quota: &Quota, cost: u32) -> Result<u64, u64> {
     let tolerance = quota.tolerance_nanos();
+    let interval = quota.interval_nanos().saturating_mul(cost.into());
+    let interval = interval.min(tolerance);
     let next = tat.unwrap_or(now).max(now).saturating_add(interval);
     // `next` is at least `now`. A debt within the tolerance is admitted.
     match next
@@ -186,10 +191,15 @@ impl<K: Copy + Ord + Hash> Table<K> {
         self.admit_all(&[(key, *quota)], now)
     }
 
+    /// [`Table::admit`] for what counts as `cost` requests.
+    pub fn admit_cost(&mut self, key: K, now: u64, quota: &Quota, cost: u32) -> Result<(), u64> {
+        self.spend(&[(key, *quota)], now, cost)
+    }
+
     /// Whether [`Table::admit`] would admit a request of `key` at `now`,
     /// without spending it: `Ok` or the same wait. Changes nothing.
     pub fn check(&self, key: K, now: u64, quota: &Quota) -> Result<(), u64> {
-        gcra(self.times.get(&key).copied(), now, quota).map(|_| ())
+        gcra(self.times.get(&key).copied(), now, quota, 1).map(|_| ())
     }
 
     /// Spends one request of every key of `keys`, each under its own
@@ -197,12 +207,16 @@ impl<K: Copy + Ord + Hash> Table<K> {
     /// wait of the keys that refused, after which every key admits the
     /// request, and leaves every key as it was.
     pub fn admit_all(&mut self, keys: &[(K, Quota)], now: u64) -> Result<(), u64> {
+        self.spend(keys, now, 1)
+    }
+
+    fn spend(&mut self, keys: &[(K, Quota)], now: u64, cost: u32) -> Result<(), u64> {
         self.drop_full(now);
         let mut wait = 0;
         let mut admitted = Vec::with_capacity(keys.len());
         for (key, quota) in keys {
             let tat = self.times.get(key).copied();
-            match gcra(tat, now, quota) {
+            match gcra(tat, now, quota, cost) {
                 Ok(next) => admitted.push((*key, tat, next)),
                 Err(more) => wait = wait.max(more),
             }
@@ -361,6 +375,12 @@ pub const V6_48_FACTOR: u32 = 16;
 /// One group gets one part in this many of the budget an account has for
 /// sending messages: 60 a minute of 300 (messaging section 13.1).
 pub const GROUP_PARTS: u32 = 5;
+
+/// The least that a request that puts something into queues counts for, in KiB.
+/// The signature of a real message alone takes as much in a request, so this
+/// touches only messages that no device can read, each of which still costs
+/// the hub a row for each queue.
+pub const LEAST_KIB: u32 = 6;
 
 /// The group a message goes to, or the device key that counts for itself, as
 /// a hash of its id with a key chosen at random when the process starts.
@@ -532,12 +552,13 @@ fn parse_forwarded(entry: &[u8]) -> Option<IpAddr> {
 }
 
 /// The limiter of one process: the numbers, the class of each route, the
-/// two tables and the clock.
+/// tables and the clock.
 pub struct RateLimiter {
     limits: RateLimits,
     routes: HashMap<(Method, String), LimitClass>,
     clients: Shards<(LimitClass, ClientKey)>,
     accounts: Shards<BudgetKey>,
+    messaging: Shards<AccountId>,
     clock: Arc<dyn Clock>,
 }
 
@@ -597,6 +618,7 @@ impl RateLimiter {
         Self {
             clients: Shards::new(limits.max_keys),
             accounts: Shards::new(limits.max_keys),
+            messaging: Shards::new(limits.max_keys),
             limits,
             routes,
             clock,
@@ -670,28 +692,47 @@ impl RateLimiter {
 
     /// Spends one request of the budget of `account`, or of its key `device`,
     /// in `class`, and of the part of it for `group` if the request sends to
-    /// one, or of none.
+    /// one, or of none. Then spends its `body` bytes, if the class puts them
+    /// into queues. A request refused for its bytes stays spent.
     ///
     /// # Errors
     ///
-    /// [`RateLimited`] when one of the two has none left.
+    /// [`RateLimited`] when one of them has none left.
     pub fn admit_account(
         &self,
         class: LimitClass,
         account: AccountId,
         device: KeyId,
         group: Option<PartHash>,
+        body: usize,
     ) -> Result<(), RateLimited> {
-        let Some((key, quota)) = self.signer_budget(class, account, device) else {
+        let now = self.now();
+        if let Some((key, quota)) = self.signer_budget(class, account, device) {
+            let part = |group| ((class, account, Some(group)), quota.part(GROUP_PARTS));
+            let mut keys = vec![(key, quota)];
+            keys.extend(group.map(part));
+            self.accounts
+                .lock(&(class, account))
+                .admit_all(&keys, now)
+                .map_err(|wait| refuse(class, "account", wait))?;
+        }
+        let Some(quota) = self.bytes_of(class) else {
             return Ok(());
         };
-        let mut keys = vec![(key, quota)];
-        keys.extend(group.map(|group| ((class, account, Some(group)), quota.part(GROUP_PARTS))));
-        let now = self.now();
-        self.accounts
-            .lock(&(class, account))
-            .admit_all(&keys, now)
-            .map_err(|wait| refuse(class, "account", wait))
+        let kib = u32::try_from(body.div_ceil(1024)).unwrap_or(u32::MAX);
+        self.messaging
+            .lock(&account)
+            .admit_cost(account, now, &quota, kib.max(LEAST_KIB))
+            .map_err(|wait| refuse(class, "bytes", wait))
+    }
+
+    /// The budget for what the requests of `class` put into queues, if they do.
+    fn bytes_of(&self, class: LimitClass) -> Option<Quota> {
+        let fills = matches!(
+            class,
+            LimitClass::GroupCreate | LimitClass::GroupCommit | LimitClass::MessageSend
+        );
+        self.limits.messaging.filter(|_| fills)
     }
 
     /// The answer [`RateLimiter::admit_account`] would give without a group,
@@ -759,7 +800,7 @@ pub async fn limit(
     if let Err(refused) = limiter.admit_client(class, client) {
         return refused.into_response();
     }
-    if limiter.limits.class(class).account.is_some() {
+    if limiter.limits.class(class).account.is_some() || limiter.bytes_of(class).is_some() {
         let group = match class {
             LimitClass::MessageSend => limiter.group_of(&mut request).await,
             _ => None,
@@ -767,7 +808,7 @@ pub async fn limit(
         let admit = Arc::clone(&limiter);
         let check = Arc::clone(&limiter);
         request.extensions_mut().insert(AccountLimit::new(
-            move |account, device| admit.admit_account(class, account, device, group),
+            move |account, device, body| admit.admit_account(class, account, device, group, body),
             move |account, device| check.check_account(class, account, device),
         ));
     }
@@ -1043,7 +1084,8 @@ mod tests {
             assert!(limiter.check_account(class, account, device).is_ok());
         }
         assert_eq!(limiter.tracked(), (0, 0));
-        assert!(limiter.admit_account(class, account, device, None).is_ok());
+        let admitted = limiter.admit_account(class, account, device, None, 0);
+        assert!(admitted.is_ok());
         let refused = limiter.check_account(class, account, device);
         assert_eq!(refused.map_err(|r| r.retry_after_secs()), Err(60));
         // A class without an account budget always passes.

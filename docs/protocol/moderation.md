@@ -124,9 +124,9 @@ A message with a photo is reported like any other. Its plaintext names the photo
 
 A report of the same messages by another member joins the open case. Any other choice of messages opens a case of its own, also about the same person.
 
-Nobody in the conversation learns of the report from the hub, and no answer, notice, statement or export says who reported. But only the members of a conversation got its messages, so between two people the other one can guess it. A client MUST say so before it sends the report. It MUST also say that the chosen messages, and no others, go to the moderators.
+Nobody in the conversation learns of the report from the hub, and no answer, notice, statement or export says who reported. But only the members of a conversation got its messages, so between two people the other one can guess it, and in a group they can guess that it was one of its members. A client MUST say so before it sends the report. It MUST also say that the chosen messages, and no others, go to the moderators.
 
-Once everybody has left a conversation, the hub has deleted it (section 7.8 of messaging) and answers `conversation_not_found`. A client SHOULD say, before a person ends a conversation, that they report first.
+Once everybody has left a conversation, the hub has deleted it (section 7.8 of messaging) and answers `conversation_not_found`. The same holds for a person who left a group or was taken out of it. A client SHOULD say, before a person ends a conversation or leaves a group, that they report first.
 
 ## 2. The queue
 

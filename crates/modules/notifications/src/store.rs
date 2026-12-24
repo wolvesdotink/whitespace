@@ -549,6 +549,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         "DELETE FROM notifications.notifications WHERE kind = 'followed' AND subject = $1",
         "DELETE FROM notifications.last_ids WHERE account = $1",
         "DELETE FROM notifications.push_choices WHERE account = $1",
+        "DELETE FROM notifications.message_choices WHERE account = $1",
         "DELETE FROM notifications.push_targets WHERE device = ANY(ARRAY(
              SELECT device FROM notifications.push_targets
              WHERE account = $1 ORDER BY device FOR UPDATE))",

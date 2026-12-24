@@ -7,6 +7,7 @@ import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import type { ImageRead } from "../images/read";
 import { ConversationScreen } from "../messages/ConversationScreen";
+import { GroupScreen } from "../messages/GroupScreen";
 import type { AccountApi } from "../session/controller";
 import { inSentence } from "../testing/fixtures";
 import { memoryApi, NODE, OWN, profileOf } from "../testing/memoryApi";
@@ -29,17 +30,23 @@ const photo = (content_id: string, locations = [PLACE]) => ({
   ...{ content_id, key: "k", size: 1, media_type: "image/jpeg", locations },
 });
 
-/** The conversation with Ada that holds `lines`. `halt` stops what is sent, for a reason or for good. */
-async function open(lines: Message[], halt?: { reason: PhotoHalt["reason"]; final?: boolean }) {
+/**
+ * The conversation with Ada that holds `lines`, or with `id` a group that Ada
+ * started. `halt` stops what is sent, for a reason or for good.
+ */
+async function open(
+  lines: Message[],
+  halt?: { reason: PhotoHalt["reason"]; final?: boolean },
+  id = "1",
+) {
   const kit = memoryPhotos();
   const profiles = new Map([[ADA, profileOf(ADA, "ada", "Ada")]]);
   const memory = memoryApi({ profiles }, { photos: kit.kit });
   const written: { bytes: Uint8Array; mediaType: string; caption: string | undefined }[] = [];
+  const group = id === "1" ? null : { founder: ADA, name: "Choir", full: false };
+  const whose = group === null ? { with: ADA, group } : { with: null, group };
   const now = () => [
-    {
-      ...({ id: "1", with: ADA, group: null, state: "open", at: 1, unread: false } as const),
-      lines: lines.length,
-    },
+    { ...({ id, ...whose, state: "open", at: 1, unread: false } as const), lines: lines.length },
   ];
   const messages: Omit<Messages, "conversations"> & { conversations: ReturnType<typeof now> } = {
     ...noMessages,
@@ -56,12 +63,12 @@ async function open(lines: Message[], halt?: { reason: PhotoHalt["reason"]; fina
       );
       const line = lines[at];
       if (line === undefined) return [];
-      onStart?.("1", at + 1);
+      onStart?.(id, at + 1);
       const { reason, final } = halt ?? {};
       if (reason === undefined) lines[at] = { ...line, state: "sent", photo: photo("own") };
       else if (final === true) lines[at] = { ...line, state: "refused" };
       messages.conversations = now();
-      return reason === undefined ? [] : [{ id: "1", line: at + 1, reason }];
+      return reason === undefined ? [] : [{ id, line: at + 1, reason }];
     },
   };
   function write(more: Partial<Message>) {
@@ -70,7 +77,14 @@ async function open(lines: Message[], halt?: { reason: PhotoHalt["reason"]; fina
     return lines.length;
   }
   const api: AccountApi = { ...memory.api, openMessages: async () => messages };
-  await renderScreens(api, { index: () => <ConversationScreen api={api} account={ADA} /> });
+  await renderScreens(api, {
+    index: () =>
+      group === null ? (
+        <ConversationScreen api={api} account={ADA} />
+      ) : (
+        <GroupScreen api={api} id={id} />
+      ),
+  });
   await screen.findByTestId("message-text");
   const loads = () => memory.requests.filter((one) => one.startsWith("GET /v1/objects/"));
   return { kit, loads, written, world: memory.world, change: (next: typeof halt) => (halt = next) };
@@ -193,4 +207,15 @@ it("says why a photo is not on its way, tries it again, and says when it never w
   expect(await own().findByText(never, { exact: false })).toBeOnTheScreen();
   expect(own().getByText(en["messages.photo.noRoom"])).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+});
+
+it("sends a photo to a group, and names nobody when it goes nowhere", async () => {
+  const { kit, written } = await open([], { reason: "storage_full", final: true }, "7".repeat(64));
+  await choose(kit);
+  expect(screen.getByText(en["messages.group.photo.about"])).toBeOnTheScreen();
+  await fireEvent.changeText(screen.getByLabelText(en["messages.photo.label"]), "A lake.");
+  await press(en["messages.send"]);
+  expect(await own().findByText(/so nobody got the message\.$/)).toBeOnTheScreen();
+  expect(written).toMatchObject([{ mediaType: "image/jpeg", caption: "A lake." }]);
+  expect(screen.queryByTestId("chosen-photo")).toBeNull();
 });
