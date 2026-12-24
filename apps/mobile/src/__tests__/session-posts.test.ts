@@ -15,7 +15,7 @@ import {
 } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { readStatementsPage } from "../statements/read";
-import { type FakeHub, fakeHub } from "../testing/fakeHub";
+import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
 import { deferred } from "../testing/memoryApi";
 import { ON_PROFILE } from "../testing/publish";
 import {
@@ -158,6 +158,63 @@ describe("posts of other accounts", () => {
       ok: true,
       value: { id: IMAGE_POST_ID, kind: "unverified" },
     });
+  });
+
+  it("are read as a member only once the hub serves everybody no such post", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    const { posts, directory } = signedPage();
+    const [post] = posts;
+    if (post === undefined) throw new Error("no post");
+    const { signal } = new AbortController();
+    const inProject = () => hub.requests.filter(({ path }) => path.endsWith("/in-project"));
+    const page = { comments: [], directory, next_cursor: null };
+    hub.queue("GET /posts/{post_id}", { status: 200, body: { ...post, directory } });
+    const open = await api.readPost(post.post_id, signal);
+    expect(open).not.toHaveProperty("value.readers");
+    await api.readComments(post.post_id, null, signal);
+    expect(inProject()).toEqual([]);
+
+    hub.queue("GET /posts/{post_id}", problem(404, "post_not_found"));
+    hub.queue("GET /posts/{post_id}/in-project", { status: 200, body: { ...post, directory } });
+    expect(await api.readPost(post.post_id, signal)).toMatchObject({
+      ok: true,
+      value: { author: AUTHOR, readers: "project" },
+    });
+    hub.queue("GET /comments/by-post/{post_id}", problem(404, "post_not_found"));
+    hub.queue("GET /comments/by-post/{post_id}/in-project", { status: 200, body: page });
+    expect(await api.readComments(post.post_id, null, signal)).toMatchObject({
+      ok: true,
+      value: { comments: [] },
+    });
+    expect(inProject()).toMatchObject([{ signed: true }, { signed: true }]);
+
+    const listed = async (membersOnly: boolean) => {
+      hub.queue("GET /posts/by-project/{account}", { status: 200, body: signedPage() });
+      const read = await api.readProjectPosts("1".repeat(32), null, membersOnly);
+      return read.ok ? read.value.posts : [];
+    };
+    expect(await listed(true)).toMatchObject([{ author: AUTHOR, readers: "project" }]);
+    expect(await listed(false)).toEqual([expect.not.objectContaining({ readers: "project" })]);
+  });
+
+  it("are asked for only unsigned by who has no account", async () => {
+    const hub = fakeHub(crypto, SIGNED_AT);
+    const environment = environmentFor(newDevice(), { ...hub, hubRootKey: HUB_ROOT_KEY });
+    const visitor = (await startedController(environment)).visitorApi();
+    const { signal } = new AbortController();
+    hub.queue("GET /comments/by-post/{post_id}", problem(404, "post_not_found"));
+    expect(await visitor?.readPost(IMAGE_POST_ID, signal)).toMatchObject({
+      problem: { kind: "post_gone" },
+    });
+    expect(await visitor?.readComments(IMAGE_POST_ID, null, signal)).toEqual({
+      ok: true,
+      value: null,
+    });
+    expect(hub.requests.map(({ path }) => path)).toEqual([
+      `/posts/${IMAGE_POST_ID}`,
+      `/comments/by-post/${IMAGE_POST_ID}`,
+    ]);
   });
 
   it("show a post signed by a revoked device key as unverified, in its place", async () => {

@@ -370,6 +370,11 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     reason: "The like store, to take a post that is gone off the page.",
   },
   {
+    file: "apps/mobile/src/projects/MembersPostsScreen.tsx",
+    name: "likes",
+    reason: "The like store, to take a post that is gone off the page.",
+  },
+  {
     file: "apps/mobile/src/session/controller.ts",
     name: "readPageFollowers",
     reason: "Signs GET /social/pages/{page}, which answers only members of the page.",

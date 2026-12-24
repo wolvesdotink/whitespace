@@ -25,6 +25,7 @@ import NotificationsScreen from "../app/inbox";
 import InvitationScreen from "../app/invitation";
 import LegalRoute from "../app/legal-texts/[document]";
 import LikersScreen from "../app/likes/[post]";
+import MembersPostsScreen from "../app/members-posts/[project]";
 import NewOrganisationScreen from "../app/new-organisation";
 import NewProjectScreen from "../app/new-project";
 import NewRecoveryWordsScreen from "../app/new-recovery-words";
@@ -101,6 +102,7 @@ export const ROUTES = {
   "new-project": NewProjectScreen,
   "project/[project]": ProjectScreen,
   "project-page/[project]": ProjectPageScreen,
+  "members-posts/[project]": MembersPostsScreen,
   "project-posts/[project]": ProjectPostsScreen,
   account: AccountScreen,
   footprint: FootprintScreen,

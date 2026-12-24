@@ -404,6 +404,7 @@ export function fakeHub(
       case "GET /costs/usage":
         return answer(200, { days: [], next_before: null });
     }
+    if (next !== undefined) return answer(0, null);
     throw new Error(`the fake hub has no route ${route}`);
   };
   const signedKeys = new Map<string, Set<string>>();

@@ -66,19 +66,28 @@ function WholePost({
     linkTo(pageHref(handle, post.kind === "text" ? post.author : undefined)),
   );
   const other = post.kind === "text" && post.author !== api?.account;
-  useSeen(api, "posts", other ? post.id : undefined);
+  const membersOnly = post.kind === "text" && post.readers === "project";
+  // The hub counts no view of a post that not everybody reads.
+  useSeen(api, "posts", other && !membersOnly ? post.id : undefined);
   const item = postItem(post, intl, {
     byline,
     menu: (
       <>
         {api !== undefined && other && <Like api={api} post={post.id} />}
-        <ShareButton post={post.id} />
+        {!membersOnly && <ShareButton post={post.id} />}
         {api !== undefined && other && <ReportMenu postId={post.id} author={byline.name} />}
       </>
     ),
   });
   return item.kind === "text" || item.kind === "post" ? (
-    <SinglePost item={item} images={images} />
+    <>
+      {membersOnly && (
+        <Text tone="muted" testID="members-only">
+          {intl.formatMessage({ id: "comments.membersOnly" })}
+        </Text>
+      )}
+      <SinglePost item={item} images={images} />
+    </>
   ) : (
     <Panel>
       <Text tone="muted">{intl.formatMessage({ id: "timeline.unverified" })}</Text>
