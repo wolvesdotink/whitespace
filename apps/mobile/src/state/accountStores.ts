@@ -23,15 +23,18 @@ import type {
   Post,
   PostsPage,
   PublicProfile,
+  ReaderApi,
   VisitorApi,
 } from "../session/controller";
 import { type PageKind, pageRefusal } from "../session/problems";
 import { readStatementsPage, type StatementEntry } from "../statements/read";
+import { keptImages } from "../stories/localPicture";
 import { OpenedStories } from "../stories/opened";
 import { Announcer } from "./announcer";
 import { BlockStore } from "./blocks";
 import { DraftStore, platformClock } from "./draft";
 import { FollowStore } from "./follows";
+import { HighlightKeeper } from "./highlights";
 import { ImageStore } from "./images";
 import { KeptWords } from "./keptWords";
 import { LikedStories } from "./likedStories";
@@ -40,6 +43,7 @@ import { NodeChoices } from "./nodeChoices";
 import { type Page, PagedList, type PageReader } from "./pagedList";
 import { picturesFor } from "./pictures";
 import { SeenStore } from "./seen";
+import { StoryArchive } from "./storyArchive";
 import { StoryDraftStore } from "./storyDraft";
 import { StoryRowStore } from "./storyRow";
 
@@ -72,6 +76,10 @@ export type AccountStores = {
    * device published, or may have published, makes it read again.
    */
   readonly ownPosts: PagedList<Post>;
+  /** The account's own highlights, which its profile tab shows in a row. */
+  readonly highlights: PagedList<Post>;
+  /** Makes a highlight of a story. */
+  readonly keeper: HighlightKeeper;
   /** Whether this account follows the accounts whose pages are open. */
   readonly followStore: FollowStore;
   /** Whether this account blocks the accounts whose pages are open, and every account it blocks. */
@@ -90,6 +98,10 @@ export type AccountStores = {
   readonly draft: DraftStore;
   /** The story being written, with the signed story kept for "Try again". */
   readonly storyDraft: StoryDraftStore;
+  /** The own stories that this device keeps after they end, and the choice whether it does. */
+  readonly archive: StoryArchive;
+  /** The photos of those stories, read from this device. */
+  readonly keptImages: ImageStore;
   /** What the screens say after an action, which one region reads out. */
   readonly announcer: Announcer;
   /** The images of posts, by what their author signed of them: the one owner of their bytes. */
@@ -168,6 +180,7 @@ export function storesFor(api: AccountApi): AccountStores {
       ? { ok: true, value: { items: answer.value.posts, nextCursor: answer.value.nextCursor } }
       : answer;
   });
+  const highlights = highlightList(api, api.account);
   const followStore = new FollowStore(api);
   const blockStore = new BlockStore(api);
   blockStore.onChange((account, on) => {
@@ -214,7 +227,9 @@ export function storesFor(api: AccountApi): AccountStores {
   );
   const nodes = new NodeChoices(api.account, api.nodeStorage());
   const images = new ImageStore(api.readImage, { nodes, relay: api.relayImage });
-  const storyDraft = new StoryDraftStore(api, announcer, platformClock, kept);
+  const archive = new StoryArchive(api.account, api.archiveStore());
+  const keeper = new HighlightKeeper(api, highlights, images, archive, platformClock);
+  const storyDraft = new StoryDraftStore(api, announcer, platformClock, kept, archive);
   const markOf = (organisation?: string) =>
     new NewNotifications(api.seenStorage(organisation), async (newerThan) => {
       const answer = await api.readNotifications({ cursor: null, newerThan }, organisation);
@@ -226,6 +241,8 @@ export function storesFor(api: AccountApi): AccountStores {
   const made: AccountStores = {
     feed,
     ownPosts,
+    highlights,
+    keeper,
     followStore,
     blockStore,
     likes,
@@ -234,6 +251,8 @@ export function storesFor(api: AccountApi): AccountStores {
     kept,
     draft,
     storyDraft,
+    archive,
+    keptImages: keptImages(archive, api.decodeImage),
     announcer,
     images,
     nodes,
@@ -271,7 +290,16 @@ export function storesFor(api: AccountApi): AccountStores {
     if (first.kind !== "ready" || refreshing || own?.pausedUntil !== null) return;
     // The hub takes this device's requests, so no refusal of a block still holds.
     const { statements, reports, notifications, organisations, projects } = made;
-    const lists = [feed, ownPosts, statements, reports, notifications, organisations, projects];
+    const lists = [
+      feed,
+      ownPosts,
+      highlights,
+      statements,
+      reports,
+      notifications,
+      organisations,
+      projects,
+    ];
     for (const held of [...lists, ...made.requests.all(), draft]) held.afterBlock();
   });
   stores.set(api, made);
@@ -291,11 +319,20 @@ export function endStores(api: AccountApi): void {
   const ended = stores.get(api);
   picturesFor(api).end();
   ended?.images.end();
+  ended?.keptImages.end();
   ended?.seen.end();
   ended?.draft.end();
+  ended?.keeper.end();
   ended?.storyDraft.end();
   ended?.kept.end();
 }
+
+/** The highlights of `account`, which the hub answers all at once. */
+export const highlightList = (api: Pick<ReaderApi, "readHighlights">, account: string) =>
+  new PagedList<Post>(async () => {
+    const answer = await api.readHighlights(account);
+    return answer.ok ? { ok: true, value: { items: answer.value, nextCursor: null } } : answer;
+  });
 
 export function authorOf(post: Post): string | null {
   return post.kind === "unverified" ? null : post.author;

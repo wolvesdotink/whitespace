@@ -427,7 +427,9 @@ Decision: this module sends to `https:` addresses only, and `http:` only on loop
 
 ### Convergence
 
-`PendingPost` holds everything a retry needs and is plain JSON: its revision, whether it was abandoned, the blocks, the language, the advertising label, the provider of the grants, each upload's state, the signed manifest with whether the hub accepted it and when its registration was last sent, the signed post with when it was last sent, and the manifests it gave up. The app's draft store owns it. `publishPost` stores each new value before any request that value describes, so a run that stops anywhere, a crash included, finds the manifest and post it may have sent and sends the same ones again. The manifest and the post are signed once; a second run sends the same envelopes and the hub answers 200. An object the provider holds is never uploaded again.
+`PendingPost` holds everything a retry needs and is plain JSON: its revision, whether it was abandoned, the blocks, the language, the advertising label, whether it is a highlight, the provider of the grants, each upload's state, the signed manifest with whether the hub accepted it and when its registration was last sent, the signed post with when it was last sent, and the manifests it gave up. The app's draft store owns it. `publishPost` stores each new value before any request that value describes, so a run that stops anywhere, a crash included, finds the manifest and post it may have sent and sends the same ones again. The manifest and the post are signed once; a second run sends the same envelopes and the hub answers 200. An object the provider holds is never uploaded again.
+
+A draft with `heldAt` names a provider that holds its files already, as that of a live story holds the photo of a highlight made from it. The run registers a second manifest there without an upload, and uploads the files only if the hub answers `objects_missing` or `unsupported_location`. Rejected: always uploading, which sends a photo again that the provider stores once by its content id, and needs a copy of it on the device.
 
 #### One run at a time
 

@@ -19,6 +19,7 @@ import { ActionScreen } from "../components/ActionScreen";
 import { BottomBar } from "../components/BottomBar";
 import type { FocusTarget } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { HighlightRow } from "../highlights/HighlightRow";
 import { isolate } from "../i18n/isolate";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { conversationHref } from "../messages/routes";
@@ -35,7 +36,7 @@ import { Timeline, type TimelineProps } from "../page/Timeline";
 import { ReportMenu, ReportPageLink } from "../report/ReportLink";
 import type { AccountApi, Post, PublicProfile, ReaderApi, VisitorApi } from "../session/controller";
 import { ShareButton } from "../share/ShareButton";
-import { storesFor, useSnapshot } from "../state/accountStores";
+import { highlightList, storesFor, useSnapshot } from "../state/accountStores";
 import type { ImageStore } from "../state/images";
 import { PagedList } from "../state/pagedList";
 import { pictureOf } from "../state/pictures";
@@ -222,6 +223,13 @@ function usePostsOf(api: ReaderApi, account: string) {
   return list;
 }
 
+/** The account's highlights, for as long. */
+function useHighlightsOf(api: ReaderApi, account: string) {
+  const [list] = useState(() => highlightList(api, account));
+  useEffect(() => void list.load(), [list]);
+  return list;
+}
+
 function VisitorPage({ api, profile }: { api: VisitorApi; profile: PublicProfile }) {
   const intl = useIntl();
   const store = useVisitorImages(api);
@@ -238,6 +246,7 @@ function VisitorPage({ api, profile }: { api: VisitorApi; profile: PublicProfile
       items={items}
       images={store}
       links={<VisitorLine page={pageHref(profile.handle)} />}
+      highlights={useHighlightsOf(api, profile.account)}
       raised={<Shown api={api} account={profile.account} />}
     />
   );
@@ -258,6 +267,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
   const focused = useIsFocused();
   const start = useRef<FocusTarget>(null);
   const list = usePostsOf(api, profile.account);
+  const highlights = useHighlightsOf(api, profile.account);
   const snapshot = useSnapshot(list);
   // Only a verified post can be liked: its id is the post the person reads.
   const likeable = useMemo(
@@ -304,6 +314,7 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
       startRef={start}
       onSeen={(id) => seen.saw("posts", id)}
       links={<StoriesLink api={api} account={profile.account} />}
+      highlights={blocked ? null : highlights}
       raised={
         blockState.kind === "ready" && !blocked && <Shown api={api} account={profile.account} />
       }
@@ -361,7 +372,7 @@ function Shown(shown: { api: ReaderApi; account: string }) {
   );
 }
 
-/** The page of `profile` for every reader: its header with `links` `below` it more and what it `raised`, its posts, and what `children` can do, with a `notice` above it. */
+/** The page of `profile` for every reader: its header with `links`, its `highlights`, `below` them more and what it `raised`, its posts, and what `children` can do, with a `notice` above it. */
 function PostsPage({
   profile,
   list,
@@ -370,6 +381,7 @@ function PostsPage({
   startRef,
   onSeen,
   links,
+  highlights,
   raised,
   below,
   notice,
@@ -379,6 +391,8 @@ function PostsPage({
   list: PagedList<Post>;
   images: ImageStore;
   links?: ReactNode;
+  /** Null while the reader blocks the account. */
+  highlights: PagedList<Post> | null;
   raised: ReactNode;
   below?: ReactNode;
   notice?: ReactNode;
@@ -390,6 +404,10 @@ function PostsPage({
   const focused = useIsFocused();
   const snapshot = useSnapshot(list);
   const name = profile.display_name;
+  const refresh = () => {
+    void list.refresh();
+    void highlights?.refresh();
+  };
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.frame }} testID="account-page">
       <Timeline
@@ -420,12 +438,15 @@ function PostsPage({
                     <IconButton
                       icon="refresh"
                       label={intl.formatMessage({ id: "accountPage.refresh" })}
-                      onPress={() => void list.refresh()}
+                      onPress={refresh}
                     />
                   </View>
                 </>
               }
             />
+            {highlights !== null && (
+              <HighlightRow list={highlights} images={images} active={focused} />
+            )}
             {below}
             {raised}
           </View>
@@ -441,7 +462,7 @@ function PostsPage({
         }}
         status={listStatus(snapshot, list, intl)}
         more={listMore(snapshot, list, intl)}
-        refresh={{ refreshing: snapshot.refreshing, onRefresh: () => void list.refresh() }}
+        refresh={{ refreshing: snapshot.refreshing, onRefresh: refresh }}
       />
       <BottomBar testID="account-actions">
         {notice}

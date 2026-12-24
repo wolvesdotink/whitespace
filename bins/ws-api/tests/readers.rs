@@ -128,6 +128,12 @@ impl Site {
             let topic = format!("/posts/{}/topic", posts[posts.len() - 1]);
             let set = setup.signed(&device, "PUT", &topic, r#"{"topic": "nature"}"#);
             assert_eq!(setup.send(set).await.status, StatusCode::NO_CONTENT);
+            let kept = publish(&setup, &device, "Kept.").await;
+            let highlight = format!(
+                "UPDATE posts.posts SET on_timeline = false, highlight = true \
+                 WHERE post_id = '\\x{kept}'"
+            );
+            run(pool, &highlight).await;
             send(&setup, &device, &comment(&device, &posts[0], handle)).await;
             assert_eq!(review(&setup).await.decided, 1);
             let text = TextBlock::new(handle).unwrap_or_else(|err| panic!("{err}"));
@@ -215,7 +221,7 @@ impl Site {
 
     /// Each unsigned read of what one account published, as its route and
     /// what its parameter names, here for the account of `person`.
-    fn direct(&self, person: usize) -> [(&'static str, String); 9] {
+    fn direct(&self, person: usize) -> [(&'static str, String); 10] {
         let account = hex(self.people[person].account.as_bytes());
         let post = &self.posts[person];
         let handle = ["fern.a", "fern.b", "fern.c"][person];
@@ -227,6 +233,7 @@ impl Site {
             ),
             ("GET /posts/{post_id}", post.clone()),
             ("GET /posts/by-account/{account}", account.clone()),
+            ("GET /posts/highlights/{account}", account.clone()),
             ("GET /comments/by-post/{post_id}", post.clone()),
             ("GET /stories/by-account/{account}", account.clone()),
             ("GET /profiles/{handle}", handle.to_owned()),

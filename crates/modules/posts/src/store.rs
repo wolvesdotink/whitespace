@@ -322,7 +322,7 @@ use crate::error::{Code, Failure};
 use crate::events::{PostDeleted, PostPublished};
 use crate::hooks::hook;
 use crate::ordering::{OrderingInput, PostAttributes, Rule, Topic};
-use crate::routes::PostReaders;
+use crate::routes::{MAX_HIGHLIGHTS, PostReaders};
 use crate::text;
 use ws_core::HubRecordSigner;
 
@@ -572,7 +572,8 @@ async fn earlier(conn: &mut PgConnection, post_id: &ContentId) -> Result<Option<
 /// request `signed`, or for the organisation it names, if [`voice_of`] lets
 /// the caller, or returns the record of an earlier
 /// publication of the same post id. A new post shows at `wanted`, or without it
-/// on its author's timeline alone; a retry changes no place. Section 12.1, in
+/// on its author's timeline alone; a retry changes no place. A highlight needs
+/// room ([`room_for_highlight`]). Section 12.1, in
 /// its order:
 ///
 /// 1. Take the post id's lock, read what the store has for the id, lock
@@ -662,6 +663,12 @@ pub(crate) async fn publish(
     let account = voice.unwrap_or(caller.account());
     if let (Some(wanted), None) = (wanted, &earlier) {
         let person = caller.account();
+        if voice.is_some() && wanted.highlight {
+            return Err(Failure::refuse(
+                Code::Malformed,
+                "A highlight is a post of the caller, and not of an organisation.",
+            ));
+        }
         if voice.is_none() {
             places::lock_standing(state, &mut tx, &person).await?;
         } else if wanted.organisation.is_some()
@@ -763,6 +770,11 @@ pub(crate) async fn publish(
     let last: i64 = sqlx::query_scalar("SELECT value FROM posts.publication_counter FOR UPDATE")
         .fetch_one(&mut *tx)
         .await?;
+    // Under the counter, so that two highlights at once are counted one after
+    // the other.
+    if wanted.is_some_and(|wanted| wanted.highlight) {
+        room_for_highlight(&mut tx, &account).await?;
+    }
     let now = directory.hub_clock_at_least(&mut tx, received_at).await?;
     let manifest_received = match &media {
         Media::Held { id, receipt, .. } => Some((*id, receipt.received_at)),
@@ -843,10 +855,11 @@ pub(crate) async fn publish(
                                   signer_key_id, record, media_key_id, request_key_id,
                                   request_signature, request_method, request_path,
                                   request_query, request_body_hash, request_body, manifest_id,
-                                  published_by, organisation, project, on_timeline, topic, words)
+                                  published_by, organisation, project, on_timeline, highlight,
+                                  topic, words)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                 $18, $19, $20, $21, $22, ",
-        search::words!("$23"),
+                 $18, $19, $20, $21, $22, $23, ",
+        search::words!("$24"),
         ")"
     ))
     .bind(&post_id.to_bytes()[..])
@@ -870,6 +883,7 @@ pub(crate) async fn publish(
     .bind(page(wanted.and_then(|wanted| wanted.organisation)))
     .bind(page(wanted.and_then(|wanted| wanted.project)))
     .bind(wanted.is_none_or(|wanted| wanted.on_timeline))
+    .bind(wanted.is_some_and(|wanted| wanted.highlight))
     .bind(topic.map(Topic::as_str))
     .bind(words)
     .execute(&mut *tx)
@@ -888,6 +902,25 @@ pub(crate) async fn publish(
     hook!(env, PublishRecorded);
     tx.commit().await?;
     Ok(Outcome::Published(record.as_bytes().to_vec()))
+}
+
+/// Refuses a further highlight of `account` with `too_many_highlights` once it
+/// has [`MAX_HIGHLIGHTS`]. One that a moderator removed counts until its author
+/// deletes it, so that a reversal never leads beyond.
+async fn room_for_highlight(conn: &mut PgConnection, account: &AccountId) -> Result<(), Failure> {
+    let highlights: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM posts.posts WHERE account = $1 AND highlight AND NOT delete_on_lift",
+    )
+    .bind(&account.as_bytes()[..])
+    .fetch_one(conn)
+    .await?;
+    if highlights >= i64::from(MAX_HIGHLIGHTS) {
+        return Err(Failure::refuse(
+            Code::TooManyHighlights,
+            "The caller has as many highlights as a profile shows.",
+        ));
+    }
+    Ok(())
 }
 
 /// The organisation in whose voice `post` speaks, or `None` for a post that
@@ -1184,7 +1217,8 @@ pub(crate) async fn delete_row(
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
              media_key_id = NULL, request_body = NULL, manifest_id = NULL, words = NULL,
              withheld_by = NULL, delete_on_lift = false, kept = false,
-             organisation = NULL, project = NULL, placed_with = NULL, topic = NULL
+             organisation = NULL, project = NULL, placed_with = NULL, highlight = false,
+             topic = NULL
          WHERE post_id = $1",
     )
     .bind(&post_id.to_bytes()[..])
@@ -1264,6 +1298,7 @@ type DbRow = (
     Option<Vec<u8>>,
     bool,
     bool,
+    bool,
     Option<String>,
 );
 
@@ -1272,7 +1307,7 @@ macro_rules! select_posts {
     () => {
         "SELECT post_id, account, received_at, published_at, seq, envelope,
                 signer_key_id, record, manifest_id, organisation, project, on_timeline,
-                author_left, topic
+                highlight, author_left, topic
          FROM posts.posts"
     };
 }
@@ -1291,6 +1326,7 @@ fn row(db: DbRow) -> Result<Row, Failure> {
         organisation,
         project,
         on_timeline,
+        highlight,
         author_left,
         topic,
     ) = db;
@@ -1306,7 +1342,7 @@ fn row(db: DbRow) -> Result<Row, Failure> {
         record: record.ok_or_else(missing)?,
         manifest_id: manifest.map(|id| text::post_id_from_db(&id)).transpose()?,
         manifest: None,
-        places: Places::from_db((organisation, project, on_timeline, author_left))?,
+        places: Places::from_db((organisation, project, on_timeline, highlight, author_left))?,
         topic: topic_from_db(topic),
     })
 }
@@ -1666,7 +1702,7 @@ macro_rules! page_sql {
         concat!(
             "SELECT DISTINCT ON (p.seq) p.post_id, p.account, p.received_at, p.published_at, p.seq,
                 p.envelope, p.signer_key_id, p.record, p.manifest_id,
-                p.organisation, p.project, p.on_timeline, p.author_left, p.topic
+                p.organisation, p.project, p.on_timeline, p.highlight, p.author_left, p.topic
          FROM (SELECT r.* FROM (",
             page_sql!(@read "$1", $of_account),
             " UNION ALL ",
@@ -1697,14 +1733,17 @@ macro_rules! page_sql {
 /// of `posts_by_timeline_seq`, which steps over what an author keeps off it.
 pub(crate) const PAGE_SQL: &str = page_sql!("CASE WHEN q.on_timeline THEN q.account END = f.id");
 
-/// Every post of an account, for itself.
-const OWN_SQL: &str = page_sql!("q.account = f.id");
+/// Every post of an account but the highlights, for itself.
+const OWN_SQL: &str = page_sql!("q.account = f.id AND NOT q.highlight");
+
+/// The highlights of an account.
+const HIGHLIGHTS_SQL: &str = page_sql!("q.account = f.id AND q.highlight");
 
 /// The posts of the topic `$1` below the number `$2`, at most `$3`, whoever
-/// published them.
+/// published them, no highlight among them.
 const TOPIC_SQL: &str = concat!(
     select_posts!(),
-    " WHERE topic = $1 AND NOT deleted AND withheld_by IS NULL AND seq < $2
+    " WHERE topic = $1 AND NOT highlight AND NOT deleted AND withheld_by IS NULL AND seq < $2
       ORDER BY seq DESC
       LIMIT $3"
 );
@@ -1717,6 +1756,8 @@ struct Sources {
     /// Organisations, for what their members attached.
     organisations: Vec<AccountId>,
     projects: Vec<AccountId>,
+    /// Of the accounts their highlights, in the place of their timelines.
+    highlights: bool,
     /// Everybody, for what has this topic. Then the list has no other source.
     topic: Option<Topic>,
 }
@@ -1784,7 +1825,11 @@ async fn page(
     };
     let [accounts, organisations, projects] =
         [&sources.accounts, &sources.organisations, &sources.projects].map(|of| ids(of));
-    let sql = if audience.own { OWN_SQL } else { PAGE_SQL };
+    let sql = match (audience.own, sources.highlights) {
+        (true, _) => OWN_SQL,
+        (false, true) => HIGHLIGHTS_SQL,
+        (false, false) => PAGE_SQL,
+    };
     let mut below = before.unwrap_or(TOP);
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut batch = i64::from(limit) + 1;
@@ -1863,7 +1908,7 @@ async fn page(
 /// the page, in this read's snapshot. A member finds their project alone. Fails with
 /// `sign_in_required` for an account that keeps its posts from the `audience`,
 /// whether it has any or not. For their [`own`](Audience::own), every post of
-/// `account`.
+/// `account` but its highlights, which are what the page has with `highlights`.
 #[expect(
     clippy::too_many_arguments,
     reason = "one per collaborator: pool, records, page"
@@ -1875,11 +1920,15 @@ pub(crate) async fn account_page(
     records: &dyn ManifestRecords,
     audience: &Audience<'_>,
     account: &AccountId,
+    highlights: bool,
     before: Option<u64>,
     limit: u32,
 ) -> Result<Page, Failure> {
     let mut tx = begin_page(pool).await?;
-    let mut sources = Sources::default();
+    let mut sources = Sources {
+        highlights,
+        ..Sources::default()
+    };
     if !audience.own {
         let hidden = audience.standing.hidden(&mut tx, &[*account]).await?;
         if !hidden.is_empty() || !audience.reads_page(&mut tx, account).await? {
@@ -1890,9 +1939,13 @@ pub(crate) async fn account_page(
             return Err(Failure::SignInRequired);
         }
         // An id is of one kind, so the other reads find nothing.
-        sources.projects.push(*account);
+        if !highlights {
+            sources.projects.push(*account);
+        }
         if audience.member.is_none() {
             sources.accounts.push(*account);
+        }
+        if audience.member.is_none() && !highlights {
             sources.organisations.push(*account);
         }
     } else {
@@ -2090,7 +2143,8 @@ pub(crate) async fn published_accounts(
 ) -> Result<Vec<(ContentId, AccountId)>, Failure> {
     let ids: Vec<Vec<u8>> = post_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
     let rows: Vec<PlacedRow> = sqlx::query_as(
-        "SELECT post_id, account, organisation, project, on_timeline, author_left FROM posts.posts
+        "SELECT post_id, account, organisation, project, on_timeline, highlight, author_left
+         FROM posts.posts
          WHERE post_id = ANY($1) AND NOT deleted AND withheld_by IS NULL",
     )
     .bind(&ids)
@@ -2098,10 +2152,10 @@ pub(crate) async fn published_accounts(
     .await?;
     let mut found = Vec::with_capacity(rows.len());
     let mut posts = Vec::with_capacity(rows.len());
-    for (post_id, account, organisation, project, on_timeline, author_left) in rows {
+    for (post_id, account, organisation, project, on_timeline, highlight, author_left) in rows {
         let account = text::account_from_db(&account)?;
         found.push((text::post_id_from_db(&post_id)?, account));
-        let places = Places::from_db((organisation, project, on_timeline, author_left))?;
+        let places = Places::from_db((organisation, project, on_timeline, highlight, author_left))?;
         posts.push((account, places));
     }
     let shown = places::shown(conn, pages, reader, &posts).await?;
@@ -2117,6 +2171,7 @@ type PlacedRow = (
     Vec<u8>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
+    bool,
     bool,
     bool,
 );
@@ -2390,7 +2445,7 @@ macro_rules! select_export {
                 CASE WHEN NOT kept AND NOT deleted AND (placed_with IS NOT NULL
                     OR organisation IS NOT NULL OR project IS NOT NULL OR NOT on_timeline) THEN json_build_object(
                     'organisation', encode(organisation, 'hex'), 'project', encode(project, 'hex'),
-                    'on_timeline', on_timeline, 'author_left', author_left AND project IS NOT NULL,
+                    'on_timeline', on_timeline, 'highlight', highlight, 'author_left', author_left AND project IS NOT NULL,
                     'request', placed_with::json)::text END AS places,
                 CASE WHEN NOT kept THEN topic END AS topic
          FROM posts.posts"

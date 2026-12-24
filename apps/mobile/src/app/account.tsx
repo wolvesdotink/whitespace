@@ -22,6 +22,7 @@ import { PushControl } from "../push/PushControl";
 import type { SessionState } from "../session/controller";
 import { needsOnboarding, useSession } from "../session/SessionProvider";
 import { storesFor, useSnapshot } from "../state/accountStores";
+import { KeptStoriesPanel, useHoldsKept } from "../stories/KeptStories";
 import { ifDecides } from "../voice/decides";
 
 /** What a person does with others, each with the way there. */
@@ -100,8 +101,10 @@ function SignedInDevice({
   // The tab bar asks the hub (`useNewMark`).
   const fresh = useSnapshot(storesFor(state.api).newNotifications);
   const nodeAccounts = useSnapshot(storesFor(state.api).nodes);
+  const holdsKept = useHoldsKept(state.api);
   const asks: MessageId[] = ["account.confirm"];
   if (MESSAGES_OFFERED) asks.push("account.confirmMessages");
+  if (holdsKept) asks.push("account.confirmKept");
   if (state.phraseDue) asks.push("account.confirmDue");
   if (atStake) asks.push("account.confirmUnsent");
   const { confirming, askAfter, further, cancel, trigger } = useConfirmation(asks.join());
@@ -211,6 +214,7 @@ function SignedInDevice({
         )}
       </Panel>
       <ReadersPanel disabled={busy} />
+      <KeptStoriesPanel disabled={busy} />
       <PhotoComputerPanel disabled={busy} />
       {nodeAccounts.length > 0 && (
         <Panel gap="lg">

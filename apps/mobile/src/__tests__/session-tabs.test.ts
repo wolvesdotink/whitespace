@@ -6,7 +6,9 @@
 import type { FetchFunction } from "@whitespace/api-client";
 import { loadCrypto, readAccountRecord, type WhitespaceCrypto } from "@whitespace/crypto";
 import { SessionController, type SessionState } from "../session/controller";
+import { StoryArchive } from "../state/storyArchive";
 import { type FakeHub, fakeHub } from "../testing/fakeHub";
+import { flush } from "../testing/manualClock";
 import {
   type EnvironmentExtras,
   environmentFor,
@@ -370,7 +372,7 @@ describe("two tabs on one channel", () => {
     return { give, given };
   }
 
-  it("erases what the device held for organisations with the sign-out", async () => {
+  it("erases what the device held for organisations and the kept stories with the sign-out", async () => {
     const device = newDevice();
     const { store } = device;
     const erased = signal();
@@ -386,10 +388,28 @@ describe("two tabs on one channel", () => {
     const a = await tab({ ...device, store: heard }, fakeHub(crypto));
     await a.create();
     await store.set("organisation-keys", new Uint8Array([1]));
+    const kept = device.archive;
+    const archive = new StoryArchive(accountOf(a), kept);
+    await archive.turn(true);
     await a.signOut();
     // The sign-out does not wait for it.
     await erased.given;
     expect(await store.get("organisation-keys")).toBeNull();
+    await flush();
+    expect(await kept.get("story-archive")).toBeNull();
+  });
+
+  it("writes no story of an ended session", async () => {
+    const device = newDevice();
+    const a = await tab(device, fakeHub(crypto));
+    await a.create();
+    const state = a.getState();
+    if (state.status !== "signed_in") throw new Error(`expected a session, got ${state.status}`);
+    const archive = new StoryArchive(state.account, state.api.archiveStore());
+    expect(await archive.turn(true)).toMatchObject({ ok: true });
+    await a.signOut();
+    expect(await archive.turn(true)).toMatchObject({ ok: false });
+    expect(await device.archive.get("story-archive")).toBeNull();
   });
 
   it("erases what a call for an organisation writes after the sign-out", async () => {

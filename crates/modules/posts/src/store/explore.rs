@@ -26,7 +26,7 @@ use crate::text;
 /// second is the hour, so requests that find a draw due at once draw once.
 const EXPLORE_LOCK_CLASS: i32 = 0x6578_706c;
 
-/// The candidates of a draw: from the posts published at `$1` or later, the
+/// The candidates of a draw, no highlight among them: from the posts published at `$1` or later, the
 /// newest `$2` of each account.
 const WINDOW_SQL: &str = "SELECT p.post_id, p.account, p.seq, p.published_at, p.topic
      FROM (
@@ -34,6 +34,7 @@ const WINDOW_SQL: &str = "SELECT p.post_id, p.account, p.seq, p.published_at, p.
                 ROW_NUMBER() OVER (PARTITION BY q.account ORDER BY q.seq DESC) AS rn
          FROM posts.posts q
          WHERE q.published_at >= $1 AND NOT q.deleted AND q.withheld_by IS NULL
+             AND NOT q.highlight
      ) p
      WHERE p.rn <= $2";
 
@@ -47,9 +48,10 @@ const NEWEST_SQL: &str = "SELECT p.post_id, p.account, p.seq, p.published_at, p.
      LEFT JOIN LATERAL (
          SELECT n.seq FROM posts.posts n
          WHERE n.account = p.account AND NOT n.deleted AND n.withheld_by IS NULL
+             AND NOT n.highlight
          ORDER BY n.seq DESC OFFSET $2 - 1 LIMIT 1
      ) oldest ON true
-     WHERE NOT p.deleted AND p.withheld_by IS NULL AND p.seq >= COALESCE(oldest.seq, 0)
+     WHERE NOT p.deleted AND p.withheld_by IS NULL AND NOT p.highlight AND p.seq >= COALESCE(oldest.seq, 0)
      ORDER BY p.published_at DESC, p.seq DESC
      LIMIT $1";
 
@@ -214,7 +216,7 @@ pub(crate) async fn draw_explore(
 /// The query of a page: the columns of a [`DbRow`], then the position.
 const PAGE_SQL: &str = "SELECT p.post_id, p.account, p.received_at, p.published_at, p.seq,
             p.envelope, p.signer_key_id, p.record, p.manifest_id, p.organisation, p.project,
-            p.on_timeline, p.author_left, p.topic, s.position
+            p.on_timeline, p.highlight, p.author_left, p.topic, s.position
      FROM posts.explore_sample s
      JOIN posts.posts p ON p.post_id = s.post_id
         AND NOT p.deleted AND p.withheld_by IS NULL

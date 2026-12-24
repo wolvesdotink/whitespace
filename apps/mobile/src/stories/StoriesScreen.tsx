@@ -9,11 +9,12 @@ import {
 import { useIsFocused, useRouter } from "expo-router";
 import { type ComponentRef, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type IntlShape, useIntl } from "react-intl";
-import { Platform, type Pressable, View } from "react-native";
+import { Platform, type Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { KeepStep } from "../highlights/KeepStep";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -26,7 +27,8 @@ import { publishedByHref, reportStoryHref, storyLikersHref } from "../people/rou
 import { useLeave } from "../people/useLeave";
 import { type AccountApi, isAccountId, type Story } from "../session/controller";
 import type { Problem } from "../session/problems";
-import { readByline, storesFor } from "../state/accountStores";
+import { readByline, storesFor, useSnapshot } from "../state/accountStores";
+import { highlightOf } from "../state/highlights";
 import { OwnViews } from "../views/OwnViews";
 import { useSeen } from "../views/useSeen";
 import { AskedStep } from "./AskedStep";
@@ -81,8 +83,12 @@ const web = Platform.OS === "web";
  * stands still: no story moves on, none counts as opened, and what ended
  * meanwhile is said when the person is back.
  *
+ * Where the story would get too low to see, the screen scrolls above the bar,
+ * and the story stands before what belongs to it.
+ *
  * The heart in the bar likes the story on screen, if it is not the person's
- * own; under an own one a button leads to who likes it.
+ * own; under an own one a button leads to who likes it, and one keeps it on
+ * the profile as a highlight.
  */
 export function StoriesScreen({
   api,
@@ -102,7 +108,14 @@ export function StoriesScreen({
   const focused = useIsFocused();
   const inView = useLatest(focused);
   const router = useRouter();
-  const { announcer, opened, images, storyLikes } = storesFor(api);
+  const { announcer, opened, images, storyLikes, archive, highlights, keeper } = storesFor(api);
+  const kept = useSnapshot(archive);
+  const row = useSnapshot(highlights);
+  useEffect(() => {
+    if (!own) return;
+    void archive.read();
+    void highlights.load();
+  }, [own, archive, highlights]);
   const [read, setRead] = useState<Read>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   // The story the person went to; `null` shows the first.
@@ -110,6 +123,11 @@ export function StoriesScreen({
   const next = useRef<ComponentRef<typeof Pressable>>(null);
   const close = useRef<ComponentRef<typeof Pressable>>(null);
   const start = useRef<FocusTarget>(null);
+  const page = useRef<ComponentRef<typeof ScrollView>>(null);
+  // How tall the room above the bar and what stands in it are.
+  const [room, setRoom] = useState(0);
+  const [tall, setTall] = useState(0);
+  const scrolled = tall > room + 1;
   // The person's "Pause" or "Play"; `null` follows the system's settings.
   const [playing, setPlaying] = useState<boolean | null>(null);
   const reduceMotion = useAccessibilitySetting("reduceMotion");
@@ -176,6 +194,10 @@ export function StoriesScreen({
     if (before.current !== undefined && shownId !== undefined) refocus(next.current);
     before.current = shownId;
   }, [shownId]);
+  // The next story begins where it can be seen.
+  useEffect(() => {
+    if (shownId !== undefined) page.current?.scrollTo({ y: 0, animated: false });
+  }, [shownId]);
   // The buttons left with the last story; its sentence and Close stay,
   // and the sentence is said.
   useEffect(() => {
@@ -232,6 +254,9 @@ export function StoriesScreen({
   const deleteStory = async (id: string) => {
     const answer = await api.deleteStory(id, own ? undefined : account);
     if (!answer.ok) return answer;
+    // Tried again, the hub answers as before.
+    const dropped = own ? await archive.remove(id) : answer;
+    if (!dropped.ok) return dropped;
     announcer.say("stories.deleted");
     const after = shown[index + 1] ?? shown[index - 1];
     // Closed or covered by another page meanwhile, the viewer leaves nothing.
@@ -270,6 +295,10 @@ export function StoriesScreen({
 
   const likeable = story !== undefined && story.account !== api.account ? story.id : null;
   useShown(storyLikes, likeable === null ? [] : [likeable]);
+
+  const held = own && kept.kind === "ready" && kept.stories.some(({ id }) => id === story?.id);
+
+  const isHighlight = own && story !== undefined && highlightOf(story, row.items) !== undefined;
 
   const name = read.kind === "ready" ? read.name : null;
   let body: React.ReactElement | null;
@@ -327,6 +356,7 @@ export function StoriesScreen({
             )}
             label={intl.formatMessage({ id: "stories.story" }, { name: isolate(read.name) })}
             onClose={leave}
+            scrolled={scrolled}
           />
         );
       break;
@@ -341,9 +371,15 @@ export function StoriesScreen({
       }}
       testID="stories"
     >
-      <View
-        style={{
-          flex: 1,
+      <ScrollView
+        ref={page}
+        testID="stories-page"
+        // On a phone it would take the finger also where nothing scrolls.
+        scrollEnabled={scrolled || web}
+        onLayout={(event) => setRoom(event.nativeEvent.layout.height)}
+        onContentSizeChange={(_, height) => setTall(height)}
+        contentContainerStyle={{
+          flexGrow: 1,
           gap: theme.space.md,
           paddingHorizontal: theme.layout.gutter,
           width: "100%",
@@ -365,6 +401,13 @@ export function StoriesScreen({
             text={intl.formatMessage({ id: "stories.unsupported" })}
           />
         )}
+        {own && story !== undefined && archive.missed(story.id) && (
+          <Notice
+            testID="story-not-kept"
+            size="caption"
+            text={intl.formatMessage({ id: "stories.notKept" })}
+          />
+        )}
         {body}
         {story?.mentioned != null && (
           <StoryMention
@@ -379,17 +422,38 @@ export function StoriesScreen({
           <View style={{ gap: theme.space.sm }}>
             {own && <OwnViews key={`views-${story.id}`} api={api} kind="stories" id={story.id} />}
             {own && (
-              <View style={{ flexDirection: "row" }}>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
                 <PillButton
                   label={intl.formatMessage({ id: "storyLikers.open" })}
                   onPress={() => router.push(storyLikersHref(story.id))}
                 />
+                {story.content.kind === "video" ? (
+                  <Text variant="caption" tone="muted">
+                    {intl.formatMessage({ id: "highlights.noVideo" })}
+                  </Text>
+                ) : (
+                  <View style={{ maxWidth: "100%", justifyContent: "center" }}>
+                    <KeepStep
+                      key={`keep-${story.id}`}
+                      api={api}
+                      is={isHighlight}
+                      words={story.content.kind === "image" && story.content.words !== null}
+                      mention={story.mentioned !== null}
+                      onAsk={() => setPlaying(false)}
+                      keep={() => keeper.keepLive(story)}
+                    />
+                  </View>
+                )}
               </View>
             )}
             <AskedStep
               key={`delete-${story.id}`}
               label={intl.formatMessage({ id: "stories.delete" })}
-              question={intl.formatMessage({ id: "stories.deleteConfirm" })}
+              question={[
+                intl.formatMessage({ id: "stories.deleteConfirm" }),
+                ...(held ? [intl.formatMessage({ id: "stories.deleteKept" })] : []),
+                ...(isHighlight ? [intl.formatMessage({ id: "highlights.staysAfterStory" })] : []),
+              ].join(" ")}
               onAsk={() => setPlaying(false)}
               onGo={() => deleteStory(story.id)}
             />
@@ -417,7 +481,7 @@ export function StoriesScreen({
             onAsk={() => setPlaying(false)}
           />
         )}
-      </View>
+      </ScrollView>
       <BottomBar testID="stories-actions">
         <IconButton
           ref={close}
@@ -427,23 +491,33 @@ export function StoriesScreen({
         />
         {likeable !== null && <LikeControl store={storyLikes} id={likeable} />}
         {story !== undefined && (
-          <View style={{ flexDirection: "row", marginStart: "auto", gap: theme.space.sm }}>
+          <View
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              flexShrink: 1,
+              marginStart: "auto",
+              gap: theme.space.sm,
+            }}
+          >
             <PillButton
               label={intl.formatMessage({ id: paused ? "stories.play" : "stories.pause" })}
               onPress={() => play(paused)}
             />
-            <IconButton
-              icon="back"
-              label={intl.formatMessage({ id: "stories.previous" })}
-              onPress={() => go(-1, true)}
-              disabled={index <= 0}
-            />
-            <IconButton
-              ref={next}
-              icon="forward"
-              label={intl.formatMessage({ id: "stories.next" })}
-              onPress={() => go(1)}
-            />
+            <View style={{ flexDirection: "row", gap: theme.space.xs }}>
+              <IconButton
+                icon="back"
+                label={intl.formatMessage({ id: "stories.previous" })}
+                onPress={() => go(-1, true)}
+                disabled={index <= 0}
+              />
+              <IconButton
+                ref={next}
+                icon="forward"
+                label={intl.formatMessage({ id: "stories.next" })}
+                onPress={() => go(1)}
+              />
+            </View>
           </View>
         )}
       </BottomBar>

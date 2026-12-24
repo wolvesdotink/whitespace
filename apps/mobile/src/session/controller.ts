@@ -65,7 +65,13 @@ import { collaborationsApi, type OwnCollaborationsApi } from "../collaborations/
 import { problemOfMediaStory } from "../compose/refusals";
 import { type Device, type DeviceList, deviceOf, type Replacements } from "../devices/devices";
 import { answerOf, type ReplacementApi } from "../devices/replacement";
-import { type DecodedImage, type ImageRead, type PostImage, readImage } from "../images/read";
+import {
+  type DecodedImage,
+  type ImageDecoder,
+  type ImageRead,
+  type PostImage,
+  readImage,
+} from "../images/read";
 import { MINIMUM_AGE } from "../legal/routes";
 import type { LegalText } from "../legal/useLegalText";
 import { isPageId, type MembershipsApi } from "../members/api";
@@ -95,12 +101,14 @@ import type { RecordingCopy, RecordingKit } from "../recordings/prepare";
 import type { ImageGate, ReadImage, RelayImage } from "../state/images";
 import type { Kept } from "../state/keptWords";
 import type { PagePicture } from "../state/pictures";
+import { eraseStoryArchive } from "../state/storyArchive";
 import type { OpenedStorage } from "../stories/opened";
 import { isTopic, type Topic } from "../topics/topics";
 import { type VoiceApi, voiceApi } from "../voice/api";
 import {
   checkBundle,
   EXPORT_MEDIA_TYPE,
+  type ExportFile,
   type ExportSummary,
   exportFileName,
 } from "./accountExport";
@@ -185,6 +193,8 @@ export type Post =
        * Of a post without `places` only "project": the account read it as a member of its project.
        */
       readonly readers?: components["schemas"]["PostReaders"] | null;
+      /** Set for a highlight of its author, which no list of posts holds: the hub's word. */
+      readonly highlight?: true;
     }
   /** A post that did not verify. The app shows that, and none of its content. */
   | { readonly id: string; readonly kind: "unverified" };
@@ -521,6 +531,10 @@ export type ComposedPost = {
   readonly topic: Topic | null;
   /** The organisation it is by, or `null` for the person. */
   readonly organisation: string | null;
+  /** Set for a highlight of the person, which stands on their profile alone. */
+  readonly highlight?: true;
+  /** The provider that holds the photos already, as those of a live story. */
+  readonly heldAt?: string | null;
 };
 
 /** A video or a sound of a post as the composer holds it: its clean copy, described. */
@@ -707,6 +721,8 @@ export interface AccountApi extends BlocksApi {
   reportPost(report: NewReport, reporter?: string): Promise<Outcome<ReportReceipt>>;
   /** One page of another account's posts, newest first. */
   readPostsOf(account: string, cursor: string | null): Promise<Outcome<PostsPage>>;
+  /** All highlights of an account, this one or another, newest first. */
+  readHighlights(account: string): Promise<Outcome<readonly Post[]>>;
   /** One page of the posts of an organisation's or a project's page, each with its own author. */
   readPagePosts(page: string, cursor: string | null): Promise<Outcome<PostsPage>>;
   /**
@@ -1012,6 +1028,8 @@ export interface AccountApi extends BlocksApi {
   publishPost(run: PublishRun): Promise<PublishResult>;
   /** Gives a pending post up at the hub (`abandonPost`). */
   abandonPost(run: AbandonRun): Promise<Abandoned>;
+  /** The content id of a photo's bytes, hex (`contentIdText` of `@whitespace/crypto`). */
+  contentIdOf(bytes: Uint8Array): string;
   /** A new store of one pending post in memory, for this tab (`MemoryPendingStore`). */
   pendingStore(): MemoryPendingStore;
   /** The ids of the stories this account opened on this device (`stories/opened.ts`). */
@@ -1025,6 +1043,12 @@ export interface AccountApi extends BlocksApi {
   feedSeenStorage(): AccountValue<number>;
   /** From whose own computers this device always loads photos (`state/nodeChoices.ts`). */
   nodeStorage(): AccountValue<readonly string[]>;
+  /** Where this device keeps the account's own stories (`state/storyArchive.ts`). It writes nothing once the session ended. */
+  archiveStore(): SecretStore;
+  /** Draws a photo this device holds, where the platform shows images. */
+  readonly decodeImage: ImageDecoder | undefined;
+  /** Hands the person a file, where the platform can. */
+  readonly saveFile: ((file: ExportFile) => Promise<unknown>) | undefined;
   /**
    * All device keys of the account from every page of the hub's list, which
    * nothing signs: this device's, then those that act, then those that
@@ -1164,6 +1188,7 @@ export type VisitorApi = Pick<
   | "readProfileOf"
   | "readDeleted"
   | "readPostsOf"
+  | "readHighlights"
   | "readPost"
   | "readComments"
   | "readImage"
@@ -1367,16 +1392,20 @@ export class SessionController {
   }
 
   /**
-   * Erases the conversations and the keys of organisations of every account
-   * that left. A tab can come to this late, when another one has signed in
+   * Erases the conversations, the keys of organisations and the kept stories of
+   * every account that left. A tab can come to this late, when another one has signed in
    * again: they are that account's then, and nobody could bring them back.
    */
   async #eraseSealed(): Promise<void> {
     if (this.#ready === undefined) return;
-    const { core, store, messages } = this.#ready;
+    const { core, store, messages, archive } = this.#ready;
     const record = await core.readAccountRecord(store);
     if (record?.state === "finalized") return;
-    await Promise.all([store.delete("organisation-keys"), messages.erase()]);
+    await Promise.all([
+      store.delete("organisation-keys"),
+      messages.erase(),
+      eraseStoryArchive(archive),
+    ]);
   }
 
   /**
@@ -1504,6 +1533,7 @@ export class SessionController {
         readProfileByHandle: forVisitor(api.readProfileByHandle),
         readProfileOf: forVisitor(api.readProfileOf),
         readPostsOf: forVisitor(api.readPostsOf),
+        readHighlights: forVisitor(api.readHighlights),
         readPost: forVisitor(api.readPost),
         readComments: forVisitor(api.readComments),
       };
@@ -3048,6 +3078,14 @@ export class SessionController {
       },
       readPostsOf: async (other, cursor) =>
         other === account ? api.readPosts(cursor) : readPostsAt(other, cursor, other),
+      readHighlights: async (other) => {
+        if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
+        const answer = await hub.get("/posts/highlights/{account}", { path: { account: other } });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
+        if (other === account) return verifyOwn(answer.data);
+        const page = await verifyOthers(answer.data, other);
+        return page.ok ? { ok: true, value: page.value.posts } : page;
+      },
       readPagePosts: (page, cursor) => readPostsAt(page, cursor, null),
       readProjectPosts: async (project, cursor, membersOnly) => {
         const answer = await hub.get("/posts/by-project/{project}", {
@@ -3655,6 +3693,8 @@ export class SessionController {
           comments: post.commentsFrom === "everyone" ? null : post.commentsFrom,
           topic: post.topic,
           organisation: post.organisation,
+          highlight: post.highlight ?? false,
+          heldAt: post.heldAt ?? null,
         };
         try {
           const prepared =
@@ -3689,6 +3729,7 @@ export class SessionController {
         });
       },
       abandonPost: (run) => env.core.abandonPost({ ...run, client: hub, clock: this.#clock(env) }),
+      contentIdOf: (bytes) => crypto.contentIdText(bytes),
       pendingStore: () => new env.core.MemoryPendingStore(),
       openedStorage: () => {
         const stored = env.opened.of(account);
@@ -3702,6 +3743,9 @@ export class SessionController {
         ),
       feedSeenStorage: () => whileLive(env.feedSeen.of(account)),
       nodeStorage: () => whileLive(env.nodes.of(account)),
+      archiveStore: () => this.#whileSignedIn(env.archive, async () => live() && (await stored())),
+      decodeImage: env.decodeImage,
+      saveFile: env.saveFile,
       readDevices: async () => {
         const session = this.#session;
         if (!live() || session === undefined) {
@@ -4343,8 +4387,10 @@ export class SessionController {
       if (viewer === null) return unexpected;
       addCertificates(env.core, viewer, page);
       const authors = new Set<string>();
-      if (list !== null) authors.add(list);
-      else {
+      // An empty list verifies nothing, so it asks for no key.
+      if (list !== null) {
+        if (page.posts.length > 0) authors.add(list);
+      } else {
         for (const view of page.posts) {
           const claimed = claimedAuthorOf(env.core, view.post);
           if (claimed !== null) authors.add(claimed);
@@ -4806,6 +4852,7 @@ function verifyPage(
           },
           readers: view.readers ?? null,
         }),
+        ...(view.highlight === true && { highlight: true }),
       };
     } catch (error: unknown) {
       const author = account ?? claimedAuthorOf(core, view.post);

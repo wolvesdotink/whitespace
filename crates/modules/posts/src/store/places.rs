@@ -26,12 +26,14 @@ pub(crate) struct Places {
     pub(crate) project: Option<AccountId>,
     /// Whether it is on its author's timeline.
     pub(crate) on_timeline: bool,
+    /// Whether it is a highlight of its author, who puts it nowhere else.
+    pub(crate) highlight: bool,
     /// Whether its author left the project while it was private.
     pub(crate) author_left: bool,
 }
 
 /// The columns of [`Places`].
-pub(crate) type DbPlaces = (Option<Vec<u8>>, Option<Vec<u8>>, bool, bool);
+pub(crate) type DbPlaces = (Option<Vec<u8>>, Option<Vec<u8>>, bool, bool, bool);
 
 /// Who reads a page: everyone as its `standing` says, and somebody whom a read
 /// is for as a `member`.
@@ -54,14 +56,24 @@ impl Readers {
 type Standings = HashMap<AccountId, Readers>;
 
 impl Places {
+    /// The place of a highlight.
+    pub(crate) const HIGHLIGHT: Self = Self {
+        organisation: None,
+        project: None,
+        on_timeline: false,
+        highlight: true,
+        author_left: false,
+    };
+
     pub(crate) fn from_db(
-        (organisation, project, on_timeline, author_left): DbPlaces,
+        (organisation, project, on_timeline, highlight, author_left): DbPlaces,
     ) -> Result<Self, Failure> {
         let page = |id: Option<Vec<u8>>| id.map(|id| text::account_from_db(&id)).transpose();
         Ok(Self {
             organisation: page(organisation)?,
             project: page(project)?,
             on_timeline,
+            highlight,
             author_left,
         })
     }
@@ -80,8 +92,11 @@ impl Places {
             project: self.project.filter(shown),
             ..self
         };
-        (public.on_timeline || public.organisation.is_some() || public.project.is_some())
-            .then_some(public)
+        let anywhere = public.on_timeline
+            || public.highlight
+            || public.organisation.is_some()
+            || public.project.is_some();
+        anywhere.then_some(public)
     }
 
     /// Whether nobody whom the `standings` are for reads the post, wherever it
@@ -145,7 +160,7 @@ pub(crate) async fn closed_to(
     .await?;
     let mut posts = Vec::with_capacity(rows.len());
     for (post, project, author_left) in rows {
-        let places = Places::from_db((None, project, false, author_left))?;
+        let places = Places::from_db((None, project, false, false, author_left))?;
         posts.push((text::post_id_from_db(&post)?, places));
     }
     let projects: Vec<AccountId> = posts.iter().filter_map(|(_, at)| at.project).collect();
@@ -314,7 +329,7 @@ pub(super) async fn lock_standing(
 /// # Errors
 ///
 /// `post_not_found` unless the account is the author of a post that is neither
-/// deleted nor removed. `page_not_found` for a page the caller is no member
+/// deleted nor removed, and no highlight. `page_not_found` for a page the caller is no member
 /// of or that ended meanwhile, and `page_not_public` for an organisation they are one of.
 pub(crate) async fn place(
     state: &AppState,
@@ -328,8 +343,9 @@ pub(crate) async fn place(
     let caller = signed.caller().account();
     lock_standing(state, &mut tx, &caller).await?;
     let now: Option<DbPlaces> = sqlx::query_as(
-        "SELECT organisation, project, on_timeline, author_left FROM posts.posts
-         WHERE post_id = $1 AND account = $2 AND NOT deleted AND withheld_by IS NULL",
+        "SELECT organisation, project, on_timeline, highlight, author_left FROM posts.posts
+         WHERE post_id = $1 AND account = $2 AND NOT deleted AND withheld_by IS NULL
+             AND NOT highlight",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&author.as_bytes()[..])

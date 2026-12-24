@@ -63,6 +63,7 @@ export function defaultEnvironment(): SessionEnvironment {
     loadCore: () => import("@whitespace/crypto"),
     store: secrets,
     messages,
+    archive: secrets,
     progress: localStorageProgress(values),
     opened: storedOpened(values),
     seen: storedSeen(values),

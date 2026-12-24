@@ -213,6 +213,8 @@ export function fakeHub(
         return answer(200, { projects: [], next_cursor: null });
       case "GET /posts/by-account/{account}":
         return answer(200, pages.get(pathname.split("/")[3] ?? "") ?? EMPTY_PAGE);
+      case "GET /posts/highlights/{account}":
+        return answer(200, pages.get("highlights") ?? EMPTY_PAGE);
       case "GET /posts/{post_id}": {
         const id = pathname.split("/")[2] ?? "";
         const found = [...pages.values()]

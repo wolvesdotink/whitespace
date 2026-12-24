@@ -17,8 +17,15 @@ import type { Clock, ViewerState, WhitespaceCrypto } from "./core.ts";
  *   cannot read, so a new version of the form gets a new name.
  * - `organisation-keys` holds the keys of organisations, sealed to the device
  *   key of the session (`OrganisationKeys`).
+ * - Names that begin with `story-archive` are the app's, for the stories the
+ *   person keeps on the device. This package reads and writes none of them.
  */
-export type StoreName = "account" | "viewer-state" | "viewer-state-2" | "organisation-keys";
+export type StoreName =
+  | "account"
+  | "viewer-state"
+  | "viewer-state-2"
+  | "organisation-keys"
+  | `story-archive${string}`;
 
 /**
  * Storage for secret bytes on this device. The app implements it over the

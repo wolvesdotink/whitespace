@@ -106,4 +106,13 @@ async fn a_walk_shows_what_everybody_says_about_a_topic_newest_first(pool: PgPoo
     let rest = about(&site, "music", &format!("limit=3&cursor={cursor}")).await;
     assert_eq!(rest.post_ids(), newest_first[3..]);
     assert_eq!(rest.text("next_cursor"), None);
+
+    // A highlight has its topic, and no place in the topic's list.
+    let envelope = creators[0].post("Kept");
+    let kept = post_id(&envelope);
+    let body = json!({ "post": b64(&envelope), "topic": "music", "highlight": true });
+    let put = site.put_raw(creators[0].account, &kept, body.to_string().into_bytes());
+    put.await.assert_status(StatusCode::CREATED);
+    assert_eq!(site.read(&kept).await.body["topic"], "music");
+    assert_eq!(about(&site, "music", "").await.post_ids(), newest_first);
 }

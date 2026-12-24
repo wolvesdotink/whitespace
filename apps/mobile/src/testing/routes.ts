@@ -24,6 +24,7 @@ import FreeSoftwareScreen from "../app/free-software";
 import HiddenCommentsScreen from "../app/hidden-comments/[post]";
 import NotificationsScreen from "../app/inbox";
 import InvitationScreen from "../app/invitation";
+import KeptStoriesRoute from "../app/kept-stories";
 import LegalRoute from "../app/legal-texts/[document]";
 import LikersScreen from "../app/likes/[post]";
 import MembersPostsScreen from "../app/members-posts/[project]";
@@ -143,6 +144,7 @@ export const ROUTES = {
   "legal-texts/[document]": LegalRoute,
   "export-data": ExportDataScreen,
   news: NewsRoute,
+  "kept-stories": KeptStoriesRoute,
   "who-can-see": WhoCanSeeScreen,
   decisions: DecisionsScreen,
   reports: ReportsScreen,

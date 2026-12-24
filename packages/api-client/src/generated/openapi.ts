@@ -4001,6 +4001,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/posts/highlights/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The highlights of a person.
+         * @description The posts that they published as a highlight, newest first, all in one
+         *     answer: `next_cursor` is always null. No other list has them, only the
+         *     search finds them. Empty for an organisation, a project, and an account that
+         *     has none or that `GET /posts/by-account/{account}` shows nothing of.
+         */
+        get: operations["list_highlights"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/posts/own": {
         parameters: {
             query?: never;
@@ -4011,7 +4034,7 @@ export interface paths {
         /**
          * The caller's own posts, also those that nobody else reads.
          * @description Every post of the caller that is neither deleted nor removed by a
-         *     moderator, newest first as in `GET /posts/by-account/{account}`. Each says
+         *     moderator, nor a highlight, newest first as in `GET /posts/by-account/{account}`. Each says
          *     who reads it in `readers`, and where it shows: `organisation`, `project` and
          *     `on_timeline`, also a page
          *     that not everyone reads now. With `organisation` every member reads what the
@@ -8610,6 +8633,12 @@ export interface components {
         /** @description A post to publish. */
         NewPost: {
             comments?: components["schemas"]["CommentLimit"] | null;
+            /**
+             * @description Whether the post is a highlight of its author: it shows in that row of
+             *     their profile and nowhere else, for as long as it is there. Then `pages`
+             *     is absent, and the post is by the caller and not by an organisation.
+             */
+            highlight?: boolean;
             pages?: components["schemas"]["PostPlaces"] | null;
             /**
              * @description The post envelope the creator's device key signed, structure type
@@ -9838,6 +9867,12 @@ export interface components {
              *     without media.
              */
             display_hints: components["schemas"]["DisplayHints"][];
+            /**
+             * @description Hub data, outside every signature: whether the post is a highlight of
+             *     its author, which no list shows but `GET /posts/highlights/{account}` and
+             *     the search. Absent for every other post.
+             */
+            highlight?: boolean;
             /**
              * @description The derivation envelopes that list the smaller versions of the post's
              *     images, posters and covers included (section 9.4 of
@@ -22881,6 +22916,61 @@ export interface operations {
             };
         };
     };
+    list_highlights: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The account, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account's highlights, at most 50, newest first. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PostPage"];
+                };
+            };
+            /** @description `malformed`: the account id is not 32 lowercase hex digits, or the request has a query. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error, as for `GET /posts/{post_id}`. */
+            500: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_own_posts: {
         parameters: {
             query?: {
@@ -23257,7 +23347,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post. So is `comments`: `/comments/by-post/{post_id}/closed` changes it. And `topic`: `PUT /posts/{post_id}/topic` changes it. */
+            /** @description The hub had published the post before. The answer has the first record. `pages` is ignored, also when it names others: `PUT /posts/{post_id}/pages` moves the post. So are `highlight`, `comments` and `topic`: `/comments/by-post/{post_id}/closed` changes the comments and `PUT /posts/{post_id}/topic` the topic. */
             200: {
                 content: {
                     "application/json": components["schemas"]["PublishedView"];
@@ -23274,7 +23364,7 @@ export interface operations {
                     "application/json": components["schemas"]["PublishedView"];
                 };
             };
-            /** @description `malformed`: the path, the query or the body does not parse, or the post breaks the format, with the block's index from 0 in `block` when one block does. `post_id_mismatch`: the path names another post id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or post. Or the signature header does not parse. */
+            /** @description `malformed`: the path, the query or the body does not parse, or the post breaks the format, with the block's index from 0 in `block` when one block does, or a highlight names `pages` or an organisation. `post_id_mismatch`: the path names another post id than the envelope's. `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`: the envelope or post. Or the signature header does not parse. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -23298,7 +23388,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
+            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -23502,7 +23592,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_not_found`: no post of the caller has this id, or a moderator removed it. `page_not_found`: the caller is no member of an organisation or a project with this id, the project is archived, or this hub has no pages that take posts. `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key. */
+            /** @description `post_not_found`: no post of the caller has this id, a moderator removed it, or it is a highlight. `page_not_found`: the caller is no member of an organisation or a project with this id, the project is archived, or this hub has no pages that take posts. `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

@@ -15,12 +15,17 @@ const ROOT = join(__dirname, "..");
 const ALLOWED: Record<string, readonly string[]> = {
   // The session wraps the client core's download for the account.
   downloadImage: ["session/controller.ts", "session/environment-types.ts", "images/read.ts"],
-  // The environment provides the decoder; the session hands it to readImage.
+  // The environment provides the decoder; the session hands it to readImage. The
+  // photos of the kept stories are on the device: their own image store draws
+  // them with it (`keptImages`), from the archive of `storesFor`.
   decodeImage: [
     "session/environment.ts",
     "session/environment.native.ts",
     "session/environment-types.ts",
     "session/controller.ts",
+    "state/accountStores.ts",
+    "stories/localPicture.ts",
+    "testing/memoryApi.ts",
   ],
   webDecoder: ["session/environment.ts", "images/read.ts"],
   nativeDecoder: ["session/environment.native.ts", "photos/nativePhotos.ts"],

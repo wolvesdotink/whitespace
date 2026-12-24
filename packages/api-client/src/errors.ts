@@ -508,6 +508,7 @@ export const postProblemCodes = [
   "post_id_mismatch",
   "post_deleted",
   "page_not_public",
+  "too_many_highlights",
   "page_not_found",
   "post_not_found",
   "invalid_cursor",

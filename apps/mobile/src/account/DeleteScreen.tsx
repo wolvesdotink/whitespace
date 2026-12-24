@@ -13,6 +13,7 @@ import { useLeave } from "../people/useLeave";
 import type { SessionState } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { say } from "../statements/DecisionsPage";
+import { useHoldsKept } from "../stories/KeptStories";
 import { ifDecides } from "../voice/decides";
 import { readSuccession, SUCCESSION_RULES } from "./succession";
 
@@ -69,7 +70,9 @@ export function DeleteScreen({
   const { confirming, askAfter, further, cancel, close, trigger } = useConfirmation(
     state.phraseDue,
   );
+  const holdsKept = useHoldsKept(api);
   const asks: MessageId[] = ["deleteAccount.confirm"];
+  if (holdsKept) asks.push("account.confirmKept");
   if (further !== null) asks.push(further);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const reset = () => {

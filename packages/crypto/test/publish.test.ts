@@ -30,6 +30,7 @@ import {
   HUB_REQUEST_TIMEOUT_SECS,
   isSafeAddress,
   LATE_REQUEST_SECS,
+  type PlacedDraft,
   POST_SETTLED_SECS,
 } from "../src/publish.ts";
 import { Drafts } from "./drafts.ts";
@@ -76,7 +77,7 @@ function draftWith(images: readonly Uint8Array[], text = "Two pictures."): PostD
   };
 }
 
-function prepared(draft: PostDraft = draftWith([first, second])): PendingPost {
+function prepared(draft: PlacedDraft = draftWith([first, second])): PendingPost {
   const result = preparePost(crypto, draft);
   if (!result.ok) throw new Error(`the draft is refused: ${result.fault.code}`);
   return result.pending;
@@ -732,6 +733,27 @@ describe("the hub's registration answers", () => {
     expectConverged(world);
   });
 
+  test("files that a provider holds already are registered there, and uploaded only if they are gone", async () => {
+    const heldAt = "7".repeat(64);
+    const draft = { ...draftWith([first, second]), heldAt };
+    const kept = harness();
+    const result = expectPublished(await kept.run(prepared(draft)));
+    expect(result.pending.provider?.id).toBe(heldAt);
+    expect(kept.world.sent("POST ")).toEqual([]);
+
+    const gone = harness();
+    gone.world.once("PUT /media/manifests/", () =>
+      problem(409, "objects_missing", {
+        objects: [first, second].map((bytes) => crypto.contentIdText(bytes)),
+      }),
+    );
+    // The grants name another provider, so a new manifest does too.
+    const again = expectPublished(await gone.run(prepared(draft)));
+    expect(again.pending.provider?.id).not.toBe(heldAt);
+    expect(gone.world.sent("POST provider:/v1/uploads")).toHaveLength(2);
+    expect(gone.world.manifests.size).toBe(1);
+  });
+
   test("unsupported_location uploads all of them again, for a new manifest", async () => {
     const { world, run } = harness();
     world.once("PUT /media/manifests/", () => {
@@ -881,6 +903,7 @@ describe("the hub's post answers", () => {
     bad_signature: 403,
     wrong_account: 403,
     page_not_public: 409,
+    too_many_highlights: 409,
     page_not_found: 404,
     manifest_mismatch: 409,
     media_not_scanned: 409,
@@ -944,6 +967,7 @@ describe("the hub's post answers", () => {
     ["wrong_signer", "unknown"],
     ["wrong_account", "unknown"],
     ["page_not_public", "unknown"],
+    ["too_many_highlights", "not_published"],
     ["page_not_found", "unknown"],
     ["manifest_mismatch", "unknown"],
     ["expired", "unknown"],
@@ -1017,6 +1041,16 @@ describe("the hub's post answers", () => {
       fault: { code: "post_signed" },
     });
   });
+});
+
+test("the hub is told that a post is a highlight, and nothing of an ordinary one", async () => {
+  for (const highlight of [true, false]) {
+    const { world, run } = harness();
+    expectPublished(await run(prepared({ ...draftWith([]), highlight })));
+    const [sent] = world.sent("PUT /posts/");
+    const body = JSON.parse(new TextDecoder().decode(sent?.body ?? new Uint8Array()));
+    expect(body.highlight).toBe(highlight ? true : undefined);
+  }
 });
 
 describe("a post by an organisation", () => {

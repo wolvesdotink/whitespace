@@ -27,7 +27,7 @@ export type PostMenuProps = {
   links?: readonly { readonly href: Href; readonly label: string; readonly name?: string }[];
   /**
    * What `onDelete` ends, which the words name: a post, one of the account's
-   * comments, somebody's post on a page, or an own post in a project.
+   * highlights or comments, somebody's post on a page, or an own post in a project.
    */
   subject?: keyof typeof WORDS;
   /** What the question of the last two names. */
@@ -36,6 +36,11 @@ export type PostMenuProps = {
 
 const WORDS = {
   post: { label: "postMenu.label", delete: "postMenu.delete", confirm: "postMenu.confirm" },
+  highlight: {
+    label: "highlights.menu",
+    delete: "highlights.takeOff",
+    confirm: "highlights.takeOffConfirm",
+  },
   comment: {
     label: "commentMenu.label",
     delete: "commentMenu.delete",

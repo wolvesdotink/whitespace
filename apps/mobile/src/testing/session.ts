@@ -23,6 +23,7 @@ export type TestDevice = Pick<
   Environment,
   | "store"
   | "messages"
+  | "archive"
   | "progress"
   | "opened"
   | "seen"
@@ -38,6 +39,7 @@ export function newDevice(): TestDevice {
   return {
     store: new core.MemorySecretStore(),
     messages: new core.MemoryMessageStore(),
+    archive: new core.MemorySecretStore(),
     progress: memoryProgress(),
     opened: storedOpened(memoryStorage()),
     seen: storedSeen(memoryStorage()),

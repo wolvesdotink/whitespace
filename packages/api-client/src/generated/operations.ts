@@ -1413,6 +1413,15 @@ export const operationTable = {
       }
     }
   },
+  "/posts/highlights/{account}": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/posts/own": {
     "get": {
       "signed": true,

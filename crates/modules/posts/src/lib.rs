@@ -32,6 +32,7 @@
 //! | `GET /posts/{post_id}/publisher` | yes | Who published a post of an organisation, for its owners and admins |
 //! | `GET /posts/by-account/{account}` | no | A creator's posts, in pages |
 //! | `GET /posts/{post_id}/in-project` | yes | A post in a project, for its members |
+//! | `GET /posts/highlights/{account}` | no | The highlights of a person, newest first |
 //! | `GET /posts/explore` | no | A random sample of recent posts, in pages |
 //! | `GET /posts/by-topic/{topic}` | no | The posts of one topic, newest first, in pages |
 //! | `GET /posts/search` | no | The posts with the words a person looks for, in pages |
@@ -248,8 +249,8 @@ use crate::env::Env;
 
 pub use error::Code;
 pub use routes::{
-    BODY_LIMIT_BYTES, DEFAULT_PAGE_LIMIT, FeedPage, MAX_PAGE_LIMIT, NO_STORE, NewPost, PostPage,
-    PostPlaces, PostReaders, PostView, PublishedView,
+    BODY_LIMIT_BYTES, DEFAULT_PAGE_LIMIT, FeedPage, MAX_HIGHLIGHTS, MAX_PAGE_LIMIT, NO_STORE,
+    NewPost, PostPage, PostPlaces, PostReaders, PostView, PublishedView,
 };
 
 /// The posts module.
@@ -364,6 +365,16 @@ impl Module for Posts {
                 17,
                 "the posts of a topic",
                 include_str!("../migrations/0017_topic_index.sql"),
+            ),
+            Migration::new(
+                18,
+                "highlights",
+                include_str!("../migrations/0018_highlights.sql"),
+            ),
+            Migration::new(
+                19,
+                "the list of highlights",
+                include_str!("../migrations/0019_highlights_index.sql"),
             ),
         ]
     }

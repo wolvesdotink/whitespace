@@ -7,7 +7,9 @@ import { LikeControl, useShown } from "../page/LikeControl";
 import { postItem } from "../page/lists";
 import { SinglePost } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
-import { pageHref } from "../people/routes";
+import { likersHref, pageHref } from "../people/routes";
+import { useLeave } from "../people/useLeave";
+import { PostMenu } from "../profile/PostMenu";
 import { ReportMenu } from "../report/ReportLink";
 import type { AccountApi } from "../session/controller";
 import { ShareButton } from "../share/ShareButton";
@@ -21,7 +23,8 @@ import { useSeen } from "../views/useSeen";
  * `null` for one whose author the reader blocks, which it says instead. A
  * link leads to the other posts of its topic. With
  * the `api` of a signed-in reader, another account's post has the like and
- * the report too, as in the feed.
+ * the report too, as in the feed. An own highlight has its menu, since no list
+ * of posts holds it.
  */
 export function PostAbove({
   above,
@@ -73,6 +76,7 @@ function WholePost({
   );
   const other = post.kind === "text" && post.author !== api?.account;
   const membersOnly = post.kind === "text" && post.readers === "project";
+  const highlight = post.kind === "text" && post.highlight === true;
   // The hub counts no view of a post that not everybody reads.
   useSeen(api, "posts", other && !membersOnly ? post.id : undefined);
   const item = postItem(post, intl, {
@@ -82,6 +86,7 @@ function WholePost({
         {api !== undefined && other && <Like api={api} post={post.id} />}
         {!membersOnly && <ShareButton post={post.id} />}
         {api !== undefined && other && <ReportMenu postId={post.id} author={byline.name} />}
+        {api !== undefined && highlight && !other && <OwnHighlight api={api} post={post.id} />}
       </>
     ),
   });
@@ -91,6 +96,11 @@ function WholePost({
       {membersOnly && (
         <Text tone="muted" testID="members-only">
           {intl.formatMessage({ id: "comments.membersOnly" })}
+        </Text>
+      )}
+      {highlight && (
+        <Text testID="highlight-notice">
+          {intl.formatMessage({ id: other ? "highlights.page" : "highlights.pageOwn" })}
         </Text>
       )}
       <SinglePost item={item} images={images} />
@@ -117,4 +127,25 @@ function Like({ api, post }: { api: AccountApi; post: string }) {
   const { likes } = storesFor(api);
   useShown(likes, [post]);
   return <LikeControl store={likes} id={post} />;
+}
+
+/** The menu of an own highlight. Taking it off deletes the post and leaves its page. */
+function OwnHighlight({ api, post }: { api: AccountApi; post: string }) {
+  const intl = useIntl();
+  const leave = useLeave("/profile");
+  const { highlights, announcer } = storesFor(api);
+  return (
+    <PostMenu
+      subject="highlight"
+      links={[{ href: likersHref(post), label: intl.formatMessage({ id: "likers.open" }) }]}
+      onDelete={async () => {
+        const answer = await api.deletePost(post);
+        if (!answer.ok) return answer;
+        highlights.filter(({ id }) => id !== post);
+        announcer.say("highlights.takenOff");
+        leave();
+        return { ok: true };
+      }}
+    />
+  );
 }

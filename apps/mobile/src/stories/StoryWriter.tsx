@@ -1,4 +1,3 @@
-import { ratioOf } from "@whitespace/crypto/image-ratio";
 import { Notice, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
 import { useRouter } from "expo-router";
@@ -25,10 +24,11 @@ import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { ImageStore } from "../state/images";
 import { holdsSigned, makingOf, stoppable, unfinishedStory } from "../state/storyDraft";
+import { localPicture } from "./localPicture";
 import { MENTION_OPEN, MentionField } from "./MentionField";
 import { PictureWords } from "./PictureWords";
 import { type DeviceFlag, storyPublishedHere } from "./publishedHere";
-import { StoryFrame } from "./StoryFrame";
+import { PREVIEW_HEIGHT, StoryFrame } from "./StoryFrame";
 import { WordsField } from "./WordsField";
 
 /**
@@ -67,8 +67,10 @@ export function StoryWriter({
   const router = useRouter();
   const leave = useLeave();
   const locales = useLocales();
-  const { storyDraft, images } = storesFor(api);
+  const { storyDraft, images, archive } = storesFor(api);
   const draft = useSnapshot(storyDraft);
+  const keeping = useSnapshot(archive);
+  useEffect(() => void archive.read(), [archive]);
   // A story the hub takes after the person left opens nothing.
   const shown = useRef(true);
   useEffect(
@@ -208,8 +210,15 @@ export function StoryWriter({
 
   const promises = before ? (
     <View style={{ gap: theme.space.sm }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}>
-        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: theme.space.sm,
+        }}
+      >
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: "50%" }}>
           <Text variant="caption" tone="muted">
             {intl.formatMessage({ id: "storyWriter.expiry.short" })}
           </Text>
@@ -371,6 +380,11 @@ export function StoryWriter({
             {...(error !== undefined && { error })}
           />
         )}
+        {draft.kind === "video" && voice === null && keeping.kind === "ready" && keeping.on && (
+          <Text testID="story-video-not-kept" variant="caption" tone="muted">
+            {intl.formatMessage({ id: "storyWriter.video.notKept" })}
+          </Text>
+        )}
         {draft.kind !== "text" && (
           <WordsField
             words={draft.words}
@@ -465,27 +479,11 @@ export function StoryWriter({
  * its own that answers with the copy on this device. The story draft owns
  * the copy's address and frees it.
  */
-function previewOf({ contentId, size, mediaType, aspect, uri, width, height }: PreparedPhoto) {
+function previewOf(photo: PreparedPhoto) {
+  const { contentId, size, uri, width, height } = photo;
   const drawn = { uri, width, height, bytes: size, release: () => undefined };
   return {
     store: new ImageStore(async () => ({ kind: "shown", image: drawn, hintsFit: false })),
-    image: {
-      account: "",
-      original: contentId,
-      size,
-      mediaType,
-      locations: [],
-      ratio: ratioOf(aspect),
-      hints: null,
-      addresses: async () => [],
-      shownBy: { id: "", inProject: false },
-    },
+    image: localPicture(contentId, { ...photo, altText: "" }, photo.aspect),
   };
 }
-
-/**
- * The preview's height. At 9:16 the frame is then 202 pt wide, narrower
- * than the column of a 360 pt screen, and a short text shows in display
- * type, as the screenshots of the browser suite show.
- */
-const PREVIEW_HEIGHT = 360;

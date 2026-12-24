@@ -123,7 +123,7 @@ macro_rules! search_sql {
             " LIMIT $4)
              SELECT post_id, account, received_at, published_at, seq, envelope,
                     signer_key_id, record, manifest_id, organisation, project, on_timeline,
-                    author_left, topic
+                    highlight, author_left, topic
              FROM posts.posts JOIN (
                  SELECT post_id FROM near
                  UNION
