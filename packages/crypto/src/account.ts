@@ -1279,7 +1279,7 @@ function acknowledgementMismatch(data: unknown, held: Held): AcknowledgementReas
 // | Bytes | Field |
 // |-------|-------|
 // | 4 | magic, ASCII `wsac` |
-// | 1 | format version, 4 |
+// | 1 | format version, 5 |
 // | 1 | state: 1 pending, 2 acknowledged, 3 finalized, 4 signed out |
 // | 16 | record id |
 // | 4 | revision |
@@ -1302,7 +1302,7 @@ function acknowledgementMismatch(data: unknown, held: Held): AcknowledgementReas
 // one, so nothing converts it.
 
 const magic = [0x77, 0x73, 0x61, 0x63];
-const formatVersion = 4;
+const formatVersion = 5;
 const headerLength = 4 + 1 + 1 + 16 + 4 + 4 + 16 + 1;
 const checksumLength = 4;
 const states: readonly AccountState[] = ["pending", "acknowledged", "finalized", "signed_out"];
@@ -1405,6 +1405,8 @@ export interface StoredReplacement {
   readonly root_key_id: string;
   /** The signed at of the envelope. */
   readonly signed_at: number;
+  /** The new root key's statement of the key for backups, base64url, and the hash of that key. */
+  readonly backup: { readonly statement: string; readonly recipient: string };
 }
 
 export interface Parsed {
@@ -1507,7 +1509,14 @@ function isReplacement(value: unknown): value is StoredReplacement {
     "root_key_id" in value &&
     typeof value.root_key_id === "string" &&
     "signed_at" in value &&
-    Number.isSafeInteger(value.signed_at)
+    Number.isSafeInteger(value.signed_at) &&
+    "backup" in value &&
+    typeof value.backup === "object" &&
+    value.backup !== null &&
+    "statement" in value.backup &&
+    typeof value.backup.statement === "string" &&
+    "recipient" in value.backup &&
+    typeof value.backup.recipient === "string"
   );
 }
 

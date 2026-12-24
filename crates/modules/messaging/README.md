@@ -95,11 +95,11 @@ A creation, a commit or a leave loads the stored group, parses it and checks wha
 2. Device keys, shared: the caller's and each added one.
 3. The row of the group. A commit or a leave whose group was written since it loaded it ends here with `epoch_conflict`.
 4. Queues: it inserts the missing ones in the order of the device key ids, then locks those of all members and added devices in that order.
-5. The memberships of the devices the commit adds or removes. Before step 4 the founder's rule reads and writes the former accounts of the group, under the row of the group alone.
+5. The memberships of the devices the commit adds or removes, and of each device that gets or loses an entry: only who holds the row of its queue moves the count of what waits in it. Before step 4 the founder's rule reads and writes the former accounts of the group, under the row of the group alone.
 6. Entries and messages, the messages in the order of their ids.
 7. The hub clock, for the time of the entries.
 
-A message takes the same steps with its caller alone. After step 3 it reads the epoch and the members, never the state, checks the message and, in a direct chat, looks for a block and for a closed account. Step 5 marks the devices whose queue is full. The check of a message parses a frame of at most 256 KiB, before a queue is locked.
+A message takes the same steps with its caller alone. After step 3 it reads the epoch and the members, never the state, checks the message and, in a direct chat, looks for a block and for a closed account. Step 5 counts the entry, or marks the device for which the group has no room left. The check of a message parses a frame of at most 256 KiB, before a queue is locked.
 
 An acknowledgement takes step 1 for its own account, the queues of all devices of the account in the order of step 4, and then steps 5 and 6. With its own queue alone it could wait in a circle with the acknowledgement of another device of the account, as both write the same memberships. The expiry takes one device's queue per transaction, then steps 5 and 6.
 
@@ -121,13 +121,17 @@ A welcome holds the tree of its epoch, at most 2 MiB and measured at 1.5 MB for 
 
 A message goes with the last entry that points to it: when every device acknowledged it, after 30 days, or, for a welcome, when a later commit overtakes it. What remains of a queue is how many entries it ever had, because its numbers must not start again.
 
+A message asks `ws_core::MessagePushes` to wake the devices whose account chose that, before the hub clock is read, and a read of the queue tells it that the device looked. The [notifications module](../notifications/README.md#messages-a-push-when-somebody-writes) says what it notes and whom it leaves out. Commits, leaves, welcomes and notices ask for nothing.
+
 ## A full queue
 
-A queue holds 10,000 entries or 100 MiB of their data (section 13.2). Every kind of entry counts. A message, a commit or a leave that does not fit is dropped for that device only, and the device falls behind in the group: the next read of its queue names the group. Entries of its other groups still go in while they fit. The answer to the sender is the same.
+Each group has room for 10,000 entries or 50 MiB of their data in the queue of a device (section 13.2). Every kind of entry counts. A message, a commit or a leave that does not fit is dropped for that device only, and the device falls behind in the group: the next read of its queue names the group. Entries of its other groups go in as before, and no sum over all groups stops them. The answer to the sender is the same.
 
 Three things always get in, because nothing later would make up for them: a welcome, which is the way back into a group, a notice, without which the device would go on writing to somebody who still holds the keys, and the commit that removes the device, whose membership is gone and cannot carry the mark. What can pile up this way is one welcome for each group, one notice for each device or account that ends, and one commit for each removal, all bounded by the rate limits of the requests that cause them.
 
-One member can still fill the queue of an offline device on purpose (section 17, question 12).
+One member can still use up the room of a group on purpose, and offline devices then fall behind in that group. Section 17, question 12, of the protocol says what this costs the hub in storage. The bound on that is in the hub's rate limiter: `WS_API_RATE_LIMIT_MESSAGING_KIB` in the root README.
+
+A device that a commit removes keeps what waits for it, and if a later commit adds it again, that counts from the start. Adding and removing it over and over makes no room.
 
 ## Who learns what
 
@@ -156,7 +160,9 @@ The `messaging` section of the account export lists each group that has a device
 - **A device that did not fetch a notice for 30 days fell behind in the group.** Rejected: dropping the notice in silence, which leaves the device sending to a revoked one.
 - **The stored group is a column of its row, kept out of line.** It is about 1.5 MB at 100 members, and Postgres reads such a column only for a statement that names it. Only the load of a commit does; the queue routes do not touch the table. Rejected: a table of its own, which is the same storage and one more join, and object storage, which cannot change in the transaction that takes the commit.
 - **A commit is checked without a lock and stored only if the group is still at the revision it was checked at.** The loser of two commits did its work for nothing. Rejected: parsing under the lock of the group, which makes each queue the commit touches wait for a check of tens of milliseconds.
-- **The size of a queue stands in its row.** Rejected: counting the entries, up to 10,000 for each of 100 devices with every message.
+- **The limit counts for each group in the queue of a device.** The count stands in the membership. Rejected: one limit for the whole queue, with which a hostile member of one group made a device lose its direct chats, and such a limit on top of this one, which opens the same hole again. Section 17, question 12, of the protocol weighs the numbers and two other rules.
+- **What waits is counted as it comes and goes.** Rejected: counting the entries, up to 10,000 for each of 100 devices with every message.
+- **The bytes an account sends are counted in memory, by the hub's limiter.** A restart forgets them, as with every other budget. Rejected: a sum for each account in the database, which would tell its reader who writes how much.
 - **One account sends 60 messages a minute to one group and 300 to all.** The hub's limiter keeps a second budget, a fifth of the account's, for the group in the path. Rejected: a column with the time of the last message, which would tell a reader of the database when each member last wrote.
 - **A message gets its tag in the statement that sets its time.** So the tag covers the time the device reads, and a message without a tag is never committed. Rejected: the time read first and the tag stored with the message, which holds the hub clock while the entries are written.
 - **An entry does not repeat the epoch and the commitment the tag covers.** The hub took the message only with the epoch of the group, and both stand in the message in clear. Rejected: a copy beside it, which could differ from what the device decrypts.

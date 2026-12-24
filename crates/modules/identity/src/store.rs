@@ -1698,7 +1698,7 @@ fn signer_too_new() -> Failure {
         Place::Content,
         "The device key that signed the request is new. A new device can neither replace the root \
          key nor delete the account, nor decide about the voice keys, the owners or the end of \
-         an organisation, nor hand a project over.",
+         an organisation, nor hand a project over, nor delete the backup of another device.",
     )
 }
 
@@ -2694,6 +2694,25 @@ pub(crate) async fn hidden_among(
          WHERE account = ANY($1) AND ends_at IS NULL",
     )
     .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.iter().map(|b| account_id(b)).collect()
+}
+
+/// As [`hidden_among`], with those that are suspended at `clock`.
+pub(crate) async fn barred_among(
+    conn: &mut PgConnection,
+    accounts: &[AccountId],
+    clock: UnixTime,
+) -> Result<Vec<AccountId>, Failure> {
+    let ids: Vec<Vec<u8>> = accounts.iter().map(|a| a.as_bytes().to_vec()).collect();
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT account FROM identity.deleted_accounts WHERE account = ANY($1)
+         UNION SELECT account FROM identity.suspensions
+         WHERE account = ANY($1) AND (ends_at IS NULL OR ends_at > $2)",
+    )
+    .bind(&ids)
+    .bind(to_db(clock.as_secs())?)
     .fetch_all(&mut *conn)
     .await?;
     rows.iter().map(|b| account_id(b)).collect()

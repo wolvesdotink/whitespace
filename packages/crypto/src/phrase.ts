@@ -24,6 +24,7 @@ import {
   sameBytes,
   withRecord,
 } from "./account.ts";
+import { type BackupsLeft, backupsLeft, sealBackupsAnew } from "./backupPhrase.ts";
 import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 import {
   type PhraseFault,
@@ -35,7 +36,7 @@ import {
   type ViewerState,
   type WhitespaceCrypto,
 } from "./core.ts";
-import { addCertificates, pinServedRootKey } from "./directory.ts";
+import { addCertificates, keyHash, pinServedRootKey } from "./directory.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
 import { loadViewerState, saveViewerState } from "./store.ts";
 
@@ -88,8 +89,11 @@ export type ReplacementResult =
    * The new phrase holds, and the old one can be destroyed. `at` is when the
    * recorded change was signed, one of `OwnReplacements.kept`, or `null` if
    * another tab finished it and this one did not read it in the directory.
+   * `backups` is what the new phrase does not open of the messages, or `null`
+   * if the hub did not say. While some are `behind`, only the old phrase opens
+   * them, and `resealBackups` takes both.
    */
-  | { readonly ok: true; readonly at: number | null }
+  | { readonly ok: true; readonly at: number | null; readonly backups: BackupsLeft | null }
   /**
    * The hub's directory does not show the change yet, and either phrase can
    * hold: the person keeps both papers. `resumeReplacement` sends it again.
@@ -214,7 +218,10 @@ export async function replacePhrase(
 ): Promise<ReplacePhraseResult> {
   return signedIn(crypto, options, async (own) => {
     const ready = await prepare(crypto, options, own);
-    if (!ready.ok) return ready.step === "replaced_here" ? { ok: true, at: ready.at } : ready;
+    if (!ready.ok) {
+      if (ready.step !== "replaced_here") return ready;
+      return { ok: true, at: ready.at, backups: await resealWith(crypto, options, own.session) };
+    }
     const signed = await sign(crypto, options, own, ready);
     if ("ok" in signed) return signed;
     const stored = await rewrite(options.store, own.info, (parsed) => {
@@ -228,8 +235,56 @@ export async function replacePhrase(
       return { write: reencode(parsed, { replacement: signed }) };
     });
     if (stored === null) throw new AccountRecordChangedError();
-    return submit(crypto, options, own, signed);
+    const result = await submit(crypto, options, own, signed);
+    if (!result.ok || result.backups?.behind === 0) return result;
+    return { ...result, backups: await resealWith(crypto, options, own.session) };
   });
+}
+
+/**
+ * Seals the backups that the old phrase opens to the new one, which is the
+ * account's by now: `replacePhrase` does it, and this is for after a stop in
+ * between. A device that signed in less than 14 days ago seals none but its
+ * own: the hub refuses the others.
+ */
+export async function resealBackups(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions & Pick<ReplacePhraseOptions, "oldPhrase" | "newPhrase">,
+): Promise<
+  | { readonly ok: true; readonly backups: BackupsLeft | null }
+  | { readonly ok: false; readonly step: "not_signed_in" }
+  | Extract<ReplacePhraseResult, { readonly step: "phrase" | "other_root_key" }>
+> {
+  const right = await openRootKey(crypto, options.store, options.newPhrase);
+  if (!right.ok) return right.step === "not_signed_in" ? right : { ...right, which: "new" };
+  right.rootKey.dispose();
+  const old = crypto.readPhrase(options.oldPhrase);
+  if (!old.ok) return { ok: false, step: "phrase", which: "old", fault: old.fault };
+  old.rootKey.dispose();
+  return signedIn(crypto, options, async ({ session }) => ({
+    ok: true,
+    backups: await resealWith(crypto, options, session),
+  }));
+}
+
+/** `null` also for a text that is no phrase. */
+async function resealWith(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions & Pick<ReplacePhraseOptions, "oldPhrase" | "newPhrase">,
+  session: Session,
+): Promise<BackupsLeft | null> {
+  const [from, to] = [crypto.readPhrase(options.oldPhrase), crypto.readPhrase(options.newPhrase)];
+  const viewer = await storedViewer(crypto, options);
+  try {
+    if (!from.ok || !to.ok) return null;
+    const hub = signing(options, session);
+    const now = (options.clock ?? systemClock)();
+    const keys = [from.rootKey, to.rootKey] as const;
+    return await sealBackupsAnew(crypto, hub, viewer, session.accountText, keys, now);
+  } finally {
+    viewer.dispose();
+    for (const reading of [from, to]) if (reading.ok) reading.rootKey.dispose();
+  }
 }
 
 /**
@@ -415,19 +470,26 @@ async function storedViewer(
  */
 async function follow(
   crypto: WhitespaceCrypto,
-  { store }: CreateAccountOptions,
+  options: CreateAccountOptions,
   own: Own,
   { current }: Seen,
 ): Promise<"replaced_here" | "replaced_elsewhere" | null> {
   if (sameBytes(current, own.rootPublic)) return null;
-  const written = await rewrite(store, own.info, (parsed) => {
+  const how = replacedBy(crypto, own.replacement, current);
+  if (how === "replaced_here" && own.replacement !== null) {
+    // The other devices back up again once the hub has it. If it does not
+    // arrive, they ask for the phrase.
+    const { statement } = own.replacement.backup;
+    await signing(options, own.session).put("/identity/backup-key", { body: { statement } });
+  }
+  const written = await rewrite(options.store, own.info, (parsed) => {
     if (parsed.info.state !== "finalized") return { done: null };
     // Another tab did it, and may have stored a change of the new key since.
     if (!sameBytes(rootPublicOf(crypto, parsed), own.rootPublic)) return { done: parsed.info };
     return { write: reencode(parsed, { rootPublic: current, replacement: null }) };
   });
   if (written === null) throw new AccountRecordChangedError();
-  return replacedBy(crypto, own.replacement, current);
+  return how;
 }
 
 function replacedBy(
@@ -583,10 +645,12 @@ async function sign(
       end: listedAsEnded([...ended], maxListed - kept.size).map(fromHex),
       signedAt,
     });
+    const { statement } = newRootKey.signBackupKey(own.session.account, 1, signedAt).body;
     return {
       change: toBase64Url(change),
       root_key_id: toHex(newRootKey.keyId),
       signed_at: signedAt,
+      backup: { statement, recipient: keyHash(crypto, newRootKey.backupKey) },
     };
   } finally {
     for (const key of opened) key.dispose();
@@ -653,7 +717,10 @@ async function submit(
       replaced = replacedBy(crypto, replacement, left.root);
     }
   }
-  if (replaced === "replaced_here") return { ok: true, at };
+  if (replaced === "replaced_here") {
+    const hub = signing(options, own.session);
+    return { ok: true, at, backups: await backupsLeft(hub, replacement.backup.recipient) };
+  }
   if (replaced !== null) return { ok: false, step: replaced };
   return { ok: false, step: "waiting", error };
 }

@@ -344,6 +344,14 @@ pub enum CollaborationChange {
     Written,
     /// It signed a version of the terms.
     Signed,
+    /// It submitted a draft of a part.
+    DraftSubmitted,
+    /// It approved a draft, or did not answer in the agreed days.
+    DraftApproved,
+    /// It asked for changes to a draft.
+    ChangesAsked,
+    /// Its draft waits, and tomorrow the silence of `account` is a yes.
+    AnswerDue,
 }
 
 impl Event for CollaborationChanged {
@@ -441,6 +449,14 @@ pub struct RequestWords {
     pub brief: String,
     /// The newest version of the terms that this side wrote, or null.
     pub terms: Option<RequestTermsWords>,
+    /// The words of each draft of this side that the hub keeps and nobody
+    /// published, the oldest first. Absent without one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drafts: Vec<String>,
+    /// What this side said to drafts of the other one, the oldest first. Absent
+    /// without a word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<String>,
 }
 
 /// The texts of one version of the terms.

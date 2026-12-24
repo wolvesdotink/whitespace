@@ -1,6 +1,6 @@
 //! The collaborations module: requests to a person or an organisation to work
-//! together, the terms that both sides of an accepted one sign, and the
-//! project it then has.
+//! together, the terms that both sides of an accepted one sign, the project it
+//! then has, and the directory of people who are open to work together.
 //!
 //! The crate's README holds the routes, the rules and the decisions.
 
@@ -26,9 +26,16 @@
     )
 )]
 
+mod answers;
+mod directory;
+mod directory_routes;
+mod drafts;
+mod drafts_routes;
 mod error;
 mod export;
+mod figures;
 mod moderation;
+mod parts;
 mod routes;
 mod store;
 mod terms;
@@ -40,7 +47,16 @@ use std::time::Duration;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription, Task};
 
+pub use directory::{DirectoryWords, DirectoryWork};
+pub use directory_routes::{DirectoryPage, DirectoryPerson, OwnDirectoryEntry};
+pub use drafts::{DraftManifests, DraftRecords};
+pub use drafts_routes::{
+    CollaborationAnswer, CollaborationChangesInput, CollaborationDraft,
+    CollaborationDraftDirectory, CollaborationDraftInput, CollaborationDraftPost,
+    CollaborationPart, CollaborationParts,
+};
 pub use error::Code;
+pub use figures::{PostFigures, RequestFigures, RequestFiguresInput};
 pub use moderation::RequestRecords;
 pub use routes::{
     CollaborationReach, CollaborationRequest, CollaborationRequestInput, CollaborationRequestPage,
@@ -54,6 +70,13 @@ pub use terms_routes::{
 
 /// How often the worker looks for requests that are kept no longer.
 const REMOVAL_INTERVAL: Duration = Duration::from_secs(3600);
+
+/// How often the worker looks for entries of the directory whose band is of an
+/// earlier month: every entry has the new one an hour after the month began.
+const BAND_INTERVAL: Duration = Duration::from_secs(3600);
+
+/// How often the worker looks for drafts whose time to answer runs out.
+const ANSWER_INTERVAL: Duration = Duration::from_secs(60);
 
 /// The collaborations module.
 #[derive(Default)]
@@ -98,6 +121,33 @@ impl Module for Collaborations {
                 "which sides are organisations",
                 include_str!("../migrations/0005_organisations.sql"),
             ),
+            Migration::new(
+                6,
+                "the directory",
+                include_str!("../migrations/0006_directory.sql"),
+            ),
+            Migration::new(7, "drafts", include_str!("../migrations/0007_drafts.sql")),
+            Migration::new(
+                8,
+                "the figures in a request",
+                include_str!("../migrations/0008_figures.sql"),
+            ),
+            Migration::new(9, "answers", include_str!("../migrations/0009_answers.sql")),
+            Migration::new(
+                10,
+                "silence",
+                include_str!("../migrations/0010_silence.sql"),
+            ),
+            Migration::new(
+                11,
+                "the key of the order of the directory",
+                include_str!("../migrations/0011_directory_key.sql"),
+            ),
+            Migration::new(
+                12,
+                "live drafts",
+                include_str!("../migrations/0012_live_drafts.sql"),
+            ),
         ]
     }
 
@@ -114,11 +164,22 @@ impl Module for Collaborations {
     }
 
     fn tasks(&self) -> Vec<Task> {
-        vec![Task::every(
-            "remove_old_requests",
-            REMOVAL_INTERVAL,
-            |state| async move { remove_old_requests(&state).await },
-        )]
+        vec![
+            Task::every(
+                "remove_old_requests",
+                REMOVAL_INTERVAL,
+                |state| async move { remove_old_requests(&state).await },
+            ),
+            Task::every("take_bands", BAND_INTERVAL, |state| async move {
+                take_bands(&state).await
+            }),
+            Task::every("forget_old_drafts", REMOVAL_INTERVAL, |state| async move {
+                forget_old_drafts(&state).await
+            }),
+            Task::every("answer_drafts", ANSWER_INTERVAL, |state| async move {
+                answer_drafts(&state).await
+            }),
+        ]
     }
 }
 
@@ -132,4 +193,41 @@ pub async fn remove_old_requests(state: &AppState) -> Result<(), String> {
     store::remove_old(state.pool())
         .await
         .map_err(|err| ws_core::loggable_database_error(&err).to_string())
+}
+
+/// One round of the task: once in a month, on its first day, every entry of
+/// the directory gets the band of its followers of now.
+///
+/// # Errors
+///
+/// What the database answered, without what it quotes.
+pub async fn take_bands(state: &AppState) -> Result<(), String> {
+    let graph = state.follow_graph().ok_or("the app has no follow graph")?;
+    directory::take_bands(state.pool(), graph)
+        .await
+        .map_err(|failure| failure.into_handler_error().to_string())
+}
+
+/// One round of the task that reminds a side of a draft on the day before its
+/// time to answer is over, and takes its silence as a yes after that.
+///
+/// # Errors
+///
+/// What failed, without what a database error quotes.
+pub async fn answer_drafts(state: &AppState) -> Result<(), String> {
+    answers::answer_for_the_silent(state)
+        .await
+        .map_err(|failure| failure.into_handler_error().to_string())
+}
+
+/// One round of the task that forgets the posts of drafts that did not go live,
+/// 60 days after the last day of their part.
+///
+/// # Errors
+///
+/// As [`answer_drafts`].
+pub async fn forget_old_drafts(state: &AppState) -> Result<(), String> {
+    parts::forget_old_drafts(state)
+        .await
+        .map_err(|failure| failure.into_handler_error().to_string())
 }

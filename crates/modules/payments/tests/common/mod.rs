@@ -21,8 +21,8 @@ use ws_core::{
     UnverifiedRequest, hex,
 };
 use ws_payments::{
-    PaymentService, Payments, Recipient, Seen, SupportKind, apply, open_payment, refund_step,
-    transfer_step,
+    PaymentService, Payments, Recipient, Seen, SupportKind, apply, open_payment, part_step,
+    refund_step, transfer_step,
 };
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
@@ -249,11 +249,16 @@ impl Site {
         let connect = "UPDATE payments.payees SET connected_account = $1";
         let connect = sqlx::query(connect).bind(self.connected.as_str());
         connect.execute(&self.pool).await.unwrap();
+        self.settle(&payment).await;
+        payment
+    }
+
+    /// The hub enters the charge of a payment, whose fee is known now.
+    pub async fn settle(&self, payment: &Paid) {
         let settled = self.provider.settle_charge(&payment.charge, eur(600));
         settled.unwrap();
         let charge = self.provider.read_charge(&payment.charge).await.unwrap();
         self.see(Seen::Charge(charge), 0).await;
-        payment
     }
 
     pub async fn see(&self, seen: Seen, after: u64) {
@@ -264,6 +269,7 @@ impl Site {
     /// What a worker does at `after`, until nothing is due.
     pub async fn work(&self, after: u64) {
         let now = self.at(after);
+        while part_step(&self.pool, now).await.unwrap() {}
         while transfer_step(&self.pool, &self.service, now).await.unwrap() {}
         while refund_step(&self.pool, &self.service, now).await.unwrap() {}
     }

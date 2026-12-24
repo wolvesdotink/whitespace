@@ -371,6 +371,7 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
         Outcome::NoAction
         | Outcome::Removed
         | Outcome::TopicRemoved
+        | Outcome::MarkedAsAd
         | Outcome::AppealUpheld
         | Outcome::AppealRejected => Ruling::Removed,
     };
@@ -401,6 +402,15 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             return Err(Failure::invalid_decision(
                 "/rule",
                 "Taking a topic off names the ground guideline, a rule and no law.",
+            ));
+        }
+        (Outcome::MarkedAsAd, Some(Ground::Guideline), None, Some(Category::UnlabelledAd)) => {
+            Ruling::MarkedAsAd
+        }
+        (Outcome::MarkedAsAd, ..) => {
+            return Err(Failure::invalid_decision(
+                "/rule",
+                "The mark names the ground guideline, the rule unlabelled_ad and no law.",
             ));
         }
         (Outcome::Removed | Outcome::Warned, None, ..) => {

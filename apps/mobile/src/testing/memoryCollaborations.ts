@@ -10,15 +10,26 @@ import type {
   RequestList,
   RequestsFrom,
 } from "../collaborations/api";
+import type {
+  DirectoryPerson,
+  DirectoryWords,
+  OwnDirectoryEntry,
+} from "../collaborations/directory";
 import type { Outcome } from "../session/controller";
 
 type Lists = Record<RequestList, CollaborationRequest[]> & { ended?: readonly EndedRequest[] };
 /** The lists of the own account, and by id those of the organisations it acts for. */
-export type StoredRequests = Lists & { organisations?: Record<string, Lists> };
+export type StoredRequests = Lists & {
+  organisations?: Record<string, Lists>;
+  /** The own part of the directory, and who else stands in it. */
+  directory?: { own: OwnDirectoryEntry; people: readonly DirectoryPerson[] };
+};
 
 type Hub = {
   readonly requests: Pick<string[], "push">;
-  readonly queued: <T>(method: keyof CollaborationsApi) => Promise<Outcome<T>> | undefined;
+  readonly queued: <T>(
+    method: Exclude<keyof OwnCollaborationsApi, "of">,
+  ) => Promise<Outcome<T>> | undefined;
   readonly page: <T>(
     items: readonly T[],
     cursor: string | null,
@@ -31,8 +42,29 @@ export function memoryCollaborations(
   terms: Map<string, TermsRead>,
   hub: Hub,
 ): OwnCollaborationsApi {
+  let directory = stored.directory ?? { own: { entry: null, band: "under_1000" }, people: [] };
+  const setEntry = async (request: string, entry: DirectoryWords | null) => {
+    hub.requests.push(request);
+    const answer = await hub.queued<null>(entry === null ? "leaveDirectory" : "joinDirectory");
+    if (answer?.ok === false) return answer;
+    directory = { ...directory, own: { ...directory.own, entry } };
+    return { ok: true, value: null } as const;
+  };
   const own: OwnCollaborationsApi = {
     ...memorySide(stored, terms, hub),
+    readDirectory: async (wanted, cursor) => {
+      const named = Object.entries(wanted).filter(([, value]) => value !== null);
+      const query = named.map(([name, value]) => ` ${name}=${value}`).join("");
+      hub.requests.push(`GET /collaborations/directory${query}`);
+      return { ok: true, value: hub.page(directory.people, cursor) };
+    },
+    readOwnEntry: async () => {
+      hub.requests.push("GET /collaborations/directory/entry");
+      return { ok: true, value: directory.own };
+    },
+    joinDirectory: (words) =>
+      setEntry(`PUT /collaborations/directory/entry ${JSON.stringify(words)}`, words),
+    leaveDirectory: () => setEntry("DELETE /collaborations/directory/entry", null),
     of: (organisation) => {
       if (organisation === null) return own;
       const push = (request: string) => hub.requests.push(`${request} for ${organisation}`);
@@ -78,13 +110,19 @@ function memorySide(lists: Lists, terms: Map<string, TermsRead>, hub: Hub): Coll
       hub.requests.push(`GET /collaborations/reach/${account}`);
       return (await hub.queued<boolean>("readMayAsk")) ?? { ok: true, value: false };
     },
-    sendRequest: ({ account, title, brief, creationKey }) =>
+    sendRequest: ({ account, title, brief, figures, creationKey }) =>
       write("sendRequest", `POST /collaborations/requests ${account} ${creationKey}`, () => {
         if (lists.sent.some(({ id }) => id === creationKey)) return;
         const sent_at = 1_800_000_000;
         const times = { sent_at, expires_at: sent_at + 30 * 86_400 };
+        // The hub would count: these are what the app asked for.
+        const attached = {
+          ...(figures.followers && { followers: 2 }),
+          posts: figures.postIds.map((post_id) => ({ post_id, likes: 0, views: 0 })),
+        };
         const made = { id: creationKey, account, title, brief, state: "open", ...times } as const;
-        lists.sent = [made, ...lists.sent];
+        const chose = figures.followers || figures.postIds.length > 0;
+        lists.sent = [{ ...made, ...(chose && { figures: attached }) }, ...lists.sent];
       }),
     readRequests: async (list, cursor) => {
       hub.requests.push(`GET /collaborations/requests/${list}`);

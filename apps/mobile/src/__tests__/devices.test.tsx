@@ -267,7 +267,7 @@ it("follows the browser's settings when the app comes to the front", async () =>
     ...memoryApi({ devices: [own] }).api,
     readPush: async () => ({
       ok: true,
-      value: { kinds: [], application_server_key: "k", news: { when: "off" } },
+      value: { kinds: [], application_server_key: "k", news: { when: "off" }, messages: false },
     }),
     push: { ...NO_PUSH, permission: async () => permission },
   };
@@ -310,14 +310,19 @@ it.each([
 });
 
 it.each([
-  ["the devices", { when: "off" }, "/signed-in-devices"],
-  ["what is new, for an account that is told of news", { when: "as_it_happens" }, "/inbox"],
+  ["the devices", "off", false, false, "/signed-in-devices"],
+  ["what is new, for an account that is told of news", "as_it_happens", false, false, "/inbox"],
+  ["the messages, for one that is told of them", "off", true, true, "/your-messages"],
+  ["what is new, for one that is told of both", "as_it_happens", true, true, "/inbox"],
+  ["the messages, for such a one without news", "as_it_happens", true, false, "/your-messages"],
 ] as const)(
   "a press on the notification leads to %s, under a new sign-in",
-  async (_, news, path) => {
+  async (_, when, messages, anythingNew, path) => {
     let press: (message: PushMessage) => void = () => {};
-    const memory = memoryApi({ devices: [own] });
-    await memory.api.chooseNews(news);
+    const removal = { id: 7, made_at: AT, about: { kind: "post_removed", case_id: "ab" } } as const;
+    const memory = memoryApi({ devices: [own], notifications: anythingNew ? [removal] : [] });
+    await memory.api.chooseNews({ when });
+    await memory.api.chooseMessages(messages);
     const push = {
       ...NO_PUSH,
       permission: async () => "default" as const,
@@ -328,7 +333,12 @@ it.each([
     };
     const api = { ...memory.api, push };
     const page = () => <AccountNotices api={api} onShown={() => {}} onStopped={onStopped} />;
-    await renderScreens(api, { index: page, "signed-in-devices": page, inbox: page });
+    await renderScreens(api, {
+      index: page,
+      "signed-in-devices": page,
+      inbox: page,
+      "your-messages": page,
+    });
     await act(async () => press("pressed"));
     expect(screen).toHavePathname(path);
     // A page that is open already reads the devices again.

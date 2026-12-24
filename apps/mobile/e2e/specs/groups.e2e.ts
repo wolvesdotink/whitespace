@@ -1,6 +1,7 @@
 // Three people, each in a browser of their own, in one group over a real hub.
 
 import type { Page } from "@playwright/test";
+import { scene } from "@whitespace/crypto/test-png";
 import { expect, test } from "../fixtures";
 import {
   isolated,
@@ -11,13 +12,13 @@ import {
   secondAccount,
   signedInAccount,
 } from "../support/app";
-import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
+import { expectAccessible, expectDrawn, expectNoHorizontalOverflow } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
 import { expectAnnounced } from "../support/live";
 import { text } from "../support/messages";
 import { showScheme } from "../support/scheme";
 
-test.use({ messages: true });
+test.use({ messages: true, hubOrigin: "other" });
 // Three accounts, each made through onboarding.
 test.setTimeout(180_000);
 
@@ -31,6 +32,19 @@ async function checkScreen(page: Page, name: string): Promise<void> {
     await expectAccessible(page, `${name}, ${scheme}`);
   }
   await showScheme(page, null);
+}
+
+/** At 200 percent zoom. */
+async function zoomed(
+  page: Page,
+  name: string,
+  shoot: (page: Page, name: string) => Promise<void>,
+): Promise<void> {
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 195, height: 390 });
+  await expectNoHorizontalOverflow(page, `${name} at 200 percent`);
+  await shoot(page, `${name} at 200 percent`);
+  if (size !== null) await page.setViewportSize(size);
 }
 
 async function write(page: Page, words: string): Promise<void> {
@@ -64,6 +78,7 @@ async function add(page: Page, profile: Profile): Promise<void> {
 test("three people write in a group, each reads who wrote, and a block hides what one of them writes @desktop", async ({
   page,
   newContext,
+  stack,
   shoot,
 }) => {
   const vera = await signedInAccount(page, newProfile("Vera Viewer"));
@@ -113,11 +128,58 @@ test("three people write in a group, each reads who wrote, and a block hides wha
   await expect(message(ben.page, "I bring cake.")).toHaveCount(0);
   await write(ben.page, "I am late.");
   await expect(message(ada.page, "I am late.")).toBeVisible();
+
+  // One upload, which each of the others loads.
+  const sent: string[] = [];
+  page.on("request", (one) => {
+    if (one.method() === "POST" && one.url().endsWith("/v1/uploads")) sent.push(one.url());
+  });
+  const chooser = page.waitForEvent("filechooser");
+  await button(page, text("storyWriter.addPhoto")).click();
+  const file = { name: "hall.png", mimeType: "image/png", buffer: Buffer.from(scene(640, 480, 0)) };
+  await (await chooser).setFiles([file]);
+  await expectDrawn(page, "group", text("messages.photo.chosen"));
+  await expect(page.getByText(text("messages.group.photo.about"))).toBeVisible();
+  await checkScreen(page, "group with a chosen photo");
+  await shoot(page, "group with a chosen photo");
+  await zoomed(page, "group with a chosen photo", shoot);
+  await page.getByLabel(text("messages.photo.label"), { exact: true }).fill("The old hall.");
+  await button(page, text("messages.send")).click();
+  for (const one of [page, ada.page, ben.page]) await expectDrawn(one, "message", "The old hall.");
+  expect(sent).toHaveLength(1);
+  await shoot(ada.page, "group with a photo");
+
+  // Vera reports what Ada wrote. Ben's message cannot go with it. The form lists what is there as it opens.
+  await expect(message(page, "I am late.")).toBeVisible();
+  await page.getByRole("link", { name: text("report.messagesTitle"), exact: true }).click();
+  const form = page.getByTestId("report");
+  await expect(form.getByText(text("report.groupGuess"))).toBeVisible();
+  const box = (words: string) => form.getByRole("checkbox", { name: new RegExp(words) });
+  await expect(form.getByTestId("report-message")).toHaveCount(3);
+  await box("I bring cake").click();
+  await expect(box("Yes")).toBeEnabled();
+  await expect(box("I am late")).toBeDisabled();
+  await expect(form.getByTestId("report-messages-why")).toHaveText(text("report.groupOther"));
+  await checkScreen(page, "report from a group");
+  await shoot(page, "report from a group");
+  await zoomed(page, "report from a group", shoot);
+  await button(page, text("report.category.harassment")).click();
+  await button(page, text("report.ground.guideline")).click();
+  await form.getByTestId("report-explanation").fill("It mocks somebody.");
+  const request = page.waitForRequest(`${stack.hubUrl}/moderation/reports`);
+  await button(page, text("report.send")).click();
+  const { messages } = (await request).postDataJSON();
+  expect(messages).toHaveLength(1);
+  expect(Buffer.from(messages[0].plaintext, "base64url").toString()).toContain("I bring cake.");
+  await expect(form.getByTestId("report-result")).toBeFocused();
+  const block = text("report.groupBlock", { name: isolated(ada.profile.name) });
+  await expect(form.getByText(block)).toBeVisible();
+  await shoot(page, "reported from a group");
+  await button(page, text("common.back")).click();
+  await expect(page.getByTestId("group")).toBeVisible();
   await checkScreen(ben.page, "group");
   await shoot(ben.page, "group");
-  await ben.page.setViewportSize({ width: 195, height: 390 });
-  await expectNoHorizontalOverflow(ben.page, "group at 200 percent");
-  await shoot(ben.page, "group at 200 percent");
+  await zoomed(ben.page, "group", shoot);
 });
 
 test("whoever started a group takes somebody out and brings them back, and nobody does who left @desktop", async ({
@@ -188,7 +250,5 @@ test("whoever started a group takes somebody out and brings them back, and nobod
   );
   const again = text("messages.group.addName", { name: isolated(ada.profile.name) });
   await expect(button(page, again)).toBeFocused();
-  await page.setViewportSize({ width: 195, height: 390 });
-  await expectNoHorizontalOverflow(page, "people in a group at 200 percent");
-  await shoot(page, "people in a group at 200 percent");
+  await zoomed(page, "people in a group", shoot);
 });

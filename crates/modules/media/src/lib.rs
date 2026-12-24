@@ -220,7 +220,8 @@ pub use renditions::{
     CONVERSION_POLL_SECS, CONVERSIONS_PER_SERVER, InvalidAddress, Transcoders, convert_next_video,
 };
 pub use routes::{
-    AttachmentBody, BODY_LIMIT_BYTES, ConnectBody, GrantBody, GrantView, ManifestView, NO_STORE,
+    AttachmentBody, BACKUP_BODY_LIMIT, BODY_LIMIT_BYTES, BackupBody, BackupIndexView, BackupList,
+    BackupReceipt, BackupView, ConnectBody, GrantBody, GrantView, ManifestView, NO_STORE,
     NewManifest, NodeView, ObjectView, OwnNodeView, PictureView, ReceiptView, ScanView,
 };
 pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner, Shown, scans};
@@ -382,6 +383,11 @@ impl Module for Media {
                 24,
                 "attachments of private messages",
                 include_str!("../migrations/0024_attachments.sql"),
+            ),
+            Migration::new(
+                25,
+                "backups of messages",
+                include_str!("../migrations/0025_backups.sql"),
             ),
         ]
     }

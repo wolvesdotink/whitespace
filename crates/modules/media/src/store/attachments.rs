@@ -1,19 +1,25 @@
 //! The sealed attachments of private messages (section 10 of
 //! `docs/protocol/messaging.md`): their grants, and the leases that keep them
-//! without a manifest.
+//! without a manifest. A part of a backup ([`super::backups`]) is one without a
+//! conversation.
 //!
 //! The content id stands where a lease names its manifest, also as the key of
 //! lock 1 of the parent module's order. So the first lease and each renewal
 //! of an attachment go one after the other, and an ending waits for both.
 
 use ws_core::Conversations;
-use ws_protocol::limits::{ATTACHMENT_LEASE_SECS, MAX_ATTACHMENT_SIZE};
+use ws_protocol::limits::{ATTACHMENT_LEASE_SECS, MAX_ATTACHMENT_SIZE, MAX_BACKUP_PART_SIZE};
 
 use super::*;
 
 /// The most attachments of an account the hub signs a first grant for in 24
 /// hours. A grant costs it a lease even if nobody uploads.
 pub const MAX_ATTACHMENTS_PER_DAY: i64 = 200;
+
+/// The most parts of backups of an account the hub signs a first grant for in
+/// 24 hours: a new one each hour from ten devices, and a first backup of 260
+/// MiB beside them.
+const MAX_BACKUP_PARTS_PER_DAY: i64 = 500;
 
 const DAY_SECS: u64 = 86_400;
 
@@ -23,7 +29,8 @@ const MIN_ATTACHMENT_SIZE: u64 = 41;
 /// What a device asks a grant for.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct AttachmentRequest {
-    pub(crate) group: [u8; 32],
+    /// The conversation, or `None` for a part of a backup.
+    pub(crate) group: Option<[u8; 32]>,
     pub(crate) object: ContentId,
     pub(crate) size: u64,
 }
@@ -60,10 +67,14 @@ pub(crate) async fn attach(
     // request names.
     let stored = hosted.storage.object_size(object).await.map_err(storage)?;
     let size = stored.unwrap_or(size);
-    if size > MAX_ATTACHMENT_SIZE {
+    let (largest, daily) = match group {
+        Some(_) => (MAX_ATTACHMENT_SIZE, MAX_ATTACHMENTS_PER_DAY),
+        None => (MAX_BACKUP_PART_SIZE as u64, MAX_BACKUP_PARTS_PER_DAY),
+    };
+    if size > largest {
         return Err(Failure::refuse(
             Code::OverLimit,
-            "The attachment is larger than 100 MiB.",
+            "An attachment has at most 100 MiB, and a part of a backup 1 MiB.",
         ));
     }
     derivation::refuse_delisted(pool, &[object]).await?;
@@ -73,8 +84,9 @@ pub(crate) async fn attach(
     lock_manifest(&mut tx, &object).await?;
     lock_issuance(&mut tx, &account).await?;
     lock_standing(&mut tx, crate::routes::standing(state)?, &account).await?;
-    let members = conversations(state)?;
-    if !members.can_send(&mut tx, &group, &key).await? {
+    if let Some(group) = &group
+        && !conversations(state)?.can_send(&mut tx, group, &key).await?
+    {
         return Err(Failure::refuse(
             Code::NotAMember,
             "The device is in no conversation with this id.",
@@ -82,13 +94,14 @@ pub(crate) async fn attach(
     }
     let now = directory.peek_hub_clock(&mut tx).await?;
     let (elsewhere, today): (bool, i64) = sqlx::query_as(
-        "SELECT coalesce(bool_or(content_id = $2 AND group_id <> $3), false),
-                count(*) FILTER (WHERE content_id <> $2 AND granted_at > $4)
+        "SELECT coalesce(bool_or(content_id = $2 AND group_id IS DISTINCT FROM $3), false),
+                count(*) FILTER (WHERE content_id <> $2 AND granted_at > $4
+                                   AND (group_id IS NULL) = ($3::bytea IS NULL))
          FROM media.attachments WHERE account = $1",
     )
     .bind(&account.as_bytes()[..])
     .bind(&object.to_bytes()[..])
-    .bind(&group[..])
+    .bind(group.as_ref().map(|group| &group[..]))
     .bind(db_time(UnixTime::from_secs(
         now.as_secs().saturating_sub(DAY_SECS),
     ))?)
@@ -97,11 +110,11 @@ pub(crate) async fn attach(
     if elsewhere {
         return Err(Failure::refuse(
             Code::Malformed,
-            "The attachment belongs to another conversation. Seal the file again for this one.",
+            "The bytes belong to another conversation or to a backup. Seal them again for this one.",
         ));
     }
     let many = refuse_many_open(&mut tx, &account, now).await;
-    if today >= MAX_ATTACHMENTS_PER_DAY || many.is_err() {
+    if today >= daily || many.is_err() {
         drop(tx);
         persist_clock(pool, directory, now).await?;
         many?;
@@ -132,7 +145,7 @@ pub(crate) async fn attach(
     )
     .bind(&account.as_bytes()[..])
     .bind(&object.to_bytes()[..])
-    .bind(&group[..])
+    .bind(group.as_ref().map(|group| &group[..]))
     .bind(text::u64_to_db(size)?)
     .bind(db_time(now)?)
     .bind(db_time(until)?)
@@ -243,7 +256,8 @@ pub(crate) async fn renew(
 }
 
 /// Renews one lease that was due at `now`, or ends the attachment: nobody can
-/// send into its conversation any more, or the provider does not hold it.
+/// send into its conversation any more, no backup names the part, or the
+/// provider does not hold it.
 async fn renew_one(
     state: &AppState,
     hosted: &HostedMedia,
@@ -254,7 +268,7 @@ async fn renew_one(
     let directory = crate::routes::directory(state)?;
     let mut tx = begin(state.pool()).await?;
     lock_manifest(&mut tx, object).await?;
-    let row: Option<(Vec<u8>, i32)> = sqlx::query_as(
+    let row: Option<(Option<Vec<u8>>, i32)> = sqlx::query_as(
         "SELECT group_id, failures FROM media.attachments
          WHERE account = $1 AND content_id = $2 AND ended_at IS NULL AND next_attempt_at <= $3",
     )
@@ -266,10 +280,16 @@ async fn renew_one(
     let Some((group, failures)) = row else {
         return Ok(());
     };
-    let group = <[u8; 32]>::try_from(group.as_slice())
-        .map_err(|_| Failure::Internal("a group id of another length"))?;
+    let needed = match &group {
+        Some(group) => {
+            let group = <[u8; 32]>::try_from(group.as_slice())
+                .map_err(|_| Failure::Internal("a group id of another length"))?;
+            conversations(state)?.goes_on(&mut tx, &group).await?
+        }
+        None => backups::names(&mut tx, account, object).await?,
+    };
     let until = now.saturating_add(ATTACHMENT_LEASE_SECS);
-    let kept = if conversations(state)?.goes_on(&mut tx, &group).await? {
+    let kept = if needed {
         lease(hosted, account, object, now, until).await
     } else {
         Ok(false)
@@ -286,6 +306,13 @@ async fn renew_one(
             code: Code::AccountDeleted,
             ..
         }) => {
+            // A backup may have named the part since.
+            if group.is_none()
+                && !needed
+                && backups::names_from_now(&mut tx, account, object).await?
+            {
+                return Ok(());
+            }
             stop(&mut tx, account, object, now).await?;
             tx.commit().await?;
             report.stopped = report.stopped.saturating_add(1);
@@ -317,8 +344,8 @@ async fn renew_one(
     Ok(())
 }
 
-/// Those of `ids` that are attachments of private messages, also one that ended
-/// and whose last lease has not. For the hosted provider, which tells no
+/// Those of `ids` that are attachments of private messages or parts of backups,
+/// also one that ended and whose last lease has not. For the hosted provider, which tells no
 /// uploader how often they were read ([`ws_storage::PgStateStore::attached_by`]).
 pub fn attached_objects<'c>(
     conn: &'c mut PgConnection,
@@ -340,14 +367,16 @@ pub fn attached_objects<'c>(
     })
 }
 
-/// For [`ws_core::MessageAttachments::uploaded_by`].
+/// For [`ws_core::MessageAttachments::uploaded_by`]. No message names a part of
+/// a backup.
 pub(crate) async fn uploaded_by(
     conn: &mut PgConnection,
     account: &AccountId,
     objects: &[ContentId],
 ) -> Result<Vec<ContentId>, Failure> {
     let uploaded: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT content_id FROM media.attachments WHERE account = $1 AND content_id = ANY($2)",
+        "SELECT content_id FROM media.attachments
+         WHERE account = $1 AND content_id = ANY($2) AND group_id IS NOT NULL",
     )
     .bind(&account.as_bytes()[..])
     .bind(derivation::db_ids(objects))
@@ -391,9 +420,10 @@ pub(crate) async fn delist(conn: &mut PgConnection, objects: &[ContentId]) -> Re
     Ok(())
 }
 
-/// An attachment in the account export: content id, conversation, size, when
-/// it was granted, the end of its last lease, and when it was ended.
-pub(crate) type ExportedAttachment = (Vec<u8>, Vec<u8>, i64, i64, i64, Option<i64>);
+/// An attachment in the account export: content id, conversation (`None` for a
+/// part of a backup), size, when it was granted, the end of its last lease, and
+/// when it was ended.
+pub(crate) type ExportedAttachment = (Vec<u8>, Option<Vec<u8>>, i64, i64, i64, Option<i64>);
 
 /// Up to [`EXPORT_PAGE`] attachments of `account` with an id above `after`, by
 /// id. A plain read.

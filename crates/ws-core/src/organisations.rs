@@ -345,6 +345,8 @@ pub trait OrganisationAccounts: Any + Send + Sync + 'static {
     /// a project is handed over, archived or announced as public: otherwise a
     /// thief on a new device gives the role to an account of their own, whose
     /// device is not new, or decides what nobody can take back.
+    /// Asked for the same reason before the backup of another device of the
+    /// caller is deleted.
     fn refuse_new_device<'a>(
         &'a self,
         conn: &'a mut PgConnection,

@@ -222,6 +222,9 @@ closed_set! {
         Privacy = "privacy",
         /// Spam.
         Spam = "spam",
+        /// An advertisement without the label that its author owes it. Meant
+        /// for a post or a story.
+        UnlabelledAd = "unlabelled_ad",
         /// Anything else.
         Other = "other",
     }
@@ -243,6 +246,7 @@ impl Category {
             | Category::IntellectualProperty
             | Category::Privacy
             | Category::Spam
+            | Category::UnlabelledAd
             | Category::Other => false,
         }
     }
@@ -279,6 +283,9 @@ closed_set! {
         Removed = "removed",
         /// The post stays, without the topic its author gave it.
         TopicRemoved = "topic_removed",
+        /// The post or story stays, with the hub's mark that it is an
+        /// advertisement without its author's label.
+        MarkedAsAd = "marked_as_ad",
         /// A case of messages: the hub cannot take them back, and tells their
         /// author that they broke the law or a rule.
         Warned = "warned",
@@ -892,6 +899,11 @@ impl Module for Moderation {
                 46,
                 "photos of reported messages",
                 include_str!("../migrations/0046_message_photos.sql"),
+            ),
+            Migration::new(
+                47,
+                "the mark of an undisclosed advertisement",
+                include_str!("../migrations/0047_marked_as_ad.sql"),
             ),
         ]
     }

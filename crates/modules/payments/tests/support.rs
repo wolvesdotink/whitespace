@@ -18,8 +18,8 @@ use sqlx::PgPool;
 use time::{Duration, OffsetDateTime};
 use ws_core::payment_double::{Fault, InMemoryProvider};
 use ws_core::{
-    AccountHolder, AccountStatus, AccountSuspended, BalanceTransactionKind, BasisPoints, ChargeId,
-    CheckoutId, CheckoutState, Currency, DisputeStatus, FixedRate, Money, PaymentCosts,
+    AccountHolder, AccountStatus, AccountSuspended, AppState, BalanceTransactionKind, BasisPoints,
+    ChargeId, CheckoutId, CheckoutState, Currency, DisputeStatus, FixedRate, Money, PaymentCosts,
     PaymentProvider, Refund, RefundStatus, WebhookEvent,
 };
 use ws_payments::{
@@ -183,8 +183,8 @@ impl Hub {
         let now = self.now + after;
         self.provider.set_time(now);
         let now = UnixTime::from_secs(now.unsigned_abs());
-        let pool = &self.site.pool;
-        while !matches!(closing_step(pool, &self.service, now).await, Ok(false)) {}
+        let state = AppState::new(self.site.pool.clone());
+        while !matches!(closing_step(&state, &self.service, now).await, Ok(false)) {}
         now
     }
 

@@ -54,9 +54,11 @@ export {
   type CommentToVerify,
   type DerivedObject,
   type DraftBlock,
+  type DraftCover,
   type DraftFault,
   type DraftImage,
   type DraftSound,
+  type DraftToVerify,
   type DraftVideo,
   ExportRequest,
   type HeldBackupKey,
@@ -132,7 +134,15 @@ export {
 } from "./download.ts";
 export { CryptoError, type ErrorCode, errorCodes, isErrorCode } from "./errors.ts";
 export { loadCrypto } from "./load.ts";
+export type {
+  BackupHalt,
+  BackupList,
+  BackupOptions,
+  BackupState,
+  MessageBackup,
+} from "./messageBackup.ts";
 export type { MessagePhoto, PhotoHalt, PhotoResult } from "./messagePhotos.ts";
+export type { Restored, RestoreOptions, RestoreResult } from "./messageRestore.ts";
 export { MemoryMessageStore, type MessageStore, type RowChanges } from "./messageStore.ts";
 export {
   type Conversation,
@@ -172,6 +182,7 @@ export {
   type ReplacePhraseResult,
   readReplacements,
   replacePhrase,
+  resealBackups,
   resumeReplacement,
 } from "./phrase.ts";
 export {

@@ -31,7 +31,7 @@ use crate::words::Account::{
     RefundsOwed, SupportPlatform,
 };
 use crate::words::{
-    Account, Act, BackReason, Kind, NoRefund, ReceivedState, Stage, State, SupportState,
+    Account, Act, BackReason, Kind, NoRefund, PartStage, ReceivedState, Stage, State, SupportState,
 };
 
 /// The metadata key under which a transfer carries the id of its intent.
@@ -45,6 +45,14 @@ pub(crate) const TRANSFER_DELAY: i64 = 7 * 24 * 60 * 60;
 /// still cannot receive it: 60 days after the charge, before the 90 days in
 /// which the provider wants funds paid out.
 pub(crate) const GIVE_UP: i64 = 60 * 24 * 60 * 60 - TRANSFER_DELAY;
+
+/// The same for a part of signed terms that did not go live: 62 days after the
+/// charge.
+const PART_LIVE_BY: i64 = 62 * 24 * 60 * 60 - TRANSFER_DELAY;
+
+/// The same for any part, whatever staff have yet to decide: 83 days after the
+/// charge. That leaves the refund a week of the 90 days.
+pub(crate) const PART_GIVE_UP: i64 = 83 * 24 * 60 * 60 - TRANSFER_DELAY;
 
 /// For how many seconds the hub asks again for a reversal the provider
 /// refuses: the 90 days of the decision.
@@ -190,6 +198,19 @@ pub(crate) struct Order {
     pub(crate) call: CreateTransfer,
 }
 
+/// What a payment for a part of signed terms adds. Its money waits for the
+/// part: section 6 of `docs/decisions/0011-collaborations.md`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Part {
+    /// The rate that both sides signed, in basis points.
+    pub(crate) commission_rate: u16,
+    /// Whether nobody was to pay for it any more when the hub first heard of
+    /// the charge, see [`off`](crate::parts::off).
+    #[serde(skip)]
+    pub(crate) is_off: bool,
+    stage: PartStage,
+}
+
 /// One payment with everything the hub knows about it.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Book {
@@ -197,6 +218,7 @@ pub(crate) struct Book {
     /// `None` for a payment to a project and for support to the platform.
     payee: Option<Uuid>,
     pub(crate) project: Option<Uuid>,
+    pub(crate) part: Option<Part>,
     /// `None` until the hub hears of the charge to a project, and after that
     /// for one without an owner.
     pub(crate) split: Option<Split>,
@@ -285,7 +307,7 @@ impl Book {
             Act::SettleRefund => self.refunds_owed() > 0 && !is_refunding,
             Act::SendTransfer => intents.any(|i| match i.state {
                 State::Failed => true,
-                State::Held => self.no_refund == Some(NoRefund::Refused),
+                State::Held => self.no_refund == Some(NoRefund::Refused) && !self.waits_for_part(),
                 _ => false,
             }),
             Act::ReverseTransfer => intents.any(|i| i.is_given_up(now)),
@@ -375,6 +397,10 @@ impl Book {
     /// whole charge, so it never starts here while anybody has a part of it.
     /// While staff hold back the project no part moves to the fund: the hold is
     /// no fault of the member, and the fund is held too.
+    ///
+    /// The money of a part of signed terms was earned before a deletion. So it
+    /// goes back only if the account at the provider cannot receive it, at once
+    /// after a deletion and otherwise when its own time is over.
     pub(crate) fn send(
         &mut self,
         id: Uuid,
@@ -386,14 +412,21 @@ impl Book {
         let mut intents = self.intents.iter();
         let can_go_back =
             self.no_refund.is_none() && intents.all(|i| i.state != State::Sent && self.has(i) == 0);
+        let is_part = self.part.is_some();
         // A loss was divided by the shares, so after one they stay.
         let can_go_to_fund = !self.any(|e| matches!(e.kind, Kind::Refund | Kind::Dispute));
         let intent = self.intent_in(id, State::Scheduled)?;
         let to = to.filter(|_| !intent.suspended);
         let waited = now.saturating_sub(intent.due_at);
-        let is_over = !is_held && intent.left.is_some_and(|at| at < intent.due_at);
+        let (is_over, give_up) = if is_part {
+            let is_refused = to.is_none() && !intent.suspended;
+            (is_refused && intent.left.is_some(), PART_GIVE_UP)
+        } else {
+            let was_not_due = intent.left.is_some_and(|at| at < intent.due_at);
+            (!is_held && was_not_due, GIVE_UP)
+        };
         let member = intent.payee.filter(|_| !intent.fund && !is_held);
-        if is_over || to.is_none() && waited >= GIVE_UP {
+        if is_over || to.is_none() && waited >= give_up {
             if let (Some(split), Some(member)) = (&mut self.split, member) {
                 if can_go_to_fund && split.accepted.remove(&member).is_some() {
                     self.settle_split(&id.to_string());
@@ -497,6 +530,71 @@ impl Book {
         }
     }
 
+    /// Moves a part of signed terms to `to`. Answers `false` if it cannot go
+    /// there: live needs money that is there and that nobody asks back, done
+    /// comes after live, and what is done does not go back.
+    pub(crate) fn move_part(&mut self, to: PartStage, now: i64) -> bool {
+        use PartStage::{Back, Done, Live, Waits};
+        let has_money = self.is_charged() && !self.is_undecided() && !self.has_gone_back();
+        let Some(part) = &mut self.part else {
+            return false;
+        };
+        let can = match (part.stage, to) {
+            (Waits | Live, Live) => has_money,
+            (Live | Done, Done) | (Waits | Live | Back, Back) => true,
+            _ => false,
+        };
+        if can {
+            part.stage = to;
+            if self.is_charged() {
+                self.settle(now);
+            }
+            if to == Back {
+                self.return_part(now);
+            }
+        }
+        can
+    }
+
+    /// Gives the money of a part back if the part is over without a transfer.
+    /// While the giver's bank disputes the charge, or a refund is under way or
+    /// failed, it does nothing, so the worker calls it again.
+    pub(crate) fn return_part(&mut self, now: i64) {
+        let (Some(part), Some(first)) = (&self.part, self.intents.first()) else {
+            return;
+        };
+        let waited = now.saturating_sub(first.due_at);
+        let has_left = self.payee_left.is_some();
+        let mut intents = self.intents.iter();
+        let is_refused = intents.any(|i| i.state == State::Failed);
+        let why = match part.stage {
+            PartStage::Back => BackReason::Operator,
+            PartStage::Waits if has_left => BackReason::AccountDeleted,
+            PartStage::Waits if waited >= PART_LIVE_BY => BackReason::NotReceived,
+            PartStage::Live if waited >= PART_GIVE_UP => BackReason::NotReceived,
+            PartStage::Done if is_refused && (has_left || waited >= PART_GIVE_UP) => {
+                BackReason::NotReceived
+            }
+            PartStage::Waits | PartStage::Live | PartStage::Done => return,
+        };
+        let mut intents = self.intents.iter();
+        let is_here = intents.all(|i| i.state != State::Sent && self.has(i) == 0);
+        let has_failed = self.claims.values().any(|stage| *stage == Stage::Failed);
+        if is_here && !has_failed && self.no_refund.is_none() && self.can(Act::Refund, now) {
+            self.go_back(why);
+            self.settle(now);
+        } else if self.lost_part().is_some() {
+            // The hub refunds only a whole charge. The rest is for staff.
+            self.tell("lost_dispute");
+        }
+    }
+
+    /// Whether the money of a part of signed terms waits for it.
+    fn waits_for_part(&self) -> bool {
+        let part = self.part.as_ref();
+        part.is_some_and(|part| part.stage != PartStage::Done)
+    }
+
     fn go_back(&mut self, why: BackReason) {
         (self.give_back, self.back_reason) = (true, Some(why));
     }
@@ -522,6 +620,8 @@ impl Book {
         if self.charge_id.is_none() {
             if self.has_left() {
                 self.go_back(BackReason::AccountDeleted);
+            } else if self.part.as_ref().is_some_and(|part| part.is_off) {
+                self.go_back(BackReason::Operator);
             // Whole seconds of two clocks, the provider's and the hub's: a
             // charge within about a second after the stop can stay.
             } else if self.stopped_at.is_some_and(|at| charge.created_at > at) {
@@ -764,7 +864,7 @@ impl Book {
         let part = || self.lost_part().map(|e| e.object_id.clone());
         let cause = by.or_else(part).or_else(|| self.charge_id.clone());
         self.settle_split(&cause.unwrap_or_default());
-        let waiting = if self.is_undecided() {
+        let waiting = if self.is_undecided() || self.waits_for_part() {
             State::Held
         } else {
             State::Scheduled
@@ -1466,6 +1566,7 @@ mod tests {
                 id: Uuid::now_v7(),
                 payee: Some(Uuid::nil()),
                 project: None,
+                part: None,
                 split: None,
                 amount: 1000,
                 opened_at: 0,

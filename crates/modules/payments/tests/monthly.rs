@@ -675,9 +675,13 @@ async fn every_month_is_a_payment_once_and_goes_back_if_it_came_after_the_end(po
     // The provider agrees with the ledger, and nobody is owed anything.
     let look = async |after| {
         let now = hub.at(now + 12 * DAY + after);
-        while reconcile_step(&hub.site.pool, &hub.service, now)
-            .await
-            .unwrap()
+        while reconcile_step(
+            &ws_core::AppState::new(hub.site.pool.clone()),
+            &hub.service,
+            now,
+        )
+        .await
+        .unwrap()
         {}
     };
     look(0).await;

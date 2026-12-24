@@ -16,7 +16,7 @@ import { mayHaveArrived, messageOf, type ReportField } from "../session/problems
 import {
   asksIdentity,
   CATEGORIES,
-  CATEGORY_ORDER,
+  categoriesFor,
   changed,
   EMPTY_DRAFT,
   formAfter,
@@ -238,7 +238,7 @@ export function ReportScreen({
           testID="report-category"
           question={intl.formatMessage({ id: "report.categoryQuestion" })}
         >
-          {CATEGORY_ORDER.map((category) => (
+          {categoriesFor(subject).map((category) => (
             <PillButton
               key={category}
               variant={draft.category === category ? "primary" : "outline"}
