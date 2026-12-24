@@ -1,4 +1,4 @@
-import { Panel, Text } from "@whitespace/ui";
+import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
@@ -8,10 +8,13 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { languageName } from "../compose/rules";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
+import { useLinkTo } from "../navigation/useLinkTo";
+import { commentsHref } from "../people/routes";
 import type { PostRecording } from "../player/read";
 import type { AccountApi, Statement } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
+import { isTopic, TOPIC_NAMES } from "../topics/topics";
 import { Complaint } from "./Complaint";
 import { DecisionsPage, type DecisionsWords, say, UNKNOWN_LANGUAGE } from "./DecisionsPage";
 import {
@@ -130,11 +133,14 @@ function StatementPanel({
 }) {
   const intl = useIntl();
   const own = statementText(entry.statement);
+  const linkTo = useLinkTo();
   const text = organisation === undefined ? own : inVoice(own);
   const date = new Date(entry.statement.decided_at * 1000);
   const removed = removedContent(entry.statement);
   const ofComment = removed === "comment";
   const page = entry.statement.organisation ?? entry.statement.project;
+  const { topic, content } = entry.statement;
+  const post = content.post_id;
   return (
     <Panel gap="md" testID="statement">
       <Text variant="title" level={2}>
@@ -168,6 +174,20 @@ function StatementPanel({
         ))}
       {entry.statement.request != null && (
         <RemovedRequest words={entry.statement.request} voice={organisation !== undefined} />
+      )}
+      {isTopic(topic) && (
+        <Text>
+          {intl.formatMessage(
+            { id: "topic.is" },
+            { topic: intl.formatMessage({ id: TOPIC_NAMES[topic] }) },
+          )}
+        </Text>
+      )}
+      {topic != null && post != null && (
+        <PillButton
+          label={intl.formatMessage({ id: "reports.openPost" })}
+          {...linkTo(commentsHref(post))}
+        />
       )}
       {entry.content.kind !== "none" && (
         <>

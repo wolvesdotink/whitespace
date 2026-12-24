@@ -511,6 +511,7 @@ export const postProblemCodes = [
   "too_many_highlights",
   "page_not_found",
   "post_not_found",
+  "topic_removed",
   "invalid_cursor",
   "invalid_limit",
   "account_deleted",

@@ -9631,7 +9631,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname, bio, goal, title or legal notice and removed links are shown to their\nowner alone, with the handle in place of the name, and with a removed handle\nthe whole profile is, until its owner saves\nanother value. A removed picture is shown to nobody, and its page does not\ntake the same bytes again. A removal of a page of an organisation or a\nproject with `picture` in `fields` removes the picture and leaves the page. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove`, `bio_remove`,\n`goal_remove`, `links_remove`, `title_remove` or `legal_notice_remove` for each\nfield it withheld. A decision of no action can call reports manifestly\nunfounded, with what follows for their reporters, and one that sets their\nreports aside writes `reports_set_aside`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname, bio, goal, title or legal notice and removed links are shown to their\nowner alone, with the handle in place of the name, and with a removed handle\nthe whole profile is, until its owner saves\nanother value. A removed picture is shown to nobody, and its page does not\ntake the same bytes again. A removal of a page of an organisation or a\nproject with `picture` in `fields` removes the picture and leaves the page. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\n`topic_removed` takes the `topic` off a post, by a rule of the guidelines, and\nleaves the post: it answers `withheld` false, warns nobody and does nothing\nto the account. The author cannot give the post this topic again until a\ncomplaint reverses the decision, which gives it back unless the post has\nanother by then.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove`, `bio_remove`,\n`goal_remove`, `links_remove`, `title_remove` or `legal_notice_remove` for each\nfield it withheld. A decision of no action can call reports manifestly\nunfounded, with what follows for their reporters, and one that sets their\nreports aside writes `reports_set_aside`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -9726,7 +9726,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11745,7 +11745,7 @@
           "moderation"
         ],
         "summary": "The reports the caller sent, and what became of each.",
-        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, what the caller\nsaid is wrong, the post it named,\nthe comment and the post it stands under, the story, the account whose\nprofile it named, or the organisation, the reports of each kind but posts in a list of their own,\nand the decision of its case once a moderator decided it: when, no\naction or removed, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the author of a post, a comment or a\nstory, the words a profile or an organisation had, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
+        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, what the caller\nsaid is wrong, the post it named,\nthe comment and the post it stands under, the story, the account whose\nprofile it named, or the organisation, the reports of each kind but posts in a list of their own,\nand the decision of its case once a moderator decided it: when, no\naction, removed or only its topic taken off, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the author of a post, a comment or a\nstory, the words a profile or an organisation had, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
         "operationId": "list_own_reports",
         "parameters": [
           {
@@ -12275,7 +12275,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 110 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 110 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -20824,6 +20824,16 @@
               }
             }
           },
+          "409": {
+            "description": "`topic_removed`: a moderator took this topic off the post, and the decision stands. Any other topic, or none, is taken.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "410": {
             "description": "`account_deleted`: the hub deleted the caller's account.",
             "content": {
@@ -27793,6 +27803,26 @@
           },
           {
             "type": "object",
+            "description": "A moderator's decision took the topic off one of the caller's posts,\nwhich stays. Its statement of reasons is the one with this `case_id` at\n`GET /moderation/statements`.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "topic_removed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "A moderator's decision suspended the caller's account for a time.\nIts statement of reasons, with the end, is the one with this\n`case_id` at `GET /moderation/statements`.",
             "required": [
               "case_id",
@@ -28982,6 +29012,13 @@
           "state": {
             "$ref": "#/components/schemas/CasePostState",
             "description": "What moderation decisions left of the post."
+          },
+          "topic": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The topic its author gave it, which `topic_removed` can take off.\nAbsent for a post without one, deleted or withheld."
           }
         }
       },
@@ -31070,6 +31107,13 @@
           "terrorist": {
             "type": "boolean",
             "description": "Whether the moderator removed it as terrorist content."
+          },
+          "topic": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `topic_removed`, the topic. Absent for every other decision."
           },
           "untold_until": {
             "type": [
@@ -33274,7 +33318,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Ground",
-                "description": "For `removed` only, and then required: whether the content is\nillegal or breaks the guideline."
+                "description": "For `removed` and `topic_removed` only, and then required: whether the\ncontent is illegal or breaks the guideline. A topic only breaks the\nguideline."
               },
               {
                 "type": "null"
@@ -33339,6 +33383,13 @@
           "terrorist": {
             "type": "boolean",
             "description": "For the ground `illegal` only: it is terrorist content (article 2(7) of\nRegulation (EU) 2021/784). The hub then keeps what it removes for 184\ndays, for nobody but an authority or a court, also when the author\ndeletes it or their account, until a complaint reverses the decision.\nAbsent means false."
+          },
+          "topic": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `topic_removed` only, and then required: the topic to take off, as\nthe case shows it. Refused if the post has another one by now."
           },
           "unfounded": {
             "type": "object",
@@ -34728,6 +34779,7 @@
         "enum": [
           "no_action",
           "removed",
+          "topic_removed",
           "appeal_upheld",
           "appeal_rejected"
         ]
@@ -35163,7 +35215,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Ground",
-                "description": "For `removed`, whether the post was removed as illegal or as\nagainst the guideline; otherwise null."
+                "description": "For `removed`, whether the post was removed as illegal or as\nagainst the guideline, and `guideline` for `topic_removed`; otherwise null."
               },
               {
                 "type": "null"
@@ -38489,6 +38541,13 @@
           "terrorist": {
             "type": "boolean",
             "description": "Whether the content was removed as terrorist content, a kind of illegal\ncontent. Absent when it was not."
+          },
+          "topic": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `topic_removed`, the topic the decision took off the post, which\nstays. Absent for every other decision."
           },
           "withheld_fields": {
             "type": "array",

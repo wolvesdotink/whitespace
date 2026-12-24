@@ -276,6 +276,8 @@ closed_set! {
         NoAction = "no_action",
         /// The content is no longer shown.
         Removed = "removed",
+        /// The post stays, without the topic its author gave it.
+        TopicRemoved = "topic_removed",
         /// An appeal case: the reviewer was wrong and the comment is
         /// published.
         AppealUpheld = "appeal_upheld",
@@ -841,6 +843,11 @@ impl Module for Moderation {
                 41,
                 "decisions of known pictures",
                 include_str!("../migrations/0041_known_images_decided.sql"),
+            ),
+            Migration::new(
+                42,
+                "the topic a decision takes off a post",
+                include_str!("../migrations/0042_topic_removed.sql"),
             ),
         ]
     }

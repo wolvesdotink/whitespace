@@ -6,6 +6,7 @@ import type { components } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
 import { isolate } from "../i18n/isolate";
 import type { ReviewStatement, Statement } from "../session/controller";
+import { isTopic } from "../topics/topics";
 import type { ComplaintState } from "./lodgeComplaint";
 
 type Rule = components["schemas"]["ReportCategory"];
@@ -227,6 +228,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "profile",
   "withheld_nothing",
   "withheld_fields",
+  "topic",
   "organisation",
   "project",
   "request",
@@ -378,6 +380,8 @@ export function statementText(statement: Statement): StatementText {
     };
   }
 
+  if (outcome === "topic_removed") return topicText(statement, known.every(Boolean));
+
   const removal = removedContent(statement);
   known.push(removal !== null);
   known.push(startedBy === "report" || startedBy === "scan");
@@ -521,9 +525,47 @@ export function statementText(statement: Statement): StatementText {
   };
 }
 
+/**
+ * The sentences of a statement about a topic taken off a post, `whole` unless
+ * it has members without words: that the post stays, and what the author can
+ * do. The page shows which topic it was and the way to the post.
+ */
+function topicText(statement: Statement, whole: boolean): StatementText {
+  const reversedAt = statement.reversed_at ?? null;
+  const rule = statement.rule ?? null;
+  const content = "topic";
+  const complaint = complaintText(statement.complaint, reversedAt);
+  const known = [whole, complaint !== null, rule !== null, isTopic(statement.topic)];
+  known.push(statement.started_by === "report", statement.reach === "platform");
+  return {
+    decision: [
+      ...(reversedAt === null
+        ? []
+        : [{ id: "statements.topicReversed", values: { date: dateOf(reversedAt) } } as const]),
+      { id: "statements.topicRemoved", values: { date: dateOf(statement.decided_at) } },
+      ...(reversedAt === null
+        ? ([{ id: "statements.topicStays" }, { id: "statements.topicReach" }] as const)
+        : []),
+      ...(rule === null ? [] : [{ id: RULES[rule], values: { content } }]),
+    ],
+    explanation: statement.explanation,
+    facts: [
+      { id: "statements.startedByReport" },
+      {
+        id: statement.automated ? "statements.automated" : "statements.byPerson",
+        values: { content },
+      },
+    ],
+    complaint,
+    redress: REDRESS,
+    complete: known.every(Boolean),
+  };
+}
+
 /** The sentences that speak of the reader's own content or complaint, as they stand about an organisation's. */
 const IN_VOICE: Partial<Record<MessageId, MessageId>> = {
   "statements.removed": "statements.voice.removed",
+  "statements.topicRemoved": "statements.voice.topicRemoved",
   "statements.removedGone": "statements.voice.removedGone",
   "statements.reversedPost": "statements.voice.reversed",
   "statements.requestWayBack": "statements.voice.requestWayBack",

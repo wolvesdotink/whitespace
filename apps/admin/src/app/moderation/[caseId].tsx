@@ -332,7 +332,7 @@ function CaseBody({
       case null:
         return null;
       case "post":
-        return { kind, read, seen, played: played.size };
+        return { kind, read, topic: post.shown?.topic, seen, played: played.size };
       case "comment":
         return { kind, shown: comment.shown };
       case "story":
@@ -445,6 +445,7 @@ function CaseBody({
         <ReportedPost
           post={read}
           state={post.shown?.state ?? null}
+          topic={post.shown?.topic}
           outdated={post.outdated}
           frames={frames}
           playing={{

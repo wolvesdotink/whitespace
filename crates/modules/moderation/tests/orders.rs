@@ -465,11 +465,15 @@ async fn a_removal_that_an_order_asks_for_is_of_what_the_order_says(pool: PgPool
     let case = |at: usize| queue[at]["case_id"].as_str().unwrap_or_default();
     let by_guideline = json!({"outcome": "removed", "ground": "guideline", "rule": "hate",
                               "explanation": "It calls for violence."});
+    let mut topic = by_guideline.clone();
+    topic["outcome"] = json!("topic_removed");
+    topic["topic"] = json!("music");
     let mut delisted = delisting();
     delisted["terrorist"] = json!(true);
     for (case_id, body, pointer) in [
         (case(0), &by_guideline, "/ground"),
         (case(1), &by_guideline, "/ground"),
+        (case(1), &topic, "/outcome"),
         (case(0), &removal(), "/terrorist"),
         (case(0), &delisted, "/delist_media"),
     ] {

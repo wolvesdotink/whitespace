@@ -21,7 +21,8 @@
 //! ([`ws_core::PictureRemoved`]) for the picture alone of the page of either,
 //! [`About::RequestRemoved`] and `moderation.request_removed`
 //! ([`ws_core::RequestRemoved`]) for what it wrote in a request to work
-//! together, and
+//! together, [`About::TopicRemoved`] and `moderation.post_topic_removed`
+//! ([`ws_core::PostTopicRemoved`]) for the topic of one of its posts, and
 //! [`About::AccountSuspended`] and `moderation.account_suspended`
 //! ([`ws_core::AccountSuspended`]) for a decision that suspended the account,
 //! or [`About::AccountClosed`] for one that closed it.
@@ -115,9 +116,10 @@ use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CollaborationChanged,
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Followed, FormerOwnerLogin,
     KeyShared, Migration, Module, MonthlySupportChanged, OrganisationRemoved, PayoutFailed,
-    PictureRemoved, PostRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered,
-    ProjectRemoved, ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved,
-    Subscription, SupportReceived, SupportWentBack, SuspensionEnded, Task, WebsiteUnproven,
+    PictureRemoved, PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectAnnounced,
+    ProjectPlaceOffered, ProjectRemoved, ReportDecided, RequestRemoved, StoryEnded,
+    StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
+    SuspensionEnded, Task, WebsiteUnproven,
 };
 
 pub use news::News;
@@ -283,6 +285,11 @@ impl Module for Notifications {
                 "picture_removed",
                 include_str!("../migrations/0030_picture_removed.sql"),
             ),
+            Migration::new(
+                31,
+                "topic_removed",
+                include_str!("../migrations/0031_topic_removed.sql"),
+            ),
         ]
     }
 
@@ -302,6 +309,7 @@ impl Module for Notifications {
             events::notify::<ProjectRemoved>("notify_project_removed"),
             events::notify::<RequestRemoved>("notify_request_removed"),
             events::notify::<PictureRemoved>("notify_picture_removed"),
+            events::notify::<PostTopicRemoved>("notify_topic_removed"),
             events::notify::<AccountSuspended>("notify_account_suspended"),
             events::notify::<SuspensionEnded>("notify_suspension_ended"),
             events::notify::<CommentPublished>("notify_post_commented"),

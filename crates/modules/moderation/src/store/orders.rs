@@ -273,6 +273,10 @@ pub(super) async fn unanswered(
         Ruling::NoAction(Some(NotFollowed::NotAnOrder)) if own => {
             Some(("/not_followed", ANOTHER_SAYS_SO))
         }
+        Ruling::TopicRemoved(..) => Some((
+            "/outcome",
+            "An order names the content: taking its topic off does not answer it.",
+        )),
         Ruling::Removed(Basis::Guideline(_), _) => Some((
             "/ground",
             "An order names the content: a removal is of illegal content, by the law of the order.",

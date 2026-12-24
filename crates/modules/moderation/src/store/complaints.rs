@@ -15,8 +15,8 @@ use super::known::{matched, refute};
 use super::reversal::{Removed, Reversal, remove_on_reversal};
 use super::unfounded::lift;
 use super::{
-    Content, PAGE, PageSources, Person, Written, begin, content, content_columns, db_now, id16,
-    lock_active, pages_of, random_id,
+    Content, Named, PAGE, PageSources, Person, Written, begin, content, content_columns, db_now,
+    id16, lock_active, pages_of, random_id,
 };
 use crate::error::{Code, Failure};
 use crate::{ComplaintOutcome, Outcome, Party, hex};
@@ -92,7 +92,7 @@ pub(crate) async fn complain(
                  FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
                  WHERE d.case_id = $1 AND NOT d.untold AND (c.author = $2 OR c.organisation = ANY($3) OR c.project = ANY($3))
                    AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
-                        OR d.fields <> '{}' OR d.terrorist)",
+                        OR d.fields <> '{}' OR d.topic IS NOT NULL OR d.terrorist)",
             )
             .bind(&case_id[..])
             .bind(&complainant.as_bytes()[..])
@@ -355,7 +355,12 @@ async fn decide_complaint_once(
         (ComplaintOutcome::Upheld, _, _, None)
         | (ComplaintOutcome::UnfoundedLifted, Party::Reporter, _, None) => None,
         (ComplaintOutcome::UnfoundedLifted, Party::Author, _, _) => return Err(nothing_to_lift()),
-        (ComplaintOutcome::Reversed, Party::Reporter, Outcome::Removed, _) => {
+        (
+            ComplaintOutcome::Reversed,
+            Party::Reporter,
+            Outcome::Removed | Outcome::TopicRemoved,
+            _,
+        ) => {
             return Err(Failure::refuse(
                 Code::ReversalNotBuilt,
                 "A reporter's complaint against a removal can only be upheld: reversing it \
@@ -378,6 +383,14 @@ async fn decide_complaint_once(
                 Removed::Before => None,
                 Removed::Changed => return Ok(None),
             }
+        }
+        (ComplaintOutcome::Reversed, Party::Author, Outcome::TopicRemoved, None) => {
+            let made = decision_of(&mut tx, case_id).await?;
+            let topic = made.as_ref().and_then(|m| m.decision.ruling.topic());
+            if let (Named::Post(id), Some(topic)) = (&content.named, topic) {
+                with.posts.give_topic(&mut tx, id, topic).await?;
+            }
+            None
         }
         // An author's complaint is against a removal that withheld the
         // content, suspended them or closed their account, or both: each lift undoes what there is.

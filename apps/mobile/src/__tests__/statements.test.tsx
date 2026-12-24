@@ -90,6 +90,7 @@ function decided(outcome: string) {
   return { state: "decided", complaint_id: "c".repeat(32), ...at, outcome, reasons: REASONS };
 }
 const REVERSED = { reversed_at: DECIDED + 2 * 86_400, complaint: decided("reversed") };
+const TOPIC = { outcome: "topic_removed", topic: "music", media_delisted: false };
 const GUIDELINE = { ground: "guideline", law: null, rule: "hate" };
 const COMMENT = `01${"4".repeat(64)}`;
 const COMMENT_REF = { kind: "comment", author: OWN, post_id: POST, comment_id: COMMENT };
@@ -159,6 +160,29 @@ describe("the sentences of a statement", () => {
       "A person decided. No automated means were used, neither to find the comment nor to decide.",
     ]);
     expect(text.complete).toBe(true);
+  });
+
+  it("say of a topic taken off that the post stays and may show less often, until it was reversed", () => {
+    const taken = statement({ ...TOPIC, ...GUIDELINE, rule: "other" });
+    const text = statementText(taken);
+    expect(allIds(text)).toEqual([
+      "statements.topicRemoved",
+      "statements.topicStays",
+      "statements.topicReach",
+      "statements.rule.other",
+      "statements.startedByReport",
+      "statements.byPerson",
+      "statements.complaintPossible",
+      "statements.disputeBody",
+      "statements.courts",
+    ]);
+    expect(text.complete).toBe(true);
+    expect(ids(inVoice(text).decision)[0]).toBe("statements.voice.topicRemoved");
+    expect(ids(statementText({ ...taken, reversed_at: DECIDED }).decision)).toEqual([
+      "statements.topicReversed",
+      "statements.topicRemoved",
+      "statements.rule.other",
+    ]);
   });
 
   it("say a removed story as removed until its end, and that it is not shown", () => {
@@ -450,6 +474,13 @@ describe("the page", () => {
       expect(within(panel).getByText(en["statements.courts"])).toBeOnTheScreen();
     }
     expect(screen.getByRole("heading", { name: en["statements.title"] })).toBeOnTheScreen();
+  });
+
+  it("names the topic that was taken off and leads to the post", async () => {
+    const memory = memoryApi({ statements: [statement({ ...TOPIC, ...GUIDELINE })] });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    expect(await screen.findByText("Topic: Music")).toBeOnTheScreen();
+    expect(screen.getByRole("link", { name: en["reports.openPost"] })).toBeOnTheScreen();
   });
 
   it.each<[string, Change, boolean]>([

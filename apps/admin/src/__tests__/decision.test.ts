@@ -568,7 +568,7 @@ test.each<[string, ApiError, Sent<Field>]>([
       { kind: "field", field },
     ],
   ),
-  ...["not_followed", "ground", "terrorist", "delist_media"].map(
+  ...["outcome", "not_followed", "ground", "terrorist", "delist_media"].map(
     (member): [string, ApiError, Sent<Field>] => [
       `invalid_decision at /${member}, for an order that joined the case`,
       problem(422, "invalid_decision", `/${member}`),
@@ -579,6 +579,11 @@ test.each<[string, ApiError, Sent<Field>]>([
     "case_changed, for a known picture that joined the case",
     problem(409, "case_changed"),
     { kind: "refused", refusal: "decide.known_meanwhile", certain: true },
+  ],
+  [
+    "invalid_decision at /topic, for a post whose topic changed",
+    problem(422, "invalid_decision", "/topic"),
+    { kind: "refused", refusal: "decide.topic_changed", certain: true },
   ],
   [
     "invalid_decision at a pointer the form has no field for",
@@ -1007,17 +1012,42 @@ test.each([[true], [false]])(
   },
 );
 
-test.each<[string, string, string | null, readonly string[]]>([
+const REPORTED = ["no_action", "removed"];
+test.each<[string, string, string | null, readonly string[], boolean?]>([
   ["a report case", "report", "post", ["no_action", "removed"]],
   ["a report case of a comment", "report", "comment", ["no_action", "removed"]],
   ["a case of an order", "order", "post", ["no_action", "removed"]],
   ["a case of a known picture", "scan", "story", ["no_action", "removed"]],
+  ["a post with a topic to take off", "report", "post", [...REPORTED, "topic_removed"], true],
   ["an appeal case of a comment", "appeal", "comment", ["appeal_upheld", "appeal_rejected"]],
   ["an appeal case of a non-comment kind", "appeal", "post", []],
   ["an unknown started_by", "future", "post", []],
   ["an unknown started_by with no kind", "future", null, []],
-])("the outcomes offered for %s", (_, startedBy, kind, expected) => {
-  expect(caseOutcomesFor(startedBy, kind)).toEqual(expected);
+])("the outcomes offered for %s", (_, startedBy, kind, expected, topic = false) => {
+  expect(caseOutcomesFor(startedBy, kind, topic)).toEqual(expected);
+});
+
+test("a topic taken off names what the moderator saw, and says that the post stays", () => {
+  const content: Shown = { kind: "post", read: null, topic: "music", seen: 0, played: 0 };
+  // Whatever a removal would take is left over from before.
+  const chosen = draft({ ...illegal, ...suspends, outcome: "topic_removed", rule: "hate" });
+  const body = {
+    outcome: "topic_removed",
+    topic: "music",
+    ground: "guideline",
+    rule: "other",
+    explanation: why,
+  } as const;
+  expect(bodyOf(chosen, content, NOW)).toEqual({ ok: true, body });
+  expect(questionOf(t, body, "post", "")).toMatch(
+    /take the topic off .+: Music\. The post stays\./,
+  );
+  const notes = (reversed: boolean) =>
+    decisionNotes(t, decision(body), reversed, "post").map(([id, values]) => t(id, values));
+  expect(notes(false)).toEqual([
+    "The post stays without this topic: Music. Its author cannot give it this one again.",
+  ]);
+  expect(notes(true)).toEqual([expect.stringMatching(/^A complaint reversed this .+: Music\.$/)]);
 });
 
 test("only who entered none of a case's orders can say that no authority ordered it", () => {
@@ -1393,6 +1423,13 @@ test.each<[string, CaseView, Party, Reversal, string[]]>([
     caseOf("no_action", ["reversed", null], comment),
     "reporter",
     "repeat",
+    ["upheld", "reversed"],
+  ],
+  [
+    "the author's complaint against a topic taken off",
+    caseOf("topic_removed", [null]),
+    "author",
+    "give_topic",
     ["upheld", "reversed"],
   ],
   [

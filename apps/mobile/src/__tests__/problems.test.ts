@@ -78,6 +78,7 @@ it.each([
   ["an organisation without a public page", 409, "page_not_public", "place", "places.error.public"],
   ["a hub that publishes no project", 403, "projects_closed", "project", "projects.error.closed"],
   ["a project that is public", 409, "project_public", "project", "projects.error.public"],
+  ["a topic a moderator took off", 409, "topic_removed", "signed", "problem.topicRemoved"],
 ] as const)("has words for %s", async (_, status, code, context, words) => {
   expect(sentence(await refusal(status, code, context))).toBe(MESSAGES.en[words]);
 });

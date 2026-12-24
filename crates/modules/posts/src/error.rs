@@ -110,6 +110,9 @@ pub enum Code {
     /// `post_not_found`: no published post has this id, or it was deleted,
     /// or it belongs to another account than the one the request acts for.
     PostNotFound,
+    /// `topic_removed`: a moderator took this topic off the post, and the
+    /// decision stands.
+    TopicRemoved,
     /// `invalid_cursor`: the `cursor` or `since` parameter is malformed,
     /// or belongs to another list.
     InvalidCursor,
@@ -123,7 +126,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 38] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -158,6 +161,7 @@ impl Code {
         Self::TooManyHighlights,
         Self::PageNotFound,
         Self::PostNotFound,
+        Self::TopicRemoved,
         Self::InvalidCursor,
         Self::InvalidLimit,
         Self::AccountDeleted,
@@ -200,6 +204,7 @@ impl Code {
             Self::TooManyHighlights => "too_many_highlights",
             Self::PageNotFound => "page_not_found",
             Self::PostNotFound => "post_not_found",
+            Self::TopicRemoved => "topic_removed",
             Self::InvalidCursor => "invalid_cursor",
             Self::InvalidLimit => "invalid_limit",
             Self::AccountDeleted => "account_deleted",
@@ -216,7 +221,7 @@ impl Code {
     /// break a rule: the manifest's expiry, a block that names no original of
     /// it or the wrong kind, an unused original, a file that is not what its
     /// block says. A deleted post id is 409: the hub's records rule it
-    /// out. So is a page that is not public, a highlight beyond the most there
+    /// out. So is a topic that a moderator took off, a page that is not public, a highlight beyond the most there
     /// can be, a manifest the hub does not hold and an original it has not
     /// finished with: the client registers the manifest, and the same
     /// post then passes. An unknown post or page is 404. A request for a deleted
@@ -253,6 +258,7 @@ impl Code {
             Self::PostDeleted
             | Self::PageNotPublic
             | Self::TooManyHighlights
+            | Self::TopicRemoved
             | Self::ManifestMismatch
             | Self::MediaNotScanned => StatusCode::CONFLICT,
             Self::PostNotFound | Self::PageNotFound => StatusCode::NOT_FOUND,

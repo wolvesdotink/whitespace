@@ -127,6 +127,7 @@ A receipt for support holds this text as the name of who took the payment. The t
 ## Community guidelines
 
 - What is welcome, and what a moderator removes.
+- That the topic of a post has to fit it, and that a moderator can take a wrong one off while the post stays. A decision about a topic rests on this sentence, so the guidelines need it before the first one.
 - That repeated breaches lead to a suspension and then to a closed account, with a reference to the terms, which hold the numbers. The hub does not check that either text says it.
 - The five reasons of the comment review, in the sense of [the comment guideline](comment-guideline.md), which is what the model reads: personal attack, mockery, demeaning language, threat, sexual remark. A change there needs the same change here.
 - That the review is a model and gets sarcasm wrong now and then: it can send back a joke that was fair, and let mockery through that sounds kind. Whoever's comment was stopped can ask for a person, and anyone can report one that got through.

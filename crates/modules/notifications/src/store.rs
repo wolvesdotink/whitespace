@@ -113,6 +113,9 @@ pub(crate) enum Subject {
     /// A decision in the case with this id removed the picture, and nothing
     /// else, of the page of an organisation or a project the account owned then.
     PictureRemoved([u8; 16]),
+    /// A decision in the case with this id took the topic off one of the
+    /// account's posts.
+    TopicRemoved([u8; 16]),
     /// A decision in the case with this id suspended the account.
     AccountSuspended([u8; 16]),
     /// A decision in the case with this id closed the account.
@@ -195,6 +198,7 @@ impl Subject {
             Self::ProjectRemoved(_) => "project_removed",
             Self::RequestRemoved(_) => "request_removed",
             Self::PictureRemoved(_) => "picture_removed",
+            Self::TopicRemoved(_) => "topic_removed",
             Self::AccountSuspended(_) => "account_suspended",
             Self::AccountClosed(_) => "account_closed",
             Self::SuspensionEnded(_) => "suspension_ended",
@@ -238,6 +242,7 @@ impl Subject {
             | Self::ProjectRemoved(id)
             | Self::RequestRemoved(id)
             | Self::PictureRemoved(id)
+            | Self::TopicRemoved(id)
             | Self::AccountSuspended(id)
             | Self::AccountClosed(id)
             | Self::SuspensionEnded(id)
@@ -287,6 +292,7 @@ impl Subject {
             "project_removed" => Self::ProjectRemoved,
             "request_removed" => Self::RequestRemoved,
             "picture_removed" => Self::PictureRemoved,
+            "topic_removed" => Self::TopicRemoved,
             "account_suspended" => Self::AccountSuspended,
             "account_closed" => Self::AccountClosed,
             "suspension_ended" => Self::SuspensionEnded,

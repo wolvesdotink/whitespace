@@ -36,6 +36,8 @@ export type StaffRole = components["schemas"]["Role"];
 export interface CasePostRead {
   readonly state: components["schemas"]["CasePostState"] | null;
   readonly read: PostRead;
+  /** The topic a decision can take off a verified post, the hub's word. */
+  readonly topic?: string;
   /**
    * What a player may load for each video and recording of a verified post,
    * by the content id of its original: `altered` for a derivation that does
@@ -296,7 +298,7 @@ export class StaffClient {
     if (!answer.ok) {
       return { state: null, read: { kind: "failed", error: answer.error }, recordings: none };
     }
-    const { state, post, record, derivations = [], ...beside } = answer.data;
+    const { state, topic, post, record, derivations = [], ...beside } = answer.data;
     if (state === "gone") return { state, read: { kind: "not_found" }, recordings: none };
     if (post == null || record == null || author === null) {
       return { state, read: { kind: "unverified" }, recordings: none };
@@ -314,7 +316,7 @@ export class StaffClient {
       };
       return options.viewer.verifyDerivation(input, source, derivation);
     });
-    return { state, read, recordings };
+    return { state, read, recordings, ...(topic != null && { topic }) };
   }
 
   /**
