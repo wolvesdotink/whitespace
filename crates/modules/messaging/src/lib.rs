@@ -110,6 +110,11 @@ impl Module for Messaging {
                 "invited",
                 include_str!("../migrations/0010_invited.sql"),
             ),
+            Migration::new(
+                11,
+                "group room",
+                include_str!("../migrations/0011_group_room.sql"),
+            ),
         ]
     }
 

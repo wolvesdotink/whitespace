@@ -218,6 +218,7 @@ export function ReportedPost({
   post,
   state,
   topic,
+  markedAsAd,
   outdated = false,
   frames,
   playing,
@@ -228,6 +229,7 @@ export function ReportedPost({
   post: PostRead | null;
   state: string | null;
   topic?: string | undefined;
+  markedAsAd?: true | undefined;
   outdated?: boolean;
   frames: ImageFrames;
   /** What plays its videos and recordings. Without it they count as parts not shown. */
@@ -276,6 +278,7 @@ export function ReportedPost({
             {t("case.advertising", { kind: "post", marked: `${post.post.paidPartnership}` })}
           </Text>
         )}
+        {markedAsAd && !outdated && <Text>{t("case.has_mark")}</Text>}
         {texts.length > 0 && (
           <View>
             <Text variant="caption" tone="muted">
@@ -598,6 +601,7 @@ export function ReportedStory({
             <Text>
               {t("case.advertising", { kind: "story", marked: `${shown.story.paidPartnership}` })}
             </Text>
+            {shown.markedAsAd && !story.outdated && <Text>{t("case.has_mark")}</Text>}
             {shown.story.content.kind === "text" && (
               <Quoted label={t("case.story_text")} text={shown.story.content.text} />
             )}

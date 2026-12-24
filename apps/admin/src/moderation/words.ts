@@ -277,6 +277,7 @@ export type StoryShown =
       readonly story: VerifiedStory;
       /** Read as a string, as a comment's. */
       readonly state: string;
+      readonly markedAsAd: boolean;
       readonly delisted: readonly string[];
       readonly recordings: CasePostRead["recordings"];
     }
@@ -286,9 +287,9 @@ export type StoryShown =
 
 export function storyShown(read: CaseStoryRead): StoryShown {
   if (!read.ok) return { kind: "failed", refusal: refusalOf(read.error) };
-  const { state, story, delisted, recordings } = read;
+  const { state, story, ...beside } = read;
   if (state === "gone") return { kind: "gone" };
-  if (story !== null) return { kind: "story", story, state, delisted, recordings };
+  if (story !== null) return { kind: "story", story, state, ...beside };
   return { kind: "unverified" };
 }
 
@@ -623,6 +624,8 @@ export type Shown =
       readonly read: PostRead | null;
       /** The topic a decision can take off it, for a post with one. */
       readonly topic?: string | undefined;
+      /** Set where it has the mark of an advertisement already. */
+      readonly markedAsAd?: true | undefined;
       readonly seen: number;
       readonly played: number;
     }
@@ -648,7 +651,7 @@ export function reversedOf(view: CaseView): boolean {
  * `kind`: whether its pictures are those that a list knows, and until when at
  * the latest the author reads nothing of it; for no action, that a complaint reversed it with a removal
  * (`reversed`), and why an order was not followed; for a topic taken off,
- * which, and that the post stays or that a complaint reversed it; for a warning, the messages it is
+ * which, and that the post stays or that a complaint reversed it; for the mark of an advertisement the same; for a warning, the messages it is
  * about, or that a complaint reversed it; for a removal, that it withholds the content, or that a
  * complaint reversed it; for both, that it orders the media delisted,
  * which a reversal leaves; or, for a removal of content already gone
@@ -678,6 +681,9 @@ export function decisionNotes(
   if (outcome === "topic_removed") {
     const id = reversed ? "case.topic_reversed" : "case.topic_removed";
     return [[id, { topic: decision.topic ?? "" }]];
+  }
+  if (outcome === "marked_as_ad") {
+    return [[reversed ? "case.mark_reversed" : "case.marked_as_ad", { kind }]];
   }
   if (outcome !== "removed" && outcome !== "warned") return [];
   const basis = decision.account_closed ?? null;

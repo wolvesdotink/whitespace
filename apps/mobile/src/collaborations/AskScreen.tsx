@@ -19,6 +19,7 @@ import { pageRefusal } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 import { ActsFor } from "./ActsFor";
 import { type Asker, askersOf } from "./askers";
+import { ChooseFigures, NO_FIGURES } from "./Figures";
 import { requestsPath } from "./routes";
 import { isTooLong } from "./termsDraft";
 
@@ -117,6 +118,7 @@ function AskForm({
   const by = chosen ?? offered[0] ?? ITSELF;
   const [creationKey] = useState(newCreationKey);
   const [typed, setTyped] = useState({ title: "", brief: "" });
+  const [figures, setFigures] = useState(NO_FIGURES);
   useUnloadGuard(typed.title !== "" || typed.brief !== "");
   // The answer can arrive after the person went back. Then it opens nothing.
   const open = useRef(false);
@@ -135,7 +137,10 @@ function AskForm({
   );
   const send = () =>
     change.run(
-      () => api.collaborations.of(by.organisation).sendRequest({ account, ...typed, creationKey }),
+      () =>
+        api.collaborations
+          .of(by.organisation)
+          .sendRequest({ account, ...typed, figures, creationKey }),
       () => {
         announcer.say("collaborations.ask.said", { name });
         // The page it opens reads the list itself.
@@ -202,7 +207,11 @@ function AskForm({
                 label={one.name ?? intl.formatMessage({ id: "collaborations.write.you" })}
                 variant={one === by ? "primary" : "outline"}
                 active={one === by}
-                onPress={() => setChosen(one)}
+                onPress={() => {
+                  setChosen(one);
+                  // They were those of the other one.
+                  setFigures(NO_FIGURES);
+                }}
                 disabled={busy || lost}
               />
             ))}
@@ -212,6 +221,12 @@ function AskForm({
         )}
         {field("title")}
         {field("brief")}
+        <ChooseFigures
+          {...{ api, figures }}
+          organisation={by.organisation}
+          onChange={setFigures}
+          disabled={busy || lost}
+        />
         <Text testID="ask-readers">
           {intl.formatMessage({ id: "collaborations.ask.readers" }, { name })}
         </Text>

@@ -48,7 +48,7 @@ pub fn organisation_query<C: RefusalCode>(signed: &SignedRequest) -> Result<bool
 /// The value of each `allowed` parameter. Refuses any other, and one that
 /// is there twice.
 pub(crate) fn query<'a, C: RefusalCode, const N: usize>(
-    pairs: &'a [(Vec<u8>, Vec<u8>)],
+    pairs: impl IntoIterator<Item = &'a (Vec<u8>, Vec<u8>)>,
     allowed: [&'static [u8]; N],
 ) -> Result<[Option<&'a [u8]>; N], Failure<C>> {
     let refused = || {

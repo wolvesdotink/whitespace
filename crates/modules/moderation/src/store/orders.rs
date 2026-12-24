@@ -277,6 +277,10 @@ pub(super) async fn unanswered(
             "/outcome",
             "An order names the content: taking its topic off does not answer it.",
         )),
+        Ruling::MarkedAsAd => Some((
+            "/outcome",
+            "An order names the content: marking it as an advertisement does not answer it.",
+        )),
         Ruling::Removed(Basis::Guideline(_), _) => Some((
             "/ground",
             "An order names the content: a removal is of illegal content, by the law of the order.",

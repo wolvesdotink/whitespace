@@ -586,6 +586,49 @@ export class Messenger {
         return v2;
     }
     /**
+     * The lines in the sealed bytes of `part`, one of the parts of
+     * [`read_index`](Self::read_index), in the form of
+     * [`seal_lines`](Self::seal_lines). A message that this version cannot
+     * show has no text, and no id either if it cannot read it at all.
+     *
+     * # Errors
+     *
+     * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+     * index names, and the errors of messaging section 11.4.
+     * @param {string} part
+     * @param {Uint8Array | number[]} sealed
+     * @returns {string}
+     */
+    openLines(part, sealed) {
+        let deferred4_0;
+        let deferred4_1;
+        try {
+            let ptr0, len0, ptr1, len1;
+            try {
+                ptr0 = passStringToWasm0(part, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passArray8ToWasm0(sealed, wasm.__wbindgen_malloc);
+                len1 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.messenger_openLines(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+            var ptr3 = ret[0];
+            var len3 = ret[1];
+            if (ret[3]) {
+                ptr3 = 0; len3 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred4_0 = ptr3;
+            deferred4_1 = len3;
+            return getStringFromWasm0(ptr3, len3);
+        } finally {
+            wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+        }
+    }
+    /**
      * The plaintext, in base64url, of a text message whose `evidence` came
      * from [`process`](Self::process) with `plaintext` `null`: what a report of
      * it shows the hub.
@@ -701,6 +744,37 @@ export class Messenger {
             return getStringFromWasm0(ptr4, len4);
         } finally {
             wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
+        }
+    }
+    /**
+     * What [`write_index`](Self::write_index) made the payload of, for one
+     * that [`RootKey::open_backup`](crate::RootKey::open_backup) verified:
+     * this does not check it again.
+     *
+     * # Errors
+     *
+     * The payload errors of messaging section 11.3.
+     * @param {Uint8Array | number[]} payload
+     * @returns {string}
+     */
+    readIndex(payload) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passArray8ToWasm0(payload, wasm.__wbindgen_malloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.messenger_readIndex(this.__wbg_ptr, ptr0, len0);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
         }
     }
     /**
@@ -850,6 +924,31 @@ export class Messenger {
         }
     }
     /**
+     * Seals as many of `lines`, from the first on, as one part of a backup
+     * holds: a JSON list of `MessageLine` with its `conversation` and its
+     * `place` in it. Returns how many it took, 4 bytes with the high one
+     * first, then the key of the part, 32 bytes, and then what to upload.
+     *
+     * # Errors
+     *
+     * [`InvalidInput`](ErrorCode::InvalidInput) for a line that no backup
+     * holds (messaging section 11.1) and for an empty list, and
+     * [`OverLimit`](ErrorCode::OverLimit) if the first line alone is too long.
+     * @param {string} lines
+     * @returns {Uint8Array}
+     */
+    sealLines(lines) {
+        const ptr0 = passStringToWasm0(lines, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.messenger_sealLines(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v2;
+    }
+    /**
      * Seals a row of the app's own for the store, bound to its name.
      * @param {string} name
      * @param {string} text
@@ -913,6 +1012,33 @@ export class Messenger {
         } finally {
             wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
         }
+    }
+    /**
+     * The payload of the index of a backup, for
+     * [`Session::seal_backup`](crate::Session::seal_backup): JSON with the
+     * `account`, `written_at`, `conversations` and `parts`. A conversation is
+     * its `id` and either the account it is `with` or a `group` with a `name`
+     * and the `others`. A part is a `content_id`, a `key` and a `size`.
+     *
+     * # Errors
+     *
+     * [`InvalidInput`](ErrorCode::InvalidInput),
+     * [`Malformed`](ErrorCode::Malformed) for a conversation named twice and
+     * a name that no group can have, and [`OverLimit`](ErrorCode::OverLimit)
+     * for more than one index holds.
+     * @param {string} index
+     * @returns {Uint8Array}
+     */
+    writeIndex(index) {
+        const ptr0 = passStringToWasm0(index, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.messenger_writeIndex(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v2;
     }
 }
 if (Symbol.dispose) Messenger.prototype[Symbol.dispose] = Messenger.prototype.free;

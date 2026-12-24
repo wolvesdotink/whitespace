@@ -2,385 +2,20 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::Ordering::SeqCst;
 
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::{Reply, Site, TestBlockCheck, TestStanding, account, hex};
+use common::table::{DAY, ORGANISATION, START, TODAY, Table, envelope, numbers, terms_of, version};
+use common::{TestBlockCheck, TestStanding, account, hex};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
+use sqlx::PgPool;
 use ws_collaborations::RequestRecords;
 use ws_core::{
-    AccountStanding, ActingRole, ActsFor, AppState, CollaborationRequests, DeviceKeyRecord,
-    HubDirectory, KeyDirectory, LookupError, LookupFuture, PageKind, PageStanding, Pages,
-    ProjectFounder, ProjectFounding, ReportedRequest, RequestTermsWords, RequestWords,
-    SignedAnswers, Standing, VoicesOpen,
+    CollaborationRequests, ProjectFounder, ReportedRequest, RequestTermsWords, RequestWords,
 };
-use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::terms::{Part, PartKind, Side, Terms, TermsFields, TermsSignature};
-use ws_protocol::{AccountId, KeyId, UnixTime};
-
-/// The hub clock when a test starts, and its day.
-const START: u64 = 1_800_000_000;
-const TODAY: u32 = 20_833;
-const DAY: u64 = 86_400;
-/// The seed of an organisation, of which the account of seed 3 is an admin.
-const ORGANISATION: u8 = 8;
-
-/// The device key of the account of `seed`.
-fn device(seed: u8) -> SigningKey {
-    SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[seed; 32])
-}
-
-/// A stand-in for the records of the device keys of the seeds 1 to 4, which
-/// are all revoked at one time or not at all, and for the hub clock.
-#[derive(Clone)]
-struct TestKeys {
-    clock: Arc<AtomicU64>,
-    revoked_at: Arc<AtomicU64>,
-    /// Whether every person was suspended after the check of their request.
-    is_suspended: Arc<AtomicBool>,
-}
-
-impl KeyDirectory for TestKeys {
-    fn lock_device_key<'a>(
-        &'a self,
-        _: &'a mut PgConnection,
-        key_id: &'a KeyId,
-    ) -> LookupFuture<'a, Option<DeviceKeyRecord>> {
-        let keys = (1..=4).map(|seed| (seed, device(seed)));
-        let mut known = keys.filter(|(_, key)| KeyId::of(key.verifying_key()) == *key_id);
-        let revoked_at = self.revoked_at.load(SeqCst);
-        let record = known.next().map(|(seed, key)| DeviceKeyRecord {
-            account: account(seed),
-            key: key.verifying_key().as_bytes().to_vec(),
-            revoked_at: (revoked_at != u64::MAX).then(|| UnixTime::from_secs(revoked_at)),
-        });
-        Box::pin(async move { Ok(record) })
-    }
-
-    fn lock_publishing_key<'a>(
-        &'a self,
-        conn: &'a mut PgConnection,
-        _: &'a AccountId,
-        key_id: &'a KeyId,
-    ) -> LookupFuture<'a, Option<DeviceKeyRecord>> {
-        if self.is_suspended.load(SeqCst) {
-            return Box::pin(async { Err(LookupError::Busy) });
-        }
-        self.lock_device_key(conn, key_id)
-    }
-
-    fn device_keys<'a>(
-        &'a self,
-        _: &'a mut PgConnection,
-        _: &'a [KeyId],
-    ) -> LookupFuture<'a, Vec<(KeyId, DeviceKeyRecord)>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    fn hub_clock<'a>(&'a self, conn: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
-        self.peek_hub_clock(conn)
-    }
-
-    fn peek_hub_clock<'a>(&'a self, _: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
-        Box::pin(async move { Ok(UnixTime::from_secs(self.clock.load(SeqCst))) })
-    }
-
-    fn hub_clock_at_least<'a>(
-        &'a self,
-        conn: &'a mut PgConnection,
-        _: UnixTime,
-    ) -> LookupFuture<'a, UnixTime> {
-        self.peek_hub_clock(conn)
-    }
-}
-
-/// A stand-in for the keys of the hub, of which no device key is one.
-struct NoHubKeys;
-
-impl HubDirectory for NoHubKeys {
-    fn answers<'a>(
-        &'a self,
-        _: &'a AppState,
-        _: &'a [KeyId],
-        _: &'a [KeyId],
-    ) -> LookupFuture<'a, SignedAnswers> {
-        Box::pin(async { Err(LookupError::Internal("no test asks for answers")) })
-    }
-
-    fn check_configuration<'a>(&'a self, _: &'a mut PgConnection) -> LookupFuture<'a, ()> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn check_hub_keys(&self, _: &[KeyId], _: UnixTime) -> Result<(), LookupError> {
-        Ok(())
-    }
-
-    fn certified_hub_keys(&self, _: &[KeyId]) -> Vec<KeyId> {
-        Vec::new()
-    }
-}
-
-/// [`TestStanding`], with [`ORGANISATION`] as an organisation.
-struct WithOrganisation;
-
-impl AccountStanding for WithOrganisation {
-    fn lock_standing<'a>(
-        &'a self,
-        conn: &'a mut PgConnection,
-        accounts: &'a [AccountId],
-    ) -> LookupFuture<'a, Vec<Standing>> {
-        Box::pin(async move {
-            let standings = TestStanding.lock_standing(conn, accounts).await?;
-            let standing = |(account_id, standing): (&AccountId, Standing)| {
-                let is_page = *account_id == account(ORGANISATION) && standing == Standing::Active;
-                if is_page {
-                    Standing::Organisation
-                } else {
-                    standing
-                }
-            };
-            Ok(accounts.iter().zip(standings).map(standing).collect())
-        })
-    }
-
-    fn deleted<'a>(
-        &'a self,
-        conn: &'a mut PgConnection,
-        accounts: &'a [AccountId],
-    ) -> LookupFuture<'a, Vec<AccountId>> {
-        TestStanding.deleted(conn, accounts)
-    }
-
-    fn hidden<'a>(
-        &'a self,
-        conn: &'a mut PgConnection,
-        accounts: &'a [AccountId],
-    ) -> LookupFuture<'a, Vec<AccountId>> {
-        TestStanding.hidden(conn, accounts)
-    }
-}
-
-/// The account of seed 3 is an admin of [`ORGANISATION`], and nobody else
-/// has a role.
-struct OneAdmin;
-
-impl ActsFor for OneAdmin {
-    fn holds_role<'a>(
-        &'a self,
-        conn: &'a mut PgConnection,
-        person: &'a AccountId,
-        organisation: &'a AccountId,
-        role: ActingRole,
-    ) -> LookupFuture<'a, bool> {
-        self.acts_for(conn, person, organisation, role)
-    }
-
-    fn acts_for<'a>(
-        &'a self,
-        _: &'a mut PgConnection,
-        person: &'a AccountId,
-        organisation: &'a AccountId,
-        role: ActingRole,
-    ) -> LookupFuture<'a, bool> {
-        let named = (*person, *organisation) == (account(3), account(ORGANISATION));
-        Box::pin(async move { Ok(named && role == ActingRole::Admin) })
-    }
-
-    fn holders<'a>(
-        &'a self,
-        _: &'a mut PgConnection,
-        _: &'a AccountId,
-        _: ActingRole,
-    ) -> LookupFuture<'a, Vec<AccountId>> {
-        Box::pin(async { Ok(vec![account(3)]) })
-    }
-}
-
-/// A stand-in for the page of [`ORGANISATION`], public or not.
-#[derive(Clone, Default)]
-struct OnePage(Arc<AtomicBool>);
-
-impl Pages for OnePage {
-    fn kind(&self) -> PageKind {
-        PageKind::Organisation
-    }
-
-    fn lock_public<'a>(
-        &'a self,
-        _: &'a mut PgConnection,
-        _: &'a AccountId,
-    ) -> LookupFuture<'a, bool> {
-        Box::pin(async move { Ok(self.0.load(SeqCst)) })
-    }
-
-    fn known<'a>(
-        &'a self,
-        _: &'a mut PgConnection,
-        ids: &'a [AccountId],
-    ) -> LookupFuture<'a, Vec<(AccountId, PageStanding)>> {
-        let standing = if self.0.load(SeqCst) {
-            PageStanding::Shown
-        } else {
-            PageStanding::Unverified
-        };
-        let known = ids.iter().filter(|id| **id == account(ORGANISATION));
-        let known = known.map(|id| (*id, standing)).collect();
-        Box::pin(async move { Ok(known) })
-    }
-
-    fn has_member<'a>(
-        &'a self,
-        _: &'a mut PgConnection,
-        _: &'a AccountId,
-        person: &'a AccountId,
-    ) -> LookupFuture<'a, bool> {
-        Box::pin(async move { Ok(*person == account(3)) })
-    }
-}
-
-/// A stand-in for the projects module: the projects it was asked for, each
-/// with its name, its owner and its admin. The first has the id of 32 ones.
-#[derive(Clone, Default)]
-struct TestProjects(Arc<Mutex<Vec<(String, ProjectFounder, ProjectFounder)>>>);
-
-impl TestProjects {
-    fn made(&self) -> Vec<(String, ProjectFounder, ProjectFounder)> {
-        self.0.lock().unwrap().clone()
-    }
-}
-
-impl ProjectFounding for TestProjects {
-    fn found<'a>(
-        &'a self,
-        _: &'a mut PgConnection,
-        name: &'a str,
-        owner: ProjectFounder,
-        other: ProjectFounder,
-    ) -> LookupFuture<'a, [u8; 16]> {
-        let mut made = self.0.lock().unwrap();
-        made.push((name.to_owned(), owner, other));
-        let id = [u8::try_from(made.len()).unwrap() * 0x11; 16];
-        Box::pin(async move { Ok(id) })
-    }
-}
-
-/// The body of a version, whose title and texts carry `number`.
-fn version(number: u32) -> Value {
-    json!({
-        "number": number,
-        "owner": "second",
-        "answer_days": 7,
-        "change_rounds": 2,
-        "public_days": 90,
-        "shares_figures": true,
-        "title": format!(" Spring {number} "),
-        "agreed": "Name the studio.",
-        "parts": [{ "kind": "story", "by": "first", "last_day": TODAY, "shows": "The door." }],
-        "note": format!("Note {number}"),
-    })
-}
-
-/// The envelope of a signature of the person `who`, made with the device key
-/// of `key`, for `side` under `terms`.
-fn envelope((who, key): (u8, u8), side: Side, signed_at: u64, terms: Terms) -> String {
-    let at = UnixTime::from_secs(signed_at);
-    let signature = TermsSignature::new(account(who), side, at, terms);
-    URL_SAFE_NO_PAD.encode(signature.sign(&device(key)).unwrap().as_bytes())
-}
-
-/// The numbers of the versions in a reply.
-fn numbers(terms: &Value) -> Vec<u64> {
-    let versions = terms["versions"].as_array().unwrap();
-    let number = |version: &Value| version["number"].as_u64().unwrap();
-    versions.iter().map(number).collect()
-}
-
-/// The terms of the version `number` in a reply.
-fn terms_of(terms: &Value, number: u32) -> Terms {
-    let versions = terms["versions"].as_array().unwrap();
-    let version = versions.iter().find(|v| v["number"] == number).unwrap();
-    let bytes = URL_SAFE_NO_PAD.decode(version["terms"].as_str().unwrap());
-    Terms::from_bytes(&bytes.unwrap()).unwrap()
-}
-
-/// An accepted request of the account of seed 1 to that of seed 2.
-struct Table {
-    site: Site,
-    keys: TestKeys,
-    page: OnePage,
-    projects: TestProjects,
-    id: String,
-}
-
-impl Table {
-    async fn start(pool: PgPool) -> Self {
-        let keys = TestKeys {
-            clock: Arc::new(AtomicU64::new(START)),
-            revoked_at: Arc::new(AtomicU64::new(u64::MAX)),
-            is_suspended: Arc::default(),
-        };
-        let (page, projects) = (OnePage::default(), TestProjects::default());
-        let (directory, pages, founding) = (keys.clone(), page.clone(), projects.clone());
-        let site = Site::start_with(pool, 4, |state| {
-            state
-                .with_key_directory(directory)
-                .with_hub_directory(NoHubKeys)
-                .with_account_standing(WithOrganisation)
-                .with_acts_for(OneAdmin)
-                .with_pages(pages)
-                .with_extension(VoicesOpen)
-                .with_project_founding(founding)
-        })
-        .await;
-        let id = site.requested(1, 2, 1).await;
-        let accepted = site.answer(2, &id, "accept").await;
-        accepted.assert_status(StatusCode::NO_CONTENT);
-        Self {
-            site,
-            keys,
-            page,
-            projects,
-            id,
-        }
-    }
-
-    async fn write(&self, who: u8, body: Value) -> Reply {
-        let path = format!("/requests/{}/terms", self.id);
-        self.site.tell("POST", account(who), &path, body).await
-    }
-
-    async fn read(&self, who: u8) -> Reply {
-        let path = format!("/requests/{}/terms", self.id);
-        self.site.ask("GET", account(who), &path).await
-    }
-
-    async fn send(&self, who: u8, number: u32, envelope: &str) -> Reply {
-        let path = format!("/requests/{}/signatures", self.id);
-        let body = json!({ "number": number, "signature": envelope });
-        self.site.tell("POST", account(who), &path, body).await
-    }
-
-    /// One of the two sides signs the version `number`, which it reads.
-    async fn sign(&self, who: u8, number: u32) -> Reply {
-        let terms = terms_of(&self.read(who).await.body, number);
-        let side = Side::from_code(who).unwrap();
-        let envelope = envelope((who, who), side, START, terms);
-        self.send(who, number, &envelope).await
-    }
-
-    /// The account of seed 1 writes the version `number`, and both sign it.
-    async fn agree(&self, number: u32) {
-        let written = self.write(1, version(number)).await;
-        written.assert_status(StatusCode::CREATED);
-        for who in [1, 2] {
-            self.sign(who, number).await.assert_status(StatusCode::OK);
-        }
-    }
-}
+use ws_protocol::terms::{Part, PartKind, Side, Terms, TermsFields};
 
 #[sqlx::test(migrations = false)]
 async fn a_version_holds_the_words_of_its_writer_for_both_sides(pool: PgPool) {
@@ -779,6 +414,7 @@ async fn what_both_signed_stays_until_both_accounts_are_gone(pool: PgPool) {
     let accepted = table.site.answer(3, &without_terms, "accept").await;
     accepted.assert_status(StatusCode::NO_CONTENT);
     table.agree(1).await;
+    table.site.attach_figures().await;
     let mut kept = table.read(2).await.body;
     kept["versions"][0]["note"] = json!("");
     table.write(2, version(2)).await;
@@ -797,6 +433,7 @@ async fn what_both_signed_stays_until_both_accounts_are_gone(pool: PgPool) {
             (&request["title"], &request["brief"]),
             (&json!(""), &json!(""))
         );
+        assert_eq!(request.get("figures"), None);
         assert_eq!(received(3).await, json!([]));
         assert_eq!(table.read(2).await.body, kept);
         let refused = table.write(2, version(2)).await;
@@ -805,7 +442,8 @@ async fn what_both_signed_stays_until_both_accounts_are_gone(pool: PgPool) {
     }
     for (rows, count) in [
         (
-            "SELECT count(*) FROM collaborations.requests WHERE title = ''",
+            "SELECT count(*) FROM collaborations.requests
+             WHERE title = '' AND figures IS NULL",
             1,
         ),
         ("SELECT count(*) FROM collaborations.requests", 1),

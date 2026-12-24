@@ -137,6 +137,18 @@ export class Messenger {
      */
     listed(account: string): string[] | undefined;
     /**
+     * The lines in the sealed bytes of `part`, one of the parts of
+     * [`read_index`](Self::read_index), in the form of
+     * [`seal_lines`](Self::seal_lines). A message that this version cannot
+     * show has no text, and no id either if it cannot read it at all.
+     *
+     * # Errors
+     *
+     * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+     * index names, and the errors of messaging section 11.4.
+     */
+    openLines(part: string, sealed: Uint8Array | number[]): string;
+    /**
      * The plaintext, in base64url, of a text message whose `evidence` came
      * from [`process`](Self::process) with `plaintext` `null`: what a report of
      * it shows the hub.
@@ -162,6 +174,16 @@ export class Messenger {
      * An entry that this version cannot read is refused.
      */
     process(entry: string, tree: string | null | undefined, now: bigint): string;
+    /**
+     * What [`write_index`](Self::write_index) made the payload of, for one
+     * that [`RootKey::open_backup`](crate::RootKey::open_backup) verified:
+     * this does not check it again.
+     *
+     * # Errors
+     *
+     * The payload errors of messaging section 11.3.
+     */
+    readIndex(payload: Uint8Array | number[]): string;
     /**
      * Makes the request that removes the devices that have to go and adds
      * those of `packages`, if there are any, or the leave that waits.
@@ -196,6 +218,19 @@ export class Messenger {
      */
     saved(): string;
     /**
+     * Seals as many of `lines`, from the first on, as one part of a backup
+     * holds: a JSON list of `MessageLine` with its `conversation` and its
+     * `place` in it. Returns how many it took, 4 bytes with the high one
+     * first, then the key of the part, 32 bytes, and then what to upload.
+     *
+     * # Errors
+     *
+     * [`InvalidInput`](ErrorCode::InvalidInput) for a line that no backup
+     * holds (messaging section 11.1) and for an empty list, and
+     * [`OverLimit`](ErrorCode::OverLimit) if the first line alone is too long.
+     */
+    sealLines(lines: string): Uint8Array;
+    /**
      * Seals a row of the app's own for the store, bound to its name.
      */
     seal(name: string, text: string): Uint8Array;
@@ -207,6 +242,21 @@ export class Messenger {
      * [`StateCorrupt`](ErrorCode::StateCorrupt).
      */
     unseal(name: string, sealed: Uint8Array | number[]): string;
+    /**
+     * The payload of the index of a backup, for
+     * [`Session::seal_backup`](crate::Session::seal_backup): JSON with the
+     * `account`, `written_at`, `conversations` and `parts`. A conversation is
+     * its `id` and either the account it is `with` or a `group` with a `name`
+     * and the `others`. A part is a `content_id`, a `key` and a `size`.
+     *
+     * # Errors
+     *
+     * [`InvalidInput`](ErrorCode::InvalidInput),
+     * [`Malformed`](ErrorCode::Malformed) for a conversation named twice and
+     * a name that no group can have, and [`OverLimit`](ErrorCode::OverLimit)
+     * for more than one index holds.
+     */
+    writeIndex(index: string): Uint8Array;
 }
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -234,16 +284,20 @@ export interface InitOutput {
     readonly messenger_learn: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly messenger_leave: (a: number, b: number, c: number, d: bigint) => [number, number, number, number];
     readonly messenger_listed: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly messenger_openLines: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly messenger_plaintext: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
     readonly messenger_prepare: (a: number, b: number, c: bigint) => [number, number, number, number];
     readonly messenger_process: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
+    readonly messenger_readIndex: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_refresh: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
     readonly messenger_replaced: (a: number, b: bigint) => [number, number, number, number];
     readonly messenger_request: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_reveal: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly messenger_saved: (a: number) => [number, number, number, number];
     readonly messenger_seal: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly messenger_sealLines: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_unseal: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly messenger_writeIndex: (a: number, b: number, c: number) => [number, number, number, number];
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;

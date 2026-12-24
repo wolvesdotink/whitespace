@@ -1,6 +1,6 @@
 # ws-posts
 
-The posts module: publishing, reading and deleting posts with text, images, video and sound, a creator's posts and the following feed, in the Postgres schema `posts`. A post is the signed envelope of [the post protocol](../../../docs/protocol/posts.md). The hub publishes it by section 12.1, signs a publication record with its media key, and serves both exactly as stored. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, the follow graph through the `FollowGraph`, which the social module implements, the manifests posts name, the display hints of their images and what the scan found of their videos and sound through the `ManifestRecords`, which the media module implements, and the signed directory answers it serves next to posts through the `HubDirectory`, which the directory module implements. It answers other modules through two interfaces of ws-core: `ManifestUsers`, whether a post names a manifest and which manifest a post names, for the media module, and `PublishedPosts`, whether a post id names a published post that is not deleted or withheld for a moderation decision and that everyone reads, and whose it is, for the likes of the social module, and the withholding itself and its lifting, for the moderation module's decisions.
+The posts module: publishing, reading and deleting posts with text, images, video and sound, a creator's posts and the following feed, in the Postgres schema `posts`. A post is the signed envelope of [the post protocol](../../../docs/protocol/posts.md). The hub publishes it by section 12.1, signs a publication record with its media key, and serves both exactly as stored. The module depends on no other module crate and reads no other module's tables. It reads key standing and the hub clock through the `KeyDirectory` of ws-core, which the identity module implements, the follow graph through the `FollowGraph`, which the social module implements, the manifests posts name, the display hints of their images and what the scan found of their videos and sound through the `ManifestRecords`, which the media module implements, and the signed directory answers it serves next to posts through the `HubDirectory`, which the directory module implements. It answers other modules through two interfaces of ws-core: `ManifestUsers`, whether a post names a manifest and which manifest a post names, for the media module, and `PublishedPosts`, whether a post id names a published post that is not deleted or withheld for a moderation decision and that everyone reads, and whose it is, for the likes of the social module, how often it was viewed, for the figures that a sender attaches to a request to work together, and the withholding itself and its lifting, for the moderation module's decisions.
 
 The crate docs (`cargo doc -p ws-posts --open`) hold the full rules. This file is the short version.
 
@@ -42,7 +42,7 @@ Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digit
 - `manifest` is the envelope of the manifest the post names, exactly as the media module accepted it, or null. `display_hints` holds one entry for each original of that manifest, in the manifest's order: `{"original", "width", "height", "blurhash", "dominant_colour": "#rrggbb", "luminance"}`. `delisted` lists the content ids of that manifest's objects the hub delisted (section 16 of the storage protocol), which a viewer does not show and deletes from its cache. See "Posts with images".
 - `GET /posts/withheld/{post_id}`: the answer of `GET /posts/{post_id}` plus `"case_id"`, 32 lowercase hex digits, the case whose decision withholds the post.
 - `POST /posts/views` takes `{"ids": ["…"]}`, 1 to 50 post ids. `GET /posts/views?ids=…,…` takes as many, and `organisation`, and answers `{"counts": [{"id", "views"}]}` for those that are posts of the caller or of the organisation. See "Views".
-- `organisation` and `project`, 32 lowercase hex digits each, stand beside a post that shows on such a page, in every answer. A post on none has neither member. `topic` stands there for a post that has one. `"highlight": true` stands beside a highlight, and no other post has it.
+- `organisation` and `project`, 32 lowercase hex digits each, stand beside a post that shows on such a page, in every answer. A post on none has neither member. `topic` stands there for a post that has one, and `"marked_as_ad": true` for one with [the hub's mark](#the-mark-of-an-advertisement). `"highlight": true` stands beside a highlight, and no other post has it.
 - `GET /posts/highlights/{account}`: the same shape as a creator's posts, with `next_cursor` always null.
 - `PUT /posts/{post_id}/pages` takes `{"organisation": "<id>"|null, "project": "<id>"|null, "on_timeline": true|false}`: the whole answer to where the post shows, so what it leaves out ends.
 - `PUT /posts/{post_id}/topic` takes `{"topic": "<topic>"|null}`. `GET /posts/by-topic/{topic}`: the same shape as a creator's posts.
@@ -386,13 +386,17 @@ The constants of `src/ordering.rs`:
 
 ## Topics
 
-A post has at most one topic of a fixed list, `Topic` in `src/ordering.rs`, or none. Its author says it with the publication or later, and an editor, an admin or an owner of an organisation for a post in its voice. The post keeps its record and its place in every list. The words that the list does not have are refused. A stored word that left the list reads as no topic, and so does one that an app does not know.
+A post has at most one topic of a fixed list, `Topic` in `ws-core`, or none. Its author says it with the publication or later, and an editor, an admin or an owner of an organisation for a post in its voice. The post keeps its record and its place in every list. The words that the list does not have are refused. A stored word that left the list reads as no topic, and so does one that an app does not know.
 
 No signature of the post covers the topic, so a reader takes the hub's word for it. The hub could name another one, or none. It keeps the first choice with the publication request, and no request for a later one.
 
 A moderator's decision can take a topic off a post that it does not fit, with `PublishedPosts::take_topic` on the transaction of the decision. The post stays as it is. `topics_removed` keeps the word, so that nobody gives the post the same topic again while the decision stands, and `PublishedPosts::give_topic` ends that on a reversal. A post that was deleted and is signed anew starts without the refusal. The current sample of explore keeps the post in its place until the next one is drawn, an hour or less.
 
 `GET /posts/by-topic/{topic}` lists the posts of a topic, `newest_first`, for the same readers as explore: a post in a private project is in no topic's list until the project is public. No answer says how many posts a topic has.
+
+## The mark of an advertisement
+
+The label for a paid partnership is the author's, inside the signed post. When a moderator finds that a post is an advertisement without it, `PublishedPosts::mark_as_ad` sets `marked_as_ad` on the transaction of the decision, and every read says so as the hub's word. A post with the label, a withheld and a deleted one get no mark. A reversal takes it off, a deletion clears it, and the orders ignore it. What the author publishes again with the label is another post and starts without it.
 
 ## Search
 
@@ -477,6 +481,7 @@ These are the choices of the first version. The project owner may change any of 
 | Who says the topic (owner decision) | The author, beside the post, at any time. The hub vouches for it | A field of the signed post: a new version of the format in every client, and whoever mistook the topic would have to post again |
 | The topic of an organisation's post (owner decision) | Its editors change it, who also publish and delete there | Owners and admins alone, who say where a post shows: a topic puts it on nobody's page |
 | The topic a moderator took off | Refused for this post, any other one is free | Allowing it: the author undoes the decision with one tap, and a statement of reasons would describe a restriction that is gone. Refusing every topic: more than the decision found wrong |
+| An advertisement without the label | The hub's own mark beside the post, by a moderator's decision | The label itself: the author signs it. Removing the post: see the [moderation module](../moderation/README.md#decisions) |
 | Explore: posts without a topic (owner decision) | They share the places that the large topics leave, one in 13 at least | Places by their number: topics would no longer be drawn equally |
 | Explore: a topic with few posts | No place of its own below ten posts | A place for every topic: its two posts would stand first in every sample of the day. Remembering what earlier samples showed: more state for the same end |
 | Explore: drawn once per period | The hub draws the sample once per period, an hour or less, with a random seed and stores it. A request reads stored rows by position | Per request from a public seed: a poster can pick their place, and every request sorts a day's posts. A seed keyed by a hub secret without a stored sample: keeps the per-request cost and the sliding walk |
@@ -529,7 +534,7 @@ The module adds the section `posts` to the account export of the identity module
 
 | Kind | Data |
 |---|---|
-| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request`, `places`, `topic`, `views`. For an organisation `published_by`, the member who published it, in place of `request` |
+| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request`, `places`, `topic`, `marked_as_ad` where it is true, `views`. For an organisation `published_by`, the member who published it, in place of `request` |
 | `deleted_post` | `post_id`, `seq`, `received_at`, `published_at`, `request` without `body` |
 | `voice_post` | `post_id`, `organisation`, `published_at`: a post the account published in the name of an organisation, with nothing about what became of it |
 

@@ -6,8 +6,8 @@ mod support;
 use support::{Fixture, ManifestSigner, NOW, PROVIDER, hex};
 use ws_crypto::VerifyingKey;
 use ws_ffi::{
-    BlockKind, DraftBlock, DraftFault, DraftImage, DraftSound, DraftVideo, ErrorCode, ObjectCheck,
-    PostDraft, Session, ViewerState, check_post_draft, content_id,
+    BlockKind, DraftBlock, DraftCover, DraftFault, DraftImage, DraftSound, DraftVideo, ErrorCode,
+    ObjectCheck, PostDraft, Session, ViewerState, check_post_draft, content_id,
 };
 use ws_protocol::post::{DirectoryAnswers, KeyStatus, Receipts, SignedPost};
 use ws_protocol::{AccountId, ContentId, UnixTime};
@@ -272,6 +272,11 @@ fn recordings(
         size: 6,
         duration_millis: 900,
         title: "Bells".into(),
+        cover: Some(DraftCover {
+            content_id: content_id(b"a cover"),
+            size: 7,
+            alt_text: "A bell tower.".into(),
+        }),
     };
     video(&mut film);
     sound(&mut tone);
@@ -304,6 +309,11 @@ fn a_video_and_a_sound_are_signed_with_what_the_hub_asks_for() {
         at(0, ErrorCode::Malformed)
     );
     assert_eq!(sound(|s| s.title.clear()), at(1, ErrorCode::Malformed));
+    assert_eq!(sound(|s| s.cover = None), None);
+    assert_eq!(
+        sound(|s| s.cover.as_mut().unwrap().alt_text = "a".repeat(1501)),
+        at(1, ErrorCode::TooLong)
+    );
     assert_eq!(
         sound(|s| s.title = "two\nlines".into()),
         at(1, ErrorCode::InvalidFormat)

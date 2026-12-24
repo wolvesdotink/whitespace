@@ -20,14 +20,14 @@ use sqlx::{PgConnection, PgPool};
 use tokio::sync::Mutex as Gate;
 use tower::ServiceExt;
 use ws_core::{
-    AccountDeleted, AccountKeysChanged, AccountStanding, AppState, Caller, CommentRemoved,
-    ComplaintDecided, DeviceKeyRecord, DeviceRevoked, Dispatcher, DispatcherConfig, Event,
-    ExportSink, KeyDirectory, LookupFuture, Module, ModuleRegistry, OrganisationRemoved,
-    PostRemoved, Problem, ProfileRemoved, PushError, PushKind, PushProvider, PushText,
-    ReportDecided, RequestVerifier, Standing, StoryRemoved, UnverifiedRequest, VerifyFuture, Wake,
-    WakeFuture,
+    AccountDeleted, AccountKeysChanged, AccountStanding, AppState, BlockCheck, Caller,
+    CommentRemoved, ComplaintDecided, DeviceKeyRecord, DeviceRevoked, Dispatcher, DispatcherConfig,
+    Event, ExportSink, KeyDirectory, LookupFuture, MessagePushes, Module, ModuleRegistry,
+    OrganisationRemoved, PostRemoved, Problem, ProfileRemoved, PushError, PushKind, PushProvider,
+    PushText, ReportDecided, RequestVerifier, Standing, StoryRemoved, UnverifiedRequest,
+    VerifyFuture, Wake, WakeFuture,
 };
-use ws_notifications::{Notifications, wake_due};
+use ws_notifications::{MessageTargets, Notifications, wake_due};
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
 struct Accounts;
@@ -280,6 +280,34 @@ fn web(name: &str) -> Value {
     json!({"kind": "web", "endpoint": format!("https://push.example/{name}")})
 }
 
+/// The account 3 blocks the account 2, and nobody else blocks anybody.
+struct Blocks;
+
+impl BlockCheck for Blocks {
+    fn blocked_among<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        others: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        let between = [2, 3].map(|seed| AccountId::from_bytes([seed; 16]));
+        let blocked = |other: &&AccountId| {
+            *other != account && between.contains(other) && between.contains(account)
+        };
+        let blocked = others.iter().filter(blocked).copied().collect();
+        Box::pin(async { Ok(blocked) })
+    }
+
+    fn lock_blocked_between<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _a: &'a AccountId,
+        _b: &'a AccountId,
+    ) -> LookupFuture<'a, [bool; 2]> {
+        not_needed()
+    }
+}
+
 struct Site {
     router: Router,
     pool: PgPool,
@@ -431,6 +459,48 @@ impl Site {
     async fn choose(&self, signer: (u8, u8), choice: Value) -> (StatusCode, Value) {
         self.call("PUT", "push/news", signer, Body::from(choice.to_string()))
             .await
+    }
+
+    /// Chooses with the device `signer` whether messages wake its account.
+    async fn choose_messages(&self, signer: (u8, u8), on: bool) {
+        let choice = json!({"on": on});
+        let answer = self
+            .call(
+                "PUT",
+                "push/messages",
+                signer,
+                Body::from(choice.to_string()),
+            )
+            .await;
+        assert_eq!(answer, (StatusCode::OK, choice));
+    }
+
+    /// A message of the account `sender` for `devices`, and the round after the
+    /// seconds in which a read of the queue still drops its push.
+    async fn message(&self, sender: u8, devices: &[u8]) -> Vec<String> {
+        self.arrived(sender, devices).await;
+        assert_eq!(self.round().await, [""; 0]);
+        self.pauses_end().await;
+        self.round().await
+    }
+
+    async fn arrived(&self, sender: u8, devices: &[u8]) {
+        let devices: Vec<KeyId> = devices.iter().map(|d| device(*d)).collect();
+        let mut conn = self.pool.acquire().await.expect("a connection");
+        let targets = MessageTargets(Box::new(Blocks), Box::new(Standings));
+        let sender = account(sender);
+        let arrived = targets.arrived(&mut conn, &sender, &devices);
+        arrived.await.expect("marks");
+    }
+
+    /// The device reads its queue.
+    async fn reads_queue(&self, name: u8) {
+        let mut conn = self.pool.acquire().await.expect("a connection");
+        let targets = MessageTargets(Box::new(Blocks), Box::new(Standings));
+        targets
+            .read(&mut conn, &device(name))
+            .await
+            .expect("a read");
     }
 
     /// Sets when the next push for news may go out, in minutes from now.
@@ -737,6 +807,7 @@ async fn a_revoked_device_gets_one_last_push_and_leaves_the_export(pool: PgPool)
     assert_eq!(site.round().await, [""; 0]);
     let daily = json!({"when": "daily", "hour": 17});
     site.choose((1, 2), daily.clone()).await;
+    site.choose_messages((1, 2), true).await;
 
     let (mut sink, mut chunks) = ExportSink::channel(8, 1 << 16);
     let header = ws_core::BundleHeader {
@@ -765,11 +836,17 @@ async fn a_revoked_device_gets_one_last_push_and_leaves_the_export(pool: PgPool)
         .collect();
     let target = json!({"device_key_id": "02".repeat(32), "kind": "web"});
     let choice = json!({"news": daily, "told_up_to": 0});
-    let records = [("push_target", target), ("push_choice", choice)].map(|(kind, data)| {
+    let records = [
+        ("push_target", target),
+        ("push_choice", choice),
+        ("message_push_choice", json!({"on": true})),
+    ]
+    .map(|(kind, data)| {
         json!({"type": "record", "section": "notifications", "kind": kind, "data": data})
     });
     assert_eq!(lines, records);
     site.choose((1, 2), json!({"when": "off"})).await;
+    site.choose_messages((1, 2), false).await;
 
     site.answers(Ok(Wake::Taken));
     site.pauses_end().await;
@@ -832,12 +909,15 @@ async fn a_target_ends_with_its_device_its_account_and_its_address(pool: PgPool)
         (status, &body["code"]),
         (StatusCode::CONFLICT, &json!("revoked"))
     );
+    site.choose_messages((2, 4), true).await;
     // The deletion of the account wins over the last push.
     site.deliver([DeviceRevoked::new(&account(2), &device(4))])
         .await;
     site.deliver([AccountDeleted::new(&account(2))]).await;
     assert_eq!(site.round().await, [""; 0]);
-    assert!(!site.has_target((2, 4)).await);
+    let (_, settings) = site.call("GET", "push", (2, 4), Body::empty()).await;
+    assert_eq!(settings["registered"], Value::Null);
+    assert_eq!(settings["messages"], json!(false));
 }
 
 #[sqlx::test(migrations = false)]
@@ -871,7 +951,7 @@ async fn a_target_the_hub_cannot_wake_is_refused(pool: PgPool) {
     let (_, settings) = site.call("GET", "push", (1, 1), Body::empty()).await;
     assert_eq!(
         settings,
-        json!({"kinds": ["web"], "application_server_key": "the-key", "registered": null, "news": {"when": "off"}})
+        json!({"kinds": ["web"], "application_server_key": "the-key", "registered": null, "news": {"when": "off"}, "messages": false})
     );
     let elsewhere = json!({"kind": "web", "endpoint": "https://a.example/"});
     let iphone = json!({"kind": "apple", "token": "00fc"});
@@ -1029,5 +1109,66 @@ async fn a_sign_in_never_waits_for_news(pool: PgPool) {
         .expect("updates");
     assert_eq!(site.round().await, [""; 0]);
     site.deliver([sign_in(3)]).await;
+    assert_eq!(site.round().await, ["news 1"]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_message_wakes_a_device_once_until_it_read_its_queue_or_an_hour_passed(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1), (1, 2), (2, 4), (3, 5), (4, 6)])
+        .await;
+    for signer in [(1, 1), (2, 4), (3, 5)] {
+        site.choose_messages(signer, true).await;
+    }
+    let (_, settings) = site.call("GET", "push", (1, 2), Body::empty()).await;
+    assert_eq!(settings["messages"], json!(true));
+    // Not the sender's own device 4, nor 5, whose account blocks the sender,
+    // nor 6, whose account chose nothing.
+    let woken = site.message(2, &[1, 2, 4, 5, 6]).await;
+    assert_eq!(woken, ["news 1", "news 2"]);
+    assert_eq!(site.message(2, &[1, 2]).await, [""; 0]);
+    site.reads_queue(1).await;
+    assert_eq!(site.message(2, &[1, 2]).await, ["news 1"]);
+    sqlx::query("UPDATE notifications.push_targets SET message_next = now()")
+        .execute(&site.pool)
+        .await
+        .expect("updates");
+    assert_eq!(site.message(2, &[1, 2]).await, ["news 1", "news 2"]);
+
+    // A device that reads at once, as one that shows the conversation, gets
+    // none, nor does one whose account turned it off meanwhile.
+    site.reads_queue(1).await;
+    site.reads_queue(2).await;
+    site.arrived(2, &[1, 2]).await;
+    site.reads_queue(1).await;
+    site.pauses_end().await;
+    assert_eq!(site.round().await, ["news 2"]);
+    site.arrived(2, &[1]).await;
+    site.choose_messages((1, 2), false).await;
+    site.pauses_end().await;
+    assert_eq!(site.round().await, [""; 0]);
+    assert_eq!(site.message(2, &[1, 2]).await, [""; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn reading_messages_drops_no_push_for_a_sign_in_or_for_news(pool: PgPool) {
+    let site = Site::start(pool).await;
+    site.devices(&[(1, 1)]).await;
+    site.choose_messages((1, 1), true).await;
+    site.arrived(2, &[1]).await;
+    site.deliver([sign_in(3)]).await;
+    site.reads_queue(1).await;
+    site.pauses_end().await;
+    assert_eq!(site.round().await, ["news 1"]);
+
+    site.pauses_end().await;
+    site.choose((1, 1), json!({"when": "as_it_happens"})).await;
+    site.arrived(2, &[1]).await;
+    site.deliver([removal(1, 1)]).await;
+    site.next_news(0).await;
+    // Marks the device for the news, and sends nothing yet.
+    assert_eq!(site.round().await, [""; 0]);
+    site.reads_queue(1).await;
+    site.pauses_end().await;
     assert_eq!(site.round().await, ["news 1"]);
 }

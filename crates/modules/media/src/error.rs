@@ -196,11 +196,13 @@ pub enum Code {
     /// `attachment_not_found`: the hub keeps no attachment of the caller with
     /// this id.
     AttachmentNotFound,
+    /// `backup_not_found`: the account keeps no backup of this device.
+    BackupNotFound,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 59] = [
+    pub const ALL: [Self; 60] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -260,6 +262,7 @@ impl Code {
         Self::PictureRemoved,
         Self::NotAMember,
         Self::AttachmentNotFound,
+        Self::BackupNotFound,
     ];
 
     /// The codes of a scan's refusal, which the store keeps as verdicts:
@@ -355,6 +358,7 @@ impl Code {
             Self::PictureRemoved => "picture_removed",
             Self::NotAMember => "not_a_member",
             Self::AttachmentNotFound => "attachment_not_found",
+            Self::BackupNotFound => "backup_not_found",
         }
     }
 
@@ -369,8 +373,8 @@ impl Code {
     /// check. Objects the provider does not hold, a full account and a
     /// deleted manifest id are 409: the hub's records rule them out until
     /// something changes, and so does a scan that has not ended. Too many
-    /// uploads at once is 429, an unknown manifest, scan, attachment, delist list
-    /// or relayed photo 404, and so is a hub without the relay, a
+    /// uploads at once is 429, an unknown manifest, scan, attachment, backup, delist
+    /// list or relayed photo 404, and so is a hub without the relay, a
     /// hub without hosted storage or a provider that is not ready 503, as is a
     /// scan the hub gave up, and a deleted account 410.
     pub const fn status(self) -> StatusCode {
@@ -429,7 +433,8 @@ impl Code {
             | Self::ScanNotFound
             | Self::NotFound
             | Self::RelayOff
-            | Self::AttachmentNotFound => StatusCode::NOT_FOUND,
+            | Self::AttachmentNotFound
+            | Self::BackupNotFound => StatusCode::NOT_FOUND,
             Self::HostedStorageOff | Self::Unavailable | Self::ScanFailed => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
@@ -526,6 +531,14 @@ impl Failure {
         match Code::from_protocol(error) {
             Some(code) => Self::refuse(code, "The manifest does not verify."),
             None => Self::Internal("a protocol error the hub cannot meet"),
+        }
+    }
+
+    /// A refusal for a protocol error met while reading a sealed index.
+    pub(crate) fn backup(error: ws_protocol::Error) -> Self {
+        match Code::from_protocol(error) {
+            Some(code) => Self::refuse(code, "The hub cannot read the open part of the index."),
+            None => Self::Internal("a protocol error a sealed index cannot give"),
         }
     }
 

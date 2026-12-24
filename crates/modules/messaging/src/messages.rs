@@ -3,7 +3,7 @@
 use tokio::sync::Semaphore;
 use ws_core::{AppState, Caller};
 use ws_mls::{HubError, HubGroup};
-use ws_protocol::{AccountId, TaggedFields};
+use ws_protocol::{AccountId, KeyId, TaggedFields};
 
 use crate::error::{Code, Failure};
 use crate::groups::{self, GroupId};
@@ -83,6 +83,12 @@ pub async fn send(
     let kind = EntryKind::Message;
     let to = queues::recipients(&mut tx, &group, kind, &own).await?;
     let id = queues::put(&mut tx, &group, kind, message, None, Some(caller), &to).await?;
+    let devices = to.iter().map(|id| <[u8; 32]>::try_from(&id[..]));
+    let devices = devices.map(|id| id.map(KeyId::from_bytes));
+    let devices = devices.collect::<Result<Vec<_>, _>>();
+    let devices = devices.map_err(|_| Failure::Internal("a stored device key id is broken"))?;
+    let pushes = store::pushes(state)?;
+    pushes.arrived(&mut tx, &account, &devices).await?;
     let tag = |received_at| {
         let fields = TaggedFields {
             sender: caller.account(),

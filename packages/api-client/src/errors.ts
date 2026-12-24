@@ -469,9 +469,10 @@ export const mediaProblemCodes = [
   "picture_removed",
   "not_a_member",
   "attachment_not_found",
+  "backup_not_found",
 ] as const;
 
-/** A `code` of the media module, for `POST /media/grants`, `/media/manifests/...`, `/media/scans/...`, `/media/nodes`, `/media/attachments` and the relay. */
+/** A `code` of the media module, for `POST /media/grants`, `/media/manifests/...`, `/media/scans/...`, `/media/nodes`, `/media/attachments`, `/media/backups` and the relay. */
 export type MediaProblemCode = (typeof mediaProblemCodes)[number];
 
 /**
@@ -803,6 +804,7 @@ export const collaborationProblemCodes = [
   "invalid_title",
   "invalid_brief",
   "account_deleted",
+  "post_not_found",
   "not_reachable",
   "asked_recently",
   "request_open",
@@ -816,6 +818,12 @@ export const collaborationProblemCodes = [
   "terms_changed",
   "version_limit_reached",
   "last_day_passed",
+  "part_not_found",
+  "draft_not_found",
+  "draft_waits",
+  "draft_changed",
+  "no_rounds_left",
+  "draft_used",
   "page_not_public",
   "over_limit",
   "unknown_version",

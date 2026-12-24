@@ -2576,8 +2576,16 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     "PUT /posts/{post_id}",
     "PUT /posts/{post_id}/pages",
     "PUT /posts/{post_id}/topic",
+    // The figures of a post in a request to work together: everyone read it when
+    // its author attached them, as the test below asks.
+    "GET /collaborations/requests/received",
+    "GET /collaborations/requests/sent",
+    "POST /collaborations/requests",
     // A highlight stands in no project.
     "GET /posts/highlights/{account}",
+    // A draft that nobody published, for the two sides of its request.
+    "GET /collaborations/requests/{id}/drafts/{draft}",
+    "POST /collaborations/requests/{id}/drafts",
     // What the caller wrote, liked or reported, or a decision about it.
     "DELETE /social/post-likes/{post_id}",
     "GET /comments/mine",
@@ -2774,7 +2782,33 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
         "UPDATE posts.posts SET author_left = false",
     )
     .await;
-    run(site.setup.state.pool(), PRIVATE).await;
+    // Its author attaches its figures to a request while everyone reads it.
+    let from = json!({"requests_from": "everyone"});
+    worked(
+        &tell(
+            setup,
+            &member,
+            "PUT",
+            "/collaborations/requests-from",
+            &from,
+        )
+        .await,
+    );
+    let asked = json!({"account": id(&member), "title": "Moss", "brief": "Ten photos.",
+                       "creation_key": "0a".repeat(16), "figures": {"post_ids": [post]}});
+    for (sql, status) in [
+        (PUBLIC, StatusCode::CREATED),
+        (PRIVATE, StatusCode::NOT_FOUND),
+    ] {
+        run(
+            site.setup.state.pool(),
+            "DELETE FROM collaborations.requests",
+        )
+        .await;
+        run(site.setup.state.pool(), sql).await;
+        let sent = tell(setup, &author, "POST", "/collaborations/requests", &asked).await;
+        assert_eq!(sent.status, status, "{:?}", sent.body);
+    }
 
     // Its author reads who likes it and who wrote under it until they leave.
     let likers = format!("{like}/likers");
@@ -3497,7 +3531,14 @@ async fn refused_to(
             let body = body.as_deref().unwrap_or_default();
             for by in others {
                 let request = site.setup.signed(by, &method.to_uppercase(), &at, body);
-                not_acting(&site.setup.send(request).await);
+                let reply = site.setup.send(request).await;
+                // The directory lists people, so nothing in it takes an
+                // organisation.
+                if route.starts_with("/collaborations/directory") {
+                    refused(&reply, 400, "malformed");
+                } else {
+                    not_acting(&reply);
+                }
             }
             asked += 1;
         }
@@ -3631,20 +3672,27 @@ async fn an_organisation_and_a_person_ask_each_other_to_work_together(pool: PgPo
     join(setup, owner, &admin, &path(&org), "admin").await;
     join(setup, owner, &editor, &path(&org), "editor").await;
     let requests = "/collaborations/requests";
+    let (unread, draft) = post_by(setup, &org, person, "The door.");
+    let draft: Value = serde_json::from_str(&draft).unwrap();
     let words = |to: &Device| {
         json!({
+            "part": 0, "post": draft["post"],
             "account": id(to), "title": "A walk", "brief": "Come alone.",
             "creation_key": "0a".repeat(16), "requests_from": "everyone",
             "number": 1, "owner": "first", "answer_days": 7, "change_rounds": 2,
-            "public_days": 90, "shares_figures": false, "agreed": "", "note": "",
+            "public_days": 90, "shares_figures": false, "agreed": "", "note": "Later.",
             "parts": [{"kind": "post", "by": "first", "shows": "The door.", "last_day": 20_833}],
         })
     };
     let (theirs, unknown) = (id(person), "0e".repeat(16));
-    let filled = [("{account}", theirs.as_str()), ("{id}", &unknown)];
+    let filled = [
+        ("{account}", theirs.as_str()),
+        ("{id}", &unknown),
+        ("{draft}", unread.trim_start_matches("/posts/")),
+    ];
     let below = ("/collaborations", &filled[..]);
     let asked = refused_to(&site, &org, [&editor, person], below, &words(person)).await;
-    assert_eq!(asked, 12);
+    assert_eq!(asked, 21);
 
     // Whoever chose nothing takes requests from an organisation while its page
     // is public, and none from its admin.

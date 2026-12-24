@@ -168,7 +168,8 @@ fn db(secs: u64) -> i64 {
 }
 
 /// The stand-in verifier: `Whitespace-Signature: test <account>` signs as
-/// `account`. No header is `missing_signature`, anything else is
+/// `account`, with [`REQUEST_KEY_ID`], or with a key id of 32 times the byte
+/// `xx` after `/xx`. No header is `missing_signature`, anything else is
 /// `bad_signature`.
 pub struct TestVerifier;
 
@@ -188,6 +189,8 @@ impl RequestVerifier for TestVerifier {
                 return Err(refuse("missing_signature"));
             };
             let text = String::from_utf8(header).unwrap_or_default();
+            let (text, device) = text.split_once('/').unwrap_or((&text, "5a"));
+            let device = u8::from_str_radix(device, 16).map_err(|_| refuse("bad_signature"))?;
             let account = text
                 .strip_prefix("test ")
                 .filter(|rest| rest.len() == 32)
@@ -200,7 +203,7 @@ impl RequestVerifier for TestVerifier {
                 .ok_or_else(|| refuse("bad_signature"))?;
             Ok(Caller::new(
                 AccountId::from_bytes(account),
-                KeyId::from_bytes(REQUEST_KEY_ID),
+                KeyId::from_bytes([device; 32]),
             ))
         })
     }

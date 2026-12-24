@@ -93,7 +93,8 @@ pub(crate) async fn complain(
                  FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
                  WHERE d.case_id = $1 AND NOT d.untold AND (c.author = $2 OR c.organisation = ANY($3) OR c.project = ANY($3))
                    AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
-                        OR d.fields <> '{}' OR d.topic IS NOT NULL OR d.terrorist OR d.outcome = 'warned')",
+                        OR d.fields <> '{}' OR d.topic IS NOT NULL OR d.terrorist
+                        OR d.outcome IN ('warned', 'marked_as_ad'))",
             )
             .bind(&case_id[..])
             .bind(&complainant.as_bytes()[..])
@@ -359,7 +360,7 @@ async fn decide_complaint_once(
         (
             ComplaintOutcome::Reversed,
             Party::Reporter,
-            Outcome::Removed | Outcome::TopicRemoved | Outcome::Warned,
+            Outcome::Removed | Outcome::TopicRemoved | Outcome::MarkedAsAd | Outcome::Warned,
             _,
         ) => {
             return Err(Failure::refuse(
@@ -392,6 +393,10 @@ async fn decide_complaint_once(
             if let (Named::Post(id), Some(topic)) = (&content.named, topic) {
                 with.posts.give_topic(&mut tx, id, topic).await?;
             }
+            None
+        }
+        (ComplaintOutcome::Reversed, Party::Author, Outcome::MarkedAsAd, None) => {
+            with.mark_as_ad(&mut tx, &content, false).await?;
             None
         }
         // An author's complaint is against a removal that withheld the
