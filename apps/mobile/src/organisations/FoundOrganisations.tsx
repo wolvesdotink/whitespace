@@ -1,6 +1,6 @@
 import { Panel } from "@whitespace/ui";
 import { useIsFocused } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { type FocusTarget, refocus } from "../components/focus";
 import { type EntriesWords, PagedEntries } from "../components/PagedEntries";
@@ -13,40 +13,30 @@ import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
+import { type SearchText, useFoundList } from "../state/useFoundList";
 import type { FoundOrganisation } from "./api";
 import { organisationPageHref } from "./routes";
 
+const SAID = { found: "organisationSearch.announce", empty: "organisationSearch.empty" } as const;
 const WORDS: EntriesWords = {
   loading: "organisationSearch.loading",
-  empty: "organisationSearch.empty",
+  empty: SAID.empty,
   rule: "organisationSearch.rule",
   more: "organisations.more",
   loadingMore: "organisations.loadingMore",
 };
 
-/**
- * The organisations with a public page whose name matches `query`, read when
- * it mounts and dropped when it leaves the screen. Another search takes
- * another `key`.
- */
-export function FoundOrganisations({ api, query }: { api: AccountApi; query: string }) {
+/** The organisations with a public page whose name matches `search`. */
+export function FoundOrganisations({ api, search }: { api: AccountApi; search: SearchText }) {
   const intl = useIntl();
-  const { announcer } = storesFor(api);
-  const [stop] = useState(() => new AbortController());
-  const [list] = useState(
-    () =>
+  const make = useCallback(
+    (signal: AbortSignal) =>
       new PagedList<FoundOrganisation>((cursor) =>
-        api.organisations.search(query, cursor, stop.signal),
+        api.organisations.search(search.query, cursor, signal),
       ),
+    [api, search],
   );
-  useEffect(() => {
-    void list.load().then(() => {
-      const { first, items } = list.getSnapshot();
-      if (stop.signal.aborted || first.kind !== "ready") return;
-      announcer.say(items.length === 0 ? WORDS.empty : "organisationSearch.announce");
-    });
-    return () => stop.abort();
-  }, [list, stop, announcer]);
+  const list = useFoundList(storesFor(api).announcer, make, SAID);
   return (
     <Section title={intl.formatMessage({ id: "organisations.title" })}>
       <PagedEntries list={list} words={WORDS} testID="found-organisations">

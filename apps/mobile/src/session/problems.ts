@@ -883,7 +883,7 @@ export function problemOfSignIn(
   }
 }
 
-/** What an error from `GET /profiles/search` means. */
+/** What an error from a search means. */
 export function searchProblemOf(error: ApiError): Problem {
   if (error.kind === "problem" && error.status === 400) {
     if (error.is("query_too_short")) return { kind: "query_too_short" };

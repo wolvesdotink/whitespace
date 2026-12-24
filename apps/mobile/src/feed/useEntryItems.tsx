@@ -20,13 +20,16 @@ import { type FeedEntry, storesFor } from "../state/accountStores";
  * and the report. Only a verified post can be liked: its id is the post the
  * person reads. `menuOf` is what the menu of another account's post offers
  * besides the report, if anything. The account decides about the comments on
- * posts by `voice`, an organisation it is an editor of or above.
+ * posts by `voice`, an organisation it is an editor of or above. With
+ * `unnamed`, no post has a like control, whose signed request names the
+ * posts: the hub would learn who searched for them.
  */
 export function useEntryItems(
   api: AccountApi,
   entries: readonly FeedEntry[],
   menuOf?: (post: { id: string; author: string }) => PostMenuProps,
   voice?: string,
+  unnamed = false,
 ): readonly TimelineItem[] {
   const intl = useIntl();
   const linkTo = useLinkTo();
@@ -34,9 +37,9 @@ export function useEntryItems(
   const likeable = useMemo(
     () =>
       entries
-        .filter(({ post }) => post.kind === "text" && post.author !== api.account)
+        .filter(({ post }) => !unnamed && post.kind === "text" && post.author !== api.account)
         .map((entry) => entry.id),
-    [entries, api],
+    [entries, api, unnamed],
   );
   useShownPosts(likes, likeable);
   return useMemo(
@@ -56,7 +59,7 @@ export function useEntryItems(
           byline,
           menu: (
             <>
-              {!own && <LikeControl store={likes} postId={id} />}
+              {!own && !unnamed && <LikeControl store={likes} postId={id} />}
               <CommentsLink
                 postId={id}
                 author={post.author}
@@ -75,6 +78,6 @@ export function useEntryItems(
           ),
         });
       }),
-    [entries, intl, linkTo, likes, api, menuOf, voice],
+    [entries, intl, linkTo, likes, api, menuOf, voice, unnamed],
   );
 }

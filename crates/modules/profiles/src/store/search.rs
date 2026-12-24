@@ -152,9 +152,7 @@ pub(crate) async fn search(
     if !can_be_handle_prefix(&prefix) {
         prefix.clear();
     }
-    let words = name_tsquery(&mut conn, query)
-        .await?
-        .map_err(refused_query)?;
+    let words = name_tsquery(&mut conn, query).await?;
 
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut batch = i64::from(limit) + 1;

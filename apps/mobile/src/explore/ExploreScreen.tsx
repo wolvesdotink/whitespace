@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import type { FocusTarget } from "../components/focus";
+import { OrderButtons } from "../components/OrderButtons";
 import { useEntryItems } from "../feed/useEntryItems";
 import { useDropGone } from "../page/LikeControl";
 import { listMore, listStatus } from "../page/lists";
@@ -17,18 +18,29 @@ import {
   useLeaveOut,
   useSnapshot,
 } from "../state/accountStores";
+import type { SearchText } from "../state/useFoundList";
+import { useFoundPosts } from "./useFoundPosts";
 
 const EXPLORE_LABELS = {
   loading: "timeline.loading",
   loadingMore: "timeline.loadingMore",
   loadMore: "explore.loadMore",
 } as const;
+const SEARCH_LABELS = { ...EXPLORE_LABELS, loading: "postSearch.loading" } as const;
+
+const ORDERS = [
+  ["newest", "postSearch.sortNewest"],
+  ["oldest", "postSearch.sortOldest"],
+] as const;
 
 /**
- * The Explore tab: search for people at the top, and under it a sample of
- * recent posts. While search results show, the sample is hidden so the
- * screen does not jump under a person who is reading results. One tree:
- * the search form stays mounted when a search starts or ends.
+ * The Explore tab: the search at the top, and under it a sample of recent
+ * posts. While a search shows, the posts it found stand in place of the
+ * sample, so the screen does not jump under a person who is reading results.
+ * One tree: the search form stays mounted when a search starts or ends.
+ *
+ * What was found stays out of signed requests, the views and the likes: they
+ * name the posts, and would tell the hub who searched.
  */
 export function ExploreScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
@@ -36,11 +48,14 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
   const focused = useIsFocused();
   const { images, likes, seen, blockStore } = storesFor(api);
   const start = useRef<FocusTarget>(null);
-  const [searching, setSearching] = useState(false);
+  const [search, setSearch] = useState<SearchText | null>(null);
+  const searching = search !== null;
 
   const [list] = useState(() => entryList(api, api.readExplore, blockStore));
   useLeaveOut(blockStore, list, entryAuthor);
   const snapshot = useSnapshot(list);
+  const found = useFoundPosts(api, search);
+  const foundSnapshot = useSnapshot(found.list);
 
   useEffect(() => {
     void list.load();
@@ -48,8 +63,10 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
 
   // The focused control left with its post only where the sample shows.
   useDropGone(likes, list, focused && !searching, start);
+  useDropGone(likes, found.list, focused && searching, start);
 
   const items = useEntryItems(api, snapshot.items);
+  const foundItems = useEntryItems(api, foundSnapshot.items, undefined, undefined, true);
 
   const sampleHeading = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
@@ -66,29 +83,59 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
     </View>
   );
 
+  const foundHeading = (
+    <View style={{ gap: theme.space.sm }}>
+      <Text variant="title" level={2}>
+        {intl.formatMessage({ id: "postSearch.heading" })}
+      </Text>
+      {(foundSnapshot.first.kind !== "ready" || foundItems.length > 0) && (
+        <OrderButtons orders={ORDERS} chosen={found.order} onChoose={found.setOrder} />
+      )}
+    </View>
+  );
+  const rule =
+    found.order === "newest" ? ("postSearch.ruleNewest" as const) : "postSearch.ruleOldest";
+  const shown = searching
+    ? {
+        testID: "found-posts",
+        list: found.list,
+        items: foundItems,
+        rule: intl.formatMessage({ id: rule }),
+        label: intl.formatMessage({ id: "postSearch.label" }),
+        empty: { title: intl.formatMessage({ id: "postSearch.empty" }) },
+        status: listStatus(foundSnapshot, found.list, intl, SEARCH_LABELS),
+        more: listMore(foundSnapshot, found.list, intl, SEARCH_LABELS),
+        refreshing: foundSnapshot.refreshing,
+      }
+    : {
+        testID: "explore-sample",
+        list,
+        items,
+        rule: intl.formatMessage({ id: "explore.rule" }),
+        label: intl.formatMessage({ id: "explore.label" }),
+        empty: { title: intl.formatMessage({ id: "explore.empty" }) },
+        status: listStatus(snapshot, list, intl, EXPLORE_LABELS),
+        more: listMore(snapshot, list, intl, EXPLORE_LABELS),
+        refreshing: snapshot.refreshing,
+        onSeen: (id: string) => seen.saw("posts", id),
+      };
+  const { list: current, refreshing, ...props } = shown;
+
   return (
     <Timeline
-      testID="explore-sample"
+      {...props}
       images={{ store: images, active: focused }}
-      onSeen={(id) => seen.saw("posts", id)}
       startRef={start}
-      header={<SearchPeople api={api} onActive={setSearching} idle={sampleHeading} />}
-      items={searching ? [] : items}
-      rule={searching ? "" : intl.formatMessage({ id: "explore.rule" })}
-      label={intl.formatMessage({ id: "explore.label" })}
+      header={
+        <SearchPeople
+          api={api}
+          onSearch={setSearch}
+          below={searching ? foundHeading : sampleHeading}
+        />
+      }
       readMore={intl.formatMessage({ id: "feed.readMore" })}
       showLess={intl.formatMessage({ id: "feed.showLess" })}
-      {...(!searching && {
-        empty: { title: intl.formatMessage({ id: "explore.empty" }) },
-      })}
-      status={searching ? { kind: "ready" } : listStatus(snapshot, list, intl, EXPLORE_LABELS)}
-      more={searching ? { kind: "end" } : listMore(snapshot, list, intl, EXPLORE_LABELS)}
-      refresh={{
-        refreshing: !searching && snapshot.refreshing,
-        onRefresh: () => {
-          if (!searching) void list.refresh();
-        },
-      }}
+      refresh={{ refreshing, onRefresh: () => void current.refresh() }}
     />
   );
 }

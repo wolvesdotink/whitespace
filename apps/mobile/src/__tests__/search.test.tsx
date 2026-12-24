@@ -2,8 +2,10 @@ import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { ExploreScreen } from "../explore/ExploreScreen";
 import { isolate } from "../i18n/isolate";
-import { deferred, memoryApi, profileOf, type World } from "../testing/memoryApi";
-import { type Look, renderScreens } from "../testing/screens";
+import { deferred, memoryApi, profileOf, textPost, type World } from "../testing/memoryApi";
+import { type Look, renderScreens, showRows, turnApp } from "../testing/screens";
+
+jest.mock("../members/offered", () => ({ PROJECTS_OFFERED: true }));
 
 const en = MESSAGES.en;
 const de = MESSAGES.de;
@@ -32,12 +34,20 @@ function SearchScreen() {
 async function renderSearch(w: Partial<World> = world(), look: Look = {}) {
   const memory = memoryApi(w, { pageSize: 2 });
   currentApi = memory.api;
-  // Else the outcome of the search for organisations follows that for people.
+  // Else the outcomes of the other searches follow that for people.
   if (w.organisations === undefined)
     jest.spyOn(memory.api.organisations, "search").mockReturnValue(new Promise(() => {}));
+  if (w.projects === undefined)
+    jest.spyOn(memory.api.projects, "search").mockReturnValue(new Promise(() => {}));
+  if (w.posts === undefined)
+    jest.spyOn(memory.api, "searchPosts").mockReturnValue(new Promise(() => {}));
   await renderScreens(
     memory.api,
-    { index: SearchScreen, "organisation-page/[organisation]": () => null },
+    {
+      index: SearchScreen,
+      "organisation-page/[organisation]": () => null,
+      "project-page/[project]": () => null,
+    },
     "/",
     look,
   );
@@ -156,6 +166,73 @@ describe("organisations", () => {
     expect(asked.mock.calls[0]?.[2].aborted).toBe(true);
     await fireEvent.press(await screen.findByRole("link", { name }));
     expect(screen).toHavePathname(`/organisation-page/${E}`);
+  });
+});
+
+describe("projects", () => {
+  it("stand with their descriptions in the order the person chooses, and lead to the public page", async () => {
+    const project = { members: [], invitations: [], isPublic: true };
+    const memory = await renderSearch({
+      ...world(),
+      projects: new Map([
+        [D, { ...project, name: "Ada newer", description: "Bridges." }],
+        [E, { ...project, name: "Ada older", description: "Tunnels." }],
+        [C, { ...project, name: "Ada secret", description: "", isPublic: false }],
+      ]),
+    });
+    await search("ada");
+    const names = () =>
+      screen.getAllByText(/^Ada (newer|older|secret)$/).map((n) => n.props["children"]);
+    await screen.findByText("Bridges.");
+    expect(names()).toEqual(["Ada newer", "Ada older"]);
+    expect(screen.getByText(en["projectSearch.ruleNewest"])).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: en["projectSearch.sortOldest"] }));
+    expect(await screen.findByText(en["projectSearch.ruleOldest"])).toBeOnTheScreen();
+    expect(names()).toEqual(["Ada older", "Ada newer"]);
+    expect(memory.count("GET /profiles/search")).toBe(1);
+    await fireEvent.press(screen.getByRole("link", { name: /Ada older/ }));
+    expect(screen).toHavePathname(`/project-page/${E}`);
+  });
+});
+
+describe("posts", () => {
+  const id = (letter: string) => `01${letter.repeat(64)}`;
+  const posts = new Map(
+    [B, C, D].map((author, at) => [
+      author,
+      [textPost(id(author.charAt(0)), author, `Fern ${at}`, 1_800_000_000 + at)],
+    ]),
+  );
+  const shown = () => screen.queryAllByText(/^Fern \d$/).map((post) => post.props["children"]);
+
+  it("stand in place of the sample in the order the person chooses, without those of blocked accounts", async () => {
+    await renderSearch({ ...world(), posts, blocked: [D] });
+    await search("fern");
+    expect(await screen.findByText(en["postSearch.ruleNewest"])).toBeOnTheScreen();
+    expect(screen.queryByText(en["explore.heading"])).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: en["explore.loadMore"] }));
+    expect(await screen.findByText("Fern 0")).toBeOnTheScreen();
+    expect(shown()).toEqual(["Fern 1", "Fern 0"]);
+    await fireEvent.press(screen.getByRole("button", { name: en["postSearch.sortOldest"] }));
+    expect(await screen.findByText(en["postSearch.ruleOldest"])).toBeOnTheScreen();
+    expect(shown()).toEqual(["Fern 0", "Fern 1"]);
+    await search("moss");
+    expect(await screen.findByText(en["postSearch.empty"])).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["postSearch.sortOldest"] })).toBeNull();
+  });
+
+  it("send no signed request that names them, which would tell the hub who searched", async () => {
+    const memory = await renderSearch({ ...world(), posts });
+    const before = memory.requests.length;
+    await search("fern");
+    await screen.findByTestId("found-posts");
+    expect(shown()).toEqual(["Fern 2", "Fern 1"]);
+    await showRows("found-posts", 0, 1, { shown: 100, covers: 100, ms: 1000 });
+    await turnApp("background");
+    await turnApp("active");
+    const unsigned = /^GET \/(profiles|posts\/search|projects\/search|organisations\/search)/;
+    expect(memory.requests.slice(before).filter((sent) => !unsigned.test(sent))).toEqual([]);
+    expect(screen.queryByRole("button", { name: en["like.toggle"] })).toBeNull();
   });
 });
 

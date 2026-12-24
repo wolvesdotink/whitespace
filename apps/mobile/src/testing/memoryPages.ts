@@ -16,7 +16,13 @@ import type {
   Role as OrganisationRole,
   OrganisationsApi,
 } from "../organisations/api";
-import type { Project, Role as ProjectRole, ProjectsApi, PublicProject } from "../projects/api";
+import type {
+  FoundProject,
+  Project,
+  Role as ProjectRole,
+  ProjectsApi,
+  PublicProject,
+} from "../projects/api";
 import type { Outcome } from "../session/controller";
 import type { PageKind } from "../session/problems";
 import type { Page } from "../state/pagedList";
@@ -258,6 +264,22 @@ export function memoryProjects(
       const { name, description, links = [], archived = false } = stored;
       const manages = managedBy(hub.own, stored);
       return { ok: true, value: { name, description, links, archived, manages } };
+    },
+    search: async (query, order, cursor) => {
+      hub.requests.push(`GET /projects/search?q=${query}&sort=${order}`);
+      const answer = await queued<Page<FoundProject>>("search");
+      // The test stores them newest first.
+      const found = [...pages].flatMap(([id, { name, description, isPublic }]) =>
+        isPublic && name.toLowerCase().includes(query.toLowerCase())
+          ? [{ id, name, description }]
+          : [],
+      );
+      return (
+        answer ?? {
+          ok: true,
+          value: hub.page(order === "newest" ? found : found.reverse(), cursor),
+        }
+      );
     },
   };
 }

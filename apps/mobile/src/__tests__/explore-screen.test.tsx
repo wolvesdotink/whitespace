@@ -129,6 +129,8 @@ describe("explore sample", () => {
     await fireEvent.press(screen.getByRole("button", { name: en["search.go"] }));
     await screen.findByTestId("search-results");
     expect(screen.queryByText("Post by Bob")).toBeNull();
+    // Nobody can make a project public yet.
+    expect(memory.count("GET /projects/search")).toBe(0);
     await fireEvent.changeText(screen.getByLabelText(en["search.label"]), "");
     expect(screen.getByText("Post by Bob")).toBeOnTheScreen();
     expect(memory.requests.filter((r) => r.startsWith("GET /posts/explore")).length).toBe(before);

@@ -6,7 +6,6 @@ use ws_core::{AccountStanding, Page, Position, name_tsquery};
 
 use crate::error::Failure;
 use crate::store::with_open_owner;
-use crate::text::refused_search;
 
 /// The cursor prefix of the matches of a search.
 pub(crate) const CURSOR: char = 's';
@@ -26,9 +25,7 @@ pub(crate) async fn search(
     limit: usize,
 ) -> Result<Page<Match>, Failure> {
     let mut conn = pool.acquire().await?;
-    let words = name_tsquery(&mut conn, text)
-        .await?
-        .map_err(refused_search)?;
+    let words = name_tsquery(&mut conn, text).await?;
     if words.is_empty() {
         return Ok(Page {
             items: Vec::new(),

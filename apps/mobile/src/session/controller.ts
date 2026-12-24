@@ -312,6 +312,9 @@ export type WithheldComment =
   | { readonly kind: "unverified" };
 
 /** A page of search results, as `GET /profiles/search` answers. */
+/** The orders of a search of projects or posts. */
+export type SearchOrder = "newest" | "oldest";
+
 export type SearchPage = {
   readonly profiles: readonly PublicProfile[];
   readonly nextCursor: string | null;
@@ -716,6 +719,16 @@ export interface AccountApi extends BlocksApi {
     cursor: string | null,
     signal?: AbortSignal,
   ): Promise<Outcome<SearchPage>>;
+  /**
+   * One page of the posts with the words of `query`, by publication.
+   * Unsigned: the hub does not learn who searched.
+   */
+  searchPosts(
+    query: string,
+    order: SearchOrder,
+    cursor: string | null,
+    signal: AbortSignal,
+  ): Promise<Outcome<PostsPage>>;
   /** The profile with this handle, or `null` if the hub serves none. */
   readProfileByHandle(handle: string): Promise<Outcome<PublicProfile | null>>;
   /** The profile of this account, or `null` if the hub serves none. */
@@ -2985,6 +2998,14 @@ export class SessionController {
         });
         if (!answer.ok) return { ok: false, problem: searchProblemOf(answer.error) };
         return checkedSearchPage(answer.data);
+      },
+      searchPosts: async (query, order, cursor, signal) => {
+        const answer = await hub.get("/posts/search", {
+          query: { q: query, sort: order, ...(cursor !== null && { cursor }) },
+          signal,
+        });
+        if (!answer.ok) return { ok: false, problem: searchProblemOf(answer.error) };
+        return verifyOthers(answer.data, null);
       },
       readProfileByHandle: async (handle) => {
         const answer = await hub.get("/profiles/{handle}", { path: { handle } });

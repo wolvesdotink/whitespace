@@ -10,11 +10,8 @@ const MIN_TEXT: usize = 2;
 /// The longest text a search accepts, in characters.
 const MAX_TEXT: usize = 100;
 
-/// The most lexemes a search accepts. One word without spaces, such as a
+/// How many words a search looks for. One word without spaces, such as a
 /// URL, can give many, so the length alone does not bound the tsquery.
-const MAX_LEXEMES: i64 = 8;
-
-/// How many words a search that refuses no text looks for.
 const MAX_WORDS: i64 = 8;
 
 /// Why a search refuses its text.
@@ -45,31 +42,20 @@ pub fn search_text(q: Option<&[u8]>) -> Result<String, SearchTextError> {
 }
 
 /// The tsquery that matches a name with every word of `text` as a word
-/// prefix, from the lexemes the `simple` parser finds, without those of
-/// one character. Empty if none is left. `quote_literal` keeps every
-/// character of a lexeme out of the tsquery syntax. Refuses more than 8
-/// lexemes with the inner error.
-pub async fn name_tsquery(
-    conn: &mut PgConnection,
-    text: &str,
-) -> Result<Result<String, SearchTextError>, sqlx::Error> {
-    let (tsquery, lexemes): (Option<String>, i64) = sqlx::query_as(
-        "SELECT string_agg(quote_literal(lexeme) || ':*', ' & ')
-                    FILTER (WHERE length(lexeme) >= 2),
-                count(*)
-         FROM unnest(to_tsvector('simple', $1))",
+/// prefix, from the first 8 different lexemes the `simple` parser finds,
+/// without those of one character. Empty if there is none. `quote_literal`
+/// keeps every character of a lexeme out of the tsquery syntax.
+pub async fn name_tsquery(conn: &mut PgConnection, text: &str) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT coalesce(string_agg(quote_literal(lexeme) || ':*', ' & '), '')
+         FROM (SELECT lexeme FROM unnest(to_tsvector('simple', $1))
+               WHERE length(lexeme) >= 2
+               ORDER BY positions[1] LIMIT $2) AS words",
     )
     .bind(text)
+    .bind(MAX_WORDS)
     .fetch_one(conn)
-    .await?;
-    Ok(if lexemes > MAX_LEXEMES {
-        Err(SearchTextError {
-            too_short: false,
-            detail: "The query must have at most 8 terms.",
-        })
-    } else {
-        Ok(tsquery.unwrap_or_default())
-    })
+    .await
 }
 
 /// `text` as a search that refuses none reads it: NFC-normalised, and with a

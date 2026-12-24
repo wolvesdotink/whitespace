@@ -80,7 +80,7 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
 ///
 /// A profile matches when its handle starts with the query or every word
 /// of the query starts a word of the display name, without regard to
-/// case. The query is 2 to 100 characters and at most 8 terms. A
+/// case. The query is 2 to 100 characters. Words past the 8th are ignored. A
 /// deleted account's profile is never in the results.
 ///
 /// The route is unsigned: the hub does not learn who searched. It writes
@@ -91,7 +91,7 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
     path = "/search",
     tag = "profiles",
     params(
-        ("q" = String, Query, description = "The search query, 2 to 100 characters, at most 8 terms."),
+        ("q" = String, Query, description = "The search query, 2 to 100 characters. Words past the 8th are ignored."),
         ("sort" = Option<String>, Query, description = "The sort order: `newest` (default) or `handle`."),
         ("cursor" = Option<String>, Query, description = "The cursor of the next page, from a previous answer."),
         ("limit" = Option<u32>, Query, description = "How many profiles per page, 1 to 50, default 20."),
@@ -110,7 +110,7 @@ fn page_limit(value: Option<&[u8]>) -> Result<u32, Failure> {
         (
             status = 400,
             description = "`query_too_short`: the query has fewer than 2 characters. \
-                           `malformed`: `q` is above 100 characters, above 8 terms, holds a \
+                           `malformed`: `q` is above 100 characters, holds a \
                            control character, is not valid text, or the query string has a \
                            parameter this endpoint does not take, one twice, or `q` is missing. \
                            `invalid_sort`: the sort parameter is not `newest` or `handle`. \
