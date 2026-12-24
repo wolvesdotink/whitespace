@@ -30,14 +30,17 @@ import {
   I18nManager,
   Modal,
   PanResponder,
+  PixelRatio,
   Platform,
   ScrollView,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { initialWindowMetrics, useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import type { ImageFailure, PostImage } from "../images/read";
+import { filesFor } from "../images/versions";
 import type { ImageState, ImageStore } from "../state/images";
 import { useNodeQuestion } from "./NodeQuestion";
 
@@ -74,6 +77,20 @@ function useImageState(store: ImageStore, image: PostImage): ImageState {
   return useSyncExternalStore(store.subscribe, get, get);
 }
 
+/**
+ * The file of `image` to load for a frame at most `maxHeight` tall: the
+ * smallest that fills it on this screen, or a larger one that is there already.
+ */
+export function useFile(store: ImageStore, image: PostImage, maxHeight: number): PostImage {
+  const window = useWindowDimensions();
+  const { layout } = useTheme();
+  const frame = Math.min(window.width, layout.maxContentWidth, maxHeight * image.ratio);
+  const width = frame * PixelRatio.get();
+  const files = useMemo(() => filesFor(image, width), [image, width]);
+  const place = () => files.findIndex((file) => store.stateOf(file).kind === "shown");
+  return files[useSyncExternalStore(store.subscribe, place, place)] ?? files[0] ?? image;
+}
+
 /** Keeps `image` wanted from the store while `wanted` holds. */
 export function useWanted(store: ImageStore, image: PostImage, wanted: boolean): void {
   useEffect(() => (wanted ? store.want(image) : undefined), [store, image, wanted]);
@@ -90,6 +107,8 @@ function useLabel(image: PostImage): string {
 type PhotoProps = {
   store: ImageStore;
   image: PostImage;
+  /** Another file of the image, drawn until this one is there, or if it cannot be had. */
+  meanwhile?: PostImage;
   /** Its name for screen readers, where its alt text alone does not say it. */
   label?: string;
   /** The tallest the frame may be, where the place it stands in does not say. */
@@ -116,6 +135,7 @@ type PhotoProps = {
 export function PostPhoto({
   store,
   image,
+  meanwhile = image,
   label,
   maxHeight,
   press,
@@ -124,7 +144,9 @@ export function PostPhoto({
   testID,
 }: PhotoProps) {
   const intl = useIntl();
-  const state = useImageState(store, image);
+  const own = useImageState(store, image);
+  const other = useImageState(store, meanwhile);
+  const state = own.kind !== "shown" && other.kind === "shown" ? other : own;
   const name = useLabel(image);
   const hints = image.hints;
   const placeholder =
@@ -235,12 +257,13 @@ function SinglePhoto({
   near,
   ...photo
 }: Pick<PhotoProps, "store" | "image" | "testID"> & { near: boolean; maxHeight: number }) {
-  const { store, image } = photo;
+  const { store, maxHeight } = photo;
+  const image = useFile(store, photo.image, maxHeight);
   useWanted(store, image, near);
   const { question, ...asking } = useNodeQuestion(store, image);
   return (
     <>
-      <OpeningPhoto {...photo} {...asking} />
+      <OpeningPhoto {...photo} image={image} {...asking} />
       <UnderPhoto>{question}</UnderPhoto>
     </>
   );
@@ -253,20 +276,26 @@ function UnderPhoto({ children }: { children: ReactNode }) {
   return <View style={{ paddingHorizontal: space.xl - space.sm }}>{children}</View>;
 }
 
-/** `children`, with `image` fetched while it is `wanted`. */
+/**
+ * Fetches `image` for a frame at most `maxHeight` tall while it is `wanted`.
+ * `children` draws the file it chose.
+ */
 export function Wanted({
   store,
   image,
+  maxHeight,
   wanted,
   children,
 }: {
   store: ImageStore;
   image: PostImage;
+  maxHeight: number;
   wanted: boolean;
-  children?: ReactNode;
+  children?: (file: PostImage) => ReactNode;
 }) {
-  useWanted(store, image, wanted);
-  return children ?? null;
+  const file = useFile(store, image, maxHeight);
+  useWanted(store, file, wanted);
+  return children?.(file) ?? null;
 }
 
 function PhotoSet({
@@ -352,8 +381,14 @@ function PhotoSet({
         // to each other, as the buttons go round.
         const distance = Math.min(Math.abs(i - at), length - Math.abs(i - at));
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a set's images are signed in a fixed order, and one image may stand in it twice.
-          <Wanted key={i} store={store} image={image} wanted={near && distance <= 1} />
+          <Wanted
+            // biome-ignore lint/suspicious/noArrayIndexKey: a set's images are signed in a fixed order, and one image may stand in it twice.
+            key={i}
+            store={store}
+            image={image}
+            maxHeight={maxHeight}
+            wanted={near && distance <= 1}
+          />
         );
       })}
       <View
@@ -398,13 +433,14 @@ function SetPage({
 }: OpeningPhotoProps & {
   frameRatio: number;
 }) {
-  const { image, maxHeight } = photo;
+  const { store, maxHeight } = photo;
+  const image = useFile(store, photo.image, maxHeight);
   const wider = image.ratio >= frameRatio;
   return (
     <View
       style={wider ? { width: "100%" } : { height: "100%", aspectRatio: image.ratio, maxHeight }}
     >
-      <OpeningPhoto {...photo} />
+      <OpeningPhoto {...photo} image={image} />
     </View>
   );
 }
@@ -456,7 +492,8 @@ function OpeningPhoto({ turns, onOpen, swiped, ...photo }: OpeningPhotoProps) {
       {open && (
         <PhotoViewer
           store={photo.store}
-          image={photo.image}
+          image={photo.image.whole ?? photo.image}
+          meanwhile={photo.image}
           turns={turns}
           onClose={() => show(false)}
         />
@@ -466,16 +503,20 @@ function OpeningPhoto({ turns, onOpen, swiped, ...photo }: OpeningPhotoProps) {
 }
 
 /**
- * One image alone, as large as the screen allows, with its description
+ * One image alone, the original, as large as the screen allows, with its description
  * below and, in a set, the way to the others. The button, Escape and Back
  * close it, and the page behind stays where it was.
  */
 function PhotoViewer({
   store,
   image,
+  meanwhile,
   turns,
   onClose,
-}: Pick<PhotoProps, "store" | "image"> & { turns: ReactNode; onClose: () => void }) {
+}: Required<Pick<PhotoProps, "store" | "image" | "meanwhile">> & {
+  turns: ReactNode;
+  onClose: () => void;
+}) {
   const theme = useTheme();
   const intl = useIntl();
   const insets = useSafeAreaInsets();
@@ -483,6 +524,7 @@ function PhotoViewer({
   // screens has taken the top inset from them.
   const top = Math.max(insets.top, initialWindowMetrics?.insets.top ?? 0);
   const label = useLabel(image);
+  useWanted(store, image, true);
   const { question, ...asking } = useNodeQuestion(store, image);
   const [height, setHeight] = useState(0);
   const closing = useRef(false);
@@ -526,6 +568,7 @@ function PhotoViewer({
             <PostPhoto
               store={store}
               image={image}
+              meanwhile={meanwhile}
               maxHeight={height}
               {...asking}
               testID="photo-viewer-photo"

@@ -145,14 +145,16 @@ export function RecordingPlayer({
                   {...frame}
                 />
               ) : (
-                <Wanted store={store} image={picture} wanted={near}>
-                  <PostPhoto
-                    store={store}
-                    image={picture}
-                    onAsk={null}
-                    frameRef={frameRef}
-                    {...frame}
-                  />
+                <Wanted store={store} image={picture} maxHeight={maxHeight} wanted={near}>
+                  {(file) => (
+                    <PostPhoto
+                      store={store}
+                      image={file}
+                      onAsk={null}
+                      frameRef={frameRef}
+                      {...frame}
+                    />
+                  )}
                 </Wanted>
               );
             }

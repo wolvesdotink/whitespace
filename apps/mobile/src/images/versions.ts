@@ -1,0 +1,23 @@
+// Which file of a photo a screen loads: the original, or one of the smaller
+// versions the hub made and signed (storage protocol section 9.4).
+
+import type { PostImage } from "./read";
+
+/** How much smaller than its frame a version may be. Nobody sees a twentieth. */
+const SHORT = 1.05;
+
+/**
+ * The files of `image` with enough pixels for a frame `width` pixels wide,
+ * the smallest first and the original last. A version is an image of its own
+ * to the store, with the original as its `whole`.
+ */
+export function filesFor(image: PostImage, width: number): readonly PostImage[] {
+  const { versions = [], ...whole } = image;
+  const enough = versions.filter(
+    (one) => one.width * SHORT >= width && one.height * SHORT >= width / image.ratio,
+  );
+  const files = enough
+    .sort((a, b) => a.width - b.width)
+    .map(({ contentId, size }) => ({ ...whole, original: contentId, size, whole: image }));
+  return [...files, image];
+}

@@ -33,7 +33,7 @@ function decoded(uri = "blob:one"): DecodedImage & { released: () => number } {
 
 /** `decode` null stands for a platform without a decoder. */
 function setup(result: DownloadResult, decode: ImageDecoder | null = async () => decoded()) {
-  const download = jest.fn(async () => result);
+  const download = jest.fn(async (_: PostImage) => result);
   const decoder = decode === null ? undefined : jest.fn(decode);
   return {
     download,
@@ -71,6 +71,20 @@ it("says that the hub's hints fit only where they state the decoded size", async
     kind: "shown",
     hintsFit: false,
   });
+});
+
+it("shows a smaller version behind the same blur, and the original where the version cannot be had", async () => {
+  const whole: PostImage = { ...photo("c1"), mediaType: "image/png" };
+  const version = { ...whole, original: "v1", whole };
+  // The hints state 800 by 1000.
+  const sized = async () => ({ ...decoded(), width: 577, height: 720 });
+  const small = setup({ ok: true, bytes: PNG, mediaType: "image/png" }, sized);
+  expect(await small.run(version)).toMatchObject({ kind: "shown", hintsFit: true });
+  const { run, download } = setup(notServed("hash_mismatch"));
+  download.mockResolvedValueOnce(notServed("hash_mismatch"));
+  download.mockResolvedValueOnce({ ok: true, bytes: PNG, mediaType: "image/png" });
+  expect(await run(version)).toMatchObject({ kind: "shown" });
+  expect(download.mock.calls.map(([image]) => image.original)).toEqual(["v1", "c1"]);
 });
 
 it.each<[string, string | null]>([

@@ -6,6 +6,7 @@
 
 import * as core from "@whitespace/crypto";
 import { type DownloadResult, loadCrypto, type WhitespaceCrypto } from "@whitespace/crypto";
+import recordings from "@whitespace/crypto/test-recordings-fixture";
 import type { ImageDecoder, PostImage } from "../images/read";
 import type { AccountApi } from "../session/controller";
 import type { ImageGate } from "../state/images";
@@ -147,6 +148,33 @@ describe("an image of another account's post", () => {
     const image = firstImage(await api.readPostsOf(AUTHOR, null));
     expect(await shown(api, image)).toMatchObject(SHOWN);
   });
+});
+
+it("gives a photo the smaller versions the hub signed, and none for an answer that does not decode", async () => {
+  const { hub, api } = await signedIn(OTHER);
+  const page = signedPage();
+  const { post } = recordings;
+  const b64 = (hex: string) => core.toBase64Url(core.fromHex(hex));
+  const view = {
+    post: b64(post.post),
+    post_id: post.post_id,
+    publication: b64(post.record),
+    manifest: b64(post.manifest),
+    display_hints: [],
+    delisted: [],
+  };
+  const answers = [[b64(recordings.of_poster)], ["!"]];
+  const posts = answers.map((image_versions) => ({ ...view, image_versions }));
+  const directory = { ...page.directory, key_standings: [b64(post.standing)] };
+  hub.pages.set(AUTHOR, { ...page, posts, directory });
+  const read = await api.readPostsOf(AUTHOR, null);
+  if (!read.ok) throw new Error(read.problem.kind);
+  const widths = read.value.posts.map((one) => {
+    const part = one.kind === "text" ? one.parts.find(({ kind }) => kind === "recording") : null;
+    const picture = part?.kind === "recording" ? part.recording.picture : null;
+    return typeof picture === "string" ? null : picture?.versions?.map(({ width }) => width);
+  });
+  expect(widths).toEqual([[240, 120], []]);
 });
 
 it.each([
