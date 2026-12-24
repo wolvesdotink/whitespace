@@ -1816,7 +1816,7 @@
   "collaborations.terms.parts": "Teile",
   "collaborations.terms.part": "{kind, select, post {Beitrag} other {Story}} von {who}",
   "collaborations.terms.partYou": "{kind, select, post {Beitrag} other {Story}} von dir",
-  "collaborations.terms.partUntil": "Geht live bis {date, date, long}, {date, time, short}",
+  "collaborations.terms.partUntil": "Geht bis zum Ende des {day} (UTC) live",
   "collaborations.sign.sign": "Unterschreiben",
   "collaborations.sign.signVersion": "Version {number} unterschreiben",
   "collaborations.sign.unconfirmed": "Du kannst diese Version nicht unterschreiben, weil dein Gerät die andere Unterschrift nicht bestätigen kann.",

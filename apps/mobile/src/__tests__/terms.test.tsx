@@ -114,8 +114,8 @@ it("leads from an accepted request to its terms, and shows what a signature woul
     /Mira brings the lamps\./,
   ])
     expect(lines).toHaveTextContent(said);
-  // Day 20834 is January 16, 2027, and ends in UTC, whatever the zone of the reader.
-  const end = new Intl.DateTimeFormat("en", { dateStyle: "long" }).format(Date.UTC(2027, 0, 17));
+  // Day 20834, whatever the zone of the reader.
+  const end = "by the end of January 16, 2027";
   expect(screen.getByTestId("terms-part")).toHaveTextContent(
     new RegExp(`Post by you.*The loft at night.*${end}`),
   );

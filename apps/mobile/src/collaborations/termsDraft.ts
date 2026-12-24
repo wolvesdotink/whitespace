@@ -50,9 +50,6 @@ export type TermsDraft = {
 /** Today as the terms count days: in UTC, since 1970-01-01. */
 export const today = () => Math.floor(Date.now() / DAY);
 
-/** When `day` ends, which is at midnight in UTC, wherever the reader is. */
-export const endOf = (day: number) => new Date((day + 1) * DAY);
-
 export const newPart = (key: number, by: TermsSide): PartDraft => ({
   key,
   kind: "post",
