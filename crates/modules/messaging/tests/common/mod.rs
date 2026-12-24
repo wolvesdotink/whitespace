@@ -125,9 +125,11 @@ impl AccountStanding for Others {
     fn deleted<'a>(
         &'a self,
         _: &'a mut PgConnection,
-        _: &'a [AccountId],
+        accounts: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<AccountId>> {
-        not_asked()
+        let deleted = &self.world().deleted;
+        let deleted = accounts.iter().filter(|id| deleted.contains(id));
+        answer(deleted.copied().collect())
     }
 
     fn hidden<'a>(
@@ -334,6 +336,33 @@ impl Site {
     pub async fn number(&self, query: &'static str) -> i64 {
         let number = sqlx::query_scalar(query).fetch_one(&self.pool).await;
         number.expect("a number")
+    }
+
+    /// What the export of `account` says of its groups.
+    pub async fn exported_groups(&self, account: AccountId) -> Vec<Value> {
+        let mut tx = self.pool.begin().await.expect("begin");
+        let header = ws_core::BundleHeader {
+            account: hex(account.as_bytes()),
+            hub: String::new(),
+            exported_at: 0,
+        };
+        let (mut sink, mut chunks) = ws_core::ExportSink::channel(16_384, 65_536);
+        let exports = self.registry.account_exports();
+        let others = &self.others;
+        ws_core::write_bundle(
+            &mut tx, others, None, &exports, &account, &header, &mut sink,
+        )
+        .await
+        .expect("export");
+        drop(sink);
+        let mut bundle = Vec::new();
+        while let Some(chunk) = chunks.recv().await {
+            bundle.extend_from_slice(&chunk.bytes);
+        }
+        let lines = bundle.split(|byte| *byte == b'\n');
+        let lines = lines.filter_map(|line| serde_json::from_slice::<Value>(line).ok());
+        let records = lines.filter(|line| line["type"] == "record");
+        records.map(|record| record["data"].clone()).collect()
     }
 
     /// Begins the deletion of `account` as the identity module does: with

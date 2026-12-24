@@ -153,6 +153,15 @@ pub struct MessageSender {
     pub device_key_id: String,
 }
 
+/// What the hub knows of a group that is no direct chat.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct GroupOrigin {
+    /// The account that started it, 32 hex digits, which alone brings people
+    /// in and takes them out. Absent once that account is deleted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub founder: Option<String>,
+}
+
 /// One entry of the calling device's queue.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct QueueEntry {
@@ -174,6 +183,10 @@ pub struct QueueEntry {
     /// device keeps all of them to be able to report the message.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
+    /// For a `welcome` only, and absent for that of a direct chat (messaging
+    /// section 7.1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<GroupOrigin>,
     /// The MLS message in base64url without padding. For `device_revoked` the
     /// 32 bytes of the id of the device key, and for `account_deleted` the 16
     /// bytes of the account id, in the same encoding.
@@ -260,9 +273,9 @@ async fn create_group(
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`not_a_member`, also when there is no such group, or `not_reachable`, naming an account.",
+        (status = 403, description = "`not_a_member`, also when there is no such group, or `not_reachable`, naming an account, or `not_founder`: only the account that started the group brings people in and takes them out.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`epoch_conflict`, `future_epoch`, `group_full` or `direct_chat_full`.",
+        (status = 409, description = "`epoch_conflict`, `future_epoch`, `group_full`, `direct_chat_full` or `account_left`: nobody brings back an account that left.",
             body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.",
             body = Problem, content_type = "application/problem+json"),
@@ -406,6 +419,9 @@ async fn read_queue(
             device_key_id: hex(&device),
         }),
         tag: entry.tag.as_deref().map(hex),
+        group: entry.of_group.then(|| GroupOrigin {
+            founder: entry.founder.as_deref().map(hex),
+        }),
         data: URL_SAFE_NO_PAD.encode(&entry.data),
     });
     Ok(Json(QueuePage {

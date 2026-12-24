@@ -6871,6 +6871,14 @@ export interface components {
             /** @description The group id, 64 hex digits. */
             group_id: string;
         };
+        /** @description What the hub knows of a group that is no direct chat. */
+        GroupOrigin: {
+            /**
+             * @description The account that started it, 32 hex digits, which alone brings people
+             *     in and takes them out. Absent once that account is deleted.
+             */
+            founder?: string | null;
+        };
         /** @description The body of a successful health check. */
         Health: {
             /**
@@ -9314,6 +9322,7 @@ export interface components {
              *     bytes of the account id, in the same encoding.
              */
             data: string;
+            group?: components["schemas"]["GroupOrigin"] | null;
             /** @description The group it belongs to, 64 hex digits. */
             group_id: string;
             /** @description What the entry holds. */
@@ -14953,13 +14962,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_a_member`, also when there is no such group, or `not_reachable`, naming an account. */
+            /** @description `not_a_member`, also when there is no such group, or `not_reachable`, naming an account, or `not_founder`: only the account that started the group brings people in and takes them out. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `epoch_conflict`, `future_epoch`, `group_full` or `direct_chat_full`. */
+            /** @description `epoch_conflict`, `future_epoch`, `group_full`, `direct_chat_full` or `account_left`: nobody brings back an account that left. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

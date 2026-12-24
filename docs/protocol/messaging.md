@@ -68,7 +68,7 @@ The hub is the MLS delivery service and the directory of key packages. It is not
 
 What the hub knows:
 
-- Which accounts belong to a conversation, and which devices each has in the group, from the ratchet tree it keeps (section 8.6).
+- Which accounts belong to a conversation, and which devices each has in the group, from the ratchet tree it keeps (section 8.6). Which account founded a group, and which left a conversation (sections 7.1 and 7.4).
 - The sizes and times of every ciphertext, commit and welcome it delivers, and which device sent each, from the signed delivery request (identity section 10).
 - Key packages: one MLS signing key per device, the account it belongs to, and the device key that certified it (section 6).
 - Which conversation an encrypted attachment belongs to and its size, because the uploading device names the group in its grant request (section 10).
@@ -307,7 +307,13 @@ Decision: the hub allows 50 requests for key packages per account per hour, each
 
 ### 7.1 Direct chats and groups
 
-Decision: a direct chat (two accounts) is an MLS group like any other, with one difference: nobody can add a third account (section 7.5). Rejected alternative: a separate ratchet for direct chats. It would duplicate the protocol for no gain, since MLS handles two members as a case of its general design.
+Decision: a direct chat (two accounts) is an MLS group like any other, with two differences: nobody can add a third account (section 7.5), and it has no founder. Rejected alternative: a separate ratchet for direct chats. It would duplicate the protocol for no gain, since MLS handles two members as a case of its general design.
+
+Which of the two a conversation is stands from its creation on: one created with two accounts is a direct chat, any other a group. A group stays one when it shrinks to two accounts. The tree does not show the difference, so the hub tells a joining device with the welcome, and tells it for a group which account founded it. The device takes the hub's word. A hub that calls a direct chat a group gains nothing without a member who adds a third account, and every device shows who comes.
+
+**The founder.** The account that creates a group is its founder. The hub keeps the founder with the group until that account is deleted. What the founder alone may do stands in sections 7.4 and 7.6. It is a hub rule: a member's device refuses no commit for it, because a commit that the hub took is the group's next epoch.
+
+Decision: one founder and no other roles. For the owner to confirm. Rejected alternative: any member adds and removes any other. One hostile member then throws the others out or brings in strangers. Rejected for now: roles that members hand out (section 17, question 4). The cost: once the founder has left or deleted the account, nobody new comes in and nobody is thrown out, and the members start another group for that.
 
 ### 7.2 Who may create a conversation
 
@@ -344,7 +350,15 @@ The group id is chosen by the creating device. It MUST be 32 bytes from a secure
 
 ### 7.4 Adding a member
 
-A device of an existing member fetches key packages for the new account's devices, checks each leaf (section 5.3) and issues a commit that adds them. The hub makes the checks of section 8.7, and delivers the commit to the members and the welcome to the new devices. Every member checks the new leaves and runs the guard.
+Only the founder adds an account to a group. The hub refuses a commit of anybody else that adds an account without a leaf there with `not_founder`, unless the account may come back by section 7.7. A new device of an account that has a leaf is no new account: any member's device adds it.
+
+Nobody adds an account that left by itself (section 7.8), in a direct chat either. The hub keeps that it left, with the group, and answers `account_left`. Decision, for the owner to confirm: whoever leaves stays away for good, and meets the others in a new group. Rejected alternative: the founder can add the account again, which makes a person leave again and again.
+
+Decision: the hub keeps the accounts that left or lost their last device in a table beside the group. It saw both. Rejected alternative: the members' devices keep it. A device that joins later has not seen it.
+
+A new member reads nothing from before: its device has the key of no earlier epoch.
+
+A device of the founder fetches key packages for the new account's devices, checks each leaf (section 5.3) and issues a commit that adds them. The hub makes the checks of section 8.7, and delivers the commit to the members and the welcome to the new devices. Every member checks the new leaves and runs the guard.
 
 ### 7.5 Groups and size limits
 
@@ -358,7 +372,16 @@ The limit in accounts for a group is an open question for the owner (section 17)
 
 ### 7.6 Removing a member
 
-A device of a member issues a commit that removes one or more leaves. The removed devices cannot decrypt what is sent after it. A device that removes an account removes every leaf of it in one commit. Section 5.5 covers revoked devices and deleted accounts.
+A device issues a commit that removes one or more leaves. The removed devices cannot decrypt what is sent after it, and keep what they hold. A device that removes an account removes every leaf of it in one commit.
+
+Only the founder removes a device of another account that could stay. The hub refuses such a commit of anybody else with `not_founder`, in a direct chat from both. Any member's device removes:
+
+- a device whose key is revoked, and the devices of a deleted account (section 5.5), or of one that the hub closed;
+- the devices of an account that asked to leave (section 7.8);
+- a device that fell behind, in the commit that adds it again (section 7.7);
+- another device of its own account.
+
+So a group goes on after its founder left. An account that the founder removed can be added again.
 
 ### 7.7 A person's new device joining their conversations
 
@@ -366,7 +389,7 @@ A new device generates and certifies its MLS key and publishes key packages (sec
 
 A device that fell behind (section 8.3), or that was away longer than the hub keeps ciphertext (section 8.5), comes back the same way. The commit that adds it also removes its old leaf.
 
-The hub's word that a device waits is not signed. A member device acts on it only if, by its own group state, the account has a leaf in the group, or lost its last one by a Remove under section 5.5. The second case is a person whose only device was lost. Without this rule, a hostile hub could bring back an account that left or that a member removed. In any other case a person has to add the account.
+The hub's word that a device waits is not signed. A member device acts on it only if, by its own group state, the account has a leaf in the group, or lost its last one by a Remove under section 5.5. The second case is a person whose only device was lost. The hub keeps that an account of a group lost its last device so, and takes the new one from any member. Without this rule, a hostile hub could bring back an account that left or that a member removed. In any other case a person has to add the account.
 
 Decision: any member's device may add the new or returning device. Rejected alternative: only the account's own devices add it. That locks out a person whose only device was lost or away too long. External commits would let the device add itself, but they need a published `GroupInfo` with a key for external joins, and an authorisation rule of their own.
 
@@ -376,7 +399,7 @@ If no device of a group can commit any more, for example because both devices of
 
 MLS does not let a member commit a Remove of its own leaf (RFC 9420, section 12.2). So a device leaves by a proposal: one signed request with a Remove for each leaf of its account, as `PublicMessage`. This is the only proposal the hub accepts outside a commit, and only for leaves of the sender's own account. From then on:
 
-1. The hub delivers the proposals to the other members, and refuses application messages, commits and proposals from the leaving account with `not_a_member`. It queues no more application messages for it.
+1. The hub delivers the proposals to the other members, keeps that the account left (section 7.4), and refuses application messages, commits and proposals from the leaving account with `not_a_member`. It queues no more application messages for it.
 2. The hub refuses a commit that does not remove the leaving leaves, with `epoch_conflict`. The committer finds the proposals in its queue and commits again.
 3. Every member device that is online commits the proposals at once, as in section 5.5, so that a leave does not wait for the next change of the group.
 4. The leaving device deletes its group state when the commit arrives, or after 30 days.
@@ -742,9 +765,9 @@ The statement of reasons of moderation section 6, which never says who reported.
 
 - **Commit floods.** Every commit forces the others to process it and makes messages in flight stale. The limit of 10 per minute bounds this.
 - **Broken commits.** Section 8.9.
-- **Huge groups.** Any member can fill the group with leaves. The limit of 100 leaves bounds the tree, and 10 devices per account (section 13.4) mean that 10 accounts can fill it.
+- **Huge groups.** The founder can fill the group with accounts, and each member with devices of its own. The limit of 100 leaves bounds the tree, and 10 devices per account (section 13.4) mean that 10 accounts can fill it.
 - **Full queues.** 60 messages a minute of 256 KiB fill the queue of an offline device in 7 minutes, in one group. Section 17, question 12.
-- **Removing others.** Any member can remove any other, since a group has no roles yet (section 17, question 4).
+- **Removing others.** Only the founder can (section 7.6). A hostile founder can throw everybody out, and they start another group.
 
 ### 13.4 Devices per account
 
@@ -786,6 +809,8 @@ The plaintext format has its own version byte (section 9.1). The suite is fixed 
 | `not_a_member` | The sender is not a member of the group |
 | `fell_behind` | The device's delivery queue was full; the hub dropped messages for it, or a notice waited its 30 days, and the device must rejoin through section 7.7 |
 | `direct_chat_full` | An add commit that would bring a direct chat above two accounts |
+| `not_founder` | A commit of another account than the founder that adds an account to a group, or removes a device that could stay (sections 7.4 and 7.6) |
+| `account_left` | An add commit that would bring back an account that left (section 7.4) |
 | `too_many_devices` | An 11th device tried to publish key packages |
 | `rate_limited` | The request exceeds a rate limit of section 13 |
 | `welcome_not_found` | The device asks for the tree of a welcome that does not wait in its queue any more: it reads its queue again |
@@ -820,7 +845,7 @@ These are undecided. Each lists the constraints this document puts on the answer
 
 3. **Reactions, read receipts, typing indicators and disappearing messages.** None is in the plan. Each would be a new message type (section 14) that the hub cannot read. Recommendation: reactions in a later version. Leave out read receipts and typing indicators, which show other members when a person reads or writes.
 
-4. **Group administration.** Any member can add or remove any other member. Recommendation: roles (admin, member) in a later version, carried in a group context extension that the hub can check. Section 8.7 must then allow that one change.
+4. **Group administration.** Only the founder adds and removes accounts (section 7.1), and nobody takes the founder's place. Recommendation: roles (admin, member) in a later version, carried in a group context extension that the hub can check. Section 8.7 must then allow that one change.
 
 5. **Delivery receipts from the hub.** Whether the hub tells a sender that a message was placed in each recipient's queue. Recommendation: yes, and not whether a device fetched it, which shows when a person is online.
 

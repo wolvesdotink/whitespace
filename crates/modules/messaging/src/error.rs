@@ -31,6 +31,10 @@ pub enum Code {
     FellBehind,
     /// No welcome with this number waits in the queue of the device.
     WelcomeNotFound,
+    /// Only the account that started the group may send the commit.
+    NotFounder,
+    /// The commit brings back an account that left the group.
+    AccountLeft,
 }
 
 impl Code {
@@ -47,6 +51,8 @@ impl Code {
             Self::NotReachable => "not_reachable",
             Self::FellBehind => "fell_behind",
             Self::WelcomeNotFound => "welcome_not_found",
+            Self::NotFounder => "not_founder",
+            Self::AccountLeft => "account_left",
         }
     }
 
@@ -56,11 +62,12 @@ impl Code {
             Self::Malformed | Self::BatchTooLarge => StatusCode::BAD_REQUEST,
             Self::AccountDeleted => StatusCode::GONE,
             Self::InvalidKeyPackage => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::NotReachable => StatusCode::FORBIDDEN,
+            Self::NotReachable | Self::NotFounder => StatusCode::FORBIDDEN,
             Self::WelcomeNotFound => StatusCode::NOT_FOUND,
             Self::DevicePackageLimitReached
             | Self::TooManyDevices
             | Self::DirectChatFull
+            | Self::AccountLeft
             | Self::FellBehind => StatusCode::CONFLICT,
         }
     }

@@ -7,8 +7,9 @@ use ws_core::{
 };
 use ws_protocol::AccountId;
 
-/// Writes each group that has a device of the account, in the order of the
-/// ids: the account's devices in it and the other accounts, without those
+/// Writes each group that has a device of the account, or had one and keeps
+/// it out or lets it back, in the order of the ids: the account's devices in
+/// it, whether the account started it, and the other accounts, without those
 /// the hub deleted. It names none in a group that no device of the account
 /// follows any more, because the person cannot see who joined since. The
 /// README says what the export leaves out.
@@ -17,7 +18,7 @@ pub(crate) struct MessagingExport;
 /// Groups read at once.
 const PAGE: i64 = 100;
 
-type Row = (Vec<u8>, Vec<Vec<u8>>, Vec<Vec<u8>>);
+type Row = (Vec<u8>, Vec<Vec<u8>>, Vec<Vec<u8>>, bool);
 
 async fn write(
     conn: &mut PgConnection,
@@ -29,14 +30,20 @@ async fn write(
     loop {
         let page: Vec<Row> = sqlx::query_as(
             "SELECT group_id, \
-                 array_agg(device_key_id ORDER BY device_key_id) FILTER (WHERE account = $1), \
+                 coalesce(array_agg(device_key_id ORDER BY device_key_id) FILTER ( \
+                     WHERE account = $1 AND device_key_id IS NOT NULL), '{}'), \
                  coalesce(array_agg(DISTINCT account ORDER BY account) FILTER ( \
                      WHERE account <> $1 AND group_id IN ( \
                          SELECT group_id FROM messaging.members \
-                         WHERE account = $1 AND NOT fell_behind AND NOT revoked)), '{}') \
-             FROM messaging.members WHERE group_id IN ( \
-                 SELECT DISTINCT group_id FROM messaging.members \
-                 WHERE account = $1 AND group_id > $2 ORDER BY group_id LIMIT $3) \
+                         WHERE account = $1 AND NOT fell_behind AND NOT revoked)), '{}'), \
+                 EXISTS (SELECT 1 FROM messaging.groups g \
+                     WHERE g.group_id = devices.group_id AND g.founder = $1) \
+             FROM (SELECT group_id, device_key_id, account FROM messaging.members \
+                 UNION ALL SELECT group_id, NULL, account FROM messaging.former) devices \
+             WHERE group_id IN ( \
+                 SELECT group_id FROM messaging.members WHERE account = $1 AND group_id > $2 \
+                 UNION SELECT group_id FROM messaging.former WHERE account = $1 AND group_id > $2 \
+                 ORDER BY group_id LIMIT $3) \
              GROUP BY group_id ORDER BY group_id",
         )
         .bind(&account.as_bytes()[..])
@@ -48,7 +55,7 @@ async fn write(
             return Ok(());
         };
         after.clone_from(last);
-        for (group, devices, others) in page {
+        for (group, devices, others, founder) in page {
             let others = others.iter().map(|id| <[u8; 16]>::try_from(&id[..]));
             let mut others: Vec<_> = others
                 .map(|id| id.map(AccountId::from_bytes))
@@ -61,6 +68,7 @@ async fn write(
             let data = json!({
                 "group_id": hex(&group),
                 "device_key_ids": devices,
+                "founder": founder,
                 "other_accounts": others,
             });
             sink.record("group", &data).await?;

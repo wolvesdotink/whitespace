@@ -41,9 +41,19 @@ A message whose answer was lost is encrypted again, so the hub cannot tell it fr
 | `not_reachable` | 403 | A block lies between two accounts that the commit would bring together, or between the two of the direct chat that a message is for, or the hub knows no such account, or deleted or closed it. The detail names the account and not why |
 | `welcome_not_found` | 404 | No welcome with this number waits in the queue: the device acknowledged it, or a later commit overtook it. The device reads its queue again |
 | `direct_chat_full` | 409 | The commit brings a third account into a group created with two |
+| `not_founder` | 403 | The commit adds an account to a group, or removes a device that could stay, and the caller is not the account that created the group |
+| `account_left` | 409 | The commit brings back an account that left. The detail names it |
 | `fell_behind` | 409 | The device sends a message to a group of which it missed entries, and among them may be the notice of a revoked device. Another member has to add it again |
 
 A route that takes MLS messages also answers with the codes of `ws_mls::HubError::code`: 400 for `malformed` and `over_limit`, 403 for `not_a_member`, also when there is no such group, 409 for `epoch_conflict`, `stale_epoch`, `future_epoch` and `group_full`, and 422 for the rest.
+
+## Who changes a group
+
+The account that creates a group of more than two is its founder, and alone brings accounts in and takes them out (protocol sections 7.4 and 7.6). Every member does what has to be done, also after the founder left: removes a device that is revoked, whose account left, was deleted or closed, or that comes back with a new leaf, and adds and removes devices of its own account. `founder.rs` holds the rule. It runs in the transaction of the commit, by what the directory and the standings say then.
+
+`messaging.former` keeps, for as long as the group exists, which accounts left, so that nobody brings them back, and which went because their last device was revoked or the hub closed them, so that any member may. An account that the founder took out has no row there.
+
+A welcome in the queue says whether its group is one, and who founded it.
 
 ## Which packages count
 
@@ -83,7 +93,7 @@ A creation, a commit or a leave loads the stored group, parses it and checks wha
 2. Device keys, shared: the caller's and each added one.
 3. The row of the group. A commit or a leave whose group was written since it loaded it ends here with `epoch_conflict`.
 4. Queues: it inserts the missing ones in the order of the device key ids, then locks those of all members and added devices in that order.
-5. The memberships of the devices the commit adds or removes.
+5. The memberships of the devices the commit adds or removes. Before step 4 the founder's rule reads and writes the former accounts of the group, under the row of the group alone.
 6. Entries and messages, the messages in the order of their ids.
 7. The hub clock, for the time of the entries.
 
@@ -103,7 +113,7 @@ The handlers of a deletion and of a revocation run after it committed. They take
 
 ## What the tables tell
 
-Somebody who reads the database sees which device of which account is in which group, which two accounts share a direct chat, the epoch of a group, and for each queue what waits in it, for which group, how large it is and when the hub received it. A commit names its sender in clear, and the row of a message its account and device. This is what section 3 of the protocol admits. The tag of a message adds nothing for a reader without the franking key: it looks like random bytes, and it is the same for every device that gets the message. No table says when a device fetched or acknowledged.
+Somebody who reads the database sees which device of which account is in which group, which two accounts share a direct chat, who founded a group and who left it, the epoch of a group, and for each queue what waits in it, for which group, how large it is and when the hub received it. A commit names its sender in clear, and the row of a message its account and device. This is what section 3 of the protocol admits. The tag of a message adds nothing for a reader without the franking key: it looks like random bytes, and it is the same for every device that gets the message. No table says when a device fetched or acknowledged.
 
 A welcome holds the tree of its epoch, at most 2 MiB and measured at 1.5 MB for 100 members, which names every account in the group.
 
@@ -127,13 +137,13 @@ The hub stores that a package was consumed, not who fetched it. For the limit it
 
 Revoking a device deletes nothing here. From then on its packages are not handed out or counted, and the account's next publish deletes them. A fetch that is running when the revocation commits can still hand one out. The handler of the revocation puts a notice into the queues of the other members of the device's groups, marks its membership and removes its queue.
 
-When an account is deleted, the handler of the deletion event removes its key packages, its memberships and its queues, takes it out of the two of a direct chat, and puts a notice into the queues of the other members. What still names the account then is the stored state of each group, until a member commits its removal, and what waits in other devices' queues: the notice, messages it sent, commits that add it or that it sent, and the trees of welcomes.
+When an account is deleted, the handler of the deletion event removes its key packages, its memberships and its queues, takes it out of the two of a direct chat, of the founders and of the former accounts, and puts a notice into the queues of the other members. What still names the account then is the stored state of each group, until a member commits its removal, and what waits in other devices' queues: the notice, messages it sent, commits that add it or that it sent, and the trees of welcomes.
 
 A group in which no device is left that can commit, because each is revoked or its account left, goes with its state. Entries of it that wait in the queue of a former member stay their 30 days. A device that fell behind still counts, so a group of such devices stays with every name in its state (section 17, question 11).
 
 ## Export
 
-The `messaging` section of the account export lists each group that has a device of the account, revoked ones included: the group id, the key ids of these devices and the other accounts, without deleted ones. It names no other account in a group where each of these devices is revoked or fell behind, because the person can no longer see who joins it. It leaves out key packages, which are public keys for others to fetch, the state of the groups, and the queues, whose entries are encrypted for the device that fetches them.
+The `messaging` section of the account export lists each group that has a device of the account, revoked ones included: the group id, the key ids of these devices, whether the account founded it, and the other accounts, without deleted ones. A group that the account left, or in which it lost its last device, stands there without a device and without other accounts. It names no other account in a group where each of these devices is revoked or fell behind, because the person can no longer see who joins it. It leaves out key packages, which are public keys for others to fetch, the state of the groups, and the queues, whose entries are encrypted for the device that fetches them.
 
 ## Decisions
 
