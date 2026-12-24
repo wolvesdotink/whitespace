@@ -6,7 +6,8 @@
 //! comment reviewer's and the push senders' from
 //! `ws_app::config::comment_reviewer` and `PushSenders`, how long a
 //! reporter's contact data stays from `contact_retention`, the operator's
-//! legal texts from `ws_app::legal`, and nothing else. At
+//! legal texts from `ws_app::legal`, the payment provider from
+//! `ws_app::payments`, and nothing else. At
 //! startup it migrates the database, like the API server (see the `ws_app`
 //! docs for why both do), then runs the ws-core dispatcher.
 //!
@@ -45,6 +46,7 @@ use std::time::Duration;
 use tracing::{error, info, warn};
 use ws_app::config::{CommonConfig, ContactRetention, PushSenders, Vars};
 use ws_app::legal::LegalTexts;
+use ws_app::payments::Payments;
 use ws_core::{Dispatcher, DispatcherConfig, Task, TaskExit};
 use ws_reviewer_http::HttpReviewer;
 
@@ -68,9 +70,10 @@ fn main() -> ExitCode {
         let contacts = ws_app::config::contact_retention(&vars)?;
         let texts = LegalTexts::from_vars(&vars)?;
         let push = PushSenders::from_vars(&vars)?;
-        Ok((config, reviewer, push, contacts, texts))
+        let payments = Payments::from_vars(&vars, texts.as_ref())?;
+        Ok((config, reviewer, push, contacts, texts, payments))
     });
-    let (config, reviewer, push, contacts, texts) = match read {
+    let (config, reviewer, push, contacts, texts, payments) = match read {
         Ok(read) => read,
         Err(err) => {
             eprintln!("ws-worker: invalid configuration: {err}");
@@ -88,7 +91,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(config, reviewer, push, contacts, texts)) {
+    match runtime.block_on(run(config, reviewer, push, contacts, texts, payments)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "ws-worker failed");
@@ -103,6 +106,7 @@ async fn run(
     push: PushSenders,
     contacts: ContactRetention,
     texts: Option<LegalTexts>,
+    payments: Payments,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let shutdown = ws_app::listen_for_shutdown()?;
     let registry = ws_app::registry()?;
@@ -134,7 +138,7 @@ async fn run(
         if let Some(reviewer) = reviewer {
             state = state.with_comment_reviewer(reviewer);
         }
-        state = push.install(state);
+        state = payments.install(push.install(state));
         let dispatcher = Dispatcher::new(state.clone(), &registry, dispatcher_config)?;
         // `stop` ends the dispatcher and the tasks: on the signal, or when
         // a task fails.

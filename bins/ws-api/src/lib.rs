@@ -1101,6 +1101,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         .install(state)
         .with_extension(config.sign_up)
         .with_extension(config.video_stories);
+    state = config.payments.install(state);
     match config.legal_texts {
         Some(texts) => state = texts.publish(state),
         None => warn!(

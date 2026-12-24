@@ -124,6 +124,7 @@ ws-crypto = { path = "crates/ws-crypto", default-features = false }
 ws-fetch = { path = "crates/ws-fetch" }
 ws-ffi = { path = "crates/ws-ffi" }
 ws-hetzner = { path = "crates/ws-hetzner" }
+ws-stripe = { path = "crates/ws-stripe" }
 ws-identity = { path = "crates/modules/identity" }
 ws-imaging = { path = "crates/ws-imaging" }
 ws-transcode-http = { path = "crates/ws-transcode-http" }

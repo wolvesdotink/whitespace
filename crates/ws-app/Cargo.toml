@@ -34,6 +34,7 @@ ws-collaborations.workspace = true
 ws-reviewer-http.workspace = true
 ws-web-push.workspace = true
 ws-phone-push.workspace = true
+ws-stripe.workspace = true
 tracing.workspace = true
 utoipa.workspace = true
 zeroize.workspace = true

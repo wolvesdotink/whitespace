@@ -1,6 +1,6 @@
 # ws-stripe
 
-`Stripe` asks Stripe for what the payments module needs of a payment provider, over Stripe's HTTP interface. No binary uses it yet, and no request has ever gone to Stripe: [decision 0006](../../docs/decisions/0006-money.md) says what step 17 must show with a test account.
+`Stripe` asks Stripe for what the payments module needs of a payment provider, over Stripe's HTTP interface. `ws-api` and `ws-worker` use it once `WS_STRIPE_KEY` is set. No request has ever gone to Stripe: [decision 0006](../../docs/decisions/0006-money.md) says what step 17 must show with a test account.
 
 ## Use
 
@@ -14,8 +14,6 @@ Build a `SecretKey` and a `Stripe` from it, once, before the hub takes requests:
 
 An account can receive (`Enabled`) once Stripe made its `transfers` active and lets it pay out. Before that it is `Pending` while Stripe asks for something, and `InReview` while its owner can only wait, a state the hub does not know included. Only an account that Stripe rejected is `Disabled`. Of its bank the hub reads Stripe's id alone.
 
-What the owner of the platform sets in Stripe's dashboard, not here: the name, the colour and the icon of the form, which Stripe requires, and that the form asks for a bank account.
-
 ## Payments
 
 A supporter pays on Stripe's own page, with a card or a wallet that holds one. Stripe takes the hub's list of allowed ways to pay as a filter on what the account switched on, so the hub drops a page that does not take cards alone. The hub sends the amount, its id of the payment, when the page closes and where the browser goes afterwards, and nothing about the person. It drops a page whose sum is another one than it asked for, and one whose address is not `https`. A session counts as paid only when Stripe names the charge.
@@ -26,7 +24,19 @@ A monthly payment is a subscription with an end (`cancel_at`): the end of the la
 
 The group of a month stands in the subscription's metadata, from which Stripe copies it into the month's invoice, and `read_charge` puts it onto the charge. These reads therefore change something at Stripe; a repeat finds it done.
 
-In the account's settings a subscription has to end when Stripe gives up on a month.
+## What the operator sets at Stripe
+
+In Stripe's dashboard, for a test account and for the live one:
+
+- **Connect:** the name, the colour and the icon of the form for recipients, which Stripe requires, and that the form asks for a bank account.
+- **Payment methods:** cards are on. Without them the hub drops each page it asks for, and nobody can give.
+- **Billing:** a subscription is cancelled once every try to charge it failed.
+- **Payouts** of the platform's own balance: by hand. The hub starts them.
+- **Two webhook endpoints** for the same address, `/payments/webhook` of the hub, both in the version `API_VERSION`. Each has a signing secret of its own, and the hub needs both. It starts with one and warns.
+  - For the account's own events: `checkout.session.*`, `customer.subscription.*`, `invoice.paid`, `invoice.payment_failed`, `transfer.*`, `refund.*`, `charge.dispute.*` and `payout.*`.
+  - For connected accounts: `account.updated`, `account.application.deauthorized`, `account.external_account.*` and `payout.*`.
+
+The hub answers any other event and does nothing.
 
 ## Transfers and payouts
 

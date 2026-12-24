@@ -40,6 +40,7 @@
 mod act;
 mod model;
 mod monthly;
+mod provider;
 mod read;
 mod webhook;
 

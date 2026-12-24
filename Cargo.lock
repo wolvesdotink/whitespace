@@ -4698,6 +4698,7 @@ dependencies = [
  "ws-social",
  "ws-staff",
  "ws-stories",
+ "ws-stripe",
  "ws-web-push",
  "zeroize",
 ]
