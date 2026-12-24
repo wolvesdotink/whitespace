@@ -1,5 +1,5 @@
 //! The social section of the account export, the handler of an account
-//! deletion, and the handler of a post deletion.
+//! deletion, and the handlers of a post deletion and of the end of a story.
 
 use std::sync::Arc;
 
@@ -7,14 +7,14 @@ use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
-    ExportFuture, ExportSink, HandlerError, PostDeleted, ProjectDeleted, PublishedPosts,
-    Subscription,
+    ExportFuture, ExportSink, HandlerError, LookupError, Pages, PostDeleted, ProjectDeleted,
+    PublishedPosts, PublishedStories, StoryEnded, Subscription, read_as_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
 use crate::env::Env;
 use crate::error::Failure;
-use crate::store::{self, List};
+use crate::store::{self, ExportedWork, List};
 use crate::text;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -29,17 +29,48 @@ fn export_error(failure: Failure) -> ExportError {
 
 /// Writes the accounts the account follows, the accounts that follow it,
 /// and the accounts it blocks, each list newest first, without deleted
-/// accounts, then the posts it likes and the likes of its posts. Of an
+/// accounts, then the posts and stories it likes and the likes of its own. Of an
 /// organisation's followers and likes it writes the numbers alone, as its
-/// owners read them. The format is in the crate README. Leaves out the likes
-/// of a post in a project that is not public once the account left it: who is
-/// in it, they no longer read.
-pub(crate) struct SocialExport(pub(crate) Arc<dyn PublishedPosts>);
+/// owners read them. The format is in the crate README. Leaves out the likes of
+/// a post or story in a project that is not public once the account left it: who
+/// is in it, they no longer read.
+#[derive(Clone)]
+pub(crate) struct SocialExport {
+    pub(crate) posts: Arc<dyn PublishedPosts>,
+    pub(crate) stories: Arc<dyn PublishedStories>,
+    pub(crate) pages: Arc<[Box<dyn Pages>]>,
+}
+
+impl SocialExport {
+    /// The posts and stories of `works` that stand in a project `account` does
+    /// not read.
+    async fn closed(
+        &self,
+        conn: &mut PgConnection,
+        account: &AccountId,
+        works: &[ExportedWork],
+    ) -> Result<Vec<ContentId>, LookupError> {
+        let of = |story: bool| -> Vec<ContentId> {
+            let ids = works.iter().filter(|(_, is_story)| *is_story == story);
+            ids.map(|(id, _)| *id).collect()
+        };
+        let mut closed = self.posts.closed_to(conn, account, &of(false)).await?;
+        let stories = self.stories.for_members(conn, &of(true)).await?;
+        let projects: Vec<AccountId> = stories.iter().map(|(_, project)| *project).collect();
+        let pages: Vec<&dyn Pages> = self.pages.iter().map(AsRef::as_ref).collect();
+        let read = read_as_member(&pages, conn, Some(account), &projects).await?;
+        let left = stories
+            .iter()
+            .filter(|(_, project)| !read.contains(project));
+        closed.extend(left.map(|(id, _)| *id));
+        Ok(closed)
+    }
+}
 
 async fn write(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
-    posts: &dyn PublishedPosts,
+    export: &SocialExport,
     account: &AccountId,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
@@ -79,9 +110,14 @@ async fn write(
         let (posts, next) = store::export_likes_given(conn, account, after)
             .await
             .map_err(export_error)?;
-        for post in &posts {
-            sink.record("post_like", &json!({ "post_id": post.to_text() }))
-                .await?;
+        for (id, story) in &posts {
+            let id = id.to_text();
+            if *story {
+                sink.record("story_like", &json!({ "story_id": id }))
+                    .await?;
+            } else {
+                sink.record("post_like", &json!({ "post_id": id })).await?;
+            }
         }
         match next {
             Some(post) => after = Some(post),
@@ -89,19 +125,25 @@ async fn write(
         }
     }
     if organisation {
-        return write_like_totals(conn, posts, account, sink).await;
+        return write_like_totals(conn, export, account, sink).await;
     }
     let mut after = None;
     loop {
         let (likes, next) = store::export_likes_received(conn, standing, account, after)
             .await
             .map_err(export_error)?;
-        let ids: Vec<ContentId> = likes.iter().map(|(post, _)| *post).collect();
-        let closed = posts.closed_to(conn, account, &ids).await;
+        let works: Vec<ExportedWork> = likes.iter().map(|(work, _)| *work).collect();
+        let closed = export.closed(conn, account, &works).await;
         let closed = closed.map_err(|err| export_error(store::lookup_failure(err)))?;
-        for (post, liker) in likes.iter().filter(|(post, _)| !closed.contains(post)) {
-            let data = json!({ "post_id": post.to_text(), "account": text::hex(liker.as_bytes()) });
-            sink.record("like_received", &data).await?;
+        for ((id, story), liker) in likes.iter().filter(|((id, _), _)| !closed.contains(id)) {
+            let (id, liker) = (id.to_text(), text::hex(liker.as_bytes()));
+            if *story {
+                let data = json!({ "story_id": id, "account": liker });
+                sink.record("story_like_received", &data).await?;
+            } else {
+                let data = json!({ "post_id": id, "account": liker });
+                sink.record("like_received", &data).await?;
+            }
         }
         match next {
             Some(place) => after = Some(place),
@@ -111,10 +153,10 @@ async fn write(
     Ok(())
 }
 
-/// How many like each post of the organisation `account`.
+/// How many like each post and story of the organisation `account`.
 async fn write_like_totals(
     conn: &mut PgConnection,
-    posts: &dyn PublishedPosts,
+    export: &SocialExport,
     account: &AccountId,
     sink: &mut ExportSink,
 ) -> Result<(), ExportError> {
@@ -123,12 +165,18 @@ async fn write_like_totals(
         let (totals, next) = store::export_like_totals(conn, account, after)
             .await
             .map_err(export_error)?;
-        let ids: Vec<ContentId> = totals.iter().map(|(post, _)| *post).collect();
-        let closed = posts.closed_to(conn, account, &ids).await;
+        let works: Vec<ExportedWork> = totals.iter().map(|(work, _)| *work).collect();
+        let closed = export.closed(conn, account, &works).await;
         let closed = closed.map_err(|err| export_error(store::lookup_failure(err)))?;
-        for (post, total) in totals.iter().filter(|(post, _)| !closed.contains(post)) {
-            let data = json!({ "post_id": post.to_text(), "total": total });
-            sink.record("likes_received", &data).await?;
+        for ((id, story), total) in totals.iter().filter(|((id, _), _)| !closed.contains(id)) {
+            let id = id.to_text();
+            if *story {
+                let data = json!({ "story_id": id, "total": total });
+                sink.record("story_likes_received", &data).await?;
+            } else {
+                let data = json!({ "post_id": id, "total": total });
+                sink.record("likes_received", &data).await?;
+            }
         }
         if next.is_none() {
             return Ok(());
@@ -150,7 +198,7 @@ impl AccountExport for SocialExport {
         account: &'a AccountId,
         sink: &'a mut ExportSink,
     ) -> ExportFuture<'a> {
-        Box::pin(write(conn, standing, &*self.0, account, sink))
+        Box::pin(write(conn, standing, self, account, sink))
     }
 }
 
@@ -232,6 +280,24 @@ pub(crate) fn remove_likes_on_post_deletion(env: Env) -> Subscription {
                     .post()
                     .ok_or("the post deletion event names no post")?;
                 store::remove_post_likes(state.pool(), &post, &env)
+                    .await
+                    .map_err(handler_error)
+            }
+        },
+    )
+}
+
+/// The handler of `stories.story_ended`: [`store::remove_post_likes`] for the
+/// story, as for a deleted post.
+pub(crate) fn remove_likes_on_story_end(env: Env) -> Subscription {
+    Subscription::new(
+        "remove_story_likes",
+        move |state: AppState, delivery: Delivery<StoryEnded>| {
+            let env = env.clone();
+            async move {
+                let story = delivery.event.story();
+                let story = story.ok_or("the event names no story")?;
+                store::remove_post_likes(state.pool(), &story, &env)
                     .await
                     .map_err(handler_error)
             }

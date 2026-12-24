@@ -260,6 +260,8 @@ async fn fill(setup: &Setup) -> Filled {
     .unwrap_or_else(|err| panic!("{err}"));
     // A live story, and one the account deleted.
     let live_story = story(setup, &gone, "Out today.").await;
+    let path = format!("/social/story-likes/{live_story}");
+    assert_status(&setup.call(&other, "PUT", &path).await, StatusCode::OK);
     let deleted_story = story(setup, &gone, "Taken down.").await;
     let path = format!("/stories/{deleted_story}");
     assert_status(
@@ -1132,6 +1134,7 @@ async fn the_export_bundles_every_module(pool: PgPool) {
         ("social", "follower"),
         ("social", "post_like"),
         ("social", "like_received"),
+        ("social", "story_like_received"),
         ("posts", "post"),
         ("posts", "deleted_post"),
         ("costs", "usage"),

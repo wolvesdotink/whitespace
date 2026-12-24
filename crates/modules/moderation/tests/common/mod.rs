@@ -454,6 +454,14 @@ impl PublishedStories for NoStories {
         Box::pin(async { Ok(None) })
     }
 
+    fn live_among<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, ws_core::LiveStory)>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     fn held_story<'a>(
         &'a self,
         _: &'a mut PgConnection,

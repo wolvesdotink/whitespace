@@ -1,5 +1,5 @@
 //! The module's records: the follow graph, the blocks and the counts of
-//! each account, and the likes of posts with the total of each post.
+//! each account, and the likes of posts and stories with the total of each.
 //! Every query of the module lives here.
 //!
 //! # Isolation
@@ -66,7 +66,7 @@
 //! | The end of a page (organisations and projects modules) | an organisation's standing, exclusive; the page, exclusive; then nothing of this module |
 //! | [`erase_blocks`], one batch | the rows of `accounts` of the deleted account and of up to [`ERASE_BATCH`] accounts at the other end of a block, in one statement, in the order of their ids |
 //! | [`erase`], one batch | the rows of `accounts` of the deleted account and of up to [`ERASE_BATCH`] accounts it follows or that follow it, in one statement, in the order of their ids |
-//! | [`like`] | 0. the post id, shared, through [`PublishedPosts::lock_post`]; 1. standing of the liker and of the post's account, shared; 2. the rows of `accounts` of both, shared, smaller id first; 3. the post's row of `liked_posts`, inserted just before if it is missing |
+//! | [`like`] | 0. the post id, shared, through [`PublishedPosts::lock_post`], or the story's row, shared, through [`PublishedStories::lock_live`]; 1. standing of the liker and of the post's account, shared; 2. the rows of `accounts` of both, shared, smaller id first; 3. the post's row of `liked_posts`, inserted just before if it is missing |
 //! | [`unlike`] | 1. standing of the liker, shared; 2. the post's row of `liked_posts` |
 //! | A deletion of a post (posts module) | the post id, exclusive; the account's standing, shared; then only tables of the posts module and the outbox |
 //! | [`erase_likes`], one batch, and [`remove_post_likes`], one batch | rows of `liked_posts`, in one statement, in the order of their post ids |
@@ -142,6 +142,15 @@
 //! deletion either comes after it, and [`erase_likes`] sees the like, or
 //! before it, and the like is refused.
 //!
+//! A like of a story is a like of a post in all of this, with the story's row
+//! in place of the post id's lock: a deletion of the story takes that row
+//! before any standing, and `stories.story_ended` stands for
+//! `posts.post_deleted`. A story also ends by the clock alone, and one that a
+//! case still needs keeps its row then. A like that read the clock before the
+//! end and took the row after that round can commit later than the handler.
+//! Nothing shows it, and it goes with the event of the round that finds that no
+//! case needs the story any more.
+//!
 //! Between a post's deletion and its handler, the post's likes are still
 //! stored. Every read asks [`PublishedPosts`] in its snapshot and leaves
 //! the post out, so no answer shows them.
@@ -174,7 +183,8 @@ use std::collections::HashMap;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, Event, PageKind, PageStanding, Pages, PublishedPosts, Standing, publish,
+    AccountStanding, Event, LiveStory, PageKind, PageStanding, Pages, PublishedPosts,
+    PublishedStories, Standing, publish, read_as_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -1031,13 +1041,95 @@ pub(crate) async fn follower_count(
         .map_err(|_| Failure::Internal("a negative count in the database"))
 }
 
-// Likes of posts.
+// Likes of posts and stories.
 
-fn post_not_found() -> Failure {
-    Failure::refuse(
-        Code::PostNotFound,
-        "No post the hub publishes has this id, or the caller may not read its likes.",
-    )
+/// What a like is of, with the module that publishes it. Where a name below
+/// says post, it means either.
+#[derive(Clone, Copy)]
+pub(crate) enum Work<'a> {
+    /// A post.
+    Post(&'a dyn PublishedPosts),
+    /// A story, which has likes only while it is live, and the pages that say
+    /// who is in a project.
+    Story(&'a dyn PublishedStories, &'a [&'a dyn Pages]),
+}
+
+impl Work<'_> {
+    const fn is_story(self) -> bool {
+        matches!(self, Self::Story(..))
+    }
+
+    /// The account of `id` if the hub publishes it where `reader` reads it. Then
+    /// it stays published until the caller's transaction ends.
+    async fn lock(
+        self,
+        conn: &mut PgConnection,
+        id: &ContentId,
+        reader: &AccountId,
+    ) -> Result<Option<AccountId>, Failure> {
+        match self {
+            Self::Post(posts) => {
+                let author = posts.lock_post(conn, id, Some(reader)).await;
+                author.map_err(lookup_failure)
+            }
+            Self::Story(stories, pages) => {
+                let story = stories.lock_live(conn, id).await.map_err(lookup_failure)?;
+                let story = story.map(|story| (*id, story));
+                let read = read_by(conn, pages, reader, story.into_iter().collect()).await?;
+                Ok(read.first().map(|(_, author)| *author))
+            }
+        }
+    }
+
+    /// The accounts of those of `ids` that the hub publishes where `reader`
+    /// reads them. Locks nothing.
+    async fn accounts(
+        self,
+        conn: &mut PgConnection,
+        ids: &[ContentId],
+        reader: &AccountId,
+    ) -> Result<Vec<(ContentId, AccountId)>, Failure> {
+        match self {
+            Self::Post(posts) => {
+                let accounts = posts.post_accounts(conn, ids, Some(reader)).await;
+                accounts.map_err(lookup_failure)
+            }
+            Self::Story(stories, pages) => {
+                let live = stories.live_among(conn, ids).await;
+                read_by(conn, pages, reader, live.map_err(lookup_failure)?).await
+            }
+        }
+    }
+
+    const fn not_found(self) -> Failure {
+        match self {
+            Self::Post(_) => Failure::refuse(
+                Code::PostNotFound,
+                "No post the hub publishes has this id, or the caller may not read its likes.",
+            ),
+            Self::Story(..) => Failure::refuse(
+                Code::StoryNotFound,
+                "No live story has this id, or the caller may not read its likes.",
+            ),
+        }
+    }
+}
+
+/// Those of `stories` that `reader` reads, each with its account: one for the
+/// members of a project only as one of them.
+async fn read_by(
+    conn: &mut PgConnection,
+    pages: &[&dyn Pages],
+    reader: &AccountId,
+    stories: Vec<(ContentId, LiveStory)>,
+) -> Result<Vec<(ContentId, AccountId)>, Failure> {
+    let projects: Vec<AccountId> = stories.iter().filter_map(|(_, s)| s.project).collect();
+    let read = read_as_member(pages, conn, Some(reader), &projects).await;
+    let read = read.map_err(lookup_failure)?;
+    let stories = stories
+        .into_iter()
+        .filter(|(_, story)| story.project.is_none_or(|project| read.contains(&project)));
+    Ok(stories.map(|(id, story)| (id, story.author)).collect())
 }
 
 /// The page of a post's likes, for its author: the total and one page of
@@ -1050,39 +1142,36 @@ pub(crate) struct LikesPage {
 
 /// `liker` likes `post_id`. Changes nothing if it did already.
 ///
-/// The locks, in this order, see the module docs: the post id, shared,
-/// through [`PublishedPosts::lock_post`]; the standing of the liker and of
-/// the post's account, shared; whether a block stands between the two
-/// ([`lock_blocked_between`]); the post's row in `liked_posts`, inserted
+/// The locks, in this order, see the module docs: the post, shared, through
+/// [`Work::lock`]; the standing of the liker and of the post's account, shared;
+/// whether a block stands between the two ([`lock_blocked_between`]); the
+/// post's row in `liked_posts`, inserted
 /// just before it is locked if it is missing. The like and the total
 /// change only while the row is held.
 ///
-/// Refuses with `post_not_found` if the hub never published the post, or
-/// deleted it, or deleted or closed its account, with `account_deleted` if
-/// the hub deleted the liker, and with `like_not_allowed` if a block stands
-/// between the liker and the post's account. Publishes nothing.
+/// Refuses with `post_not_found` or `story_not_found` if the hub never
+/// published the post, or deleted it, or deleted or closed its account, or the
+/// story ended, with `account_deleted` if the hub deleted the liker, and with
+/// `like_not_allowed` if a block stands between the liker and the post's
+/// account. Publishes nothing.
 pub(crate) async fn like(
     pool: &PgPool,
     standing: &dyn AccountStanding,
-    posts: &dyn PublishedPosts,
+    work: Work<'_>,
     liker: &AccountId,
     post_id: &ContentId,
     env: &Env,
 ) -> Result<(), Failure> {
     let mut tx = begin(pool).await?;
-    let Some(author) = posts
-        .lock_post(&mut tx, post_id, Some(liker))
-        .await
-        .map_err(lookup_failure)?
-    else {
+    let Some(author) = work.lock(&mut tx, post_id, liker).await? else {
         tx.rollback().await?;
-        return Err(post_not_found());
+        return Err(work.not_found());
     };
     hook!(env, PostLocked);
     let author_standing = lock_standing(&mut tx, standing, liker, &author, env).await?;
     if author_standing == Standing::Deleted || is_hidden(&mut tx, standing, &author).await? {
         tx.rollback().await?;
-        return Err(post_not_found());
+        return Err(work.not_found());
     }
     if lock_blocked_between(&mut tx, liker, &author)
         .await?
@@ -1091,7 +1180,10 @@ pub(crate) async fn like(
         tx.rollback().await?;
         return Err(Failure::refuse(
             Code::LikeNotAllowed,
-            "This account cannot like this post.",
+            match work {
+                Work::Post(_) => "This account cannot like this post.",
+                Work::Story(..) => "This account cannot like this story.",
+            },
         ));
     }
     let post = &post_id.to_bytes()[..];
@@ -1134,19 +1226,22 @@ pub(crate) async fn like(
     .bind(post)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("INSERT INTO social.post_likes (liker, post_id, position) VALUES ($1, $2, $3)")
-        .bind(id(liker))
-        .bind(post)
-        .bind(position)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "INSERT INTO social.post_likes (liker, post_id, position, story) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(id(liker))
+    .bind(post)
+    .bind(position)
+    .bind(work.is_story())
+    .execute(&mut *tx)
+    .await?;
     hook!(env, ChangeRecorded);
     tx.commit().await?;
     Ok(())
 }
 
-/// `liker` takes back its like of `post_id`, if it has one. Whether the
-/// post exists makes no difference.
+/// `liker` takes back its like of the post `post_id`, or with `story` of the
+/// story, if it has one. Whether it exists makes no difference.
 ///
 /// Locks the liker's standing, shared, then the post's row in
 /// `liked_posts`. Refuses with `account_deleted` if the hub deleted the
@@ -1154,6 +1249,7 @@ pub(crate) async fn like(
 pub(crate) async fn unlike(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    story: bool,
     liker: &AccountId,
     post_id: &ContentId,
     env: &Env,
@@ -1176,12 +1272,15 @@ pub(crate) async fn unlike(
             .await?;
     hook!(env, LikedPostLocked);
     let removed = match held {
-        Some(_) => sqlx::query("DELETE FROM social.post_likes WHERE liker = $1 AND post_id = $2")
-            .bind(id(liker))
-            .bind(post)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected(),
+        Some(_) => sqlx::query(
+            "DELETE FROM social.post_likes WHERE liker = $1 AND post_id = $2 AND story = $3",
+        )
+        .bind(id(liker))
+        .bind(post)
+        .bind(story)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected(),
         None => 0,
     };
     if removed == 0 {
@@ -1225,23 +1324,66 @@ pub(crate) async fn liked(
     for row in rows {
         found.push(text::post_id_from_db(&row)?);
     }
-    let mut live = Vec::with_capacity(found.len());
-    if !found.is_empty() {
-        let published = posts
-            .post_accounts(&mut tx, &found, Some(liker))
-            .await
-            .map_err(lookup_failure)?;
-        let authors: Vec<AccountId> = published.iter().map(|(_, author)| *author).collect();
-        let gone = deleted_among(&mut tx, standing, &authors).await?;
-        live.extend(
-            published
-                .into_iter()
-                .filter(|(_, author)| !gone.contains(author))
-                .map(|(post, _)| post),
-        );
-    }
+    let live = published_among(&mut tx, standing, Work::Post(posts), &found, liker).await?;
     tx.commit().await?;
     Ok(post_ids.iter().map(|post| live.contains(post)).collect())
+}
+
+/// Those of `ids` that the hub publishes, where `reader` reads them, for an
+/// account it did not delete, in the caller's snapshot.
+async fn published_among(
+    conn: &mut PgConnection,
+    standing: &dyn AccountStanding,
+    work: Work<'_>,
+    ids: &[ContentId],
+    reader: &AccountId,
+) -> Result<Vec<ContentId>, Failure> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let published = work.accounts(&mut *conn, ids, reader).await?;
+    let authors: Vec<AccountId> = published.iter().map(|(_, author)| *author).collect();
+    let gone = deleted_among(conn, standing, &authors).await?;
+    let live = published
+        .into_iter()
+        .filter(|(_, author)| !gone.contains(author));
+    Ok(live.map(|(id, _)| id).collect())
+}
+
+/// How many likes one page of [`liked_stories`] reads.
+const LIKED_STORIES_PAGE: i64 = 100;
+
+/// The live stories that `liker` likes and reads after the id `after`, in the
+/// order of their ids, in one read snapshot, and the id to read on after, or
+/// `None` on the last page. A page can hold fewer than it read, also none: the likes of
+/// a story that just ended go later. Refuses a deleted `liker`.
+pub(crate) async fn liked_stories(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    stories: Work<'_>,
+    liker: &AccountId,
+    after: Option<ContentId>,
+) -> Result<(Vec<ContentId>, Option<ContentId>), Failure> {
+    let mut tx = begin_read(pool).await?;
+    refuse_deleted_caller(&mut tx, standing, liker).await?;
+    let after = after.map(|story| story.to_bytes().to_vec());
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT post_id FROM social.post_likes WHERE liker = $1 AND story AND post_id > $2
+         ORDER BY post_id LIMIT $3",
+    )
+    .bind(id(liker))
+    .bind(after.unwrap_or_default())
+    .bind(LIKED_STORIES_PAGE)
+    .fetch_all(&mut *tx)
+    .await?;
+    let read = rows.iter().map(|row| text::post_id_from_db(row));
+    let mut found = read.collect::<Result<Vec<_>, _>>()?;
+    let full = i64::try_from(found.len()) == Ok(LIKED_STORIES_PAGE);
+    let next = found.last().copied().filter(|_| full);
+    let live = published_among(&mut tx, standing, stories, &found, liker).await?;
+    tx.commit().await?;
+    found.retain(|story| live.contains(story));
+    Ok((found, next))
 }
 
 /// The total of `post_id`'s likes and one page of the accounts that like
@@ -1249,9 +1391,9 @@ pub(crate) async fn liked(
 /// [`visible_page`] for the page.
 ///
 /// Refuses a deleted `author` with `account_deleted`. Refuses with
-/// `post_not_found` if the hub never published the post, deleted it, or
-/// published it for another account than `author`, or in a private project
-/// that `author` left: the four answers are
+/// `post_not_found` or `story_not_found` if the hub never published the post,
+/// deleted it, or published it for another account than `author` or in a
+/// private project that `author` left, or the story ended: the answers are
 /// the same, so nobody but the author learns anything of the post's
 /// likes, not even whether it has any.
 ///
@@ -1261,14 +1403,14 @@ pub(crate) async fn liked(
 pub(crate) async fn likes_page(
     pool: &PgPool,
     standing: &dyn AccountStanding,
-    posts: &dyn PublishedPosts,
+    work: Work<'_>,
     author: &AccountId,
     post_id: &ContentId,
     before: Option<u64>,
     limit: u32,
 ) -> Result<LikesPage, Failure> {
     let mut tx = begin_read(pool).await?;
-    let total = own_total(&mut tx, standing, posts, (author, author), post_id).await?;
+    let total = own_total(&mut tx, standing, work, (author, author), post_id).await?;
     let page = visible_page(&mut tx, standing, &[], Rows::Likes(post_id), before, limit).await?;
     tx.commit().await?;
     Ok(LikesPage { total, page })
@@ -1280,31 +1422,30 @@ pub(crate) async fn likes_page(
 pub(crate) async fn likes_total(
     pool: &PgPool,
     standing: &dyn AccountStanding,
-    posts: &dyn PublishedPosts,
+    work: Work<'_>,
     (author, member): (&AccountId, &AccountId),
     post_id: &ContentId,
 ) -> Result<u64, Failure> {
     let mut tx = begin_read(pool).await?;
-    own_total(&mut tx, standing, posts, (author, member), post_id).await
+    own_total(&mut tx, standing, work, (author, member), post_id).await
 }
 
 async fn own_total(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
-    posts: &dyn PublishedPosts,
+    work: Work<'_>,
     (author, reader): (&AccountId, &AccountId),
     post_id: &ContentId,
 ) -> Result<u64, Failure> {
     refuse_deleted_caller(&mut *conn, standing, author).await?;
-    let published = posts
-        .post_accounts(&mut *conn, std::slice::from_ref(post_id), Some(reader))
-        .await
-        .map_err(lookup_failure)?;
+    let published = work
+        .accounts(&mut *conn, std::slice::from_ref(post_id), reader)
+        .await?;
     if !published
         .iter()
         .any(|(post, owner)| post == post_id && owner == author)
     {
-        return Err(post_not_found());
+        return Err(work.not_found());
     }
     let total: Option<i64> =
         sqlx::query_scalar("SELECT like_total FROM social.liked_posts WHERE post_id = $1")
@@ -1322,7 +1463,8 @@ pub(crate) const LIKES_BATCH: i64 = 100;
 /// Publishes nothing.
 ///
 /// Runs for a post whose account deleted it, from the handler of
-/// `posts.post_deleted`, and for each post of a deleted account, from the
+/// `posts.post_deleted`, for a story that is over, from the one of
+/// `stories.story_ended`, and for each post of a deleted account, from the
 /// handler of `identity.account_deleted`. In both cases no like of the post
 /// can be added any more: [`like`] holds the post id's lock and the
 /// account's standing, so a like either committed before the deletion,
@@ -1605,20 +1747,22 @@ pub(crate) async fn export_page(
     Ok((found, if full { last } else { None }))
 }
 
-/// One page of the posts `account` likes, for the export: up to
-/// [`EXPORT_PAGE`] post ids after `after`, in the order of their ids.
-/// Returns the post ids and the one to read on after, or `None` after the
-/// last page.
+/// A post in the export, and whether it is a story.
+pub(crate) type ExportedWork = (ContentId, bool);
+
+/// One page of the posts and stories `account` likes, for the export: up to
+/// [`EXPORT_PAGE`] after `after`, in the order of their ids. Returns them and
+/// the id to read on after, or `None` after the last page.
 pub(crate) async fn export_likes_given(
     conn: &mut PgConnection,
     account: &AccountId,
     after: Option<ContentId>,
-) -> Result<(Vec<ContentId>, Option<ContentId>), Failure> {
+) -> Result<(Vec<ExportedWork>, Option<ContentId>), Failure> {
     let after = after
         .map(|post| post.to_bytes().to_vec())
         .unwrap_or_default();
-    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT post_id FROM social.post_likes WHERE liker = $1 AND post_id > $2
+    let rows: Vec<(Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT post_id, story FROM social.post_likes WHERE liker = $1 AND post_id > $2
          ORDER BY post_id LIMIT $3",
     )
     .bind(id(account))
@@ -1628,23 +1772,25 @@ pub(crate) async fn export_likes_given(
     .await?;
     let full = rows.len() == usize::try_from(EXPORT_PAGE).unwrap_or(usize::MAX);
     let mut posts = Vec::with_capacity(rows.len());
-    for row in rows {
-        posts.push(text::post_id_from_db(&row)?);
+    for (row, story) in rows {
+        posts.push((text::post_id_from_db(&row)?, story));
     }
-    let next = if full { posts.last().copied() } else { None };
+    let next = posts.last().filter(|_| full).map(|(post, _)| *post);
     Ok((posts, next))
 }
 
-/// One page of how many like each post of the organisation `account`, for the
-/// export: up to [`EXPORT_PAGE`] liked posts after `after`, by post id, and the
-/// one to read on after, or `None` after the last page.
+/// One page of how many like each post and story of the organisation `account`,
+/// for the export: up to [`EXPORT_PAGE`] liked ones after `after`, by their id,
+/// and the one to read on after, or `None` after the last page.
 pub(crate) async fn export_like_totals(
     conn: &mut PgConnection,
     account: &AccountId,
     after: Option<ContentId>,
-) -> Result<(Vec<(ContentId, i64)>, Option<ContentId>), Failure> {
-    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
-        "SELECT post_id, like_total FROM social.liked_posts
+) -> Result<(Vec<(ExportedWork, i64)>, Option<ContentId>), Failure> {
+    let rows: Vec<(Vec<u8>, bool, i64)> = sqlx::query_as(
+        "SELECT post_id, EXISTS (SELECT 1 FROM social.post_likes l
+                                 WHERE l.post_id = p.post_id AND l.story), like_total
+         FROM social.liked_posts p
          WHERE author = $1 AND post_id > $2 AND like_total > 0 ORDER BY post_id LIMIT $3",
     )
     .bind(id(account))
@@ -1655,9 +1801,9 @@ pub(crate) async fn export_like_totals(
     let full = rows.len() == usize::try_from(EXPORT_PAGE).unwrap_or(usize::MAX);
     let totals = rows
         .into_iter()
-        .map(|(post, total)| Ok((text::post_id_from_db(&post)?, total)))
+        .map(|(post, story, total)| Ok(((text::post_id_from_db(&post)?, story), total)))
         .collect::<Result<Vec<_>, Failure>>()?;
-    let next = totals.last().filter(|_| full).map(|(post, _)| *post);
+    let next = totals.last().filter(|_| full).map(|((post, _), _)| *post);
     Ok((totals, next))
 }
 
@@ -1665,7 +1811,7 @@ pub(crate) async fn export_like_totals(
 /// in this post below this position.
 pub(crate) type ReceivedPlace = (ContentId, u64);
 
-/// One page of the likes of `account`'s posts, for the export: up to
+/// One page of the likes of `account`'s posts and stories, for the export: up to
 /// [`EXPORT_PAGE`] likes after `after`, by post id and in each post newest
 /// like first, without the likes of deleted accounts. Returns the post ids
 /// with their likers and the place to read on from, or `None` after the
@@ -1675,13 +1821,13 @@ pub(crate) async fn export_likes_received(
     standing: &dyn AccountStanding,
     account: &AccountId,
     after: Option<ReceivedPlace>,
-) -> Result<(Vec<(ContentId, AccountId)>, Option<ReceivedPlace>), Failure> {
+) -> Result<(Vec<(ExportedWork, AccountId)>, Option<ReceivedPlace>), Failure> {
     let (post, below) = match after {
         Some((post, position)) => (post.to_bytes().to_vec(), position_to_db(position)?),
         None => (Vec::new(), i64::MAX),
     };
-    let rows: Vec<(Vec<u8>, Vec<u8>, i64)> = sqlx::query_as(
-        "SELECT l.post_id, l.liker, l.position
+    let rows: Vec<(Vec<u8>, Vec<u8>, i64, bool)> = sqlx::query_as(
+        "SELECT l.post_id, l.liker, l.position, l.story
          FROM social.liked_posts p JOIN social.post_likes l ON l.post_id = p.post_id
          WHERE p.author = $1
              AND (l.post_id > $2 OR (l.post_id = $2 AND l.position < $3))
@@ -1697,9 +1843,9 @@ pub(crate) async fn export_likes_received(
     let full = rows.len() == usize::try_from(EXPORT_PAGE).unwrap_or(usize::MAX);
     let mut likes = Vec::with_capacity(rows.len());
     let mut last = None;
-    for (post, liker, position) in rows {
+    for (post, liker, position, story) in rows {
         let post = text::post_id_from_db(&post)?;
-        likes.push((post, text::account_from_db(&liker)?));
+        likes.push(((post, story), text::account_from_db(&liker)?));
         last = Some((post, position_from_db(position)?));
     }
     let likers: Vec<AccountId> = likes.iter().map(|(_, liker)| *liker).collect();

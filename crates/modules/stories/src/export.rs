@@ -1,5 +1,5 @@
 //! The stories section of the account export, and the handler of an
-//! account deletion.
+//! account deletion and that of a project.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -7,7 +7,7 @@ use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
-    ExportFuture, ExportSink, Subscription,
+    ExportFuture, ExportSink, ProjectDeleted, Subscription,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -139,6 +139,19 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                 .account_id()
                 .ok_or("the deletion event names no account")?;
             store::erase(state.pool(), &account)
+                .await
+                .map_err(|failure| loggable(&failure).into())
+        },
+    )
+}
+
+/// The handler of `projects.deleted`: [`store::end_with_project`].
+pub(crate) fn end_with_project() -> Subscription {
+    Subscription::new(
+        "end_with_project",
+        |state: AppState, delivery: Delivery<ProjectDeleted>| async move {
+            let project = delivery.event.page().ok_or("the event names no project")?;
+            store::end_with_project(state.pool(), project.as_bytes())
                 .await
                 .map_err(|failure| loggable(&failure).into())
         },

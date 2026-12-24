@@ -224,7 +224,11 @@ impl Site {
     /// add test hooks.
     pub async fn start_with(pool: PgPool, configure: impl FnOnce(Social) -> Social) -> Self {
         let slot = database_slot().await;
-        let social = configure(Social::new(TestPosts));
+        let social = configure(Social::new(
+            TestPosts,
+            TestStories,
+            vec![Box::new(TestPages(PageKind::Project))],
+        ));
         let mut registry = ModuleRegistry::new();
         registry
             .register(social)
@@ -235,11 +239,13 @@ impl Site {
             .unwrap_or_else(|err| panic!("{err}"));
         TestStanding::install(&pool).await;
         TestPosts::install(&pool).await;
+        TestStories::install(&pool).await;
         TestPages::install(&pool).await;
         let state = AppState::new(pool.clone())
             .with_request_verifier(TestVerifier)
             .with_account_standing(TestStanding)
             .with_published_posts(TestPosts)
+            .with_published_stories(TestStories)
             .with_extension(ws_core::VoicesOpen)
             .with_pages(TestPages(PageKind::Organisation))
             .with_pages(TestPages(PageKind::Project))
@@ -577,6 +583,31 @@ impl Site {
                 None => return (page_total, out),
             }
         }
+    }
+
+    /// `method` on `/social/story-likes{rest}` as `caller`.
+    pub async fn stories(&self, method: &str, caller: AccountId, rest: &str) -> Reply {
+        let path = format!("/social/story-likes{rest}");
+        self.call(method, &path, Some(caller)).await
+    }
+
+    /// `PUT /social/story-likes/{story}` as `liker`.
+    pub async fn like_story(&self, liker: AccountId, story: ContentId) -> Reply {
+        let rest = format!("/{}", story.to_text());
+        self.stories("PUT", liker, &rest).await
+    }
+
+    /// The first page of the stories `liker` likes, all of them if they are
+    /// few.
+    pub async fn liked_stories(&self, liker: AccountId) -> Value {
+        let reply = self.stories("GET", liker, "").await;
+        reply.assert_status(StatusCode::OK)["story_ids"].clone()
+    }
+
+    /// `GET /social/story-likes/{story}/likers` as `caller`.
+    pub async fn story_likers(&self, caller: AccountId, story: ContentId) -> Reply {
+        let rest = format!("/{}/likers", story.to_text());
+        self.stories("GET", caller, &rest).await
     }
 
     /// The rows of `social.post_likes` and `social.liked_posts` of `post`.
@@ -1034,6 +1065,159 @@ impl ws_core::Pages for TestPages {
             let member = member.bind(&person.as_bytes()[..]).execute(conn).await?;
             Ok(*page == self.page() && member.rows_affected() == 1)
         })
+    }
+
+    fn read_by<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        ids: &'a [AccountId],
+        person: &'a AccountId,
+    ) -> ws_core::LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            let asked = self.0 == PageKind::Project && ids.contains(&PROJECT);
+            let read = asked && self.has_member(conn, &PROJECT, person).await?;
+            Ok(read.then_some(PROJECT).into_iter().collect())
+        })
+    }
+}
+
+/// A story id from a number.
+pub fn story(n: u32) -> ContentId {
+    ContentId::of(&[&b"story"[..], &n.to_be_bytes()].concat())
+}
+
+/// A stand-in for the stories module's live stories, in the test schema
+/// `test_stories`. A story is live from [`TestStories::publish`] until
+/// [`TestStories::end`]. A like locks its row `FOR SHARE`, as the real one.
+pub struct TestStories;
+
+impl TestStories {
+    /// Creates the stand-in's table.
+    pub async fn install(pool: &PgPool) {
+        TestPages::run(
+            pool,
+            "CREATE SCHEMA test_stories;
+             CREATE TABLE test_stories.stories (
+                 story_id bytea PRIMARY KEY, account bytea, project bytea
+             )",
+        )
+        .await;
+    }
+
+    /// Records `story` as live and of `account`.
+    pub async fn publish(pool: &PgPool, story: ContentId, account: AccountId) {
+        Self::publish_in(pool, story, account, None).await;
+    }
+
+    /// The same for the members of `project` alone, if there is one.
+    pub async fn publish_in(
+        pool: &PgPool,
+        story: ContentId,
+        account: AccountId,
+        project: Option<AccountId>,
+    ) {
+        sqlx::query("INSERT INTO test_stories.stories VALUES ($1, $2, $3)")
+            .bind(story.to_bytes().to_vec())
+            .bind(account.as_bytes().to_vec())
+            .bind(project.map(|project| project.as_bytes().to_vec()))
+            .execute(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
+    /// Ends `story` of `account` and publishes `stories.story_ended`, in one
+    /// transaction, as the stories module does.
+    pub async fn end(pool: &PgPool, story: ContentId, account: AccountId) {
+        let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+        sqlx::query("DELETE FROM test_stories.stories WHERE story_id = $1")
+            .bind(story.to_bytes().to_vec())
+            .execute(&mut *tx)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let event = ws_core::StoryEnded {
+            story_id: story.to_text(),
+            account: id(account),
+        };
+        ws_core::publish(&mut tx, &event)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+    }
+}
+
+impl ws_core::PublishedStories for TestStories {
+    fn lock_live<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        story_id: &'a ContentId,
+    ) -> ws_core::LookupFuture<'a, Option<ws_core::LiveStory>> {
+        Box::pin(async move {
+            sqlx::query("SELECT 1 FROM test_stories.stories WHERE story_id = $1 FOR SHARE")
+                .bind(story_id.to_bytes().to_vec())
+                .execute(&mut *conn)
+                .await?;
+            let live = self.live_among(conn, std::slice::from_ref(story_id));
+            Ok(live.await?.pop().map(|(_, story)| story))
+        })
+    }
+
+    fn live_among<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        story_ids: &'a [ContentId],
+    ) -> ws_core::LookupFuture<'a, Vec<(ContentId, ws_core::LiveStory)>> {
+        Box::pin(async move {
+            let ids: Vec<Vec<u8>> = story_ids.iter().map(|s| s.to_bytes().to_vec()).collect();
+            let sql = "SELECT story_id, account FROM test_stories.stories WHERE story_id = ANY($1)";
+            let rows = sqlx::query_as(sql).bind(&ids).fetch_all(&mut *conn).await?;
+            let closed = self.for_members(conn, story_ids).await?;
+            let live = post_rows(rows).into_iter().map(|(id, author)| {
+                let project = closed.iter().find(|(story, _)| *story == id);
+                let project = project.map(|(_, project)| *project);
+                (id, ws_core::LiveStory { author, project })
+            });
+            Ok(live.collect())
+        })
+    }
+
+    fn for_members<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        story_ids: &'a [ContentId],
+    ) -> ws_core::LookupFuture<'a, Vec<(ContentId, AccountId)>> {
+        Box::pin(async move {
+            let ids: Vec<Vec<u8>> = story_ids.iter().map(|s| s.to_bytes().to_vec()).collect();
+            let sql = "SELECT story_id, project FROM test_stories.stories
+                       WHERE story_id = ANY($1) AND project IS NOT NULL";
+            let rows = sqlx::query_as(sql).bind(&ids).fetch_all(conn).await?;
+            Ok(post_rows(rows))
+        })
+    }
+
+    fn held_story<'a>(
+        &'a self,
+        _: &'a mut sqlx::PgConnection,
+        _: &'a ContentId,
+    ) -> ws_core::LookupFuture<'a, Option<ws_core::HeldStory>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn withhold<'a>(
+        &'a self,
+        _: &'a mut sqlx::Transaction<'static, sqlx::Postgres>,
+        _: &'a ContentId,
+        _: [u8; 16],
+    ) -> ws_core::LookupFuture<'a, bool> {
+        Box::pin(async { Err(ws_core::LookupError::Internal("these tests decide no case")) })
+    }
+
+    fn lift<'a>(
+        &'a self,
+        _: &'a mut sqlx::Transaction<'static, sqlx::Postgres>,
+        _: &'a ContentId,
+        _: [u8; 16],
+    ) -> ws_core::LookupFuture<'a, ()> {
+        Box::pin(async { Err(ws_core::LookupError::Internal("these tests decide no case")) })
     }
 }
 

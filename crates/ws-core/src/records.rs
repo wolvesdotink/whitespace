@@ -1332,8 +1332,9 @@ pub struct HeldContent<S> {
 }
 
 /// The stories the hub published, for the moderation module, which keeps
-/// cases about them. A story is live from its publication until it ends by
-/// the hub clock, unless its author deleted it or a decision withholds it.
+/// cases about them, and the social module, which keeps their likes. A story
+/// is live from its publication until it ends by the hub clock, unless its
+/// author deleted it or a decision withholds it.
 /// As for [`PublishedPosts`], that says nothing about its signing key, and
 /// whether its account was deleted is a question for [`AccountStanding`].
 ///
@@ -1372,6 +1373,24 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         story_id: &'a ContentId,
     ) -> LookupFuture<'a, Option<LiveStory>>;
+
+    /// The stories of `story_ids` that [`lock_live`](Self::lock_live) finds, in
+    /// no particular order, without locking anything. Any other id is left out.
+    fn live_among<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, LiveStory)>>;
+
+    /// Those of `story_ids` that are for the members of a project alone, each
+    /// with that project, whatever became of them since. Locks nothing.
+    fn for_members<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _story_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 
     /// `story_id` as the hub holds it now, for a moderator who reads the
     /// case that names it. `None` when the hub holds no bytes of it: its

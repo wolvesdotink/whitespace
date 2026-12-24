@@ -1,10 +1,11 @@
 //! The likes of posts: liking and taking a like back, the caller's own
 //! likes for a page of posts, the author's total and list, and what a
-//! deletion of a post or an account leaves.
+//! deletion of a post or an account leaves. Of the likes of stories, what
+//! differs: which routes know them, the caller's list and the end of a story.
 //!
-//! The posts here come from the stand-in `TestPosts` in `tests/common`;
-//! `bins/ws-api/tests/likes.rs` runs the same routes against the real posts
-//! module.
+//! The posts and stories here come from the stand-ins `TestPosts` and
+//! `TestStories` in `tests/common`; `bins/ws-api/tests/likes.rs` and
+//! `bins/ws-api/tests/stories.rs` run the same routes against the real modules.
 
 mod common;
 
@@ -584,4 +585,196 @@ async fn any_order_of_likes_ends_in_the_state_of_the_last(pool: PgPool) {
         assert_eq!(accounts, expected, "{sequence:?}");
     }
     site.assert_like_totals_match_rows().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_like_is_of_a_story_or_of_a_post_and_each_has_its_own_routes(pool: PgPool) {
+    let (site, quills) = with_post(pool).await;
+    let (quill, moss, wren) = (account(QUILL), account(MOSS), account(WREN));
+    let shown = story(1);
+    TestStories::publish(&site.pool, shown, quill).await;
+    let liked = json!({"story_id": shown.to_text(), "liked": true});
+    for _ in 0..2 {
+        let reply = site.like_story(moss, shown).await;
+        assert_eq!(reply.assert_status(StatusCode::OK), &liked);
+    }
+    site.like(moss, quills).await.assert_status(StatusCode::OK);
+
+    // Each route answers for its own kind alone.
+    let listed = json!({"story_ids": [shown.to_text()], "next_cursor": null});
+    assert_eq!(site.stories("GET", moss, "").await.body, listed);
+    assert_eq!(site.liked(moss, &[shown, quills]).await, [false, true]);
+    site.like(moss, shown)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
+    site.like_story(moss, quills)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "story_not_found");
+    let of_post = format!("/{}", quills.to_text());
+    for reply in [
+        site.unlike(moss, shown).await,
+        site.stories("DELETE", moss, &of_post).await,
+    ] {
+        reply.assert_status(StatusCode::NO_CONTENT);
+    }
+    assert_eq!(site.stories("GET", moss, "").await.body, listed);
+    assert_eq!(site.liked(moss, &[quills]).await, [true]);
+
+    // Its author alone reads who.
+    let page = json!({"story_id": shown.to_text(), "total": 1,
+                      "accounts": [{"account": id(moss)}], "next_cursor": null});
+    assert_eq!(site.story_likers(quill, shown).await.body, page);
+    for caller in [moss, wren] {
+        site.story_likers(caller, shown)
+            .await
+            .assert_refused(StatusCode::NOT_FOUND, "story_not_found");
+    }
+    site.stories("PUT", moss, "/nope")
+        .await
+        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
+
+    // Both kinds in the exports, each with a name of its own.
+    let given = site.export(moss).await;
+    for record in [
+        json!({"kind": "story_like", "data": {"story_id": shown.to_text()}}),
+        json!({"kind": "post_like", "data": {"post_id": quills.to_text()}}),
+    ] {
+        assert!(given.contains(&record), "{record} not in {given:?}");
+    }
+    assert_eq!(given.len(), 2, "{given:?}");
+    let received = site.export(quill).await;
+    for record in [
+        json!({"kind": "story_like_received",
+               "data": {"story_id": shown.to_text(), "account": id(moss)}}),
+        json!({"kind": "like_received",
+               "data": {"post_id": quills.to_text(), "account": id(moss)}}),
+    ] {
+        assert!(received.contains(&record), "{record} not in {received:?}");
+    }
+    assert_eq!(received.len(), 2, "{received:?}");
+
+    // Taken back, and refused after a block.
+    let rest = format!("/{}", shown.to_text());
+    let back = site.stories("DELETE", moss, &rest).await;
+    back.assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(site.liked_stories(moss).await, json!([]));
+    assert_eq!(site.story_likers(quill, shown).await.body["total"], 0);
+    site.block(quill, moss)
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.like_story(moss, shown)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "like_not_allowed");
+    site.assert_like_totals_match_rows().await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_caller_walks_the_live_stories_it_likes(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (quill, moss, wren) = (account(QUILL), account(MOSS), account(WREN));
+    // More than one page, by two accounts, one of which goes.
+    let mut stories: Vec<ContentId> = (0..130).map(story).collect();
+    stories.sort_by_key(ContentId::to_text);
+    for (n, story) in stories.iter().enumerate() {
+        let author = if n % 10 == 0 { wren } else { quill };
+        TestStories::publish(&site.pool, *story, author).await;
+        let reply = site.like_story(moss, *story).await;
+        reply.assert_status(StatusCode::OK);
+    }
+    TestStories::end(&site.pool, stories[1], quill).await;
+    TestStanding::add(&site.pool, wren).await;
+    TestStanding::delete(&site.pool, wren).await;
+
+    let first = site.stories("GET", moss, "").await;
+    let cursor = first
+        .next_cursor()
+        .unwrap_or_else(|| panic!("no cursor: {:#}", first.body));
+    let rest = format!("?cursor={cursor}");
+    let second = site.stories("GET", moss, &rest).await;
+    assert_eq!(second.next_cursor(), None, "{:#}", second.body);
+    let mut walked = Vec::new();
+    for page in [&first, &second] {
+        let ids = page.assert_status(StatusCode::OK)["story_ids"].as_array();
+        walked.extend(ids.into_iter().flatten().cloned());
+    }
+    let live = stories.iter().enumerate();
+    let live = live.filter(|(n, _)| n % 10 != 0 && *n != 1);
+    let expected: Vec<_> = live.map(|(_, story)| json!(story.to_text())).collect();
+    assert_eq!(walked, expected);
+
+    for (query, code) in [
+        ("cursor=nope", "invalid_cursor"),
+        ("limit=1", "malformed"),
+        ("story_ids=x", "malformed"),
+    ] {
+        site.stories("GET", moss, &format!("?{query}"))
+            .await
+            .assert_refused(StatusCode::BAD_REQUEST, code);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_likes_of_a_story_go_with_it(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (quill, moss) = (account(QUILL), account(MOSS));
+    let (over, kept) = (story(1), story(2));
+    for story in [over, kept] {
+        TestStories::publish(&site.pool, story, quill).await;
+        let reply = site.like_story(moss, story).await;
+        reply.assert_status(StatusCode::OK);
+    }
+    TestStories::end(&site.pool, over, quill).await;
+    // At once for every answer, and from the tables with the event.
+    assert_eq!(site.liked_stories(moss).await, json!([kept.to_text()]));
+    for reply in [
+        site.story_likers(quill, over).await,
+        site.like_story(moss, over).await,
+    ] {
+        reply.assert_refused(StatusCode::NOT_FOUND, "story_not_found");
+    }
+    assert_eq!(site.like_rows(over).await, (1, 1));
+    site.run_outbox().await;
+    assert_eq!(site.like_rows(over).await, (0, 0));
+    assert_eq!(site.like_rows(kept).await, (1, 1));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_story_of_a_private_project_has_its_likes_among_the_members(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (quill, moss, wren) = (account(QUILL), account(MOSS), account(WREN));
+    let inside = story(1);
+    TestStories::publish_in(&site.pool, inside, quill, Some(PROJECT)).await;
+    let all = "UPDATE test_pages.pages SET members = ARRAY[
+                   decode(repeat('01', 16), 'hex'), decode(repeat('02', 16), 'hex')]";
+    TestPages::run(&site.pool, all).await;
+
+    let reply = site.like_story(moss, inside).await;
+    reply.assert_status(StatusCode::OK);
+    assert_eq!(site.liked_stories(moss).await, json!([inside.to_text()]));
+    assert_eq!(site.story_likers(quill, inside).await.body["total"], 1);
+    let received = json!({"kind": "story_like_received",
+                          "data": {"story_id": inside.to_text(), "account": id(moss)}});
+    assert_eq!(site.export(quill).await, [received]);
+
+    // Nobody else learns that it exists.
+    let outside = site.like_story(wren, inside).await;
+    outside.assert_refused(StatusCode::NOT_FOUND, "story_not_found");
+    assert_eq!(outside, site.like_story(wren, story(2)).await);
+
+    // Both leave: neither reads the like, and each may still take it back.
+    TestPages::run(&site.pool, "UPDATE test_pages.pages SET members = NULL").await;
+    assert_eq!(site.liked_stories(moss).await, json!([]));
+    for reply in [
+        site.like_story(moss, inside).await,
+        site.story_likers(quill, inside).await,
+    ] {
+        reply.assert_refused(StatusCode::NOT_FOUND, "story_not_found");
+    }
+    assert!(site.export(quill).await.is_empty());
+    let given = json!({"kind": "story_like", "data": {"story_id": inside.to_text()}});
+    assert_eq!(site.export(moss).await, [given]);
+    let rest = format!("/{}", inside.to_text());
+    let back = site.stories("DELETE", moss, &rest).await;
+    back.assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(site.like_rows(inside).await.0, 0);
 }

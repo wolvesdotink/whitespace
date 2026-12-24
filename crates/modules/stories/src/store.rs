@@ -29,7 +29,8 @@
 //! standing too, and peeks at the clock. The removal of ended
 //! stories takes the clock row, then the rows it reads, passing over a
 //! locked one. The erasure of an account takes its own rows and those it
-//! published for an organisation, in the order of their ids.
+//! published for an organisation, and what follows a deleted project the rows of
+//! its stories, in the order of their ids.
 //! So the order is: story id locks, configuration row, manifest locks, a
 //! story's row that exists, account rows, the row of an organisation, that of a
 //! project, device key rows, clock row, new rows. No transaction that holds one of this
@@ -66,9 +67,9 @@ pub(crate) mod views;
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, ActingRole, AppState, ContentCases, KeyDirectory, LookupError,
+    AccountStanding, ActingRole, AppState, ContentCases, Event, KeyDirectory, LookupError,
     ManifestReleased, ManifestUse, PageKind, Pages, ProjectPlaces, ProjectsOpen, SignedRequest,
-    Standing, acting_account,
+    Standing, StoryEnded, acting_account,
 };
 use ws_protocol::limits::STORY_LIFETIME_SECS;
 use ws_protocol::post::SignedPublication;
@@ -218,8 +219,8 @@ pub(crate) async fn take_off(
 /// Deletes the story `story_id` of the account that `signed` acts for, the
 /// caller's or that of an organisation they are at least an editor of
 /// (section 5 of the stories protocol, as posts section 5.3) and publishes
-/// [`ManifestReleased`] if it named a manifest. Deleting a deleted story
-/// succeeds. One that a case of `cases` needs stays for moderators alone,
+/// [`StoryEnded`], and [`ManifestReleased`] if it named a manifest. Deleting a
+/// deleted story succeeds. One that a case of `cases` needs stays for moderators alone,
 /// `author_deleted`, until [`remove_ended`] finds that no case needs it.
 ///
 /// # Errors
@@ -272,7 +273,7 @@ pub(crate) async fn delete(
         }
         None => drop_bytes(&mut tx, &[story_id.to_bytes().to_vec()]).await?,
     }
-    release_manifest(&mut tx, &owner, manifest.as_deref()).await?;
+    ended(&mut tx, story_id, &owner, manifest.as_deref()).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -292,6 +293,59 @@ async fn drop_bytes(conn: &mut PgConnection, stories: &[Vec<u8>]) -> Result<(), 
     Ok(())
 }
 
+/// Publishes [`StoryEnded`] for `story_id` of `account`, and
+/// [`ManifestReleased`] for the `manifest` it named.
+async fn ended(
+    tx: &mut Transaction<'_, Postgres>,
+    story_id: &ContentId,
+    account: &[u8],
+    manifest: Option<&[u8]>,
+) -> Result<(), Failure> {
+    let event = StoryEnded {
+        story_id: story_id.to_text(),
+        account: crate::routes::hex(account_from_db(account)?.as_bytes()),
+    };
+    publish_event(tx, &event).await?;
+    release_manifest(tx, account, manifest).await
+}
+
+/// Takes the stories in `project`, which is deleted, off it, in transactions of
+/// at most [`BATCH`] rows, and publishes [`StoryEnded`] for each: they show
+/// nowhere again. The project's deletion waited for every publication into it,
+/// so none is added after this. A crash loses nothing, a second call finds none.
+pub(crate) async fn end_with_project(pool: &PgPool, project: &[u8]) -> Result<(), Failure> {
+    loop {
+        let mut tx = begin(pool).await?;
+        let taken: Vec<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+            "UPDATE stories.stories SET taken_off = true WHERE story_id IN (
+                 SELECT story_id FROM stories.stories
+                 WHERE project = $1 AND NOT deleted AND NOT taken_off
+                 ORDER BY story_id LIMIT $2 FOR UPDATE)
+             RETURNING story_id, account",
+        )
+        .bind(project)
+        .bind(BATCH)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (story_id, account) in &taken {
+            ended(&mut tx, &content_id_from_db(story_id)?, account, None).await?;
+        }
+        tx.commit().await?;
+        if i64::try_from(taken.len()) != Ok(BATCH) {
+            return Ok(());
+        }
+    }
+}
+
+async fn publish_event(
+    tx: &mut Transaction<'_, Postgres>,
+    event: &impl Event,
+) -> Result<(), Failure> {
+    let published = ws_core::publish(tx, event).await;
+    published.map_err(|_| Failure::Internal("publishing an event failed"))?;
+    Ok(())
+}
+
 /// Publishes [`ManifestReleased`] for the `manifest` a story of `account`
 /// named, if there is one.
 pub(crate) async fn release_manifest(
@@ -306,10 +360,7 @@ pub(crate) async fn release_manifest(
         manifest_id: content_id_from_db(manifest)?.to_text(),
         account: crate::routes::hex(account_from_db(account)?.as_bytes()),
     };
-    ws_core::publish(tx, &event)
-        .await
-        .map_err(|_| Failure::Internal("publishing an event failed"))?;
-    Ok(())
+    publish_event(tx, &event).await
 }
 
 /// Who still needs `manifest_id` at `now` for a story that names it. Once a
@@ -341,10 +392,11 @@ pub(crate) async fn manifest_use(
 /// or not, in transactions of at most [`BATCH`] rows, but keeps a story
 /// that is not deleted while a case of `cases` needs it. Returns how many
 /// it removed. Drops the bytes of a story its author deleted, ended or not,
-/// once no case needs it. Publishes [`ManifestReleased`] for each story that
-/// ended or whose bytes went. It asks with the rows locked, so a report that
-/// found the story live is seen, and passes over a row a report holds until
-/// the next round. Two workers can run it at once and a crash loses nothing.
+/// once no case needs it. Publishes [`StoryEnded`] and [`ManifestReleased`] for
+/// each story that ended or whose bytes went. It asks with the rows locked, so
+/// a report that found the story live is seen, and passes over a row a report
+/// or a like holds until the next round. Two workers can run it at once and a
+/// crash loses nothing.
 pub(crate) async fn remove_ended(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
@@ -387,7 +439,8 @@ pub(crate) async fn remove_ended(
         let unneeded: Vec<Vec<u8>> = ids.filter(|id| !needed.contains(id)).collect();
         for (id, _, _, just_ended, account, manifest) in &rows {
             if *just_ended || unneeded.contains(id) {
-                release_manifest(&mut tx, account, manifest.as_deref()).await?;
+                let id = content_id_from_db(id)?;
+                ended(&mut tx, &id, account, manifest.as_deref()).await?;
             }
         }
         sqlx::query(

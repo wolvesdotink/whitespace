@@ -1,9 +1,10 @@
-//! The social module: the follow graph, blocks and the likes of posts.
+//! The social module: the follow graph, blocks and the likes of posts and
+//! stories.
 //!
-//! An account follows other accounts, blocks accounts and likes posts.
-//! The module keeps who follows whom and the two counts of each account,
-//! who blocks whom, who likes which post and the total of each post, and
-//! nothing about who reads what.
+//! An account follows other accounts, blocks accounts and likes posts and
+//! stories. The module keeps who follows whom and the two counts of each
+//! account, who blocks whom, who likes which post or story and the total of
+//! each, and nothing about who reads what.
 //! It knows an account only by the [`AccountId`] of a signed request or of
 //! a path. It reads no other module's tables and depends on no other
 //! module crate.
@@ -33,6 +34,10 @@
 //! | `DELETE /social/post-likes/{post_id}` | The caller takes back its like |
 //! | `GET /social/post-likes` | Whether the caller likes each of up to 50 posts |
 //! | `GET /social/post-likes/{post_id}/likers` | For the post's author: the total and who likes it, in pages. For the members of an organisation: the total of its post |
+//! | `PUT /social/story-likes/{story_id}` | The caller likes the live story |
+//! | `DELETE /social/story-likes/{story_id}` | The caller takes back its like |
+//! | `GET /social/story-likes` | The live stories the caller likes, in pages |
+//! | `GET /social/story-likes/{story_id}/likers` | As for a post, for a live story |
 //!
 //! # Who sees what
 //!
@@ -80,7 +85,7 @@
 //! | Code | Status |
 //! |---|---|
 //! | `malformed`, `invalid_cursor`, `invalid_limit` | 400 |
-//! | `post_not_found`, `page_not_found` | 404 |
+//! | `post_not_found`, `story_not_found`, `page_not_found` | 404 |
 //! | `cannot_follow_self`, `cannot_block_self` | 422 |
 //! | `following_limit_reached`, `follow_not_allowed`, `like_not_allowed`, `block_limit_reached` | 409 |
 //! | `account_deleted` | 410 |
@@ -111,7 +116,8 @@
 //! `identity.account_deleted` removes every follow of the deleted account
 //! and to it, in batches, and the section `social` of the account export
 //! lists both of an account's lists. The same handler removes the likes
-//! the account gave and the likes of its posts, and the export lists both.
+//! the account gave and the likes of its posts and stories, and the export lists
+//! both.
 //! The store's module docs give the lock order.
 //!
 //! # Posts
@@ -123,6 +129,15 @@
 //! ([`ws_core::PostDeleted`]) removes the likes of a deleted post. Every
 //! read asks the posts module too, so the likes of a deleted post are
 //! gone from every answer before the handler has run.
+//!
+//! # Stories
+//!
+//! A like of a story follows the rules of a like of a post, through
+//! [`ws_core::PublishedStories`], and goes with the story: the handler of
+//! `stories.story_ended` ([`ws_core::StoryEnded`]) removes the likes of one
+//! that ended or that its author deleted, and no answer shows them from its end
+//! on. The caller reads all its likes of live stories as one list, so it never
+//! names the stories it opens.
 //!
 //! # The graph for other modules
 //!
@@ -182,7 +197,10 @@ extern crate self as ws_social;
 use std::sync::Arc;
 
 use utoipa_axum::router::OpenApiRouter;
-use ws_core::{AccountExport, AppState, Migration, Module, PublishedPosts, Subscription};
+use ws_core::{
+    AccountExport, AppState, Migration, Module, Pages, PublishedPosts, PublishedStories,
+    Subscription,
+};
 
 use crate::env::Env;
 
@@ -190,23 +208,32 @@ pub use error::Code;
 pub use graph::{SocialBlockCheck, SocialGraph};
 pub use routes::{
     AccountEntry, AccountPage, BODY_LIMIT_BYTES, BlockView, CountsView, DEFAULT_PAGE_LIMIT,
-    FollowView, LikeView, LikersPage, LikesView, MAX_LIKE_QUERY, MAX_PAGE_LIMIT, NO_STORE,
-    PageView,
+    FollowView, LikeView, LikedStories, LikersPage, LikesView, MAX_LIKE_QUERY, MAX_PAGE_LIMIT,
+    NO_STORE, PageView, StoryLikeView, StoryLikersPage,
 };
 pub use store::{BLOCK_LIMIT, FOLLOWING_LIMIT};
 
 /// The social module.
 pub struct Social {
     env: Env,
-    posts: Arc<dyn PublishedPosts>,
+    export: export::SocialExport,
 }
 
 impl Social {
-    /// The module. `posts` answers its export, which has no [`AppState`].
-    pub fn new(posts: impl PublishedPosts) -> Self {
+    /// The module. `posts`, `stories` and the `pages` that say who is in a
+    /// project answer its export, which has no [`AppState`].
+    pub fn new(
+        posts: impl PublishedPosts,
+        stories: impl PublishedStories,
+        pages: Vec<Box<dyn Pages>>,
+    ) -> Self {
         Self {
             env: Env::default(),
-            posts: Arc::new(posts),
+            export: export::SocialExport {
+                posts: Arc::new(posts),
+                stories: Arc::new(stories),
+                pages: pages.into(),
+            },
         }
     }
 
@@ -247,6 +274,11 @@ impl Module for Social {
                 "the kind of page a follow is of",
                 include_str!("../migrations/0005_page_kinds.sql"),
             ),
+            Migration::new(
+                6,
+                "likes of stories",
+                include_str!("../migrations/0006_story_likes.sql"),
+            ),
         ]
     }
 
@@ -259,10 +291,11 @@ impl Module for Social {
             export::erase_on_deletion(self.env.clone()),
             export::erase_on_project_end(self.env.clone()),
             export::remove_likes_on_post_deletion(self.env.clone()),
+            export::remove_likes_on_story_end(self.env.clone()),
         ]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
-        Some(Arc::new(export::SocialExport(self.posts.clone())))
+        Some(Arc::new(self.export.clone()))
     }
 }

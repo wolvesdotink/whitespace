@@ -22929,6 +22929,413 @@
         "x-whitespace-limit-class": "account_read"
       }
     },
+    "/social/story-likes": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Which stories you like.",
+        "description": "Every live story the caller likes and may read, in pages, so that a viewer\nof stories asks once and does not name the stories it opens. The answer\ntells nothing about anyone else's likes.",
+        "operationId": "list_liked_stories",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the live stories the caller likes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LikedStories"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`: the cursor is malformed. `malformed`: the query has another parameter, or one twice. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/social/story-likes/{story_id}": {
+      "put": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Like a story.",
+        "description": "The caller likes the story in the path while it is live. Idempotent: 200\nwhether the like is new or not. A like is a statement to the story's author:\nonly the author sees who liked, and only the liker sees its own like. It\npublishes no event, and it goes with the story.",
+        "operationId": "put_story_like",
+        "parameters": [
+          {
+            "name": "story_id",
+            "in": "path",
+            "description": "The story to like, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller likes the story.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoryLikeView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the story id is not 66 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`story_not_found`: no live story has this id, the same for one that ended, was deleted or is withheld, one in a private project the caller is not in, or one whose account the hub deleted or closed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`like_not_allowed`: a block between the caller and the story's account prevents the like.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `like`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "like"
+      },
+      "delete": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Take back a like of a story.",
+        "description": "Idempotent: 204 whether or not the caller liked the story, and whether or\nnot it exists.",
+        "operationId": "delete_story_like",
+        "parameters": [
+          {
+            "name": "story_id",
+            "in": "path",
+            "description": "The story, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The caller does not like the story."
+          },
+          "400": {
+            "description": "`malformed`: the story id is not 66 lowercase hex digits, or the request has a query. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `like`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "like"
+      }
+    },
+    "/social/story-likes/{story_id}/likers": {
+      "get": {
+        "tags": [
+          "social"
+        ],
+        "summary": "Who likes your story.",
+        "description": "The total and one page of the accounts that like a live story the caller\npublished, newest like first, as for a post. Nobody else can read them: for\nany other story the answer is the same 404 as for one that does not exist.\nOnce the story ended its author gets that answer too. For a story of an\norganisation, its members read the total, and nobody reads who likes it.",
+        "operationId": "list_story_likers",
+        "parameters": [
+          {
+            "name": "story_id",
+            "in": "path",
+            "description": "A story of the caller, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A position in the story's list of likes, as the `next_cursor` of the page before gives it. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many accounts a page holds at most: 1 to 100, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose story it is, 32 lowercase hex digits, and no other parameter. Every member reads the total, and `accounts` is empty.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The total and one page of the accounts that like the story, newest like first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoryLikersPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_cursor`: the cursor is malformed, or it is a cursor of another list. `invalid_limit`: the limit is not a whole number from 1 to 100. `malformed`: the story id is not 66 lowercase hex digits, or the query has another parameter, or one twice. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`story_not_found`: no live story of the caller has this id, or it is in a private project the caller left. `organisation_not_found`: the caller belongs to no organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body. No route of this module takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/staff/keys/{key_id}": {
       "delete": {
         "tags": [
@@ -29056,6 +29463,29 @@
           }
         }
       },
+      "LikedStories": {
+        "type": "object",
+        "description": "One page of the live stories the caller likes.",
+        "required": [
+          "story_ids"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last one. A page before it\ncan be short or empty. Treat it as opaque: its format may change."
+          },
+          "story_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The story ids, in the order of the ids, which says nothing about when\nthe caller liked them."
+          }
+        }
+      },
       "LikersPage": {
         "type": "object",
         "description": "The likes of one of the caller's posts: the total and one page of the\naccounts that like it. Nobody but the post's author can read it. The\nmembers of an organisation read the total of its posts, and nobody reads\nwho likes them.",
@@ -34908,6 +35338,61 @@
               "type": "string"
             },
             "description": "A key standing envelope (structure type 49 of\ndocs/protocol/directory.md), signed by the hub directory key, for\neach device key that signed one of the stories or one of their\nmanifests, in base64url without padding."
+          }
+        }
+      },
+      "StoryLikeView": {
+        "type": "object",
+        "description": "Whether the caller likes a story.",
+        "required": [
+          "story_id",
+          "liked"
+        ],
+        "properties": {
+          "liked": {
+            "type": "boolean",
+            "description": "Whether the caller likes it."
+          },
+          "story_id": {
+            "type": "string",
+            "description": "The story id, 66 lowercase hex digits.",
+            "example": "01a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9"
+          }
+        }
+      },
+      "StoryLikersPage": {
+        "type": "object",
+        "description": "The likes of one of the caller's live stories: the total and one page of the\naccounts that like it. Nobody but the story's author can read it. The\nmembers of an organisation read the total of its stories, and nobody reads\nwho likes them.",
+        "required": [
+          "story_id",
+          "total",
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountEntry"
+            },
+            "description": "The accounts of this page, newest like first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page, as for the likes\nof a post."
+          },
+          "story_id": {
+            "type": "string",
+            "description": "The story id, 66 lowercase hex digits.",
+            "example": "01a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9a3c5e7f9"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many accounts like the story. Until the hub has removed the likes\nof a deleted account, it still counts them, and the list leaves them\nout.",
+            "minimum": 0
           }
         }
       },

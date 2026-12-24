@@ -2,7 +2,8 @@
 //! clock the tests set: a story is published, served with what a viewer
 //! that holds only the hub root key needs to verify it, and stops being
 //! served at its end, whether or not the worker has removed it. A reader
-//! learns which accounts it follows have a live story, by the same rule.
+//! learns which accounts it follows have a live story, by the same rule, and
+//! the likes of a story go with it.
 
 mod common;
 
@@ -432,4 +433,53 @@ async fn the_row_holds_at_most_its_cap_of_accounts(pool: PgPool) {
         .revoke(&last.unwrap_or_else(|| panic!("no account")))
         .await;
     assert_eq!(row(&setup, &reader).await, newest[1..]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_likes_of_a_story_last_until_it_ends_or_is_deleted(pool: PgPool) {
+    let (setup, clock) = start(pool.clone()).await;
+    let (quill, moss) = (setup.device().await, setup.device().await);
+    let at = setup.now().as_secs();
+    let [deleted, ended] = ["Gone soon.", "Until tomorrow."].map(|words| text(&quill, at, words));
+    let like = |story: &[u8]| format!("/social/story-likes/{}", id(story));
+    for story in [&deleted, &ended] {
+        let reply = put(&setup, &quill, story).await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        let reply = setup.call(&moss, "PUT", &like(story)).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    }
+    let path = format!("/stories/{}", id(&deleted));
+    let reply = setup.call(&quill, "DELETE", &path).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
+
+    // What moss likes, and how many like the second story, by the clock alone.
+    let likers = format!("{}/likers", like(&ended));
+    clock.set(at + DAY - 1);
+    let mine = setup.call(&moss, "GET", "/social/story-likes").await;
+    assert_eq!(mine.json()["story_ids"], json!([id(&ended)]));
+    let total = setup.call(&quill, "GET", &likers).await;
+    assert_eq!(total.json()["total"], 1, "{:?}", total.body);
+    clock.set(at + DAY);
+    let mine = setup.call(&moss, "GET", "/social/story-likes").await;
+    assert_eq!(mine.json()["story_ids"], json!([]));
+    for (by, method, path) in [
+        (&quill, "GET", &likers),
+        (&moss, "PUT", &like(&ended)),
+        (&moss, "PUT", &like(&deleted)),
+    ] {
+        let refused = setup.call(by, method, path).await;
+        let problem = refused.assert_problem(StatusCode::NOT_FOUND);
+        assert_eq!(problem["code"], "story_not_found");
+    }
+
+    // The rows go with the events of the deletion and of the worker's round.
+    let rows = async || -> Vec<String> {
+        common::run_outbox(&pool).await;
+        let left = "SELECT encode(post_id, 'hex') FROM social.liked_posts";
+        let left = sqlx::query_scalar(left).fetch_all(&pool).await;
+        left.unwrap_or_else(|err| panic!("{err}"))
+    };
+    assert_eq!(rows().await, [id(&ended)]);
+    assert_eq!(remove_ended(&setup).await, 2);
+    assert_eq!(rows().await, Vec::<String>::new());
 }
