@@ -2,12 +2,14 @@ import { createApiClient } from "@whitespace/api-client";
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, within } from "expo-router/testing-library";
 import vectors from "../../../../crates/ws-protocol/tests/vectors/connection-v1.json";
+import OrganisationComputerRoute from "../app/organisation-computer/[organisation]";
 import PhotoComputerRoute from "../app/photo-computer";
 import { readConnectCode } from "../node/connectCode";
 import { PhotoComputerPanel, PhotoComputerScreen } from "../node/PhotoComputer";
+import type { Role } from "../organisations/api";
 import type { OwnNode } from "../session/controller";
 import { problemOf } from "../session/problems";
-import { deferred, memoryApi, OWN_NODE, refused } from "../testing/memoryApi";
+import { deferred, memoryApi, OWN, OWN_NODE, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 let mockOpen = true;
@@ -173,13 +175,68 @@ it("reads the hub's answers about a code apart from those about the request", as
   expect(await kind(429, "rate_limited")).toBe("node_wait");
 });
 
+describe("the computer of an organisation", () => {
+  const NORTH = expected.account;
+  const asked = (method: string) => `${method} /media/nodes?organisation=${NORTH}`;
+  async function openVoice(role: Role, node: OwnNode | null) {
+    const members = [{ account: OWN, role }];
+    const memory = memoryApi({
+      organisations: new Map([
+        [NORTH, { name: "North", description: "", members, invitations: [] }],
+      ]),
+    });
+    memory.queue("readNode", { ok: true, value: node });
+    const api = { ...memory.api, hub: { address: "https://hub.example", keyId: HUB } };
+    const index = () => <PhotoComputerScreen api={api} organisation={NORTH} />;
+    await renderScreens(api, { index });
+    return () => memory.requests.filter((request) => request.includes("/media/nodes"));
+  }
+
+  it("is an owner's to connect with a code for it, and to disconnect", async () => {
+    const requests = await openVoice("owner", null);
+    await paste(CODE);
+    expect(screen.getByText(`ws-node --connect ${HUB} ${NORTH} https://`)).toBeOnTheScreen();
+    expect(screen.getByText(NORTH)).toBeOnTheScreen();
+    await fireEvent.press(await button("computer.connect"));
+    expect(await screen.findByText(en["computer.error.unreachable"])).toBeOnTheScreen();
+    await screen.unmount();
+    const later = await openVoice("owner", NODE);
+    expect(await screen.findByText(en["computer.voice.yours"])).toBeOnTheScreen();
+    expect(screen.queryByText(/\byou(r|rs)? (photos|posts?|account|chose)\b/i)).toBeNull();
+    await fireEvent.press(await button("computer.disconnect"));
+    await fireEvent.press(await button("computer.disconnect"));
+    expect(await screen.findByTestId("connect-code")).toBeOnTheScreen();
+    expect(requests()).toEqual([asked("GET"), asked("POST")]);
+    expect(later()).toEqual([asked("GET"), asked("DELETE")]);
+  });
+
+  it("is an admin's to look at alone", async () => {
+    await openVoice("admin", NODE);
+    expect(await screen.findByText(/^It answered the last check/)).toBeOnTheScreen();
+    expect(screen.getByText(en["computer.voice.owners"])).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["computer.renew"] })).toBeNull();
+    expect(screen.queryByRole("button", { name: en["computer.disconnect"] })).toBeNull();
+    await screen.unmount();
+    await openVoice("admin", null);
+    expect(await screen.findByText(en["computer.voice.none"])).toBeOnTheScreen();
+    expect(screen.queryByTestId("connect-code")).toBeNull();
+  });
+});
+
 it("hides every way in until the hub sends photos there", async () => {
   mockOpen = jest.requireActual("../node/open").OWN_COMPUTER_OPEN;
   const { api, requests } = memoryApi();
   const index = () => <PhotoComputerPanel disabled={false} />;
-  await renderScreens(api, { index, "photo-computer": PhotoComputerRoute }, "/photo-computer");
-  expect(await screen.findByText(en["notFound.body"])).toBeOnTheScreen();
-  await screen.unmount();
+  const routes = {
+    index,
+    "photo-computer": PhotoComputerRoute,
+    "organisation-computer/[organisation]": OrganisationComputerRoute,
+  };
+  for (const path of ["/photo-computer", `/organisation-computer/${OWN}`]) {
+    await renderScreens(api, routes, path);
+    expect(await screen.findByText(en["notFound.body"])).toBeOnTheScreen();
+    await screen.unmount();
+  }
   await renderScreens(api, { index });
   expect(screen.queryByText(en["computer.title"])).toBeNull();
   expect(requests).toEqual([]);

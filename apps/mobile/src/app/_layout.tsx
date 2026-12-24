@@ -411,6 +411,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "publishedBy.title" }) }}
         />
         <Stack.Screen
+          name="story-views/[story]"
+          options={{ title: intl.formatMessage({ id: "views.storyTitle" }) }}
+        />
+        <Stack.Screen
           name="post-pages/[post]"
           options={{ title: intl.formatMessage({ id: "places.title" }) }}
         />
@@ -433,6 +437,38 @@ function Routes({
         <Stack.Screen
           name="organisation-page/[organisation]"
           options={{ title: intl.formatMessage({ id: "organisationPage.title" }) }}
+        />
+        <Stack.Screen
+          name="organisation-blocks/[organisation]"
+          options={{ title: intl.formatMessage({ id: "block.listTitle" }) }}
+        />
+        <Stack.Screen
+          name="organisation-decisions/[organisation]"
+          options={{ title: intl.formatMessage({ id: "statements.voice.title" }) }}
+        />
+        <Stack.Screen
+          name="organisation-computer/[organisation]"
+          options={{ title: intl.formatMessage({ id: "computer.voice.title" }) }}
+        />
+        <Stack.Screen
+          name="organisation-export/[organisation]"
+          options={{ title: intl.formatMessage({ id: "exportData.voice.title" }) }}
+        />
+        <Stack.Screen
+          name="organisation-footprint/[organisation]"
+          options={{ title: intl.formatMessage({ id: "footprint.voice.title" }) }}
+        />
+        <Stack.Screen
+          name="organisation-inbox/[organisation]"
+          options={{ title: intl.formatMessage({ id: "notifications.voice.title" }) }}
+        />
+        <Stack.Screen
+          name="organisation-posts/[organisation]"
+          options={{ title: intl.formatMessage({ id: "voicePosts.title" }) }}
+        />
+        <Stack.Screen
+          name="organisation-projects/[organisation]"
+          options={{ title: intl.formatMessage({ id: "projects.voice.title" }) }}
         />
         <Stack.Screen
           name="organisation-devices/[organisation]"

@@ -1,4 +1,5 @@
 import { excerptOf, Panel, PillButton, Text } from "@whitespace/ui";
+import { useState } from "react";
 import { useIntl } from "react-intl";
 import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -6,10 +7,16 @@ import { BylineView } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
-import { storesFor, useLeaveOut } from "../state/accountStores";
+import { bylinesOf, storesFor, useLeaveOut } from "../state/accountStores";
+import { PagedList } from "../state/pagedList";
 import { DecisionsPage, type DecisionsWords } from "../statements/DecisionsPage";
 import { dateOf } from "../statements/sentences";
-import { followerOf, type NotificationEntry, notificationSentence } from "./notifications";
+import {
+  followerOf,
+  type NotificationEntry,
+  notificationSentence,
+  readNotificationsPage,
+} from "./notifications";
 
 const WORDS: DecisionsWords = {
   title: "notifications.title",
@@ -21,22 +28,70 @@ const WORDS: DecisionsWords = {
   loadingMore: "notifications.loadingMore",
 };
 
+const VOICE_WORDS: DecisionsWords = {
+  ...WORDS,
+  title: "notifications.voice.title",
+  intro: "notifications.voice.intro",
+  empty: "notifications.voice.empty",
+};
+
 /** Enough of a post to know it by: about two lines on a phone. */
 const EXCERPT = 80;
 
-/** The account's notifications, newest first, each with the links to where the person reads it. */
-export function NotificationsScreen({ api }: { api: AccountApi }) {
-  const { notifications, blockStore } = storesFor(api);
-  useLeaveOut(blockStore, notifications, followerOf);
+/**
+ * The account's notifications, or those of `organisation`, newest first, each
+ * with the links to where the person reads it.
+ */
+export function NotificationsScreen({
+  api,
+  organisation,
+}: {
+  api: AccountApi;
+  organisation?: string;
+}) {
+  const { notifications, blockStore, newNotificationsOf } = storesFor(api);
+  const [list] = useState(() =>
+    organisation === undefined
+      ? notifications
+      : new PagedList<NotificationEntry>((cursor) =>
+          readNotificationsPage(
+            api,
+            cursor,
+            (accounts) => bylinesOf(api, accounts),
+            (id) => newNotificationsOf(organisation).shown(id),
+            organisation,
+          ),
+        ),
+  );
+  useLeaveOut(blockStore, list, followerOf);
   return (
-    <DecisionsPage list={notifications} words={WORDS} testID="notifications">
-      {(entry) => <NotificationPanel key={entry.id} entry={entry} account={api.account} />}
+    <DecisionsPage
+      list={list}
+      words={organisation === undefined ? WORDS : VOICE_WORDS}
+      testID="notifications"
+    >
+      {(entry) => (
+        <NotificationPanel
+          key={entry.id}
+          entry={entry}
+          account={organisation ?? api.account}
+          voice={organisation !== undefined}
+        />
+      )}
     </DecisionsPage>
   );
 }
 
 /** One notification, with the links its kind names. */
-function NotificationPanel({ entry, account }: { entry: NotificationEntry; account: string }) {
+function NotificationPanel({
+  entry,
+  account,
+  voice,
+}: {
+  entry: NotificationEntry;
+  account: string;
+  voice: boolean;
+}) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   const { notification, follower, post, complaint } = entry;
@@ -44,7 +99,7 @@ function NotificationPanel({ entry, account }: { entry: NotificationEntry; accou
     .map((part) => (part.kind === "text" ? part.text : ""))
     .join(" ")
     .trim();
-  const { sentence, since, links } = notificationSentence(notification, account);
+  const { sentence, since, links } = notificationSentence(notification, account, voice);
   return (
     <Panel gap="md" testID="notification">
       <Text variant="title" level={2}>
@@ -63,11 +118,11 @@ function NotificationPanel({ entry, account }: { entry: NotificationEntry; accou
         <Text tone="muted">
           {words
             ? intl.formatMessage(
-                { id: "notifications.yourPost" },
+                { id: voice ? "notifications.voice.post" : "notifications.yourPost" },
                 { text: isolate(excerptOf(words.replace(/\s+/g, " "), EXCERPT)) },
               )
             : intl.formatMessage(
-                { id: "notifications.yourPostOf" },
+                { id: voice ? "notifications.voice.postOf" : "notifications.yourPostOf" },
                 { date: dateOf(post.publishedAt) },
               )}
         </Text>

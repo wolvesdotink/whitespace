@@ -71,6 +71,12 @@ export interface PagesApi<R extends string, E, P> {
   removeMember(id: string, account: string): Promise<Outcome<null>>;
 }
 
+/** What a list of memberships asks and changes, of the account or of an organisation it acts for. */
+export type MembershipsApi<R extends string, E> = Pick<
+  PagesApi<R, E, unknown>,
+  "list" | "leave" | "readReceivedInvitations" | "acceptInvitation" | "endInvitation"
+>;
+
 type Answer<T> =
   | { readonly ok: true; readonly data: T }
   | { readonly ok: false; readonly error: Parameters<typeof problemOf>[0] };
@@ -117,6 +123,10 @@ export const managesPage = ({ role }: Pick<SentPage, "role">) =>
 /** Whether the hub can have a page with this id. */
 export const isPageId = (id: string) => /^[0-9a-f]{32}$/.test(id);
 
+/** The page a parameter of an address names, if the hub can have one with this id. */
+export const pageIdOf = (param: unknown) =>
+  typeof param === "string" && isPageId(param) ? param : undefined;
+
 const wordsOf = ({
   name,
   description,
@@ -146,7 +156,8 @@ export function pageFrom<R extends string, P>(
 /**
  * The requests of one module. A role this version does not know makes the
  * whole answer `unexpected`, also in a list: which rights it holds is
- * unknown, so the app could offer nothing right for it.
+ * unknown, so the app could offer nothing right for it. The requests of
+ * `MembershipsApi` name the organisation in `acting`, if any.
  */
 export function pagesApi<R extends string, E, P>(
   hub: ApiClient,
@@ -154,6 +165,7 @@ export function pagesApi<R extends string, E, P>(
   roles: readonly R[],
   entryOf: (sent: SentEntry, role: R) => E,
   pageOf: (sent: SentPage & SentEntry, role: R) => P,
+  acting: { readonly organisation?: string } = {},
 ): PagesApi<R, E, P> {
   const root = `/${kind}s` as const;
   const query = (cursor: string | null) => (cursor === null ? {} : { cursor });
@@ -195,14 +207,15 @@ export function pagesApi<R extends string, E, P>(
       ),
     list: async (cursor) =>
       many(
-        await hub.get(root, { query: query(cursor) }),
+        await hub.get(root, { query: { ...acting, ...query(cursor) } }),
         (data): readonly SentEntry[] => ("projects" in data ? data.projects : data.organisations),
         entryOf,
       ),
-    leave: async (id) => done(await hub.post(`${root}/{id}/leave`, { path: { id } })),
+    leave: async (id) =>
+      done(await hub.post(`${root}/{id}/leave`, { path: { id }, query: acting })),
     readReceivedInvitations: async (cursor) =>
       many(
-        await hub.get(`${root}/invitations`, { query: query(cursor) }),
+        await hub.get(`${root}/invitations`, { query: { ...acting, ...query(cursor) } }),
         (data) => [...data.invitations],
         (entry, role) => ({
           id: entry.id,
@@ -217,12 +230,14 @@ export function pagesApi<R extends string, E, P>(
       done(
         await hub.post(`${root}/{id}/invitations/{invitation_id}/accept`, {
           path: { id, invitation_id },
+          query: acting,
         }),
       ),
     endInvitation: async (id, invitation_id) =>
       done(
         await hub.delete(`${root}/{id}/invitations/{invitation_id}`, {
           path: { id, invitation_id },
+          query: acting,
         }),
       ),
     readMembers: async (id, cursor) =>

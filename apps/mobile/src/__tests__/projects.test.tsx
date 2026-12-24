@@ -4,6 +4,7 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import type { Role } from "../projects/api";
+import { OrganisationProjects } from "../projects/OrganisationProjects";
 import { ProjectScreen } from "../projects/ProjectScreen";
 import { ProjectsScreen } from "../projects/ProjectsScreen";
 import { inSentence } from "../testing/fixtures";
@@ -275,6 +276,55 @@ it("lets an admin change the name, the description and the links, and says who s
   expect(screen.getByRole("link", { name: "example.org/dawn" })).toBeOnTheScreen();
   expect(screen.getByRole("link", { name: "example.org/dusk" })).toBeOnTheScreen();
   expect(screen.queryByTestId("project-words")).toBeNull();
+});
+
+describe("for an organisation", () => {
+  const NORTH = "9".repeat(32);
+  const asked = (verb: string, path = "") => `${verb} /projects${path}?organisation=${NORTH}`;
+  /** A hub with the project, which the organisation is in as `role`, or invited to. */
+  async function openFor(role: Role | null, archived = false) {
+    const hub = hubWith("contributor", archived);
+    const { memory, project } = hub;
+    if (role !== null) project.members.push({ account: NORTH, role });
+    else project.invitations = [{ id: "i", account: NORTH, role: "admin", invitedBy: NOA }];
+    await renderScreens(memory.api, {
+      index: () => <OrganisationProjects api={memory.api} organisation={NORTH} />,
+    });
+    await screen.findByText(en["projects.voice.memberships"]);
+    return hub;
+  }
+  const leave = `Leave project ${inSentence("Night Shift")}`;
+
+  it("shows its invitation, which the person accepts for it", async () => {
+    const { memory } = await openFor(null);
+    expect(screen.getByText("Role offered: Admin")).toBeOnTheScreen();
+    expect(await screen.findByText(en["projects.voice.empty"])).toBeOnTheScreen();
+    await press(`Accept the invitation to ${inSentence("Night Shift")}`);
+    expect(await screen.findByText("Role of the organisation: Admin")).toBeOnTheScreen();
+    expect(screen.queryByTestId("invitation")).toBeNull();
+    expect(memory.count(asked("POST", `/${ID}/invitations/i/accept`))).toBe(1);
+  });
+
+  it("leaves after a question that speaks of it", async () => {
+    const { memory } = await openFor("contributor");
+    await press(leave);
+    expect(screen.getByTestId("confirm-question")).toHaveTextContent(
+      /the organisation needs a new/,
+    );
+    await confirm(en["project.leave"]);
+    expect(await screen.findByText(en["projects.voice.empty"])).toBeOnTheScreen();
+    expect(memory.count(asked("POST", `/${ID}/leave`))).toBe(1);
+  });
+
+  it("stays in a project it owns until that is archived", async () => {
+    await openFor("owner");
+    expect(screen.getByText(en["projects.voice.ownerStays"])).toBeOnTheScreen();
+    expect(button(leave)).toBeNull();
+    await screen.unmount();
+    await openFor("owner", true);
+    await press(leave);
+    expect(screen.getByTestId("confirm-question")).toHaveTextContent(/It cannot come back/);
+  });
 });
 
 describe("a refusal", () => {

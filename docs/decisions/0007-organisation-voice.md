@@ -267,7 +267,7 @@ Built in step 5. The routes under `/media` take the query `organisation`. Whoeve
 - A scan and a delisting know the organisation's account and the bytes. Nothing they find touches the account of a member, and the statement of a removal goes to the organisation (step 6).
 - The media stays when the member who uploaded it leaves or deletes their account, and goes when the organisation ends. The media module keeps no trace of who uploaded.
 
-Steps 8 and 9 find a manifest of the organisation as one of a person, by the account of the post or story. Step 18 passes the parameter in the app, and shows owners and admins the usage and the node.
+Steps 8 and 9 find a manifest of the organisation as one of a person, by the account of the post or story. Step 18 passes the parameter in the app, and shows owners and admins the usage and the node. **Built.**
 
 ### Comments, likes and blocks
 
@@ -276,8 +276,8 @@ Built in step 7. The query `organisation` lets a member act as the author of a p
 | Role | May |
 |---|---|
 | Every member | Read how many like a post. **Built** in the app |
-| Editor and above | Hide a comment and show it again, read the hidden ones, close and open the comments of a post |
-| Admin and above | Block an account for the organisation, lift the block, read the blocks |
+| Editor and above | Hide a comment and show it again, pin one, read the hidden ones, close and open the comments of a post. **Built** in the app |
+| Admin and above | Block an account for the organisation, lift the block, read the blocks. **Built** in the app |
 
 - The answer about likes holds the number alone, for owners too. Rejected: names for owners, because who likes a post did not choose to tell the people of an organisation (question 6).
 - Without the parameter, a member who published a post is a stranger to it, as everybody else is.
@@ -285,8 +285,6 @@ Built in step 7. The query `organisation` lets a member act as the author of a p
 - What an editor hid or closed stays so when they leave, and the hub does not record who did it.
 - A suspended person changes nothing for an organisation, also where a person may take back or protect what is their own. They still read and contest its decisions. Rejected: letting them block for it, because a block takes comments and follows from others in a name they may not use now.
 - Comments have no count for anybody. A comment by a member under such a post is their own.
-
-Step 18 passes the parameter in the app.
 
 ### Moderation
 
@@ -303,7 +301,7 @@ What later steps rely on:
 
 - A route that writes calls `acting_account` first on its transaction, one that also touches other accounts `acting_account_on`, and one that reads `reading_account`. All answer 404 `organisation_not_found` to everybody without the role.
 - A post whose account is the organisation's needs nothing more: its cases, statements, complaints and rows are the organisation's, and so is `post_commented`. `followed` is never stored for one.
-- Step 18 shows the organisation's list and its statements in the app, which reads neither yet. Step 20 exports the list. The export holds the statements too. A person's export says which removals name them as an owner.
+- Step 18 shows the organisation's list of posts in the app, which does not read it yet, its statements and its notifications. **Built** for the statements and the notifications. Step 20 exports the list. The export holds the statements too. A person's export says which removals name them as an owner.
 
 ### Export and deletion
 
@@ -311,7 +309,7 @@ What later steps rely on:
 - **A member's deletion** leaves the post up. It clears `published_by` and the stored request, whose header names the member. These request columns must become nullable. Owners then see "a former member".
 - **An organisation's closing** ends its account and publishes `identity.account_deleted` for its id. The modules then erase its data through the handlers they already have. The projects module passes on a project the organisation owned and takes it out of the others. Attached posts stay with their authors, and the posts module clears their attachment.
 - **Automatic closing** does the same. Every transaction locks accounts before organisations, as the organisations and the social module do today **[code]**. Closing locks the organisation's account and keys, then its row, then its members. The erasure of a person first locks the accounts of the organisations they belong to, because which of them closes shows only under the locks of the rows.
-- **An organisation's export** is for owners. The hub's part is built: see "The account export" in the README of the identity module. The app does not ask for it yet.
+- **An organisation's export** is for owners. The hub's part is built: see "The account export" in the README of the identity module. **Built** in the app, on a page of its own for owners.
 
 The hub closes an orphaned organisation without a root-signed statement, because no one is left to sign. Readers lose nothing by this: the hub can stop serving any account anyway.
 
@@ -437,7 +435,7 @@ Two switches keep the early steps safe on `main`. The website check and the publ
 | 19c | `root-change-keys`: owners' and members' devices, and the root keys that the app keeps. Gives the stored viewer state a new name, because its pins can then hold a replacement (`packages/crypto/README.md`) | 19a | 450 |
 | 19d | `root-change-app`: the owner's screens, and the way to the posts a thief may have written | 19b, 19c | 450 |
 | 19e | `root-change-readers`: the question, and the line on the public page | 19b, 19c | 450 |
-| 20 | An organisation's export. **Built in the hub**, the app's button is missing | 18 | 400 |
+| 20 | An organisation's export. **Built** | 18 | 400 |
 
 If an app step grows past the limit, split it by screen.
 
@@ -450,7 +448,7 @@ Every module that asks for the standing of an account gets `Standing::Organisati
 | Requests, sign-out, revocation, root key change and deletion by a voice key | Refused, as from an unknown key or account | 19b for the root key change |
 | Sign-in with a recovery phrase | The lookup does not find an organisation's root key | |
 | Count of people, for costs and the operator | Left out | |
-| Usage of storage | Counted for the organisation since step 5 | |
+| Usage of storage | Counted for the organisation since step 5, shown to its owners and admins in the app | |
 | Follow | Until the switch opens, refused as an id that nothing has. A follow of its id from before the kind was recorded then counts as one of the organisation | 18 |
 | Block | Allowed. A person may block an organisation, and its admins and owners block for it | |
 | Notifications | Stored since step 6, apart from new followers | |

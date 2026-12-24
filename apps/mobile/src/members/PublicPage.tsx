@@ -36,7 +36,8 @@ import type { PublicWords } from "./api";
  * is not public, one that a moderator removed and one that does not exist
  * read the same. Its owners and admins can take the posts of others off it.
  * `voiceMenu` is what the menu of a post in its own voice offers besides the
- * report; a post it deleted leaves the page.
+ * report; a post it deleted leaves the page. Who `edits` it decides about the
+ * comments on its own posts.
  */
 export function PublicPage<P extends PublicWords>({
   api,
@@ -46,6 +47,7 @@ export function PublicPage<P extends PublicWords>({
   words,
   followable,
   voiceMenu,
+  edits,
   children,
 }: {
   api: AccountApi;
@@ -58,6 +60,7 @@ export function PublicPage<P extends PublicWords>({
   followable: boolean;
   /** The same function while the screen is open. */
   voiceMenu?: (page: P, post: string) => PostMenuProps;
+  edits?: (page: P) => boolean;
   children: (page: P) => ReactNode;
 }) {
   const intl = useIntl();
@@ -77,6 +80,7 @@ export function PublicPage<P extends PublicWords>({
         page={answer.value}
         followable={followable}
         voiceMenu={voiceMenu}
+        edits={edits?.(answer.value) === true}
       >
         {children(answer.value)}
       </Found>
@@ -112,6 +116,7 @@ function Found<P extends PublicWords>({
   page,
   followable,
   voiceMenu,
+  edits,
   children,
 }: {
   api: AccountApi;
@@ -120,6 +125,7 @@ function Found<P extends PublicWords>({
   page: P;
   followable: boolean;
   voiceMenu: ((page: P, post: string) => PostMenuProps) | undefined;
+  edits: boolean;
   children: ReactNode;
 }) {
   const { name, description, links, manages } = page;
@@ -163,7 +169,7 @@ function Found<P extends PublicWords>({
     },
     [api, id, page, name, manages, voiceMenu, list, announcer],
   );
-  const items = useEntryItems(api, snapshot.items, menuOf);
+  const items = useEntryItems(api, snapshot.items, menuOf, edits ? id : undefined);
   const refresh = () => void list.refresh();
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.frame }} testID={`${kind}-page`}>

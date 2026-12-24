@@ -2,7 +2,7 @@
 // accounts it blocks, so lists the hub answers the same to everybody leave
 // them out. Pages ask it for a change, and nothing else sends one.
 
-import type { AccountApi, AccountsPage, Outcome } from "../session/controller";
+import type { AccountsPage, BlocksApi, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import type { PageReader } from "./pagedList";
 
@@ -31,7 +31,7 @@ const BLOCKS_PAGES = 50;
  * this device learned of with a page, so what it ends leaves the screens.
  */
 export class BlockStore {
-  readonly #api: AccountApi;
+  readonly #api: BlocksApi;
   readonly #entries = new Map<string, BlockState>();
   readonly #watchers = new Map<string, number>();
   readonly #listeners = new Set<() => void>();
@@ -46,7 +46,7 @@ export class BlockStore {
   /** What the hub said of single accounts since the last read of all began: its pages may be older. */
   readonly #since = new Map<string, boolean>();
 
-  constructor(api: AccountApi) {
+  constructor(api: BlocksApi) {
     this.#api = api;
   }
 

@@ -49,6 +49,7 @@ import {
   type Terms,
 } from "../money/api";
 import { storedSeen } from "../notifications/seen";
+import { edits } from "../organisations/voiceMenu";
 import { NO_PUSH, storedPushChoice } from "../push/push";
 import type { RecordingKit } from "../recordings/prepare";
 import { subjectOf } from "../reports/reports";
@@ -57,6 +58,7 @@ import {
   type AccountApi,
   type AccountStories,
   type AccountsPage,
+  type BlocksApi,
   type CommentsFrom,
   type CommentsPage,
   type ComplaintAbout,
@@ -227,6 +229,8 @@ export type World = {
   followers: string[];
   /** Accounts the own account blocks, newest first. */
   blocked: string[];
+  /** Accounts each organisation blocks, newest first, by its id. */
+  blockedBy: Map<string, string[]>;
   deleted: Set<string>;
   /**
    * What a download of an image answers, by content id: a read, or a
@@ -409,6 +413,7 @@ export function memoryApi(
     following: world.following ?? [],
     followers: world.followers ?? [],
     blocked: world.blocked ?? [],
+    blockedBy: world.blockedBy ?? new Map(),
     deleted: world.deleted ?? new Set(),
     publishers: world.publishers ?? new Map(),
     images: world.images ?? new Map(),
@@ -492,6 +497,47 @@ export function memoryApi(
     };
   };
 
+  /** The blocks of the account, or of the organisation `by`. */
+  const blocksOf = (by?: string): BlocksApi => {
+    const read = () => (by === undefined ? state.blocked : (state.blockedBy.get(by) ?? []));
+    const acting = ofOrganisation(by);
+    return {
+      readBlock: async (account) => {
+        requests.push(`GET /social/blocks/${account}${acting}`);
+        const answer = queued<boolean>("readBlock");
+        if (answer !== undefined) return answer;
+        return { ok: true, value: !state.deleted.has(account) && read().includes(account) };
+      },
+      setBlock: async (account, on) => {
+        requests.push(`${on ? "PUT" : "DELETE"} /social/blocks/${account}${acting}`);
+        const answer = queued<null>("setBlock");
+        if (answer !== undefined) return answer;
+        if (on && state.deleted.has(account)) {
+          return { ok: false, problem: { kind: "account_deleted" } };
+        }
+        const others = read().filter((other) => other !== account);
+        const now = on ? [account, ...others] : others;
+        if (by !== undefined) state.blockedBy.set(by, now);
+        else {
+          state.blocked = now;
+          if (on) {
+            state.following = state.following.filter((other) => other !== account);
+            state.followers = state.followers.filter((other) => other !== account);
+          }
+        }
+        return { ok: true, value: null };
+      },
+      readBlocks: async (cursor) => {
+        requests.push(`GET /social/blocks${acting}`);
+        const answer = queued<AccountsPage>("readBlocks");
+        if (answer !== undefined) return answer;
+        const live = read().filter((account) => !state.deleted.has(account));
+        const { items, nextCursor } = page(live, cursor);
+        return { ok: true, value: { accounts: items, nextCursor } };
+      },
+    };
+  };
+
   /** The account that published the post, if the hub publishes it. */
   const authorOfPost = (postId: string) => {
     if (deletedPosts.has(postId)) return undefined;
@@ -566,6 +612,15 @@ export function memoryApi(
     organisations: memoryOrganisations(state.organisations, { own: OWN, requests, queued, page }),
     voice: NO_VOICE,
     projects: memoryProjects(state.projects, { own: OWN, requests, queued, page }),
+    projectsOf: (organisation) =>
+      memoryProjects(state.projects, {
+        own: organisation,
+        requests: {
+          push: (request) => requests.push(`${request}${ofOrganisation(organisation)}`),
+        },
+        queued,
+        page,
+      }),
     collaborations: memoryCollaborations(state.collaborations, state.terms, {
       requests,
       queued,
@@ -668,15 +723,19 @@ export function memoryApi(
         following_limit: 5000,
       },
     }),
-    readPosts: async (cursor) => {
-      requests.push(`GET /posts/by-account/${OWN}`);
+    readPosts: async (cursor, organisation) => {
+      requests.push(
+        organisation === undefined
+          ? `GET /posts/by-account/${OWN}`
+          : `GET /posts/own${ofOrganisation(organisation)}`,
+      );
       const answer = queued<{ posts: Post[]; nextCursor: string | null }>("readPosts");
       if (answer !== undefined) return answer;
-      const { items, nextCursor } = page(state.posts.get(OWN) ?? [], cursor);
+      const { items, nextCursor } = page(state.posts.get(organisation ?? OWN) ?? [], cursor);
       return { ok: true, value: { posts: items, nextCursor } };
     },
-    readStatements: async (cursor) => {
-      requests.push("GET /moderation/statements");
+    readStatements: async (cursor, organisation) => {
+      requests.push(`GET /moderation/statements${ofOrganisation(organisation)}`);
       const answer = queued<StatementsPage>("readStatements");
       if (answer !== undefined) return answer;
       // As the hub: one page of all, then split by what was removed.
@@ -717,12 +776,12 @@ export function memoryApi(
         },
       };
     },
-    readNotifications: async ({ cursor, newerThan }) => {
-      requests.push(
-        newerThan === null
-          ? "GET /notifications/mine"
-          : `GET /notifications/mine?newer_than=${newerThan}`,
-      );
+    readNotifications: async ({ cursor, newerThan }, organisation) => {
+      const query = [
+        ...(organisation === undefined ? [] : [`organisation=${organisation}`]),
+        ...(newerThan === null ? [] : [`newer_than=${newerThan}`]),
+      ].join("&");
+      requests.push(`GET /notifications/mine${query && `?${query}`}`);
       const answer = queued<{ notifications: Notification[]; nextCursor: string | null }>(
         "readNotifications",
       );
@@ -731,8 +790,8 @@ export function memoryApi(
       const { items, nextCursor } = page(newer, cursor);
       return { ok: true, value: { notifications: items, nextCursor } };
     },
-    lodgeComplaint: async (about, explanation) => {
-      requests.push("POST /moderation/complaints");
+    lodgeComplaint: async (about, explanation, organisation) => {
+      requests.push(`POST /moderation/complaints${ofOrganisation(organisation)}`);
       complaints.push({ ...about, explanation });
       const answer = queued<ComplaintReceived>("lodgeComplaint");
       if (answer !== undefined) return answer;
@@ -745,8 +804,8 @@ export function memoryApi(
         value: { report_id: "r".repeat(32), received_at: state.time, repeat: false },
       };
     },
-    readWithheldPost: async (postId) => {
-      requests.push(`GET /posts/withheld/${postId}`);
+    readWithheldPost: async (postId, organisation) => {
+      requests.push(`GET /posts/withheld/${postId}${ofOrganisation(organisation)}`);
       const answer = queued<WithheldPost | null>("readWithheldPost");
       if (answer !== undefined) return answer;
       return { ok: true, value: state.withheld.get(postId) ?? null };
@@ -871,37 +930,8 @@ export function memoryApi(
       if (on) state.following.unshift(account);
       return { ok: true, value: null };
     },
-    readBlock: async (account) => {
-      requests.push(`GET /social/blocks/${account}`);
-      const answer = queued<boolean>("readBlock");
-      if (answer !== undefined) return answer;
-      return { ok: true, value: !state.deleted.has(account) && state.blocked.includes(account) };
-    },
-    setBlock: async (account, on) => {
-      requests.push(`${on ? "PUT" : "DELETE"} /social/blocks/${account}`);
-      const answer = queued<null>("setBlock");
-      if (answer !== undefined) return answer;
-      if (on && state.deleted.has(account)) {
-        return { ok: false, problem: { kind: "account_deleted" } };
-      }
-      if (on) {
-        state.blocked = state.blocked.filter((other) => other !== account);
-        state.blocked.unshift(account);
-        state.following = state.following.filter((other) => other !== account);
-        state.followers = state.followers.filter((other) => other !== account);
-      } else {
-        state.blocked = state.blocked.filter((other) => other !== account);
-      }
-      return { ok: true, value: null };
-    },
-    readBlocks: async (cursor) => {
-      requests.push("GET /social/blocks");
-      const answer = queued<{ accounts: string[]; nextCursor: string | null }>("readBlocks");
-      if (answer !== undefined) return answer;
-      const live = state.blocked.filter((account) => !state.deleted.has(account));
-      const { items, nextCursor } = page(live, cursor);
-      return { ok: true, value: { accounts: items, nextCursor } };
-    },
+    ...blocksOf(),
+    blocksOf,
     readPeople: async (list, cursor) => {
       requests.push(`GET /social/${list}`);
       const answer = queued<AccountsPage>("readPeople");
@@ -957,15 +987,21 @@ export function memoryApi(
       requests.push(`POST /${kind}/views ${ids.join(",")}`);
       return queued<null>("reportSeen") ?? { ok: true, value: null };
     },
-    readOwnViews: async (kind, id) => {
+    readOwnViews: async (kind, id, organisation) => {
       if (!isPostId(id)) return { ok: true, value: null };
-      requests.push(`GET /${kind}/views?ids=${id}`);
+      requests.push(
+        `GET /${kind}/views?ids=${id}${organisation === undefined ? "" : `&organisation=${organisation}`}`,
+      );
       const answer = queued<number | null>("readOwnViews");
       if (answer !== undefined) return answer;
+      const author = organisation ?? OWN;
+      const { role = null } =
+        state.organisations.get(author)?.members.find(({ account }) => account === OWN) ?? {};
       const own =
-        kind === "posts"
-          ? authorOfPost(id) === OWN
-          : (state.stories.get(OWN) ?? []).some((story) => story.id === id);
+        (organisation === undefined || edits(role)) &&
+        (kind === "posts"
+          ? authorOfPost(id) === author
+          : (state.stories.get(author) ?? []).some((story) => story.id === id));
       return { ok: true, value: own ? (state.views.get(id) ?? 0) : null };
     },
     readLikers: async (postId, cursor, organisation) => {
@@ -1105,27 +1141,29 @@ export function memoryApi(
         },
       };
     },
-    readHiddenComments: async (postId, cursor) => {
-      requests.push(`GET /comments/by-post/${postId}/hidden`);
+    readHiddenComments: async (postId, cursor, _signal, organisation) => {
+      requests.push(`GET /comments/by-post/${postId}/hidden${ofOrganisation(organisation)}`);
       const answer = queued<CommentsPage | null>("readHiddenComments");
       if (answer !== undefined) return answer;
-      if (authorOfPost(postId) !== OWN) return { ok: true, value: null };
+      if (authorOfPost(postId) !== (organisation ?? OWN)) return { ok: true, value: null };
       const hidden = (state.comments.get(postId) ?? []).filter((comment) =>
         state.hiddenComments.has(comment.id),
       );
       const { items, nextCursor } = page(hidden, cursor);
       return { ok: true, value: { comments: items, failed: false, nextCursor } };
     },
-    setCommentHidden: async (commentId, hidden) => {
-      requests.push(`${hidden ? "PUT" : "DELETE"} /comments/${commentId}/hidden`);
+    setCommentHidden: async (commentId, hidden, organisation) => {
+      const path = `/comments/${commentId}/hidden${ofOrganisation(organisation)}`;
+      requests.push(`${hidden ? "PUT" : "DELETE"} ${path}`);
       const answer = queued<"done" | "gone">("setCommentHidden");
       if (answer !== undefined) return answer;
       if (hidden) state.hiddenComments.add(commentId);
       else state.hiddenComments.delete(commentId);
       return { ok: true, value: "done" };
     },
-    setCommentPinned: async (commentId, pinned) => {
-      requests.push(`${pinned ? "PUT" : "DELETE"} /comments/${commentId}/pinned`);
+    setCommentPinned: async (commentId, pinned, organisation) => {
+      const path = `/comments/${commentId}/pinned${ofOrganisation(organisation)}`;
+      requests.push(`${pinned ? "PUT" : "DELETE"} ${path}`);
       const answer = queued<"done" | "gone">("setCommentPinned");
       if (answer !== undefined) return answer;
       for (const comments of state.comments.values()) {
@@ -1135,13 +1173,16 @@ export function memoryApi(
       }
       return { ok: true, value: "done" };
     },
-    setCommentsFrom: async (postId, from) => {
-      const except = from === "followers" ? "?except=followers" : "";
+    setCommentsFrom: async (postId, from, organisation) => {
+      const query = [
+        ...(organisation === undefined ? [] : [`organisation=${organisation}`]),
+        ...(from === "followers" ? ["except=followers"] : []),
+      ].join("&");
       const method = from === "everyone" ? "DELETE" : "PUT";
-      requests.push(`${method} /comments/by-post/${postId}/closed${except}`);
+      requests.push(`${method} /comments/by-post/${postId}/closed${query && `?${query}`}`);
       const answer = queued<"done" | "gone">("setCommentsFrom");
       if (answer !== undefined) return answer;
-      if (authorOfPost(postId) !== OWN) return { ok: true, value: "gone" };
+      if (authorOfPost(postId) !== (organisation ?? OWN)) return { ok: true, value: "gone" };
       if (from === "everyone") state.commentsFrom.delete(postId);
       else state.commentsFrom.set(postId, from);
       return { ok: true, value: "done" };
@@ -1426,7 +1467,8 @@ export function memoryApi(
     },
     pendingStore: () => new MemoryPendingStore(),
     openedStorage: () => opened.of(OWN),
-    seenStorage: () => seen.of(OWN),
+    seenStorage: (organisation) =>
+      organisation === undefined ? seen.of(OWN) : seen.ofOrganisation(OWN, organisation),
     feedSeenStorage: () => feedSeen.of(OWN),
     nodeStorage: () => nodes.of(OWN),
     readDevices: async () => {
@@ -1499,14 +1541,14 @@ export function memoryApi(
       );
       return { ok: true, value: null };
     },
-    exportAccount: async () => {
-      requests.push(`POST /identity/accounts/${OWN}/export`);
+    exportAccount: async (_signal, organisation) => {
+      requests.push(`POST /identity/accounts/${OWN}/export${ofOrganisation(organisation)}`);
       const answer = queued<ExportSummary>("exportAccount");
       if (answer !== undefined) return answer;
       const exportedAt = 1_800_000_000;
       return {
         ok: true,
-        value: { name: exportFileName(OWN, exportedAt), records: 7, exportedAt },
+        value: { name: exportFileName(organisation ?? OWN, exportedAt), records: 7, exportedAt },
       };
     },
     readReaders: async () => {
@@ -1521,24 +1563,26 @@ export function memoryApi(
       return { ok: true, value: readers };
     },
     hub: { address: "https://hub.example", keyId: HUB_KEY_ID },
-    readNode: async () => {
-      requests.push("GET /media/nodes");
+    readNode: async (organisation) => {
+      requests.push(`GET /media/nodes${ofOrganisation(organisation)}`);
       return (await queued<OwnNode | null>("readNode")) ?? { ok: true, value: node };
     },
-    connectNode: async () => {
-      requests.push("POST /media/nodes");
+    connectNode: async (_, organisation) => {
+      requests.push(`POST /media/nodes${ofOrganisation(organisation)}`);
       const answer = await queued<OwnNode>("connectNode");
       if (answer?.ok) node = answer.value;
       return answer ?? { ok: false, problem: { kind: "node", code: "node_unreachable" } };
     },
-    disconnectNode: async () => {
-      requests.push("DELETE /media/nodes");
+    disconnectNode: async (organisation) => {
+      requests.push(`DELETE /media/nodes${ofOrganisation(organisation)}`);
       const answer = await queued<null>("disconnectNode");
       if (answer?.ok !== false) node = null;
       return answer ?? { ok: true, value: null };
     },
-    readUsage: async (before) => {
-      requests.push(`GET /costs/usage${before === null ? "" : `?before=${before}`}`);
+    readUsage: async (before, organisation) => {
+      requests.push(
+        `GET /costs/usage${before === null ? ofOrganisation(organisation) : `?before=${before}`}`,
+      );
       const answer = queued<{ days: never[]; next_before: null }>("readUsage");
       if (answer !== undefined) return answer;
       return { ok: true, value: { days: [], next_before: null } };

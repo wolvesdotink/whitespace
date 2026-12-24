@@ -23,6 +23,7 @@ import {
   profileOf,
   textPost,
 } from "../testing/memoryApi";
+import { memoryStorage } from "../testing/memoryStorage";
 import { renderScreens } from "../testing/screens";
 
 jest.mock("../collaborations/offered", () => ({ COLLABORATIONS_OFFERED: true }));
@@ -33,6 +34,9 @@ const REPORT = "7".repeat(32);
 const COMPLAINT = "5".repeat(32);
 const POST = "01".repeat(33);
 const ADA = "b".repeat(32);
+const NORTH = "c".repeat(32);
+const DECISIONS = `/organisation-decisions/${NORTH}`;
+const PROJECTS = `/organisation-projects/${NORTH}`;
 const HIDDEN = { includeHiddenElements: true };
 
 let mockApi: AccountApi | null = null;
@@ -411,6 +415,108 @@ it("says what was decided on a complaint about a decision or a report, or only t
   for (const entry of rest) {
     expect(within(entry).getByText(en["notifications.complaintDecided"])).toBeOnTheScreen();
   }
+});
+
+it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
+  ["a removed post", "post_removed", { case_id: CASE }, /^Whitespace removed a post/, [DECISIONS]],
+  ["a removed story", "story_removed", { case_id: CASE }, /removed a story/, [DECISIONS]],
+  ["its removed page", "organisation_removed", { case_id: CASE }, /page of the org/, [DECISIONS]],
+  ["a removed project", "project_removed", { case_id: CASE }, /page of a project/, [DECISIONS]],
+  ["a complaint", "complaint_decided", { complaint_id: COMPLAINT }, /a complaint/, [DECISIONS]],
+  [
+    "a comment",
+    "post_commented",
+    { post_id: POST },
+    /^Somebody commented on a post of the organisation/,
+    [`/post-comments/${POST}?author=${NORTH}&organisation=${NORTH}`],
+  ],
+  ["an invitation", "project_invited", { project: CASE }, /invited the organisation/, [PROJECTS]],
+  [
+    "a project it owns",
+    "project_owned",
+    { project: CASE },
+    /is the owner of a project/,
+    [PROJECTS],
+  ],
+  [
+    "a project that goes public",
+    "project_announced",
+    { project: CASE, public_at: 1_800_000_000 },
+    /a project the organisation is in/,
+    [PROJECTS],
+  ],
+  ["what no organisation gets", "followed", { account: ADA }, /this version of the app/, []],
+])(
+  "an entry of an organisation for %s does not speak of the reader",
+  (_, kind, id, said, hrefs) => {
+    const words = notificationSentence(notification(1, { kind, ...id }), NORTH, true);
+    expect(en[words.sentence]).toMatch(said);
+    expect(en[words.sentence]).not.toMatch(/\byou\b|\byour\b/i);
+    expect(words.links.map((l) => Link.resolveHref(l.href))).toEqual(hrefs);
+  },
+);
+
+it("shows an organisation its posts and the outcome of its complaints, and leaves the reader's own mark alone", async () => {
+  const lodged = { lodged_at: 1_800_000_000, decided_at: 1_800_000_000, reasons: "Read again." };
+  const memory = memoryApi({
+    notifications: [
+      notification(3, { kind: "post_commented", post_id: POST }),
+      notification(2, { kind: "complaint_decided", complaint_id: COMPLAINT }),
+      notification(1, { kind: "complaint_decided", complaint_id: REPORT }),
+    ],
+    posts: new Map([[NORTH, [textPost(POST, NORTH, "Fog over the pier.", 1_800_000_000)]]]),
+    statements: (["upheld", "reversed"] as const).map((outcome) => ({
+      ...{ case_id: CASE, content: { kind: "post", author: NORTH, post_id: POST } },
+      ...{ outcome: "removed", reach: "platform", started_by: "report", automated: false },
+      ...{ decided_at: 1_800_000_000, explanation: "A threat.", media_delisted: false },
+      complaint: {
+        ...{ state: "decided", outcome, ...lodged },
+        complaint_id: outcome === "upheld" ? COMPLAINT : REPORT,
+      },
+    })),
+  });
+  const { newNotifications: mark } = storesFor(memory.api);
+  await mark.check();
+  await renderScreens(memory.api, {
+    index: () => <NotificationsScreen api={memory.api} organisation={NORTH} />,
+  });
+  expect(await screen.findByText(`The post: ${isolate("Fog over the pier.")}`)).toBeOnTheScreen();
+  expect(screen.getByText(en["notifications.voice.intro"])).toBeOnTheScreen();
+  expect(screen.getByText(en["notifications.voice.complaintUpheld"])).toBeOnTheScreen();
+  expect(screen.getByText(en["notifications.voice.complaintReversed"])).toBeOnTheScreen();
+  expect(mark.getSnapshot()).toBe(true);
+  expect(memory.requests).toEqual([
+    "GET /notifications/mine",
+    `GET /notifications/mine?organisation=${NORTH}`,
+    expect.stringMatching(/^GET \/posts\//),
+    `GET /moderation/statements?organisation=${NORTH}`,
+  ]);
+});
+
+it("marks what is new in the list of each organisation apart, by what this device showed of it", async () => {
+  const storage = memoryStorage();
+  const memory = memoryApi({ notifications: [removal(7)] }, { storage });
+  const mark = storesFor(memory.api).newNotificationsOf(NORTH);
+  await mark.check();
+  expect(mark.getSnapshot()).toBe(true);
+  await renderScreens(memory.api, {
+    index: () => <NotificationsScreen api={memory.api} organisation={NORTH} />,
+  });
+  await screen.findByTestId("notification");
+  expect(mark.getSnapshot()).toBe(false);
+  // After a reload the device still knows, of this organisation alone.
+  const later = memoryApi({ notifications: [removal(7)] }, { storage });
+  const { newNotifications, newNotificationsOf } = storesFor(later.api);
+  for (const each of [newNotificationsOf(NORTH), newNotificationsOf(ADA), newNotifications]) {
+    await each.check();
+  }
+  expect(newNotificationsOf(NORTH).getSnapshot()).toBe(false);
+  expect(newNotificationsOf(ADA).getSnapshot()).toBe(true);
+  expect(later.requests).toEqual([
+    `GET /notifications/mine?organisation=${NORTH}&newer_than=7`,
+    `GET /notifications/mine?organisation=${ADA}`,
+    "GET /notifications/mine",
+  ]);
 });
 
 it("marks the profile tab and the link beside the gear, and asks at the start, on another tab and at the front, but not beside Explore's unsigned reads", async () => {

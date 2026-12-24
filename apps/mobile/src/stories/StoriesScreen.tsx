@@ -19,9 +19,10 @@ import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { Role } from "../organisations/api";
+import { edits } from "../organisations/voiceMenu";
 import { useLatest } from "../page/LikeControl";
 import { nameOf } from "../people/PeopleList";
-import { publishedByHref, reportStoryHref } from "../people/routes";
+import { publishedByHref, reportStoryHref, storyViewsHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { type AccountApi, isAccountId, type Story } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -70,8 +71,8 @@ const web = Platform.OS === "web";
  * after a question. The next story shows then, or the one before it, with
  * focus on the heading; after the last one the screen closes to the own
  * profile. The announcements say that the story is deleted, and the
- * profile shows it. An admin or owner of the organisation also finds who
- * published the one on screen.
+ * profile shows it. From the organisation's, an editor also finds how often
+ * the one on screen was viewed, and an admin or owner who published it.
  *
  * On another account's stories, "Report" asks about the one on screen and
  * then opens the form over the viewer. While a screen covers it, the viewer
@@ -335,7 +336,7 @@ export function StoriesScreen({
           />
         )}
         {body}
-        {(own || (role !== null && role !== "member")) && story !== undefined && (
+        {(own || edits(role)) && story !== undefined && (
           <View style={{ gap: theme.space.sm }}>
             {own && <OwnViews key={story.id} api={api} kind="stories" id={story.id} />}
             <DeleteStory
@@ -345,12 +346,18 @@ export function StoriesScreen({
             />
           </View>
         )}
-        {(role === "admin" || role === "owner") && story !== undefined && (
-          <View style={{ flexDirection: "row" }}>
+        {!own && edits(role) && story !== undefined && (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
             <PillButton
-              {...linkTo(publishedByHref("story", story.id, account))}
-              label={intl.formatMessage({ id: "publishedBy.title" })}
+              {...linkTo(storyViewsHref(story.id, account))}
+              label={intl.formatMessage({ id: "views.storyTitle" })}
             />
+            {(role === "admin" || role === "owner") && (
+              <PillButton
+                {...linkTo(publishedByHref("story", story.id, account))}
+                label={intl.formatMessage({ id: "publishedBy.title" })}
+              />
+            )}
           </View>
         )}
         {!own && read.kind === "ready" && story !== undefined && (

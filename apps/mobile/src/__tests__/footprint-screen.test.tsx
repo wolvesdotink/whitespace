@@ -3,7 +3,7 @@ import { fireEvent, screen, within } from "expo-router/testing-library";
 import { readCostPage } from "../costs/months";
 import { CostStore } from "../costs/store";
 import { FootprintScreen } from "../footprint/FootprintScreen";
-import { parseUsagePage } from "../footprint/store";
+import { parseUsagePage, usageReader } from "../footprint/store";
 import type { Problem } from "../session/problems";
 import { page } from "../testing/costs";
 import { memoryApi, OWN_NODE } from "../testing/memoryApi";
@@ -137,6 +137,35 @@ it("says in German what the days hold", async () => {
   expect(day.props["accessibilityLabel"]).toMatch(/^10\. Dezember 2026: 500,0.MB/);
   expect(screen.getByText("10. Dezember 2026 bis 15. Dezember 2026")).toBeOnTheScreen();
   expect(screen.getByText(de["footprint.title"])).toBeOnTheScreen();
+});
+
+it("asks for the usage and the computer of an organisation and speaks of neither as the reader's own", async () => {
+  mockOpen = true;
+  const memory = memoryApi();
+  const page = { days: [DECEMBER_15], next_before: null };
+  memory.queue("readUsage", { ok: true, value: page });
+  memory.queue("readNode", { ok: true, value: OWN_NODE });
+  const north = "b".repeat(32);
+  await renderScreens(memory.api, {
+    index: () => (
+      <FootprintScreen
+        voice
+        readNode={() => memory.api.readNode(north)}
+        read={usageReader(memory.api, north)}
+        costs={costs(PRICES)}
+      />
+    ),
+  });
+  expect(await screen.findByTestId("footprint-day-2026-12-15")).toBeOnTheScreen();
+  expect(screen.getByText(en["footprint.voice.intro"])).toBeOnTheScreen();
+  expect(await screen.findByText(/^Estimated cost: /)).toBeOnTheScreen();
+  expect(screen.getByText(en["footprint.saving"])).toBeOnTheScreen();
+  expect(screen.queryByText(/\byour\b/i)).toBeNull();
+  expect(await screen.findByText(en["computer.voice.yours"])).toBeOnTheScreen();
+  expect(memory.requests.toSorted()).toEqual([
+    `GET /costs/usage?organisation=${north}`,
+    `GET /media/nodes?organisation=${north}`,
+  ]);
 });
 
 it("shows the empty state with the explaining paragraph", async () => {

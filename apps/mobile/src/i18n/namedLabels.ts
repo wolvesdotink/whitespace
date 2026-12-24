@@ -48,6 +48,8 @@ export const NAMED_LABELS = {
   /** The answers to an invitation, with the organisation in their names. */
   acceptInvitation: { label: "organisations.accept", name: "organisations.acceptName" },
   declineInvitation: { label: "organisations.decline", name: "organisations.declineName" },
+  /** The button that takes an organisation out of a project, with the project in its name. */
+  leaveProject: { label: "project.leave", name: "projects.voice.leaveName" },
   /** The button that withdraws an invitation, with the invited person in its name. */
   withdrawInvitation: { label: "organisation.withdraw", name: "organisation.withdrawName" },
   /** The answers to a request to work together, with its title in their names. */

@@ -31,8 +31,16 @@ import NewProjectScreen from "../app/new-project";
 import NewRecoveryWordsScreen from "../app/new-recovery-words";
 import NewStoryScreen from "../app/new-story";
 import OrganisationScreen from "../app/organisation/[organisation]";
+import OrganisationBlocksScreen from "../app/organisation-blocks/[organisation]";
+import OrganisationComputerScreen from "../app/organisation-computer/[organisation]";
+import OrganisationDecisionsScreen from "../app/organisation-decisions/[organisation]";
 import OrganisationDevicesScreen from "../app/organisation-devices/[organisation]";
+import OrganisationExportScreen from "../app/organisation-export/[organisation]";
+import OrganisationFootprintScreen from "../app/organisation-footprint/[organisation]";
+import OrganisationInboxScreen from "../app/organisation-inbox/[organisation]";
 import OrganisationPageScreen from "../app/organisation-page/[organisation]";
+import OrganisationPostsScreen from "../app/organisation-posts/[organisation]";
+import OrganisationProjectsScreen from "../app/organisation-projects/[organisation]";
 import OwnComputersScreen from "../app/own-computers";
 import PhotoComputerRoute from "../app/photo-computer";
 import CostsScreen from "../app/platform-costs";
@@ -53,6 +61,7 @@ import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
 import TermsScreen from "../app/request-terms/[request]";
 import SignInScreen from "../app/sign-in-with-phrase";
+import StoryViewsScreen from "../app/story-views/[story]";
 import SupportersScreen from "../app/supporters/[account]";
 import TransparencyScreen from "../app/transparency-report";
 import AccountPageScreen from "../app/u/[handle]";
@@ -85,6 +94,7 @@ export const ROUTES = {
   "post-comments/[post]": CommentsScreen,
   "post-pages/[post]": PostPagesScreen,
   "published-by/[content]": PublishedByScreen,
+  "story-views/[story]": StoryViewsScreen,
   "hidden-comments/[post]": HiddenCommentsScreen,
   "report/[post]": ReportScreen,
   "report/organisation/[organisation]": ReportOrganisationScreen,
@@ -98,9 +108,17 @@ export const ROUTES = {
   "new-organisation": NewOrganisationScreen,
   "organisation/[organisation]": OrganisationScreen,
   "organisation-page/[organisation]": OrganisationPageScreen,
+  "organisation-posts/[organisation]": OrganisationPostsScreen,
+  "organisation-projects/[organisation]": OrganisationProjectsScreen,
   "your-messages": MessagesScreen,
   "conversation/[account]": ConversationScreen,
+  "organisation-blocks/[organisation]": OrganisationBlocksScreen,
+  "organisation-decisions/[organisation]": OrganisationDecisionsScreen,
   "organisation-devices/[organisation]": OrganisationDevicesScreen,
+  "organisation-computer/[organisation]": OrganisationComputerScreen,
+  "organisation-export/[organisation]": OrganisationExportScreen,
+  "organisation-footprint/[organisation]": OrganisationFootprintScreen,
+  "organisation-inbox/[organisation]": OrganisationInboxScreen,
   "your-projects": ProjectsScreen,
   "working-together": RequestsScreen,
   "ask/[handle]": AskScreen,

@@ -65,7 +65,7 @@ export type PagesMethod =
 
 type Hub<M> = {
   readonly own: string;
-  readonly requests: string[];
+  readonly requests: Pick<string[], "push">;
   readonly queued: <T>(method: M) => Promise<Outcome<T>> | undefined;
   readonly page: <T>(
     items: readonly T[],

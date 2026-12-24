@@ -170,12 +170,20 @@ const PAGE_MESSAGES = {
     project_archived: "projects.error.archived",
     projects_closed: "projects.error.closed",
     project_public: "projects.error.public",
+    page_not_public: "projects.error.notPublic",
     // The hub also answers it for a member who cannot become the owner.
     member_not_found: "projects.error.memberGone",
     // The identity module's, which this one passes on.
     device_too_new: "projects.error.deviceTooNew",
+    organisation_not_found: "projects.error.role",
   } as const satisfies Partial<
-    Record<ProjectProblemCode | keyof typeof MEMBER_MESSAGES | "device_too_new", MessageId>
+    Record<
+      | ProjectProblemCode
+      | keyof typeof MEMBER_MESSAGES
+      | "device_too_new"
+      | "organisation_not_found",
+      MessageId
+    >
   >,
 };
 
@@ -204,7 +212,9 @@ const NODE_MESSAGES = {
   node_conflict: "computer.error.conflict",
   hosted_storage_off: "computer.error.off",
   unavailable: "computer.error.later",
-} as const satisfies Partial<Record<MediaProblemCode, MessageId>>;
+  // Of an organisation's computer; the identity module's, which this one passes on.
+  device_too_new: "computer.error.deviceTooNew",
+} as const satisfies Partial<Record<MediaProblemCode | "device_too_new", MessageId>>;
 
 /** The refusals of the payments module that a person can meet. */
 const PAYMENT_MESSAGES = {
@@ -385,7 +395,22 @@ export type Problem =
    * The account may not post as the organisation, this device holds no key
    * for it that works, or its page is not public.
    */
-  | { readonly kind: "voice"; readonly why: "role" | "key" | "not_public" | "delete" }
+  | {
+      readonly kind: "voice";
+      readonly why:
+        | "role"
+        | "key"
+        | "not_public"
+        | "delete"
+        | "comments"
+        | "blocks"
+        | "decisions"
+        | "notifications"
+        | "usage"
+        | "posts"
+        | "node"
+        | "export";
+    }
   /** The account neither owns nor administers the page it takes a post off (404 `page_not_found`). */
   | { readonly kind: "not_taken_off" }
   /** The organisation a report named has no public page (404 `organisation_not_found`). */

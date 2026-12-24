@@ -1,4 +1,5 @@
 import { Panel, Text } from "@whitespace/ui";
+import { useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { languageName } from "../compose/rules";
@@ -7,11 +8,11 @@ import { NAMED_LABELS } from "../i18n/namedLabels";
 import type { PostRecording } from "../player/read";
 import type { AccountApi, Statement } from "../session/controller";
 import { storesFor } from "../state/accountStores";
-import type { PagedList } from "../state/pagedList";
+import { PagedList } from "../state/pagedList";
 import { Complaint } from "./Complaint";
 import { DecisionsPage, type DecisionsWords, say, UNKNOWN_LANGUAGE } from "./DecisionsPage";
-import type { ContentOfStatement, StatementEntry } from "./read";
-import { removedContent, statementText } from "./sentences";
+import { type ContentOfStatement, readStatementsPage, type StatementEntry } from "./read";
+import { inVoice, removedContent, statementText } from "./sentences";
 
 function languageOf(language: string | null): Record<string, unknown> {
   return language === null ? UNKNOWN_LANGUAGE : { lang: language };
@@ -27,12 +28,45 @@ const WORDS: DecisionsWords = {
   loadingMore: "statements.loadingMore",
 };
 
-/** The statements of reasons about the account's content, each with the content it can show and the redress. */
-export function StatementsScreen({ api }: { api: AccountApi }) {
-  const list = storesFor(api).statements;
+const VOICE_WORDS: DecisionsWords = {
+  ...WORDS,
+  title: "statements.voice.title",
+  intro: "statements.voice.intro",
+  empty: "statements.voice.empty",
+};
+
+/**
+ * The statements of reasons about the account's content, or about what
+ * `organisation` published and its page, each with the content it can show and
+ * the redress.
+ */
+export function StatementsScreen({
+  api,
+  organisation,
+}: {
+  api: AccountApi;
+  organisation?: string;
+}) {
+  const [list] = useState(() =>
+    organisation === undefined
+      ? storesFor(api).statements
+      : new PagedList<StatementEntry>((cursor) => readStatementsPage(api, cursor, organisation)),
+  );
   return (
-    <DecisionsPage list={list} words={WORDS} testID="statements">
-      {(entry) => <StatementPanel key={entry.id} api={api} entry={entry} list={list} />}
+    <DecisionsPage
+      list={list}
+      words={organisation === undefined ? WORDS : VOICE_WORDS}
+      testID="statements"
+    >
+      {(entry) => (
+        <StatementPanel
+          key={entry.id}
+          api={api}
+          entry={entry}
+          list={list}
+          organisation={organisation}
+        />
+      )}
     </DecisionsPage>
   );
 }
@@ -41,13 +75,16 @@ function StatementPanel({
   api,
   entry,
   list,
+  organisation,
 }: {
   api: AccountApi;
   entry: StatementEntry;
   list: PagedList<StatementEntry>;
+  organisation: string | undefined;
 }) {
   const intl = useIntl();
-  const text = statementText(entry.statement);
+  const own = statementText(entry.statement);
+  const text = organisation === undefined ? own : inVoice(own);
   const date = new Date(entry.statement.decided_at * 1000);
   const ofComment = removedContent(entry.statement) === "comment";
   return (
@@ -96,7 +133,9 @@ function StatementPanel({
         {intl.formatMessage({ id: "statements.redressTitle" })}
       </Text>
       <Complaint
-        lodge={(explanation) => api.lodgeComplaint({ case_id: entry.id }, explanation)}
+        lodge={(explanation) =>
+          api.lodgeComplaint({ case_id: entry.id }, explanation, organisation)
+        }
         complaint={entry.statement.complaint}
         name={intl.formatMessage({ id: NAMED_LABELS.complain.name }, { date })}
         onLodged={(complaint) => {

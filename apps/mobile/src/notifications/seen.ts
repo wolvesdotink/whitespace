@@ -1,4 +1,5 @@
-// The highest notification id this device showed the signed-in account, and
+// The highest notification id this device showed the signed-in account, of
+// its own list and of the one of each organisation it acts for, and
 // nothing else: no time, no count. The hub keeps no record of what a person
 // read (notifications README, "Decisions"), so whether something is new is
 // worked out here, from this id and the hub's answer to `newer_than`.
@@ -7,16 +8,42 @@ import type { Outcome } from "../session/controller";
 import { type AccountValue, type DeviceValue, storedValue } from "../session/deviceValue";
 import type { KeyValue } from "../stories/opened";
 
-/** The highest notification id one account was shown on this device. */
+/** The highest notification id one account was shown on this device, of one list. */
 export type SeenStorage = AccountValue<number>;
-export type DeviceSeen = DeviceValue<number>;
+export type DeviceSeen = DeviceValue<number> & {
+  /** The id in the list of `organisation`, as `account` was shown it. */
+  readonly ofOrganisation: (account: string, organisation: string) => SeenStorage;
+};
 
-/** The remembered id in `storage`. Without one, or where it fails, nothing is remembered. */
+/** The remembered ids in `storage`. Without one, or where it fails, nothing is remembered. */
 export function storedSeen(storage: KeyValue | undefined): DeviceSeen {
-  return storedValue(storage, "whitespace.seenNotification", (value) =>
+  const own = storedValue(storage, "whitespace.seenNotification", (value) =>
     typeof value === "number" ? value : null,
   );
+  const ofOrganisations = storedValue(storage, "whitespace.seenOfOrganisations", idsIn);
+  return {
+    of: own.of,
+    ofOrganisation: (account, organisation) => {
+      const { read, write } = ofOrganisations.of(account);
+      const put = (id?: number) => write({ ...read(), [organisation]: id });
+      return { read: () => read()?.[organisation] ?? null, write: put, clear: () => void put() };
+    },
+    clear: (account) => {
+      own.clear(account);
+      ofOrganisations.clear(account);
+    },
+  };
 }
+
+/** The ids by organisation that `value` holds. */
+const idsIn = (value: unknown): Readonly<Record<string, number | undefined>> | null =>
+  typeof value === "object" && value !== null
+    ? Object.fromEntries(
+        Object.entries(value).filter(
+          (entry): entry is [string, number] => typeof entry[1] === "number",
+        ),
+      )
+    : null;
 
 /** Asks the hub for the highest id above `newerThan`, or null when it holds none. */
 export type AskNewest = (newerThan: number | null) => Promise<Outcome<number | null>>;
@@ -24,7 +51,7 @@ export type AskNewest = (newerThan: number | null) => Promise<Outcome<number | n
 /**
  * Whether the hub holds a notification newer than the highest this device
  * showed: the mark on the profile tab and in the names of the links to the
- * list. The snapshot is worked out from the two ids each time, so showing the list takes the mark away at once.
+ * list, or of the link to the list of an organisation. The snapshot is worked out from the two ids each time, so showing the list takes the mark away at once.
  */
 export class NewNotifications {
   readonly #storage: SeenStorage;

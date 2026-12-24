@@ -114,6 +114,8 @@ export type AccountStores = {
   readonly requestsEnded: PagedList<EndedEntry>;
   /** Whether the hub holds a notification newer than the highest this device showed. */
   readonly newNotifications: NewNotifications;
+  /** The same for the list of an organisation the account acts for. */
+  readonly newNotificationsOf: (organisation: string) => NewNotifications;
   /** The devices that signed in to the account. */
   readonly devices: PagedList<Device, DeviceList>;
   /** What became of a replacement of the recovery words. */
@@ -208,10 +210,13 @@ export function storesFor(api: AccountApi): AccountStores {
   const nodes = new NodeChoices(api.account, api.nodeStorage());
   const images = new ImageStore(api.readImage, { nodes });
   const storyDraft = new StoryDraftStore(api, announcer, platformClock, kept);
-  const newNotifications = new NewNotifications(api.seenStorage(), async (newerThan) => {
-    const answer = await api.readNotifications({ cursor: null, newerThan });
-    return answer.ok ? { ok: true, value: answer.value.notifications[0]?.id ?? null } : answer;
-  });
+  const markOf = (organisation?: string) =>
+    new NewNotifications(api.seenStorage(organisation), async (newerThan) => {
+      const answer = await api.readNotifications({ cursor: null, newerThan }, organisation);
+      return answer.ok ? { ok: true, value: answer.value.notifications[0]?.id ?? null } : answer;
+    });
+  const newNotifications = markOf();
+  const marks = new Map<string, NewNotifications>();
   const devices = devicesList(api);
   const made: AccountStores = {
     feed,
@@ -246,6 +251,11 @@ export function storesFor(api: AccountApi): AccountStores {
     requestsSent: requestsOf(api, "sent"),
     requestsEnded: endedRequestsOf(api),
     newNotifications,
+    newNotificationsOf: (organisation) => {
+      const mark = marks.get(organisation) ?? markOf(organisation);
+      marks.set(organisation, mark);
+      return mark;
+    },
     devices,
     replacement: new ReplacementStore(api, () => void devices.refresh()),
     push: new PushStore(api),

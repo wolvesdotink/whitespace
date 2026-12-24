@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from "expo-router";
 import { AccountNeeded } from "../../components/AccountNeeded";
-import { isPageId } from "../../members/api";
+import { pageIdOf } from "../../members/api";
 import { PostLikes } from "../../organisations/PostLikes";
 import { PeopleList } from "../../people/PeopleList";
 import { useLeave } from "../../people/useLeave";
@@ -19,8 +19,8 @@ export default function LikersRoute() {
   const leave = useLeave();
   if (api === null) return <AccountNeeded icon="heart" leave={leave} />;
   const post = Array.isArray(params.post) ? (params.post[0] ?? "") : params.post;
-  const { organisation } = params;
-  if (typeof organisation === "string" && isPageId(organisation)) {
+  const organisation = pageIdOf(params.organisation);
+  if (organisation !== undefined) {
     const key = `${api.account}/${organisation}/${post}`;
     return <PostLikes key={key} api={api} post={post} organisation={organisation} />;
   }

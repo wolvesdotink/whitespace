@@ -20,6 +20,46 @@ export function organisationDevicesHref(id: string): Href {
   return { pathname: "/organisation-devices/[organisation]", params: { organisation: id } };
 }
 
+/** The accounts an organisation blocks, for its owners and admins, by id. */
+export function organisationBlocksHref(id: string): Href {
+  return { pathname: "/organisation-blocks/[organisation]", params: { organisation: id } };
+}
+
+/** The notifications of an organisation, for its editors, admins and owners, by id. */
+export function organisationInboxHref(id: string): Href {
+  return { pathname: "/organisation-inbox/[organisation]", params: { organisation: id } };
+}
+
+/** The computer an organisation chose for its photos, for its owners and admins, by id. */
+export function organisationComputerHref(id: string): Href {
+  return { pathname: "/organisation-computer/[organisation]", params: { organisation: id } };
+}
+
+/** What an organisation stored and what was served from it, for its owners and admins, by id. */
+export function organisationFootprintHref(id: string): Href {
+  return { pathname: "/organisation-footprint/[organisation]", params: { organisation: id } };
+}
+
+/** The export of an organisation's data, for its owners, by id. */
+export function organisationExportHref(id: string): Href {
+  return { pathname: "/organisation-export/[organisation]", params: { organisation: id } };
+}
+
+/** All posts of an organisation, for its members, by id. */
+export function organisationPostsHref(id: string): Href {
+  return { pathname: "/organisation-posts/[organisation]", params: { organisation: id } };
+}
+
+/** The projects of an organisation, for its owners and admins, by id. */
+export function organisationProjectsHref(id: string): Href {
+  return { pathname: "/organisation-projects/[organisation]", params: { organisation: id } };
+}
+
+/** The decisions of moderators about an organisation, for its members, by id. */
+export function organisationDecisionsHref(id: string): Href {
+  return { pathname: "/organisation-decisions/[organisation]", params: { organisation: id } };
+}
+
 /** One organisation as its members see it, by id. */
 export function organisationHref(id: string): Href {
   return { pathname: "/organisation/[organisation]", params: { organisation: id } };

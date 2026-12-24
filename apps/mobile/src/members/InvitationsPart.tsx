@@ -11,8 +11,7 @@ import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useConfirmation } from "../onboarding/Confirm";
 import { BylineView, type TimelineByline } from "../page/Timeline";
 import { nameOf } from "../people/PeopleList";
-import { handleOf } from "../people/resolvePage";
-import { checkHandle } from "../profile/rules";
+import { profileByHandle } from "../people/resolvePage";
 import type { AccountApi, Outcome } from "../session/controller";
 import type { PageKind } from "../session/problems";
 import { type Byline, storesFor } from "../state/accountStores";
@@ -69,16 +68,9 @@ export function InvitationsPart<R extends string>({
   const invite = (typed: string, role: R) =>
     change.run(
       async (): Promise<Outcome<string>> => {
-        const handle = handleOf(typed);
-        const found =
-          checkHandle(handle) === null
-            ? await api.readProfileByHandle(handle)
-            : ({ ok: true, value: null } as const);
+        const found = await profileByHandle(api, typed, kind);
         if (!found.ok) return found;
         const profile = found.value;
-        if (profile === null) {
-          return { ok: false, problem: { kind, code: "unknown_handle" } };
-        }
         const sent = await requests.invite(id, profile.account, role);
         return sent.ok ? { ok: true, value: nameOf({ kind: "profile", profile }, intl) } : sent;
       },

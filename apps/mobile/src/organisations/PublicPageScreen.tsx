@@ -11,7 +11,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { PersonTitle } from "../page/PersonTitle";
 import { BylineView } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
-import { likersHref, pageHref, publishedByHref } from "../people/routes";
+import { pageHref } from "../people/routes";
 import type { PostMenuProps } from "../profile/PostMenu";
 import { ReportPageLink } from "../report/ReportLink";
 import type { AccountApi } from "../session/controller";
@@ -20,6 +20,7 @@ import { PagedList } from "../state/pagedList";
 import { StoriesLink } from "../stories/StoriesLink";
 import type { PublicPage as PublicPageOf } from "./api";
 import { reportOrganisationHref } from "./routes";
+import { edits, voiceMenu } from "./voiceMenu";
 import { NoticeText, WebsiteMark } from "./WebsiteMark";
 
 const WORDS = { loading: "organisation.loading", missing: "organisationPage.missing" } as const;
@@ -28,24 +29,9 @@ const WORDS = { loading: "organisation.loading", missing: "organisationPage.miss
 export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
   const intl = useIntl();
   const theme = useTheme();
-  const voiceMenu = useCallback(
-    ({ role, manages }: PublicPageOf, post: string): PostMenuProps =>
-      role === null
-        ? {}
-        : {
-            links: [
-              { href: likersHref(post, id), label: intl.formatMessage({ id: "likers.howMany" }) },
-              ...(manages
-                ? [
-                    {
-                      href: publishedByHref("post", post, id),
-                      label: intl.formatMessage({ id: "publishedBy.title" }),
-                    },
-                  ]
-                : []),
-            ],
-            ...(role !== "member" && { onDelete: () => api.deletePost(post, id) }),
-          },
+  const menu = useCallback(
+    ({ role }: PublicPageOf, post: string): PostMenuProps =>
+      role === null ? {} : voiceMenu(api, intl, { organisation: id, role, post }),
     [api, intl, id],
   );
   return (
@@ -56,7 +42,8 @@ export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
       read={api.organisations.readPublicPage}
       words={WORDS}
       followable={VOICES_OFFERED}
-      voiceMenu={voiceMenu}
+      voiceMenu={menu}
+      edits={({ role }) => edits(role)}
     >
       {({ name, website, verifiedAt, legalNotice, role }) => (
         <>

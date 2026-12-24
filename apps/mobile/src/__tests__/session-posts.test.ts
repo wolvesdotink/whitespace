@@ -8,6 +8,7 @@ import * as core from "@whitespace/crypto";
 import { loadCrypto, type PostBlock, ViewerState, type WhitespaceCrypto } from "@whitespace/crypto";
 import { readReportsPage } from "../reports/reports";
 import {
+  type AccountApi,
   type CommentsFrom,
   OWN_COMMENTS_PAGES,
   type PostPlaces,
@@ -476,6 +477,233 @@ describe("a post by an organisation", () => {
     }
   });
 
+  it("has its comments managed for the organisation, and says so once the account may not", async () => {
+    const { hub, api } = await signedIn();
+    const lost = { ok: false, problem: { kind: "voice", why: "comments" } };
+    const done = { status: 204, body: null };
+    const { signal } = new AbortController();
+    const directory = { key_standings: [], hub_key_certificates: [] };
+    const page = { status: 200, body: { comments: [], directory, next_cursor: null } };
+    const listed = { ok: true, value: { comments: [], failed: false, nextCursor: null } };
+    for (const [route, change, answer = done, value = { ok: true, value: "done" }] of [
+      ["PUT /comments/{post_id}/hidden", () => api.setCommentHidden(IMAGE_POST_ID, true, B)],
+      ["DELETE /comments/{post_id}/hidden", () => api.setCommentHidden(IMAGE_POST_ID, false, B)],
+      ["PUT /comments/{post_id}/pinned", () => api.setCommentPinned(IMAGE_POST_ID, true, B)],
+      ["DELETE /comments/{post_id}/pinned", () => api.setCommentPinned(IMAGE_POST_ID, false, B)],
+      [
+        "PUT /comments/by-post/{post_id}/closed",
+        () => api.setCommentsFrom(IMAGE_POST_ID, "nobody", B),
+      ],
+      [
+        "DELETE /comments/by-post/{post_id}/closed",
+        () => api.setCommentsFrom(IMAGE_POST_ID, "everyone", B),
+      ],
+      [
+        "GET /comments/by-post/{post_id}/hidden",
+        () => api.readHiddenComments(IMAGE_POST_ID, null, signal, B),
+        page,
+        listed,
+      ],
+    ] as const) {
+      hub.queue(route, answer, problem(404, "organisation_not_found"));
+      expect(await change()).toEqual(value);
+      expect(hub.requests.at(-1)).toMatchObject({ query: `organisation=${B}`, signed: true });
+      expect(await change()).toEqual(lost);
+    }
+    hub.queue("PUT /comments/by-post/{post_id}/closed", problem(404, "post_not_found"));
+    expect(await api.setCommentsFrom(IMAGE_POST_ID, "followers", B)).toEqual({
+      ok: true,
+      value: "gone",
+    });
+    expect(hub.requests.at(-1)).toMatchObject({ query: `organisation=${B}&except=followers` });
+  });
+
+  it("has its views read for the organisation, and shows none once the account may not", async () => {
+    const { hub, api } = await signedIn();
+    const answer = { status: 200, body: { counts: [{ id: IMAGE_POST_ID, views: 12 }] } };
+    for (const kind of ["posts", "stories"] as const) {
+      hub.queue(`GET /${kind}/views`, answer, problem(404, "organisation_not_found"));
+      const read = () => api.readOwnViews(kind, IMAGE_POST_ID, B);
+      expect(await read()).toEqual({ ok: true, value: 12 });
+      const query = `ids=${IMAGE_POST_ID}&organisation=${B}`;
+      expect(hub.requests.at(-1)).toMatchObject({ query, signed: true });
+      expect(await read()).toEqual({ ok: true, value: null });
+    }
+  });
+
+  it("is protected by blocks of the organisation, and says so once the account may not", async () => {
+    const { hub, api } = await signedIn();
+    const blocks = api.blocksOf(B);
+    const lost = { ok: false, problem: { kind: "voice", why: "blocks" } };
+    const done = { status: 204, body: null };
+    const began = { status: 201, body: { account: C, blocked: true } };
+    for (const [route, ask, answer, value] of [
+      ["PUT /social/blocks/{account}", () => blocks.setBlock(C, true), began, null],
+      ["DELETE /social/blocks/{account}", () => blocks.setBlock(C, false), done, null],
+      [
+        "GET /social/blocks/{account}",
+        () => blocks.readBlock(C),
+        { status: 200, body: { account: C, blocked: true } },
+        true,
+      ],
+      [
+        "GET /social/blocks",
+        () => blocks.readBlocks(null, 7),
+        { status: 200, body: { accounts: [{ account: C }], next_cursor: null } },
+        { accounts: [C], nextCursor: null },
+      ],
+    ] as const) {
+      hub.queue(route, answer, problem(404, "organisation_not_found"));
+      expect(await ask()).toMatchObject({ ok: true, value });
+      const { query, signed } = hub.requests.at(-1) ?? {};
+      expect([query?.split("&")[0], signed]).toEqual([`organisation=${B}`, true]);
+      expect(await ask()).toEqual(lost);
+    }
+  });
+
+  it("has its decisions read and contested for the organisation, until the account may not", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    const lost = { ok: false, problem: { kind: "voice", why: "decisions" } };
+    const refusal = problem(404, "organisation_not_found");
+    const asked = { query: `organisation=${AUTHOR}`, signed: true };
+    const { posts, directory } = signedPage({ entries: ["image"] });
+    hub.queue("GET /posts/withheld/{post_id}", {
+      status: 200,
+      body: { ...posts[0], directory, delisted: [] },
+    });
+    expect(await api.readWithheldPost(IMAGE_POST_ID, AUTHOR)).toMatchObject({
+      ok: true,
+      value: { post: { id: IMAGE_POST_ID, kind: "text", author: AUTHOR } },
+    });
+    expect(hub.requests.find(({ path }) => path.includes("/withheld/"))).toMatchObject(asked);
+    const none = { statements: [], comment_statements: [], next_cursor: null };
+    hub.queue("GET /moderation/statements", { status: 200, body: none }, refusal);
+    expect(await api.readStatements(null, AUTHOR)).toMatchObject({ value: { statements: [] } });
+    expect(hub.requests.at(-1)).toMatchObject(asked);
+    expect(await api.readStatements(null, AUTHOR)).toEqual(lost);
+    const received = { complaint_id: B, received_at: SIGNED_AT };
+    hub.queue("POST /moderation/complaints", { status: 201, body: received }, refusal);
+    const complain = () => api.lodgeComplaint({ case_id: B }, "It quotes the law.", AUTHOR);
+    expect(await complain()).toEqual({ ok: true, value: received });
+    expect(hub.requests.at(-1)).toMatchObject(asked);
+    expect(await complain()).toEqual(lost);
+  });
+
+  it("has its notifications read for the organisation, until the account may not", async () => {
+    const { hub, api } = await signedIn();
+    const read = () => api.readNotifications({ cursor: "7", newerThan: null }, AUTHOR);
+    hub.queue(
+      "GET /notifications/mine",
+      { status: 200, body: { notifications: [], next_cursor: null } },
+      problem(404, "organisation_not_found"),
+    );
+    expect(await read()).toEqual({ ok: true, value: { notifications: [], nextCursor: null } });
+    expect(hub.requests.at(-1)).toMatchObject({
+      query: `organisation=${AUTHOR}&cursor=7`,
+      signed: true,
+    });
+    expect(await read()).toEqual({ ok: false, problem: { kind: "voice", why: "notifications" } });
+  });
+
+  it("stands in the list of all of them for a member, until the account is none", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    const { posts, directory } = signedPage();
+    const at = { organisation: null, project: null, on_timeline: true, readers: "author" };
+    hub.queue(
+      "GET /posts/own",
+      {
+        status: 200,
+        body: { posts: posts.map((post) => ({ ...post, ...at })), directory, next_cursor: "c" },
+      },
+      problem(404, "organisation_not_found"),
+    );
+    const read = () => api.readPosts("b", AUTHOR);
+    expect(await read()).toMatchObject({
+      ok: true,
+      value: { posts: [{ kind: "text", author: AUTHOR, readers: "author" }], nextCursor: "c" },
+    });
+    expect(hub.requests.find(({ path }) => path.endsWith("/posts/own"))).toMatchObject({
+      query: `organisation=${AUTHOR}&cursor=b`,
+      signed: true,
+    });
+    expect(await read()).toEqual({ ok: false, problem: { kind: "voice", why: "posts" } });
+  });
+
+  it("has its projects read, joined, declined and left for the organisation, as role and page allow", async () => {
+    const { hub, api } = await signedIn();
+    const projects = api.projectsOf(AUTHOR);
+    const refused = (code: string) => ({ ok: false, problem: { kind: "project", code } });
+    const empty = { items: [], nextCursor: null };
+    const page = { projects: [], invitations: [], next_cursor: null };
+    for (const [route, act, status, body, value] of [
+      ["GET /projects", () => projects.list(null), 200, page, empty],
+      ["GET /projects/invitations", () => projects.readReceivedInvitations(null), 200, page, empty],
+      [
+        `POST /projects/{account}/invitations/${C}/accept`,
+        () => projects.acceptInvitation(B, C),
+        200,
+        { project: B },
+        null,
+      ],
+      [
+        `DELETE /projects/{account}/invitations/${C}`,
+        () => projects.endInvitation(B, C),
+        204,
+        null,
+        null,
+      ],
+      ["POST /projects/{account}/leave", () => projects.leave(B), 204, null, null],
+    ] as const) {
+      hub.queue(
+        route,
+        { status, body },
+        problem(404, "organisation_not_found"),
+        problem(409, "page_not_public"),
+      );
+      expect(await act()).toEqual({ ok: true, value });
+      expect(hub.requests.at(-1)).toMatchObject({ query: `organisation=${AUTHOR}`, signed: true });
+      expect(await act()).toEqual(refused("organisation_not_found"));
+      expect(await act()).toEqual(refused("page_not_public"));
+    }
+  });
+
+  it("has its usage read for the organisation, until the account may not", async () => {
+    const { hub, api } = await signedIn();
+    const none = { days: [], next_before: null };
+    const refusal = problem(404, "organisation_not_found");
+    hub.queue("GET /costs/usage", { status: 200, body: none }, refusal);
+    const read = () => api.readUsage("2026-12-10", AUTHOR);
+    expect(await read()).toEqual({ ok: true, value: none });
+    expect(hub.requests.at(-1)).toMatchObject({
+      query: `organisation=${AUTHOR}&before=2026-12-10`,
+      signed: true,
+    });
+    expect(await read()).toEqual({ ok: false, problem: { kind: "voice", why: "usage" } });
+  });
+
+  it("has its computer read, connected and disconnected for the organisation, as role and device allow", async () => {
+    const { hub, api } = await signedIn();
+    const node = { provider_id: B, base_url: "https://node.example.com" };
+    const refusals = [problem(403, "device_too_new"), problem(404, "organisation_not_found")];
+    hub.queue("GET /media/nodes", { status: 200, body: { node } }, ...refusals.slice(1));
+    hub.queue("POST /media/nodes", { status: 200, body: node }, ...refusals);
+    hub.queue("DELETE /media/nodes", { status: 204, body: null }, ...refusals);
+    const lost = { ok: false, problem: { kind: "voice", why: "node" } };
+    const young = { ok: false, problem: { kind: "node", code: "device_too_new" } };
+    const asked = { query: `organisation=${AUTHOR}`, signed: true };
+    for (const [act, done, ...refused] of [
+      [() => api.readNode(AUTHOR), node, lost],
+      [() => api.connectNode("code", AUTHOR), node, young, lost],
+      [() => api.disconnectNode(AUTHOR), null, young, lost],
+    ] as const) {
+      expect(await act()).toEqual({ ok: true, value: done });
+      expect(hub.requests.at(-1)).toMatchObject(asked);
+      for (const refusal of refused) expect(await act()).toEqual(refusal);
+    }
+  });
+
   it("names who published it to those the hub tells, and nobody by a malformed answer", async () => {
     const { hub, api } = await signedIn();
     for (const [route, what] of [
@@ -771,8 +999,9 @@ it("reads the statements and the reports about projects and requests to work tog
 
 it("reads the reports and the statements of a hub from before reports of stories", async () => {
   const { api } = await signedIn();
-  for (const read of [readReportsPage, readStatementsPage]) {
-    expect(await read(api, null, async () => new Map())).toEqual({
+  const reports = (from: AccountApi) => readReportsPage(from, null, async () => new Map());
+  for (const read of [reports, (from: AccountApi) => readStatementsPage(from, null)]) {
+    expect(await read(api)).toEqual({
       ok: true,
       value: { items: [], nextCursor: null },
     });

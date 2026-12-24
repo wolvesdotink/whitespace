@@ -19,12 +19,14 @@ import { type FeedEntry, storesFor } from "../state/accountStores";
  * with its author, its comments and, on another account's post, the like
  * and the report. Only a verified post can be liked: its id is the post the
  * person reads. `menuOf` is what the menu of another account's post offers
- * besides the report, if anything.
+ * besides the report, if anything. The account decides about the comments on
+ * posts by `voice`, an organisation it is an editor of or above.
  */
 export function useEntryItems(
   api: AccountApi,
   entries: readonly FeedEntry[],
   menuOf?: (post: { id: string; author: string }) => PostMenuProps,
+  voice?: string,
 ): readonly TimelineItem[] {
   const intl = useIntl();
   const linkTo = useLinkTo();
@@ -55,7 +57,11 @@ export function useEntryItems(
           menu: (
             <>
               {!own && <LikeControl store={likes} postId={id} />}
-              <CommentsLink postId={id} author={post.author} />
+              <CommentsLink
+                postId={id}
+                author={post.author}
+                organisation={post.author === voice ? voice : undefined}
+              />
               {/* An address is only for a post that everybody reads. */}
               {post.readers !== "project" && <ShareButton post={id} />}
               {!own && (
@@ -69,6 +75,6 @@ export function useEntryItems(
           ),
         });
       }),
-    [entries, intl, linkTo, likes, api, menuOf],
+    [entries, intl, linkTo, likes, api, menuOf, voice],
   );
 }
