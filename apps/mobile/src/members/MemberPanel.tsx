@@ -99,8 +99,16 @@ export function MemberPanel<R extends string>({
   };
   return (
     <Panel testID="member">
-      <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
-        <View style={{ flex: 1, minWidth: 0 }}>
+      {/* The menu goes below a name that would have less than this width beside it. */}
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: theme.space.sm,
+        }}
+      >
+        <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 160, minWidth: 0 }}>
           <BylineView byline={byline} />
         </View>
         {manageable && (

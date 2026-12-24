@@ -554,7 +554,8 @@ export function Row({
         paddingVertical: theme.space.xs,
       }}
     >
-      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: "50%" }}>
+      {/* At least as wide as the longest word of a name: a narrow screen puts the amount below. */}
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 96, minWidth: "50%" }}>
         <Text testID="cost-name">{name}</Text>
         {detail !== undefined && (
           <Text variant="caption" tone="muted">
