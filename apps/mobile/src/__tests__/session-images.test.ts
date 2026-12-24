@@ -177,6 +177,25 @@ it("gives a photo the smaller versions the hub signed, and none for an answer th
   expect(widths).toEqual([[240, 120], []]);
 });
 
+it("reads the picture of a page unsigned, one that only members see signed, and none that the hub refuses", async () => {
+  const { hub, api } = await signedIn(OTHER);
+  const id = `01${"ab".repeat(32)}`;
+  const { signal } = new AbortController();
+  const route = "{account}/{post_id}";
+  const file = { status: 200, body: "" };
+  hub.queue(`GET /media/pictures/${route}`, file);
+  hub.queue(`GET /media/member-pictures/${route}`, file);
+  const picture = { page: AUTHOR, id };
+  expect(await api.readPicture(picture, signal)).toMatchObject({ uri: "memory:decoded" });
+  expect(await api.readPicture({ ...picture, member: true }, signal)).not.toBeNull();
+  expect(await api.readPicture(picture, signal)).toBeNull();
+  expect(hub.requests.filter(({ path }) => path.startsWith("/media/"))).toEqual([
+    { method: "GET", path: `/media/pictures/${AUTHOR}/${id}`, signed: false },
+    { method: "GET", path: `/media/member-pictures/${AUTHOR}/${id}`, signed: true },
+    { method: "GET", path: `/media/pictures/${AUTHOR}/${id}`, signed: false },
+  ]);
+});
+
 it.each([
   ["the hub's own storage", ["https://hub.example/hosted-storage"], false],
   ["a name below the hub's", ["https://node.hub.example"], true],

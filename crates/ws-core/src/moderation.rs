@@ -242,6 +242,39 @@ impl Event for ProjectRemoved {
     }
 }
 
+/// `moderation.picture_removed`: a moderator decided in the case `case_id`
+/// that the picture of the page of an organisation or a project is no longer
+/// shown, while the page itself stays.
+///
+/// The moderation module publishes it in the decision's transaction for each
+/// account that reads the statement with this case id at
+/// `GET /moderation/statements`: the organisation, or whoever owns the page. A
+/// picture removed from a person's page is a [`ProfileRemoved`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PictureRemoved {
+    /// The case id, as 32 lowercase hex digits.
+    pub case_id: String,
+    /// The account told, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl PictureRemoved {
+    /// The case id, or `None` if the payload does not hold one.
+    pub fn case(&self) -> Option<[u8; 16]> {
+        crate::usage::parse_account(&self.case_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for PictureRemoved {
+    const TOPIC: &'static str = "moderation.picture_removed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
 /// `moderation.request_removed`: a moderator decided in the case `case_id`
 /// that a request to work together is no longer shown.
 ///

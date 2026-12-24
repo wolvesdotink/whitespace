@@ -27,6 +27,7 @@ import {
   useLeaveOut,
   useSnapshot,
 } from "../state/accountStores";
+import { pictureOf } from "../state/pictures";
 import type { PublicWords } from "./api";
 
 /**
@@ -181,6 +182,7 @@ function Found<P extends PublicWords>({
           <View style={{ gap: theme.space.lg }}>
             <PageHeader
               name={name}
+              avatar={pictureOf(id, page.picture)}
               description={description}
               links={links}
               actions={

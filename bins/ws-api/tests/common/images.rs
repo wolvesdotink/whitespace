@@ -95,3 +95,44 @@ fn adler32(bytes: &[u8]) -> u32 {
     }
     (b << 16) | a
 }
+
+/// A grey baseline JPEG that the scan accepts. `seed`, 0 to 254, changes the
+/// bytes and not a pixel: it is in a quantisation table that no coefficient
+/// uses.
+pub fn jpeg(width: u16, height: u16, seed: u8) -> Vec<u8> {
+    let segment = |marker: u8, data: &[u8]| {
+        let len = u16::try_from(data.len() + 2).unwrap_or(u16::MAX);
+        let mut out = vec![0xFF, marker];
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(data);
+        out
+    };
+    let mut steps = vec![0];
+    steps.resize(65, seed + 1);
+    let mut frame = vec![8];
+    frame.extend_from_slice(&height.to_be_bytes());
+    frame.extend_from_slice(&width.to_be_bytes());
+    frame.extend_from_slice(&[1, 1, 0x11, 0]);
+    // Each table has one code, the bit 0, for its symbol 0: no change of the
+    // mean, and the end of the block.
+    let codes = |class: u8| {
+        let mut table = vec![class, 1];
+        table.resize(18, 0);
+        table
+    };
+    let blocks = usize::from(width.div_ceil(8)) * usize::from(height.div_ceil(8));
+    let bits = 2 * blocks;
+    let mut out = vec![0xFF, 0xD8];
+    out.extend(segment(0xDB, &steps));
+    out.extend(segment(0xC0, &frame));
+    out.extend(segment(0xC4, &codes(0)));
+    out.extend(segment(0xC4, &codes(0x10)));
+    out.extend(segment(0xDA, &[1, 1, 0, 0, 63, 0]));
+    out.resize(out.len() + bits / 8, 0);
+    if bits % 8 != 0 {
+        // The last byte is filled up with ones.
+        out.push(0xFF >> (bits % 8));
+    }
+    out.extend_from_slice(&[0xFF, 0xD9]);
+    out
+}

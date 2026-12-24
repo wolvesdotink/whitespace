@@ -300,6 +300,9 @@ export function fakeHub(
     }
 
     // Every other route is signed.
+    if (method === "GET" && pathname.startsWith("/media/pictures/")) {
+      return answer(404, problem(404, "not_found").body);
+    }
     if (signer === null) return json(401, problem(401, "missing_signature").body);
     if (revoked.has(signer.key) || deleted.has(signer.account)) {
       return json(401, problem(401, "wrong_signer").body);

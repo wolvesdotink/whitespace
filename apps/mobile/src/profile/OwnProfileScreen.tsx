@@ -20,6 +20,7 @@ import { readByOf } from "../places/pages";
 import type { AccountApi } from "../session/controller";
 import { ShareButton } from "../share/ShareButton";
 import { storesFor, useSnapshot } from "../state/accountStores";
+import { pictureOf } from "../state/pictures";
 import { StoriesLink } from "../stories/StoriesLink";
 import { PostMenu } from "./PostMenu";
 import { type Loaded, useOwnProfile } from "./useOwnProfile";
@@ -244,6 +245,7 @@ export function OwnProfileScreen({
       <PageHeader
         testID="profile-header"
         name={profile.display_name}
+        avatar={pictureOf(profile.account, profile.picture, true)}
         identifier={intl.formatMessage({ id: "ownProfile.handle" }, { handle: profile.handle })}
         {...(profile.bio !== null && profile.bio !== undefined && { description: profile.bio })}
         links={profile.links}

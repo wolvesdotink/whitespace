@@ -119,7 +119,10 @@ classes! {
     AccountExport = "account_export",
     /// Public profile lookups by handle or account.
     HandleLookup = "handle_lookup",
-    /// Writing and deleting the caller's profile.
+    /// The pictures of pages.
+    PictureRead = "picture_read",
+    /// Writing and deleting the caller's profile, and the pictures of the
+    /// pages they edit.
     ProfileWrite = "profile_write",
     /// Signed reads of the caller's own records.
     AccountRead = "account_read",
@@ -253,6 +256,7 @@ impl LimitClass {
             | LimitClass::AccountCreation
             | LimitClass::AccountDeletion
             | LimitClass::HandleLookup
+            | LimitClass::PictureRead
             | LimitClass::PostRead
             | LimitClass::KeyDirectory
             | LimitClass::CostRead
@@ -327,6 +331,7 @@ impl LimitClass {
             | LimitClass::AccountCreation
             | LimitClass::AccountDeletion
             | LimitClass::HandleLookup
+            | LimitClass::PictureRead
             | LimitClass::PostRead
             | LimitClass::OpenReport
             | LimitClass::KeyDirectory

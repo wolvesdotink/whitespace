@@ -154,12 +154,12 @@ pub(super) async fn remove_on_reversal(
     // A removal that stands withholds the content already, and the modules
     // that own it keep one withholding case each, so this removal would
     // withhold nothing and could stand while that one is reversed and the
-    // content served. One of other fields of a profile withholds others.
+    // content served. One that names fields withholds those alone.
     let stands: bool = sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
              WHERE c.kind = $1 AND c.content_id = $2 AND d.withheld
-               AND (c.kind <> 'profile' OR d.withheld_fields && $3)
+               AND (d.withheld_fields = '{}' OR d.withheld_fields && $3)
                AND NOT EXISTS (SELECT FROM moderation.complaints k
                                WHERE k.case_id = d.case_id AND k.outcome = 'reversed'))",
     )
@@ -203,7 +203,15 @@ pub(super) async fn remove_on_reversal(
                 },
                 (named, _) => named.clone(),
             };
-            let content = Content { author, named };
+            let picture = match named {
+                Named::Profile(None) => None,
+                _ => content.picture,
+            };
+            let content = Content {
+                author,
+                named,
+                picture,
+            };
             let by = (StartedBy::Report, Some(reversal.complaint_id));
             open_case(tx, case_id, &content, by.0, by.1, None).await? == case_id
         }

@@ -31,6 +31,10 @@
 //! | `DELETE /media/nodes` | yes | Disconnects the caller's storage node |
 //! | `PUT /media/scans/{media_type}/{content_id}` | yes | Reports an uploaded video or file of sound to be scanned |
 //! | `GET /media/scans/{media_type}/{content_id}` | yes | Reads where that scan stands |
+//! | `PUT /media/pictures/{page}` | yes | Sets the picture of a page the caller edits |
+//! | `DELETE /media/pictures/{page}` | yes | Removes it |
+//! | `GET /media/pictures/{page}/{content_id}` | no | The picture a page shows |
+//! | `GET /media/member-pictures/{page}/{content_id}` | yes | The same, also for a page its members alone read |
 //! | `GET /storage/v1/providers/{provider_id}/delistings` | no | A signed page of a storage provider's delist list |
 //!
 //! The hub authorizes `GET /media/manifests/{manifest_id}` only for the
@@ -131,7 +135,8 @@
 //!
 //! Every refusal is an RFC 9457 problem with a `code` member, see
 //! [`Code`], and an `objects` member with the content ids at fault when
-//! some objects are. Every answer carries `Cache-Control: no-store`.
+//! some objects are. Every answer but the picture of a page carries
+//! `Cache-Control: no-store`.
 //!
 //! # Events
 //!
@@ -200,7 +205,7 @@ pub use renditions::{
 };
 pub use routes::{
     BODY_LIMIT_BYTES, ConnectBody, GrantBody, GrantView, ManifestView, NO_STORE, NewManifest,
-    NodeView, ObjectView, OwnNodeView, ReceiptView, ScanView,
+    NodeView, ObjectView, OwnNodeView, PictureView, ReceiptView, ScanView,
 };
 pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner, scans};
 pub use store::preserved::{Preserved, preserved};
@@ -336,6 +341,11 @@ impl Module for Media {
                 "smaller versions of photos",
                 include_str!("../migrations/0019_photo_jobs.sql"),
             ),
+            Migration::new(
+                20,
+                "pictures of pages",
+                include_str!("../migrations/0020_pictures.sql"),
+            ),
         ]
     }
 
@@ -350,6 +360,7 @@ impl Module for Media {
     fn subscriptions(&self) -> Vec<Subscription> {
         vec![
             erasure::erase_on_deletion(),
+            erasure::end_picture_of_project(),
             erasure::delist_on_removal(),
             erasure::delist_on_story_removal(),
             erasure::delete_on_release(),
@@ -382,8 +393,8 @@ impl std::error::Error for RenewError {}
 /// processes may call it at once. Renewal attempts for a manifest run one at a time, and each attempt records its acknowledgement or failure before another attempt starts.
 /// Renews nothing while hosted storage is off, and still removes expired
 /// grants then. First it delists what was derived from an original after
-/// the decision that delisted the original, and drops the previews that
-/// nothing needs any more.
+/// the decision that delisted the original, and drops the previews and the
+/// pictures of pages that nothing needs any more.
 ///
 /// # Errors
 ///
@@ -411,6 +422,11 @@ pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
     store::previews::drop_unneeded(state.pool(), directory, &provider)
         .await
         .map_err(failed)?;
+    if let Some(cases) = state.content_cases() {
+        store::pictures::drop_unneeded(state.pool(), cases)
+            .await
+            .map_err(failed)?;
+    }
     let report = store::renew_due(
         state.pool(),
         directory,

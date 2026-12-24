@@ -10,8 +10,10 @@ import { IntlProvider } from "react-intl";
 import { AppState, type AppStateStatus, type FlatListProps, Text } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Announcements } from "../components/Announcements";
+import { PicturesContext } from "../page/PageAvatar";
 import { AccountPage } from "../people/AccountPage";
 import type { AccountApi } from "../session/controller";
+import { picturesFor } from "../state/pictures";
 
 export const PHONE = {
   frame: { x: 0, y: 0, width: 360, height: 780 },
@@ -37,7 +39,9 @@ export async function renderScreens(
       <SafeAreaProvider initialMetrics={PHONE}>
         <IntlProvider locale={locale} messages={MESSAGES[locale]}>
           <ThemeProvider scheme={scheme}>
-            <Screen />
+            <PicturesContext value={picturesFor(api)}>
+              <Screen />
+            </PicturesContext>
           </ThemeProvider>
         </IntlProvider>
       </SafeAreaProvider>

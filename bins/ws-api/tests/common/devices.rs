@@ -330,6 +330,7 @@ impl Setup {
             .with_export_signer(export_signer)
             .with_manifest_records(ws_media::MediaRecords)
             .with_connected_nodes(ws_media::MediaRecords)
+            .with_page_pictures(ws_media::MediaRecords)
             .with_manifest_users(ws_stories::ChainedManifestUsers::new(
                 ws_posts::PostsManifests,
                 ws_identity::IdentityDirectory::with_clock(clock.clone()),
@@ -554,11 +555,11 @@ impl Setup {
         account: AccountId,
         method: &str,
         target: &str,
-        body: &str,
+        body: impl AsRef<[u8]>,
         at: UnixTime,
     ) -> String {
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
-        let request = HttpRequest::new(method, path, query, body.as_bytes());
+        let request = HttpRequest::new(method, path, query, body.as_ref());
         RequestSignature::sign(&device.key, account, &self.audience, &request, at)
             .unwrap_or_else(|err| panic!("{err}"))
             .to_header_value()

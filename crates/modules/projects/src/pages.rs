@@ -13,7 +13,7 @@ use ws_protocol::AccountId;
 
 use crate::PlaceRecords;
 use crate::error::Failure;
-use crate::store::{ORGANISATION, ROLE_OWNER, id, membership};
+use crate::store::{ORGANISATION, ROLE_ADMIN, ROLE_OWNER, id, membership};
 
 /// The role of `person` in the project.
 pub(crate) async fn role_of(
@@ -81,6 +81,48 @@ impl Pages for ProjectPages {
         person: &'a AccountId,
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move { Ok(role_of(conn, page.as_bytes(), person).await?.is_some()) })
+    }
+
+    fn edited_by<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        page: &'a AccountId,
+        person: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            // Their own place first: it asks for no organisation.
+            let admins: Vec<[u8; 16]> = sqlx::query_scalar(
+                "SELECT member FROM projects.members
+                 WHERE project = $1 AND role >= $2 AND (member = $3 OR member_kind = $4)
+                 ORDER BY member = $3 DESC",
+            )
+            .bind(id(page))
+            .bind(ROLE_ADMIN)
+            .bind(id(person))
+            .bind(ORGANISATION)
+            .fetch_all(&mut *conn)
+            .await?;
+            for admin in admins.into_iter().map(AccountId::from_bytes) {
+                let role = ActingRole::Admin;
+                let acts = admin == *person
+                    || self.0.holds_role(conn, person, &admin, role).await?
+                        && self.0.acts_for(conn, person, &admin, role).await?;
+                if !acts {
+                    continue;
+                }
+                // Every change of a role locks the project exclusively, so the
+                // role is read again under this lock.
+                let open: Option<bool> = sqlx::query_scalar(
+                    "SELECT archived_at IS NULL FROM projects.projects WHERE id = $1 FOR SHARE",
+                )
+                .bind(id(page))
+                .fetch_optional(&mut *conn)
+                .await?;
+                let role = role_of(conn, page.as_bytes(), &admin).await?;
+                return Ok(open == Some(true) && role.is_some_and(|role| role >= ROLE_ADMIN));
+            }
+            Ok(false)
+        })
     }
 
     fn read_by<'a>(

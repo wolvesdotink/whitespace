@@ -1448,7 +1448,8 @@ async fn a_removed_project_page_is_for_its_members_until_a_reversal(pool: PgPool
                        "legal_notice": null});
     assert_eq!(
         site.staff("GET", &staff_read, None).await,
-        json!({"project_id": project, "state": "withheld", "reported": words, "now": words})
+        json!({"project_id": project, "state": "withheld", "reported": words, "now": words,
+               "pictures": {"reported": null, "now": null, "removed": false}})
     );
     let sent = site.own(stranger, "/moderation/reports").await;
     assert_eq!(sent["project_reports"][0]["project_id"], json!(project));

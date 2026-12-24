@@ -1529,6 +1529,9 @@ pub enum ProfileField {
     Title,
     /// The legal notice.
     LegalNotice,
+    /// The picture, the one field that a page of an organisation or a project
+    /// has too.
+    Picture,
 }
 
 impl ProfileField {
@@ -1542,6 +1545,7 @@ impl ProfileField {
             Self::Links => "links",
             Self::Title => "title",
             Self::LegalNotice => "legal_notice",
+            Self::Picture => "picture",
         }
     }
 
@@ -1555,6 +1559,7 @@ impl ProfileField {
             Self::Links,
             Self::Title,
             Self::LegalNotice,
+            Self::Picture,
         ]
         .into_iter()
         .find(|field| field.as_str() == name)
@@ -1583,7 +1588,7 @@ pub struct ProfileWords {
 
 impl ProfileWords {
     /// What `field` says, or `None` for a missing bio, goal, links, title or legal
-    /// notice.
+    /// notice, and for the picture, which is no word.
     pub fn of(&self, field: ProfileField) -> Option<&str> {
         match field {
             ProfileField::Handle => Some(&self.handle),
@@ -1593,6 +1598,7 @@ impl ProfileWords {
             ProfileField::Links => self.links.as_deref(),
             ProfileField::Title => self.title.as_deref(),
             ProfileField::LegalNotice => self.legal_notice.as_deref(),
+            ProfileField::Picture => None,
         }
     }
 }
@@ -1750,6 +1756,16 @@ pub trait ContentCases: Any + Send + Sync + 'static {
         content_ids: &'a [ContentId],
         deleted: bool,
     ) -> LookupFuture<'a, Vec<(ContentId, [u8; 16])>>;
+
+    /// Those of `pictures` that a case about a page needs, by the rule of
+    /// [`needed`](Self::needed) for content its author deleted. Locks nothing.
+    fn needed_pictures<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _pictures: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<ContentId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// What revoked a device key, exactly as received, and R, when the hub

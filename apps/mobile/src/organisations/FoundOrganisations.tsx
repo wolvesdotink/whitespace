@@ -13,6 +13,7 @@ import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
+import { pictureOf } from "../state/pictures";
 import { type SearchText, useFoundList } from "../state/useFoundList";
 import type { FoundOrganisation } from "./api";
 import { organisationPageHref } from "./routes";
@@ -47,7 +48,7 @@ export function FoundOrganisations({ api, search }: { api: AccountApi; search: S
 }
 
 /** The way to the public page of an organisation, which its website tells from others of its name. */
-function FoundPanel({ id, name, website }: FoundOrganisation) {
+function FoundPanel({ id, name, website, picture }: FoundOrganisation) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   return (
@@ -56,6 +57,7 @@ function FoundPanel({ id, name, website }: FoundOrganisation) {
         byline={{
           // The space keeps the name apart from the website where both are read as one text.
           name: `${name} `,
+          ...pictureOf(id, picture),
           handle: website,
           open: {
             label: intl.formatMessage(

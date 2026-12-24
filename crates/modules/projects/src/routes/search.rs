@@ -3,7 +3,10 @@
 use axum::Json;
 use axum::extract::{RawQuery, State};
 use axum::response::{IntoResponse, Response};
-use ws_core::{AppState, Problem, Reader, hex, ordered_search_query, sign_in_required};
+use ws_core::{
+    AppState, Problem, Reader, hex, ordered_search_query, shown_pictures, sign_in_required,
+};
+use ws_protocol::AccountId;
 
 use super::bodies::{FoundProject, FoundProjectPage};
 use crate::error::Failure;
@@ -49,6 +52,10 @@ pub(super) async fn search_projects(
     }
     let (text, order, after, limit) = ordered_search_query(query.as_deref())?;
     let page = search::search(state.pool(), &text, order, after, limit).await?;
+    let ids = page.items.iter().map(|(id, ..)| AccountId::from_bytes(*id));
+    let ids: Vec<_> = ids.collect();
+    let mut conn = state.pool().acquire().await?;
+    let mut pictures = shown_pictures(&state, &mut conn, &ids).await?;
     let projects = page.items.into_iter();
     let answer = Json(FoundProjectPage {
         projects: projects
@@ -56,6 +63,7 @@ pub(super) async fn search_projects(
                 id: hex(&id),
                 name,
                 description,
+                picture: pictures.remove(&AccountId::from_bytes(id)),
             })
             .collect(),
         next_cursor: page.next,

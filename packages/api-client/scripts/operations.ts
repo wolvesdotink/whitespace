@@ -76,6 +76,8 @@ export interface OperationEntry {
   signed: boolean;
   /** Present where the operation takes a reading pass. */
   pass?: true;
+  /** Present where the request body is bytes, sent as they are, and not JSON. */
+  sends?: "bytes";
   success: Record<string, SuccessBody>;
 }
 
@@ -96,10 +98,10 @@ export function operationTable(spec: JsonObject): Record<string, Record<string, 
       const where = `${method.toUpperCase()} ${path}`;
       if (!isObject(operation)) fail(where, "operation is not an object");
       checkParameters(operation, where);
-      checkRequestBody(operation, where);
       const entry: OperationEntry = {
         signed: needsSignature(spec, operation, where),
         ...(takesPass(operation) && { pass: true }),
+        ...(sendsBytes(operation, where) && { sends: "bytes" }),
         success: successBodies(operation, where),
       };
       table[path] ??= {};
@@ -122,15 +124,16 @@ function checkParameters(operation: JsonObject, where: string): void {
   }
 }
 
-function checkRequestBody(operation: JsonObject, where: string): void {
+/** Whether the request body is bytes. Stops on a body that is neither those nor JSON. */
+function sendsBytes(operation: JsonObject, where: string): boolean {
   const body = member(operation, "requestBody");
-  if (body === undefined) return;
+  if (body === undefined) return false;
   const content = isObject(body) ? member(body, "content") : undefined;
   if (!isObject(content)) fail(where, "a request body without content");
   const types = Object.keys(content);
-  if (types.length !== 1 || types[0] !== "application/json") {
-    fail(where, `a request body of type ${types.join(", ")}`);
-  }
+  if (types.length === 1 && types[0] === "application/octet-stream") return true;
+  if (types.length === 1 && types[0] === "application/json") return false;
+  return fail(where, `a request body of type ${types.join(", ")}`);
 }
 
 // Response keys the client understands. An exact 2xx status is a success the
@@ -144,7 +147,8 @@ function successBodies(operation: JsonObject, where: string): Record<string, Suc
   if (!isObject(responses)) fail(where, "no responses");
   const success: Record<string, SuccessBody> = {};
   for (const [status, response] of Object.entries(responses)) {
-    if (errorStatus.test(status)) continue;
+    // The hub answers 304 only to `If-None-Match`, which the client never sends.
+    if (errorStatus.test(status) || status === "304") continue;
     // A range such as 2XX, `default`, or a 1xx or 3xx status would let a
     // status through that the client and its result types do not know.
     if (!successStatus.test(status)) fail(where, `the response key ${status}`);

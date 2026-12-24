@@ -24,6 +24,7 @@ import {
   sanctionOf,
 } from "../../moderation/complaint";
 import {
+  pictureOpener,
   Quoted,
   ReportedComment,
   ReportedPage,
@@ -307,7 +308,9 @@ function CaseBody({
   const pictured = kind === "story" ? story.shown : read;
   const delisted = useMemo(() => delistedOf(pictured, decision), [pictured, decision]);
   const frames = useImageFrames(
-    (kind === "story" ? story : kind === "comment" ? under : post).open,
+    kind === "profile" || paged !== null
+      ? pictureOpener(client, view.case_id)
+      : (kind === "story" ? story : kind === "comment" ? under : post).open,
     delisted,
   );
   const { seen } = frames;
@@ -457,8 +460,8 @@ function CaseBody({
           }}
         />
       )}
-      {kind === "profile" && <ReportedProfile view={view} profile={profile} />}
-      {paged !== null && <ReportedPage kind={paged} view={view} page={page} />}
+      {kind === "profile" && <ReportedProfile view={view} profile={profile} frames={frames} />}
+      {paged !== null && <ReportedPage kind={paged} view={view} page={page} frames={frames} />}
       {kind === "request" && <ReportedRequest view={view} request={request} />}
       {view.complaints.length > 0 && (
         <Text variant="title" level={2}>

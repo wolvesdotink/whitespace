@@ -106,12 +106,14 @@ const HEAD_BYTES = 1024;
 
 /**
  * The copy of `source` in the frame `aspect`, or in the frame nearest to
- * the photo's own shape when `aspect` is null, cropped around the centre.
+ * the photo's own shape when `aspect` is null, cropped around the centre, its
+ * longer side at most `longSide` pixels.
  */
 export async function preparePhoto(
   source: FileBytes,
   aspect: AspectRatioCode | null,
   tools: PhotoTools,
+  longSide?: number,
 ): Promise<PhotoPrep> {
   const head = new Uint8Array(await source.slice(0, HEAD_BYTES).arrayBuffer());
   const kind = sniff(head);
@@ -136,7 +138,7 @@ export async function preparePhoto(
   const asked: { plan?: { readonly aspect: AspectRatioCode; readonly crop: Crop } } = {};
   const encoded = await tools.encode(bytes, kind.mediaType, (width, height) => {
     const frame = aspect ?? nearestAspect(width, height);
-    const crop = cropFor(width, height, frame);
+    const crop = cropFor(width, height, frame, longSide);
     asked.plan = { aspect: frame, crop };
     return crop;
   });

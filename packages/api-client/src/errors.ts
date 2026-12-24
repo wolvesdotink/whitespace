@@ -464,6 +464,8 @@ export const mediaProblemCodes = [
   "video_type_mismatch",
   "video_malformed",
   "video_not_clean_copy",
+  "picture_dimensions",
+  "picture_removed",
 ] as const;
 
 /** A `code` of the media module, for `POST /media/grants`, `/media/manifests/...`, `/media/scans/...` and `/media/nodes`. */

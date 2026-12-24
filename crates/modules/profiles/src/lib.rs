@@ -71,8 +71,8 @@
 //! The moderation module withholds fields of a profile through
 //! [`ProfileRecords`]. The record of a removal is a row with the field, the
 //! value and the case id. While the profile has a removed handle, no public read shows
-//! it, search included. While it has a removed display name, bio, links, title
-//! or legal notice, they show the handle or nothing in its place. The owner reads each with its
+//! it, search included. While it has a removed display name, bio, links, title,
+//! legal notice or picture, they show the handle or nothing in its place. The owner reads each with its
 //! case in `removed_fields` and cannot save the value again. A reversal
 //! shows each value again that the profile still has, and holds a handle it
 //! no longer has for its owner for 30 days.

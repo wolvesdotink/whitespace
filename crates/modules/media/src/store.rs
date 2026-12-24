@@ -383,6 +383,7 @@
 mod derivation;
 pub(crate) mod nodes;
 pub(crate) mod photos;
+pub(crate) mod pictures;
 /// The condition for a manifest `m` with the lease `l` whose objects the hub
 /// keeps: it renews the lease, moderators need it, or it is a story that the
 /// stories module did not release yet, at [`released_before`] as `$3`.
@@ -2670,7 +2671,8 @@ fn released_before(clock: UnixTime) -> i64 {
 /// the stories module released the manifest after the story's end, and at
 /// most [`STORY_RELEASE_SECS`], so that the bytes a case needs outlast the
 /// time between the two. Also the previews the hub keeps
-/// ([`previews`]) and what a removal keeps ([`preserved`]). A plain read on `conn`, the provider's own connection.
+/// ([`previews`]), what a removal keeps ([`preserved`]) and the pictures of
+/// pages ([`pictures`]). A plain read on `conn`, the provider's own connection.
 pub fn renewed_objects<'c>(
     conn: &'c mut PgConnection,
     provider: ProviderId,
@@ -2685,7 +2687,8 @@ pub fn renewed_objects<'c>(
              WHERE l.provider_id = $2 AND o.content_id = ANY($1) AND ",
             still_needed!(),
             " UNION SELECT content_id FROM media.previews WHERE content_id = ANY($1)
-              UNION SELECT content_id FROM media.preserved WHERE content_id = ANY($1)"
+              UNION SELECT content_id FROM media.preserved WHERE content_id = ANY($1)
+              UNION SELECT content_id FROM media.pictures WHERE kept AND content_id = ANY($1)"
         ))
         .bind(&keys)
         .bind(&provider.as_bytes()[..])
@@ -3027,7 +3030,8 @@ async fn renew_one(
 ///    the account from the provider's rows. With no provider state in the
 ///    database it does nothing.
 /// 3. The account's scans of videos that have no verdict, its grant rows,
-///    and its row of `media.node_accounts`. A scan under way stores nothing
+///    its row of `media.node_accounts`, the pictures of its page, and its id
+///    on those it set for other pages. A scan under way stores nothing
 ///    more: the standing refuses it. The record of a node the account was
 ///    connected to names no account and goes by [`nodes::drop_unused`].
 ///
@@ -3100,6 +3104,8 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         "DELETE FROM media.video_scans WHERE account = $1",
         "DELETE FROM media.grants WHERE account = $1",
         "DELETE FROM media.node_accounts WHERE account = $1",
+        "DELETE FROM media.pictures WHERE page = $1",
+        "UPDATE media.pictures SET set_by = NULL WHERE set_by = $1",
     ] {
         sqlx::query(sql).bind(id).execute(pool).await?;
     }

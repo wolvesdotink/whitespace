@@ -73,6 +73,19 @@ pub trait Pages: Any + Send + Sync + 'static {
         person: &'a AccountId,
     ) -> LookupFuture<'a, bool>;
 
+    /// Whether `person` edits `page`: an owner or an admin of it, for a project
+    /// also through an organisation they act for. False for a page that is not
+    /// of this kind, and for a project that is archived. They stay one until
+    /// the caller's transaction ends. Call it after the locks of accounts.
+    fn edited_by<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _page: &'a AccountId,
+        _person: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// Those of `ids` whose posts `person` reads as a member, also while not
     /// everyone does: the projects they are in, and those of an organisation
     /// they act for. Nobody reads the page of an organisation so. Locks

@@ -10,6 +10,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { PageHeader } from "../page/PageHeader";
+import { PicturePart } from "../page/PicturePart";
 import { bylineOf } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
@@ -17,8 +18,9 @@ import type { AccountApi, Outcome } from "../session/controller";
 import { type PageKind, pageRefusal } from "../session/problems";
 import { bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { type ListSnapshot, type Page, PagedList } from "../state/pagedList";
+import { pictureOf } from "../state/pictures";
 import { type AskedAction, AskedActions } from "./AskedActions";
-import type { Entry, Membership, PagesApi, Words } from "./api";
+import type { Entry, Membership, PagesApi, Pictured, Words } from "./api";
 import { InvitationsPart, type Named } from "./InvitationsPart";
 import { type HandOver, MemberPanel } from "./MemberPanel";
 import type { Offers, RoleWords } from "./roles";
@@ -75,7 +77,7 @@ export type Tools<E, P> = {
  * account's own role, the members, and what that role may do. Everything
  * is read when the page opens and again after a change that failed.
  */
-export function MemberScreen<R extends string, E extends Entry<R>, P extends E & Words>({
+export function MemberScreen<R extends string, E extends Entry<R>, P extends E & Words & Pictured>({
   api,
   id,
   kind,
@@ -89,6 +91,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   handOver,
   note,
   editable,
+  pictured,
   part,
   givesUp,
   actions,
@@ -116,6 +119,8 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   note: (page: P, intl: IntlShape) => string | null;
   /** Who will see new words, for whoever may change them, otherwise null. */
   editable: (page: P) => MessageId | null;
+  /** Whether the person may set the picture. */
+  pictured: (page: P) => boolean;
   /** What only this kind of page has, between the note and the members. `edit` shows what a change made of the page. */
   part?: (page: P, change: Change, edit: (edit: (current: P) => P) => void) => ReactNode;
   /** One more sentence, which takes the name as `from`, for the question before the person lowers their own role to `role`, or null. */
@@ -242,6 +247,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
       setEnded(said);
     });
   const said = note(shown, intl);
+  const picture = pictureOf(id, shown.picture, true);
   const warning = editable(shown);
   const offered = invites(shown);
   return (
@@ -269,6 +275,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
     >
       <PageHeader
         name={shown.name}
+        avatar={picture}
         identifier={intl.formatMessage(
           { id: "organisations.ownRole" },
           { role: roles.name(shown.role, intl) },
@@ -282,6 +289,17 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
         </View>
       )}
       {failedRead}
+      {pictured(shown) && (
+        <Panel testID={`${kind}-picture`}>
+          <PicturePart
+            api={api}
+            page={id}
+            name={shown.name}
+            {...picture}
+            onChanged={(now) => page.update(id, (current) => ({ ...current, picture: now }))}
+          />
+        </Panel>
+      )}
       {warning !== null && (
         <WordsPanel
           kind={kind}

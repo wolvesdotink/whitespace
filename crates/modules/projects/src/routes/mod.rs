@@ -19,8 +19,9 @@ use utoipa_axum::routes;
 use ws_core::{
     AppState, LimitClass, PageKind, PathId, Problem, ProjectsOpen, SignedRequest, created, hex,
     limited, open_to_closed, open_to_suspended, organisation_page_query, organisation_query,
-    parse_hex, path_id,
+    parse_hex, path_id, shown_pictures,
 };
+use ws_protocol::AccountId;
 
 pub use bodies::*;
 
@@ -122,8 +123,12 @@ fn project_id(path: PathId) -> Result<[u8; 16], Failure> {
     path_id(path, "A project id is 32 lowercase hex digits.")
 }
 
-fn view(project: store::Project) -> ProjectViewResponse {
-    ProjectViewResponse {
+async fn view(state: &AppState, project: store::Project) -> Result<ProjectViewResponse, Failure> {
+    let page = AccountId::from_bytes(project.id);
+    let mut conn = state.pool().acquire().await?;
+    let mut pictures = shown_pictures(state, &mut conn, &[page]).await?;
+    Ok(ProjectViewResponse {
+        picture: pictures.remove(&page),
         id: hex(&project.id),
         name: project.name,
         description: project.description,
@@ -138,7 +143,7 @@ fn view(project: store::Project) -> ProjectViewResponse {
             account: hex(account.as_bytes()),
             kind: kind(owner_kind),
         }),
-    }
+    })
 }
 
 /// Create a project.
@@ -234,7 +239,7 @@ async fn create_project(
         &description,
     )
     .await?;
-    let view = view(stored);
+    let view = view(&state, stored).await?;
     if new {
         created(&format!("/projects/{}", view.id), view)
     } else {
@@ -301,7 +306,7 @@ async fn get_project(
     let id = project_id(path)?;
     organisation_query::<Code>(&signed)?;
     let found = store::get(&Acting::new(&state, &signed)?, &id).await?;
-    Ok(Json(view(found)))
+    Ok(Json(view(&state, found).await?))
 }
 
 /// Change the name, the description and the links.
@@ -351,7 +356,7 @@ async fn set_project_words(
         (&old.name, &old.description, old.links.as_deref()),
     )
     .await?;
-    Ok(Json(view(changed)))
+    Ok(Json(view(&state, changed).await?))
 }
 
 /// Archive a project.
@@ -430,7 +435,7 @@ async fn publish_project(
         ));
     }
     let found = store::publish(&Acting::new(&state, &signed)?, &id).await?;
-    Ok(Json(view(found)))
+    Ok(Json(view(&state, found).await?))
 }
 
 /// Call off that a project goes public.
@@ -466,7 +471,7 @@ async fn call_off_project(
     let id = project_id(path)?;
     organisation_query::<Code>(&signed)?;
     let found = store::call_off(&Acting::new(&state, &signed)?, &id).await?;
-    Ok(Json(view(found)))
+    Ok(Json(view(&state, found).await?))
 }
 
 /// Your projects.

@@ -49,6 +49,12 @@ const photo = { name: "photo.png", mimeType: "image/png", buffer: Buffer.from(pn
 await (await picked).setFiles(photo);
 await page.getByTestId("compose-text").fill("Through the proxy");
 await press("button", "compose.post");
+// The app fetches a photo only near the window, and the page's own header may fill it.
+const posted = page.getByTestId("own-timeline").getByRole("img", {
+  name: text["timeline.imageWithoutAlt"],
+  exact: true,
+});
+await posted.scrollIntoViewIfNeeded();
 await page.waitForFunction(() =>
   [...document.querySelectorAll("[data-testid=own-timeline] img")].some(
     (image) => image.src.startsWith("blob:") && image.naturalWidth === 320,

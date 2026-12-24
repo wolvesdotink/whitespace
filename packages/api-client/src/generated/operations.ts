@@ -3,8 +3,8 @@
 
 /**
  * For each path and method of the spec: whether the operation needs a
- * `Whitespace-Signature` header, whether it takes a reading pass, and which
- * success statuses carry a JSON body.
+ * `Whitespace-Signature` header, whether it takes a reading pass, whether its
+ * body is bytes, and which success statuses carry a JSON body.
  */
 export const operationTable = {
   "/collaborations/reach/{account}": {
@@ -519,6 +519,14 @@ export const operationTable = {
       }
     }
   },
+  "/media/member-pictures/{page}/{content_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "bytes"
+      }
+    }
+  },
   "/media/nodes": {
     "get": {
       "signed": true,
@@ -536,6 +544,30 @@ export const operationTable = {
       "signed": true,
       "success": {
         "204": "none"
+      }
+    }
+  },
+  "/media/pictures/{page}": {
+    "put": {
+      "signed": true,
+      "sends": "bytes",
+      "success": {
+        "200": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/media/pictures/{page}/{content_id}": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "bytes"
       }
     }
   },

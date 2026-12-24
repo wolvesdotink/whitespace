@@ -3,8 +3,8 @@
 
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, CollaborationRequests, Pages, PublishedComments, PublishedPosts,
-    PublishedProfiles, PublishedStories, read_as_member,
+    AccountStanding, CollaborationRequests, HeldPicture, PagePictures, Pages, PublishedComments,
+    PublishedPosts, PublishedProfiles, PublishedStories, read_as_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -130,6 +130,7 @@ pub(super) async fn shown(
     reporter: Option<&AccountId>,
     named: Reported,
 ) -> Result<(Content, Option<i64>), Failure> {
+    let mut picture_at = None;
     let content = match named {
         Reported::Post(post_id) => {
             let Some(author) = with.posts.lock_post(tx, &post_id, reporter).await? else {
@@ -141,6 +142,7 @@ pub(super) async fn shown(
             Content {
                 author: Some(author),
                 named: Named::Post(post_id),
+                picture: None,
             }
         }
         Reported::Story(story_id) => {
@@ -156,6 +158,7 @@ pub(super) async fn shown(
             Content {
                 author: Some(author),
                 named: Named::Story(story_id),
+                picture: None,
             }
         }
         Reported::Profile(account) => {
@@ -165,9 +168,12 @@ pub(super) async fn shown(
             let Some(words) = with.profiles.lock_shown(tx, &account).await? else {
                 return Err(profile_not_found());
             };
+            let picture = shown_picture(with, tx, &account).await?;
+            picture_at = picture.as_ref().map(|held| held.set_at);
             Content {
                 author: Some(account),
                 named: Named::Profile(Some(words)),
+                picture: picture.map(|held| held.picture),
             }
         }
         Reported::Page(of, id) => {
@@ -176,9 +182,11 @@ pub(super) async fn shown(
             let Some(words) = words else {
                 return Err(page_not_found(of));
             };
+            let picture = shown_picture(with, tx, &AccountId::from_bytes(id)).await?;
             Content {
                 author: None,
                 named: Named::Page { of, id, words },
+                picture: picture.map(|held| held.picture),
             }
         }
         Reported::Request(id) => {
@@ -201,6 +209,7 @@ pub(super) async fn shown(
                     id,
                     words: Some(reported.words),
                 },
+                picture: None,
             };
             return Ok((content, Some(reported.written_at)));
         }
@@ -241,6 +250,7 @@ pub(super) async fn shown(
                     comment_id,
                     post_id,
                 },
+                picture: None,
             }
         }
     };
@@ -248,10 +258,25 @@ pub(super) async fn shown(
         (Named::Post(id), _) => with.posts.sent_at(tx, id).await?,
         (Named::Comment { comment_id, .. }, _) => with.comments.sent_at(tx, comment_id).await?,
         (Named::Story(id), _) => with.stories.sent_at(tx, id).await?,
-        (Named::Profile(_), Some(account)) => with.profiles.sent_at(tx, account).await?,
+        // One time for all of a profile, its picture included.
+        (Named::Profile(_), Some(account)) => {
+            with.profiles.sent_at(tx, account).await?.max(picture_at)
+        }
         (Named::Profile(_), None) | (Named::Page { .. } | Named::Request { .. }, _) => None,
     };
     Ok((content, sent_at))
+}
+
+/// The picture `page` shows, which stays its picture until the commit.
+async fn shown_picture(
+    with: &Reporting<'_>,
+    conn: &mut PgConnection,
+    page: &AccountId,
+) -> Result<Option<HeldPicture>, Failure> {
+    Ok(match with.pictures {
+        Some(pictures) => pictures.lock_shown(conn, page).await?,
+        None => None,
+    })
 }
 
 fn post_not_found() -> Failure {
@@ -323,6 +348,8 @@ pub(crate) struct Reporting<'a> {
     pub(crate) stories: &'a dyn PublishedStories,
     pub(crate) profiles: &'a dyn PublishedProfiles,
     pub(crate) pages: PageSources<'a>,
+    /// `None` in an app whose pages have no pictures.
+    pub(crate) pictures: Option<&'a dyn PagePictures>,
     /// Who reads what is for the members of a project.
     pub(crate) read: Vec<&'a dyn Pages>,
     pub(crate) requests: &'a dyn CollaborationRequests,

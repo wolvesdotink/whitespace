@@ -65,6 +65,13 @@ pub struct ProjectViewResponse {
     /// that a reader knows where it leads.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<String>,
+    /// The content id of the picture, whose bytes are at
+    /// `GET /media/pictures/{id}/{picture}`, for a page that not everyone
+    /// reads at `GET /media/member-pictures/{id}/{picture}`. Absent without
+    /// one, and while a decision removes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub picture: Option<String>,
     /// Seconds since the Unix epoch.
     pub created_at: i64,
     /// Whether only the members may read the project now.
@@ -219,6 +226,11 @@ pub struct FoundProject {
     pub name: String,
     /// Its description, which may be empty.
     pub description: String,
+    /// The content id of its picture, whose bytes are at
+    /// `GET /media/pictures/{id}/{picture}`. Absent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub picture: Option<String>,
 }
 
 /// One page of the matches of a search.

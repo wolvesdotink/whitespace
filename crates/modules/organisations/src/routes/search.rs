@@ -4,10 +4,14 @@
 use axum::Json;
 use axum::extract::{RawQuery, State};
 use axum::response::{IntoResponse, Response};
-use ws_core::{AppState, Page, PathId, Problem, Reader, hex, search_page_query, sign_in_required};
+use ws_core::{
+    AppState, Page, PathId, Problem, Reader, hex, search_page_query, shown_pictures,
+    sign_in_required,
+};
+use ws_protocol::AccountId;
 
 use super::bodies::{FoundOrganisation, FoundPage};
-use super::{org_id, standing};
+use super::{org_id, picture, standing};
 use crate::error::Failure;
 use crate::text::refused_search;
 use crate::{search, store};
@@ -49,27 +53,35 @@ pub(super) async fn search_organisations(
     }
     let (text, after, limit) = search_page_query(query.as_deref(), search::CURSOR, refused_search)?;
     let page = search::search(state.pool(), standing(&state)?, &text, after, limit).await?;
-    Ok(found(page).into_response())
+    Ok(found(&state, page).await?.into_response())
 }
 
 /// Organisations that everyone who is signed in can open.
-pub(super) fn found(page: Page<search::Match>) -> Json<FoundPage> {
+pub(super) async fn found(
+    state: &AppState,
+    page: Page<search::Match>,
+) -> Result<Json<FoundPage>, Failure> {
+    let ids = page.items.iter().map(|(id, ..)| AccountId::from_bytes(*id));
+    let ids: Vec<_> = ids.collect();
+    let mut conn = state.pool().acquire().await?;
+    let mut pictures = shown_pictures(state, &mut conn, &ids).await?;
     let organisations = page.items.into_iter();
-    Json(FoundPage {
+    Ok(Json(FoundPage {
         organisations: organisations
             .map(|(id, name, website, _)| FoundOrganisation {
                 id: hex(&id),
                 name,
                 website,
+                picture: pictures.remove(&AccountId::from_bytes(id)),
             })
             .collect(),
         next_cursor: page.next,
-    })
+    }))
 }
 
 /// Read what names an organisation.
 ///
-/// Returns the name and the website of an organisation whose public page
+/// Returns the name, the website and the picture of an organisation whose public page
 /// everyone who is signed in can read. For any other, and for an id that does
 /// not exist, the same 404, also to its members.
 ///
@@ -108,6 +120,7 @@ pub(super) async fn organisation_page(
         id: hex(&id),
         name: page.name,
         website,
+        picture: picture(&state, &id).await?,
     })
     .into_response())
 }

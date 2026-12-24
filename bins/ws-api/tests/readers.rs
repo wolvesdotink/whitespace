@@ -14,13 +14,16 @@ use common::comments::{comment, comment_id, publish, review, send};
 use common::devices::{Device, Setup, hex, request};
 use common::scan::base64_forms;
 use common::staff::{enrolled_owner, staff_call};
-use common::{Reply, stories};
+use common::storage::{TempDir, set_picture, start_hosted};
+use common::{Reply, images, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use utoipa::openapi::security::SecurityRequirement;
 use ws_api::config::Limits;
+use ws_api::hosted::Hosted;
 use ws_core::AccountSuspension;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_protocol::ContentId;
 use ws_protocol::post::TextBlock;
 use ws_protocol::story::StoryContent;
 
@@ -95,17 +98,19 @@ fn take_payments(setup: &mut Setup) {
     setup.app = app.unwrap_or_else(|err| panic!("{err}"));
 }
 
-/// Three accounts, oldest first, each with a profile, a post, a story, a goal
-/// and a comment under the first one's post. The second one closes its content.
+/// Three accounts, oldest first, each with a profile, a picture, a post, a
+/// story, a goal and a comment under the first one's post. The second one
+/// closes its content.
 struct Site {
     setup: Setup,
+    _storage: (Hosted, TempDir),
     people: Vec<Device>,
     posts: Vec<String>,
 }
 
 impl Site {
     async fn start(pool: &PgPool) -> Self {
-        let mut setup = Setup::start(pool.clone()).await;
+        let (mut setup, hosted, dir) = start_hosted(pool, None).await;
         take_payments(&mut setup);
         let (mut people, mut posts) = (Vec::new(), Vec::new());
         for handle in ["fern.a", "fern.b", "fern.c"] {
@@ -133,6 +138,8 @@ impl Site {
             let list = format!("/payments/supporters/{account}");
             let shown = setup.signed(&device, "PUT", &list, r#"{"shown":true}"#);
             assert_eq!(setup.send(shown).await.status, StatusCode::OK);
+            let set = set_picture(&setup, &device, &account, &images::jpeg(64, 64, 0)).await;
+            assert_eq!(set.status, StatusCode::OK, "{:?}", set.body);
             people.push(device);
             // Everybody supports the first one publicly, who is on the list
             // for once themself: the hub would take no such gift.
@@ -154,6 +161,7 @@ impl Site {
         }
         Self {
             setup,
+            _storage: (hosted, dir),
             people,
             posts,
         }
@@ -176,7 +184,8 @@ impl Site {
     }
 
     /// Reads `target`. A cache keeps nothing that a pass opened or that was
-    /// refused, and does not answer a read with a pass from one without.
+    /// refused, and does not answer a read with a pass from one without. Only
+    /// the reader's own keeps a picture, for five minutes.
     async fn read(&self, target: &str, pass: Option<&str>) -> Reply {
         let mut request = request("GET", target, String::new(), None);
         if let Some(pass) = pass.and_then(|pass| pass.parse().ok()) {
@@ -184,7 +193,10 @@ impl Site {
             headers.insert(ws_core::READING_PASS_HEADER, pass);
         }
         let answer = self.setup.send(request).await;
-        if pass.is_some() || answer.status == StatusCode::UNAUTHORIZED {
+        if target.contains("/pictures/") && answer.status == StatusCode::OK {
+            assert_eq!(answer.header("cache-control"), "private, max-age=300");
+            assert_eq!(answer.header("vary"), ws_core::READING_PASS_HEADER);
+        } else if pass.is_some() || answer.status == StatusCode::UNAUTHORIZED {
             assert_eq!(answer.header("cache-control"), "no-store", "{target}");
         } else if target.starts_with("/profiles/") {
             assert_eq!(answer.header("vary"), ws_core::READING_PASS_HEADER);
@@ -194,11 +206,16 @@ impl Site {
 
     /// Each unsigned read of what one account published, as its route and
     /// what its parameter names, here for the account of `person`.
-    fn direct(&self, person: usize) -> [(&'static str, String); 8] {
+    fn direct(&self, person: usize) -> [(&'static str, String); 9] {
         let account = hex(self.people[person].account.as_bytes());
         let post = &self.posts[person];
         let handle = ["fern.a", "fern.b", "fern.c"][person];
+        let picture = ContentId::of(&images::jpeg(64, 64, 0)).to_text();
         [
+            (
+                "GET /media/pictures/{page}/{content_id}",
+                format!("{account}/{picture}"),
+            ),
             ("GET /posts/{post_id}", post.clone()),
             ("GET /posts/by-account/{account}", account.clone()),
             ("GET /comments/by-post/{post_id}", post.clone()),
@@ -404,7 +421,8 @@ async fn what_a_closed_account_published_is_shown_to_nobody(pool: PgPool) {
             for (route, names) in site.direct(1) {
                 let answer = site.read(&target(route, &names), pass).await;
                 let member = route.split('/').nth(1).unwrap_or_default();
-                let empty = answer.json()[member] == json!([]);
+                let list = serde_json::from_slice::<Value>(&answer.body).unwrap_or_default();
+                let empty = list[member] == json!([]);
                 let found = answer.status == StatusCode::OK && !empty;
                 assert!(shown || empty || answer.status == StatusCode::NOT_FOUND);
                 assert_eq!(found, open, "{route} {pass:?}: {:?}", answer.body);

@@ -130,6 +130,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     ["/decisions"],
   ],
   [
+    "a removed picture of a page",
+    { kind: "picture_removed", case_id: CASE },
+    "notifications.pictureRemoved",
+    ["/decisions"],
+  ],
+  [
     "removed words in a request to work together",
     { kind: "request_removed", case_id: CASE },
     "notifications.requestRemoved",
@@ -448,6 +454,7 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
   ["a removed story", "story_removed", { case_id: CASE }, /removed a story/, [DECISIONS]],
   ["its removed page", "organisation_removed", { case_id: CASE }, /page of the org/, [DECISIONS]],
   ["a removed project", "project_removed", { case_id: CASE }, /page of a project/, [DECISIONS]],
+  ["a removed picture", "picture_removed", { case_id: CASE }, /picture of a page/, [DECISIONS]],
   [
     "a complaint",
     "complaint_decided",

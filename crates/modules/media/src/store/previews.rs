@@ -45,6 +45,21 @@ pub(super) async fn store(
     let id = ContentId::of(&preview.bytes);
     let size = u64::try_from(preview.bytes.len()).unwrap_or(u64::MAX);
     refuse_delisted(hub.pool, &[*original, id]).await?;
+    let now = upload(hub, &id, MediaType::Webp, preview.bytes).await?;
+    keep(hub.pool, original, &id, size, now).await
+}
+
+/// Uploads `bytes`, whose content id is `id`, for no account, and returns the
+/// hub clock from before. The provider keeps them for the upload hold, until
+/// [`end_upload`] in the transaction that records why they stay. The caller
+/// holds a scan slot.
+pub(super) async fn upload(
+    hub: &Hub<'_>,
+    id: &ContentId,
+    media_type: MediaType,
+    bytes: Vec<u8>,
+) -> Result<UnixTime, Failure> {
+    let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let mut tx = begin(hub.pool).await?;
     let now = hub.directory.hub_clock(&mut tx).await?;
     tx.commit().await?;
@@ -53,19 +68,30 @@ pub(super) async fn store(
         hub.hosted.provider_id(),
         HUB_ACCOUNT,
         hub.hosted.grant_key.key_id(),
-        (id, size, MediaType::Webp),
+        (*id, size, media_type),
         now,
     )?;
     let (sender, pieces) = mpsc::channel(1);
     // The channel has room for the only piece, and is still open.
-    let _ = sender.try_send(preview.bytes);
+    let _ = sender.try_send(bytes);
     drop(sender);
     let stored = hub.hosted.storage.store_object(grant.envelope, pieces);
-    stored
+    stored.await.map_err(storage)?.map_err(|code| {
+        Failure::Storage(format!("the provider refused the hub's upload: {code}"))
+    })?;
+    Ok(now)
+}
+
+/// Ends the hold of the upload of `id`, in the transaction that records why
+/// the bytes stay.
+pub(super) async fn end_upload(
+    tx: &mut Transaction<'static, Postgres>,
+    id: &ContentId,
+) -> Result<(), Failure> {
+    ws_storage::limit_hold(tx, HUB_ACCOUNT, *id, None)
         .await
-        .map_err(storage)?
-        .map_err(|code| Failure::Storage(format!("the provider refused a preview: {code}")))?;
-    keep(hub.pool, original, &id, size, now).await
+        .map_err(provider)?;
+    Ok(())
 }
 
 /// Records the preview `id` of `original`, and ends the hold of its upload
@@ -90,9 +116,7 @@ async fn keep(
     .bind(db_time(now.saturating_add(UPLOAD_HOLD_SECS))?)
     .execute(&mut *tx)
     .await?;
-    ws_storage::limit_hold(&mut tx, HUB_ACCOUNT, *id, None)
-        .await
-        .map_err(provider)?;
+    end_upload(&mut tx, id).await?;
     tx.commit().await?;
     Ok(())
 }

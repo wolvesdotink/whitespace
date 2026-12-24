@@ -2,12 +2,16 @@ import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { type ReactNode, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import type { PagePicture } from "../state/pictures";
 import { PageLinks } from "./links";
+import { PageAvatar } from "./PageAvatar";
 import { PersonTitle } from "./PersonTitle";
 
 export type PageHeaderProps = {
   /** The page's name, such as a person's display name. Shown as it is stored. */
   name: string;
+  /** On a page itself, its picture, or none for its initials. Left out where the header names a page shown elsewhere. */
+  avatar?: { readonly picture?: PagePicture };
   /** What identifies the page, such as `@handle`, already formatted. */
   identifier?: string;
   /** On the page of a person, what they say they are. */
@@ -30,16 +34,17 @@ export type PageHeaderProps = {
 };
 
 /**
- * The top of a page: its name, what identifies it, a person's title, its
+ * The top of a page: its picture, its name, what identifies it, a person's title, its
  * description, its links, a person's legal notice, and room for actions. It
  * takes its content as props and knows nothing of accounts, so the same header serves a person, an organisation or a
- * project. There is no picture yet: the hub has no avatars.
+ * project.
  *
  * Each value is its own paragraph, so a right-to-left name or bio keeps its
  * direction and does not reorder the text around it.
  */
 export function PageHeader({
   name,
+  avatar,
   identifier,
   title,
   description,
@@ -52,6 +57,7 @@ export function PageHeader({
   const theme = useTheme();
   return (
     <Panel {...(testID !== undefined && { testID })} gap="lg">
+      {avatar !== undefined && <PageAvatar name={name} {...avatar} size="page" />}
       <View style={{ gap: theme.space.xs }}>
         <Text variant="title" role="heading">
           {name}

@@ -20,6 +20,7 @@ import {
   PROFILE_FIELDS,
   type ProfileField,
   postParts,
+  removedKind,
   type Shown,
 } from "./words";
 
@@ -376,10 +377,14 @@ export function offersDelisting(content: Shown, ordered: Draft["ordered"] = null
 
 /**
  * The parts of a profile a removal of `content` can name: not the bio of a
- * profile the page knows to have had none at the report. None for other
- * content.
+ * profile the page knows to have had none at the report. Of an organisation or
+ * a project the picture, which can go alone. None for other content.
  */
 export function offeredFields(content: Shown): readonly ProfileField[] {
+  if (content.kind === "organisation" || content.kind === "project") {
+    const { shown } = content;
+    return shown?.kind === "page" && shown.pictures.reported != null ? ["picture"] : [];
+  }
   if (content.kind !== "profile") return [];
   const words = content.shown?.kind === "profile" ? content.shown.reported : null;
   return PROFILE_FIELDS.filter((field) => words === null || words[field] != null);
@@ -421,7 +426,8 @@ export function bodyOf(
   if (outcome === null) fields.push("outcome");
   const refuses = outcome === "no_action" && draft.ordered !== null;
   if (refuses && draft.notFollowed === null) fields.push("not_followed");
-  if (outcome === "removed" && offered.length > 0 && atFault.length === 0) fields.push("fields");
+  const unnamed = content.kind === "profile" && atFault.length === 0;
+  if (outcome === "removed" && unnamed) fields.push("fields");
   if (outcome === "removed" && ground === null) fields.push("ground");
   const lawOk = fits(law, LAW_MAX) && !CONTROL.test(law) && !SEPARATOR.test(law);
   if (outcome === "removed" && ground === "illegal" && !lawOk) fields.push("law");
@@ -443,7 +449,7 @@ export function bodyOf(
     const of = outcome === "no_action" && Object.keys(unfounded).length > 0 ? { unfounded } : {};
     return { ok: true, body: { outcome, ...why, explanation, ...of } };
   }
-  const named = offered.length > 0 ? { fields: atFault } : {};
+  const named = atFault.length > 0 ? { fields: atFault } : {};
   const suspend = until === null ? {} : { suspend_until: until };
   const close = sanction === "close" && closing !== null ? { close_account: closing } : {};
   if (ground === "illegal") {
@@ -492,18 +498,19 @@ export type Format = (id: AdminMessageId, values?: Record<string, string | numbe
  * reports, then that it is final.
  */
 export function questionOf(t: Format, body: NewDecision, kind: Kind, days: string): string {
+  const of = removedKind(kind, body.fields);
   const decision =
     body.outcome !== "removed"
       ? t(`decide.question_${body.outcome}`, { kind })
       : body.ground === "guideline"
-        ? t("decide.question_guideline", { kind, rule: t(`category.${body.rule ?? "other"}`) })
+        ? t("decide.question_guideline", { kind: of, rule: t(`category.${body.rule ?? "other"}`) })
         : t(body.delist_media === true ? "decide.question_delist" : "decide.question_illegal", {
-            kind,
+            kind: of,
           });
   const basis = body.close_account ?? null;
   const closes = basis === null ? "no" : "yes";
   const parts =
-    body.fields === undefined
+    body.fields === undefined || of === "picture"
       ? ""
       : ` ${t("decide.question_fields", { ...fieldValues(t, body.fields), closes })}`;
   const closing = basis === null ? "" : ` ${t("decide.question_close", { kind, basis })}`;

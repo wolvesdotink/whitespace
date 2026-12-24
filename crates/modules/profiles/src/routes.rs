@@ -14,13 +14,13 @@ use utoipa_axum::routes;
 use ws_core::text::{LINKS_RULE, parse_links};
 use ws_core::{
     AccountStanding, AppState, LimitClass, Problem, ProfileField, READING_PASS_HEADER, Reader,
-    SignedRequest, limited, open_to_closed,
+    SignedRequest, limited, open_to_closed, shown_pictures,
 };
 
 use crate::env::Env;
 use crate::error::{Code, Failure, Refused};
 use crate::fields::{Bio, DisplayName, Field, FieldError, Handle, parse_legal_notice, parse_title};
-use crate::store::{self, NewProfile, OwnProfile, Profile, Saved};
+use crate::store::{self, NewProfile, OwnProfile, Profile, Saved, lookup_failure};
 use crate::text;
 
 mod search;
@@ -191,8 +191,6 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(from: D) -> Result<Op
 ///
 /// It names no counts of any kind: counts are visible only to the account
 /// they belong to, and no other module's data is part of a profile.
-/// There is no avatar yet. It arrives with hosted storage, as a new member
-/// here.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ProfileView {
     /// The account, 32 lowercase hex digits.
@@ -226,6 +224,12 @@ pub struct ProfileView {
     /// would otherwise list the addresses of many people at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legal_notice: Option<String>,
+    /// The content id of the picture, whose bytes are at
+    /// `GET /media/pictures/{account}/{picture}`. Absent without one, and
+    /// while a decision removes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub picture: Option<String>,
     /// When the profile was created, in seconds since the Unix epoch.
     pub created_at: u64,
 }
@@ -273,6 +277,12 @@ pub struct OwnProfileView {
     /// The legal notice. Absent when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legal_notice: Option<String>,
+    /// The content id of the picture, whose bytes are at
+    /// `GET /media/pictures/{account}/{picture}`. Absent without one, and
+    /// while a decision removes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub picture: Option<String>,
     /// When the profile was created, in seconds since the Unix epoch.
     pub created_at: u64,
     /// When the profile last changed, in seconds since the Unix epoch.
@@ -284,15 +294,18 @@ pub struct OwnProfileView {
     /// end of their hold.
     pub held_handles: Vec<HeldHandleView>,
     /// The fields whose value a moderation decision removed, in the order
-    /// `handle`, `display_name`, `bio`, `goal`, `links`, `title`, `legal_notice`.
+    /// `handle`, `display_name`, `bio`, `goal`, `links`, `title`, `legal_notice`, `picture`.
     /// Only this account reads such a value, and with a removed handle the whole profile. Another
     /// value saved in its place is shown at once. The words of a goal are no
-    /// member here: `/payments/goal` answers and replaces them.
+    /// member here: `/payments/goal` answers and replaces them. A removed
+    /// picture is no longer answered to anybody. Another one takes its place at
+    /// `PUT /media/pictures/{account}`.
     pub removed_fields: Vec<RemovedFieldView>,
 }
 
-fn profile_view(profile: Profile) -> ProfileView {
+fn profile_view(profile: Profile, picture: Option<String>) -> ProfileView {
     ProfileView {
+        picture,
         account: text::hex(profile.account.as_bytes()),
         links: profile.links(),
         title: profile.title,
@@ -304,14 +317,34 @@ fn profile_view(profile: Profile) -> ProfileView {
     }
 }
 
-fn own_view(own: OwnProfile) -> OwnProfileView {
+/// The answer to a read of one profile, with its picture.
+async fn shown(state: &AppState, profile: Profile) -> Result<Json<ProfileView>, Failure> {
+    let mut conn = state.pool().acquire().await?;
+    let pictures = shown_pictures(state, &mut conn, &[profile.account]).await;
+    let picture = pictures.map_err(lookup_failure)?.remove(&profile.account);
+    Ok(Json(profile_view(profile, picture)))
+}
+
+async fn own_view(state: &AppState, own: OwnProfile) -> Result<OwnProfileView, Failure> {
     let OwnProfile {
         profile,
         next_handle_change_at,
         held,
-        removed,
+        mut removed,
     } = own;
-    OwnProfileView {
+    let mut picture = None;
+    if let Some(pictures) = state.page_pictures() {
+        let mut conn = state.pool().acquire().await?;
+        let of_page = pictures.held(&mut conn, &[profile.account]).await;
+        for of_page in of_page.map_err(lookup_failure)? {
+            match of_page.removed_by {
+                Some(case_id) => removed.push((ProfileField::Picture, case_id.to_vec())),
+                None => picture = Some(of_page.picture.to_text()),
+            }
+        }
+    }
+    Ok(OwnProfileView {
+        picture,
         account: text::hex(profile.account.as_bytes()),
         links: profile.links(),
         title: profile.title,
@@ -336,7 +369,7 @@ fn own_view(own: OwnProfile) -> OwnProfileView {
                 case_id: text::hex(&case_id),
             })
             .collect(),
-    }
+    })
 }
 
 fn field_refusal(error: FieldError) -> Failure {
@@ -478,7 +511,7 @@ async fn put_own(
     let account = signed.caller().account();
     let (saved, own) =
         store::put(state.pool(), standing(&state)?, &account, &new, &shared.env).await?;
-    let view = own_view(own);
+    let view = own_view(&state, own).await?;
     Ok(match saved {
         Saved::Created => {
             let location = HeaderValue::from_str(&format!("/profiles/{}", view.handle))
@@ -532,10 +565,10 @@ async fn get_own(
     signed: SignedRequest,
 ) -> Result<Json<OwnProfileView>, Failure> {
     let account = signed.caller().account();
-    store::own(state.pool(), standing(&state)?, &account, &shared.env)
+    let own = store::own(state.pool(), standing(&state)?, &account, &shared.env)
         .await?
-        .map(|own| Json(own_view(own)))
-        .ok_or_else(Failure::not_found)
+        .ok_or_else(Failure::not_found)?;
+    Ok(Json(own_view(&state, own).await?))
 }
 
 /// Delete your profile.
@@ -583,7 +616,7 @@ async fn delete_own(
     signed: SignedRequest,
 ) -> Result<StatusCode, Failure> {
     let account = signed.caller().account();
-    if store::delete(state.pool(), standing(&state)?, &account, &shared.env).await? {
+    if store::delete(&state, standing(&state)?, &account, &shared.env).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(Failure::not_found())
@@ -635,10 +668,10 @@ async fn by_handle(
     let Ok(handle) = Handle::parse(&handle) else {
         return Err(Failure::not_found());
     };
-    store::by_handle(state.pool(), standing(&state)?, &reader, &handle)
+    let profile = store::by_handle(state.pool(), standing(&state)?, &reader, &handle)
         .await?
-        .map(|profile| Json(profile_view(profile)))
-        .ok_or_else(Failure::not_found)
+        .ok_or_else(Failure::not_found)?;
+    shown(&state, profile).await
 }
 
 /// Read a profile by account.
@@ -691,10 +724,10 @@ async fn by_account(
     let refused = || Failure::refuse(Code::Malformed, "An account id is 32 lowercase hex digits.");
     let account = path_text(account, refused)?;
     let account = text::parse_account(&account).ok_or_else(refused)?;
-    store::by_account(state.pool(), standing(&state)?, &reader, &account)
+    let profile = store::by_account(state.pool(), standing(&state)?, &reader, &account)
         .await?
-        .map(|profile| Json(profile_view(profile)))
-        .ok_or_else(Failure::not_found)
+        .ok_or_else(Failure::not_found)?;
+    shown(&state, profile).await
 }
 
 /// The text of a path parameter. A parameter that is not UTF-8 is the

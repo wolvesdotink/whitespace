@@ -95,7 +95,7 @@
 //! [`read_clock`].
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AccountStanding, ProfileField, ProfileWords, Reader, Standing, publish};
+use ws_core::{AccountStanding, AppState, ProfileField, ProfileWords, Reader, Standing, publish};
 use ws_protocol::AccountId;
 
 use crate::env::Env;
@@ -245,7 +245,7 @@ impl NewProfile {
             ProfileField::Handle => self.handle.is_some(),
             ProfileField::DisplayName => self.display_name.is_some(),
             ProfileField::Bio => self.bio.is_some(),
-            ProfileField::Goal => false,
+            ProfileField::Goal | ProfileField::Picture => false,
             ProfileField::Links => self.links.is_some(),
             ProfileField::Title => self.title.is_some(),
             ProfileField::LegalNotice => self.legal_notice.is_some(),
@@ -264,15 +264,16 @@ pub(crate) enum Saved {
     Unchanged,
 }
 
-fn lookup_failure(error: ws_core::LookupError) -> Failure {
+pub(crate) fn lookup_failure(error: ws_core::LookupError) -> Failure {
     match error {
         ws_core::LookupError::Database(err) => Failure::Database(err),
         ws_core::LookupError::Internal(what) => Failure::Internal(what),
-        // The account standing signs nothing and has no work limit.
+        // Neither the account standing nor a lookup of pictures signs
+        // anything or has a work limit.
         ws_core::LookupError::HubKeyUnusable(_) => {
-            Failure::Internal("an account standing lookup found a hub key unusable")
+            Failure::Internal("a lookup found a hub key unusable")
         }
-        ws_core::LookupError::Busy => Failure::Internal("an account standing lookup was busy"),
+        ws_core::LookupError::Busy => Failure::Internal("a lookup was busy"),
     }
 }
 
@@ -977,8 +978,8 @@ fn removed_refusal(field: ProfileField) -> Failure {
             "A moderation decision removed this display name. Choose another one.",
             Field::DisplayName,
         ),
-        // No request to this module names a goal.
-        ProfileField::Bio | ProfileField::Goal => (
+        // No request to this module names a goal or a picture.
+        ProfileField::Bio | ProfileField::Goal | ProfileField::Picture => (
             Code::ValueRemoved,
             "A moderation decision removed this bio. Write another one, or none.",
             Field::Bio,
@@ -1281,16 +1282,16 @@ fn publish_failed(error: ws_core::Error) -> Failure {
 }
 
 /// Deletes the profile of `account` and holds its handle for the account
-/// for [`HOLD_SECS`], as a handle change would. Publishes
+/// for [`HOLD_SECS`], as a handle change would. Ends its picture and publishes
 /// `profiles.profile_deleted` in the same transaction. Returns `false` if
 /// the account has no profile.
 pub(crate) async fn delete(
-    pool: &PgPool,
+    state: &AppState,
     standing: &dyn AccountStanding,
     account: &AccountId,
     env: &Env,
 ) -> Result<bool, Failure> {
-    let mut tx = begin(pool).await?;
+    let mut tx = begin(state.pool()).await?;
     lock_standing(&mut tx, standing, account).await?;
     if lock_account(&mut tx, account, false).await?.is_none() {
         return Ok(false);
@@ -1308,6 +1309,10 @@ pub(crate) async fn delete(
         .execute(&mut *tx)
         .await?;
     hold(&mut tx, &profile.handle, now).await?;
+    if let Some(pictures) = state.page_pictures() {
+        let ended = pictures.end(&mut tx, account).await;
+        ended.map_err(lookup_failure)?;
+    }
     publish(
         &mut tx,
         &ProfileDeleted {

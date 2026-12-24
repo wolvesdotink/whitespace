@@ -10,6 +10,7 @@ import { BylineView } from "../page/Timeline";
 import type { AccountApi, SearchOrder } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
+import { pictureOf } from "../state/pictures";
 import { type SearchText, useFoundList } from "../state/useFoundList";
 import type { FoundProject } from "./api";
 import { projectPageHref } from "./routes";
@@ -53,7 +54,7 @@ export function FoundProjects({ api, search }: { api: AccountApi; search: Search
 }
 
 /** The way to the page of a project, whose description tells it from others of its name. */
-function FoundPanel({ id, name, description }: FoundProject) {
+function FoundPanel({ id, name, description, picture }: FoundProject) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   const what = intl.formatMessage({ id: "people.project" });
@@ -62,6 +63,7 @@ function FoundPanel({ id, name, description }: FoundProject) {
       <BylineView
         byline={{
           name,
+          ...pictureOf(id, picture),
           open: {
             label: intl.formatMessage({ id: "people.openPage" }, { name: isolate(name), what }),
             ...linkTo(projectPageHref(id)),

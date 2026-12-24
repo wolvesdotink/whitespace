@@ -7,6 +7,7 @@ import { RequestLists } from "../collaborations/requests";
 import { type Device, type DeviceList, devicesList } from "../devices/devices";
 import { ReplacementStore } from "../devices/replacement";
 import type { SeenUntil } from "../feed/rules";
+import type { Pictured, PublicWords } from "../members/api";
 import { VOICES_OFFERED } from "../members/offered";
 import { ConversationStore } from "../messages/store";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
@@ -37,6 +38,7 @@ import { LikedStories } from "./likedStories";
 import { LikeStore, postLikes } from "./likes";
 import { NodeChoices } from "./nodeChoices";
 import { type Page, PagedList, type PageReader } from "./pagedList";
+import { picturesFor } from "./pictures";
 import { SeenStore } from "./seen";
 import { StoryDraftStore } from "./storyDraft";
 import { StoryRowStore } from "./storyRow";
@@ -45,7 +47,12 @@ import { StoryRowStore } from "./storyRow";
 export type Byline =
   | { readonly kind: "profile"; readonly profile: PublicProfile }
   /** An organisation, by its public page. */
-  | { readonly kind: "organisation"; readonly id: string; readonly name: string }
+  | {
+      readonly kind: "organisation";
+      readonly id: string;
+      readonly name: string;
+      readonly picture: string | null;
+    }
   /** The hub serves neither a profile nor a public page for the account. */
   | { readonly kind: "none" }
   /** The lookup failed, or the post did not verify, so its author is not known. */
@@ -282,6 +289,7 @@ export function storesFor(api: AccountApi): AccountStores {
  */
 export function endStores(api: AccountApi): void {
   const ended = stores.get(api);
+  picturesFor(api).end();
   ended?.images.end();
   ended?.seen.end();
   ended?.draft.end();
@@ -384,7 +392,8 @@ export async function readByline(
   if (!organisations || api.account === null) return { ok: true, value: { kind: "none" } };
   const page = await api.organisations.readFound(account);
   if (page.ok) {
-    return { ok: true, value: { kind: "organisation", id: account, name: page.value.name } };
+    const { name, picture = null } = page.value;
+    return { ok: true, value: { kind: "organisation", id: account, name, picture } };
   }
   return pageRefusal(page.problem) === "not_found" ? { ok: true, value: { kind: "none" } } : page;
 }
@@ -412,8 +421,8 @@ export async function bylinesOf(
 export type Person = {
   readonly id: string;
   readonly byline: Byline;
-  /** Of an organisation or project: its name, or null when the hub did not give it. */
-  readonly page?: { readonly kind: PageKind; readonly name: string | null };
+  /** Of an organisation or project: its name, or null when the hub did not give it, and its picture. */
+  readonly page?: { readonly kind: PageKind; readonly name: string | null } & Pictured;
 };
 
 /** Reads the profile of each account of a page for its row, or the public page of an organisation or project. */
@@ -430,23 +439,24 @@ export async function peopleOf(
   accounts: readonly string[],
   pages: ReadonlyMap<string, PageKind>,
 ): Promise<Person[]> {
-  const names = new Map<string, string>();
+  const read = new Map<string, PublicWords>();
   const [bylines] = await Promise.all([
     bylinesOf(
       api,
       accounts.filter((account) => !pages.has(account)),
     ),
     inBatches([...pages], LOOKUPS_AT_ONCE, async ([id, kind]) => {
-      const read = await api[`${kind}s`].readPublicPage(id);
-      if (read.ok) names.set(id, read.value.name);
+      const answer = await api[`${kind}s`].readPublicPage(id);
+      if (answer.ok) read.set(id, answer.value);
     }),
   ]);
   return accounts.map((account): Person => {
     const kind = pages.get(account);
+    const { name = null, picture = null } = read.get(account) ?? {};
     return {
       id: account,
       byline: bylines.get(account) ?? { kind: "unknown" },
-      ...(kind !== undefined && { page: { kind, name: names.get(account) ?? null } }),
+      ...(kind !== undefined && { page: { kind, name, picture } }),
     };
   });
 }

@@ -1,6 +1,7 @@
-//! The media section of the account export: the account's storage node, and
-//! every manifest the hub accepted for the account, by manifest id. The
-//! format is in the crate README.
+//! The media section of the account export: the account's storage node, the
+//! pictures of its page and those it set for other pages, and every manifest
+//! the hub accepted for the account, by manifest id. The format is in the
+//! crate README.
 
 use serde_json::json;
 use sqlx::PgConnection;
@@ -8,7 +9,7 @@ use ws_core::{AccountExport, AccountStanding, BlockCheck, ExportError, ExportFut
 use ws_protocol::AccountId;
 
 use crate::error::Failure;
-use crate::store::{self, ExportRow, nodes};
+use crate::store::{self, ExportRow, nodes, pictures};
 use crate::text;
 
 fn export_error(failure: Failure) -> ExportError {
@@ -67,6 +68,19 @@ async fn write(
     if let Some(data) = node(conn, account).await.map_err(export_error)? {
         sink.record("node", &data).await?;
     }
+    let pictures = pictures::export(conn, account)
+        .await
+        .map_err(export_error)?;
+    for (page, picture, set_at, ended, removed) in pictures {
+        let data = json!({
+            "page": text::hex(&page),
+            "content_id": text::hex(&picture),
+            "set_at": set_at,
+            "ended": ended,
+            "removed": removed,
+        });
+        sink.record("picture", &data).await?;
+    }
     let mut after = None;
     loop {
         let page = store::export_page(conn, account, after.as_ref())
@@ -86,7 +100,8 @@ async fn write(
     Ok(())
 }
 
-/// Writes the account's node, then its manifests by manifest id.
+/// Writes the account's node, its pictures in the order it set them, then its
+/// manifests by manifest id.
 pub(crate) struct MediaExport;
 
 impl AccountExport for MediaExport {

@@ -199,7 +199,14 @@ pub(crate) fn statement_view(statement: store::Statement) -> Statement {
         project,
         request,
         withheld_nothing: outcome == Outcome::Removed && !decided.withheld.any,
-        withheld_fields: decided.withheld.fields,
+        withheld_fields: match statement.content.named {
+            Named::Page { .. } => decided.decision.fields,
+            Named::Post(_)
+            | Named::Comment { .. }
+            | Named::Story(_)
+            | Named::Profile(_)
+            | Named::Request { .. } => decided.withheld.fields,
+        },
         outcome,
         reach: decided.reach,
         ends_at: decided.ends_at,

@@ -165,7 +165,7 @@ pub(super) async fn list_organisations_of(
         limit,
     )
     .await?;
-    Ok(found(page))
+    found(&state, page).await
 }
 
 /// Hide your membership.

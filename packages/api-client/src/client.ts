@@ -94,6 +94,7 @@ interface UntypedOptions {
 interface OperationEntry {
   readonly signed: boolean;
   readonly pass?: true;
+  readonly sends?: "bytes";
   readonly success: Readonly<Record<string, "json" | "sealed" | "bytes" | "none">>;
 }
 
@@ -300,6 +301,7 @@ function prepare(
   base: { origin: string; path: string },
   template: string,
   options: UntypedOptions | undefined,
+  sends: "bytes" | undefined,
 ): Prepared | ApiError {
   const input = options ?? {};
   const pathValues = input.path;
@@ -337,10 +339,13 @@ function prepare(
     return new ApiRequestError("path_changed");
   }
 
-  // The body is serialised once. These bytes are what the signer gets a copy
+  // The body is serialised or copied once. These bytes are what the signer gets a copy
   // of and what fetch sends.
   let body: Uint8Array<ArrayBuffer> | undefined;
-  if (bodyValue !== undefined) {
+  if (sends === "bytes") {
+    if (!(bodyValue instanceof Uint8Array)) return new ApiRequestError("invalid_body");
+    body = Uint8Array.from(bodyValue);
+  } else if (bodyValue !== undefined) {
     let json: string | undefined;
     try {
       json = JSON.stringify(bodyValue);
@@ -459,7 +464,7 @@ function clientOver<S>(config: ApiClientConfig, operations: OperationTable): Api
     // before anything is signed or sent, the fetch of a reading pass included.
     let prepared: Prepared | ApiError;
     try {
-      prepared = prepare(base, template, options);
+      prepared = prepare(base, template, options, entry.sends);
     } catch {
       return failure(new ApiRequestError("invalid_options"));
     }
@@ -473,7 +478,7 @@ function clientOver<S>(config: ApiClientConfig, operations: OperationTable): Api
   }
 
   async function send(
-    { signed, success }: OperationEntry,
+    { signed, sends, success }: OperationEntry,
     method: HttpMethod,
     { url, body, signal, reload, onSealedBytes }: Prepared,
     pass?: string,
@@ -489,7 +494,9 @@ function clientOver<S>(config: ApiClientConfig, operations: OperationTable): Api
     const headers: Record<string, string> = {
       Accept: `${answers}, application/problem+json`,
     };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (body !== undefined) {
+      headers["Content-Type"] = sends === "bytes" ? "application/octet-stream" : "application/json";
+    }
 
     if (signed) {
       if (signer === undefined) return failure(new ApiSignatureError("missing_signer"));

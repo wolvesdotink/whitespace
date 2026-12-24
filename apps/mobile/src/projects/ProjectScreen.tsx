@@ -130,6 +130,7 @@ export function ProjectScreen({ api, id }: { api: AccountApi; id: string }) {
       offers={offers}
       handOver={HAND_OVER}
       note={note}
+      pictured={editsWords}
       editable={(page) =>
         !editsWords(page) ? null : page.isPrivate ? "project.wordsShow" : "organisation.wordsShow"
       }

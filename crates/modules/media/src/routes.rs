@@ -2,8 +2,9 @@
 //! `/media`, and the delist list of a storage provider, at the path of
 //! section 7.1 of `docs/protocol/storage-http.md`.
 //!
-//! Every route under `/media` is signed and acts for the account that
-//! signed, or with the query `organisation` for an organisation's. The hub
+//! Every route under `/media` but the read of a page's picture is signed and
+//! acts for the account that signed, or with the query `organisation` for an
+//! organisation's. The hub
 //! authorizes reading a manifest only for the creating account. The request
 //! signature does not provide transport confidentiality.
 
@@ -34,8 +35,10 @@ use crate::text;
 use crate::video::{ScanState, VIDEO_TYPES};
 
 mod nodes;
+mod pictures;
 
 pub use nodes::{ConnectBody, NodeView, OwnNodeView};
+pub use pictures::PictureView;
 
 /// The largest body the module reads: the JSON of a registration with the
 /// largest envelope the protocol allows, in base64url, and room for the
@@ -43,8 +46,8 @@ pub use nodes::{ConnectBody, NodeView, OwnNodeView};
 /// no body.
 pub const BODY_LIMIT_BYTES: usize = MAX_ENVELOPE_LEN.div_ceil(3) * 4 + 64;
 
-/// `Cache-Control` of every answer of the module. A deleted manifest must
-/// stop being served at once, so no cache may keep one.
+/// `Cache-Control` of every answer of the module but the picture of a page. A
+/// deleted manifest must stop being served at once, so no cache may keep one.
 pub const NO_STORE: &str = "no-store";
 
 /// What every handler needs besides the app state.
@@ -64,6 +67,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         ))
         .routes(limited(LimitClass::AccountRead, routes!(get_manifest)))
         .merge(nodes::router())
+        .merge(pictures::router())
         .routes(limited(LimitClass::MediaManifest, routes!(put_scan)))
         .routes(limited(LimitClass::AccountRead, routes!(get_scan)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
@@ -78,10 +82,11 @@ pub(crate) fn delist_router() -> OpenApiRouter<AppState> {
         .layer(map_response(no_store))
 }
 
+/// Sets `no-store` on an answer that says nothing of caches itself.
 async fn no_store(mut response: Response) -> Response {
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static(NO_STORE));
+    let headers = response.headers_mut();
+    let unset = headers.entry(header::CACHE_CONTROL);
+    unset.or_insert(HeaderValue::from_static(NO_STORE));
     response
 }
 

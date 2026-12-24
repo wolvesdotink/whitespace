@@ -86,7 +86,9 @@ function StatementPanel({
   const own = statementText(entry.statement);
   const text = organisation === undefined ? own : inVoice(own);
   const date = new Date(entry.statement.decided_at * 1000);
-  const ofComment = removedContent(entry.statement) === "comment";
+  const removed = removedContent(entry.statement);
+  const ofComment = removed === "comment";
+  const page = entry.statement.organisation ?? entry.statement.project;
   return (
     <Panel gap="md" testID="statement">
       <Text variant="title" level={2}>
@@ -110,10 +112,14 @@ function StatementPanel({
           removed={entry.statement.withheld_fields ?? []}
         />
       )}
-      {entry.statement.organisation != null && (
-        <RemovedPage words={entry.statement.organisation} notice />
-      )}
-      {entry.statement.project != null && <RemovedPage words={entry.statement.project} />}
+      {page != null &&
+        (removed === "picture" ? (
+          <Text>
+            {intl.formatMessage({ id: "statements.pictureOf" }, { name: isolate(page.name) })}
+          </Text>
+        ) : (
+          <RemovedPage words={page} notice={removed === "organisation"} />
+        ))}
       {entry.statement.request != null && (
         <RemovedRequest words={entry.statement.request} voice={organisation !== undefined} />
       )}
@@ -171,6 +177,8 @@ function RemovedProfile({
   removed: NonNullable<Statement["withheld_fields"]>;
 }) {
   const intl = useIntl();
+  // The words say nothing about a picture.
+  if (removed.length === 1 && removed.includes("picture")) return null;
   const shows = (field: (typeof removed)[number]) =>
     removed.length === 0 || removed.includes(field);
   return (
@@ -194,10 +202,10 @@ function RemovedProfile({
 /** The reported words of a page, whatever it says by now, and for an organisation that its legal `notice` is left out. */
 function RemovedPage({
   words,
-  notice = false,
+  notice,
 }: {
   words: NonNullable<Statement["organisation"]>;
-  notice?: boolean;
+  notice: boolean;
 }) {
   const intl = useIntl();
   return (

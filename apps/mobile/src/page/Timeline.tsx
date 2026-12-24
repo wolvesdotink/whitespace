@@ -1,5 +1,4 @@
 import {
-  Avatar,
   EmptyState,
   excerptOf,
   type IconName,
@@ -43,8 +42,10 @@ import { useTabBarSpace } from "../navigation/useTabBarSpace";
 import { RecordingPlayer } from "../player/RecordingPlayer";
 import type { PostRecording } from "../player/read";
 import type { ImageStore } from "../state/images";
+import type { PagePicture } from "../state/pictures";
 import { controlBeside, feedMove } from "./feedKeys";
 import { useLatest } from "./LikeControl";
+import { PageAvatar } from "./PageAvatar";
 import { PostImages } from "./PostImages";
 import { UnsupportedCard } from "./UnsupportedCard";
 
@@ -52,6 +53,7 @@ import { UnsupportedCard } from "./UnsupportedCard";
 export type TimelineByline = {
   /** The display name, or a translated stand-in when there is none. */
   readonly name: string;
+  readonly picture?: PagePicture;
   /** `@handle`, already formatted, if the author has one. */
   readonly handle?: string;
   /** Opens the author's page. Without it the line is plain text. */
@@ -795,14 +797,14 @@ function PostEntry({
 }
 
 /**
- * The author of a post: initials, the name and the handle, each its own
+ * The author of a post: the picture, the name and the handle, each its own
  * line so a right-to-left name keeps its direction. The name and the handle
  * are a link to the author's page when there is one, with a target of at
- * least 44 pt. The initials sit beside the link, not in it: they are drawn
- * text that screen readers skip, and inside the link they would be part of
+ * least 44 pt. The picture sits beside the link, not in it: the initials in
+ * its place are drawn text that screen readers skip, and inside the link they would be part of
  * its visible label but not of its name (WCAG 2.5.3, label in name).
  *
- * A tap on the initials opens the page too, since a person aims there first.
+ * A tap on the picture opens the page too, since a person aims there first.
  * That press is for the finger only: hidden from assistive technology, out
  * of the Tab order on the web, and no accessibility element on iOS, so the
  * link stays the one control a screen reader or the keyboard finds.
@@ -831,7 +833,7 @@ export function BylineView({ byline }: { byline: TimelineByline }) {
       }}
     >
       {byline.open === undefined ? (
-        <Avatar name={byline.name} />
+        <PageAvatar name={byline.name} picture={byline.picture} />
       ) : (
         <Pressable
           testID="byline-avatar"
@@ -841,7 +843,7 @@ export function BylineView({ byline }: { byline: TimelineByline }) {
           focusable={false}
           tabIndex={-1}
         >
-          <Avatar name={byline.name} />
+          <PageAvatar name={byline.name} picture={byline.picture} />
         </Pressable>
       )}
       {byline.open === undefined ? (

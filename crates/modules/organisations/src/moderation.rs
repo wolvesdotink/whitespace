@@ -3,13 +3,14 @@
 
 use sqlx::PgConnection;
 use ws_core::{
-    AccountStanding, HeldPage, LookupError, LookupFuture, PageKind, PageStanding, PageWords, Pages,
-    PublishedPages,
+    AccountStanding, ActingRole, ActsFor, HeldPage, LookupError, LookupFuture, PageKind,
+    PageStanding, PageWords, Pages, PublishedPages,
 };
 use ws_protocol::AccountId;
 
 use crate::error::Failure;
 use crate::store::{Organisation, ROLE_OWNER, id, load, membership, with_open_owner};
+use crate::voice::Roles;
 
 /// The module's [`PublishedPages`] and [`Pages`], with the standing of
 /// the owners.
@@ -243,6 +244,23 @@ impl Pages for OrganisationRecords {
         Box::pin(async move {
             let member = membership(conn, page.as_bytes(), person).await;
             Ok(member.map_err(lookup_error)?.is_some())
+        })
+    }
+
+    fn edited_by<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        page: &'a AccountId,
+        person: &'a AccountId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            // A stranger waits for nobody and locks nothing.
+            Ok(Roles
+                .holds_role(conn, person, page, ActingRole::Admin)
+                .await?
+                && Roles
+                    .acts_for(conn, person, page, ActingRole::Admin)
+                    .await?)
         })
     }
 }

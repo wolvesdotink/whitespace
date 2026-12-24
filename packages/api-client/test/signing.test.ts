@@ -38,6 +38,19 @@ describe("signed requests", () => {
     expect(Buffer.from(expected).includes(Buffer.from([0xc3, 0xbc]))).toBe(true);
   });
 
+  test("a picture is signed and sent as its own bytes", async () => {
+    const { fetch, sent, sentBodies } = fakeFetch(() => json(200, { picture: "aa" }));
+    const { signer, inputs } = recordingSigner();
+    const client = createApiClient({ baseUrl, fetch, signer });
+
+    const body = Uint8Array.of(0xff, 0xd8, 0x00, 0xff);
+    await client.put("/media/pictures/{page}", { path: { page: account }, body });
+
+    expect(inputs[0]?.body).toEqual(body);
+    expect(sentBodies[0]).toEqual(body);
+    expect(sent[0]?.init.headers).toMatchObject({ "Content-Type": "application/octet-stream" });
+  });
+
   test("a request without a body signs zero bytes and sends no body", async () => {
     const { fetch, sent } = fakeFetch(() =>
       json(200, { account, root_key: "x", devices: [], revocations: [] }),

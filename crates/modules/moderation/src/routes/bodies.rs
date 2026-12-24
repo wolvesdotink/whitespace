@@ -499,6 +499,21 @@ pub struct CaseProfile {
     /// The fields of `now` that a removal withholds, so that only the owner
     /// reads them.
     pub withheld_fields: Vec<ProfileField>,
+    /// The picture of its page.
+    pub pictures: CasePictures,
+}
+
+/// The picture of the page a case names, by content id. The bytes of both are
+/// at `GET /moderation/cases/{case_id}/images/{content_id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CasePictures {
+    /// The one the page showed when the case opened, which the case is about.
+    /// Null without one.
+    pub reported: Option<String>,
+    /// The one the page has now, also a removed one. Null without one.
+    pub now: Option<String>,
+    /// Whether a removal withholds `now`.
+    pub removed: bool,
 }
 
 /// Who reads the page of the organisation or the project a case names now.
@@ -527,6 +542,8 @@ pub struct CaseOrganisation {
     pub reported: PageWords,
     /// What its page says now, null when gone.
     pub now: Option<PageWords>,
+    /// The picture of its page.
+    pub pictures: CasePictures,
 }
 
 /// The project a case names, as [`CaseOrganisation`] an organisation. Its
@@ -541,6 +558,8 @@ pub struct CaseProject {
     pub reported: PageWords,
     /// What its page says now, null when gone.
     pub now: Option<PageWords>,
+    /// The picture of its page.
+    pub pictures: CasePictures,
 }
 
 /// Where the request to work together that a case names stands now.
@@ -770,7 +789,7 @@ pub struct NewRemoval {
     /// removal. Absent means false.
     #[serde(default)]
     pub terrorist: bool,
-    /// For a profile only, and then required: the fields at fault, as a
+    /// For a profile, and then required, or a page: the fields at fault, as a
     /// case's removal names them.
     #[serde(default)]
     pub fields: Vec<ProfileField>,
@@ -882,10 +901,12 @@ pub struct NewDecision {
     /// account stays open.
     #[serde(default)]
     pub close_account: Option<Closing>,
-    /// For the removal of a profile only, and then required: the fields at
+    /// For the removal of a profile, and then required: the fields at
     /// fault. The hub withholds each that still says what the case is about,
     /// and with the handle the whole profile. A profile without a bio, a goal,
-    /// links, a title or a legal notice has none to name.
+    /// links, a title, a legal notice or a picture has none to name. For the
+    /// removal of a page of an organisation or a project: only `picture`, which
+    /// removes that alone, or nothing for the whole page.
     #[serde(default)]
     pub fields: Vec<ProfileField>,
     /// For `no_action` only: the reports that are manifestly unfounded, by
@@ -922,13 +943,14 @@ pub struct DecisionView {
     /// fields all said other words by then. A removal that withheld nothing
     /// delisted nothing either.
     pub withheld: bool,
-    /// For the removal of a profile only: the fields it names, in the order
+    /// For the removal of a profile: the fields it names, in the order
     /// `handle`, `display_name`, `bio`, `goal`, `links`, `title`,
-    /// `legal_notice`. Absent for every other decision.
+    /// `legal_notice`, `picture`. For the removal of the picture of a page
+    /// alone `picture`. Absent for every other decision.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<ProfileField>,
     /// Those of `fields` it withheld: the ones the profile still had the
-    /// words of. Absent when it withheld none.
+    /// words or the picture of. Absent when it withheld none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub withheld_fields: Vec<ProfileField>,
     /// The moderator's explanation.
@@ -1024,9 +1046,10 @@ pub struct Statement {
     /// it withheld something.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub withheld_nothing: bool,
-    /// For a profile only: the fields whose words the decision removed.
-    /// Absent when it removed none, because the profile said other words in
-    /// each of them by then.
+    /// For a profile: the fields the decision removed. Absent when it removed
+    /// none, because the profile said other words in each of them by then. For
+    /// the page of an organisation or a project: `picture` if the decision is
+    /// about that alone, also when it withheld nothing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub withheld_fields: Vec<ProfileField>,
     /// What was decided.

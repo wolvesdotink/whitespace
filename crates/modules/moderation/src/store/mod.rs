@@ -13,7 +13,8 @@
 //! 3. the comment's row, through [`ws_core::PublishedComments`], or the
 //!    account's row of the profiles module and the row of the profile's
 //!    handle, through [`ws_core::PublishedProfiles`], or the organisation's
-//!    row, through [`ws_core::PublishedPages`], or the row of a request to work
+//!    row, through [`ws_core::PublishedPages`], each before the row of its
+//!    picture, through [`ws_core::PagePictures`], or the row of a request to work
 //!    together, through [`ws_core::CollaborationRequests`]: shared for a report,
 //!    exclusive to withhold or lift;
 //! 4. the rows of the media module's delist list of the post or the story,
@@ -39,7 +40,7 @@
 //! | [`complain_with_code`] | 7, by inserting it |
 //! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 3 alone for an organisation, whose case names no author; for a comment, a story, a profile or an organisation 5 the contested case; 4, 5 the removal's case, 6 its reports and those of the contested case at once; 7; of 8 the suspension alone, for the author's; without a removal, 6 the reports it lifts a mark of, which nobody holds who waits for this complaint's row; 9 |
 //! | [`end_suspension`] | 5 with its decision; 7 the author's, shared; 8; 9 |
-//! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_manifest`], [`read_case_profile`], [`read_case_page`], [`read_case_request`] | 9 |
+//! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_media`], [`read_case_profile`], [`read_case_page`], [`read_case_request`] | 9 |
 //! | [`publish_year`] | the year's row, by inserting it; 9 |
 //! | [`unlink`], one batch | 5, or 6, or 7, or rows of decisions, by case id |
 //! | [`clear_contacts`], one batch | 6 |
@@ -80,8 +81,9 @@
 //! looks once, and the stories module's removal of ended stories, which
 //! asks [`needed`] with the row locked, sees the case. Two reversals
 //! meet as a comment's do. A report holds the profile's words shared from its
-//! look at them on, and those of an organisation's page, so the case it opens
-//! or joins is about the words that stand until the report commits.
+//! look at them on, and those of an organisation's page, and the picture of
+//! both, so the case it opens or joins is about the words and the picture that
+//! stand until the report commits.
 
 mod accounts;
 mod appeals;
@@ -113,9 +115,9 @@ pub(crate) use accounts::{
 };
 pub(crate) use appeals::appeal;
 pub(crate) use cases::{
-    AFTER_URGENT, COMPLAINT_DAYS, NO_DEADLINE, NO_ORDER, Position, needed, queue, read_case,
-    read_case_comment, read_case_manifest, read_case_page, read_case_post, read_case_profile,
-    read_case_request, read_case_story,
+    AFTER_URGENT, COMPLAINT_DAYS, CasePictures, NO_DEADLINE, NO_ORDER, Position, needed,
+    needed_pictures, queue, read_case, read_case_comment, read_case_media, read_case_page,
+    read_case_post, read_case_profile, read_case_request, read_case_story,
 };
 pub(crate) use complaints::{
     ComplaintDecided, ComplaintRuling, Contested, Lodged, complain, complain_with_code,
@@ -384,17 +386,23 @@ pub(crate) struct Content {
     /// once their account was deleted, and for an organisation.
     pub(crate) author: Option<AccountId>,
     pub(crate) named: Named,
+    /// The picture a profile or a page showed when the case opened. `None` for
+    /// one without, for every other content and once the author's account was
+    /// deleted.
+    pub(crate) picture: Option<ContentId>,
 }
 
 impl Content {
     /// What the column `content_id` holds: the id of the content, and for a
-    /// profile or a page the content id of whose it is and its words,
-    /// so that the same words of the same account or organisation are one
-    /// piece of content. `None` for the profile of a deleted account, and for
+    /// profile or a page the content id of whose it is, its words and its
+    /// picture, so that the same words and picture of the same account or
+    /// organisation are one piece of content. `None` for the profile of a deleted account, and for
     /// what it wrote in a request, whose content id is that of the request, its
     /// side and its words: the number of a version is no word, so writing the
     /// same again makes no other piece. No word holds a NUL.
     fn content_id(&self) -> Option<ContentId> {
+        // Without a picture, the id stays what it was before there were any.
+        let picture = self.picture.map(|picture| picture.to_text());
         match (&self.named, &self.author) {
             (Named::Post(id) | Named::Story(id), _) => Some(*id),
             (Named::Comment { comment_id, .. }, _) => Some(*comment_id),
@@ -405,8 +413,13 @@ impl Content {
                 // there were any. The place of a missing one before another is empty.
                 let later = [&words.goal, &words.links, &words.title, &words.legal_notice];
                 texts.extend(later.map(|text| text.as_deref().unwrap_or_default()));
-                while texts.len() > 3 && texts.last() == Some(&"") {
-                    texts.pop();
+                match &picture {
+                    Some(picture) => texts.push(picture),
+                    None => {
+                        while texts.len() > 3 && texts.last() == Some(&"") {
+                            texts.pop();
+                        }
+                    }
                 }
                 Some(words_id(account.as_bytes(), &texts))
             }
@@ -422,10 +435,8 @@ impl Content {
                 ];
                 // Without links, the id stays what it was before there were any.
                 let links = words.links.iter().map(String::as_str);
-                Some(words_id(
-                    id,
-                    &texts.into_iter().chain(links).collect::<Vec<_>>(),
-                ))
+                let texts = texts.into_iter().chain(links).chain(picture.as_deref());
+                Some(words_id(id, &texts.collect::<Vec<_>>()))
             }
             (
                 Named::Request {
@@ -468,7 +479,8 @@ fn words_id(whose: &[u8; 16], texts: &[&str]) -> ContentId {
 macro_rules! content_columns {
     () => {
         "c.kind, c.author, c.content_id, c.post_id, c.handle, c.display_name, c.bio, c.goal, c.links,
-         c.title, c.legal_notice, c.organisation, c.project, c.page, c.request, c.request_words"
+         c.title, c.legal_notice, c.organisation, c.project, c.page, c.request, c.request_words,
+         c.picture"
     };
 }
 use content_columns;
@@ -507,12 +519,12 @@ async fn open_case(
         "INSERT INTO moderation.cases
              (case_id, kind, author, content_id, post_id, state, opened_at, complaint_id,
               handle, display_name, bio, organisation, page, project, sent_at, goal, links,
-              title, started_by, request, request_words, legal_notice)
+              title, started_by, request, request_words, legal_notice, picture)
          VALUES ($1, $2, $3, $4, $5, $6, floor(extract(epoch FROM now()))::bigint, $7,
                  $8, $9, $10, $11, $12, $13,
                  coalesce($14, (SELECT w.sent_at FROM moderation.complaints k
                                 JOIN moderation.cases w USING (case_id)
-                                WHERE k.complaint_id = $7)), $15, $16, $17, $18, $19, $20, $21)
+                                WHERE k.complaint_id = $7)), $15, $16, $17, $18, $19, $20, $21, $22)
          ON CONFLICT (kind, content_id) WHERE state = 'open'
          DO UPDATE SET state = moderation.cases.state
          RETURNING case_id",
@@ -538,6 +550,7 @@ async fn open_case(
     .bind(request)
     .bind(request_words)
     .bind(words.and_then(|words| words.legal_notice.as_ref()))
+    .bind(content.picture.map(|picture| picture.to_bytes()))
     .fetch_one(conn)
     .await?;
     id16(open)
@@ -554,6 +567,7 @@ fn content(row: &PgRow) -> Result<Content, Failure> {
     let content_id: Option<&[u8]> = row.try_get("content_id")?;
     let content_id = content_id.map(id).transpose()?;
     let post_id: Option<&[u8]> = row.try_get("post_id")?;
+    let picture: Option<&[u8]> = row.try_get("picture")?;
     let kind = ContentKind::parse(row.try_get("kind")?);
     let page = |of| {
         let column = match of {
@@ -596,6 +610,7 @@ fn content(row: &PgRow) -> Result<Content, Failure> {
     Ok(Content {
         author: author(row.try_get("author")?)?,
         named,
+        picture: picture.map(id).transpose()?,
     })
 }
 

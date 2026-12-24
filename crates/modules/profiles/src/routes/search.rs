@@ -4,12 +4,12 @@ use axum::Json;
 use axum::extract::{RawQuery, State};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use ws_core::{AppState, Problem, Reader, search_text};
+use ws_core::{AppState, Problem, Reader, search_text, shown_pictures};
 use ws_protocol::identity::CanonicalQuery;
 
 use super::{ProfileView, profile_view, standing};
 use crate::error::{Code, Failure};
-use crate::store::{self, SearchCursor, SearchSort};
+use crate::store::{self, SearchCursor, SearchSort, lookup_failure};
 
 /// A page of search results.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -158,12 +158,19 @@ pub(super) async fn search_profiles(
         limit,
     )
     .await?;
+    let accounts: Vec<_> = profiles.iter().map(|profile| profile.account).collect();
+    let mut conn = state.pool().acquire().await?;
+    let pictures = shown_pictures(&state, &mut conn, &accounts).await;
+    let mut pictures = pictures.map_err(lookup_failure)?;
     Ok(Json(SearchPage {
         profiles: profiles
             .into_iter()
-            .map(|profile| ProfileView {
-                legal_notice: None,
-                ..profile_view(profile)
+            .map(|profile| {
+                let picture = pictures.remove(&profile.account);
+                ProfileView {
+                    legal_notice: None,
+                    ..profile_view(profile, picture)
+                }
             })
             .collect(),
         next_cursor: next.map(|cursor| cursor.encode()),

@@ -15,8 +15,8 @@ use ws_protocol::{ContentId, KeyId, UnixTime};
 
 use super::bodies::{
     AuthorRecord, CaseComment, CaseCommentState, CaseDirectory, CaseList, CaseOrganisation,
-    CaseOrganisationState, CasePost, CasePostState, CaseProfile, CaseProfileState, CaseProject,
-    CaseRequest, CaseRequestState, CaseStory, CaseStoryState, CaseSummary, CaseView,
+    CaseOrganisationState, CasePictures, CasePost, CasePostState, CaseProfile, CaseProfileState,
+    CaseProject, CaseRequest, CaseRequestState, CaseStory, CaseStoryState, CaseSummary, CaseView,
     ComplaintDecisionView, ComplaintList, ComplaintSummary, ComplaintView, Contact, CountedRemoval,
     DecisionView, NewComplaintDecision, NewDecision, NewSuspensionEnd, OtherRead, ReportView,
 };
@@ -341,8 +341,9 @@ pub(super) async fn get_case_post(
     Ok(Json(post))
 }
 
-/// The bytes of an image of the post or the story a case is about, or of an
-/// object the hub derived from its video or sound. Requires `moderate`.
+/// The bytes of an image of the post or the story a case is about, of an
+/// object the hub derived from its video or sound, or of the picture of the
+/// page a case is about. Requires `moderate`.
 ///
 /// Also of one that a removal withholds, that its author deleted or that
 /// ended, whose images storage serves to nobody else. The caller checks the bytes against
@@ -363,7 +364,7 @@ pub(super) async fn get_case_post(
         (status = 400, description = "`malformed`: the case id or the content id does not parse.", body = Problem, content_type = PROBLEM),
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the read's log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
-        (status = 404, description = "`case_not_found`: no case has this id. `image_not_found`: the hub holds no such image and no such derived object of the post or the story the case is about, or delisted it.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no case has this id. `image_not_found`: the hub holds no such image, no such derived object and no such picture of what the case is about, or delisted it.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn get_case_image(
@@ -372,9 +373,13 @@ pub(super) async fn get_case_image(
     staff: StaffRequest<require::Moderate>,
 ) -> Result<CaseMedia, Failure> {
     let bytes = match case_media(&state, path, &staff).await? {
-        (manifests, Some(manifest), image) => {
+        (manifests, Some(manifest), _, image) => {
             manifests.image_for_case(&state, manifest, image).await?
         }
+        (_, None, held, image) if held.hold(&image) => match state.page_pictures() {
+            Some(pictures) => pictures.for_case(&state, image).await?,
+            None => None,
+        },
         _ => None,
     };
     media_answer(bytes, "The hub holds no such image for this case.")
@@ -411,7 +416,7 @@ pub(super) async fn get_case_preview(
     staff: StaffRequest<require::Moderate>,
 ) -> Result<CaseMedia, Failure> {
     let bytes = match case_media(&state, path, &staff).await? {
-        (manifests, Some(manifest), photo) => {
+        (manifests, Some(manifest), _, photo) => {
             manifests.preview_for_case(&state, manifest, photo).await?
         }
         _ => None,
@@ -427,13 +432,21 @@ fn media_answer(bytes: Option<Vec<u8>>, missing: &'static str) -> Result<CaseMed
 }
 
 /// The manifest of the post or the story of the case in `path`, if it has one,
-/// and the content id beside it, once the staff log holds this opening of the
+/// the pictures of its page and the content id beside the case, once the staff log holds this opening of the
 /// case.
 async fn case_media<'a>(
     state: &'a AppState,
     path: Result<Path<(String, String)>, PathRejection>,
     staff: &StaffRequest<require::Moderate>,
-) -> Result<(&'a dyn ManifestRecords, Option<ContentId>, ContentId), Failure> {
+) -> Result<
+    (
+        &'a dyn ManifestRecords,
+        Option<ContentId>,
+        store::CasePictures,
+        ContentId,
+    ),
+    Failure,
+> {
     let malformed = || {
         Failure::refuse(
             Code::Malformed,
@@ -443,16 +456,18 @@ async fn case_media<'a>(
     let Path((case_id, object)) = path.map_err(|_| malformed())?;
     let object = ContentId::from_text(&object).map_err(|_| malformed())?;
     let manifests = wired(state.manifest_records(), "the app has no manifest records")?;
-    let manifest = store::read_case_manifest(
+    let (manifest, held) = store::read_case_media(
         state.pool(),
         staff_log(state)?,
         (posts(state)?, stories(state)?, manifests),
+        state.page_pictures(),
         standing(state)?,
         staff.caller(),
         case_id_of(Ok(Path(case_id)))?,
     )
     .await?;
-    Ok((manifests, manifest.map(|manifest| manifest.id), object))
+    let manifest = manifest.map(|manifest| manifest.id);
+    Ok((manifests, manifest, held, object))
 }
 
 /// The comment a case names. Requires `moderate`.
@@ -633,13 +648,14 @@ pub(super) async fn get_case_profile(
     let profile = store::read_case_profile(
         state.pool(),
         staff_log(&state)?,
-        profiles(&state)?,
+        (profiles(&state)?, state.page_pictures()),
         standing(&state)?,
         staff.caller(),
         case_id_of(case_id)?,
     )
     .await?;
     Ok(Json(CaseProfile {
+        pictures: pictures_view(&profile.pictures),
         account: profile.account.map(|account| hex(account.as_bytes())),
         state: match &profile.now {
             Some(held) if held.withheld.contains(&ProfileField::Handle) => {
@@ -684,10 +700,11 @@ pub(super) async fn get_case_organisation(
     case_id: Result<Path<String>, PathRejection>,
     staff: StaffRequest<require::Moderate>,
 ) -> Result<Json<CaseOrganisation>, Failure> {
-    let (id, reported, now) = store::read_case_page(
+    let (id, reported, now, pictures) = store::read_case_page(
         state.pool(),
         staff_log(&state)?,
         (pages(&state)?, PageOf::Organisation),
+        state.page_pictures(),
         staff.caller(),
         case_id_of(case_id)?,
     )
@@ -695,9 +712,18 @@ pub(super) async fn get_case_organisation(
     Ok(Json(CaseOrganisation {
         organisation_id: hex(&id),
         state: page_state(now.as_ref()),
+        pictures: pictures_view(&pictures),
         reported,
         now: now.map(|held| held.words),
     }))
+}
+
+fn pictures_view(pictures: &store::CasePictures) -> CasePictures {
+    CasePictures {
+        reported: pictures.reported.map(|picture| picture.to_text()),
+        now: pictures.now.map(|held| held.picture.to_text()),
+        removed: pictures.now.is_some_and(|held| held.removed_by.is_some()),
+    }
 }
 
 fn page_state(now: Option<&HeldPage>) -> CaseOrganisationState {
@@ -733,10 +759,11 @@ pub(super) async fn get_case_project(
     case_id: Result<Path<String>, PathRejection>,
     staff: StaffRequest<require::Moderate>,
 ) -> Result<Json<CaseProject>, Failure> {
-    let (id, reported, now) = store::read_case_page(
+    let (id, reported, now, pictures) = store::read_case_page(
         state.pool(),
         staff_log(&state)?,
         (pages(&state)?, PageOf::Project),
+        state.page_pictures(),
         staff.caller(),
         case_id_of(case_id)?,
     )
@@ -744,6 +771,7 @@ pub(super) async fn get_case_project(
     Ok(Json(CaseProject {
         project_id: hex(&id),
         state: page_state(now.as_ref()),
+        pictures: pictures_view(&pictures),
         reported,
         now: now.map(|held| held.words),
     }))
@@ -818,7 +846,9 @@ pub(super) async fn get_case_request(
 /// name, bio, goal, title or legal notice and removed links are shown to their
 /// owner alone, with the handle in place of the name, and with a removed handle
 /// the whole profile is, until its owner saves
-/// another value. A removal of content its author or the account deletion
+/// another value. A removed picture is shown to nobody, and its page does not
+/// take the same bytes again. A removal of a page of an organisation or a
+/// project with `picture` in `fields` removes the picture and leaves the page. A removal of content its author or the account deletion
 /// removed before, of a story that ended, or of fields that say other words
 /// than the case is about still decides the case, and answers `withheld`
 /// false: nothing is withheld or delisted.

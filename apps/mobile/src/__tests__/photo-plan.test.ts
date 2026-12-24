@@ -14,6 +14,8 @@ import {
   matches,
   nearestAspect,
   PICK_MAX_BYTES,
+  PICTURE_MAX_BYTES,
+  PICTURE_SIDES,
   PUBLISH_LONG_SIDE,
   sniff,
   withoutMetadata,
@@ -74,6 +76,16 @@ describe("the limits of the hub's scan", () => {
     const match = /pub const HUB_IMAGE_MAX_BYTES: u64 = (\d+) << (\d+);/.exec(source);
     expect(match).not.toBeNull();
     expect(PICK_MAX_BYTES).toBe(Number(match?.[1]) * 2 ** Number(match?.[2]));
+  });
+
+  it("writes the picture of a page as large as the hub takes it, and no larger", () => {
+    const module = "../../../../crates/modules/media/src/store/pictures.rs";
+    const source = readFileSync(join(__dirname, module), "utf8");
+    const bytes = /const MAX_BYTES: usize = (\d+) \* 1024;/.exec(source);
+    const sides = /const SIDES: .+ = (\d+)\.\.=(\d+);/.exec(source);
+    expect(PICTURE_MAX_BYTES).toBe(Number(bytes?.[1]) * 1024);
+    expect(PICTURE_SIDES[0]).toBe(Number(sides?.[2]));
+    expect(PICTURE_SIDES[1]).toBeGreaterThanOrEqual(Number(sides?.[1]));
   });
 
   it("decodes up to the hub's pixel count and no further", () => {

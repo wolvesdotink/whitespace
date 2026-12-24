@@ -1,10 +1,10 @@
-//! The handlers of an account deletion, of a moderator's removal that
-//! delists the media of a post or a story, and of a deletion that gives up
-//! a manifest.
+//! The handlers of an account deletion, of a project's, of a moderator's
+//! removal that delists the media of a post or a story, and of a deletion that
+//! gives up a manifest.
 
 use ws_core::{
-    AccountDeleted, AppState, Delivery, HandlerError, ManifestReleased, PostRemoved, StoryRemoved,
-    Subscription,
+    AccountDeleted, AppState, Delivery, HandlerError, ManifestReleased, PostRemoved,
+    ProjectDeleted, StoryRemoved, Subscription,
 };
 use ws_protocol::ContentId;
 
@@ -42,6 +42,20 @@ pub(crate) fn erase_on_deletion() -> Subscription {
             store::erase(state.pool(), &account)
                 .await
                 .map_err(handler_error)
+        },
+    )
+}
+
+/// The handler of `projects.deleted`: ends the picture of its page.
+pub(crate) fn end_picture_of_project() -> Subscription {
+    Subscription::new(
+        "end_picture_of_project",
+        |state: AppState, delivery: Delivery<ProjectDeleted>| async move {
+            let page = delivery.event.page();
+            let page = page.ok_or("the deletion event names no project")?;
+            let mut conn = state.pool().acquire().await?;
+            let ended = store::pictures::end(&mut conn, &page).await;
+            ended.map_err(handler_error)
         },
     )
 }

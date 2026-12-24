@@ -1,24 +1,27 @@
 //! [`ManifestRecords`] for other modules: the receipts of the manifests
 //! the hub accepted, the display hints of their images and what the scan
 //! found of their videos and sound; [`ConnectedNodes`], the addresses of the
-//! nodes people connected; and [`MediaDelisting`], the hub's delist list.
+//! nodes people connected; [`PagePictures`], the pictures of pages; and
+//! [`MediaDelisting`], the hub's delist list.
 
 use sqlx::PgConnection;
 use ws_core::{
-    AppState, ConnectedNodes, DerivationView, LookupError, LookupFuture, ManifestReceipt,
-    ManifestRecords, ManifestUsers, MediaDelisting, NodeAddress, ObjectHints, Recording,
+    AppState, ConnectedNodes, DerivationView, HeldPicture, LookupError, LookupFuture,
+    ManifestReceipt, ManifestRecords, ManifestUsers, MediaDelisting, NodeAddress, ObjectHints,
+    PagePictures, Recording,
 };
 use ws_protocol::{AccountId, ContentId, ProviderId};
 
 use crate::error::Failure;
 use crate::hosted::HostedMedia;
 use crate::routes::{derivation_views, directory};
-use crate::store::{self, nodes, photos, preserved, previews};
+use crate::store::{self, nodes, photos, pictures, preserved, previews};
 
-/// The media module's [`ManifestRecords`] and [`ConnectedNodes`]. The
-/// binary puts it into the [`ws_core::AppState`] with
-/// [`with_manifest_records`](ws_core::AppState::with_manifest_records) and
-/// [`with_connected_nodes`](ws_core::AppState::with_connected_nodes).
+/// The media module's [`ManifestRecords`], [`ConnectedNodes`] and
+/// [`PagePictures`]. The binary puts it into the [`ws_core::AppState`] with
+/// [`with_manifest_records`](ws_core::AppState::with_manifest_records),
+/// [`with_connected_nodes`](ws_core::AppState::with_connected_nodes) and
+/// [`with_page_pictures`](ws_core::AppState::with_page_pictures).
 ///
 /// [`lock_manifest`](ManifestRecords::lock_manifest) takes the advisory
 /// lock of the manifest id shared: a registration, a deletion and a
@@ -150,6 +153,73 @@ impl ConnectedNodes for MediaRecords {
         conn: &'a mut PgConnection,
     ) -> LookupFuture<'a, Vec<AccountId>> {
         Box::pin(async move { nodes::uploading_accounts(conn).await.map_err(lookup) })
+    }
+}
+
+impl PagePictures for MediaRecords {
+    fn held<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        pages: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<HeldPicture>> {
+        Box::pin(async move { pictures::held(conn, pages).await.map_err(lookup) })
+    }
+
+    fn lock_shown<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        page: &'a AccountId,
+    ) -> LookupFuture<'a, Option<HeldPicture>> {
+        Box::pin(async move { pictures::lock_shown(conn, page).await.map_err(lookup) })
+    }
+
+    fn withhold<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        page: &'a AccountId,
+        picture: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let withheld = pictures::withhold(conn, page, picture, case_id).await;
+            withheld.map_err(lookup)
+        })
+    }
+
+    fn lift<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        page: &'a AccountId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move { pictures::lift(conn, page, case_id).await.map_err(lookup) })
+    }
+
+    fn end<'a>(&'a self, conn: &'a mut PgConnection, page: &'a AccountId) -> LookupFuture<'a, ()> {
+        Box::pin(async move { pictures::end(conn, page).await.map_err(lookup) })
+    }
+
+    fn keep<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        picture: &'a ContentId,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move { pictures::keep(conn, picture, case_id).await.map_err(lookup) })
+    }
+
+    fn for_case<'a>(
+        &'a self,
+        state: &'a AppState,
+        picture: ContentId,
+    ) -> LookupFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let Some(hosted) = state.extension::<HostedMedia>() else {
+                return Ok(None);
+            };
+            let bytes = pictures::for_case(state.pool(), hosted, picture).await;
+            bytes.map_err(lookup)
+        })
     }
 }
 
