@@ -554,6 +554,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "money.give.tabTitle" }) }}
         />
         <Stack.Screen
+          name="support-platform"
+          options={{ title: intl.formatMessage({ id: "money.platform.title" }) }}
+        />
+        <Stack.Screen
           name="new-story"
           options={{ title: intl.formatMessage({ id: "storyWriter.title" }) }}
         />

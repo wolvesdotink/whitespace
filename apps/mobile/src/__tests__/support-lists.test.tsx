@@ -84,6 +84,7 @@ it("saves a receipt with the words it shows, for a payment that arrived and no o
       { state: "ended", paid_at: null, commission: null },
       { state: "given_back", gone_back: "bank", recipient: null },
       { gone_back: "operator", recipient: "c".repeat(32) },
+      { platform: true, recipient: null, commission: 0 },
     ),
   );
   jest.spyOn(Date, "now").mockReturnValue((NOON + 3 * 86_400) * 1000);
@@ -113,6 +114,7 @@ it("saves a receipt with the words it shows, for a payment that arrived and no o
   for (const [at, to] of [
     [2, /A gift to an account that is deleted now\./],
     [3, /A gift to .?Unnamed account \(c{32}\)/],
+    [4, /2027Whitespace.*It goes towards what Whitespace costs.*A gift to Whitespace\./],
   ] as const) {
     await fireEvent.press(within(await row(at)).getByRole("button", receipt));
     expect(await row(at)).toHaveTextContent(to);

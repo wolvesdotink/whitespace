@@ -76,14 +76,15 @@ export function PaymentPart({ api, id }: { api: AccountApi; id: string }) {
   const open = held?.state === "open";
   const over = open && (closed || isOver(held));
   const recipient = held?.recipient ?? null;
+  const name = held?.platform
+    ? intl.formatMessage({ id: "money.platform.name" })
+    : held?.name && isolate(held.name);
   const price = held && euros(intl, held.amount);
   return (
     <Panel gap="lg" testID="payment">
       {held !== null && (
         <Text variant="title" level={2}>
-          {held.name
-            ? intl.formatMessage({ id: "money.payment.to" }, { price, name: isolate(held.name) })
-            : price}
+          {name ? intl.formatMessage({ id: "money.payment.to" }, { price, name }) : price}
         </Text>
       )}
       {answer === null ? (
@@ -100,7 +101,7 @@ export function PaymentPart({ api, id }: { api: AccountApi; id: string }) {
         <ProblemNotice problem={answer.problem} />
       )}
       {problem !== null && <ProblemNotice problem={problem} />}
-      {open && !over && recipient !== null && (
+      {open && !over && (recipient !== null || held.platform) && (
         <PillButton
           variant="primary"
           label={intl.formatMessage({ id: asking ? "money.opening" : "money.payment.goOn" })}

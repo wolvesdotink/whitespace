@@ -585,13 +585,13 @@ export function memoryApi(
         return (await queued<string>("continueReceiving")) ?? { ok: false, problem: OFF };
       },
       readTerms: async (account) => {
-        requests.push(`GET /payments/recipients/${account}`);
+        requests.push(`GET /payments/${account === null ? "platform" : `recipients/${account}`}`);
         return (await queued<Terms | null>("readTerms")) ?? { ok: true, value: null };
       },
       pay: async ({ id, recipient, amount, visibility, terms, monthly, goal }) => {
         const rhythm = `${monthly ? "monthly" : "once"}${goal ? ` for ${goal}` : ""}`;
         requests.push(
-          `POST /payments/support ${id} ${recipient} ${amount} ${visibility} ${rhythm} ${terms}`,
+          `POST /payments/support ${id} ${recipient ?? "platform"} ${amount} ${visibility} ${rhythm} ${terms}`,
         );
         payment.of(OWN).write(id);
         return (await queued<string>("pay")) ?? { ok: false, problem: OFF };

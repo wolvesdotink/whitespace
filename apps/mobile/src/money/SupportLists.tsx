@@ -117,7 +117,7 @@ export function GivenScreen({ api }: { api: AccountApi }) {
         <PaymentPanel
           key={id}
           {...{ payment, other, at: payment.paid_at ?? payment.opened_at }}
-          nobody="money.list.deleted"
+          nobody={payment.platform ? "money.platform.name" : "money.list.deleted"}
         >
           <Text>{givenState(intl, payment)}</Text>
           {payment.paid_at != null && (

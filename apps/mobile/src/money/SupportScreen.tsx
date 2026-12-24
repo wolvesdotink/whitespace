@@ -20,17 +20,23 @@ import { centsOf, euros, inAMonth, shares } from "./amount";
 import { isClosed, type Payment, type Raised, type Terms } from "./api";
 import { leaveFor } from "./leaveFor";
 import { PaymentPart } from "./PaymentPart";
+import { PLATFORM_PATH } from "./routes";
 import { useRead } from "./useRead";
 
 /** What the form offers. The hub also takes `public`, for a list that no screen shows yet. */
 const VISIBILITIES = ["recipient", "unnamed"] as const;
 const RHYTHMS = ["once", "monthly"] as const;
 
-/** The way from an account's page to the form, for whom the hub says that this account can support. */
-export function SupportLink({ api, profile }: { api: AccountApi; profile: PublicProfile }) {
+const NOTHING = { ok: true, value: null } as const;
+
+/**
+ * The way from an account's page to the form, for whom the hub says that this
+ * account can support, or from the cost page to the platform's, for `null`.
+ */
+export function SupportLink({ api, profile }: { api: AccountApi; profile: PublicProfile | null }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const { account, handle } = profile;
+  const account = profile?.account ?? null;
   const read = useCallback(() => api.money.readTerms(account), [api, account]);
   const [terms] = useRead(read, false);
   if (!terms?.ok || terms.value === null) return null;
@@ -38,27 +44,36 @@ export function SupportLink({ api, profile }: { api: AccountApi; profile: Public
   return (
     <View style={{ width: "100%", alignItems: "flex-start" }}>
       <PillButton
-        {...linkTo({ pathname: "/support/[handle]", params: { handle } })}
-        label={intl.formatMessage({ id: "money.support" })}
+        {...linkTo(
+          profile === null
+            ? PLATFORM_PATH
+            : { pathname: "/support/[handle]", params: { handle: profile.handle } },
+        )}
+        label={intl.formatMessage({
+          id: profile === null ? "money.platform.title" : "money.support",
+        })}
       />
     </View>
   );
 }
 
-/** Gives money to the account with `handle`, and shows what became of it. */
-export function SupportScreen({ api, handle }: { api: AccountApi; handle: string }) {
+/**
+ * Gives money to the account with `handle`, or to the platform for `null`, and
+ * shows what became of it.
+ */
+export function SupportScreen({ api, handle }: { api: AccountApi; handle: string | null }) {
   const intl = useIntl();
   const leave = useLeave();
   const language = intl.locale.startsWith("de") ? "de" : "en";
   const read = useCallback(async () => {
-    const profile = await api.readProfileByHandle(handle);
+    const profile = handle === null ? NOTHING : await api.readProfileByHandle(handle);
     if (!profile.ok) return profile;
-    if (profile.value === null) return { ok: true as const, value: null };
-    const { account } = profile.value;
+    if (profile.value === null && handle !== null) return NOTHING;
+    const account = profile.value?.account ?? null;
     const [terms, legal, raised] = await Promise.all([
       api.money.readTerms(account),
       readLegalText("support", language),
-      api.money.readRaised(account),
+      account === null ? NOTHING : api.money.readRaised(account),
     ]);
     if (!terms.ok) return terms;
     if (legal.kind === "error") return { ok: false as const, problem: legal.problem };
@@ -72,7 +87,7 @@ export function SupportScreen({ api, handle }: { api: AccountApi; handle: string
   return (
     <ActionScreen testID="support" back={leave}>
       <Panel gap="lg">
-        <HandleNotice {...{ answer, handle, again }} />
+        <HandleNotice {...{ answer, again }} handle={handle ?? ""} />
       </Panel>
     </ActionScreen>
   );
@@ -91,7 +106,8 @@ function Support({
   again,
 }: {
   api: AccountApi;
-  profile: PublicProfile;
+  /** `null` for the platform. */
+  profile: PublicProfile | null;
   terms: Terms | null;
   text: LegalText | null;
   raised: Outcome<Raised | null>;
@@ -107,7 +123,10 @@ function Support({
     if (before.current !== id) focus(heading.current);
     before.current = id;
   }, [id]);
-  const name = isolate(profile.display_name.trim() || `@${profile.handle}`);
+  const name =
+    profile === null
+      ? intl.formatMessage({ id: "money.platform.name" })
+      : isolate(profile.display_name.trim() || `@${profile.handle}`);
   const title = (
     <View ref={heading} tabIndex={-1}>
       <Text variant="title" level={1}>
@@ -117,7 +136,7 @@ function Support({
   );
   if (terms !== null && text !== null && id === null && raised.ok) {
     const goal = raised.value?.goal ?? null;
-    const form = { api, recipient: profile.account, name, terms, text, goal, title };
+    const form = { api, recipient: profile?.account ?? null, name, terms, text, goal, title };
     return <GiveForm {...form} onLeft={setId} onChanged={again} />;
   }
   return (
@@ -137,7 +156,11 @@ function Support({
       {title}
       {terms === null && (
         <Panel>
-          <Text>{intl.formatMessage({ id: "money.error.cannotReceive" })}</Text>
+          <Text>
+            {intl.formatMessage({
+              id: profile === null ? "money.platform.closed" : "money.error.cannotReceive",
+            })}
+          </Text>
         </Panel>
       )}
       {terms !== null && id === null && !raised.ok && (
@@ -165,7 +188,8 @@ function GiveForm({
   onChanged,
 }: {
   api: AccountApi;
-  recipient: string;
+  /** `null` for the platform. The hub shows nobody who gives to it. */
+  recipient: string | null;
   /** Isolated, to go into a sentence. */
   name: string;
   terms: Terms;
@@ -183,7 +207,9 @@ function GiveForm({
   const leave = useLeave();
   const linkTo = useLinkTo();
   const [text, setText] = useState("");
-  const [visibility, setVisibility] = useState<(typeof VISIBILITIES)[number]>("recipient");
+  const [visibility, setVisibility] = useState<(typeof VISIBILITIES)[number]>(
+    recipient === null ? "unnamed" : "recipient",
+  );
   const [monthly, setMonthly] = useState(false);
   const [towards, setTowards] = useState(true);
   const [adult, setAdult] = useState(false);
@@ -293,7 +319,7 @@ function GiveForm({
         {amount !== null && (
           <Text testID="shares">
             {intl.formatMessage(
-              { id: "money.give.shares" },
+              { id: recipient === null ? "money.platform.shares" : "money.give.shares" },
               {
                 name,
                 amount: euros(intl, amount),
@@ -354,27 +380,31 @@ function GiveForm({
             ))}
           </Choices>
         )}
-        <Choices
-          testID="visibility"
-          question={intl.formatMessage({ id: "money.give.who" }, { name })}
-          description={[
-            intl.formatMessage(
-              { id: `money.give.${visibility}Means` },
-              { name, goal: goal ? "yes" : "no" },
-            ),
-          ]}
-        >
-          {VISIBILITIES.map((choice) => (
-            <PillButton
-              key={choice}
-              label={intl.formatMessage({ id: `money.give.${choice}` })}
-              variant={visibility === choice ? "primary" : "outline"}
-              active={visibility === choice}
-              disabled={asking}
-              onPress={() => setVisibility(choice)}
-            />
-          ))}
-        </Choices>
+        {recipient === null ? (
+          <Text>{intl.formatMessage({ id: "money.platform.unnamed" })}</Text>
+        ) : (
+          <Choices
+            testID="visibility"
+            question={intl.formatMessage({ id: "money.give.who" }, { name })}
+            description={[
+              intl.formatMessage(
+                { id: `money.give.${visibility}Means` },
+                { name, goal: goal ? "yes" : "no" },
+              ),
+            ]}
+          >
+            {VISIBILITIES.map((choice) => (
+              <PillButton
+                key={choice}
+                label={intl.formatMessage({ id: `money.give.${choice}` })}
+                variant={visibility === choice ? "primary" : "outline"}
+                active={visibility === choice}
+                disabled={asking}
+                onPress={() => setVisibility(choice)}
+              />
+            ))}
+          </Choices>
+        )}
         <Checkbox
           label={intl.formatMessage({ id: "money.adult" })}
           checked={adult}

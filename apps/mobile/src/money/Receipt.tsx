@@ -17,7 +17,7 @@ import { givenState } from "./state";
 type Props = {
   api: AccountApi;
   payment: GivenPayment;
-  /** Whom the payment is for, or `null` if their account is deleted. */
+  /** Whom the payment is for, or `null` if their account is deleted or it is the platform. */
   to: Byline | null;
   /** When the hub said where the payment stands, in Unix seconds. */
   asOf: number;
@@ -55,19 +55,20 @@ function Opened({ api, payment, to, asOf }: Props) {
   }
   // The id says who it was even when no profile does.
   const known = to?.kind === "profile" ? `@${to.profile.handle}` : recipient;
+  const name = payment.platform
+    ? intl.formatMessage({ id: "money.platform.name" })
+    : to && isolate(`${nameOf(to, intl)} (${known})`);
   const lines = [
     intl.formatMessage({ id: "money.receipt.date" }, { date: dateOf(paid_at ?? 0) }),
     intl.formatMessage({ id: "money.receipt.amount" }, { amount: euros(intl, amount) }),
     // The commission went back with the rest, also if that refund failed later.
-    ...(payment.gone_back != null && stands !== "partly_given_back"
+    // The platform takes none of a gift to itself.
+    ...(payment.platform || (payment.gone_back != null && stands !== "partly_given_back")
       ? []
       : [intl.formatMessage({ id: "money.receipt.commission" }, { commission: kept })]),
-    to === null
+    name === null
       ? intl.formatMessage({ id: "money.receipt.toDeleted" })
-      : intl.formatMessage(
-          { id: "money.receipt.to" },
-          { name: isolate(`${nameOf(to, intl)} (${known})`) },
-        ),
+      : intl.formatMessage({ id: "money.receipt.to" }, { name }),
     intl.formatMessage(
       { id: "money.receipt.asOf" },
       { date: dateOf(asOf), state: givenState(intl, payment) },

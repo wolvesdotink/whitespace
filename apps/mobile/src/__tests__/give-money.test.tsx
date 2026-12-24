@@ -4,12 +4,13 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
-import { Linking } from "react-native";
+import { Linking, Platform } from "react-native";
+import CostsRoute from "../app/platform-costs";
 import { centsOf } from "../money/amount";
 import { type GivenPayment, moneyApi, storedPayment, type Terms } from "../money/api";
 import { PaymentScreen } from "../money/PaymentPart";
 import { SupportLink, SupportScreen } from "../money/SupportScreen";
-import type { Outcome } from "../session/controller";
+import type { AccountApi, Outcome } from "../session/controller";
 import { clientAnswering, problem } from "../testing/fakeHub";
 import { deferred, memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
@@ -32,6 +33,9 @@ const mockLegal = jest.fn();
 jest.mock("../legal/useLegalText", () => ({
   readLegalText: (...asked: unknown[]) => mockLegal(...asked),
 }));
+let mockApi: AccountApi | null = null;
+jest.mock("../session/SessionProvider", () => ({ useAccountApi: () => mockApi }));
+
 const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
 const type = (text: string) => fireEvent.changeText(screen.getByTestId("amount"), text);
 
@@ -54,11 +58,14 @@ function hub(id?: string, storage = memoryStorage(), terms: Outcome<Terms | null
   return memory;
 }
 
+const sayAdult = async () =>
+  fireEvent.press(await screen.findByRole("checkbox", { name: en["money.adult"] }));
+
 async function open(memory: Memory) {
   await renderScreens(memory.api, {
     index: () => <SupportScreen api={memory.api} handle="mira" />,
   });
-  await fireEvent.press(await screen.findByRole("checkbox", { name: en["money.adult"] }));
+  await sayAdult();
 }
 
 it("offers support where the hub says that this account can give it, and nowhere else", async () => {
@@ -120,6 +127,60 @@ it("offers no monthly support on a hub that is not open for it", async () => {
   const terms = await moneyApi(closed, kept(), device).readTerms(MIRA);
   await open(hub(undefined, undefined, terms));
   expect(screen.queryByTestId("rhythm")).toBeNull();
+});
+
+it("offers the platform itself on the web alone, once the operator opened it", async () => {
+  const client = clientAnswering(
+    { status: 200, body: { minimum: 200, maximum: 25_000 } },
+    problem(409, "payments_off"),
+  );
+  const asked = jest.spyOn(client, "get");
+  const read = () => moneyApi(client, kept(), device).readTerms(null);
+  expect(await read()).toEqual(answer(null));
+  expect(asked).not.toHaveBeenCalled();
+  const platform = jest.replaceProperty(Platform, "OS", "web");
+  const terms = await read();
+  expect(terms).toEqual(answer({ ...TERMS, commission: 0, monthly: false }));
+  expect(await read()).toEqual(answer(null));
+  platform.restore();
+
+  const memory = hub(undefined, undefined, terms);
+  mockApi = memory.api;
+  await renderScreens(memory.api, {
+    index: CostsRoute,
+    "support-platform": () => null,
+  });
+  await fireEvent.press(await screen.findByRole("link", { name: en["money.platform.title"] }));
+  expect(screen).toHavePathname("/support-platform");
+});
+
+it("gives to the platform once and unnamed, and says that nobody learns who it was", async () => {
+  const memory = hub(undefined, undefined, answer({ ...TERMS, commission: 0, monthly: false }));
+  await renderScreens(memory.api, {
+    index: () => <SupportScreen api={memory.api} handle={null} />,
+  });
+  await sayAdult();
+  expect(screen.getByRole("heading", { name: en["money.platform.title"] })).toBeOnTheScreen();
+  expect(screen.getByText(en["money.platform.unnamed"])).toBeOnTheScreen();
+  for (const choice of ["visibility", "rhythm"]) expect(screen.queryByTestId(choice)).toBeNull();
+  await type("10,50");
+  expect(screen.getByTestId("shares")).toHaveTextContent(/takes no commission.*€10\.50/);
+  // The answer is lost, and later the payment is still open.
+  const open = view("open").value;
+  memory.queue("readPayment", answer({ ...open, recipient: null, platform: true }));
+  memory.queue("pay", answer(PAGE));
+  await press(en["money.toProvider"]);
+  await press(en["money.payment.goOn"]);
+  const sent = " platform 1050 unnamed once ";
+  expect(posts(memory)).toEqual([expect.stringContaining(sent), expect.stringContaining(sent)]);
+
+  const client = clientAnswering({ status: 200, body: { url: PAGE } });
+  const post = jest.spyOn(client, "post");
+  const gift = { ...GIVEN, id: ID, recipient: null, monthly: false, goal: null };
+  await moneyApi(client, kept(), device).pay(gift);
+  const { recipient: _, ...rest } = gift;
+  const body = { ...rest, platform: true, adult: true, words: 1 };
+  expect(post).toHaveBeenCalledWith("/payments/support", { body });
 });
 
 it("repeats a lost request as the same payment, and another amount or rhythm as a new one", async () => {
