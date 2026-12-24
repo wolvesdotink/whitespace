@@ -5,8 +5,8 @@ use time::Date;
 use ws_core::{Currency, Earned, LookupError, LookupFuture, PaymentCosts, PaymentTotals};
 
 /// The fewest parts a total may have. A part is what one recipient got, for
-/// the charges, and one payment for the other totals, because nothing stores
-/// who gives to the platform. With nine others in a total, a person who takes off
+/// the charges, and for the other totals one payment, or all that one person
+/// gave to the platform. With nine others in a total, a person who takes off
 /// their own part still learns nobody else's.
 const FEWEST_PARTS: i64 = 10;
 
@@ -33,9 +33,11 @@ impl PaymentCosts for LedgerTotals {
             // commission tells, because a rate of zero leaves no commission.
             let totals: Vec<(String, Option<i64>, i64, bool)> = sqlx::query_as(
                 "WITH moved AS ( \
-                     SELECT e.*, coalesce(p.payee, p.project) AS payee, p.amount AS charged, undone.kind AS undone \
+                     SELECT e.*, coalesce(p.payee, p.project) AS payee, p.amount AS charged, undone.kind AS undone, \
+                            CASE WHEN p.payee IS NULL AND p.project IS NULL THEN s.giver END AS patron \
                      FROM payments.entries e \
                      LEFT JOIN payments.payments p ON p.id = e.payment_id \
+                     LEFT JOIN payments.support s ON s.payment = p.id \
                      LEFT JOIN payments.entries undone \
                          ON e.kind = 'undo' AND undone.id = e.parent \
                      WHERE e.entered_at >= extract(epoch FROM $1::date)::bigint \
@@ -49,10 +51,10 @@ impl PaymentCosts for LedgerTotals {
                                WHEN kind = 'fee_retained' THEN -charged ELSE 0 END, \
                           moved.amount * ((credit_account = 'commission_earned')::int \
                                           - (debit_account = 'commission_earned')::int)), \
-                         ('support', payment_id::text, \
+                         ('support', coalesce(patron, payment_id)::text, \
                           moved.amount * ((credit_account = 'support_platform')::int \
                                           - (debit_account = 'support_platform')::int), 0), \
-                         ('borne', coalesce(payment_id::text, object_id), \
+                         ('borne', coalesce(patron::text, payment_id::text, object_id), \
                           moved.amount \
                               * ((debit_account IN ('fees_platform', 'losses'))::int \
                                  - (credit_account IN ('fees_platform', 'losses'))::int), 0) \

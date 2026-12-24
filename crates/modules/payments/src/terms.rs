@@ -18,7 +18,7 @@ use ws_core::{
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
-use crate::onboarding::{Refusals, service, standing};
+use crate::onboarding::{Refusals, opened, service, standing};
 use crate::recipients::takes;
 use crate::split::{NOT_A_PROJECT, SupportSplit, for_supporters};
 use crate::support::MINIMUM;
@@ -70,6 +70,7 @@ pub(crate) fn routes() -> OpenApiRouter<AppState> {
             LimitClass::AccountRead,
             routes!(read_project_terms),
         ))
+        .routes(limited(LimitClass::CostRead, routes!(read_platform)))
 }
 
 /// Whether the caller can support an account now, and on which terms.
@@ -164,6 +165,37 @@ async fn read_project_terms(
         None
     };
     Ok(Json(ProjectTermsView { terms, split }))
+}
+
+/// On which terms anybody with an account can support the platform.
+#[derive(Serialize, ToSchema)]
+struct PlatformTermsView {
+    /// The smallest amount in euro cents.
+    minimum: u32,
+    /// The most an account can give in 24 hours, in euro cents.
+    maximum: u32,
+}
+
+/// Read whether the platform itself can be supported.
+///
+/// The same for everybody and without a signature, as the cost page is, which
+/// shows it. Such a payment carries no commission.
+#[utoipa::path(
+    get, path = "/platform", tag = "payments",
+    responses(
+        (status = 200, description = "It can, on these terms.", body = PlatformTermsView),
+        (status = 503, description = "`payments_off`: the hub has no payment provider or no \
+            terms for supporters, or is not open for support to the platform.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn read_platform(State(state): State<AppState>) -> Result<Json<PlatformTermsView>, Failure> {
+    giving(&state)?;
+    let service = opened(&state, SupportKind::Platform)?;
+    Ok(Json(PlatformTermsView {
+        minimum: MINIMUM,
+        maximum: service.giver_cap,
+    }))
 }
 
 /// The terms for the caller, and the transaction that read them.

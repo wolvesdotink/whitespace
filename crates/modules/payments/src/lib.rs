@@ -138,15 +138,18 @@ pub enum SupportKind {
     Monthly,
     /// Goals that people collect money for, with their bars.
     Goals,
+    /// To the platform itself, once.
+    Platform,
 }
 
 impl SupportKind {
     /// Every kind.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Organisations,
         Self::Projects,
         Self::Monthly,
         Self::Goals,
+        Self::Platform,
     ];
 
     /// Its name in the operator's settings.
@@ -156,6 +159,7 @@ impl SupportKind {
             Self::Projects => "projects",
             Self::Monthly => "monthly",
             Self::Goals => "goals",
+            Self::Platform => "platform",
         }
     }
 }

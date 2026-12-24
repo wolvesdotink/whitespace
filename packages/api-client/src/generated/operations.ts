@@ -1183,6 +1183,14 @@ export const operationTable = {
       }
     }
   },
+  "/payments/platform": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/payments/projects/{id}/received": {
     "get": {
       "signed": true,

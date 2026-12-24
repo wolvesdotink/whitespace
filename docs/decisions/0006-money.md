@@ -1,6 +1,6 @@
 # 0006: How money flows through the platform
 
-Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists, receipts and terms, step 15 but for what the questions leave open, step 16, one-off support end to end against the double, step 16a, the payout of a recipient's connected account to their bank, step 19, monthly support, step 20, goals, for people, step 25, the yearly summary, for people and organisations, of step 21 the split and the fund, and of step 22 support to an organisation and to a project, once or each month, and that staff can hold back a project's money, without the screens. The provider for Stripe is built (`crates/ws-stripe`) and has never asked Stripe anything. No hub has a key, so no money can move, and until the questions at the end are answered only a key of a test account may be set. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
+Status: proposed, 2026-12-22. Applies to the payments module and the parts of the costs, organisations and staff modules it touches. Built so far: build steps 1 to 4, which are the traits in `ws-core`, a test double and the ledger in `crates/modules/payments`, step 5, onboarding, for people, with its screen, steps 6 to 8, the totals of the ledger, the commission rate and the cost page, step 9, support, for people, step 10, the webhooks, step 11, the transfers and the platform's share, step 12, refunds and disputes, step 13, the reconciliation, step 14, the lists, receipts and terms, step 15 but for what the questions leave open, step 16, one-off support end to end against the double, step 16a, the payout of a recipient's connected account to their bank, step 19, monthly support, step 20, goals, for people, step 25, the yearly summary, for people and organisations, of step 21 the split and the fund, and of step 22 support to an organisation and to a project, once or each month, and that staff can hold back a project's money, without the screens, and step 22a, support to the platform itself, without its screen. The provider for Stripe is built (`crates/ws-stripe`) and has never asked Stripe anything. No hub has a key, so no money can move, and until the questions at the end are answered only a key of a test account may be set. The lawyer and the tax adviser must answer the questions at the end before the first live payment. Every page of docs.stripe.com, support.stripe.com and stripe.com named here was read on 2026-12-22.
 
 ## Decision
 
@@ -214,7 +214,7 @@ The app reads the payment's state with a signed request. It can be "pending" for
 - **The words** are part of the profile, so a report of the profile covers them and a moderator can remove them. The goal then shows only with other words.
 - **A monthly support** goes on when its goal is reached or ended, after the end without a goal. Rejected: ending it with the goal, which stops support that somebody meant for a person.
 
-**Support to the platform.** No transfer and no commission. It appears as its own line on the cost page.
+**Support to the platform.** No transfer and no commission, one payment at a time and without a goal. It appears as its own line on the cost page. The hub shows nobody who gave, staff included: the payment is always unnamed, and staff who open its case see what they see of any payment. Whoever may open the platform's account at Stripe sees there the name of the payer and what else they typed, and the form says so. Rejected: the giver's choice as for a recipient, which would name givers to the people who also moderate them. Rejected for now: giving to it each month, since each notice and each reason why such a support ends speaks of a recipient.
 
 **Support to an organisation or a project.** The same flow. For a project, the charge triggers the split. A project takes new money only while it is public, not archived, and its owner can receive the fund. The supporter can read how the money is divided, unless the owner hides that, and the screen has to say that an unaccepted share goes to the fund and so to the owner. All of its members read who gave and how much, so nobody can support a project with a member whom they blocked or who blocked them. Rejected: showing the gifts to the owner alone, who could then tell the members any sum.
 
@@ -398,6 +398,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 20 | Goals (built). `WS_PAYMENTS_ALSO` keeps them closed until it names `goals` | Step 16 | Lawyer Q12; owner, question 17 |
 | 21 | The split arithmetic and the fund (built, without what the owner says the fund is for and what it was spent on. Both come in a change of their own after the screens of step 22) | Step 4 | Nothing |
 | 22 | Support to organisations and projects, and that staff can hold back the money of a project (built: support to both, once or each month, and the hold, without the screens) | Steps 16, 21 | Nothing. `WS_PAYMENTS_ALSO` keeps both closed until it names them. Before it names projects, the admin app needs words of its own for the hold of a project: it speaks of a recipient. To open it for organisations: step 17's answer on a former owner's login, and words in the phone app for `organisation_payout_failed` and `organisation_login_open`, which it cannot show yet |
+| 22a | Support to the platform itself, once (built in the hub, without the screen). `WS_PAYMENTS_ALSO` keeps it closed until it names `platform` | Steps 8, 16 | Tax Q6; Lawyer Q14; owner, question 18 |
 | 23 | Collaborations | Step 16 | Lawyer Q2 |
 | 24 | Partnerships | Step 23 | Lawyer Q3 |
 | 25 | Tax data per recipient, yearly download (built) | Step 16 | Tax adviser Q2, Q3, Q4 |
@@ -426,16 +427,18 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 11. Is monthly support, a gift with nothing in return, a contract that needs the cancellation button of § 312k BGB, and what must the page say before the first charge? How long before a charge must a supporter be told that the commission or the terms changed, and is a change of the commission, which lowers what the recipient gets and not what the supporter pays, one of them? (Before step 19 is switched on)
 12. Does what a goal says bind the person to use the money for it, and can a supporter ask for it back if they do not? (Before step 20 is switched on)
 13. Staff can hold back the money of a person, an organisation or a project, and the one it is held from reads only that it is held. Is that a restriction of monetary payments for which Article 17 of the Digital Services Act asks for a statement of reasons, and when may the hub leave out the reason, such as during a check for fraud? (Before step 18)
+14. Do the terms for supporters, and the answer to question 4 that a gift is final, also hold when the operator itself receives the money? (Before step 22a is switched on)
 
 ## Questions for the tax adviser
 
-All before step 18.
+All before step 18, but question 6 before step 22a is switched on.
 
 1. Is the commission subject to VAT, and what applies to businesses in another EU country, private persons and recipients outside the EU?
 2. What are the retention periods for payment records?
 3. Does DAC7/PStTG cover gifts, or only collaborations and partnerships? Which fields must the hub collect from onboarding on?
 4. How is support taxed for the person who receives it?
 5. Can the UG pursue non-profit status while taking an at-cost commission, and how does that shape the reserve? (docs/PLAN.md, open question 1)
+6. How is money given to the platform, with nothing in return, taxed for the company (income tax, VAT), and what may the page call it? Without non-profit status it must not read as a donation with a receipt.
 
 ## What the owner must do or decide
 
@@ -456,6 +459,7 @@ All before step 18.
 15. **A project's money when somebody goes.** Confirm the answers of section 4: a part that its member cannot receive goes to the fund, the fund goes to whoever owns the project when it is sent, and all bear a lost dispute below the charge by their shares. Two things follow from it. An owner whom staff hold back can hand the project over, and the fund goes to the next owner, unless staff hold back the project. And an owner who removes a member after a supporter paid and before the hub hears of it, mostly within seconds, takes that member's part for the fund; to rule it out, the projects module would have to keep who belonged to a project when. Built this way.
 16. **What ends a monthly support.** Confirm the answers of section 3: it ends and never pauses, a support ends when money of one of its months goes back or is disputed, staff who hold back a recipient end the supports to them that fall due, so does a project that is archived or handed to somebody who cannot receive money yet, a block with a member who joins a project later ends the support of whoever is blocked, who reads that the project cannot receive from them and not that a block ended it, a support that began goes on although a month exceeds a cap, and new terms end it unless the supporter agrees, while another commission is only told. Built this way.
 17. **What others see of a goal and the total raised.** Confirm the steps, the look at midnight, the smallest goal of 100 euros, and that a payment counts seven days after its charge, knowing that somebody who gives small sums can work out a lone gift to the cent (section 3, "A goal"). Built this way.
+18. **Who learns who supports the platform.** Confirm that the hub shows it to nobody, staff included, and that only those who may open the platform's account at Stripe can see there who paid (section 3). Alternative: a list for staff who hold `finance`. Built this way.
 
 ## What this changes in the plan
 

@@ -24,7 +24,7 @@ const TERMS = { minimum: 200, maximum: 25_000, commission: 825, monthly: true };
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
 const GIVEN = { recipient: MIRA, amount: 1050, visibility: "unnamed", terms: "t1" } as const;
 const view = (state: GivenPayment["state"], expires_at = 4_000_000_000) =>
-  answer<GivenPayment>({ ...GIVEN, id: ID, state, expires_at, opened_at: 1 });
+  answer<GivenPayment>({ ...GIVEN, platform: false, id: ID, state, expires_at, opened_at: 1 });
 const TEXT = { applies_from: "2027-01-01", language: "en", blocks: [] } as const;
 const device = { versionOf: () => "" };
 

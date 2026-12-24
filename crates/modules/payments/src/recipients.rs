@@ -99,7 +99,7 @@ pub(crate) async fn owners_if_open(
 ///
 /// Of a project its owner has to be able to, who gets the fund and with it
 /// whatever else nobody gets. A block counts with each member, since all of
-/// them read who gave.
+/// them read who gave. The platform always can.
 pub(crate) async fn takes(
     state: &AppState,
     service: &PaymentService,
@@ -130,7 +130,7 @@ pub(crate) async fn takes(
             }
             (owner.account, team)
         }
-        Recipient::Platform => return Ok((false, false)),
+        Recipient::Platform => return Ok((true, true)),
     };
     let project = match recipient {
         Recipient::Project(project) => Some(Uuid::from_bytes(project)),
