@@ -8,18 +8,20 @@
 
 #[path = "../../../../ws-core/tests/support/site.rs"]
 mod site;
+pub mod table;
 
 use axum::http::StatusCode;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use ws_collaborations::Collaborations;
-use ws_core::{AppState, FollowGraph, LookupFuture, parse_hex};
+use ws_core::{AppState, FollowGraph, FollowerBand, LookupFuture, parse_hex};
 use ws_protocol::AccountId;
 
 pub use site::*;
 
 /// A stand-in for the social module's follows: the account of seed 2 follows
-/// that of seed 1, and nobody else follows anybody.
+/// that of seed 1, and nobody else follows anybody. The bands are what
+/// [`Site::set_band`] says.
 pub struct TestGraph;
 
 impl FollowGraph for TestGraph {
@@ -41,6 +43,25 @@ impl FollowGraph for TestGraph {
         let followed = *who == account(1) && others.contains(&account(2));
         Box::pin(async move { Ok(followed.then(|| account(2)).into_iter().collect()) })
     }
+
+    fn follower_bands<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<FollowerBand>> {
+        Box::pin(async move {
+            let mut bands = Vec::new();
+            for account in accounts {
+                let band: Option<i32> =
+                    sqlx::query_scalar("SELECT band FROM test_social.bands WHERE account = $1")
+                        .bind(&account.as_bytes()[..])
+                        .fetch_optional(&mut *conn)
+                        .await?;
+                bands.push(FollowerBand::ALL[usize::try_from(band.unwrap_or(0)).unwrap()]);
+            }
+            Ok(bands)
+        })
+    }
 }
 
 impl Site {
@@ -60,11 +81,32 @@ impl Site {
             add(state.with_follow_graph(TestGraph))
         })
         .await;
+        site.run(&["CREATE TABLE test_social.bands (account bytea PRIMARY KEY, band int)"])
+            .await;
         for seed in 1..=people {
             site.person(seed).await;
             site.take_from(seed, "everyone").await;
         }
         site
+    }
+
+    /// Gives the followers of `seed` the band at `band` of them all.
+    pub async fn set_band(&self, seed: u8, band: i32) {
+        sqlx::query(
+            "INSERT INTO test_social.bands VALUES ($1, $2)
+             ON CONFLICT (account) DO UPDATE SET band = excluded.band",
+        )
+        .bind(&account(seed).as_bytes()[..])
+        .bind(band)
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
+    /// `seed` stands in the directory with `words`.
+    pub async fn join(&self, seed: u8, words: Value) -> Reply {
+        self.tell("PUT", account(seed), "/directory/entry", words)
+            .await
     }
 
     /// Sets who may send `seed` requests.

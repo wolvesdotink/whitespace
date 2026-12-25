@@ -46,7 +46,9 @@
 //! page through another's list could count it. So every route answers
 //! about the caller's own graph only. The two exceptions are for members: the
 //! number of followers of their organisation or project, and the number of
-//! likes of a post of their organisation, without names. About another account X the caller
+//! likes of a post of their organisation, without names. Another module can
+//! show the band of a person's followers, never the number, once that person
+//! chose it ([`ws_core::FollowGraph::follower_bands`]). About another account X the caller
 //! learns exactly three facts: whether the caller follows X, whether the
 //! caller blocks X, and, through its own followers list, whether X follows
 //! the caller. An admin of an organisation also learns whether that blocks X.
@@ -278,6 +280,11 @@ impl Module for Social {
                 6,
                 "likes of stories",
                 include_str!("../migrations/0006_story_likes.sql"),
+            ),
+            Migration::new(
+                7,
+                "the key of the bands of followers",
+                include_str!("../migrations/0007_band_key.sql"),
             ),
         ]
     }
