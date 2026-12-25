@@ -130,6 +130,9 @@ jobs:
           mv -T android-ndk-r27b "$ANDROID_HOME/ndk/27.1.12297006"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # See "Test speed in CI" in CONTRIBUTING.md.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the native client core
         run: apps/mobile/scripts/build-native.sh android
       # Linked with Android's C library, so the tests need nothing of a phone
