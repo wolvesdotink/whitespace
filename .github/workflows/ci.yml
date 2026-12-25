@@ -229,6 +229,9 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # See "Test speed in CI" in CONTRIBUTING.md.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test ws-crypto with the NEON libcrux path
         run: cargo test -p ws-crypto --locked
       - name: Test ws-crypto with the portable libcrux path
@@ -257,6 +260,9 @@ jobs:
           rustup toolchain install
           rustup target add wasm32-wasip1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # See "Test speed in CI" in CONTRIBUTING.md.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install wasmtime
         run: |
           name="wasmtime-v${WASMTIME_VERSION}-x86_64-linux"
@@ -299,6 +305,9 @@ jobs:
           rustup toolchain install
           rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # See "Test speed in CI" in CONTRIBUTING.md.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install wasm-bindgen-cli from its checked crate archive
         run: |
           name="wasm-bindgen-cli-${WASM_BINDGEN_VERSION}"
@@ -452,6 +461,9 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # See "Test speed in CI" in CONTRIBUTING.md.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -468,6 +480,10 @@ jobs:
         with:
           path: target/ffmpeg
           key: ffmpeg-${{ steps.ffmpeg.outputs.key }}
+      # The licence notices read the crates of every platform offline. A build
+      # for Linux downloads only its own, so without a cache some are missing.
+      - name: Fetch the crates of every platform
+        run: cargo fetch --locked
       - name: Make the keys and pack the release
         env:
           WS_ROOTKEY: target/release/ws-rootkey
