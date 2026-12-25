@@ -2578,6 +2578,9 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     "PUT /posts/{post_id}/topic",
     // A highlight stands in no project.
     "GET /posts/highlights/{account}",
+    // A draft that nobody published, for the two sides of its request.
+    "GET /collaborations/requests/{id}/drafts/{draft}",
+    "POST /collaborations/requests/{id}/drafts",
     // What the caller wrote, liked or reported, or a decision about it.
     "DELETE /social/post-likes/{post_id}",
     "GET /comments/mine",
@@ -3497,7 +3500,14 @@ async fn refused_to(
             let body = body.as_deref().unwrap_or_default();
             for by in others {
                 let request = site.setup.signed(by, &method.to_uppercase(), &at, body);
-                not_acting(&site.setup.send(request).await);
+                let reply = site.setup.send(request).await;
+                // The directory lists people, so nothing in it takes an
+                // organisation.
+                if route.starts_with("/collaborations/directory") {
+                    refused(&reply, 400, "malformed");
+                } else {
+                    not_acting(&reply);
+                }
             }
             asked += 1;
         }
@@ -3631,8 +3641,11 @@ async fn an_organisation_and_a_person_ask_each_other_to_work_together(pool: PgPo
     join(setup, owner, &admin, &path(&org), "admin").await;
     join(setup, owner, &editor, &path(&org), "editor").await;
     let requests = "/collaborations/requests";
+    let (unread, draft) = post_by(setup, &org, person, "The door.");
+    let draft: Value = serde_json::from_str(&draft).unwrap();
     let words = |to: &Device| {
         json!({
+            "part": 0, "post": draft["post"],
             "account": id(to), "title": "A walk", "brief": "Come alone.",
             "creation_key": "0a".repeat(16), "requests_from": "everyone",
             "number": 1, "owner": "first", "answer_days": 7, "change_rounds": 2,
@@ -3641,10 +3654,14 @@ async fn an_organisation_and_a_person_ask_each_other_to_work_together(pool: PgPo
         })
     };
     let (theirs, unknown) = (id(person), "0e".repeat(16));
-    let filled = [("{account}", theirs.as_str()), ("{id}", &unknown)];
+    let filled = [
+        ("{account}", theirs.as_str()),
+        ("{id}", &unknown),
+        ("{draft}", unread.trim_start_matches("/posts/")),
+    ];
     let below = ("/collaborations", &filled[..]);
     let asked = refused_to(&site, &org, [&editor, person], below, &words(person)).await;
-    assert_eq!(asked, 12);
+    assert_eq!(asked, 18);
 
     // Whoever chose nothing takes requests from an organisation while its page
     // is public, and none from its admin.

@@ -154,6 +154,7 @@ mod activity;
 mod auth;
 mod commission;
 mod dispatch;
+mod drafts;
 mod erasure;
 mod error;
 mod event;
@@ -190,6 +191,7 @@ mod search;
 mod staff;
 mod task;
 pub mod text;
+mod topic;
 mod transaction;
 mod usage;
 mod views;
@@ -208,6 +210,7 @@ pub use auth::{
     UnspentSignedRequest, UnverifiedRequest, VerifyFuture, signature_rejection,
 };
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
+pub use drafts::{CollaborationDrafts, PostDrafts};
 pub use erasure::{AccountDeleted, erase_account, erasure_pending};
 pub use error::{Error, loggable_database_error, loggable_error};
 pub use event::{Event, EventEnvelope, publish, publish_all};
@@ -263,16 +266,16 @@ pub use record_signer::{DerivationSigner, HubRecordSigner};
 pub use records::{
     AccountBlocked, AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY,
     BlockCheck, CommentLimit, CommentOf, CommentStanding, ConnectedNodes, ContentCases,
-    Conversations, DecidedComment, DerivationView, DeviceKeyRecord, FollowGraph, GoalWordRecords,
-    GoalWords, GoalWordsRefused, HUB_KEY_UNUSABLE, HeldComment, HeldContent, HeldManifest,
-    HeldPage, HeldPost, HeldProfile, HeldStory, HubDirectory, ImageHints, KeyDirectory, KeyRecords,
-    LegalNotice, LiveStory, LocationView, LookupError, LookupFuture, ManifestReceipt,
-    ManifestRecords, ManifestUse, ManifestUsers, MediaDelisting, MessageAttachments, NodeAddress,
-    ObjectHints, PageStanding, PageWords, PostStanding, ProfileField, ProfileWords,
-    PublishedComments, PublishedPages, PublishedPosts, PublishedProfiles, PublishedStories,
-    RecordedDevice, RecordedRevocation, RecordedRootKey, Recording, ReviewCounts, ReviewDecision,
-    ReviewDecisions, ReviewVerdict, SignedAnswers, Standing, StoryMention, StoryStanding,
-    plays_as_signed, without_blocked,
+    Conversations, DecidedComment, DerivationView, DeviceKeyRecord, FollowGraph, FollowerBand,
+    GoalWordRecords, GoalWords, GoalWordsRefused, HUB_KEY_UNUSABLE, HeldComment, HeldContent,
+    HeldManifest, HeldPage, HeldPost, HeldProfile, HeldStory, HubDirectory, ImageHints,
+    KeyDirectory, KeyRecords, LegalNotice, LiveStory, LocationView, LookupError, LookupFuture,
+    ManifestReceipt, ManifestRecords, ManifestUse, ManifestUsers, MediaDelisting,
+    MessageAttachments, NodeAddress, ObjectHints, PageStanding, PageWords, PostStanding,
+    ProfileField, ProfileWords, PublishedComments, PublishedPages, PublishedPosts,
+    PublishedProfiles, PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey,
+    Recording, ReviewCounts, ReviewDecision, ReviewDecisions, ReviewVerdict, SignedAnswers,
+    Standing, StoryMention, StoryStanding, plays_as_signed, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, organisation_query, path_id, path_ids};
 pub use review::{
@@ -286,6 +289,7 @@ pub use staff::{
     StaffLogFuture, StaffRequest, StaffRequestVerifier, StaffResource, StaffVerifyFuture, require,
 };
 pub use task::{Task, TaskExit};
+pub use topic::Topic;
 pub use transaction::{begin_read_as, begin_write, begin_write_as, begin_write_on, lock_caller};
 pub use usage::{
     MAX_USAGE_ENTRIES, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of, day_start,
