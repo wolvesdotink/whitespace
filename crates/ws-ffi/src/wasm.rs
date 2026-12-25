@@ -1385,6 +1385,33 @@ impl ViewerState {
         ))?)
     }
 
+    /// Verifies the draft of a part of a collaboration.
+    #[wasm_bindgen(js_name = verifyDraft)]
+    #[expect(clippy::too_many_arguments, reason = "the inputs of the check")]
+    pub fn verify_draft(
+        &self,
+        post: &[u8],
+        manifest: Option<Vec<u8>>,
+        manifest_received_at: Option<f64>,
+        standings: Vec<Uint8Array>,
+        requested_post: &[u8],
+        account: &[u8],
+        received_at: f64,
+        system_time: f64,
+    ) -> JsResult<VerifiedPost> {
+        let standings = standings.iter().map(Uint8Array::to_vec).collect();
+        VerifiedPost::new(wrap(self.0.verify_draft(
+            post,
+            manifest,
+            manifest_received_at.map(time).transpose()?,
+            standings,
+            requested_post,
+            account,
+            time(received_at)?,
+            time(system_time)?,
+        ))?)
+    }
+
     /// Verifies the derivation of a video or a recording of a post.
     #[wasm_bindgen(js_name = verifyDerivation)]
     #[expect(

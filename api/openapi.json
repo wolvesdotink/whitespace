@@ -10,6 +10,237 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/collaborations/directory/entry": {
+      "get": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Read your entry in the directory.",
+        "operationId": "read_own_directory_entry",
+        "responses": {
+          "200": {
+            "description": "The entry, if there is one, and the band.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnDirectoryEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Join the directory, or change what you say there.",
+        "description": "The directory lists people, so this takes no `organisation`. A change does\nnot take the band again.",
+        "operationId": "join_directory",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryWords"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The entry holds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnDirectoryEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      },
+      "delete": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Leave the directory.",
+        "operationId": "leave_directory",
+        "responses": {
+          "204": {
+            "description": "The caller is not in the directory."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
     "/collaborations/reach/{account}": {
       "get": {
         "tags": [
@@ -1141,6 +1372,409 @@
           }
         ],
         "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/collaborations/requests/{id}/drafts": {
+      "post": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Submit a draft of a part.",
+        "description": "A draft is the signed post that would go live. The hub checks it as it checks\na publication, publishes nothing, and keeps it for the two sides. A retry\nwith the same post finds the draft.",
+        "operationId": "submit_collaboration_draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollaborationDraftInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The draft was submitted before.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationParts"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The draft waits for the other side. The parts as they stand now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationParts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, and what `PUT /posts/{post_id}` answers with this status.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature of the request is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`wrong_account`: the post names another account than the side that submits it. And what `PUT /posts/{post_id}` answers with this status.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`. `part_not_found`: the caller delivers no such post by the terms that hold.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: the post is public, or the draft of another part. `request_removed`. And what `PUT /posts/{post_id}` answers with this status.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`, `post_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_reachable`, `last_day_passed`, and what `PUT /posts/{post_id}` answers with this status.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The hub cannot check the post now. Ask again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/collaborations/requests/{id}/drafts/{draft}": {
+      "get": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Read a draft.",
+        "description": "The signed post, for the two sides alone. No record of the hub stands beside\nit, because nobody published it.",
+        "operationId": "read_collaboration_draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "draft",
+            "in": "path",
+            "description": "The post id of the draft, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The draft.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationDraftPost"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`. `draft_not_found`: the request has no such draft, or a moderator removed the request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The hub cannot answer for a key now. Ask again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/collaborations/requests/{id}/parts": {
+      "get": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Where the parts of a request stand.",
+        "description": "The drafts of the terms that hold, for the two sides alone.",
+        "operationId": "read_collaboration_parts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The parts. None while no version holds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationParts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
       }
     },
     "/collaborations/requests/{id}/signatures": {
@@ -30715,6 +31349,144 @@
           "grave"
         ]
       },
+      "CollaborationDraft": {
+        "type": "object",
+        "description": "A draft of a part.",
+        "required": [
+          "id",
+          "submitted_at",
+          "answer_by"
+        ],
+        "properties": {
+          "answer_by": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until when the other side answers it."
+          },
+          "id": {
+            "type": "string",
+            "description": "The post id, 66 lowercase hex digits."
+          },
+          "submitted_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was submitted, in seconds since the Unix epoch."
+          }
+        }
+      },
+      "CollaborationDraftDirectory": {
+        "type": "object",
+        "description": "The directory answers that a viewer verifies a draft with.",
+        "required": [
+          "key_standings",
+          "hub_key_certificates"
+        ],
+        "properties": {
+          "hub_key_certificates": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The hub key certificate envelopes (structure type 48) of the hub\ndirectory key, in base64url without padding."
+          },
+          "key_standings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The key standing envelopes (structure type 49 of\ndocs/protocol/directory.md) of the device keys that signed the post and\nits manifest, in base64url without padding."
+          }
+        }
+      },
+      "CollaborationDraftInput": {
+        "type": "object",
+        "description": "The body of `POST /collaborations/requests/{id}/drafts`.",
+        "required": [
+          "number",
+          "part",
+          "post"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The number of the version of the terms that holds.",
+            "minimum": 0
+          },
+          "part": {
+            "type": "integer",
+            "description": "Which part of it, from 0. It is a post that the caller delivers.",
+            "minimum": 0
+          },
+          "post": {
+            "type": "string",
+            "description": "The signed post as `PUT /posts/{post_id}` takes it, in base64url without\npadding."
+          }
+        }
+      },
+      "CollaborationDraftPost": {
+        "type": "object",
+        "description": "A draft as a side reads it, with what verifies it: section 10 of\ndocs/protocol/collaborations.md.",
+        "required": [
+          "post",
+          "submitted_at",
+          "delisted",
+          "directory"
+        ],
+        "properties": {
+          "delisted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The content ids, 66 lowercase hex digits each, of the manifest's objects\nthat nobody shows, as in `GET /posts/{post_id}`."
+          },
+          "directory": {
+            "$ref": "#/components/schemas/CollaborationDraftDirectory",
+            "description": "The answers that verify the post and its manifest."
+          },
+          "manifest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The media manifest envelope that the post names, in base64url without\npadding. Null for a post without media."
+          },
+          "manifest_received_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the hub received the manifest, in seconds since the Unix epoch.\nNull for a post without media."
+          },
+          "post": {
+            "type": "string",
+            "description": "The post envelope, in base64url without padding."
+          },
+          "submitted_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received it, in seconds since the Unix epoch. No record of\nthe hub signs this."
+          }
+        }
+      },
+      "CollaborationPart": {
+        "type": "object",
+        "description": "Where a part stands.",
+        "required": [
+          "drafts"
+        ],
+        "properties": {
+          "drafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationDraft"
+            },
+            "description": "Its drafts, the newest first."
+          }
+        }
+      },
       "CollaborationPartInput": {
         "type": "object",
         "description": "One part of the terms.",
@@ -30752,6 +31524,31 @@
           "post",
           "story"
         ]
+      },
+      "CollaborationParts": {
+        "type": "object",
+        "description": "Where the parts of the terms that hold stand.",
+        "required": [
+          "parts"
+        ],
+        "properties": {
+          "holds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number of the version that holds. Null while there is none.",
+            "minimum": 0
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationPart"
+            },
+            "description": "Its parts in their order, whose words are in the terms. Without drafts\nafter a moderator removed the request."
+          }
+        }
       },
       "CollaborationReach": {
         "type": "object",
@@ -32485,6 +33282,48 @@
           }
         }
       },
+      "DirectoryWords": {
+        "type": "object",
+        "description": "What a person says of themselves in the directory.",
+        "required": [
+          "topics",
+          "languages",
+          "work"
+        ],
+        "properties": {
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "1 to 5 languages they work in, each once: a code of 2 or 3 lowercase\nletters, such as `de`.",
+            "example": [
+              "de",
+              "en"
+            ]
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Topic"
+            },
+            "description": "1 to 3 topics, each once."
+          },
+          "work": {
+            "$ref": "#/components/schemas/DirectoryWork",
+            "description": "Which work they look for."
+          }
+        }
+      },
+      "DirectoryWork": {
+        "type": "string",
+        "description": "Which work somebody in the directory looks for.",
+        "enum": [
+          "paid",
+          "unpaid",
+          "both"
+        ]
+      },
       "DisplayHints": {
         "type": "object",
         "description": "The hub's display hints for one image (section 10.4 of\ndocs/protocol/posts.md). Hub data: the creator did not sign them.",
@@ -32799,6 +33638,17 @@
             "description": "The story id of its newest live story, 66 lowercase hex\ndigits, for the app to tell whether the person has opened it."
           }
         }
+      },
+      "FollowerBand": {
+        "type": "string",
+        "description": "How many accounts follow somebody, in five steps. In the directory of the\ncollaborations module others see it of whoever chose to stand there, and\nnowhere else.",
+        "enum": [
+          "under_1000",
+          "from_1000",
+          "from_10000",
+          "from_100000",
+          "from_1000000"
+        ]
       },
       "FoundAccount": {
         "type": "object",
@@ -36096,6 +36946,30 @@
           "state": {
             "$ref": "#/components/schemas/CommentState",
             "description": "Where the comment is in its review."
+          }
+        }
+      },
+      "OwnDirectoryEntry": {
+        "type": "object",
+        "description": "The caller's own part of the directory.",
+        "required": [
+          "band"
+        ],
+        "properties": {
+          "band": {
+            "$ref": "#/components/schemas/FollowerBand",
+            "description": "The band of their followers that others read there, taken once a month,\nor that they would read if the caller joined now."
+          },
+          "entry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DirectoryWords",
+                "description": "What the caller says there, or null while they are not in it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -40888,7 +41762,7 @@
       },
       "Topic": {
         "type": "string",
-        "description": "What a post is about, as its author says: at most one of this fixed list.\nNo signature covers it.",
+        "description": "What a post is about, as its author says, or what somebody works on, as\nthey say in the directory. No signature covers it.",
         "enum": [
           "art",
           "photography",

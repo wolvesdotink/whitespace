@@ -241,8 +241,10 @@ use utoipa_axum::router::OpenApiRouter;
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
     AccountExport, AppState, HeldPost, LookupError, LookupFuture, ManifestRecords, ManifestUse,
-    ManifestUsers, Migration, Module, Pages, PublishedPosts, ShowsImage, Subscription, Task,
+    ManifestUsers, Migration, Module, Pages, PostDrafts, Problem, PublishedPosts, ShowsImage,
+    SignedRequest, Subscription, Task,
 };
+use ws_protocol::post::SignedPost;
 use ws_protocol::{AccountId, ContentId};
 
 use crate::env::Env;
@@ -503,6 +505,27 @@ impl ManifestUsers for PostsManifests {
                 .map_err(lookup_error)?;
             let posts = posts.into_iter();
             Ok(posts.map(|(id, by)| (ShowsImage::Post(id), by)).collect())
+        })
+    }
+}
+
+/// The module's check of a draft, by the rules of a publication. The app puts
+/// it into the [`AppState`] with [`AppState::with_post_drafts`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DraftChecks;
+
+impl PostDrafts for DraftChecks {
+    fn check_draft<'a>(
+        &'a self,
+        state: &'a AppState,
+        asked: &'a SignedRequest,
+        post: &'a SignedPost,
+    ) -> LookupFuture<'a, Result<bool, Box<Problem>>> {
+        Box::pin(async move {
+            match routes::check_draft(state, asked, post).await {
+                Ok(new) => Ok(Ok(new)),
+                Err(failure) => failure.answered().map(Err),
+            }
         })
     }
 }
