@@ -11,6 +11,8 @@ pnpm typecheck
 pnpm test
 ```
 
+Several checkouts share this machine. Put `scripts/slot.sh` before every command that compiles, runs a test suite, exports an app or opens a browser, such as `scripts/slot.sh cargo test --locked -p ws-posts`. It waits for one of a few slots and for free memory, and exit code 75 means that the command did not run. Run the tests of what you changed while you work, and the whole suites once before a push.
+
 After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.json` and `pnpm --filter @whitespace/api-client generate`.
 
 ## Rules and what enforces them
