@@ -5,7 +5,15 @@ import { router, useLocalSearchParams } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { AskScreen } from "../collaborations/AskScreen";
 import { inSentence } from "../testing/fixtures";
-import { deferred, memoryApi, OWN, profileOf, refused, type World } from "../testing/memoryApi";
+import {
+  deferred,
+  memoryApi,
+  OWN,
+  profileOf,
+  refused,
+  textPost,
+  type World,
+} from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 jest.mock("../collaborations/offered", () => ({ COLLABORATIONS_OFFERED: true }));
@@ -79,6 +87,32 @@ it("says who reads the request before it sends, and then opens the list it stand
   expect(memory.world.collaborations.sent).toMatchObject([
     { account: MIRA, title: "Night Shift", brief: "A series about the harbour." },
   ]);
+});
+
+it("sends the numbers that the person chose, of up to three posts that everyone reads", async () => {
+  const words = ["Moss", "Fern", "Bark", "Clay", "Dune"];
+  const posts = words.map((word, index) => textPost(`${index}`, OWN, word, 1_800_000_000 - index));
+  const [moss, ...others] = posts;
+  if (moss === undefined) throw new Error("the first post is there");
+  const memory = hub({ posts: new Map([[OWN, [{ ...moss, readers: "project" }, ...others]]]) });
+  await write(memory);
+  expect(memory.count("GET /posts")).toBe(0);
+  await fireEvent.press(button(en["collaborations.figures.open"]));
+  await fireEvent.press(button(en["collaborations.figures.followers"]));
+  const post = (word: string) => screen.queryByRole("button", { name: new RegExp(word) });
+  expect(await screen.findByRole("button", { name: /Fern/ })).toBeEnabled();
+  expect(post("Moss")).toBeNull();
+  for (const word of ["Fern", "Bark", "Clay", "Bark"])
+    await fireEvent.press(await screen.findByRole("button", { name: new RegExp(word) }));
+  expect(post("Dune")).toBeEnabled();
+  await fireEvent.press(await screen.findByRole("button", { name: /Dune/ }));
+  expect(post("Bark")).toBeDisabled();
+  expect(post("Clay")).toBeSelected();
+  await fireEvent.press(button(en["collaborations.ask.send"]));
+  await waitFor(() => expect(screen).toHavePathname("/working-together"));
+  const zero = { likes: 0, views: 0 };
+  const chosen = ["1", "3", "4"].map((post_id) => ({ post_id, ...zero }));
+  expect(memory.world.collaborations.sent[0]?.figures).toEqual({ followers: 2, posts: chosen });
 });
 
 it("sends only what the hub takes: both texts, neither too long", async () => {

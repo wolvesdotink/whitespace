@@ -1,24 +1,27 @@
 //! What other modules ask about requests: the notifications module where an
-//! account stands, and the moderation module for the words a case is about.
+//! account stands, the moderation module for the words a case is about, and the
+//! messaging module who belongs to a thread.
 
 use sqlx::PgConnection;
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, BlockCheck, CollaborationRequests, HeldRequest, LookupError, LookupFuture,
-    ReportedRequest, RequestPlace, RequestTermsWords, RequestWords,
+    AccountStanding, AppState, BlockCheck, CollaborationRequests, HeldRequest, LookupError,
+    LookupFuture, ReportedRequest, RequestPlace, RequestTermsWords, RequestWords, ThreadPeople,
 };
 use ws_protocol::AccountId;
 use ws_protocol::terms::Side;
 
 use crate::error::Failure;
 use crate::store::{id, places};
+use crate::submitted::Submitted;
 use crate::terms::{read_number, stored};
+use crate::thread::{offered, thread};
 
 /// The module's [`CollaborationRequests`], for the app state.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RequestRecords;
 
-fn lookup(failure: Failure) -> LookupError {
+pub(crate) fn lookup(failure: Failure) -> LookupError {
     match failure {
         Failure::Database(err) => LookupError::Database(err),
         Failure::Busy => LookupError::Busy,
@@ -104,6 +107,33 @@ impl CollaborationRequests for RequestRecords {
             Ok(())
         })
     }
+
+    fn thread_people<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, ThreadPeople> {
+        Box::pin(async move {
+            let thread = thread(state, conn, request).await.map_err(lookup)?;
+            Ok(
+                thread.map_or_else(ThreadPeople::default, |thread| ThreadPeople {
+                    accounts: thread.people.iter().map(|person| person.account).collect(),
+                    open: thread.open,
+                }),
+            )
+        })
+    }
+
+    fn offered_threads<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        ids: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<([u8; 16], AccountId)>> {
+        Box::pin(async move { offered(state, conn, account, ids).await.map_err(lookup) })
+    }
 }
 
 /// The sender, the title, the brief and the time of a request, and who was
@@ -152,7 +182,7 @@ async fn reported(
     )
     .bind(&request[..])
     .bind(i16::from(side.code()))
-    .fetch_optional(conn)
+    .fetch_optional(&mut *conn)
     .await?;
     let (terms, terms_at) = match newest {
         Some((number, written_at, note, bytes)) => {
@@ -173,15 +203,62 @@ async fn reported(
         Side::First => (title, brief, Some(sent_at)),
         Side::Second => (String::new(), String::new(), None),
     };
-    Ok(terms_at.max(sent_at).map(|written_at| ReportedRequest {
+    let said = said_of_drafts(conn, request, side).await?;
+    let written_at = terms_at.max(sent_at).map(OffsetDateTime::unix_timestamp);
+    Ok(written_at.max(said.at).map(|written_at| ReportedRequest {
         author,
         words: RequestWords {
             title,
             brief,
             terms,
+            drafts: said.drafts,
+            answers: said.answers,
         },
-        written_at: written_at.unix_timestamp(),
+        written_at,
     }))
+}
+
+/// What a side said in its drafts and to those of the other one.
+#[derive(Default)]
+struct Said {
+    drafts: Vec<String>,
+    answers: Vec<String>,
+    /// When it said the last of it, in seconds since the Unix epoch.
+    at: Option<i64>,
+}
+
+/// The kind of a draft with its envelope or the note on it, and when it was said.
+type SaidRow = (i16, Option<Vec<u8>>, Option<String>, i64);
+
+/// A live draft of a post is that post, which has reports of its own, and the hub
+/// keeps none here. That of a story is here after the story ended.
+async fn said_of_drafts(
+    conn: &mut PgConnection,
+    request: &[u8; 16],
+    side: Side,
+) -> Result<Said, Failure> {
+    let rows: Vec<SaidRow> = sqlx::query_as(
+        "SELECT kind, envelope, NULL, submitted_at FROM collaborations.drafts
+         WHERE request = $1 AND side = $2 AND envelope IS NOT NULL
+         UNION ALL
+         SELECT kind, NULL, note, answered_at FROM collaborations.drafts
+         WHERE request = $1 AND side <> $2 AND note IS NOT NULL
+         ORDER BY 4, 2, 3",
+    )
+    .bind(&request[..])
+    .bind(i16::from(side.code()))
+    .fetch_all(conn)
+    .await?;
+    let mut said = Said::default();
+    for (kind, envelope, note, at) in rows {
+        said.at = said.at.max(Some(at));
+        if let Some(envelope) = envelope {
+            let draft = Submitted::stored(kind, &envelope, None)?;
+            said.drafts.push(draft.words()?);
+        }
+        said.answers.extend(note);
+    }
+    Ok(said)
 }
 
 /// For [`CollaborationRequests::held_request`].

@@ -30,6 +30,8 @@ Without a provider in its settings (`WS_STRIPE_KEY`) a hub takes no payments, an
 | `PUT /payments/projects/{id}/split` | Declares it, for the owner | 200, 400, 401, 403, 404, 409, 410, 413, 429, 503 |
 | `POST /payments/projects/{id}/split/acceptance` | Accepts the caller's share | 200, 400, 401, 404, 409, 410, 413, 429, 503 |
 | `GET /payments/projects/{id}/terms` | Whether the caller can support a project, on which terms, and how its money is divided | 200, 400, 401, 410, 413, 429, 503 |
+| `POST /payments/parts` | Answers the provider's page on which an organisation pays for a part of signed terms | 200, 400, 401, 403, 404, 409, 410, 413, 429, 503 |
+| `GET /payments/parts` | The payments for parts that the caller delivers, or that an organisation they own pays for or delivers, newest first, in pages | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `GET /payments/platform` | Whether the platform itself can be supported, and the smallest and the largest amount, for everybody | 200, 429, 503 |
 | `GET /payments/projects/{id}/received` | The payments a project got, for its members, newest first, in pages | 200, 400, 401, 404, 410, 413, 429, 503 |
 | `GET /payments/cases` | The payments staff must look at | 200, 401, 403, 429 |
@@ -72,7 +74,7 @@ The app's screens (`/receive-money`, `/organisation-money/<id>`) take their text
 
 ## An organisation
 
-An organisation with an account of its own is a payee like a person: `payees.account` holds its id. The three routes under `/payments/onboarding`, `GET /payments/received`, `GET /payments/received/years` and `GET /payments/payouts` take the signed query parameter `organisation` and then answer about it. Without a voice key it has no account and cannot receive.
+An organisation with an account of its own is a payee like a person: `payees.account` holds its id. The three routes under `/payments/onboarding`, `GET /payments/received`, `GET /payments/received/years`, `GET /payments/payouts` and `GET /payments/parts` take the signed query parameter `organisation` and then answer about it. Without a voice key it has no account and cannot receive.
 
 **Who acts and who reads** are its owners and nobody else, because docs/PLAN.md gives them alone the money. Every other caller gets the 404 `organisation_not_found` of an id nothing has. The role is asked at each request, and for the two routes that set up in their transaction, which also refuse a device that is new to its account (`device_too_new`), since whoever opens the provider's pages can name the bank. A member below owner still reads in the organisation's notifications that support arrived, without a name or a sum. Rejected: admins read too, as they do a statement of reasons, which would show them who gave how much.
 
@@ -144,16 +146,17 @@ That is what the hub shows. Whoever may open the platform's account at the provi
 | `no_part` | It is a project's, and the reader gets nothing of it: they had accepted no share when it came, their part went to the fund because they could not receive it, or it is too small for a cent. An owner reads it if they have no part and the fund gets nothing either |
 | `going_back`, `given_back` | A refund is under way, or the money went back |
 
-**What came in each year** stands in `GET /payments/received/years`, for each month and the whole year, without a giver or a payment. The hub adds it up from the ledger at each request and stores no sum. Each movement counts in the month, in UTC, in which the hub entered it, so a refund in January of a gift from December changes January.
+**What came in each year** stands in `GET /payments/received/years`, for each month and the whole year, without a giver or a payment. `received` is support, and `work` is what organisations paid for parts of collaborations. The hub adds it up from the ledger at each request and stores no sum. Each movement counts in the month, in UTC, in which the hub entered it, so a refund in January of a gift from December changes January.
 
 | Sum | What counts |
 |---|---|
 | `received` | The whole amount of each payment. Of a payment to a project it is the member's part, which has the fee and the commission off, and for its owner the fund, once it was sent |
+| `work` | The whole amount of each payment for a part of a collaboration that they deliver |
 | `fees`, `commission` | What the provider and the platform kept, less what came back with a refund. So a month can have less than zero |
 | `given_back` | What a refund took, and a dispute from the day the provider takes its money. A dispute won takes it off again |
 | `transferred` | The transfers to the recipient's account at the provider, less the reversals. Money that the provider refused to take back stays in it and is not in `given_back` |
 
-`received` less the four others is what the hub still owes them for it. `transferred` is the one sum that the provider's papers for the recipient show, because the charge, its fee and a refund are on the platform's account. It can differ by a transfer that the provider made just before the turn of a month and the hub entered after it.
+`received` and `work` less the four others are what the hub still owes them. `transferred` is the one sum that the provider's papers for the recipient show, because the charge, its fee and a refund are on the platform's account. It can differ by a transfer that the provider made just before the turn of a month and the hub entered after it.
 
 **Why money went back** both sides read in `gone_back`, in general words: `account_deleted`, `no_owner` if nobody owned the project when the charge came, `not_received` after 60 days, `operator` for a refund by staff or at the provider, or a month charged after its support ended, `bank` after a lost dispute. What staff wrote stays with staff. For an `unnamed` giver the recipient reads `null`, whatever the reason: `account_deleted` would tell of the giver's account, and a gap for that one alone would tell the same.
 
@@ -257,6 +260,41 @@ No part moves to the fund during the hold, neither for a deleted account nor aft
 
 What is in a member's account at the provider already goes to their bank as always. It lies there with what they got otherwise, and it left before staff decided. To take it back, staff refund the payment.
 
+## A part of a collaboration
+
+An organisation pays for a part of terms that two sides signed, and the money waits on the platform's balance until the part is done ([decision 0011](../../../docs/decisions/0011-collaborations.md), sections 4 to 8). The charge, the release and the return are built. The collaborations module holds the terms, and gives the money back when both sides sign a paid part away. **Nothing says yet that a part is live or done.** So no hub may take any: `POST /payments/parts` answers `paid_work_closed` without `PaidWorkOpen` in the `AppState`, which no hub installs.
+
+**What the module knows of the terms** it asks through `ws_core::AgreedParts`: who delivers, the price, the commission and a key that names the part, the same in each version of the terms. The client names the version and the place of the part in it, so nobody pays another price than the one they read. Rejected: the collaborations module calls this one. The hub stores a payment, asks the provider outside a transaction and stores the session, and that order would then stand in two modules.
+
+**Who pays and who reads.** The organisation pays, and an owner does it for them on a device that is not new. Its owners read the payment, and so does whoever delivers, once it is paid. Everybody else gets `organisation_not_found`. Rejected: an owner pays as a person, whose payment would go with their account and whom Stripe would have to treat as a consumer. Both sides read that money went back and never why, because one reason would tell of the other side's account. Both read `disputed` while the payer's bank asks for the money, because whoever delivers has to know that before they go on working. They do not read a charge that went straight back, see "A charge asks again".
+
+**One payment for each part.** The key of the part keeps a second one out while the first can be paid or is paid, also if its money went back. Each owner and each repeat gets the same page. A page that ran out, or whose price does not hold any more, ends before the part gets a new one. Rejected: an id that the client makes, as for support, with which two owners would pay twice.
+
+**The commission** is the one in the signed terms, which `payments.parts` keeps. Rejected: the rate on the day of the charge, which could differ from what both sides signed.
+
+**Where the money goes** follows from the `stage` of the part. The collaborations module moves it through `ws_core::PartMoney`, which `PartPayments` implements with `move_part`, in the transaction in which it decides, and the ledger draws the consequences under the payment's lock. Days count from the charge, whatever `due_at` says.
+
+| `stage` | The money | Goes back by itself |
+|---|---|---|
+| `waits` | Waits. Nothing is public | On day 62, and at once if the account of whoever delivers is deleted |
+| `live` | Waits for the days in which a side can object, and for staff | On day 83 |
+| `done` | Goes out by the rules of every transfer and payout, not before the seventh day | If the account at the provider cannot receive it: at once if the hub's account is deleted, otherwise on day 83 |
+| `back` | Goes back, also when somebody pays only after this | - |
+
+`live` is refused without money that is there and that nobody asks back, so the collaborations module publishes nothing that nobody paid for. `done` comes after `live`, and nothing leads out of `done` or `back`. A dispute or a refund that is under way comes first, and the stage holds after it. `part_step` looks at each waiting payment every hour. Rejected: the collaborations module counts these days. A step there that stands still would then keep money past the 90 days of the provider.
+
+A live part pays out although the account of whoever delivers was deleted, because the work is done. Their account at the provider stays. If it cannot receive the transfer, the payer gets the money back. If only the payout to the bank fails, staff see the case. Rejected: giving that back by itself, because a bank can return a payout that the next day would go through.
+
+**`cannot_receive`** is one answer for a side that is closed, an organisation on either side whose page is not public, a block between the two and a recipient who cannot receive now. All of these count until the hub hears of the charge. A paid part runs on.
+
+**A charge asks again.** A page stays open for 35 minutes. So when the hub first hears of a charge for a part, it asks `AgreedParts` what the part costs now and who delivers it, whatever version holds, and everything that `cannot_receive` stands for. If any of it differs from what the page asked, the charge goes back whole and the part can be paid again. The platform bears the fee. Without `Agreements` the first charge is an error: the webhook answers `send_again` and the worker tries again, so nobody works for money that goes back. So the worker needs them too. Rejected: keeping it as for support, where nobody works for it.
+
+**Limits.** A part costs 10 to 2000 euros. The daily caps on support do not count, since two signatures stand behind the price. One payer can have 10,000 euros in parts that are neither done nor back, with their open pages. A payment that never got a page counts for 35 minutes. A part whose money goes back costs the platform the provider's fee, and this bounds what one payer can cost at once. Above it they read `parts_limit_reached`.
+
+**It is no support:** it counts for no goal, no total raised and no list, and nobody is told that support arrived. `GET /payments/received/years` has it as `work`. On the cost page it counts with the other charges, because it pays the same commission.
+
+**Locks.** Everybody takes them in this order: the post, the accounts, the rows of the organisations, the project, the request, the rows of `payments.payees` in the order of the accounts, the payment.
+
 ## The transfer worker
 
 A task of `ws-worker` works on one intent at a time. It claims the intent that has waited longest for five minutes, in one statement, and holds no lock while it calls the provider. Every change to an intent happens in the book of its payment, under the payment's lock.
@@ -303,7 +341,7 @@ Seven days after a payment the money is in the recipient's account at the provid
 
 **A returned payout** is told once, by the notification `payout_failed`, and on the page for receiving money for as long as money waits for it. Its money is on the balance again and leaves as soon as the provider names another bank account, also in the same month.
 
-**Nobody is left out.** An account that was deleted, closed by a moderator or suspended keeps its row and its account at the provider, and the same rules pay it out. 80 days after a payment whose money is still there, staff see it with `waits_for_payout` until it is gone, and can give it back unless a dispute about it is open.
+**Nobody is left out.** An account that was deleted, closed by a moderator or suspended keeps its row and its account at the provider, and the same rules pay it out. 80 days after a payment whose money is still there, staff see it with `waits_for_payout` until it is gone, and can give it back unless a dispute about it is open. For a part of a collaboration it is 87 days: it can be done until the 83rd day, and what is done after the 75th leaves for the bank at once. Staff then have three days, and a worker can stand still for one week and not for two.
 
 **One payout at most.** A step claims a payee for five minutes and first stores the payouts the provider lists, so it finds one whose answer got lost. The key of the call counts the payouts the hub knows, so two workers make one payout. After a refusal it asks again a day and five minutes later. Right before the call it looks whether the claim is still its own, with the limit that "The platform's share" names.
 
@@ -317,7 +355,7 @@ Seven days after a payment the money is in the recipient's account at the provid
 
 Staff who hold `enter_costs`, which is the role finance, sign requests to the three routes under `/payments/cases`, see `docs/protocol/staff.md`. The section Payments of the admin app uses them, and has a sentence for each reason and action below. An answer names neither the giver nor the recipient.
 
-`GET /payments/cases` lists what the hub cannot decide: a payment with a reason of `apply`, a `failed` intent (`transfer_refused`), a reversal refused for 90 days (`reversal_refused`), money the payee has not received 60 days after the charge, which the hub does not refund by itself because somebody has another part of the payment, because the charge has too little left for it or because staff chose to send it after a refused refund (`waits_for_payee`), and money still in a recipient's account at the provider 80 days after the payment (`waits_for_payout`).
+`GET /payments/cases` lists what the hub cannot decide: a payment with a reason of `apply`, a `failed` intent (`transfer_refused`), a reversal refused for 90 days (`reversal_refused`), money the payee has not received 60 days after the charge, which the hub does not refund by itself because somebody has another part of the payment, because the charge has too little left for it or because staff chose to send it after a refused refund (`waits_for_payee`), and money still in a recipient's account at the provider 80 days after the payment, or 87 days for a part of a collaboration (`waits_for_payout`).
 
 A reason of `apply` stays until staff close the case, because a later read does not show whether a person dealt with it. `refund_owed`, `refund_failed` and `refund_refused` go by themselves, in the transaction that enters the refund or stores what staff chose instead. Rejected: to leave them until somebody closes the case, because whoever reads one later pays the supporter again. The codes of `apply`:
 
@@ -328,7 +366,7 @@ A reason of `apply` stays until staff close the case, because a later read does 
 | `refund_refused` | The provider refused the refund the hub asked for. Money that is still here is held, also money that comes back later, and then the payment is listed again |
 | `refund_in_part` | Somebody refunded a part at the provider. The money is held |
 | `refund_beside_dispute` | Refunds and disputes of one payment do not add up |
-| `lost_dispute` | A lost dispute took an amount the hub cannot place. The money is held |
+| `lost_dispute` | A lost dispute took an amount the hub cannot place, or took some of the money of a part that is over: the hub refunds only a whole charge, so staff refund the rest at the provider. The money is held |
 | `dispute_currency`, `dispute_status`, `dispute_amount`, `won_nothing` | The hub cannot read the dispute |
 | `charge_amount`, `second_charge`, `fee_amount` | The charge does not fit the payment |
 | `unknown_transfer`, `unknown_reversal`, `second_part_refused` | A transfer or a reversal the hub did not ask for, or cannot enter |
@@ -339,7 +377,7 @@ A reason of `apply` stays until staff close the case, because a later read does 
 |---|---|---|
 | `refund` | While nothing gave the charge back or is about to, and no dispute has the money | Sets `give_back`. The worker refunds, and takes back a transfer that left |
 | `settle_refund` | While the payment owes its supporter a failed refund and no other refund is under way | Enters `refund_settled`. Do it before paying in another way: a dispute can give the supporter the money in between, and then it is refused |
-| `send_transfer` | For a `failed` intent, and for money whose refund the provider refused | Makes it `scheduled`, which begins a new attempt. After a refused refund the payee gets the money, also one whose account was deleted, and the hub asks for no refund by itself any more |
+| `send_transfer` | For a `failed` intent, and for money whose refund the provider refused, but not while it waits for a part | Makes it `scheduled`, which begins a new attempt. After a refused refund the payee gets the money, also one whose account was deleted, and the hub asks for no refund by itself any more |
 | `reverse_transfer` | For a reversal refused for 90 days | Lets the worker ask for 90 days more |
 | `suspend_transfers`, `resume_transfers` | For a payment that is not to the platform | Holds back every transfer to the recipient, whichever payment it is of, and lets it go on. For one to a project see "A project". Meanwhile nobody can support them, and money not sent 60 days after its charge goes back. A call that already began is not stopped |
 | `close_case` | For a reason of `apply` or a reversal refused for 90 days, but not while the supporter is owed a failed refund or the money of a refused or failed one is held | Clears it. Money that is held stays held. The payee keeps what the hub asked back, and the hub asks again only if more has to go back, or if they got to keep it by a late win and a later dispute takes it |
@@ -350,7 +388,7 @@ An action needs a reason of 1 to 500 characters, and an `id` the client made. Th
 
 `give_back` of a payment says that the hub has to ask for a refund. Whoever sets it holds the payment's lock, and a `scheduled` intent becomes `held` in the same transaction, so no transfer leaves. The worker then looks in the provider's list for a refund the hub does not know, and asks for one only if there is none. The first new refund the hub sees ends the request, in the transaction that enters it, wherever it hears of it. So no crash, repeat or order of events leads to two.
 
-A refund takes the whole charge, so the hub starts none by itself while the payee has a part. A refund goes out when staff ask for one, for a charge that lands after an account of it was deleted, for money that was not due when its payee's account was deleted, and for money its payee could not receive for 60 days.
+A refund takes the whole charge, so the hub starts none by itself while the payee has a part. A refund goes out when staff ask for one, for a charge that lands after an account of it was deleted, for money that was not due when its payee's account was deleted, and for money its payee could not receive for 60 days. "A part of a collaboration" has the times of its own.
 
 When the provider refuses, the money is held and staff are told: they ask again, or let the payee have it. A new request goes out a day after the last one, because the provider would repeat its refusal under the key of that day. Rejected: asking each day, which has no end when a dispute took a part of the charge.
 
@@ -394,6 +432,8 @@ The step stores the lines, because the view adds up the whole ledger. `deploy/wa
 | `needs_staff` | The 100 oldest payments staff must look at, each with a reason |
 | `transfer_step` | One step of the transfer worker |
 | `monthly_step` | Looks at one monthly support: enters its month, ends it or asks for the next month |
+| `move_part` | Says that a part is live, done or goes back, see "A part of a collaboration" |
+| `part_step` | Gives the money of one part back if its time is over |
 | `refund_step` | One refund the hub has to ask for |
 | `closing_step` | One step that closes a payment of a deleted or closed account |
 | `share_step` | Pays the platform's share if the month's turn has come |
@@ -431,12 +471,13 @@ A total is held back unless nothing moved, or at least ten parts make it up and 
 
 ## Accounts and deletion
 
-`payments.payees` maps an account to a random id and to its connected account, if it has one. It has a row for everybody who gave, set up to receive or has a share of a project's money. The row of an organisation also names the owner who made its statement. No other row names an account: `payments.support` names a giver by that id.
+`payments.payees` maps an account to a random id and to its connected account, if it has one. It has a row for everybody who gave, set up to receive or has a share of a project's money. The row of an organisation also names the owner who made its statement. No other row names an account: `payments.support` and `payments.parts` name a giver by that id.
 
 **The export** has the section `payments` with one record of kind `recipient` for a person who made the statement: `stated_at`, `words`, `country`, `connected_account`, `state`, `total_public`, `supporters_shown` and `goals`, each with its `id`, `amount`, `set_at` and `ended_at`. The words of the open goal are in the profile's record, and those of an ended one are not kept. It leaves out the random id and the hub's bookkeeping of its calls. One of kind `organisation_statement` follows for each organisation for which the person made the statement: `organisation`, `stated_at`, `words` and `country`. One of kind `project_share` follows for each project in whose newest split the person has a share: `project`, `share`, the sum `of` all shares, `accepted_at` and `since`. Then come the support payments, amounts in cents:
 
 - `support_given`, for each payment the person asked for: `payment`, as `GET /payments/support` answers it, `currency` and `words`.
 - `support_monthly`, for each support they give each month: what `GET /payments/monthly` answers.
+- `part_payment`, for each payment for a part that they deliver: what `GET /payments/parts` answers. The export of an organisation also has those it pays for.
 - `received_year`, for each year in which something moved: what `GET /payments/received/years` answers.
 - `support_received`, for each payment that was paid to them or of which they have a part or were paid the fund: `payment`, as `GET /payments/received` answers it, and `currency`. The fund of a project they own is left out until it is sent, since it is for whoever owns the project then.
 
@@ -451,7 +492,7 @@ The row stays because two answers are open, neither of which it could give once 
 
 The answers come after build step 15, which has the export and the deletion.
 
-**The open sessions** of the account end at the provider, both those it gave in and those it would have received from. The deletion marks its payments that are neither paid nor ended, in the statement that takes the account off its row, and the worker closes them: it ends the session, or finds that the giver paid. A payment without a session is looked at again until its end, since a request may still store one. Rejected: calling the provider in the handler of the deletion, where the name would stay for as long as the provider is down.
+**The open sessions** of the account end at the provider, those for parts included, both those it gave in and those it would have received from. The deletion marks its payments that are neither paid nor ended, in the statement that takes the account off its row, and the worker closes them: it ends the session, or finds that the giver paid. A payment without a session is looked at again until its end, since a request may still store one. Rejected: calling the provider in the handler of the deletion, where the name would stay for as long as the provider is down.
 
 **A charge that lands afterwards goes back.** A charge the hub first sees when an account of the payment is deleted is marked `give_back`, its intent is `held`, and the worker refunds it. That includes one paid just before the deletion whose event came after, since the hub cannot tell the two apart.
 

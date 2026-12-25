@@ -14,6 +14,8 @@ import {
   type ApiClient,
   type ApiError,
   ApiProblem,
+  type CollaborationProblemCode,
+  collaborationProblemCodes,
   DEVICE_PAUSED,
   type FetchFunction,
   isApiError,
@@ -255,6 +257,11 @@ export interface PendingPost {
   readonly highlight: boolean;
   /** The organisation the post is by, 32 lowercase hex digits, or null for the person. */
   readonly organisation: string | null;
+  /**
+   * The part of a collaboration it is a draft of. The run then submits it to
+   * the other side, and nothing is published. Null for any other post.
+   */
+  readonly part: PartOfTerms | null;
   /** The hosted provider the grants name, once the first grant arrived. */
   readonly provider: GrantProvider | null;
   /** By content id, one per original. */
@@ -281,6 +288,16 @@ export type PostPages = NonNullable<NewPostBody["pages"]>;
 /** Whose comments a new post takes, as `PUT /posts/{post_id}` takes it. */
 export type CommentLimit = NonNullable<NewPostBody["comments"]>;
 
+/** Where `POST /collaborations/requests/{id}/drafts` puts a draft. */
+export interface PartOfTerms {
+  /** The request, 32 lowercase hex digits. */
+  readonly request: string;
+  /** The version of its terms that holds. */
+  readonly number: number;
+  /** The place of the part in that version, from 0. */
+  readonly part: number;
+}
+
 /** What a new post is about, as `PUT /posts/{post_id}` takes it. */
 export type PostTopic = NonNullable<NewPostBody["topic"]>;
 
@@ -294,6 +311,8 @@ export type PostTopic = NonNullable<NewPostBody["topic"]>;
  * of the draft already, as that of a live story holds its photo. The run
  * then registers them without an upload, and uploads what the hub says
  * that it lacks.
+ *
+ * With `part` it is a draft of that part, which only the other side reads.
  */
 export type PlacedDraft = PostDraft & {
   readonly pages?: PostPages | null;
@@ -302,6 +321,7 @@ export type PlacedDraft = PostDraft & {
   readonly highlight?: boolean;
   readonly organisation?: string | null;
   readonly heldAt?: string | null;
+  readonly part?: PartOfTerms | null;
 };
 
 /** What `preparePost` and `revisePost` return. */
@@ -444,6 +464,7 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PlacedDraft): Prepa
       topic: draft.topic ?? null,
       highlight: draft.highlight ?? false,
       organisation: draft.organisation ?? null,
+      part: draft.part ?? null,
       // Nothing goes to an address before a grant names it.
       provider: heldAt === null ? null : { id: heldAt, baseUrl: "" },
       uploads: Object.freeze(uploads),
@@ -491,6 +512,7 @@ export function revisePost(
     comments: next.comments,
     highlight: next.highlight,
     topic: next.topic,
+    part: next.part,
   };
   if (sameOriginals(originals(pending.blocks), originals(next.blocks))) {
     return { ok: true, pending: Object.freeze(revised) };
@@ -552,10 +574,12 @@ export type RetryReason =
   | "in_flight";
 
 /** A refusal that needs the person or the app to change something. */
-export interface Refusal<C extends string = UploadRefusalCode | PostProblemCode> {
+export interface Refusal<
+  C extends string = UploadRefusalCode | PostProblemCode | CollaborationProblemCode,
+> {
   /**
    * The hub's or the provider's code: the media and posts codes of
-   * `@whitespace/api-client`, the provider codes of storage HTTP binding
+   * `@whitespace/api-client`, those of its collaborations for a draft of a part, the provider codes of storage HTTP binding
    * section 9, or a code of this module (`LocalCode`).
    */
   readonly code: C;
@@ -625,6 +649,8 @@ export type PublishResult =
       readonly postId: string;
       readonly publication: Uint8Array;
     }
+  /** The hub keeps the post as a draft of its part, for the other side to answer. */
+  | { readonly kind: "submitted"; readonly pending: PendingPost; readonly postId: string }
   /**
    * Nothing to change: run `publishPost` again with `pending`, not before
    * `after` seconds if that is set, or once the device is online.
@@ -842,6 +868,8 @@ const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.free
   page_not_found: "unknown",
   manifest_mismatch: "unknown",
   expired: "unknown",
+  // The other side of a collaboration may approve the draft meanwhile.
+  draft_not_approved: "unknown",
   // Step 6.
   post_deleted: "published",
   // Step 7 comes after step 6, where a published post gets 200.
@@ -868,10 +896,10 @@ const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.free
 });
 
 /**
- * What `error`, the answer to a `PUT /posts/{post_id}`, proves about the
- * post, `first` if no earlier copy of it was sent.
+ * What `error`, the answer to a `PUT /posts/{post_id}` or to a submitted
+ * draft, proves about the post, `first` if no earlier copy of it was sent.
  */
-function postStanding(error: ApiError, first: boolean): PostStanding {
+function postStanding(error: ApiError, first: boolean, isDraft: boolean): PostStanding {
   switch (error.kind) {
     case "signature":
     case "request":
@@ -885,6 +913,8 @@ function postStanding(error: ApiError, first: boolean): PostStanding {
       // A server failure may come after the commit; a wait comes before
       // anything was checked.
       if (error.status >= 500 || error.status === 429) return "unknown";
+      // Nobody published a draft, so another one may be signed in its place.
+      if (isDraft) return "not_published";
       const code = knownCode(error, postProblemCodes);
       if (code === "post_deleted") return "published";
       if (first) return "not_published";
@@ -1033,7 +1063,7 @@ function neverRegisters(error: ApiProblem): boolean {
 }
 
 /** The query with which a request acts for an organisation in the place of the caller. */
-const actingFor = (organisation: string | null | undefined) =>
+export const actingFor = (organisation: string | null | undefined) =>
   organisation == null ? {} : { organisation };
 
 /** Sends the registration of a signed manifest. A repeat gets the first receipt. */
@@ -1618,7 +1648,8 @@ class Run {
 
   /** The stop for a hub call that failed with `error`. */
   failed(error: ApiError): never {
-    this.stop(hubHalt(error, postProblemCodes));
+    const own = this.pending.part === null ? [] : collaborationProblemCodes;
+    this.stop(hubHalt(error, [...postProblemCodes, ...own]));
   }
 
   /** What signs the manifest and the post now. */
@@ -1790,7 +1821,37 @@ class Run {
     }
   }
 
-  /** Signs the post once and publishes it. */
+  /** Sends the signed post: to everybody who may read it, or as a draft to the other side alone. */
+  async #deliver({ id, envelope }: PendingSignedPost) {
+    const { client, signal } = this.#o;
+    const { part, organisation, pages, comments, topic, highlight } = this.pending;
+    const aborted = signal === undefined ? {} : { signal };
+    if (part !== null) {
+      const answer = await client.post("/collaborations/requests/{id}/drafts", {
+        path: { id: part.request },
+        query: actingFor(organisation),
+        body: { number: part.number, part: part.part, post: envelope },
+        ...aborted,
+      });
+      return answer.ok ? { kind: "submitted" as const, postId: id } : answer;
+    }
+    const answer = await client.put("/posts/{post_id}", {
+      path: { post_id: id },
+      body: {
+        post: envelope,
+        ...(pages !== null && { pages }),
+        ...(comments !== null && { comments }),
+        ...(topic !== null && { topic }),
+        ...(highlight && { highlight: true }),
+      },
+      ...aborted,
+    });
+    if (!answer.ok) return answer;
+    const publication = fromBase64(answer.data.publication);
+    return { kind: "published" as const, postId: answer.data.post_id, publication };
+  }
+
+  /** Signs the post once and publishes it, or submits it as a draft. */
   async publish(): Promise<PublishResult> {
     for (;;) {
       this.checkAbort();
@@ -1822,26 +1883,9 @@ class Run {
       // No other copy may be at the hub or on its way.
       const first = post.sentAt === null;
       await this.sending((sentAt) => ({ post: Object.freeze({ ...post, sentAt }) }));
-      const answer = await this.#o.client.put("/posts/{post_id}", {
-        path: { post_id: post.id },
-        body: {
-          post: post.envelope,
-          ...(this.pending.pages !== null && { pages: this.pending.pages }),
-          ...(this.pending.comments !== null && { comments: this.pending.comments }),
-          ...(this.pending.topic !== null && { topic: this.pending.topic }),
-          ...(this.pending.highlight && { highlight: true }),
-        },
-        ...(this.#o.signal !== undefined && { signal: this.#o.signal }),
-      });
-      if (answer.ok) {
-        return {
-          kind: "published",
-          pending: this.pending,
-          postId: answer.data.post_id,
-          publication: fromBase64(answer.data.publication),
-        };
-      }
-      const error = answer.error;
+      const sent = await this.#deliver(post);
+      if (!("error" in sent)) return { ...sent, pending: this.pending };
+      const { error } = sent;
       if (
         error instanceof ApiProblem &&
         (error.is("manifest_mismatch") || error.is("media_not_scanned")) &&
@@ -1856,7 +1900,8 @@ class Run {
         await this.register();
         continue;
       }
-      if (postStanding(error, first) === "not_published") await this.set({ post: null });
+      if (postStanding(error, first, this.pending.part !== null) === "not_published")
+        await this.set({ post: null });
       // This copy is settled: only an earlier one may still arrive.
       else if (answered(error)) await this.set({ post });
       if (this.author.lostKey(error)) {
@@ -2012,7 +2057,8 @@ export async function abandonPost(options: AbandonOptions): Promise<Abandoned> {
       : { kind: "retry", pending: left, error };
   if (!(await set({ abandoned: true }))) return { kind: "superseded" };
   const post = left.post;
-  if (post !== null) {
+  // A late copy of a draft is a draft and no post, and its manifest stays with it.
+  if (post !== null && left.part === null) {
     const answer = await client.get("/posts/{post_id}", {
       path: { post_id: post.id },
       ...(signal !== undefined && { signal }),

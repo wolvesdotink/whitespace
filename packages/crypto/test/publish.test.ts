@@ -909,6 +909,7 @@ describe("the hub's post answers", () => {
     too_many_highlights: 409,
     page_not_found: 404,
     manifest_mismatch: 409,
+    draft_not_approved: 409,
     media_not_scanned: 409,
     post_deleted: 409,
     post_not_found: 404,
@@ -974,6 +975,7 @@ describe("the hub's post answers", () => {
     ["too_many_highlights", "not_published"],
     ["page_not_found", "unknown"],
     ["manifest_mismatch", "unknown"],
+    ["draft_not_approved", "unknown"],
     ["expired", "unknown"],
     ["post_not_found", "unknown"],
     ["topic_removed", "unknown"],
@@ -1238,6 +1240,54 @@ test("a draft fault comes back before anything is sent", () => {
     blocks: [bad.blocks[0] ?? image, { kind: "image", image: { ...image.image, width: 801 } }],
   });
   expect(result).toEqual({ ok: false, fault: { code: "aspect_mismatch", block: 1 } });
+});
+
+describe("a draft of a part", () => {
+  const request = "0c".repeat(16);
+  const part = { request, number: 2, part: 1 };
+  const organisation = "0e".repeat(16);
+
+  test("goes to the other side for the one that delivers it, and nothing is published", async () => {
+    const voice = async () => {
+      const key = crypto.generateVoiceKey(fromHex(organisation));
+      return { session: key.session(session), createdAt: unixSeconds(now) };
+    };
+    const { world, run } = harness(undefined, undefined, undefined, voice);
+    const pending = prepared({ ...draftWith([first, second]), organisation, part });
+    const result = await run(pending);
+    if (result.kind !== "submitted") throw new Error(`not submitted: ${result.kind}`);
+    expect(world.drafts).toEqual([
+      {
+        url: `/collaborations/requests/${request}/drafts?organisation=${organisation}`,
+        body: { number: 2, part: 1, post: result.pending.post?.envelope },
+      },
+    ]);
+    expect(result.postId).toBe(result.pending.post?.id);
+    expect(world.posts.size).toBe(0);
+  });
+
+  test("opens again after any refusal, also of a second copy, and moves to a newer version", async () => {
+    const { world, drafts, run, again } = harness([]);
+    const words = draftWith([], "Only words.");
+    world.lose("POST /collaborations/");
+    const lost = await run(prepared({ ...words, part }));
+    expect(lost).toMatchObject({ kind: "retry", reason: "network" });
+    world.once("POST /collaborations/", () => problem(409, "terms_changed"));
+    expect(await again()).toMatchObject({ kind: "refused", refusal: { code: "terms_changed" } });
+    const next = revisePost(crypto, drafts.current(), { ...words, part: { ...part, number: 3 } });
+    if (!next.ok) throw new Error(`the draft is refused: ${next.fault.code}`);
+    expect(await run(next.pending)).toMatchObject({ kind: "submitted" });
+    expect(world.drafts.at(-1)?.body).toMatchObject({ number: 3 });
+  });
+
+  test("is given up without a question about a post, unless the hub keeps its photos for it", async () => {
+    const { world, run, abandon } = harness();
+    world.lose("POST /collaborations/");
+    await run(prepared({ ...draftWith([first, second]), part }));
+    expect(await abandon()).toMatchObject({ kind: "published" });
+    expect(world.manifests.size).toBe(1);
+    expect(world.sent("GET /posts/")).toEqual([]);
+  });
 });
 
 describe("abandoning", () => {

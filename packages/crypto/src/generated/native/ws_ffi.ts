@@ -214,8 +214,7 @@ export function postIdText(envelope: Uint8Array): string /*throws*/ {
  *
  * # Errors
  *
- * The parse errors of section 5. Terms with a price fail with
- * [`UnknownCriticalExtension`](ErrorCode::UnknownCriticalExtension).
+ * The parse errors of section 5.
  */
 export function readTerms(terms: Uint8Array): CollaborationTerms /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
@@ -346,7 +345,11 @@ export type TermsPart = {
     /**
      * What it shows.
      */
-    shows: string
+    shows: string,
+    /**
+     * Its price in euro cents, if it has one.
+     */
+    price?: number
 }
 
 /**
@@ -373,7 +376,8 @@ const FfiConverterTypeTermsPart = (() => {
                 kind: FfiConverterUInt8.readFromCursor(c), 
                 by: FfiConverterUInt8.readFromCursor(c), 
                 lastDay: FfiConverterUInt32.readFromCursor(c), 
-                shows: FfiConverterString.readFromCursor(c)
+                shows: FfiConverterString.readFromCursor(c), 
+                price: FfiConverterOptionalUInt32.readFromCursor(c)
             };
         }
         writeIntoCursor(value: TypeName, c: UniffiCursor): void {
@@ -381,12 +385,14 @@ const FfiConverterTypeTermsPart = (() => {
             FfiConverterUInt8.writeIntoCursor(value.by, c);
             FfiConverterUInt32.writeIntoCursor(value.lastDay, c);
             FfiConverterString.writeIntoCursor(value.shows, c);
+            FfiConverterOptionalUInt32.writeIntoCursor(value.price, c);
         }
         allocationSize(value: TypeName): number {
             return FfiConverterUInt8.allocationSize(value.kind) +
              FfiConverterUInt8.allocationSize(value.by) +
              FfiConverterUInt32.allocationSize(value.lastDay) +
-             FfiConverterString.allocationSize(value.shows);
+             FfiConverterString.allocationSize(value.shows) +
+             FfiConverterOptionalUInt32.allocationSize(value.price);
             
         }
     };
@@ -450,7 +456,17 @@ export type CollaborationTerms = {
     /**
      * The parts, in order.
      */
-    parts: Array<TermsPart>
+    parts: Array<TermsPart>,
+    /**
+     * The side that pays for the parts with a price, if one has one.
+     */
+    payer?: number,
+    /**
+     * The platform's commission in hundredths of a percent of each price, of
+     * which it is rounded down to a whole cent.
+     * There with `payer`.
+     */
+    commissionRate?: number
 }
 
 /**
@@ -486,7 +502,9 @@ const FfiConverterTypeCollaborationTerms = (() => {
                 sharesFigures: FfiConverterBool.readFromCursor(c), 
                 title: FfiConverterString.readFromCursor(c), 
                 agreed: FfiConverterString.readFromCursor(c), 
-                parts: FfiConverterSequenceTypeTermsPart.readFromCursor(c)
+                parts: FfiConverterSequenceTypeTermsPart.readFromCursor(c), 
+                payer: FfiConverterOptionalUInt8.readFromCursor(c), 
+                commissionRate: FfiConverterOptionalUInt16.readFromCursor(c)
             };
         }
         writeIntoCursor(value: TypeName, c: UniffiCursor): void {
@@ -503,6 +521,8 @@ const FfiConverterTypeCollaborationTerms = (() => {
             FfiConverterString.writeIntoCursor(value.title, c);
             FfiConverterString.writeIntoCursor(value.agreed, c);
             FfiConverterSequenceTypeTermsPart.writeIntoCursor(value.parts, c);
+            FfiConverterOptionalUInt8.writeIntoCursor(value.payer, c);
+            FfiConverterOptionalUInt16.writeIntoCursor(value.commissionRate, c);
         }
         allocationSize(value: TypeName): number {
             return FfiConverterString.allocationSize(value.termsIdText) +
@@ -517,7 +537,9 @@ const FfiConverterTypeCollaborationTerms = (() => {
              FfiConverterBool.allocationSize(value.sharesFigures) +
              FfiConverterString.allocationSize(value.title) +
              FfiConverterString.allocationSize(value.agreed) +
-             FfiConverterSequenceTypeTermsPart.allocationSize(value.parts);
+             FfiConverterSequenceTypeTermsPart.allocationSize(value.parts) +
+             FfiConverterOptionalUInt8.allocationSize(value.payer) +
+             FfiConverterOptionalUInt16.allocationSize(value.commissionRate);
             
         }
     };
@@ -2366,7 +2388,14 @@ export type StoryDraft = {
     /**
      * The id of the account it mentions, 16 bytes.
      */
-    mention?: Uint8Array
+    mention?: Uint8Array,
+    /**
+     * Whether it is the draft of a part of a collaboration, which the other
+     * side approves (collaborations protocol, section 10). Then its manifest
+     * is one of [`Session::sign_manifest`], which lasts, and no hub publishes
+     * the story.
+     */
+    forApproval: boolean
 }
 
 /**
@@ -2393,7 +2422,8 @@ const FfiConverterTypeStoryDraft = (() => {
                 language: FfiConverterOptionalString.readFromCursor(c), 
                 paidPartnership: FfiConverterBool.readFromCursor(c), 
                 words: FfiConverterOptionalTypeStoryWords.readFromCursor(c), 
-                mention: FfiConverterOptionalBytes.readFromCursor(c)
+                mention: FfiConverterOptionalBytes.readFromCursor(c), 
+                forApproval: FfiConverterBool.readFromCursor(c)
             };
         }
         writeIntoCursor(value: TypeName, c: UniffiCursor): void {
@@ -2401,12 +2431,14 @@ const FfiConverterTypeStoryDraft = (() => {
             FfiConverterBool.writeIntoCursor(value.paidPartnership, c);
             FfiConverterOptionalTypeStoryWords.writeIntoCursor(value.words, c);
             FfiConverterOptionalBytes.writeIntoCursor(value.mention, c);
+            FfiConverterBool.writeIntoCursor(value.forApproval, c);
         }
         allocationSize(value: TypeName): number {
             return FfiConverterOptionalString.allocationSize(value.language) +
              FfiConverterBool.allocationSize(value.paidPartnership) +
              FfiConverterOptionalTypeStoryWords.allocationSize(value.words) +
-             FfiConverterOptionalBytes.allocationSize(value.mention);
+             FfiConverterOptionalBytes.allocationSize(value.mention) +
+             FfiConverterBool.allocationSize(value.forApproval);
             
         }
     };
@@ -3790,16 +3822,17 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
- * Starts a direct chat with the one of `accounts`, or a group with
- * several. Outcome: its id.
+ * Starts a direct chat with the one of `accounts`, or a `group` with
+ * them. Outcome: its id.
  */
-    create(accounts: Array<string>, packages: Array<string>, now: bigint): string /*throws*/ {
+    create(accounts: Array<string>, group: boolean, packages: Array<string>, now: bigint): string /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
             /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
             /*caller:*/ (callStatus) => {
                 return nativeModule().uniffi_ws_ffi_fn_method_messenger_create(
                 uniffiTypeMessengerObjectFactory.clonePointer(this),
         FfiConverterSequenceString.lower(accounts, nativeModule().rustbuffer_alloc),
+        FfiConverterBool.lower(group, nativeModule().rustbuffer_alloc),
         FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
                 callStatus);
@@ -5617,7 +5650,9 @@ private constructor(pointer: UniffiHandle) {
  * [`ManifestMismatch`](ErrorCode::ManifestMismatch) for a manifest
  * that does not list the image's original,
  * [`LastingManifest`](ErrorCode::LastingManifest) for a manifest
- * without an expiry time,
+ * without an expiry time, or
+ * [`ExpiringManifest`](ErrorCode::ExpiringManifest) for one with it if
+ * `draft` is for approval,
  * [`Expired`](ErrorCode::Expired) for a manifest too old at
  * `created_at`,
  * [`Malformed`](ErrorCode::Malformed) for an aspect ratio other than
@@ -6634,6 +6669,44 @@ export class ViewerState extends UniffiAbstractObject {
     }
     
 /**
+ * Verifies the draft `requested_post`, 33 bytes, of `account`, 16 bytes,
+ * the side that delivers the part. `received_at` and `manifest_received_at`
+ * are the hub's unsigned word: no record stands beside a post that nobody
+ * published, and the returned post says it was published when the hub
+ * received it. Pin the root key of `account` first.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an id of the wrong length,
+ * or a manifest without its time or a time without its manifest, then the
+ * errors of collaborations section 10.
+ */
+    verifyDraft(post: Uint8Array, manifest: Uint8Array | undefined, manifestReceivedAt: bigint | undefined, standings: Array<Uint8Array>, requestedPost: Uint8Array, account: Uint8Array, receivedAt: bigint, systemTime: bigint): VerifiedPost /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_draft(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(post, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(manifest, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalUInt64.lower(manifestReceivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(requestedPost, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(receivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeVerifiedPost.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Verifies the derivations the hub signed for the images of the post
  * `requested_post`, and returns the smaller versions they list (storage
  * section 9.4), those of one derivation in its order. A derivation that
@@ -6920,6 +6993,41 @@ export class ViewerState extends UniffiAbstractObject {
     );
     try {
         return FfiConverterSequenceTypeDerivedObject.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * As [`verify_draft`](Self::verify_draft) for a part that is a story, with
+ * the opening of its `mention`, if it has one. The returned story says that
+ * it ended when the hub received it, because nobody published it.
+ *
+ * # Errors
+ *
+ * As [`verify_draft`](Self::verify_draft).
+ */
+    verifyStoryDraft(story: Uint8Array, manifest: Uint8Array | undefined, manifestReceivedAt: bigint | undefined, standings: Array<Uint8Array>, requestedStory: Uint8Array, account: Uint8Array, mention: Uint8Array | undefined, receivedAt: bigint, systemTime: bigint): VerifiedStory /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_story_draft(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(story, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(manifest, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalUInt64.lower(manifestReceivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(requestedStory, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(mention, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(receivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeVerifiedStory.lift(__rb);
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
@@ -7383,14 +7491,20 @@ const uniffiTypeOrganisationKeyObjectFactory: UniffiObjectFactory<OrganisationKe
 }})();
 const FfiConverterTypeOrganisationKey = new FfiConverterObject(uniffiTypeOrganisationKeyObjectFactory);
 
+// FfiConverter for number | undefined
+const FfiConverterOptionalUInt32 = new FfiConverterOptional(FfiConverterUInt32);
+
 // FfiConverter for Array<TermsPart>
 const FfiConverterSequenceTypeTermsPart = new FfiConverterArray(FfiConverterTypeTermsPart);
 
-// FfiConverter for Array<string>
-const FfiConverterSequenceString = new FfiConverterArray(FfiConverterString);
+// FfiConverter for number | undefined
+const FfiConverterOptionalUInt8 = new FfiConverterOptional(FfiConverterUInt8);
 
 // FfiConverter for number | undefined
-const FfiConverterOptionalUInt32 = new FfiConverterOptional(FfiConverterUInt32);
+const FfiConverterOptionalUInt16 = new FfiConverterOptional(FfiConverterUInt16);
+
+// FfiConverter for Array<string>
+const FfiConverterSequenceString = new FfiConverterArray(FfiConverterString);
 
 // FfiConverter for DraftCover | undefined
 const FfiConverterOptionalTypeDraftCover = new FfiConverterOptional(FfiConverterTypeDraftCover);
@@ -7398,14 +7512,8 @@ const FfiConverterOptionalTypeDraftCover = new FfiConverterOptional(FfiConverter
 // FfiConverter for string | undefined
 const FfiConverterOptionalString = new FfiConverterOptional(FfiConverterString);
 
-// FfiConverter for number | undefined
-const FfiConverterOptionalUInt8 = new FfiConverterOptional(FfiConverterUInt8);
-
 // FfiConverter for bigint | undefined
 const FfiConverterOptionalUInt64 = new FfiConverterOptional(FfiConverterUInt64);
-
-// FfiConverter for number | undefined
-const FfiConverterOptionalUInt16 = new FfiConverterOptional(FfiConverterUInt16);
 
 // FfiConverter for Array<DraftBlock>
 const FfiConverterSequenceTypeDraftBlock = new FfiConverterArray(FfiConverterTypeDraftBlock);
@@ -7480,7 +7588,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_func_post_id_text() !== 27817) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_post_id_text");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_func_read_terms() !== 36398) {
+    if (nativeModule().uniffi_ws_ffi_checksum_func_read_terms() !== 42590) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_read_terms");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_func_sha256_text() !== 48539) {
@@ -7519,7 +7627,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_check_name() !== 2005) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_check_name");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_create() !== 12962) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_create() !== 34303) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_create");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_devices() !== 5134) {
@@ -7711,7 +7819,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_comment() !== 30838) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_comment");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_image_story() !== 48966) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_image_story() !== 24753) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_image_story");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_manifest() !== 59704) {
@@ -7795,6 +7903,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_derivation() !== 64398) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_derivation");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_draft() !== 10076) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_draft");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_image_versions() !== 54744) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_image_versions");
     }
@@ -7815,6 +7926,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story_derivation() !== 63714) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_story_derivation");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story_draft() !== 63076) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_story_draft");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_story_for_case() !== 60191) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_story_for_case");

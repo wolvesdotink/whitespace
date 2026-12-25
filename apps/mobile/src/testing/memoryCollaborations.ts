@@ -5,20 +5,49 @@ import type { TermsRead, TermsSignatureState } from "@whitespace/crypto";
 import type {
   CollaborationRequest,
   CollaborationsApi,
+  CollaborationThread,
+  DraftRead,
   EndedRequest,
   OwnCollaborationsApi,
+  PartDraft,
+  PartsStand,
   RequestList,
   RequestsFrom,
 } from "../collaborations/api";
+import type {
+  DirectoryPerson,
+  DirectoryWords,
+  OwnDirectoryEntry,
+} from "../collaborations/directory";
 import type { Outcome } from "../session/controller";
 
 type Lists = Record<RequestList, CollaborationRequest[]> & { ended?: readonly EndedRequest[] };
 /** The lists of the own account, and by id those of the organisations it acts for. */
-export type StoredRequests = Lists & { organisations?: Record<string, Lists> };
+export type StoredRequests = Lists & {
+  organisations?: Record<string, Lists>;
+  /** The own part of the directory, and who else stands in it. */
+  directory?: { own: OwnDirectoryEntry; people: readonly DirectoryPerson[] };
+  /** The messages about each request, by its id. An organisation is the second side. */
+  threads?: Threads;
+};
+/** With the members who hide that they are one. */
+type Threads = Record<string, CollaborationThread & { hidden?: readonly string[] }>;
+
+/** What stands under each accepted request, by its id. */
+type Accepted = {
+  readonly terms: Map<string, TermsRead>;
+  readonly parts: ReadonlyMap<string, PartsStand>;
+  /** What each draft shows, by its id. */
+  readonly drafts: ReadonlyMap<string, DraftRead>;
+};
 
 type Hub = {
+  /** The own account. */
+  readonly own: string;
   readonly requests: Pick<string[], "push">;
-  readonly queued: <T>(method: keyof CollaborationsApi) => Promise<Outcome<T>> | undefined;
+  readonly queued: <T>(
+    method: Exclude<keyof OwnCollaborationsApi, "of">,
+  ) => Promise<Outcome<T>> | undefined;
   readonly page: <T>(
     items: readonly T[],
     cursor: string | null,
@@ -28,22 +57,55 @@ type Hub = {
 /** A request for an organisation is recorded with ` for <its id>` behind it. */
 export function memoryCollaborations(
   stored: StoredRequests,
-  terms: Map<string, TermsRead>,
+  accepted: Accepted,
   hub: Hub,
 ): OwnCollaborationsApi {
+  const { threads = {} } = stored;
+  let directory = stored.directory ?? { own: { entry: null, band: "under_1000" }, people: [] };
+  const setEntry = async (request: string, entry: DirectoryWords | null) => {
+    hub.requests.push(request);
+    const answer = await hub.queued<null>(entry === null ? "leaveDirectory" : "joinDirectory");
+    if (answer?.ok === false) return answer;
+    directory = { ...directory, own: { ...directory.own, entry } };
+    return { ok: true, value: null } as const;
+  };
   const own: OwnCollaborationsApi = {
-    ...memorySide(stored, terms, hub),
+    ...memorySide(stored, accepted, threads, hub),
+    readDirectory: async (wanted, cursor) => {
+      const named = Object.entries(wanted).filter(([, value]) => value !== null);
+      const query = named.map(([name, value]) => ` ${name}=${value}`).join("");
+      hub.requests.push(`GET /collaborations/directory${query}`);
+      return { ok: true, value: hub.page(directory.people, cursor) };
+    },
+    readOwnEntry: async () => {
+      hub.requests.push("GET /collaborations/directory/entry");
+      return { ok: true, value: directory.own };
+    },
+    joinDirectory: (words) =>
+      setEntry(`PUT /collaborations/directory/entry ${JSON.stringify(words)}`, words),
+    leaveDirectory: () => setEntry("DELETE /collaborations/directory/entry", null),
+    readThread: async (request) => {
+      hub.requests.push(`GET /collaborations/requests/${request}/thread`);
+      const value = threads[request];
+      const gone = { kind: "collaboration", code: "not_in_thread" } as const;
+      return value === undefined ? { ok: false, problem: gone } : { ok: true, value };
+    },
     of: (organisation) => {
       if (organisation === null) return own;
       const push = (request: string) => hub.requests.push(`${request} for ${organisation}`);
       const lists = stored.organisations?.[organisation] ?? { received: [], sent: [] };
-      return memorySide(lists, terms, { ...hub, requests: { push } });
+      return memorySide(lists, accepted, threads, { ...hub, requests: { push } });
     },
   };
   return own;
 }
 
-function memorySide(lists: Lists, terms: Map<string, TermsRead>, hub: Hub): CollaborationsApi {
+function memorySide(
+  lists: Lists,
+  { terms, parts, drafts }: Accepted,
+  threads: Threads,
+  hub: Hub,
+): CollaborationsApi {
   let requestsFrom: RequestsFrom = "verified_organisations";
   /** Changes what the hub stores, also when only its answer is lost. */
   const write = async (
@@ -56,6 +118,12 @@ function memorySide(lists: Lists, terms: Map<string, TermsRead>, hub: Hub): Coll
     if (answer?.ok === false && answer.problem.kind !== "unreachable") return answer;
     apply();
     return answer ?? { ok: true, value: null };
+  };
+  /** Changes what the hub says of the draft `id`. */
+  const stand = (id: string, change: Partial<PartDraft>) => {
+    for (const { parts: all } of parts.values())
+      for (const part of all)
+        part.drafts = part.drafts.map((one) => (one.id === id ? { ...one, ...change } : one));
   };
   return {
     readRequestsFrom: async () => {
@@ -78,13 +146,19 @@ function memorySide(lists: Lists, terms: Map<string, TermsRead>, hub: Hub): Coll
       hub.requests.push(`GET /collaborations/reach/${account}`);
       return (await hub.queued<boolean>("readMayAsk")) ?? { ok: true, value: false };
     },
-    sendRequest: ({ account, title, brief, creationKey }) =>
+    sendRequest: ({ account, title, brief, figures, creationKey }) =>
       write("sendRequest", `POST /collaborations/requests ${account} ${creationKey}`, () => {
         if (lists.sent.some(({ id }) => id === creationKey)) return;
         const sent_at = 1_800_000_000;
         const times = { sent_at, expires_at: sent_at + 30 * 86_400 };
+        // The hub would count: these are what the app asked for.
+        const attached = {
+          ...(figures.followers && { followers: 2 }),
+          posts: figures.postIds.map((post_id) => ({ post_id, likes: 0, views: 0 })),
+        };
         const made = { id: creationKey, account, title, brief, state: "open", ...times } as const;
-        lists.sent = [made, ...lists.sent];
+        const chose = figures.followers || figures.postIds.length > 0;
+        lists.sent = [{ ...made, ...(chose && { figures: attached }) }, ...lists.sent];
       }),
     readRequests: async (list, cursor) => {
       hub.requests.push(`GET /collaborations/requests/${list}`);
@@ -125,7 +199,12 @@ function memorySide(lists: Lists, terms: Map<string, TermsRead>, hub: Hub): Coll
           sharesFigures: input.shares_figures,
           title,
           agreed,
-          parts: input.parts.map(({ last_day: lastDay, ...part }) => ({ ...part, lastDay })),
+          parts: input.parts.map(({ last_day: lastDay, ...part }) => ({
+            ...part,
+            lastDay,
+            price: null,
+          })),
+          payment: null,
         };
         const version = {
           number,
@@ -159,6 +238,57 @@ function memorySide(lists: Lists, terms: Map<string, TermsRead>, hub: Hub): Coll
         const project = read.project ?? (holds === undefined ? null : "d".repeat(32));
         terms.set(request, { ...read, versions, holds: holds?.number ?? null, project });
       }),
+    nameForThread: (request, account, belongs) => {
+      const path = `/collaborations/requests/${request}/thread/people/${account}`;
+      return write("nameForThread", `${belongs ? "PUT" : "DELETE"} ${path}`, () => {
+        const thread = threads[request];
+        if (thread === undefined) return;
+        const people = thread.people.filter((one) => one.account !== account);
+        const waiting = thread.waiting.filter((one) => one !== account);
+        const hides = thread.hidden?.includes(account) === true;
+        // An admin adds whoever hides, and only they themselves say that they take part.
+        const own = account === hub.own;
+        if (belongs && (own || !hides)) people.push({ account, side: "second", named: !own });
+        else if (hides && (belongs || own)) waiting.push(account);
+        const open = people.some(({ side }) => side === "second");
+        threads[request] = { ...thread, people, waiting, open };
+      });
+    },
+    readParts: async (request) => {
+      hub.requests.push(`GET /collaborations/requests/${request}/parts`);
+      const none = { holds: terms.get(request)?.holds ?? null, parts: [] };
+      const stand = structuredClone(parts.get(request) ?? none);
+      return (await hub.queued<PartsStand>("readParts")) ?? { ok: true, value: stand };
+    },
+    readDraft: async ({ request, draft, author }) => {
+      hub.requests.push(`GET /collaborations/requests/${request}/drafts/${draft} by ${author}`);
+      const read = drafts.get(draft);
+      const gone = { kind: "collaboration", code: "draft_not_found" } as const;
+      return (
+        (await hub.queued<DraftRead>("readDraft")) ??
+        (read === undefined ? { ok: false, problem: gone } : { ok: true, value: read })
+      );
+    },
+    approveDraft: (request, draft) =>
+      write(
+        "approveDraft",
+        `POST /collaborations/requests/${request}/drafts/${draft}/approval`,
+        () => stand(draft, { answer: "approved", answered_at: 1_800_000_000 }),
+      ),
+    askForChanges: (request, draft, note) =>
+      write(
+        "askForChanges",
+        `POST /collaborations/requests/${request}/drafts/${draft}/changes ${note}`,
+        () => stand(draft, { answer: "changes", answered_at: 1_800_000_000, note }),
+      ),
+    publishDraft: (_, draft) =>
+      write(
+        "publishDraft",
+        draft.kind === "text"
+          ? `PUT /posts/${draft.id} ${draft.envelope}`
+          : `PUT /stories/ as ${draft.id}`,
+        () => stand(draft.id, { live_at: 1_800_000_000 }),
+      ),
     answerRequest: (id, answer) =>
       write("answerRequest", `POST /collaborations/requests/${id}/${answer}`, () => {
         const state = answer === "accept" ? "accepted" : "declined";

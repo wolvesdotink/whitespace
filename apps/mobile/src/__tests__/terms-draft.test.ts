@@ -18,7 +18,10 @@ const TERMS: CollaborationTerms = {
   sharesFigures: false,
   title: "Night Shift",
   agreed: "",
-  parts: [{ kind: "post", by: "first", lastDay: TODAY + 6, shows: "The loft at night." }],
+  parts: [
+    { kind: "post", by: "first", lastDay: TODAY + 6, shows: "The loft at night.", price: null },
+  ],
+  payment: null,
 };
 
 beforeEach(() => {

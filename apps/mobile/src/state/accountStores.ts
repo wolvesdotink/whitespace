@@ -32,7 +32,7 @@ import { keptImages } from "../stories/localPicture";
 import { OpenedStories } from "../stories/opened";
 import { Announcer } from "./announcer";
 import { BlockStore } from "./blocks";
-import { DraftStore, platformClock } from "./draft";
+import { type Draft, DraftStore, platformClock, unfinished } from "./draft";
 import { FollowStore } from "./follows";
 import { HighlightKeeper } from "./highlights";
 import { ImageStore } from "./images";
@@ -41,10 +41,11 @@ import { LikedStories } from "./likedStories";
 import { LikeStore, postLikes } from "./likes";
 import { NodeChoices } from "./nodeChoices";
 import { type Page, PagedList, type PageReader } from "./pagedList";
+import { PartDrafts } from "./partDrafts";
 import { picturesFor } from "./pictures";
 import { SeenStore } from "./seen";
 import { StoryArchive } from "./storyArchive";
-import { StoryDraftStore } from "./storyDraft";
+import { type StoryDraft, StoryDraftStore, unfinishedStory } from "./storyDraft";
 import { StoryRowStore } from "./storyRow";
 
 /** Who wrote a post of the feed, as far as the app could tell. */
@@ -96,6 +97,9 @@ export type AccountStores = {
   /** What a phone keeps of the words not sent, and what the last run did not finish. */
   readonly kept: KeptWords;
   readonly draft: DraftStore;
+  /** The drafts for parts of a collaboration that the account writes. */
+  readonly partDrafts: PartDrafts<Draft, DraftStore>;
+  readonly partStories: PartDrafts<StoryDraft, StoryDraftStore>;
   /** The story being written, with the signed story kept for "Try again". */
   readonly storyDraft: StoryDraftStore;
   /** The own stories that this device keeps after they end, and the choice whether it does. */
@@ -225,11 +229,34 @@ export function storesFor(api: AccountApi): AccountStores {
     platformClock,
     kept,
   );
+  const partDrafts = new PartDrafts(
+    (part) =>
+      new DraftStore(
+        api,
+        {
+          published: () => announcer.say("collaborations.draft.submitted"),
+          mayHold: () => {},
+          say: (message) => announcer.say(message),
+        },
+        api.pendingStore(),
+        platformClock,
+        undefined,
+        part,
+      ),
+    (draft: Draft) => {
+      if (draft.pending !== "none") return "pending";
+      return unfinished(draft) ? "words" : "none";
+    },
+  );
   const nodes = new NodeChoices(api.account, api.nodeStorage());
   const images = new ImageStore(api.readImage, { nodes, relay: api.relayImage });
   const archive = new StoryArchive(api.account, api.archiveStore());
   const keeper = new HighlightKeeper(api, highlights, images, archive, platformClock);
   const storyDraft = new StoryDraftStore(api, announcer, platformClock, kept, archive);
+  const partStories = new PartDrafts(
+    (part) => new StoryDraftStore(api, announcer, platformClock, undefined, archive, part),
+    (story: StoryDraft) => (unfinishedStory(story) ? "words" : "none"),
+  );
   const markOf = (organisation?: string) =>
     new NewNotifications(api.seenStorage(organisation), async (newerThan) => {
       const answer = await api.readNotifications({ cursor: null, newerThan }, organisation);
@@ -250,6 +277,8 @@ export function storesFor(api: AccountApi): AccountStores {
     seen: new SeenStore(api),
     kept,
     draft,
+    partDrafts,
+    partStories,
     storyDraft,
     archive,
     keptImages: keptImages(archive, api.decodeImage),
@@ -300,7 +329,8 @@ export function storesFor(api: AccountApi): AccountStores {
       organisations,
       projects,
     ];
-    for (const held of [...lists, ...made.requests.all(), draft]) held.afterBlock();
+    const drafts = [draft, ...partDrafts.all()];
+    for (const held of [...lists, ...made.requests.all(), ...drafts]) held.afterBlock();
   });
   stores.set(api, made);
   return made;
@@ -323,6 +353,8 @@ export function endStores(api: AccountApi): void {
   ended?.keptImages.end();
   ended?.seen.end();
   ended?.draft.end();
+  for (const draft of ended?.partDrafts.all() ?? []) draft.end();
+  for (const story of ended?.partStories.all() ?? []) story.end();
   ended?.keeper.end();
   ended?.storyDraft.end();
   ended?.conversations.close();

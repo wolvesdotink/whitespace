@@ -304,10 +304,10 @@ impl Signed<Manifest> {
     /// Verifies the envelope like [`verify`](Self::verify), but without
     /// the expiry check, for a retained copy of a story.
     ///
-    /// Only two parties read a story after it has expired: its creator,
-    /// from the private archive, and the brand of a collaboration it was
-    /// made for, from the collaboration record. Their apps use this method
-    /// and must not show the result anywhere else. The result is a
+    /// Only its creator reads a story after it has expired, from the
+    /// private archive. Their app uses this method and must not show the
+    /// result anywhere else. A collaboration record keeps the approved
+    /// draft, whose manifest lasts, and needs no such copy. The result is a
     /// [`RetainedManifest`], which no derivation verifies against, so
     /// renditions and HLS of an expired story stay unusable.
     ///

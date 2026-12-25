@@ -171,6 +171,14 @@ export class CollaborationTerms {
         return ret;
     }
     /**
+     * The commission in hundredths of a percent, if a part has a price.
+     * @returns {number | undefined}
+     */
+    get commissionRate() {
+        const ret = wasm.collaborationterms_commissionRate(this.__wbg_ptr);
+        return ret === 0xFFFFFF ? undefined : ret;
+    }
+    /**
      * The account id of the first side in hex.
      * @returns {string}
      */
@@ -211,6 +219,14 @@ export class CollaborationTerms {
         var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
+    }
+    /**
+     * The side that pays for the parts with a price, 1 or 2, if one has one.
+     * @returns {number | undefined}
+     */
+    get payer() {
+        const ret = wasm.collaborationterms_payer(this.__wbg_ptr);
+        return ret === 0xFFFFFF ? undefined : ret;
     }
     /**
      * How many days a part that is a post stays public at least, from its
@@ -2729,6 +2745,12 @@ export class StoryDraft {
         return this;
     }
     /**
+     * Makes it the draft of a part of a collaboration.
+     */
+    setForApproval() {
+        wasm.storydraft_setForApproval(this.__wbg_ptr);
+    }
+    /**
      * Mentions an account, 16 bytes.
      * @param {Uint8Array | number[]} account
      */
@@ -2794,6 +2816,14 @@ export class TermsPart {
     get lastDay() {
         const ret = wasm.termspart_lastDay(this.__wbg_ptr);
         return ret >>> 0;
+    }
+    /**
+     * Its price in euro cents, if it has one.
+     * @returns {number | undefined}
+     */
+    get price() {
+        const ret = wasm.termspart_price(this.__wbg_ptr);
+        return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
     }
     /**
      * What it shows.
@@ -3886,6 +3916,48 @@ export class ViewerState {
         return v9;
     }
     /**
+     * Verifies the draft of a part of a collaboration.
+     * @param {Uint8Array | number[]} post
+     * @param {Uint8Array | number[] | null | undefined} manifest
+     * @param {number | null | undefined} manifest_received_at
+     * @param {Uint8Array[]} standings
+     * @param {Uint8Array | number[]} requested_post
+     * @param {Uint8Array | number[]} account
+     * @param {number} received_at
+     * @param {number} system_time
+     * @returns {VerifiedPost}
+     */
+    verifyDraft(post, manifest, manifest_received_at, standings, requested_post, account, received_at, system_time) {
+        const val6 = +(isLikeNone(manifest_received_at) ? 0 : manifest_received_at);
+        const val7 = +received_at;
+        const val8 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4;
+        try {
+            ptr0 = passArray8ToWasm0(post, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(manifest) ? 0 : passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArrayJsValueToWasm0(standings, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passArray8ToWasm0(requested_post, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+            ptr4 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len4 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+            if (ptr2) { wasm.__externref_drop_slice(ptr2, len2); wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyDraft(this.__wbg_ptr, ptr0, len0, ptr1, len1, !isLikeNone(manifest_received_at), val6, ptr2, len2, ptr3, len3, ptr4, len4, val7, val8);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return VerifiedPost.__wrap(ret[0]);
+    }
+    /**
      * Verifies the derivations of the images of a post.
      * @param {Uint8Array | number[]} record
      * @param {Uint8Array | number[]} post
@@ -4112,6 +4184,52 @@ export class ViewerState {
         var v10 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v10;
+    }
+    /**
+     * Verifies the draft of a part that is a story.
+     * @param {Uint8Array | number[]} story
+     * @param {Uint8Array | number[] | null | undefined} manifest
+     * @param {number | null | undefined} manifest_received_at
+     * @param {Uint8Array[]} standings
+     * @param {Uint8Array | number[]} requested_story
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[] | null | undefined} mention
+     * @param {number} received_at
+     * @param {number} system_time
+     * @returns {VerifiedStory}
+     */
+    verifyStoryDraft(story, manifest, manifest_received_at, standings, requested_story, account, mention, received_at, system_time) {
+        const val7 = +(isLikeNone(manifest_received_at) ? 0 : manifest_received_at);
+        const val8 = +received_at;
+        const val9 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5;
+        try {
+            ptr0 = passArray8ToWasm0(story, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(manifest) ? 0 : passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArrayJsValueToWasm0(standings, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passArray8ToWasm0(requested_story, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+            ptr4 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len4 = WASM_VECTOR_LEN;
+            ptr5 = isLikeNone(mention) ? 0 : passArray8ToWasm0(mention, wasm.__wbindgen_malloc);
+            len5 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr5) { wasm.__wbindgen_free(ptr5, len5 * 1, 1); }
+            if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+            if (ptr2) { wasm.__externref_drop_slice(ptr2, len2); wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyStoryDraft(this.__wbg_ptr, ptr0, len0, ptr1, len1, !isLikeNone(manifest_received_at), val7, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, val8, val9);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return VerifiedStory.__wrap(ret[0]);
     }
     /**
      * Verifies the story a moderation case names, also after its end.

@@ -13,7 +13,7 @@ use crate::error::{Code, Failure};
 use crate::search::Match;
 use crate::store::{
     EXPORT_PAGE, ROLE_ADMIN, ROLE_OWNER, id, lock_for_member, membership, not_a_member,
-    require_member, require_public, tell_owner_left, with_open_owner,
+    require_member, require_public, tell_member_changed, tell_role_lowered, with_open_owner,
 };
 use crate::voice::acting_role;
 
@@ -186,6 +186,9 @@ pub(crate) async fn set_hidden(
     .bind(hidden)
     .fetch_optional(&mut *tx)
     .await?;
+    if hidden && member.is_some() {
+        tell_member_changed(&mut tx, org, caller).await?;
+    }
     tx.commit().await?;
     member.ok_or_else(not_a_member)
 }
@@ -290,8 +293,8 @@ pub(crate) async fn set_role(
     .bind(role)
     .execute(&mut *tx)
     .await?;
-    if current == ROLE_OWNER {
-        tell_owner_left(&mut tx, org).await?;
+    if role < current {
+        tell_role_lowered(&mut tx, org, target, current).await?;
     }
     let org = AccountId::from_bytes(*org);
     accounts
@@ -387,8 +390,5 @@ async fn delete(
     accounts
         .end_shares(tx, &organisation, account, ActingRole::Member)
         .await?;
-    if role == ROLE_OWNER {
-        tell_owner_left(tx, org).await?;
-    }
-    Ok(())
+    tell_role_lowered(tx, org, account, role).await
 }

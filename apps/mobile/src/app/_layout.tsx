@@ -550,8 +550,28 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "collaborations.title" }) }}
         />
         <Stack.Screen
+          name="open-to-work"
+          options={{ title: intl.formatMessage({ id: "collaborations.directory.title" }) }}
+        />
+        <Stack.Screen
+          name="open-to-work-entry"
+          options={{ title: intl.formatMessage({ id: "collaborations.directory.own" }) }}
+        />
+        <Stack.Screen
           name="request-terms/[request]"
           options={{ title: intl.formatMessage({ id: "collaborations.terms.title" }) }}
+        />
+        <Stack.Screen
+          name="request-parts/[request]"
+          options={{ title: intl.formatMessage({ id: "collaborations.parts.title" }) }}
+        />
+        <Stack.Screen
+          name="new-draft/[request]"
+          options={{ title: intl.formatMessage({ id: "collaborations.draft.title" }) }}
+        />
+        <Stack.Screen
+          name="request-draft/[request]"
+          options={{ title: intl.formatMessage({ id: "collaborations.draft.title" }) }}
         />
         <Stack.Screen
           name="report/request/[request]"
@@ -564,6 +584,12 @@ function Routes({
         <Stack.Screen
           name="ask-organisation/[organisation]"
           options={{ title: intl.formatMessage({ id: "collaborations.ask.open" }) }}
+        />
+      </Stack.Protected>
+      <Stack.Protected guard={!onboarding && COLLABORATIONS_OFFERED && MESSAGES_OFFERED}>
+        <Stack.Screen
+          name="request-messages/[request]"
+          options={{ title: intl.formatMessage({ id: "collaborations.thread.title" }) }}
         />
       </Stack.Protected>
       {/* What people share: a device without an account reads these too. */}

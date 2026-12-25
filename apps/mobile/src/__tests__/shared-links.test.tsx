@@ -288,8 +288,12 @@ describe("on a device with an account", () => {
     expect(screen).toHavePathname(url);
   });
 
-  it("a reload of the deletion lands on the home tab", async () => {
-    await reload("/delete-account");
+  it.each([
+    ["the deletion", "/delete-account"],
+    // This build has the requests to work together, and no messages.
+    ["the messages about a request", `/request-messages/${"1".repeat(32)}`],
+  ])("a reload of %s lands on the home tab", async (_, url) => {
+    await reload(url);
     expect(await screen.findByText(en["feed.emptyTitle"])).toBeOnTheScreen();
     expect(screen).toHavePathname("/");
   });

@@ -76,6 +76,9 @@ export function GroupScreen({ api, id }: { api: AccountApi; id: string }) {
       </View>
       {one.state === "new" ? (
         <Text aria-live="polite">{intl.formatMessage({ id: "messages.group.waiting" })}</Text>
+      ) : one.state === "open" && members.length === 0 ? (
+        // Only the messages about a request go on without anybody else.
+        <Text aria-live="polite">{intl.formatMessage({ id: "messages.group.alone" })}</Text>
       ) : (
         members.length > 0 &&
         !titleNamesAll(group, members) && (

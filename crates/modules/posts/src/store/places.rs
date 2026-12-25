@@ -7,13 +7,12 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, BlockCheck, PageKind, PageStanding, Pages, ProjectsOpen,
-    Reader, SignedRequest, Standing, acting_account, read_as_member,
+    Reader, SignedRequest, Standing, Topic, acting_account, read_as_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
 use super::{Row, account_deleted, begin, in_batches, lock_post};
 use crate::error::{Code, Failure};
-use crate::ordering::Topic;
 use crate::routes::PostReaders;
 use crate::text;
 

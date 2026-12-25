@@ -170,6 +170,7 @@ const PAGE_MESSAGES = {
     project_archived: "projects.error.archived",
     projects_closed: "projects.error.closed",
     project_public: "projects.error.public",
+    part_open: "projects.error.partOpen",
     page_not_public: "projects.error.notPublic",
     // The hub also answers it for a member who cannot become the owner.
     member_not_found: "projects.error.memberGone",
@@ -273,17 +274,43 @@ const COLLABORATION_MESSAGES = {
   invalid_note: "collaborations.error.text",
   not_reachable: "collaborations.error.notReachable",
   invalid_brief: "collaborations.error.text",
+  post_not_found: "collaborations.error.postGone",
   request_open: "collaborations.error.requestOpen",
   asked_recently: "collaborations.error.askedRecently",
   open_request_limit_reached: "collaborations.error.openLimit",
   daily_request_limit_reached: "collaborations.error.dailyLimit",
   page_not_public: "collaborations.error.pageNotPublic",
+  not_a_member: "collaborations.error.notAMember",
+  thread_people_limit_reached: "collaborations.error.threadLimit",
   // Of every route on which an account acts for an organisation.
   organisation_not_found: "collaborations.error.organisationGone",
+  part_not_found: "collaborations.error.partGone",
+  draft_waits: "collaborations.error.draftWaits",
+  part_live: "collaborations.error.partLive",
+  draft_not_found: "collaborations.error.draftGone",
+  // The app's own: `not_reachable` of a draft, see `collaborationRefusal`, and see collaborations/api.ts.
+  draft_not_reachable: "collaborations.error.draftNotReachable",
+  story_mention_refused: "collaborations.error.mentionRefused",
+  draft_changed: "collaborations.error.draftChanged",
+  draft_used: "collaborations.error.draftUsed",
+  no_rounds_left: "collaborations.error.noRounds",
+  // The posts module's, for a draft that its author publishes.
+  draft_not_approved: "collaborations.error.notApproved",
   // The app's own: see `sendRequest` in collaborations/api.ts.
   cannot_ask: "collaborations.error.cannotAsk",
+  // The app's own: see `readThread` there.
+  not_in_thread: "collaborations.error.notInThread",
 } as const satisfies Partial<
-  Record<CollaborationProblemCode | "organisation_not_found" | "cannot_ask", MessageId>
+  Record<
+    | CollaborationProblemCode
+    | "organisation_not_found"
+    | "draft_not_reachable"
+    | "story_mention_refused"
+    | "draft_not_approved"
+    | "cannot_ask"
+    | "not_in_thread",
+    MessageId
+  >
 >;
 
 export type PaymentRefusal = keyof typeof PAYMENT_MESSAGES;
@@ -295,6 +322,13 @@ export type ProjectRefusal = keyof typeof PAGE_MESSAGES.project;
 
 const has = <M extends object>(messages: M, code: PropertyKey): code is keyof M =>
   Object.hasOwn(messages, code);
+
+/** What a refusal of a draft for a part of a collaboration says, or null if `code` is none. */
+export function collaborationRefusal(code: string): Problem | null {
+  // The sentence of the terms speaks of signing.
+  if (code === "not_reachable") return { kind: "collaboration", code: "draft_not_reachable" };
+  return has(COLLABORATION_MESSAGES, code) ? { kind: "collaboration", code } : null;
+}
 
 /** The hub's code of a refusal about an organisation or a project, otherwise null. */
 export function pageRefusal(problem: Problem): OrganisationRefusal | ProjectRefusal | null {

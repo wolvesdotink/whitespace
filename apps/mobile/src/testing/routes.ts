@@ -31,12 +31,15 @@ import LegalRoute from "../app/legal-texts/[document]";
 import LikersScreen from "../app/likes/[post]";
 import MembersPostsScreen from "../app/members-posts/[project]";
 import MessageBackupScreen from "../app/message-backup";
+import NewDraftScreen from "../app/new-draft/[request]";
 import NewGroupScreen from "../app/new-group";
 import NewOrganisationScreen from "../app/new-organisation";
 import NewProjectScreen from "../app/new-project";
 import NewRecoveryWordsScreen from "../app/new-recovery-words";
 import NewStoryScreen from "../app/new-story";
 import NewsRoute from "../app/news";
+import DirectoryRoute from "../app/open-to-work";
+import DirectoryEntryRoute from "../app/open-to-work-entry";
 import OrganisationScreen from "../app/organisation/[organisation]";
 import OrganisationBlocksScreen from "../app/organisation-blocks/[organisation]";
 import OrganisationComputerScreen from "../app/organisation-computer/[organisation]";
@@ -67,6 +70,9 @@ import ReportRequestScreen from "../app/report/request/[request]";
 import ReportStoryScreen from "../app/report/story/[story]";
 import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
+import DraftScreen from "../app/request-draft/[request]";
+import ThreadScreen from "../app/request-messages/[request]";
+import PartsScreen from "../app/request-parts/[request]";
 import TermsScreen from "../app/request-terms/[request]";
 import SignInScreen from "../app/sign-in-with-phrase";
 import StoryLikersScreen from "../app/story-likes/[story]";
@@ -136,9 +142,15 @@ export const ROUTES = {
   "new-group": NewGroupScreen,
   "your-projects": ProjectsScreen,
   "working-together": RequestsScreen,
+  "open-to-work": DirectoryRoute,
+  "open-to-work-entry": DirectoryEntryRoute,
   "ask/[handle]": AskScreen,
   "ask-organisation/[organisation]": AskOrganisationScreen,
+  "request-messages/[request]": ThreadScreen,
   "request-terms/[request]": TermsScreen,
+  "request-parts/[request]": PartsScreen,
+  "new-draft/[request]": NewDraftScreen,
+  "request-draft/[request]": DraftScreen,
   "new-project": NewProjectScreen,
   "project/[project]": ProjectScreen,
   "project-page/[project]": ProjectPageScreen,

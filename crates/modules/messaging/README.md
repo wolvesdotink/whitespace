@@ -2,7 +2,7 @@
 
 The messaging module: MLS key packages, the commits and messages of each group and the queue of each device, in the Postgres schema `messaging`. It is build steps 3 and 5 of the messaging protocol (section 19 of `docs/protocol/messaging.md`). A device publishes key packages, and another account's device fetches them to start a conversation. It creates a group and changes it by commits. The hub checks each commit, takes one per epoch, and puts it and its welcome into the queues of the devices, which read and acknowledge them. A device sends encrypted messages, which go the same way.
 
-The module uses `ws-mls` to check key packages and to decide what a group takes. It depends on no other module crate and reads no other module's tables. It asks for the standing of an account through `AccountStanding` of ws-core, for a block through `BlockCheck`, for device keys through `KeyDirectory`, and for the tag on a message through `MessageTagger`: the franking key stays in the hub binary. It implements `Conversations` of ws-core, by which the moderation module asks whether an account is in a conversation it reports from.
+The module uses `ws-mls` to check key packages and to decide what a group takes. It depends on no other module crate and reads no other module's tables. It asks for the standing of an account through `AccountStanding` of ws-core, for a block through `BlockCheck`, for device keys through `KeyDirectory`, and for the tag on a message through `MessageTagger`: the franking key stays in the hub binary. It asks who belongs to the thread of a collaboration through `CollaborationRequests`. It implements `Conversations` of ws-core, by which the moderation module asks whether an account is in a conversation it reports from, and the collaborations module which group carries a thread.
 
 ## Routes
 
@@ -43,6 +43,8 @@ A message whose answer was lost is encrypted again, so the hub cannot tell it fr
 | `direct_chat_full` | 409 | The commit brings a third account into a group created with two |
 | `not_founder` | 403 | The commit adds an account to a group, or removes a device that could stay, and the caller is not the account that created the group |
 | `account_left` | 409 | The commit brings back an account that left. The detail names it |
+| `thread_exists` | 409 | The creation names a request whose thread has a group. The device waits for its welcome |
+| `thread_closed` | 403 | A message in the thread of a collaboration, or the creation of one, while its people cannot write to each other. It names no reason |
 | `fell_behind` | 409 | The device sends a message to a group of which it missed entries, and among them may be the notice of a revoked device. Another member has to add it again |
 
 A route that takes MLS messages also answers with the codes of `ws_mls::HubError::code`: 400 for `malformed` and `over_limit`, 403 for `not_a_member`, also when there is no such group, 409 for `epoch_conflict`, `stale_epoch`, `future_epoch` and `group_full`, and 422 for the rest.
@@ -56,6 +58,20 @@ The account that creates a group of more than two is its founder, and alone brin
 The founder's rule comes before the blocks, so a member that may bring nobody in learns nothing about them. An account that comes back is not held against the blocks made since (protocol section 7.2).
 
 A welcome in the queue says whether its group is one, and who founded it.
+
+## The thread of a collaboration
+
+A creation with `thread`, the id of an accepted request to work together, makes the group of its thread (protocol section 7.9). The column `groups.thread` is unique and stands nowhere else, so of two creations at once one wins. Such a group has neither a founder nor the two accounts of a direct chat. The [collaborations module](../collaborations/README.md#the-message-thread) says who belongs to it and whether it is open. This module keeps no copy: it asks in the transaction of each creation, commit and message, after the row of the group is locked. `founder.rs` holds this rule beside the founder's. A welcome says `thread` instead of a founder.
+
+Whoever belongs to it no more is taken out by `threads.rs`: memberships and waiting entries go, and the notice of a deleted account goes to the others and to the devices taken out. It runs after each of these events:
+
+| Event | When |
+| --- | --- |
+| `organisations.member_changed` | Somebody leaves an organisation, is removed, gets a lower role or begins to hide the membership |
+| `collaborations.thread_people_changed` | An organisation takes a member out, a member who hides the membership takes part no more, or a side is deleted, which an organisation is with its account |
+| `moderation.account_suspended` | A moderator closes an account |
+
+The deletion of an account needs none of them: its handler takes the account out of every group. If an event is lost, nobody who stopped belonging gets a message even so, because each message asks the list. What is late is the notice, and with it the commit that removes the leaves. The task `settle_threads` compares every thread with its list once an hour and does the same. A second run finds nobody.
 
 ## Which packages count
 
@@ -103,6 +119,8 @@ A message takes the same steps with its caller alone. After step 3 it reads the 
 
 An acknowledgement takes step 1 for its own account, the queues of all devices of the account in the order of step 4, and then steps 5 and 6. With its own queue alone it could wait in a circle with the acknowledgement of another device of the account, as both write the same memberships. The expiry takes one device's queue per transaction, then steps 5 and 6.
 
+The transaction that settles a thread takes the row of the group, the queues of its members in the order of step 4, and step 6. It reads the list after the row of the group, without a lock: a change of the list that commits later has its own event.
+
 The handlers of a deletion and of a revocation run after it committed. They take one group per transaction, from step 3 on, and then each queue that ends, alone, with step 6. They read no state of a group. The handler of a revocation takes step 1 first and stops for a deleted account, which the other handler takes care of.
 
 - **Two commits, two leaves, or one of each.** The second waits for the row of the group and finds another revision. A leave keeps the epoch, so the epoch alone would let a commit undo it.
@@ -115,7 +133,7 @@ The handlers of a deletion and of a revocation run after it committed. They take
 
 ## What the tables tell
 
-Somebody who reads the database sees which device of which account is in which group, which two accounts share a direct chat, who founded a group and who left it, the epoch of a group, and for each queue what waits in it, for which group, how large it is and when the hub received it. A commit names its sender in clear, and the row of a message its account and device. This is what section 3 of the protocol admits. The tag of a message adds nothing for a reader without the franking key: it looks like random bytes, and it is the same for every device that gets the message. No table says when a device fetched or acknowledged.
+Somebody who reads the database sees which device of which account is in which group, which two accounts share a direct chat, who founded a group and who left it, which group carries the thread of which collaboration, the epoch of a group, and for each queue what waits in it, for which group, how large it is and when the hub received it. A commit names its sender in clear, and the row of a message its account and device. This is what section 3 of the protocol admits. The tag of a message adds nothing for a reader without the franking key: it looks like random bytes, and it is the same for every device that gets the message. No table says when a device fetched or acknowledged.
 
 A welcome holds the tree of its epoch, at most 2 MiB and measured at 1.5 MB for 100 members, which names every account in the group.
 
@@ -149,13 +167,15 @@ A group in which no device is left that can commit, because each is revoked or i
 
 ## Export
 
-The `messaging` section of the account export lists each group that has a device of the account, revoked ones included: the group id, the key ids of these devices, whether the account founded it, and the other accounts, without deleted ones. A group that the account left, or in which it lost its last device, stands there without a device and without other accounts. It names no other account in a group where each of these devices is revoked or fell behind, because the person can no longer see who joins it. It leaves out key packages, which are public keys for others to fetch, the state of the groups, and the queues, whose entries are encrypted for the device that fetches them.
+The `messaging` section of the account export lists each group that has a device of the account, revoked ones included: the group id, the key ids of these devices, whether the account founded it, the request whose thread it carries, and the other accounts, without deleted ones. A group that the account left, or in which it lost its last device, stands there without a device and without other accounts. It names no other account in a group where each of these devices is revoked or fell behind, because the person can no longer see who joins it. It leaves out key packages, which are public keys for others to fetch, the state of the groups, and the queues, whose entries are encrypted for the device that fetches them.
 
 ## Decisions
 
 - **A notice of a revocation is plain and names the device key.** Section 5.5 of the protocol says why, and rejects the signed answer in the queue.
 - **A notice holds the id it is about as its data.** Rejected: columns for an account and a device, which are empty for every other kind of entry.
 - **The membership of a revoked device stays, marked, until a commit removes its leaf.** If the account is deleted next, the directory answers nothing about the key, and only the notice of the deletion lets the members remove the leaf. Rejected: removing the membership, after which the deletion finds no group to tell.
+- **The list of a thread is asked for each time.** Rejected: a copy of it beside the group, which events keep up to date. After a lost event somebody who left an organisation would go on reading.
+- **Every member's device brings in who is on the list.** Rejected: the creator alone, as in other groups. Nobody new would come in once the creator left the organisation.
 - **A leave goes to every other device in the group, also of accounts that left before.** A commit names the proposals it carries out by their hash, so whoever processes it needs them all. Rejected: leaving out accounts that left, which then could not process the commit that removes them.
 - **A device that did not fetch a notice for 30 days fell behind in the group.** Rejected: dropping the notice in silence, which leaves the device sending to a revoked one.
 - **The stored group is a column of its row, kept out of line.** It is about 1.5 MB at 100 members, and Postgres reads such a column only for a statement that names it. Only the load of a commit does; the queue routes do not touch the table. Rejected: a table of its own, which is the same storage and one more join, and object storage, which cannot change in the transaction that takes the commit.

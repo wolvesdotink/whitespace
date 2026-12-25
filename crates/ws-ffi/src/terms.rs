@@ -38,6 +38,12 @@ pub struct CollaborationTerms {
     pub agreed: String,
     /// The parts, in order.
     pub parts: Vec<TermsPart>,
+    /// The side that pays for the parts with a price, if one has one.
+    pub payer: Option<u8>,
+    /// The platform's commission in hundredths of a percent of each price, of
+    /// which it is rounded down to a whole cent.
+    /// There with `payer`.
+    pub commission_rate: Option<u16>,
 }
 
 /// One part of the terms.
@@ -52,6 +58,8 @@ pub struct TermsPart {
     pub last_day: u32,
     /// What it shows.
     pub shows: String,
+    /// Its price in euro cents, if it has one.
+    pub price: Option<u32>,
 }
 
 /// A side's signature that passed every check of section 8.
@@ -78,8 +86,7 @@ pub(crate) fn side(code: u8) -> Result<Side> {
 ///
 /// # Errors
 ///
-/// The parse errors of section 5. Terms with a price fail with
-/// [`UnknownCriticalExtension`](ErrorCode::UnknownCriticalExtension).
+/// The parse errors of section 5.
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn read_terms(terms: &[u8]) -> Result<CollaborationTerms> {
     let terms = Terms::from_bytes(terms)?;
@@ -106,7 +113,10 @@ pub fn read_terms(terms: &[u8]) -> Result<CollaborationTerms> {
                 by: part.by.code(),
                 last_day: part.last_day,
                 shows: part.shows.clone(),
+                price: part.price,
             })
             .collect(),
+        payer: fields.payment.map(|payment| payment.payer.code()),
+        commission_rate: fields.payment.map(|payment| payment.commission_rate),
     })
 }

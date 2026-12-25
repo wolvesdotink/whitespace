@@ -180,7 +180,7 @@ class StoryDraft extends Owned implements wasm.StoryDraft {
 
   constructor(language: string | null | undefined, paidPartnership: boolean) {
     super();
-    this.draft = { paidPartnership, ...(language != null && { language }) };
+    this.draft = { paidPartnership, forApproval: false, ...(language != null && { language }) };
   }
 
   setWords(place: number, text: string): void {
@@ -189,6 +189,10 @@ class StoryDraft extends Owned implements wasm.StoryDraft {
 
   setMention(account: Uint8Array): void {
     this.draft.mention = account;
+  }
+
+  setForApproval(): void {
+    this.draft.forApproval = true;
   }
 }
 
@@ -515,6 +519,38 @@ class ViewerState extends Owned implements wasm.ViewerState {
     return post(run(verify));
   }
 
+  verifyDraft(...given: Given<Parameters<wasm.ViewerState["verifyDraft"]>>): wasm.VerifiedPost {
+    const [envelope, manifest, manifestAt, standings, id, account, received, at] = given;
+    const media = manifest ?? undefined;
+    const mediaAt = manifestAt == null ? undefined : BigInt(manifestAt);
+    const [receivedAt, now] = [BigInt(received), BigInt(at)];
+    const verify = () =>
+      this.#state.verifyDraft(envelope, media, mediaAt, standings, id, account, receivedAt, now);
+    return post(run(verify));
+  }
+
+  verifyStoryDraft(
+    ...given: Given<Parameters<wasm.ViewerState["verifyStoryDraft"]>>
+  ): wasm.VerifiedStory {
+    const [envelope, manifest, manifestAt, standings, id, account, mention, received, at] = given;
+    const media = manifest ?? undefined;
+    const mediaAt = manifestAt == null ? undefined : BigInt(manifestAt);
+    const [name, receivedAt, now] = [mention ?? undefined, BigInt(received), BigInt(at)];
+    const verify = () =>
+      this.#state.verifyStoryDraft(
+        envelope,
+        media,
+        mediaAt,
+        standings,
+        id,
+        account,
+        name,
+        receivedAt,
+        now,
+      );
+    return story(run(verify));
+  }
+
   verifyDerivation(
     ...given: Given<Parameters<wasm.ViewerState["verifyDerivation"]>>
   ): wasm.DerivedObject[] {
@@ -653,8 +689,13 @@ export const nativeModule: Module = {
   sha256Text: native.sha256Text,
   postIdText: (envelope) => run(() => native.postIdText(envelope)),
   readTerms: (bytes) => {
-    const { parts, ...terms } = run(() => native.readTerms(bytes));
-    return owned({ ...terms, parts: parts.map((part) => owned({ ...part })) });
+    const { parts, payer, commissionRate, ...terms } = run(() => native.readTerms(bytes));
+    return owned({
+      ...terms,
+      payer,
+      commissionRate,
+      parts: parts.map(({ price, ...part }) => owned({ ...part, price })),
+    });
   },
   hubAudience: (hub) => run(() => native.hubAudience(hub)),
   mediaTypeCode: native.mediaTypeCode,

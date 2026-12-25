@@ -20,6 +20,7 @@ const PART: TermsPart = {
   by: "second",
   lastDay: 20_834,
   shows: "The loft at night.",
+  price: null,
 };
 const TERMS: CollaborationTerms = {
   termsIdText: "",
@@ -34,6 +35,7 @@ const TERMS: CollaborationTerms = {
   title: "Night Shift",
   agreed: "",
   parts: [PART],
+  payment: null,
 };
 
 const NOBODY = { first: "missing", second: "missing" } as const;
@@ -140,6 +142,43 @@ it("leads from an accepted request to its terms, and shows what a signature woul
   expect(marks()).toHaveLength(0);
 });
 
+it("says who pays, the commission and what is left of a price before anybody signs", async () => {
+  const terms = {
+    parts: [
+      { ...PART, price: 50_000 },
+      { ...PART, by: "first" },
+    ] as const,
+    payment: { payer: "first", commissionRate: 500 } as const,
+  };
+  await open(hub([version(2, terms), version(1)]));
+  const lines = screen.getByTestId("terms-lines");
+  expect(lines).toHaveTextContent(
+    /Every part that has a price is paid by .*Mira.* keeps 5% of it.* the project becomes public/,
+  );
+  expect(lines).toHaveTextContent(/Before: .*No part has a price\./);
+  const [paid, free, gone] = screen.getAllByTestId("terms-part");
+  expect(paid).toHaveTextContent(
+    /^New or changed.*Price: €500\.00\. .* keeps €25\.00 .*Your side gets the rest: €475\.00 less the fee/,
+  );
+  for (const part of [free, gone]) expect(part).not.toHaveTextContent(/Price/);
+  await press("Sign version 2");
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(
+    /private project.* It becomes public once the first part with a price goes live\./,
+  );
+  // The form knows no prices, and a version without them would drop these.
+  expect(screen.queryByRole("button", { name: en["collaborations.write.new"] })).toBeNull();
+});
+
+it("shows the old price of a part whose price is gone", async () => {
+  const terms = {
+    parts: [{ ...PART, price: 50_000 }] as const,
+    payment: { payer: "first", commissionRate: 500 } as const,
+  };
+  await open(hub([version(2), version(1, terms)]));
+  const gone = screen.getAllByTestId("terms-part")[1];
+  expect(gone).toHaveTextContent(/Price: €500\.00\. .* keeps €25\.00 /);
+});
+
 it("marks what changed against the version that holds, not against the one before", async () => {
   const newest = version(4, {
     answerDays: 1,
@@ -153,7 +192,7 @@ it("marks what changed against the version that holds, not against the one befor
   await open(hub([newest, between, version(2, {}, { signatures: BOTH })], { holds: 2 }));
   expect(changes()).toHaveTextContent("What changed since version 2, which holds, is marked.");
   expect(marks().map((mark) => mark.children.join(""))).toEqual([
-    `Before: ${inSentence("Whoever gets a draft has 3 days to answer.")}`,
+    `Before: ${inSentence("Whoever gets a draft has 3 days to answer. No answer by then counts as a yes.")}`,
   ]);
   const [first, second, later, gone] = screen.getAllByTestId("terms-part");
   expect(first).toHaveTextContent(/New or changed.*Post by .*Mira/);

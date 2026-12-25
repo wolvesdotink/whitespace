@@ -41,6 +41,7 @@ mod goals;
 mod lists;
 mod monthly;
 mod onboarding;
+mod parts;
 mod payees;
 mod payouts;
 mod recipients;
@@ -69,6 +70,7 @@ use ws_core::{
 pub use book::INTENT_METADATA;
 pub use closing::closing_step;
 pub use monthly::monthly_step;
+pub use parts::{PartPayments, move_part, part_step};
 pub use payouts::payout_step;
 pub use reconcile::reconcile_step;
 pub use refunds::refund_step;
@@ -230,6 +232,12 @@ impl Module for Payments {
                 19,
                 "supporters",
                 include_str!("../migrations/0019_supporters.sql"),
+            ),
+            Migration::new(20, "parts", include_str!("../migrations/0020_parts.sql")),
+            Migration::new(
+                21,
+                "part_stages",
+                include_str!("../migrations/0021_part_stages.sql"),
             ),
         ]
     }

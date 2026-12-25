@@ -195,7 +195,7 @@ Three things can keep a reference alive, each with its own access rule:
 
 **Organisations and projects.** Both can post stories. An organisation's editors, admins and owners post them in its voice, and a project's members post them in the project's name. They appear in the story row of each page's followers, under the same rules as any story. Who signs a project's story, whether readers see which member posted it, and which members see its view count are settled in phase 4's design.
 
-**Collaborations.** A story can be a deliverable, and the collaboration flow treats it like a post: the other side approves a draft, and the story goes live with the mandatory paid-partnership label. Approval names a version: the collaboration record stores the content hash of the draft that side approved. At publication the platform checks that the story's hash equals the approved one. A story with a different hash does not count as the deliverable. The platform keeps the published version in the record, so both sides can see what ran. Counts follow the rule for all counts. The other side sees none unless the creator shares a signed report. The server does not count views of a story from the moment it expires. The count is final once the views from before that moment are written, about half a minute later, and the server issues the signed report only after that.
+**Collaborations.** A story can be a deliverable, and the collaboration flow treats it like a post: the other side approves a draft, and the story goes live with the mandatory paid-partnership label. Approval names a version: the draft that side approved. A story is signed when it runs, so at publication the platform compares what the two show: the photo or video by its content hash, the text, the words, the language, the label and the mentioned account. A story that shows something else does not count as the deliverable. The approved draft stays in the record for 191 days after the story ran, so both sides can see what ran. Counts follow the rule for all counts. The other side sees none unless the creator shares a signed report. The server does not count views of a story from the moment it expires. The count is final once the views from before that moment are written, about half a minute later, and the server issues the signed report only after that.
 
 ## Audio
 
@@ -207,16 +207,16 @@ The uploader confirms that they hold the rights to what they upload. How we hand
 
 ### Counts
 
-Likes, follower counts and view counts are visible to the account they belong to and to nobody else. Money from support is the one exception, and only by the choice of its recipient or, for a project's split, the project's owner, see "Support".
+Likes, follower counts and view counts are visible to the account they belong to and to nobody else. Money from support is one exception, and only by the choice of its recipient or, for a project's split, the project's owner, see "Support". The other is what a sender attaches to a request to work together, below.
 
-- The API returns counts only to the owner. The exceptions are a raised total or goal bar that its recipient made public, and a project's split and the record of its fund when the split is public. A test calls every endpoint as a stranger and fails if any other count or amount appears.
+- The API returns counts only to the owner. The exceptions are the figures in a request, for its two sides, a raised total or goal bar that its recipient made public, a project's split and the record of its fund when the split is public, and the band of followers of a person who joined the collaboration directory, which is no number (see below). A test calls every endpoint as a stranger and fails if any other count or amount appears.
 - A page that is not one account has its members as owner. The follower count of an organisation and the likes of posts in its voice are visible to its members, and the views of its posts and stories to its editors, admins and owners. The follower count of a project is visible to its members. The counts of a post stay with the post's author.
 - View counts are a plain counter per post or story. They count views, not distinct viewers, because telling viewers apart would mean remembering them.
 - The request that reports a view is signed like every other request, so the server sees which device sent it while it handles it. It adds one to the counter and stores nothing else. A short-lived in-memory limit per device stops one device from inflating a count, and it is never written to disk.
 - Request logs and metrics for reading content and for reporting views carry no account or device identifier. The privacy test checks the database, the logs and the metrics for any pair of viewer and content.
 - A liker sees their own like. The creator sees the total and who liked.
 
-The other side of a collaboration still needs to judge reach, so creators decide what to share. A creator who joins the collaboration directory shows an audience band, for example 1k to 10k. Exact figures go to the other side only when the creator attaches them to a request. After a sponsored post, the creator can share a signed report with that post's counts.
+The other side of a collaboration still needs to judge reach, so creators decide what to share. A creator who joins the collaboration directory shows an audience band, for example 1k to 10k. It changes once a month, and begins up to a tenth above the round number, so that nobody can work out the number. Exact figures go to the other side only when the creator attaches them to a request. After a sponsored post, the creator can share a signed report with that post's counts.
 
 ### Comments
 

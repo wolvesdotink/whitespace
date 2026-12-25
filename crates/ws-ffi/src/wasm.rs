@@ -364,6 +364,12 @@ impl StoryDraft {
     pub fn set_mention(&mut self, account: Vec<u8>) {
         self.0.mention = Some(account);
     }
+
+    /// Makes it the draft of a part of a collaboration.
+    #[wasm_bindgen(js_name = setForApproval)]
+    pub fn set_for_approval(&mut self) {
+        self.0.for_approval = true;
+    }
 }
 
 /// Why a draft cannot be published.
@@ -1381,6 +1387,62 @@ impl ViewerState {
             standings,
             requested_post,
             requested_account,
+            time(system_time)?,
+        ))?)
+    }
+
+    /// Verifies the draft of a part of a collaboration.
+    #[wasm_bindgen(js_name = verifyDraft)]
+    #[expect(clippy::too_many_arguments, reason = "the inputs of the check")]
+    pub fn verify_draft(
+        &self,
+        post: &[u8],
+        manifest: Option<Vec<u8>>,
+        manifest_received_at: Option<f64>,
+        standings: Vec<Uint8Array>,
+        requested_post: &[u8],
+        account: &[u8],
+        received_at: f64,
+        system_time: f64,
+    ) -> JsResult<VerifiedPost> {
+        let standings = standings.iter().map(Uint8Array::to_vec).collect();
+        VerifiedPost::new(wrap(self.0.verify_draft(
+            post,
+            manifest,
+            manifest_received_at.map(time).transpose()?,
+            standings,
+            requested_post,
+            account,
+            time(received_at)?,
+            time(system_time)?,
+        ))?)
+    }
+
+    /// Verifies the draft of a part that is a story.
+    #[wasm_bindgen(js_name = verifyStoryDraft)]
+    #[expect(clippy::too_many_arguments, reason = "the inputs of the check")]
+    pub fn verify_story_draft(
+        &self,
+        story: &[u8],
+        manifest: Option<Vec<u8>>,
+        manifest_received_at: Option<f64>,
+        standings: Vec<Uint8Array>,
+        requested_story: &[u8],
+        account: &[u8],
+        mention: Option<Vec<u8>>,
+        received_at: f64,
+        system_time: f64,
+    ) -> JsResult<VerifiedStory> {
+        let standings = standings.iter().map(Uint8Array::to_vec).collect();
+        VerifiedStory::new(wrap(self.0.verify_story_draft(
+            story,
+            manifest,
+            manifest_received_at.map(time).transpose()?,
+            standings,
+            requested_story,
+            account,
+            mention,
+            time(received_at)?,
             time(system_time)?,
         ))?)
     }

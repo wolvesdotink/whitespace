@@ -43,7 +43,7 @@ use ws_core::{
     ProfileWords, PublishedComments, PublishedPages, PublishedPosts, PublishedProfiles,
     PublishedStories, ReportedRequest, RequestPlace, RequestVerifier, ReviewCounts, StaffAction,
     StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier,
-    StaffVerifyFuture, Standing, UnverifiedRequest, VerifyFuture,
+    StaffVerifyFuture, Standing, ThreadPeople, UnverifiedRequest, VerifyFuture,
 };
 use ws_moderation::Moderation;
 use ws_protocol::{AccountId, ContentId, KeyId};
@@ -652,6 +652,25 @@ impl CollaborationRequests for NoRequests {
         _: [u8; 16],
     ) -> LookupFuture<'a, ()> {
         Box::pin(async { Ok(()) })
+    }
+
+    fn thread_people<'a>(
+        &'a self,
+        _: &'a AppState,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+    ) -> LookupFuture<'a, ThreadPeople> {
+        Box::pin(async { Ok(ThreadPeople::default()) })
+    }
+
+    fn offered_threads<'a>(
+        &'a self,
+        _: &'a AppState,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+        _: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<([u8; 16], AccountId)>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 

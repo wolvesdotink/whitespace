@@ -22,6 +22,8 @@ utoipa-axum.workspace = true
 ws-core.workspace = true
 ws-crypto.workspace = true
 ws-protocol.workspace = true
+# How long the video of a story may play.
+ws-video.workspace = true
 
 [lints]
 workspace = true

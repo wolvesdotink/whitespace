@@ -23,6 +23,8 @@
 //! ([`ws_core::RequestRemoved`]) for what it wrote in a request to work
 //! together, [`About::TopicRemoved`] and `moderation.post_topic_removed`
 //! ([`ws_core::PostTopicRemoved`]) for the topic of one of its posts,
+//! [`About::MarkedAsAd`] and `moderation.marked_as_ad`
+//! ([`ws_core::MarkedAsAd`]) for the hub's mark on one of its posts or stories,
 //! [`About::MessagesWarned`] and `moderation.messages_warned`
 //! ([`ws_core::MessagesWarned`]) for messages the account sent, and
 //! [`About::AccountSuspended`] and `moderation.account_suspended`
@@ -120,11 +122,11 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CollaborationChanged,
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Followed, FormerOwnerLogin,
-    KeyShared, MessagesWarned, Migration, Module, MonthlySupportChanged, OrganisationRemoved,
-    PayoutFailed, PictureRemoved, PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectAnnounced,
-    ProjectPlaceOffered, ProjectRemoved, ReportDecided, RequestRemoved, StoryEnded,
-    StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
-    SuspensionEnded, Task, WebsiteUnproven,
+    KeyShared, MarkedAsAd, MessagesWarned, Migration, Module, MonthlySupportChanged,
+    OrganisationRemoved, PayoutFailed, PictureRemoved, PostRemoved, PostTopicRemoved,
+    ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved, ReportDecided,
+    RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription, SupportReceived,
+    SupportWentBack, SuspensionEnded, Task, WebsiteUnproven,
 };
 
 pub use messages::{MessageChoice, MessageTargets};
@@ -306,6 +308,17 @@ impl Module for Notifications {
                 "message_pushes",
                 include_str!("../migrations/0033_message_pushes.sql"),
             ),
+            Migration::new(
+                34,
+                "marked_as_ad",
+                include_str!("../migrations/0034_marked_as_ad.sql"),
+            ),
+            Migration::new(35, "drafts", include_str!("../migrations/0035_drafts.sql")),
+            Migration::new(
+                36,
+                "offered threads",
+                include_str!("../migrations/0036_offered_threads.sql"),
+            ),
         ]
     }
 
@@ -326,6 +339,7 @@ impl Module for Notifications {
             events::notify::<RequestRemoved>("notify_request_removed"),
             events::notify::<PictureRemoved>("notify_picture_removed"),
             events::notify::<PostTopicRemoved>("notify_topic_removed"),
+            events::notify::<MarkedAsAd>("notify_marked_as_ad"),
             events::notify::<MessagesWarned>("notify_messages_warned"),
             events::notify::<AccountSuspended>("notify_account_suspended"),
             events::notify::<SuspensionEnded>("notify_suspension_ended"),

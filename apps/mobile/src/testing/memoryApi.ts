@@ -11,6 +11,7 @@ import {
   type MediaStoryResumable,
   MemoryPendingStore,
   MemorySecretStore,
+  type PartOfTerms,
   type PendingPost,
   type ProviderAddresses,
   type PublishResult,
@@ -21,7 +22,7 @@ import {
   type TermsRead,
   unixSecondsFromMillis,
 } from "@whitespace/crypto";
-import type { CollaborationsApi } from "../collaborations/api";
+import type { DraftRead, OwnCollaborationsApi, PartsStand } from "../collaborations/api";
 import {
   type Device,
   type DeviceList,
@@ -138,7 +139,7 @@ const NO_VOICE: VoiceApi = {
 };
 
 type Method = Exclude<
-  keyof AccountApi | keyof MoneyApi | keyof CollaborationsApi | PagesMethod,
+  keyof AccountApi | keyof MoneyApi | keyof OwnCollaborationsApi | PagesMethod,
   | "account"
   | "hub"
   | "money"
@@ -149,6 +150,7 @@ type Method = Exclude<
   | "projects"
   | "voice"
   | "collaborations"
+  | "of"
   | "photos"
   | "recordings"
   | "preparePost"
@@ -302,6 +304,10 @@ export type World = {
   collaborations: StoredRequests;
   /** The terms of its accepted requests, by the id of the request. */
   terms: Map<string, TermsRead>;
+  /** Where their parts stand, by the id of the request. */
+  parts: Map<string, PartsStand>;
+  /** What their drafts show, by the id of the draft. */
+  drafts: Map<string, DraftRead>;
 };
 
 export function profileOf(
@@ -467,6 +473,8 @@ export function memoryApi(
     projects: world.projects ?? new Map(),
     collaborations: world.collaborations ?? { received: [], sent: [] },
     terms: world.terms ?? new Map(),
+    parts: world.parts ?? new Map(),
+    drafts: world.drafts ?? new Map(),
   };
   /** The id of every comment the hub received, retries included, in order. */
   const sentComments: string[] = [];
@@ -615,6 +623,15 @@ export function memoryApi(
     state.stories.set(account, [...held, { ...story, id, publishedAt: at, expiresAt: at + 86400 }]);
   };
 
+  /** As the hub keeps a draft of a part: once, also when it comes again. */
+  const storeDraft = ({ request, part }: PartOfTerms, id: string) => {
+    const drafts = state.parts.get(request)?.parts[part]?.drafts;
+    const times = { submitted_at: 1_800_000_000, answer_by: 1_800_259_200 };
+    if (drafts?.some((held) => held.id === id) === false) drafts.unshift({ id, ...times });
+  };
+  const submitted = ({ request, number, part }: PartOfTerms) =>
+    `POST /collaborations/requests/${request}/drafts ${number}/${part}`;
+
   /** The words the session signs into a story with media. */
   const laidOver = ({ words }: Pick<ImageStoryRun, "words">) => {
     const text = constructText(words.text);
@@ -647,7 +664,12 @@ export function memoryApi(
     };
     if (run.signal.aborted) return { kind: "aborted", resumable: { ...held, story } };
     const id = story.signed.storyIdText;
-    requests.push(`PUT /stories/${id}`);
+    const { part } = run;
+    requests.push(part === null ? `PUT /stories/${id}` : submitted(part));
+    if (part !== null && step === undefined) {
+      storeDraft(part, id);
+      return { kind: "submitted", storyId: id };
+    }
     if (step === undefined || step.stored === true) storeStory(id);
     return step === undefined
       ? { kind: "published", storyId: id, publication: new Uint8Array() }
@@ -690,7 +712,8 @@ export function memoryApi(
         queued,
         page,
       }),
-    collaborations: memoryCollaborations(state.collaborations, state.terms, {
+    collaborations: memoryCollaborations(state.collaborations, state, {
+      own: OWN,
       requests,
       queued,
       page,
@@ -1221,13 +1244,14 @@ export function memoryApi(
         mentioned,
       }),
     }),
-    publishStory: async (signed) => {
+    publishStory: async (signed, _, __, part = null) => {
       const id = signed.storyIdText;
-      requests.push(`PUT /stories/${id}`);
+      requests.push(part === null ? `PUT /stories/${id}` : submitted(part));
       // A queued refusal comes before the hub holds the story.
       const answer = await queued<null>("publishStory");
       if (answer?.ok === false) return answer;
-      storeStory(id);
+      if (part === null) storeStory(id);
+      else storeDraft(part, id);
       return { ok: true, value: null };
     },
     publishImageStory: (run) => {
@@ -1494,6 +1518,7 @@ export function memoryApi(
         topic: post.topic,
         highlight: post.highlight ?? false,
         organisation: post.organisation,
+        part: post.part ?? null,
         provider: null,
         uploads: post.heldAt
           ? Object.fromEntries(post.photos.map((one) => [one.contentId, { step: "held" }]))
@@ -1580,6 +1605,18 @@ export function memoryApi(
       progress("publishing");
       const pages = pending.pages === null ? "" : ` ${JSON.stringify(pending.pages)}`;
       const author = pending.organisation ?? OWN;
+      const { part } = pending;
+      if (part !== null) {
+        requests.push(submitted(part));
+        if (step?.kind === "refused") {
+          if (!(await next({ post: null }))) return { kind: "superseded" };
+          return refusal(step.code, step.objects ?? [], step.block ?? null);
+        }
+        storeDraft(part, post.id);
+        if (step?.kind === "stored_then_lost")
+          return { kind: "retry", pending, reason: "network", after: null };
+        return { kind: "submitted", pending, postId: post.id };
+      }
       requests.push(`PUT /posts/${post.id}${pages}${author === OWN ? "" : ` by ${author}`}`);
       publications.push(post.id);
       if (step?.kind === "retry") {

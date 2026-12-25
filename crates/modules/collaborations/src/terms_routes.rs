@@ -14,7 +14,7 @@ use ws_core::{
     AppState, LimitClass, PathId, Problem, SignedRequest, hex, limited, organisation_query, path_id,
 };
 use ws_protocol::AccountId;
-use ws_protocol::terms::{Part, PartKind, Side, SignedTerms, TermsFields};
+use ws_protocol::terms::{Part, PartKind, Payment, Side, SignedTerms, TermsFields};
 
 use crate::error::{Code, Failure, unverified};
 use crate::routes::ORGANISATION;
@@ -101,6 +101,10 @@ pub struct CollaborationPartInput {
     pub last_day: u32,
     /// What it shows, 1 to 500 grapheme clusters.
     pub shows: String,
+    /// What the side in `payer` pays for it, in euro cents, 1000 to 200000.
+    /// Absent without a price. A part that is paid or has a draft keeps the
+    /// price that the version that holds has.
+    pub price: Option<u32>,
 }
 
 /// The body of `POST /collaborations/requests/{id}/terms`.
@@ -126,6 +130,11 @@ pub struct CollaborationTermsInput {
     pub agreed: String,
     /// 1 to 10 parts.
     pub parts: Vec<CollaborationPartInput>,
+    /// The side that pays for the parts with a price, an organisation, which
+    /// delivers none of them. Absent if no part has a price. The hub writes the
+    /// commission beside the prices: that of the version that holds if it has
+    /// prices, otherwise its rate of now.
+    pub payer: Option<CollaborationSide>,
     /// What the writer says about this version, up to 500 grapheme clusters.
     /// May be empty. Both sides read it, and neither signs it.
     pub note: String,
@@ -229,11 +238,11 @@ pub(crate) fn version_view(version: Version) -> CollaborationVersion {
     }
 }
 
-fn malformed(detail: &'static str) -> Failure {
+pub(crate) fn malformed(detail: &'static str) -> Failure {
     Failure::refuse(Code::Malformed, detail)
 }
 
-fn request_id(path: PathId) -> Result<[u8; 16], Failure> {
+pub(crate) fn request_id(path: PathId) -> Result<[u8; 16], Failure> {
     path_id(path, "A request id is 32 lowercase hex digits.")
 }
 
@@ -243,7 +252,7 @@ fn text(input: &str, max: usize) -> Result<String, Failure> {
 }
 
 /// The terms that `input` gives, with texts trimmed and in NFC. The store sets
-/// the sides.
+/// the sides and the commission.
 fn fields(input: CollaborationTermsInput, request: [u8; 16]) -> Result<TermsFields, Failure> {
     let title = parse_name(&input.title);
     let part = |part: CollaborationPartInput| {
@@ -255,6 +264,7 @@ fn fields(input: CollaborationTermsInput, request: [u8; 16]) -> Result<TermsFiel
             by: part.by.into(),
             last_day: part.last_day,
             shows: text(&part.shows, SHOWS_MAX)?,
+            price: part.price,
         })
     };
     Ok(TermsFields {
@@ -273,6 +283,10 @@ fn fields(input: CollaborationTermsInput, request: [u8; 16]) -> Result<TermsFiel
             .into_iter()
             .map(part)
             .collect::<Result<_, Failure>>()?,
+        payment: input.payer.map(|payer| Payment {
+            payer: payer.into(),
+            commission_rate: 0,
+        }),
         extensions: Vec::new(),
     })
 }
@@ -329,8 +343,9 @@ async fn read_collaboration_terms(
         (status = 200, description = "The version was written before.", body = CollaborationTerms),
         (status = 400, description = "`malformed`, `invalid_title`, `invalid_terms`, `invalid_note`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`paid_work_closed`: the hub takes no prices.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`request_not_found`, `organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`terms_changed`, `version_limit_reached`, `request_removed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`terms_changed`, `version_limit_reached`, `request_removed`, `page_not_public`, `price_fixed`: a part that is paid or has a draft has another price.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`not_reachable`, `last_day_passed`.", body = Problem, content_type = "application/problem+json"),
@@ -346,8 +361,7 @@ async fn write_collaboration_terms(
     let input: CollaborationTermsInput = serde_json::from_slice(signed.body()).map_err(|_| {
         malformed("The body is a JSON object with the terms, their number and a note.")
     })?;
-    let note = parse_text(&input.note, NOTE_MAX, LINE_BREAKS)
-        .map_err(|error| Failure::refuse(Code::InvalidNote, error.detail()))?;
+    let note = parse_note(&input.note)?;
     let fields = fields(input, request)?;
     let status = if terms::write(&state, &signed, fields, &note).await? {
         StatusCode::CREATED
@@ -364,7 +378,8 @@ async fn write_collaboration_terms(
 /// version keeps the other side from signing this one. The version holds once
 /// both sides signed it. The first one that holds creates the project, private
 /// and with its title as the name: the side that the terms name owns it, and the
-/// other is an admin.
+/// other is an admin. The money of a paid part that the version leaves out goes
+/// back to whoever paid.
 #[utoipa::path(
     post,
     path = "/requests/{id}/signatures",
@@ -379,9 +394,9 @@ async fn write_collaboration_terms(
         (status = 200, description = "The side signed this version, now or before. The terms as they stand now.", body = CollaborationTerms),
         (status = 400, description = "`malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature of the request is missing or was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`wrong_signer`: the key is no device key of the caller, or was revoked. `bad_signature`, `wrong_account`.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`wrong_signer`: the key is no device key of the caller, or was revoked. `bad_signature`, `wrong_account`, `paid_work_closed`.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`request_not_found`, `organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`terms_changed`, `page_not_public`, `request_removed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`terms_changed`, `page_not_public`, `request_removed`, `price_fixed`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`not_reachable`, `last_day_passed`, `terms_mismatch`, `not_yet_valid`.", body = Problem, content_type = "application/problem+json"),
@@ -407,4 +422,10 @@ async fn sign_collaboration_terms(
     terms::sign(&state, &signed, &request, input.number, &envelope).await?;
     let terms = terms::read(&state, &signed, &request).await?;
     Ok(Json(view(terms)))
+}
+
+/// The text of a note, which may be empty.
+pub(crate) fn parse_note(note: &str) -> Result<String, Failure> {
+    parse_text(note, NOTE_MAX, LINE_BREAKS)
+        .map_err(|error| Failure::refuse(Code::InvalidNote, error.detail()))
 }

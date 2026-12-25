@@ -353,7 +353,7 @@ The group id is chosen by the creating device. It MUST be 32 bytes from a secure
 
 ### 7.4 Adding a member
 
-Only the founder adds an account to a group. The hub refuses a commit of anybody else that adds an account without a leaf there with `not_founder`, unless the account may come back by section 7.7. A new device of an account that has a leaf is no new account: any member's device adds it.
+Only the founder adds an account to a group. The thread of a collaboration has no founder and another rule (section 7.9). The hub refuses a commit of anybody else that adds an account without a leaf there with `not_founder`, unless the account may come back by section 7.7. A new device of an account that has a leaf is no new account: any member's device adds it.
 
 Nobody adds an account that left by itself (section 7.8), in a direct chat either. The hub keeps that it left, with the group, and answers `account_left`. Decision, for the owner to confirm: whoever leaves stays away for good, and meets the others in a new group. Rejected alternative: the founder can add the account again, which makes a person leave again and again.
 
@@ -377,7 +377,7 @@ The limit in accounts for a group is an open question for the owner (section 17)
 
 A device issues a commit that removes one or more leaves. The removed devices cannot decrypt what is sent after it, and keep what they hold. A device that removes an account removes every leaf of it in one commit.
 
-Only the founder removes a device of another account that could stay. The hub refuses such a commit of anybody else with `not_founder`, in a direct chat from both. Any member's device removes:
+Only the founder removes a device of another account that could stay. In the thread of a collaboration nobody does (section 7.9). The hub refuses such a commit of anybody else with `not_founder`, in a direct chat from both. Any member's device removes:
 
 - a device whose key is revoked, and the devices of a deleted account (section 5.5), or of one that the hub closed;
 - the devices of an account that asked to leave (section 7.8);
@@ -413,6 +413,34 @@ MLS does not let a member commit a Remove of its own leaf (RFC 9420, section 12.
 5. If no device is left in the group that could commit, because every other account left too or lost its devices (section 5.5), the hub deletes the group.
 
 A leave whose proposals name an epoch that has passed is refused with `epoch_conflict` and sent again.
+
+### 7.9 The thread of a collaboration
+
+The two sides of an accepted request to work together ([decision 0011](../decisions/0011-collaborations.md), section 3) have one thread. It is a group by all the rules of this document but one: it has no founder. The hub keeps a list of who belongs to it: a side that is a person, and of an organisation its owners, its admins and the members they added. Whoever hides being a member of the organisation stands on the list only once they said so themselves, since the list tells the other side who they are. It is sorted by account, so its order tells nothing. The list can change with every role, so the hub asks for it anew at each creation, commit and message.
+
+**One group.** The device of whoever opens the thread first creates the group and names the request in the creation. The hub stores the request with the group and takes one group for each. Of two that create at once the second gets `thread_exists` before anybody got a welcome, drops its group and waits for the welcome of the other. The refused device keeps an empty group in its own store, which nobody else sees and the app does not show. A creation adds a device of at least one other account, or the hub refuses it with `malformed`: a group of one person would keep the others from a group of their own.
+
+Decision: the request stands in the creation. Rejected alternative: a second request that tells the group's id afterwards. A device that stops between the two leaves a group whose people take it for the thread and a hub that knows of none.
+
+**Who comes in.** Any member's device adds an account that is on the list, and the hub refuses every other with `not_reachable`. A member's device compares the list with the group when it starts, once an hour and when a person opens the thread, and adds who is missing. The hub hands out two key packages of a device a day (section 6.4), and a commit adds 32 devices at most. So somebody new is in within a day, once a device of a member is online. An account that left (section 7.8) does not come back; the hub says with the list who left.
+
+**Who goes.** Whoever is off the list gets no later message, whatever the hub's other modules told or did not tell: the hub asks the list for each message, and refuses theirs with `not_a_member`. The hub then does what it does for a deleted account (section 5.5): it ends their queues for this group and puts the same notice into the queues of the others, whose devices remove the leaves. Somebody who stops belonging at the moment they are brought in can stay a member until the hourly check, and gets no message in that time. Their own devices get the notice too, so that the app can say that they are not in the thread any more. They keep what they hold. Until a member's commit they hold the epoch's secrets, as a deleted account does. Nobody removes a device of an account on the list (`not_founder`), apart from the cases of section 7.6 that need no founder.
+
+Decision: the notice is the one of a deleted account. Rejected alternative: a kind of its own. Every device would do the same with it, and an app that does not know the kind would keep the leaf.
+
+**A closed thread.** While a block stands between the two sides, a moderator has closed one of them or a decision withholds the request, the hub refuses messages and a new group with `thread_closed`, for everybody and without a reason. A block and a decision remove nobody. A closed account comes off the list like a deleted one, and back on it when the decision is reversed. Commits go on as in a direct chat behind a block (section 7.2), and the thread works again once the reason ends.
+
+**One person left.** If everybody else goes, the device that stays keeps the group open and goes on comparing it with the list. The hub knows one group for the request, so a device that ended it there would end the thread for good. What the person writes meanwhile waits on the device. If an entry for the last device that is left waits 30 days in its queue, the device has fallen behind (section 8.5). Nobody is there to add it again (section 7.7), and the hub takes no second group for the request, so the thread is over.
+
+Decision, for the owner to confirm: a block or a removal of the request silences the thread. Rejected alternatives: the group ends, which cannot be undone when a block is lifted or a decision reversed, and tells of the block at once; people go on writing, which a block between the two is there to end.
+
+**Blocks between two people.** Only a block between the two sides silences the thread. One between two people in it changes nothing for the hub, as in every group (section 7.2): both stay on the list, and the device of whoever blocked hides what the other writes. The rule that a device leaves a group with a blocked account does not apply here, since a leave is for good. The hub gives neither of the two the key packages of the other, so somebody else in the thread has to bring in whichever is missing. If there is nobody else, the thread cannot begin until the block ends.
+
+Decision: such a block takes nobody off the list. Rejected alternative: an owner, admin or added member who has a block with the person on the other side is not on it. The other would learn of the block at once, and whoever blocked would lose the conversation they may want to report from.
+
+Decision: whoever hides the membership says themselves that they are in the thread. Rejected alternatives: they are on the list by their role and a sentence warns them, which tells the other side before they read it; they are never on it, which shuts out an organisation whose owner hides.
+
+What the hub learns: which group carries the thread of which request. It knew both lists of accounts before. What a hostile hub can do: name an account of its own, which every member then sees join, as in any group with a founder on its side. A device takes the mark of a thread only with the welcome by which it first learns of the group, or by its own creation. So a hub cannot turn a group that a device knows into a thread and have its people added by any member. For a group that the device does not know yet, it has the hub's word alone. The same goes for a group that it knows only from a backup, which does not say which groups are threads.
 
 ## 8. Delivery
 
@@ -469,7 +497,7 @@ The hub checks, before it accepts anything:
 4. For a `PublicMessage`: the sender leaf is the leaf of the device that signed the request, the signature verifies with that leaf's key, and the message applies to the hub's tree by RFC 9420, section 12.2.
 5. For a commit: the sender is a member, not an external joiner, and the proposals are Adds, by value and at most 32, and Removes. Anything else gives `forbidden_proposal`: an Update, a pre-shared key, a ReInit, an external init or a change of the group context extensions. One hostile member could otherwise commit an external sender, on which every honest member's guard fails. An empty commit, which updates the committer's leaf, is allowed.
 6. Every new leaf, in an Add or in the commit's path, passes sections 5.3 and 6.1, so that no hostile member can commit a leaf that the others refuse. The path keeps the account of the committer's leaf, and every key in it is an ML-KEM-1024 key (section 5.3). No two nodes of the tree the commit leads to have the same encryption key: OpenMLS refuses to join a group with such a tree.
-7. The commit respects the founder's rule (sections 7.4 and 7.6) and brings back no account that left (`account_left`, section 7.4). It respects blocks, message requests (section 7.2), waiting leaves (section 7.8) and the size of the group (section 7.5), and brings one welcome of our cipher suite that covers every added device, or none if it adds no device.
+7. The commit respects the founder's rule (sections 7.4 and 7.6), or the list of a thread (section 7.9), and brings back no account that left (`account_left`, section 7.4). It respects blocks, message requests (section 7.2), waiting leaves (section 7.8) and the size of the group (section 7.5), and brings one welcome of our cipher suite that covers every added device, or none if it adds no device.
 8. For an application message: the `authenticated_data` field is exactly 32 bytes (the franking commitment, section 12.2). Otherwise: `malformed`.
 
 A message that fails is refused and the epoch does not advance. The members make checks 5 and 6 as well, against a hostile hub.
@@ -1022,6 +1050,8 @@ The plaintext format has its own version byte (section 9.1). The suite is fixed 
 | `direct_chat_full` | An add commit that would bring a direct chat above two accounts |
 | `not_founder` | A commit of another account than the founder that adds an account to a group, or removes a device that could stay (sections 7.4 and 7.6) |
 | `account_left` | An add commit that would bring back an account that left (section 7.4) |
+| `thread_exists` | A second group for the thread of a collaboration (section 7.9) |
+| `thread_closed` | A message in such a thread, or a new one, while its people cannot write to each other |
 | `too_many_devices` | An 11th device tried to publish key packages |
 | `rate_limited` | The request exceeds a rate limit of section 13 |
 | `welcome_not_found` | The device asks for the tree of a welcome that does not wait in its queue any more: it reads its queue again |
@@ -1137,6 +1167,7 @@ Each step is small enough for one change and states what it needs from the ones 
    2. **The client.** Done. `Messages` in `packages/crypto` starts and changes groups, tells the members the name again after somebody came, and keeps the rules for blocks of section 7.2.
    3. **The screens.** Done, behind the constant of step 7.
    4. **The way out of a broken group** (section 17, question 11). Not built.
+   5. **The thread of a collaboration** (section 7.9). Done in the hub, in the client core and in the app, behind the switches for messages and for working together.
 
 9. **Attachments.** Photos. Needs: step 6. In parts: the grant, the leases and their end in the hub, done (`crates/modules/media/README.md`, "Attachments of private messages"); the seal, the reference and the upload in the client, done (`ws_protocol::message`, `Messages.sendPhoto`, `uploadPhotos` and `openPhoto`); the photo in the app, in direct chats and groups, done (`apps/mobile/README.md`); a reported message with a photo in the hub, done (section 18, item 3, and `crates/modules/moderation/README.md`, "The photo of a message"), and in the report form, the staff app and the statement, done (`apps/admin/README.md`).
 

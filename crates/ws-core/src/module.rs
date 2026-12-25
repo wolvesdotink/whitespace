@@ -11,6 +11,7 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::activity::{CollaborationRequests, OpenInvitations, ProjectPlaces};
 use crate::auth::RequestVerifier;
 use crate::dispatch::Subscription;
+use crate::drafts::{CollaborationDrafts, PostDrafts, StoryDrafts};
 use crate::export::{AccountExport, ExportHeaderSigner};
 use crate::message_tagger::{MessageChecker, MessageTagger};
 use crate::migrate::{self, Migration};
@@ -57,6 +58,9 @@ pub struct AppState {
     open_invitations: Option<Arc<dyn OpenInvitations>>,
     project_places: Option<Arc<dyn ProjectPlaces>>,
     project_founding: Option<Arc<dyn ProjectFounding>>,
+    post_drafts: Option<Arc<dyn PostDrafts>>,
+    story_drafts: Option<Arc<dyn StoryDrafts>>,
+    collaboration_drafts: Option<Arc<dyn CollaborationDrafts>>,
     collaboration_requests: Option<Arc<dyn CollaborationRequests>>,
     account_standing: Option<Arc<dyn AccountStanding>>,
     reading_access: Option<Arc<dyn ReadingAccess>>,
@@ -110,6 +114,9 @@ impl AppState {
             open_invitations: None,
             project_places: None,
             project_founding: None,
+            post_drafts: None,
+            story_drafts: None,
+            collaboration_drafts: None,
             collaboration_requests: None,
             account_standing: None,
             reading_access: None,
@@ -211,6 +218,24 @@ impl AppState {
     /// Sets what makes the project that two accounts agreed on.
     pub fn with_project_founding(mut self, founding: impl ProjectFounding) -> Self {
         self.project_founding = Some(Arc::new(founding));
+        self
+    }
+
+    /// Sets what checks a draft of a post.
+    pub fn with_post_drafts(mut self, drafts: impl PostDrafts) -> Self {
+        self.post_drafts = Some(Arc::new(drafts));
+        self
+    }
+
+    /// Sets what checks a draft of a story.
+    pub fn with_story_drafts(mut self, drafts: impl StoryDrafts) -> Self {
+        self.story_drafts = Some(Arc::new(drafts));
+        self
+    }
+
+    /// Sets the source of the drafts that two sides look at.
+    pub fn with_collaboration_drafts(mut self, drafts: impl CollaborationDrafts) -> Self {
+        self.collaboration_drafts = Some(Arc::new(drafts));
         self
     }
 
@@ -474,6 +499,21 @@ impl AppState {
         self.project_founding.as_deref()
     }
 
+    /// What checks a draft of a post, if it is set.
+    pub fn post_drafts(&self) -> Option<&dyn PostDrafts> {
+        self.post_drafts.as_deref()
+    }
+
+    /// What checks a draft of a story, if it is set.
+    pub fn story_drafts(&self) -> Option<&dyn StoryDrafts> {
+        self.story_drafts.as_deref()
+    }
+
+    /// The source of the drafts that two sides look at, if one is set.
+    pub fn collaboration_drafts(&self) -> Option<&dyn CollaborationDrafts> {
+        self.collaboration_drafts.as_deref()
+    }
+
     /// The source of account standings, if one is set.
     pub fn account_standing(&self) -> Option<&dyn AccountStanding> {
         self.account_standing.as_deref()
@@ -671,6 +711,9 @@ impl fmt::Debug for AppState {
             .field("open_invitations", &self.open_invitations.is_some())
             .field("project_places", &self.project_places.is_some())
             .field("project_founding", &self.project_founding.is_some())
+            .field("post_drafts", &self.post_drafts.is_some())
+            .field("story_drafts", &self.story_drafts.is_some())
+            .field("collaboration_drafts", &self.collaboration_drafts.is_some())
             .field(
                 "collaboration_requests",
                 &self.collaboration_requests.is_some(),

@@ -25,7 +25,7 @@ use ws_protocol::post::{
     Receipts, TextBlock, VideoBlock,
 };
 use ws_protocol::story::{Story, StoryContent};
-use ws_protocol::terms::{Part, PartKind, Side, Terms, TermsFields, TermsSignature};
+use ws_protocol::terms::{Part, PartKind, Payment, Side, Terms, TermsFields, TermsSignature};
 use ws_protocol::{
     AccountId, ContentId, Derivation, ENVELOPE_MAGIC, ENVELOPE_VERSION, KeyId, Manifest, MediaType,
     ObjectEntry, ObjectRole, ProviderId, StructureType, UnixTime,
@@ -648,7 +648,12 @@ impl Fixture {
                 by: Side::First,
                 last_day: 20_900,
                 shows: "A walk at night.".to_owned(),
+                price: Some(50_000),
             }],
+            payment: Some(Payment {
+                payer: Side::Second,
+                commission_rate: 500,
+            }),
             extensions: Vec::new(),
         })
         .unwrap();

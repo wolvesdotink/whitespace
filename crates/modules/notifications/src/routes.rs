@@ -120,6 +120,14 @@ pub enum About {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
+    /// A moderator's decision found that one of the caller's posts or stories is
+    /// an advertisement without their label. It stays, with the platform's mark.
+    /// Its statement of reasons is the one with this `case_id` at
+    /// `GET /moderation/statements`.
+    MarkedAsAd {
+        /// The case id, 32 lowercase hex digits.
+        case_id: String,
+    },
     /// A moderator's decision warned the caller for messages they sent. Its
     /// statement of reasons, with the messages, is the one with this
     /// `case_id` at `GET /moderation/statements`.
@@ -321,6 +329,45 @@ pub enum About {
         /// The request's id, 32 lowercase hex digits.
         request: String,
     },
+    /// The other side of a request submitted a draft of a part: one
+    /// notification for the request, as with `terms_written`. The drafts are at
+    /// `GET /collaborations/requests/{id}/parts`.
+    DraftSubmitted {
+        /// The request's id, 32 lowercase hex digits.
+        request: String,
+    },
+    /// The other side approved a draft of the caller, or did not answer in the
+    /// agreed days, so the caller may publish it. One notification for the
+    /// request.
+    DraftApproved {
+        /// The request's id, 32 lowercase hex digits.
+        request: String,
+    },
+    /// The other side asked for changes to a draft of the caller. One
+    /// notification for the request.
+    DraftChangesAsked {
+        /// The request's id, 32 lowercase hex digits.
+        request: String,
+    },
+    /// A draft waits for the answer of the caller, and a day from this
+    /// notification no answer is a yes. One notification for the request.
+    DraftAnswerDue {
+        /// The request's id, 32 lowercase hex digits.
+        request: String,
+    },
+    /// An organisation added the caller to the message thread of a request, and
+    /// the caller hides being its member. So they belong to the thread only once
+    /// they say so at
+    /// `PUT /collaborations/requests/{id}/thread/people/{account}`. Nobody else
+    /// is told.
+    ThreadOffered {
+        /// The request's id, 32 lowercase hex digits.
+        request: String,
+        /// The organisation's id, 32 lowercase hex digits. Absent in the account
+        /// export.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        organisation: Option<String>,
+    },
     /// The hub looked and did not find the code of an organisation that the
     /// caller owns at its website or in its DNS. Unless the code comes back,
     /// the verification ends.
@@ -392,6 +439,9 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
             case_id: hex(&case),
         },
         Subject::TopicRemoved(case) => About::TopicRemoved {
+            case_id: hex(&case),
+        },
+        Subject::MarkedAsAd(case) => About::MarkedAsAd {
             case_id: hex(&case),
         },
         Subject::MessagesWarned(case) => About::MessagesWarned {
@@ -501,6 +551,24 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::TermsSigned(request) => About::TermsSigned {
             request: hex(&request),
         },
+        Subject::DraftSubmitted(request) => About::DraftSubmitted {
+            request: hex(&request),
+        },
+        Subject::DraftApproved(request) => About::DraftApproved {
+            request: hex(&request),
+        },
+        Subject::DraftChangesAsked(request) => About::DraftChangesAsked {
+            request: hex(&request),
+        },
+        Subject::DraftAnswerDue(request) => About::DraftAnswerDue {
+            request: hex(&request),
+        },
+        Subject::ThreadOffered(request) => About::ThreadOffered {
+            request: hex(&request),
+            organisation: (known.offered.iter())
+                .find(|(id, _)| *id == request)
+                .map(|(_, organisation)| hex(organisation.as_bytes())),
+        },
         Subject::WebsiteUnproven(organisation) => About::WebsiteUnproven {
             organisation: hex(&organisation),
         },
@@ -548,21 +616,22 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// they are an editor, an admin or an owner. Everybody who may read it reads
 /// the same list, and the hub does not record who did.
 ///
-/// Newest first, 110 a page: what was done to the caller or decided about
+/// Newest first, 125 a page: what was done to the caller or decided about
 /// them, each a pointer to where they read it. The kinds are
 /// `post_removed`, `report_decided`, `comment_removed`,
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `project_removed`, `request_removed`,
-/// `picture_removed`, `topic_removed`, `messages_warned`, `account_suspended`, `account_closed`,
+/// `picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
 /// `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
 /// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
 /// `project_owned`, `project_announced`, `key_shared`,
 /// `collaboration_requested`, `collaboration_accepted`, `terms_written`,
-/// `terms_signed`, `support_received`, `support_given_back`,
+/// `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
+/// `draft_answer_due`, `support_received`, `support_given_back`,
 /// `support_taken_back`, `monthly_charge_failed`, `monthly_ended`,
 /// `monthly_terms_changed` and `monthly_commission_changed`.
-/// Those from `comment_not_published` to `terms_signed` are left out while the
+/// Those from `comment_not_published` to `draft_answer_due` are left out while the
 /// comments, the mention, the follow, the invitation, the ownership, the announcement, the
 /// role or the request do not stand, a mention, a follow, an invitation and a request that
 /// waits for an answer also while a block stands between the caller and the

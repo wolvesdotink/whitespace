@@ -48,6 +48,9 @@ done
 
 cp "$root" "$to/root.public"
 cp LICENSE "$to/"
+# It reads the licence of every crate the lock file names, also those that this
+# machine did not need for the build.
+${CARGO:-} cargo fetch --quiet --locked
 node scripts/notices.mjs --hub "$to"
 cp -r deploy "$to/deploy"
 rm -r "$to/deploy/prove"

@@ -13,19 +13,20 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 use sqlx::types::Json;
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use tracing::warn;
 use uuid::Uuid;
 use ws_core::{
-    BalanceTransaction, BalanceTransactionKind, Charge, Dispute, LookupError, Money, Payout,
-    PayoutStatus, ProviderError, Refund, SupportReceived, SupportWentBack, Transfer,
-    WebhookEventId, hex, loggable_database_error, publish,
+    AppState, BalanceTransaction, BalanceTransactionKind, BasisPoints, Charge, Dispute,
+    LookupError, Money, Payout, PayoutStatus, ProviderError, Refund, SupportReceived,
+    SupportWentBack, Transfer, WebhookEventId, hex, loggable_database_error, publish,
 };
 use ws_protocol::{AccountId, UnixTime};
 
-use crate::book::{Book, Entry, GIVE_UP, REVERSE_FOR};
+use crate::book::{Book, Entry, GIVE_UP, PART_GIVE_UP, REVERSE_FOR};
+use crate::parts;
 use crate::payees::payees_of;
-use crate::payouts::{self, TELL_STAFF};
+use crate::payouts::{self, TELL_OF_PART, TELL_STAFF};
 use crate::split::in_force;
 use crate::words::{Account, Kind, State};
 use crate::{PaymentService, log_word};
@@ -176,16 +177,20 @@ pub async fn needs_staff(
              UNION SELECT payment_id, 'reversal_refused' \
                  FROM payments.transfer_intents WHERE reverse_from <= $1 \
              UNION SELECT payment_id, 'waits_for_payee' FROM payments.transfer_intents \
-                 WHERE state = 'scheduled' AND due_at <= $3 \
+                 WHERE state = 'scheduled' AND due_at <= CASE WHEN payment_id IN ( \
+                     SELECT payment FROM payments.parts) THEN $5 ELSE $3 END \
              UNION SELECT id, 'waits_for_payout' FROM payments.payments \
                  WHERE id IN (SELECT payout_oldest FROM payments.payees) \
-                     AND opened_at <= $4) told USING (id) \
+                     AND opened_at <= CASE WHEN id IN (SELECT payment FROM payments.parts) \
+                         THEN $6 ELSE $4 END) told USING (id) \
          WHERE $2 IS NULL OR id = $2 ORDER BY opened_at, id, why LIMIT 100",
     )
     .bind(seconds(now).saturating_sub(REVERSE_FOR))
     .bind(only)
     .bind(seconds(now).saturating_sub(GIVE_UP))
     .bind(seconds(now).saturating_sub(TELL_STAFF))
+    .bind(seconds(now).saturating_sub(PART_GIVE_UP))
+    .bind(seconds(now).saturating_sub(TELL_OF_PART))
     .fetch_all(conn)
     .await?;
     Ok(cases)
@@ -197,8 +202,10 @@ pub async fn needs_staff(
 ///
 /// `event` is the provider's event that led to the read, if one did: its id
 /// is stored in the same transaction. A charge that is entered now takes the
-/// commission rate from `service`, and one the hub first hears of the members of
-/// its project.
+/// commission rate from `service`, or for a part of signed terms the rate in
+/// them, and one the hub first hears of the members of its project. The first
+/// charge for such a part is an error here: only the webhook and the worker
+/// know the terms.
 pub async fn apply(
     pool: &PgPool,
     service: &PaymentService,
@@ -206,14 +213,16 @@ pub async fn apply(
     seen: &Seen,
     now: UnixTime,
 ) -> Result<Outcome, Error> {
-    enter(pool, service, event, seen, now, false).await
+    enter(pool, None, service, event, seen, now, false).await
 }
 
 /// Does what [`apply`] does. `is_again` says that nothing led to the read but
 /// the time. Then one that changes nothing does not reopen a case that staff
-/// closed: they know what it says.
+/// closed: they know what it says. The first charge for a part of signed terms
+/// needs the `state`, which knows whether the part can still be paid.
 pub(crate) async fn enter(
     pool: &PgPool,
+    state: Option<&AppState>,
     service: &PaymentService,
     event: Option<&WebhookEventId>,
     seen: &Seen,
@@ -230,6 +239,8 @@ pub(crate) async fn enter(
         payouts::look_at(&mut tx, &transfer.destination).await?;
     }
     let is_charge = matches!(seen, Seen::Charge(_));
+    // Before the payment's lock, for the order of locks in the README.
+    let is_off = is_charge && parts::off(state, &mut tx, seen.payment()).await?;
     let Some((id, mut book)) = lock(&mut tx, seen.payment()).await? else {
         return Ok(if is_charge {
             let event = event.map(WebhookEventId::as_str);
@@ -250,10 +261,19 @@ pub(crate) async fn enter(
     if let (Seen::Charge(charge), Some(project), true) = (seen, book.project, is_first) {
         book.split = in_force(&mut tx, service, project, charge.created_at).await?;
     }
+    let is_off = is_off && book.charge_id.is_none();
+    if let Some(part) = &mut book.part {
+        part.is_off = is_off;
+    }
     let entered = book.entries.len();
     let (was_charged, had_gone) = (book.is_charged(), book.has_gone_back());
     let before = is_again.then(|| book.state());
-    book.see(seen, service.rates.rate(&mut tx).await?, now);
+    let rate = match &book.part {
+        Some(part) => BasisPoints::new(part.commission_rate)
+            .ok_or(Error::Internal("a commission is above the whole"))?,
+        None => service.rates.rate(&mut tx).await?,
+    };
+    book.see(seen, rate, now);
     if book.staff.is_some() && before == Some(book.state()) {
         let closed = "SELECT EXISTS (SELECT FROM payments.staff_actions \
                       WHERE payment = $1 AND action = 'close_case')";
@@ -263,10 +283,16 @@ pub(crate) async fn enter(
         }
     }
     save(&mut tx, id, &book, entered, now).await?;
-    if book.is_charged() && !was_charged && !book.give_back {
+    if is_off && book.charge_id.is_some() {
+        // The part can be paid again, for what the terms say now.
+        let end = "UPDATE payments.parts SET ended = true WHERE payment = $1";
+        sqlx::query(end).bind(id).execute(&mut *tx).await?;
+    }
+    let is_support = book.part.is_none();
+    if is_support && book.is_charged() && !was_charged && !book.give_back {
         tell_recipients(&mut tx, service, id, &book).await?;
     }
-    if book.has_gone_back() && !had_gone {
+    if is_support && book.has_gone_back() && !had_gone {
         tell_of_return(&mut tx, service, id, &book).await?;
     }
     tx.commit().await?;
@@ -349,15 +375,27 @@ pub(crate) async fn change<T>(
     now: UnixTime,
     with: impl FnOnce(&mut Book, i64) -> T,
 ) -> Result<T, Error> {
-    let now = seconds(now);
     let mut tx = begin(pool).await?;
-    let (id, mut book) = lock(&mut tx, &payment.to_string())
+    let answer = change_in(&mut tx, payment, now, with).await?;
+    tx.commit().await?;
+    Ok(answer)
+}
+
+/// Does what [`change`] does in the caller's transaction, which has to be at
+/// `READ COMMITTED`.
+pub(crate) async fn change_in<T>(
+    conn: &mut PgConnection,
+    payment: Uuid,
+    now: UnixTime,
+    with: impl FnOnce(&mut Book, i64) -> T,
+) -> Result<T, Error> {
+    let now = seconds(now);
+    let (id, mut book) = lock(conn, &payment.to_string())
         .await?
         .ok_or(Error::Internal("an intent has no payment"))?;
     let entered = book.entries.len();
     let answer = with(&mut book, now);
-    save(&mut tx, id, &book, entered, now).await?;
-    tx.commit().await?;
+    save(conn, id, &book, entered, now).await?;
     Ok(answer)
 }
 
@@ -489,9 +527,9 @@ pub async fn apply_balance_transaction(
 }
 
 /// The database's clock: one clock for every process of the hub.
-pub(crate) async fn clock(pool: &PgPool) -> Result<UnixTime, sqlx::Error> {
+pub(crate) async fn clock(conn: impl PgExecutor<'_>) -> Result<UnixTime, sqlx::Error> {
     let query = "SELECT extract(epoch FROM now())::bigint";
-    let now: i64 = sqlx::query_scalar(query).fetch_one(pool).await?;
+    let now: i64 = sqlx::query_scalar(query).fetch_one(conn).await?;
     Ok(UnixTime::from_secs(now.unsigned_abs()))
 }
 
@@ -572,8 +610,11 @@ pub(crate) async fn book(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx
                      ORDER BY i.id), '[]') \
                  FROM payments.transfer_intents i LEFT JOIN payments.payees r USING (payee) \
                  WHERE i.payment_id = p.id), \
-             'giver_left', (SELECT y.deleted_at FROM payments.support s \
-                 JOIN payments.payees y ON y.payee = s.giver WHERE s.payment = p.id), \
+             'part', (SELECT to_jsonb(s) FROM payments.parts s WHERE s.payment = p.id), \
+             'giver_left', (SELECT y.deleted_at FROM ( \
+                     SELECT giver FROM payments.support WHERE payment = p.id \
+                     UNION ALL SELECT giver FROM payments.parts WHERE payment = p.id) s \
+                 JOIN payments.payees y ON y.payee = s.giver), \
              'stopped_at', (SELECT m.ended_at FROM payments.support s \
                  JOIN payments.monthly m ON m.id = s.monthly WHERE s.payment = p.id), \
              'payee_left', y.deleted_at, 'suspended', CASE WHEN p.project IS NULL \

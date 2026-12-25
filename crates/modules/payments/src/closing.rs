@@ -12,19 +12,22 @@
 
 use serde::Deserialize;
 use sqlx::types::Json;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, PgConnection};
 use uuid::Uuid;
 use ws_core::{
-    AppState, ChargeId, CheckoutId, CheckoutState, Delivery, Event, PageStanding, ProjectRemoved,
-    ProviderError, Subscription, begin_write,
+    AppState, ChargeId, Checkout, CheckoutId, CheckoutState, Delivery, Event, PageStanding,
+    PaymentProvider, ProjectRemoved, ProviderError, Subscription, begin_write,
 };
 use ws_protocol::UnixTime;
 
 use crate::PaymentService;
 use crate::error::Failure;
 use crate::recipients::owners_if_open;
-use crate::store::{Error, Seen, apply, seconds};
+use crate::store::{Error, Seen, enter, seconds};
 use crate::transfers::{LEASE, ask};
+
+/// The tables that hold a session, with the same columns for it.
+const TABLES: [&str; 2] = ["payments.support", "payments.parts"];
 
 /// The handler `name` of a decision `E` about one account: hands the open
 /// payments to it to the worker if it takes no new money any more.
@@ -91,13 +94,17 @@ async fn end_removed(state: &AppState) -> Result<(), Failure> {
 /// Hands the open payments to a payee or a project to the worker.
 async fn end_open_of(conn: &mut PgConnection, of: Option<Uuid>) -> Result<(), sqlx::Error> {
     // Locked in the same order as by a deletion, so the two cannot deadlock.
-    let end = "WITH open AS (SELECT payment FROM payments.support s \
-                   JOIN payments.payments p ON p.id = payment \
-                   WHERE $1 IN (payee, project) AND charge_id IS NULL AND NOT ended \
-                   ORDER BY payment FOR UPDATE OF s) \
-               UPDATE payments.support s SET next_try = 0 FROM open \
-               WHERE s.payment = open.payment";
-    sqlx::query(end).bind(of).execute(conn).await.map(|_| ())
+    for table in TABLES {
+        let end = AssertSqlSafe(format!(
+            "WITH open AS (SELECT payment FROM {table} s \
+                 JOIN payments.payments p ON p.id = payment \
+                 WHERE $1 IN (payee, project) AND charge_id IS NULL AND NOT ended \
+                 ORDER BY payment FOR UPDATE OF s) \
+             UPDATE {table} s SET next_try = 0 FROM open WHERE s.payment = open.payment"
+        ));
+        sqlx::query(end).bind(of).execute(&mut *conn).await?;
+    }
+    Ok(())
 }
 
 /// A payment the worker has claimed.
@@ -115,19 +122,34 @@ struct Due {
 /// `false` if none needs anything. `now` is the database's time when the step
 /// begins.
 pub async fn closing_step(
-    pool: &PgPool,
+    state: &AppState,
     service: &PaymentService,
     now: UnixTime,
 ) -> Result<bool, Error> {
-    let due: Option<Json<Due>> = sqlx::query_scalar(
-        "UPDATE payments.support s SET next_try = $1 + $2 FROM payments.payments p \
+    for table in TABLES {
+        if close_one_of(table, state, service, now).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+async fn close_one_of(
+    table: &str,
+    state: &AppState,
+    service: &PaymentService,
+    now: UnixTime,
+) -> Result<bool, Error> {
+    let pool = state.pool();
+    let due: Option<Json<Due>> = sqlx::query_scalar(AssertSqlSafe(format!(
+        "UPDATE {table} s SET next_try = $1 + $2 FROM payments.payments p \
          WHERE p.id = s.payment AND s.payment = ( \
-             SELECT payment FROM payments.support WHERE next_try <= $1 \
+             SELECT payment FROM {table} WHERE next_try <= $1 \
              ORDER BY next_try LIMIT 1 FOR UPDATE SKIP LOCKED) \
          RETURNING to_jsonb(s) || to_jsonb(p) || jsonb_build_object( \
              'entered', EXISTS (SELECT 1 FROM payments.entries \
-                 WHERE payment_id = p.id AND kind = 'charge'))",
-    )
+                 WHERE payment_id = p.id AND kind = 'charge'))"
+    )))
     .bind(seconds(now))
     .bind(LEASE)
     .fetch_optional(pool)
@@ -135,12 +157,14 @@ pub async fn closing_step(
     let Some(Json(due)) = due else {
         return Ok(false);
     };
-    let wait = close(pool, service, &due, now).await?;
+    let wait = close(state, service, &due, now).await?;
     // A request may have started the payment anew since the claim, or stored
     // its session. Then what this step found is not about that session.
-    let store = "UPDATE payments.support SET ended = $2, next_try = $3 \
-                 WHERE payment = $1 AND next_try = $4 AND checkout_id IS NOT DISTINCT FROM $5";
-    let store = sqlx::query(store).bind(due.id);
+    let store = sqlx::query(AssertSqlSafe(format!(
+        "UPDATE {table} SET ended = ended OR $2, next_try = $3 \
+         WHERE payment = $1 AND next_try = $4 AND checkout_id IS NOT DISTINCT FROM $5"
+    )));
+    let store = store.bind(due.id);
     let store = store.bind(wait.is_none() && due.charge_id.is_none());
     let next = wait.map(|wait| seconds(now).saturating_add(wait));
     let store = store.bind(next).bind(seconds(now).saturating_add(LEASE));
@@ -148,10 +172,21 @@ pub async fn closing_step(
     Ok(true)
 }
 
+/// Ends a session, or finds what became of it.
+pub(crate) async fn expire(
+    provider: &dyn PaymentProvider,
+    id: &CheckoutId,
+) -> Result<Checkout, ProviderError> {
+    match ask(provider.expire_checkout(id)).await {
+        Err(ProviderError::Refused(_)) => ask(provider.read_checkout(id)).await,
+        expired => expired,
+    }
+}
+
 /// Answers in how many seconds the payment needs the next step, or `None` if
 /// it is done: nobody can pay it any more, or its charge is entered.
 async fn close(
-    pool: &PgPool,
+    state: &AppState,
     service: &PaymentService,
     due: &Due,
     now: UnixTime,
@@ -161,11 +196,7 @@ async fn close(
         (Some(charge), _) => ChargeId::new(charge.clone()),
         (None, Some(checkout)) => {
             let id = CheckoutId::new(checkout.clone());
-            let checkout = match ask(provider.expire_checkout(&id)).await {
-                Err(ProviderError::Refused(_)) => ask(provider.read_checkout(&id)).await?,
-                expired => expired?,
-            };
-            match checkout.state {
+            match expire(provider, &id).await?.state {
                 CheckoutState::Expired => return Ok(None),
                 CheckoutState::Paid { charge_id, .. } => charge_id,
                 CheckoutState::Open { .. } | CheckoutState::Unpaid => return Ok(Some(LEASE)),
@@ -183,6 +214,6 @@ async fn close(
     }
     // The ledger takes it once its fee is known.
     let seen = Seen::Charge(ask(provider.read_charge(&charge)).await?);
-    apply(pool, service, None, &seen, now).await?;
+    enter(state.pool(), Some(state), service, None, &seen, now, false).await?;
     Ok(Some(LEASE))
 }

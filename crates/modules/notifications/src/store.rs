@@ -22,13 +22,13 @@ use crate::news;
 pub const KEPT: i64 = 500;
 
 /// How many notifications of each kind of [`FREQUENT`] the hub keeps for an
-/// account, the newest by `seq`. The nine kinds together stay below a
+/// account, the newest by `seq`. The ten kinds together stay below a
 /// [`PAGE`], so nobody can push the newest decision off the first one.
 pub const ACTIVITY_KEPT: i64 = 12;
 
 /// The kinds that people cause as often as they like: other accounts, and
 /// with the comments it sends the account itself.
-const FREQUENT: [&str; 9] = [
+const FREQUENT: [&str; 10] = [
     "post_commented",
     "followed",
     "organisation_invited",
@@ -37,6 +37,7 @@ const FREQUENT: [&str; 9] = [
     "project_owned",
     "support_received",
     "collaboration_requested",
+    "thread_offered",
     MENTIONED,
 ];
 
@@ -58,6 +59,12 @@ const ACCEPTED: &str = "collaboration_accepted";
 const WRITTEN: &str = "terms_written";
 const SIGNED: &str = "terms_signed";
 
+/// The kinds of the drafts of a request. One request makes one of each.
+const DRAFT_SUBMITTED: &str = "draft_submitted";
+const DRAFT_APPROVED: &str = "draft_approved";
+const CHANGES_ASKED: &str = "draft_changes_asked";
+const ANSWER_DUE: &str = "draft_answer_due";
+
 /// The kinds that owners of an organisation read while they own it. None may
 /// go unread, since its money depends on it, and each organisation makes one of
 /// each.
@@ -66,19 +73,23 @@ const LOGIN_OPEN: &str = "organisation_login_open";
 
 /// The kinds under the bound for decisions that a list leaves out once what
 /// they say has ended.
-const ENDING: [&str; 7] = [
+const ENDING: [&str; 11] = [
     ANNOUNCED,
     KEY_SHARED,
     ACCEPTED,
     WRITTEN,
     SIGNED,
+    DRAFT_SUBMITTED,
+    DRAFT_APPROVED,
+    CHANGES_ASKED,
+    ANSWER_DUE,
     PAYOUT_FAILED,
     LOGIN_OPEN,
 ];
 
 /// How many notifications one page of the route holds: more than
-/// [`ACTIVITY_KEPT`] of each of the nine kinds.
-pub const PAGE: i64 = 110;
+/// [`ACTIVITY_KEPT`] of each of the ten kinds.
+pub const PAGE: i64 = 125;
 
 /// How many rows one read of the export takes.
 pub(crate) const BATCH: i64 = 100;
@@ -116,6 +127,9 @@ pub(crate) enum Subject {
     /// A decision in the case with this id took the topic off one of the
     /// account's posts.
     TopicRemoved([u8; 16]),
+    /// A decision in the case with this id marked a post or story of the
+    /// account as an advertisement.
+    MarkedAsAd([u8; 16]),
     /// A decision in the case with this id warned the account for messages.
     MessagesWarned([u8; 16]),
     /// A decision in the case with this id suspended the account.
@@ -179,6 +193,17 @@ pub(crate) enum Subject {
     TermsWritten([u8; 16]),
     /// The other side signed terms of the request with this id.
     TermsSigned([u8; 16]),
+    /// The other side submitted a draft for the request with this id.
+    DraftSubmitted([u8; 16]),
+    /// The other side approved a draft for the request with this id.
+    DraftApproved([u8; 16]),
+    /// The other side asked for changes to a draft for the request with this id.
+    DraftChangesAsked([u8; 16]),
+    /// A draft for the request with this id waits, and silence is a yes tomorrow.
+    DraftAnswerDue([u8; 16]),
+    /// An organisation added the account, who hides being its member, to the
+    /// message thread of the request with this id.
+    ThreadOffered([u8; 16]),
     /// The hub found no code at the website of the organisation with this id,
     /// which the account owned then.
     WebsiteUnproven([u8; 16]),
@@ -201,6 +226,7 @@ impl Subject {
             Self::RequestRemoved(_) => "request_removed",
             Self::PictureRemoved(_) => "picture_removed",
             Self::TopicRemoved(_) => "topic_removed",
+            Self::MarkedAsAd(_) => "marked_as_ad",
             Self::MessagesWarned(_) => "messages_warned",
             Self::AccountSuspended(_) => "account_suspended",
             Self::AccountClosed(_) => "account_closed",
@@ -228,6 +254,11 @@ impl Subject {
             Self::CollaborationAccepted(_) => ACCEPTED,
             Self::TermsWritten(_) => WRITTEN,
             Self::TermsSigned(_) => SIGNED,
+            Self::DraftSubmitted(_) => DRAFT_SUBMITTED,
+            Self::DraftApproved(_) => DRAFT_APPROVED,
+            Self::DraftChangesAsked(_) => CHANGES_ASKED,
+            Self::DraftAnswerDue(_) => ANSWER_DUE,
+            Self::ThreadOffered(_) => "thread_offered",
             Self::WebsiteUnproven(_) => "website_unproven",
             Self::VerificationEnded(_) => "verification_ended",
         }
@@ -246,6 +277,7 @@ impl Subject {
             | Self::RequestRemoved(id)
             | Self::PictureRemoved(id)
             | Self::TopicRemoved(id)
+            | Self::MarkedAsAd(id)
             | Self::MessagesWarned(id)
             | Self::AccountSuspended(id)
             | Self::AccountClosed(id)
@@ -270,6 +302,11 @@ impl Subject {
             | Self::CollaborationAccepted(id)
             | Self::TermsWritten(id)
             | Self::TermsSigned(id)
+            | Self::DraftSubmitted(id)
+            | Self::DraftApproved(id)
+            | Self::DraftChangesAsked(id)
+            | Self::DraftAnswerDue(id)
+            | Self::ThreadOffered(id)
             | Self::WebsiteUnproven(id)
             | Self::VerificationEnded(id) => id,
             Self::PostCommented(id) | Self::CommentDecided(id) | Self::StoryMentioned(id) => id,
@@ -297,6 +334,7 @@ impl Subject {
             "request_removed" => Self::RequestRemoved,
             "picture_removed" => Self::PictureRemoved,
             "topic_removed" => Self::TopicRemoved,
+            "marked_as_ad" => Self::MarkedAsAd,
             "messages_warned" => Self::MessagesWarned,
             "account_suspended" => Self::AccountSuspended,
             "account_closed" => Self::AccountClosed,
@@ -321,6 +359,11 @@ impl Subject {
             ACCEPTED => Self::CollaborationAccepted,
             WRITTEN => Self::TermsWritten,
             SIGNED => Self::TermsSigned,
+            DRAFT_SUBMITTED => Self::DraftSubmitted,
+            DRAFT_APPROVED => Self::DraftApproved,
+            CHANGES_ASKED => Self::DraftChangesAsked,
+            ANSWER_DUE => Self::DraftAnswerDue,
+            "thread_offered" => Self::ThreadOffered,
             "website_unproven" => Self::WebsiteUnproven,
             "verification_ended" => Self::VerificationEnded,
             "post_commented" | "comment_decided" | MENTIONED => {
@@ -368,7 +411,8 @@ fn stored(rows: Vec<Row>) -> Result<Vec<Stored>, Failure> {
 /// the decision of its appeal, the one of a project that is announced
 /// again after its owner called it off, the one of an organisation when
 /// another new device gets a key or its website lacks the code again, and those
-/// of a request for later terms and signatures. Then removes what is beyond the bounds, [`ACTIVITY_KEPT`] and
+/// of a request for later terms and signatures, or when the account is added to
+/// its thread again. Then removes what is beyond the bounds, [`ACTIVITY_KEPT`] and
 /// [`KEPT`]. A redelivery changes
 /// nothing. Neither does an event for an account that is neither of a person
 /// nor of an organisation, or of a follower that is not active. An
@@ -443,7 +487,9 @@ async fn add_on(
                           'monthly_charge_failed', 'monthly_terms_changed',
                           'monthly_commission_changed', 'key_shared', 'organisation_payout_failed',
                           'organisation_login_open', 'terms_written',
-                          'terms_signed', 'website_unproven', 'verification_ended')
+                          'terms_signed', 'draft_submitted', 'draft_approved',
+                          'draft_changes_asked', 'draft_answer_due', 'thread_offered',
+                          'website_unproven', 'verification_ended')
              AND n.made_at < $5",
     )
     .bind(account.as_bytes().as_slice())
