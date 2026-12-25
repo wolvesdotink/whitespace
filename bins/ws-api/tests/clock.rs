@@ -338,8 +338,7 @@ async fn a_post_whose_media_certificate_is_gone_is_not_served_as_verifiable(pool
 /// Migrates the database and sets the stored hub clock to `value`, as a
 /// hub that ran before left it.
 async fn stored_clock_at(pool: &PgPool, clock: &Arc<ManualClock>, value: u64) {
-    common::devices::manual_registry(clock)
-        .migrate(pool)
+    common::template::migrate(&common::devices::manual_registry(clock), pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     sqlx::query("UPDATE identity.clock SET value = $1")

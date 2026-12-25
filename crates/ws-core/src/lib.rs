@@ -229,6 +229,8 @@ pub use limit::{
     open_to_paused, open_to_suspended, operation_class, operations,
 };
 pub use message_tagger::{MessageChecker, MessageTagger};
+#[cfg(any(test, feature = "testing"))]
+pub use migrate::core_migrations;
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use moderation::{
     AccountSuspended, CommentRemoved, ComplaintDecided, MessagesWarned, OrganisationRemoved,

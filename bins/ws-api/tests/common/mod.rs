@@ -14,6 +14,7 @@ pub mod scan;
 pub mod staff;
 pub mod storage;
 pub mod stories;
+pub mod template;
 
 use std::sync::Mutex;
 
