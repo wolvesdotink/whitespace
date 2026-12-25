@@ -12,7 +12,7 @@
     "./messages/*.json": "./messages/*.json"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "../../node_modules/.bin/tsc --noEmit"
   },
   "peerDependencies": {
     "react-intl": "^12.2.3"

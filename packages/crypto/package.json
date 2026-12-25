@@ -27,7 +27,7 @@
   },
   "scripts": {
     "build:wasm": "scripts/build-wasm.sh",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.worker.json",
+    "typecheck": "../../node_modules/.bin/tsc --noEmit && ../../node_modules/.bin/tsc --noEmit -p tsconfig.test.json && ../../node_modules/.bin/tsc --noEmit -p tsconfig.worker.json",
     "test": "jest",
     "test:hub": "jest --config jest.hub.config.cjs",
     "test:node": "test/storage-node.sh",
