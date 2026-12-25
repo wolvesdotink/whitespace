@@ -11,7 +11,7 @@
   },
   "scripts": {
     "generate": "node scripts/generate.ts",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "typecheck": "../../node_modules/.bin/tsc --noEmit && ../../node_modules/.bin/tsc --noEmit -p tsconfig.test.json",
     "test": "jest"
   },
   "devDependencies": {
