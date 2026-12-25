@@ -1,10 +1,10 @@
 # ws-collaborations
 
-The collaborations module: requests to a person or an organisation to work together, the terms that both sides of an accepted one sign, and the project it then has, in the Postgres schema `collaborations`. It follows [decision 0011](../../../docs/decisions/0011-collaborations.md). A request holds a title and a brief, and whoever is asked accepts or declines it. Each account chooses who may send it requests. The module knows an account only by the `AccountId` of a signed request. It depends on no other module crate and reads no other module's tables. Through `ws-core` it asks the identity module about accounts, device keys and the hub clock, the directory module which keys are the hub's own, the organisations module who acts for an organisation and whether its page is public, the projects module for a new project, and the social module about blocks and follows.
+The collaborations module: requests to a person or an organisation to work together, the terms that both sides of an accepted one sign, the project it then has, the drafts of what they agreed on, and the directory of people who are open to work together, in the Postgres schema `collaborations`. It follows [decision 0011](../../../docs/decisions/0011-collaborations.md). A request holds a title and a brief, and whoever is asked accepts or declines it. Each account chooses who may send it requests. The module knows an account only by the `AccountId` of a signed request. It depends on no other module crate and reads no other module's tables. Through `ws-core` it asks the identity module about accounts, device keys and the hub clock, the directory module which keys are the hub's own, the organisations module who acts for an organisation and whether its page is public, the projects module for a new project, the posts module whether a draft could be published, the media module for the manifest of one, and the social module about blocks, follows and the band of somebody's followers.
 
 ## Routes
 
-Every route is signed. The account that acts or reads is the signer, or an organisation if the signed query parameter `organisation` names one of which the signer is an owner or admin. To everybody else that parameter answers 404 `organisation_not_found`. Every answer carries `Cache-Control: no-store`.
+Every route is signed. The account that acts or reads is the signer, or, except in the directory, an organisation if the signed query parameter `organisation` names one of which the signer is an owner or admin. To everybody else that parameter answers 404 `organisation_not_found`. Every answer carries `Cache-Control: no-store`.
 
 | Route | Does | Answers |
 |---|---|---|
@@ -21,8 +21,14 @@ Every route is signed. The account that acts or reads is the signer, or an organ
 | `GET /collaborations/requests/{id}/terms` | The terms of an accepted request, for either side | 200, 400, 401, 404, 410, 413 |
 | `POST /collaborations/requests/{id}/terms` | A side writes a new version. A retry with the same words finds it | 201 written, 200 there already, 400, 401, 404, 409, 410, 413, 422 |
 | `POST /collaborations/requests/{id}/signatures` | A side signs the newest version. A repeat changes nothing | 200, 400, 401, 403, 404, 409, 410, 413, 422 |
+| `GET /collaborations/requests/{id}/parts` | The parts of the terms that hold, with their drafts, for either side | 200, 400, 401, 404, 410, 413 |
+| `GET /collaborations/requests/{id}/drafts/{draft}` | One draft with what verifies it, for either side | 200, 400, 401, 404, 410, 413, 503 |
+| `POST /collaborations/requests/{id}/drafts` | The side that delivers a part submits a draft. A retry with the same post finds it | 201 submitted, 200 there already, 400, 401, 403, 404, 409, 410, 413, 422, 503 |
+| `GET /collaborations/directory/entry` | What the caller says in the directory, and the band that others read there, or would read if the caller joined now | 200, 400, 401, 410, 413 |
+| `PUT /collaborations/directory/entry` | The caller joins the directory, or changes what they say there | 200, 400, 401, 410, 413 |
+| `DELETE /collaborations/directory/entry` | The caller leaves it. 204 also when they were not in it | 204, 400, 401, 410, 413 |
 
-Rate limit classes of `ws-api`: setting who may ask is `block`, open to a suspended account, because it protects from others. Sending, answering, taking back, writing terms and signing them are `invitation_write`, of which a suspended account may only take back. The reads are `account_read`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers.
+Rate limit classes of `ws-api`: setting who may ask is `block`, open to a suspended account, because it protects from others. Sending, answering, taking back, writing terms, signing them, submitting drafts, and joining and leaving the directory are `invitation_write`, of which a suspended account may only take back and leave. The reads are `account_read`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers.
 
 Bodies:
 
@@ -34,10 +40,14 @@ Bodies:
 - `POST /collaborations/requests/{id}/terms`: `{"number": 1, "owner": "first"|"second", "answer_days": 7, "change_rounds": 2, "public_days": 90, "shares_figures": true, "title": "...", "agreed": "...", "parts": [{"kind": "post"|"story", "by": "first"|"second", "last_day": 20833, "shows": "..."}], "note": "..."}`. The first side is who sent the request. `last_day` counts days since 1970-01-01.
 - `POST /collaborations/requests/{id}/signatures`: `{"number": 1, "signature": "<envelope>"}`.
 - All three routes of the terms answer `{"side", "holds": 1|null, "project": "<32 hex digits>"|null, "organisations": ["first"|"second"], "versions": [{"number", "written_by", "written_at", "note", "terms", "signatures": [{"side", "account", "signature", "received_at"}]}]}`. `side` is the side that reads, `holds` the number of the version that holds, `organisations` those of `first` and `second` that are organisations, `project` the project they have, and `terms` the exact bytes that a side signs. `removed` is there, and true, once a moderator removed the request. Bytes are in base64url without padding.
+- `POST /collaborations/requests/{id}/drafts`: `{"number": 1, "part": 0, "post": "<envelope>"}`. `number` is the version that holds and `part` the place of the part in it, from 0. The body is as large as that of `PUT /posts/{post_id}`.
+- `GET /collaborations/requests/{id}/drafts/{draft}`: `{"post", "submitted_at", "manifest"|null, "manifest_received_at"|null, "delisted": [...], "directory": {"key_standings", "hub_key_certificates"}}`. An app verifies it by section 10 of the [protocol](../../../docs/protocol/collaborations.md). `delisted` names the objects of the manifest that nobody shows. For the other side a picture that a list of known pictures knows is among them, because the hub would withhold the published post for it.
+- `GET /collaborations/requests/{id}/parts` and the route that submits a draft answer `{"holds": 1|null, "parts": [{"drafts": [{"id", "submitted_at", "answer_by"}]}]}`, with the parts in the order of the terms and the newest draft first. `id` is the post id.
+- `PUT /collaborations/directory/entry`: `{"topics": ["film", "music"], "languages": ["de", "en"], "work": "paid"|"unpaid"|"both"}`, with 1 to 3 topics of the list that posts have too (`ws_core::Topic`) and 1 to 5 languages, codes of 2 or 3 lowercase letters. It and `GET` answer `{"entry": <those words>|null, "band": "under_1000"|"from_1000"|"from_10000"|"from_100000"|"from_1000000"}`.
 
 A title has 1 to 100 characters by the rules of a display name, a brief 1 to 2000 with at most 60 line breaks by the rules of a bio (`ws_core::text`).
 
-The codes of these routes: `not_reachable` (422), `request_open`, `asked_recently`, `open_request_limit_reached`, `daily_request_limit_reached`, `request_answered` and `page_not_public` (409), `request_not_found` (404), `invalid_title` and `invalid_brief` (400). Those of the terms: `invalid_terms` and `invalid_note` (400), `terms_changed`, `version_limit_reached`, `page_not_public` and `request_removed` (409), `last_day_passed` and `not_reachable` (422), and for a signature that does not verify the code of section 8 of the [protocol](../../../docs/protocol/collaborations.md): 403 for a wrong key, signature or person, 422 for other terms or a time that lies ahead, 400 for bytes that do not parse. `src/error.rs` lists every code.
+The codes of these routes: `not_reachable` (422), `request_open`, `asked_recently`, `open_request_limit_reached`, `daily_request_limit_reached`, `request_answered` and `page_not_public` (409), `request_not_found` (404), `invalid_title` and `invalid_brief` (400). Those of the terms: `invalid_terms` and `invalid_note` (400), `terms_changed`, `version_limit_reached`, `page_not_public` and `request_removed` (409), `last_day_passed` and `not_reachable` (422), and for a signature that does not verify the code of section 8 of the [protocol](../../../docs/protocol/collaborations.md): 403 for a wrong key, signature or person, 422 for other terms or a time that lies ahead, 400 for bytes that do not parse. Those of a draft: `part_not_found` and `draft_not_found` (404), `draft_waits`, `draft_used`, `terms_changed` and `request_removed` (409), `wrong_account` (403), `last_day_passed` and `not_reachable` (422), and every refusal of `PUT /posts/{post_id}` for the post itself. `src/error.rs` lists every code of this module.
 
 ## Who may ask whom
 
@@ -77,11 +87,31 @@ The last day of a part has not passed when a version is written or signed, and i
 
 Behind a block, or once the account of the other side is closed or deleted, neither side writes or signs. To the side that is left all these answer `not_reachable` alike. Behind a block both go on reading. Of a side that is closed the other goes on reading everything, and of one that is deleted what both signed. The terms of one request have at most 100 versions of at most 32,768 bytes each. One side alone can write them all, and then nobody can change the terms any more: the two begin again with a new request. A route answers three of them: the newest, the one before it, from which an app shows what changed, and the one that holds. The export has all.
 
+## Drafts
+
+A draft is the signed post that would go live. The side that delivers a part submits it, until the last day of the part has passed. The posts module checks it with the code of a publication (`ws_core::PostDrafts`), so nobody approves a post that the hub would refuse, and publishes nothing. A story takes no drafts yet.
+
+The two sides read a draft, for an organisation its owners and admins, and nobody else: no other member of the project, and no moderator. `GET /media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}` serves the same people the photos of a draft that are on a node (`ws_core::CollaborationDrafts`). After a removal of the request nobody reads drafts, and none is submitted. Behind a block both go on reading, and none is submitted.
+
+A part is known by its words: its kind, its side, its last day and its text, and by which one it is of several that are alike. A new version of the terms that keeps a part keeps its drafts. One that changes a word of it has another part, and both sides signed that the old one is gone.
+
+`DraftManifests` tells the media module that a draft needs its manifest. So nobody deletes the manifest while the draft is there, and the hub renews the leases of its media as it does for a published post.
+
 ## The project
 
 The second signature under the first version that holds makes the project, in the same transaction. The title is its name, and it is private. The side that the terms name owns it, and the other is an admin. From then on it is a project like any other, so its members change it in the [projects module](../projects/README.md): who owns it, its name, who else belongs to it. A newer version of the terms does none of that, and is refused if it names another owner. The request keeps the id of the project, also after that is gone, so no second one is made.
 
 An organisation owns and joins projects while its page is public. If the page of the side that signs second is not, the answer is `page_not_public`, and `not_reachable` if it is the page of the other side.
+
+## The directory
+
+A person who wants to be found for work together joins the directory, and leaves it at any time. Nobody is in it who did not choose so. It lists people only. An organisation is found through its own search.
+
+An entry shows the band of the person's followers. This is the one place where others learn something about somebody's followers, so the answer to a person who has not joined holds the band that would show. The band never comes with a number.
+
+The band is taken when the person joins and then once a month: in the first hour of the month, in UTC, a task of the worker gives every entry the band of that moment. A change of the entry does not take it again.
+
+**What a watcher can learn.** A band begins up to a tenth above its round number. How far is a secret of the hub, different for each account and always the same for it. So whoever follows and unfollows somebody with many accounts, and compares the months, learns their number of followers to within a tenth at best, and only near the limit of a band. A band is never too high: `from_1000` means at least 1,000 followers, but somebody with 1,050 may still read as `under_1000`. When the band changes, a watcher knows that the number passed the limit since the last month. Who follows somebody shows nowhere. The [social module](../social/README.md) works out the band and holds the secret, which stands in no answer, log line or export.
 
 ## What the other side is told
 
@@ -89,15 +119,15 @@ A new request, a yes, a new version and a signature each publish `collaborations
 
 ## Deleted accounts and export
 
-The deletion of an account removes its setting and every request it sent or received. From the moment the hub accepts the deletion no list shows them.
+The deletion of an account removes its setting, its entry in the directory and every request it sent or received. From the moment the hub accepts the deletion no list shows them.
 
-A request for which both sides signed terms stays for the other side until its account is deleted too. It keeps the versions that both signed, with both signatures and with the person who signed. The title and the brief, if the deleted account wrote them, its notes and every other version go.
+A request for which both sides signed terms stays for the other side until its account is deleted too. It keeps the versions that both signed, with both signatures and with the person who signed. The title and the brief, if the deleted account wrote them, its drafts, its notes and every other version go.
 
-The section `collaborations` of the export has a `setting`, if the account chose one, a `request_sent` for every request it sent, in every state, and a `request_received` for each that its own list shows. That leaves out the withdrawn and the expired ones, which the hub removes 184 days after their end, and open ones that are behind a block or that a moderator removed. After an accepted request follows a `terms` for each version of its terms.
+The section `collaborations` of the export has a `setting`, if the account chose one, a `directory_entry` with the band that others read, if it stands in the directory, a `request_sent` for every request it sent, in every state, and a `request_received` for each that its own list shows. That leaves out the withdrawn and the expired ones, which the hub removes 184 days after their end, and open ones that are behind a block or that a moderator removed. After an accepted request follows a `terms` for each version of its terms and a `draft` for each draft, with the signed post if the account submitted it.
 
 ## Storage
 
-Four tables: `sides`, with an account and who may ask it, `requests`, `terms` with a row for each version, and `signatures`. The view `agreed` names the versions that both sides signed. Whoever sends a request locks the rows of both sides in `sides`, in the order of their ids, after the standing of both accounts. So the setting, the limits and the rule of one open request hold for two that are sent at once. Whoever writes or signs terms locks the row of the request after the accounts and the block, so of two at once the second sees the version of the first. A report takes the same lock shared and a removal takes it alone, so the case has the newest words, and nobody accepts, writes or signs beside a removal. That is why `removed_by` is a column of `requests`.
+Six tables: `sides`, with an account and who may ask it, `requests`, `terms` with a row for each version, `signatures`, `drafts`, and `directory` with a row for each person in it. The view `agreed` names the versions that both sides signed. Whoever sends a request locks the rows of both sides in `sides`, in the order of their ids, after the standing of both accounts. So the setting, the limits and the rule of one open request hold for two that are sent at once. Whoever writes or signs terms locks the row of the request after the accounts and the block, so of two at once the second sees the version of the first. A report takes the same lock shared and a removal takes it alone, so the case has the newest words, and nobody accepts, writes, signs or submits beside a removal. A draft locks its media manifest before the accounts, as a publication does. That is why `removed_by` is a column of `requests`.
 
 ## Decisions
 
@@ -124,8 +154,14 @@ The decisions of the product are in 0011. Those of this step:
 | What both signed, after a removal | It stays, with its bytes and both signatures, and `removed` tells the app to say that a decision ended the writing | Withholding the version that holds the removed words: each side needs it to prove what was agreed, and could still show it from its export |
 | Asking again after a removal | The sender after 30 days from the sending, as after a no; the other side at once | At once: the same words could come again within the minute. Never: the next request can be a decent one, and there is a report for it |
 | How long an ended request can be read | 60 days from its sending: its 30 days, and 30 more to report it | Counting from the end: an open one behind a block has none, so it would stand there longer than the others |
+| What a draft is checked by | The code that publishes a post, which stops before it writes. So the two cannot differ | A list of the checks in this module: it would miss the next one |
+| What names a part in the drafts | Its words, and which one of several alike | Its place in the terms: a new version could move the drafts of one part to another. A number that the terms carry: the signed bytes of version 1 have none |
+| What a draft shows of its media | The originals its manifest names | Smaller pictures and videos that play everywhere: the hub makes them for published posts, and a draft may never be one |
+| The words of an entry in the directory | Topics, languages and the kind of work. The app shows the profile's bio beside them, which has its own report | A sentence for the entry, as 0011 had it: nobody could report it, and a moderator could not remove it |
+| When the band is taken | On joining and in the first round of a month, and stored | At each read: whoever looks every hour sees the moment of the thousandth follower and knows the number. At each change of the entry: whoever leaves out a topic would show a new band |
+| The limits of the bands | Up to a tenth above the round number, secret and fixed for each account | The round numbers: whoever adds and removes followers of their own around the turn of a month finds the exact number. A limit drawn anew each month: the average of many months gives the number too |
 | How far ahead a last day lies | At most 366 days | No limit: a mistyped year holds both sides to a part that never comes due |
 
 ## Not here yet
 
-Figures in a request (step 22). The message thread, drafts and money. While a part is open, both sides can leave the project already and its owner can archive it; the step with the drafts ends that.
+The list of the directory, which others read: no route gives an entry to anybody but its person yet. Figures in a request (step 22). The message thread and money. Of drafts: the answer of the other side, and publishing what it approved. The other side is not told of a draft. While a part is open, both sides can leave the project already and its owner can archive it; the step that publishes drafts ends that.

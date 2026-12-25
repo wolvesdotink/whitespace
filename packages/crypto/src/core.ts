@@ -326,6 +326,20 @@ export interface CollaborationTerms {
   readonly parts: readonly TermsPart[];
 }
 
+/** What `ViewerState.verifyDraft` checks. The times are the hub's word. */
+export interface DraftToVerify {
+  /** The post envelope, decoded. */
+  readonly post: Uint8Array;
+  readonly receivedAt: UnixSeconds;
+  /** The media manifest of a post with media, decoded. */
+  readonly manifest?: { readonly envelope: Uint8Array; readonly receivedAt: UnixSeconds };
+  /** Key standing answers for the device keys that signed both. */
+  readonly standings: readonly Uint8Array[];
+  readonly requestedPost: Uint8Array;
+  /** The side that delivers the part, 16 bytes. */
+  readonly account: Uint8Array;
+}
+
 /** What `ViewerState.verifyTerms` checks. */
 export interface TermsToVerify {
   /** The envelope with the signature, decoded. */
@@ -2118,6 +2132,31 @@ export class ViewerState {
       ),
     );
     return verifiedComment(made);
+  }
+
+  /**
+   * Verifies the draft of a part of a collaboration (collaborations protocol
+   * section 10). Nobody published it, so `receivedAt` and `publishedAt` of the
+   * result are both the time the hub says it came. Pin the root key of
+   * `account` first.
+   */
+  verifyDraft(input: DraftToVerify): VerifiedPost {
+    const receivedAt = unixSeconds(input.receivedAt);
+    const manifestAt = input.manifest && unixSeconds(input.manifest.receivedAt);
+    const now = this.#now();
+    const made = call(() =>
+      this.#state.verifyDraft(
+        input.post,
+        input.manifest?.envelope,
+        manifestAt,
+        [...input.standings],
+        input.requestedPost,
+        input.account,
+        receivedAt,
+        now,
+      ),
+    );
+    return verifiedPost(this.#module, made);
   }
 
   /**
