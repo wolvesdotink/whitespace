@@ -154,6 +154,9 @@ jobs:
           rustup toolchain install
           rustup target add aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # See "Test speed in CI" in CONTRIBUTING.md.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the native client core
         run: apps/mobile/scripts/build-native.sh ios
         env:
