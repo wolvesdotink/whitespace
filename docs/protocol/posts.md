@@ -877,7 +877,7 @@ What the hub does:
 - The hub MAY mark a post that it finds to be an undisclosed advertisement, for example after a moderation decision. That mark is hub data, and the viewer shows it as the platform's, not as the creator's label.
 - The app localises the label's text per country (plan, "Advertising labels"). The post carries only the flag.
 
-A brand approves a deliverable by its post id, which covers the label with everything else. The hub then publishes exactly the envelope the brand approved, and the approved post and the published post have the same id. The collaboration record stores the post id.
+The other side of a collaboration, such as a brand, approves a deliverable by its post id, which covers the label with everything else. Collaborations section 10 (`docs/protocol/collaborations.md`) says how it verifies the draft. The hub then publishes exactly the envelope that was approved, and the approved post and the published post have the same id. The collaboration record stores the post id.
 
 Rejected alternatives:
 

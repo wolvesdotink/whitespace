@@ -17,6 +17,7 @@ use ws_core::{
 };
 use ws_protocol::AccountId;
 
+use crate::directory;
 use crate::error::{Code, Failure};
 
 /// How long a request waits for an answer.
@@ -257,7 +258,7 @@ pub(crate) async fn reading(state: &AppState, signed: &SignedRequest) -> Result<
 
 /// Begins a writing transaction of the caller, or of the organisation the
 /// request names. The role does not end before the transaction does.
-async fn writing(state: &AppState, signed: &SignedRequest) -> Result<Acting, Failure> {
+pub(crate) async fn writing(state: &AppState, signed: &SignedRequest) -> Result<Acting, Failure> {
     let caller = signed.caller().account();
     let (tx, account, _) =
         begin_acting_on::<Code>(state, signed, ActingRole::Admin, &caller).await?;
@@ -933,6 +934,15 @@ pub(crate) async fn erase(
         .execute(&mut *tx)
         .await?;
         sqlx::query(
+            "DELETE FROM collaborations.drafts d USING collaborations.requests r
+             WHERE r.id = d.request AND r.id = ANY($1)
+               AND d.side = CASE WHEN r.sender = $2 THEN 1 ELSE 2 END",
+        )
+        .bind(&kept)
+        .bind(id(account))
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
             "UPDATE collaborations.terms t SET note = '' FROM collaborations.requests r
              WHERE r.id = t.request AND r.id = ANY($1)
                AND t.side = CASE WHEN r.sender = $2 THEN 1 ELSE 2 END",
@@ -947,7 +957,7 @@ pub(crate) async fn erase(
         .bind(id(account))
         .execute(pool)
         .await?;
-    Ok(())
+    directory::remove(&mut *pool.acquire().await?, account).await
 }
 
 /// Removes the requests that led to nothing and ended long enough ago, in

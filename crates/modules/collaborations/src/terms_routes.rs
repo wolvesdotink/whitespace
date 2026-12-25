@@ -229,11 +229,11 @@ pub(crate) fn version_view(version: Version) -> CollaborationVersion {
     }
 }
 
-fn malformed(detail: &'static str) -> Failure {
+pub(crate) fn malformed(detail: &'static str) -> Failure {
     Failure::refuse(Code::Malformed, detail)
 }
 
-fn request_id(path: PathId) -> Result<[u8; 16], Failure> {
+pub(crate) fn request_id(path: PathId) -> Result<[u8; 16], Failure> {
     path_id(path, "A request id is 32 lowercase hex digits.")
 }
 

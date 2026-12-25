@@ -112,7 +112,7 @@ use std::{cmp::Reverse, collections::BTreeMap};
 use ws_crypto::VerifyingKey;
 
 use crate::{
-    AccountId, ContentId, Error, KeyId, UnixTime,
+    AccountId, ContentId, Error, KeyId, UnixTime, VerifiedManifest,
     comment::{PublishedComment, SignedComment, VerifiedComment},
     directory::{
         HubKeyring, Revocation, RootKeyPins, SignedKeyStanding, SignedRootKeyStatement,
@@ -123,7 +123,10 @@ use crate::{
     },
     envelope,
     limits::MAX_REVOCATION_CANDIDATES,
-    post::{DeviceKeyStanding, DirectoryAnswers, KeyStatus, PublishedPost},
+    post::{
+        DeviceKeyStanding, DirectoryAnswers, KeyStatus, PublishedPost, Receipts, SignedPost,
+        VerifiedPost,
+    },
     story::PublishedStory,
     terms::{Side, SignedTerms, VerifiedTerms},
 };
@@ -957,6 +960,42 @@ impl DirectoryState {
 }
 
 impl DirectoryState {
+    /// Verifies the draft of a part of a collaboration for a side that looks at
+    /// it: section 10 of `docs/protocol/collaborations.md`. A draft is a post
+    /// that nobody published, so no record of the hub stands beside it:
+    /// `received_at`, and the receipt of the manifest beside its bytes, are the
+    /// hub's unsigned word. `account` is the side that delivers the part.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ClockWentBack`] if `now` is earlier than the clock floor,
+    /// [`Error::PublicationMismatch`] if `post` is not the post `requested`,
+    /// then the errors of [`SignedPost::verify`](crate::Signed::verify).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of collaborations section 10, one by one"
+    )]
+    pub fn verify_draft<'b>(
+        &mut self,
+        post: &[u8],
+        manifest: Option<(&[u8], UnixTime)>,
+        standings: impl IntoIterator<Item = &'b [u8]>,
+        requested: &ContentId,
+        account: &AccountId,
+        received_at: UnixTime,
+        now: UnixTime,
+    ) -> Result<(VerifiedPost, Option<VerifiedManifest>), Error> {
+        let resolved = self.resolve(standings, now)?;
+        let post = SignedPost::from_bytes(post)?;
+        if post.content_id() != *requested {
+            return Err(Error::PublicationMismatch);
+        }
+        let received = manifest.map(|(bytes, at)| (ContentId::of(bytes), at));
+        let receipts = Receipts::new(received_at, received);
+        let manifest = manifest.map(|(bytes, _)| bytes);
+        post.verify(&resolved.answers(), account, &receipts, manifest, now)
+    }
+
     /// Verifies a comment for a viewer from the bytes it received: the
     /// hub's comment record, the comment envelope and the key standing
     /// answers `standings`. Resolves the signer standing at `now` as
