@@ -31,8 +31,8 @@ use ws_core::{
     SubscriptionId, WebhookEvent,
 };
 use ws_payments::{
-    PaymentService, SupportKind, closing_step, monthly_step, payout_step, reconcile_step,
-    refund_step, share_step, transfer_step,
+    PaymentService, SupportKind, closing_step, monthly_step, part_step, payout_step,
+    reconcile_step, refund_step, share_step, transfer_step,
 };
 use ws_protocol::UnixTime;
 
@@ -144,12 +144,13 @@ impl Provider {
     async fn work(&self, state: &AppState, now: UnixTime) -> Result<(), Error> {
         let (pool, service) = (&self.pool, &self.service);
         for _ in 0..ROUNDS {
-            let did = transfer_step(pool, service, now).await?
+            let did = part_step(pool, now).await?
+                || transfer_step(pool, service, now).await?
                 || refund_step(pool, service, now).await?
-                || closing_step(pool, service, now).await?
+                || closing_step(state, service, now).await?
                 || share_step(pool, service, now).await?
                 || payout_step(pool, service, now).await?
-                || reconcile_step(pool, service, now).await?
+                || reconcile_step(state, service, now).await?
                 || monthly_step(state, service, now).await?;
             if !did {
                 return Ok(());

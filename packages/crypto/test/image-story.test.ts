@@ -12,11 +12,13 @@ import {
   type ImageStoryOptions,
   loadCrypto,
   type MediaStoryResult,
+  publishApprovedStory,
   publishImageStory,
   publishVideoStory,
   type Session,
   toHex,
   unixSeconds,
+  type VerifiedStory,
   type VideoStoryOptions,
   type WhitespaceCrypto,
 } from "../src/index.ts";
@@ -82,7 +84,7 @@ function publish(world: World, over: Partial<ImageStoryOptions> = {}): Promise<M
 
 /** The value a next call continues from. */
 function resumable(result: MediaStoryResult) {
-  if (result.kind === "published") throw new Error("published");
+  if (result.kind === "published" || result.kind === "submitted") throw new Error(result.kind);
   return result.resumable;
 }
 
@@ -370,6 +372,74 @@ test("a value of another image or device key is ignored", async () => {
     expect((await publish(world, { ...over, resumable: lost })).kind).toBe("published");
     expect(world.sent(PUBLISH)[1]?.url).not.toBe(world.sent(PUBLISH)[0]?.url);
   }
+});
+
+describe("the part of a collaboration", () => {
+  const request = "1f".repeat(16);
+  const SUBMIT = `POST /collaborations/requests/${request}/drafts`;
+  const part = { request, number: 2, part: 1 };
+
+  test("goes to the other side alone, and again as it was signed after a lost answer", async () => {
+    const world = new StoryWorld(START);
+    world.lose(SUBMIT);
+    const lost = await publish(world, { part, mention: "0a".repeat(16) });
+    expect(outcome(lost)).toBe("retry network null");
+    // Days later: what the other side is to approve does not grow too old.
+    world.now += 600;
+    const over = { part, resumable: resumable(lost) };
+    expect(outcome(await publish(world, over))).toBe("submitted");
+    const [first, second] = world.drafts.map(({ body }) => body);
+    expect(first).toMatchObject({ number: 2, part: 1, mention: expect.any(String) });
+    expect(second).toEqual(first);
+    expect(world.sent(PUBLISH)).toEqual([]);
+  });
+
+  test("runs once it was approved, with what the provider holds already", async () => {
+    const world = new StoryWorld(START);
+    const storyIdText = "2e".repeat(33);
+    const { contentId: original, size, mediaType } = draft();
+    const approved: VerifiedStory = {
+      storyIdText,
+      accountText: "",
+      ...{ createdAt: unixSeconds(1), receivedAt: unixSeconds(1), publishedAt: unixSeconds(1) },
+      expiresAt: unixSeconds(1),
+      language: "en",
+      paidPartnership: true,
+      content: {
+        kind: "image",
+        manifestIdText: "",
+        imageOriginal: toHex(original),
+        aspectRatio: 4,
+        altText: "The door.",
+        imageSize: size,
+        imageMediaType: mediaType,
+        imageLocations: ["07".repeat(32)],
+      },
+      words: { place: "top", text: "At dawn." },
+      mentioned: "0a".repeat(16),
+      hasMention: true,
+    };
+    const client = createApiClient({
+      ...{ baseUrl: hubUrl, signer: session.signer(), fetch: world.fetch },
+    });
+    const options = { crypto, session, client, fetch: world.fetch };
+    const run = (content: VerifiedStory["content"]) =>
+      publishApprovedStory({
+        ...options,
+        clock: () => unixSeconds(world.now),
+        approved: { ...approved, content, ...(content.kind === "text" && { words: null }) },
+      });
+    for (const content of [approved.content, { kind: "text", text: "At dawn." } as const]) {
+      expect((await run(content)).kind).toBe("published");
+    }
+    const sent = world.sent(PUBLISH).map(({ body }) => new TextDecoder().decode(body ?? undefined));
+    for (const body of sent) {
+      expect(JSON.parse(body)).toMatchObject({ draft: storyIdText, mention: expect.any(String) });
+    }
+    expect(sent).toHaveLength(2);
+    expect(world.sent(REGISTER)).toHaveLength(1);
+    expect(world.sent(GRANT)).toEqual([]);
+  });
 });
 
 describe("a story by an organisation", () => {

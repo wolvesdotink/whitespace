@@ -1,5 +1,5 @@
 import { PillButton, Text, useTheme } from "@whitespace/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { isolate } from "../i18n/isolate";
@@ -17,15 +17,19 @@ import { AskedStep } from "./AskedStep";
 export function StoryMention({
   api,
   account,
-  onAsk,
+  onAsk = () => {},
   onEnd,
+  onRead,
 }: {
   api: AccountApi;
   /** The mentioned account. */
   account: string;
   /** Hears that the person thinks about it, so that the story stays. */
-  onAsk: () => void;
-  onEnd: () => Promise<Outcome<null>>;
+  onAsk?: () => void;
+  /** Takes the own name out, where that can be done. */
+  onEnd?: () => Promise<Outcome<null>>;
+  /** Hears whether the name could be read, unless it is the own one. */
+  onRead?: (isRead: boolean) => void;
 }) {
   const intl = useIntl();
   const theme = useTheme();
@@ -33,11 +37,14 @@ export function StoryMention({
   const own = account === api.account;
   /** `none` for an account without a profile, `null` until the hub answered. */
   const [found, setFound] = useState<PublicProfile | "none" | null>(null);
+  const say = useEffectEvent((isRead: boolean) => onRead?.(isRead));
   useEffect(() => {
     if (own) return;
     let shown = true;
     void api.readProfileOf(account).then((read) => {
-      if (shown && read.ok) setFound(read.value ?? "none");
+      if (!shown) return;
+      if (read.ok) setFound(read.value ?? "none");
+      say(read.ok);
     });
     return () => {
       shown = false;
@@ -47,12 +54,14 @@ export function StoryMention({
     return (
       <View style={{ gap: theme.space.sm }} testID="story-mention">
         <Text>{intl.formatMessage({ id: "stories.mention.own" })}</Text>
-        <AskedStep
-          label={intl.formatMessage({ id: "stories.mention.end" })}
-          question={intl.formatMessage({ id: "stories.mention.endConfirm" })}
-          onAsk={onAsk}
-          onGo={onEnd}
-        />
+        {onEnd !== undefined && (
+          <AskedStep
+            label={intl.formatMessage({ id: "stories.mention.end" })}
+            question={intl.formatMessage({ id: "stories.mention.endConfirm" })}
+            onAsk={onAsk}
+            onGo={onEnd}
+          />
+        )}
       </View>
     );
   }

@@ -18,7 +18,8 @@
 //! that names an organisation the accounts of the caller and of the
 //! organisation and then its row, all shared ([`ws_core::may_act`]), for one
 //! in a project the caller's account and that project's row, shared
-//! ([`ws_core::ProjectPlaces::may_post`]), the
+//! ([`ws_core::ProjectPlaces::may_post`]), for one that runs an approved draft
+//! the row of that request ([`ws_core::CollaborationDrafts::lock_story`]), the
 //! shared locks on the story's signing key and the manifest's, and for an
 //! organisation on the key that asked, in ascending key id order
 //! ([`KeyDirectory::lock_device_key`]), then
@@ -38,7 +39,8 @@
 //! a deleted project the rows of its stories, in the order of their ids.
 //! So the order is: story id locks, configuration row, manifest locks, a
 //! story's row that exists, account rows, the row of an organisation, that of a
-//! project, device key rows, clock row, new rows. No transaction that holds one of this
+//! project, that of a request to work together, device key rows, clock row, new
+//! rows. No transaction that holds one of this
 //! module's rows waits for the clock row, and the removal of ended stories
 //! waits for no row. So no two transactions wait for each other in a cycle.
 //!
@@ -82,7 +84,7 @@ use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::error::{Code, Failure};
 
-pub(crate) use publish::{Hub, Outcome, publish};
+pub(crate) use publish::{Beside, Hub, Outcome, publish};
 pub use read::{MAX_FOLLOWED_WITH_STORIES, MAX_LIVE_STORIES};
 pub(crate) use read::{Served, following, live, may_serve};
 
@@ -290,7 +292,7 @@ async fn drop_bytes(conn: &mut PgConnection, stories: &[Vec<u8>]) -> Result<(), 
          SET deleted = true, envelope = NULL, signer_key_id = NULL, record = NULL,
              manifest_id = NULL, withheld_by = NULL, author_deleted = false,
              published_by = NULL, project = NULL, for_members = false, taken_off = false,
-             mention = NULL
+             mention = NULL, marked_as_ad = false
          WHERE story_id = ANY($1)",
     )
     .bind(stories)
@@ -721,6 +723,7 @@ pub(crate) type ExportRow = (
     bool,
     bool,
     Option<Vec<u8>>,
+    bool,
 );
 
 /// The rows of `account` its author learns of after `after`, a publication
@@ -735,7 +738,7 @@ pub(crate) async fn export_page(
                 CASE WHEN NOT author_deleted THEN record END,
                 CASE WHEN NOT author_deleted THEN published_by END,
                 project, for_members, taken_off,
-                CASE WHEN NOT author_deleted THEN mention END
+                CASE WHEN NOT author_deleted THEN mention END, marked_as_ad
          FROM stories.stories
          WHERE account = $1 AND (published_at, story_id) > ($2, $3) AND ",
         author_sees!(),

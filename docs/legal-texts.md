@@ -88,6 +88,7 @@ A receipt for support holds this text as the name of who took the payment. The t
   - A handle stays reserved for 30 days after a deletion.
   - Encrypted messages wait for a device for at most 30 days. The hub cannot read them, but it knows which accounts are in a group.
   - A story ends after 24 hours. One that somebody reported stays with its photo while its case is open, for 184 days after the decision, and while a complaint is open. Only moderators can see it then.
+  - In a collaboration the other side approves a draft of a post or a story before it is published. The hub keeps the draft of a story, with its photo or video, for 191 days after the story was published, and both sides can see it. Whoever kept the id of the photo or video can fetch the file for as long. A draft that was not published goes 60 days after the last day of its part.
   - A post that a moderator removed stays while the removal stands. Moderators can see it with its photos, and its author can read its text. It goes with the account.
   - A post, a comment or a story that its author deletes is gone for everybody else at once, and so are the comments under a deleted post. If somebody reported it, moderators can still see its text and photos while its case or a complaint is open, and after a removal for 184 days. The export does not show it. It goes with the account.
   - Of what a moderator removed as terrorist content, or what an authority ordered removed as such, the hub keeps a copy with the account id and the handle for 184 days after the decision, or longer if an authority or a court asks for it, also when the author deletes it or the account. EU law asks for that (article 6 of Regulation (EU) 2021/784).
@@ -129,6 +130,7 @@ A receipt for support holds this text as the name of who took the payment. The t
 
 - What is welcome, and what a moderator removes.
 - That the topic of a post has to fit it, and that a moderator can take a wrong one off while the post stays. A decision about a topic rests on this sentence, so the guidelines need it before the first one.
+- That whoever is paid for a post or a story, with money or in another way, sets the label for paid partnerships, and that a moderator can mark one that lacks it as advertising while it stays. A decision about a missing label rests on this sentence, so the guidelines need it before the first one. What counts as advertising is question 4 for the lawyer.
 - That repeated breaches lead to a suspension and then to a closed account, with a reference to the terms, which hold the numbers. The hub does not check that either text says it.
 - The five reasons of the comment review, in the sense of [the comment guideline](comment-guideline.md), which is what the model reads: personal attack, mockery, demeaning language, threat, sexual remark. A change there needs the same change here.
 - That the review is a model and gets sarcasm wrong now and then: it can send back a joke that was fair, and let mockery through that sounds kind. Whoever's comment was stopped can ask for a person, and anyone can report one that got through.
@@ -148,6 +150,9 @@ A receipt for support holds this text as the name of who took the payment. The t
 1. **Is the record of the accepted terms enough, and may it go with the account?** The hub records what "Which terms a person accepted" says, and deletes it with the account. It shows that the key of that account signed the acceptance of that text. It does not show who held the device, or that another client of the hub showed the text.
 2. Is the sentence "you must be at least 16" enough, or does the law ask for a check of age?
 3. Is it enough to show a person the terms in a language other than the app's, with a sentence that says so?
+4. **What may the platform say about a post or a story that it holds to be advertising without a label?** The words below are neutral proposals. Do they say too much about the author, and are they enough for the duties of the platform? When must the author set the label: only for money, or also for a product they got for free, and for their own shop?
+   - The mark beside the content, as the platform's word: "Whitespace considers this advertising", in German "Whitespace hält das für Werbung".
+   - The category of the report: "Advertising without a label", in German "Werbung ohne Kennzeichnung".
 4. How long may or must reports, complaints and decisions be kept?
 5. Does the sentence beside the button point to the privacy statement clearly enough, given that the person does not accept it but is told of it?
 6. The hub sends no email. Somebody who reports illegal content without an account gets the confirmation and later the decision on a page, with a code shown once. Is that enough for article 16, paragraphs 4 and 5, given that they left an email address?

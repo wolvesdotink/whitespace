@@ -271,6 +271,16 @@ describe("posts of other accounts", () => {
     expect(req?.signed).toBe(false);
   });
 
+  it("say of a post that the hub marked it as advertising, and of no other", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    const { posts, ...page } = signedPage();
+    const marked = posts.map((post) => ({ ...post, marked_as_ad: true }));
+    hub.pages.set("feed", { ...page, posts: [...marked, ...posts] });
+    const feed = await api.readFeed(null);
+    expect(feed.ok && feed.value.posts.map((post) => "markedAsAd" in post)).toEqual([true, false]);
+  });
+
   it("read the posts of a topic unsigned, each with its topic unless the app does not know it", async () => {
     const { hub, api } = await signedIn();
     hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);

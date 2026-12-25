@@ -81,6 +81,10 @@ export class CollaborationTerms {
      */
     readonly changeRounds: number;
     /**
+     * The commission in hundredths of a percent, if a part has a price.
+     */
+    readonly commissionRate: number | undefined;
+    /**
      * The account id of the first side in hex.
      */
     readonly firstText: string;
@@ -96,6 +100,10 @@ export class CollaborationTerms {
      * The parts, in order.
      */
     readonly parts: TermsPart[];
+    /**
+     * The side that pays for the parts with a price, 1 or 2, if one has one.
+     */
+    readonly payer: number | undefined;
     /**
      * How many days a part that is a post stays public at least, from its
      * publication. It says nothing about a story.
@@ -800,6 +808,10 @@ export class StoryDraft {
      */
     constructor(language: string | null | undefined, paid_partnership: boolean);
     /**
+     * Makes it the draft of a part of a collaboration.
+     */
+    setForApproval(): void;
+    /**
      * Mentions an account, 16 bytes.
      */
     setMention(account: Uint8Array | number[]): void;
@@ -828,6 +840,10 @@ export class TermsPart {
      * The last day on which it goes live, in days since 1970-01-01.
      */
     readonly lastDay: number;
+    /**
+     * Its price in euro cents, if it has one.
+     */
+    readonly price: number | undefined;
     /**
      * What it shows.
      */
@@ -1135,6 +1151,10 @@ export class ViewerState {
      */
     verifyDerivation(record: Uint8Array | number[], post: Uint8Array | number[], manifest: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], original: Uint8Array | number[], derivation: Uint8Array | number[], system_time: number): DerivedObject[];
     /**
+     * Verifies the draft of a part of a collaboration.
+     */
+    verifyDraft(post: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, manifest_received_at: number | null | undefined, standings: Uint8Array[], requested_post: Uint8Array | number[], account: Uint8Array | number[], received_at: number, system_time: number): VerifiedPost;
+    /**
      * Verifies the derivations of the images of a post.
      */
     verifyImageVersions(record: Uint8Array | number[], post: Uint8Array | number[], manifest: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], derivations: Uint8Array[], system_time: number): ImageVersion[];
@@ -1160,6 +1180,10 @@ export class ViewerState {
      * case also after the story's end.
      */
     verifyStoryDerivation(record: Uint8Array | number[], story: Uint8Array | number[], manifest: Uint8Array | number[], standings: Uint8Array[], requested_story: Uint8Array | number[], requested_account: Uint8Array | number[], derivation: Uint8Array | number[], system_time: number, for_case: boolean): DerivedObject[];
+    /**
+     * Verifies the draft of a part that is a story.
+     */
+    verifyStoryDraft(story: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, manifest_received_at: number | null | undefined, standings: Uint8Array[], requested_story: Uint8Array | number[], account: Uint8Array | number[], mention: Uint8Array | number[] | null | undefined, received_at: number, system_time: number): VerifiedStory;
     /**
      * Verifies the story a moderation case names, also after its end.
      */
@@ -1296,10 +1320,12 @@ export interface InitOutput {
     readonly collaborationterms_agreed: (a: number) => [number, number];
     readonly collaborationterms_answerDays: (a: number) => number;
     readonly collaborationterms_changeRounds: (a: number) => number;
+    readonly collaborationterms_commissionRate: (a: number) => number;
     readonly collaborationterms_firstText: (a: number) => [number, number];
     readonly collaborationterms_number: (a: number) => number;
     readonly collaborationterms_owner: (a: number) => number;
     readonly collaborationterms_parts: (a: number) => [number, number];
+    readonly collaborationterms_payer: (a: number) => number;
     readonly collaborationterms_publicDays: (a: number) => number;
     readonly collaborationterms_requestText: (a: number) => [number, number];
     readonly collaborationterms_secondText: (a: number) => [number, number];
@@ -1438,11 +1464,13 @@ export interface InitOutput {
     readonly staffkey_verifyingKeyText: (a: number) => [number, number];
     readonly storyWordsFault: (a: number, b: number, c: number) => [number, number];
     readonly storydraft_new: (a: number, b: number, c: number) => number;
+    readonly storydraft_setForApproval: (a: number) => void;
     readonly storydraft_setMention: (a: number, b: number, c: number) => void;
     readonly storydraft_setWords: (a: number, b: number, c: number, d: number) => void;
     readonly termspart_by: (a: number) => number;
     readonly termspart_kind: (a: number) => number;
     readonly termspart_lastDay: (a: number) => number;
+    readonly termspart_price: (a: number) => number;
     readonly termspart_shows: (a: number) => [number, number];
     readonly verifiedcomment_accountText: (a: number) => [number, number];
     readonly verifiedcomment_commentIdText: (a: number) => [number, number];
@@ -1507,6 +1535,7 @@ export interface InitOutput {
     readonly viewerstate_statedRootKey: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly viewerstate_verifyDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number, number];
+    readonly viewerstate_verifyDraft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => [number, number, number];
     readonly viewerstate_verifyImageVersions: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
     readonly viewerstate_verifyOwnComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
@@ -1514,6 +1543,7 @@ export interface InitOutput {
     readonly viewerstate_verifyStanding: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly viewerstate_verifyStory: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyStoryDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => [number, number, number, number];
+    readonly viewerstate_verifyStoryDraft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => [number, number, number];
     readonly viewerstate_verifyStoryForCase: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number];
     readonly viewerstate_verifyTerms: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
     readonly __wbindgen_exn_store: (a: number) => void;

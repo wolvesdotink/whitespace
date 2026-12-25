@@ -110,6 +110,7 @@ impl TestStanding {
             "CREATE TABLE IF NOT EXISTS test_identity.accounts (account bytea PRIMARY KEY)",
             "CREATE TABLE IF NOT EXISTS test_identity.deleted (account bytea PRIMARY KEY)",
             "CREATE TABLE IF NOT EXISTS test_identity.closed (account bytea PRIMARY KEY)",
+            "CREATE TABLE IF NOT EXISTS test_identity.suspended (account bytea PRIMARY KEY)",
         ] {
             sqlx::query(sql).execute(pool).await.unwrap();
         }
@@ -222,9 +223,39 @@ impl ws_core::AccountStanding for TestStanding {
             Ok(rows.into_iter().map(AccountId::from_bytes).collect())
         })
     }
+
+    fn barred<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        accounts: &'a [AccountId],
+    ) -> ws_core::LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async move {
+            let mut barred = self.hidden(conn, accounts).await?;
+            let rows: Vec<[u8; 16]> =
+                sqlx::query_scalar("SELECT account FROM test_identity.suspended")
+                    .fetch_all(conn)
+                    .await?;
+            let suspended = rows.into_iter().map(AccountId::from_bytes);
+            barred.extend(suspended.filter(|account| accounts.contains(account)));
+            Ok(barred)
+        })
+    }
 }
 
 impl TestStanding {
+    /// Suspends an account, as a moderator does, until [`resume`](Self::resume).
+    pub async fn suspend(pool: &PgPool, account: AccountId) {
+        let suspend = sqlx::query("INSERT INTO test_identity.suspended VALUES ($1)");
+        let suspend = suspend.bind(&account.as_bytes()[..]).execute(pool);
+        suspend.await.unwrap();
+    }
+
+    /// Ends every suspension.
+    pub async fn resume(pool: &PgPool) {
+        let end = sqlx::query("DELETE FROM test_identity.suspended");
+        end.execute(pool).await.unwrap();
+    }
+
     /// Closes an account, as a moderator does.
     pub async fn close(pool: &PgPool, account: AccountId) {
         let close = sqlx::query("INSERT INTO test_identity.closed VALUES ($1)");

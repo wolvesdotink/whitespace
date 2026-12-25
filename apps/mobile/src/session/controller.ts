@@ -28,12 +28,14 @@ import type {
   DraftBlock,
   DraftImage,
   ExportRequest,
+  HubHints,
   ImageStoryOptions,
   ImageVersion,
   MediaStoryResult,
   MediaStoryResumable,
   MemoryPendingStore,
   Messages,
+  PartOfTerms,
   PendingPost,
   PostBlock,
   ProviderAddresses,
@@ -51,6 +53,10 @@ import type {
   SignInResult,
   StoryWords,
   TermsRead,
+  VerifiedImageContent,
+  VerifiedPost,
+  VerifiedStory,
+  VerifiedTextContent,
   ViewerState,
   Voice,
   WhitespaceCrypto,
@@ -62,8 +68,13 @@ import {
   recordingRead,
 } from "@whitespace/crypto/feed";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
-import { collaborationsApi, type OwnCollaborationsApi } from "../collaborations/api";
-import { problemOfMediaStory } from "../compose/refusals";
+import {
+  collaborationsApi,
+  type DraftRead,
+  type DraftToRead,
+  type OwnCollaborationsApi,
+} from "../collaborations/api";
+import { problemOfMediaStory, problemOfRetry } from "../compose/refusals";
 import { type Device, type DeviceList, deviceOf, type Replacements } from "../devices/devices";
 import { answerOf, type ReplacementApi } from "../devices/replacement";
 import {
@@ -117,6 +128,7 @@ import type { HubConfig } from "./config";
 import type { AccountValue } from "./deviceValue";
 import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-types";
 import {
+  collaborationRefusal,
   isCommentTextCode,
   isPostTextCode,
   mayBeDeleted,
@@ -183,6 +195,8 @@ export type Post =
       readonly language: string | null;
       /** Whether its author signed it as advertising (posts protocol section 13). */
       readonly paidPartnership: boolean;
+      /** Set where the hub marked it as advertising that lacks that label, which no signature covers (section 13.1). */
+      readonly markedAsAd?: true;
       /** What it is about, by the hub's word, which no signature covers. Left out or null for no topic the app knows. */
       readonly topic?: Topic | null;
       /** When the hub published it, in seconds since the Unix epoch. */
@@ -481,6 +495,8 @@ export type Story = {
   readonly language: string | null;
   /** Whether its author signed it as advertising (posts protocol section 13). */
   readonly paidPartnership: boolean;
+  /** As for a post: the hub's mark beside it. */
+  readonly markedAsAd?: true;
   /** The account it mentions, or `null`, also once the name was taken out. */
   readonly mentioned: string | null;
   /** When the hub published it, from its signed record, in seconds since the Unix epoch. */
@@ -548,6 +564,8 @@ export type ComposedPost = {
   readonly highlight?: true;
   /** The provider that holds the photos already, as those of a live story. */
   readonly heldAt?: string | null;
+  /** The part of a collaboration it is a draft of, which nobody else reads. */
+  readonly part?: PartOfTerms | null;
 };
 
 /** A video or a sound of a post as the composer holds it: its clean copy, described. */
@@ -596,6 +614,8 @@ type MediaStoryRun = {
   readonly mention: string | null;
   /** The organisation it is by, or `null` for the person. */
   readonly organisation: string | null;
+  /** The part of a collaboration it is a draft of, or `null` to publish it. */
+  readonly part: PartOfTerms | null;
   /** What the run before of the same story returned, or null for a new story. */
   readonly resumable: MediaStoryResumable | null;
   readonly signal: AbortSignal;
@@ -623,7 +643,7 @@ export type VideoStoryRun = MediaStoryRun & {
  * refusal as the problem it means, or `aborted` as `signal` or the session ended it.
  */
 export type MediaStoryOutcome =
-  | Extract<MediaStoryResult, { kind: "published" | "retry" }>
+  | Extract<MediaStoryResult, { kind: "published" | "submitted" | "retry" }>
   | {
       readonly kind: "refused";
       readonly problem: Problem;
@@ -1002,12 +1022,14 @@ export interface AccountApi extends BlocksApi {
    * Sends a signed story. Sending the same signed story again converges at
    * the hub, so a retry after a lost answer makes no second story. A story
    * the hub refused as `story_stale` is never published: sign anew. So is
-   * one of `organisation` whose key it refused.
+   * one of `organisation` whose key it refused. With `part` it goes to the
+   * other side of a collaboration as a draft, and nobody publishes it.
    */
   publishStory(
     story: SignedStory,
     organisation: string | null,
     signal: AbortSignal,
+    part?: PartOfTerms | null,
   ): Promise<Outcome<null>>;
   /**
    * Advances a photo story with this device's key (`publishImageStory` of
@@ -2763,7 +2785,7 @@ export class SessionController {
         | null,
     ): Promise<MediaStoryOutcome> => {
       const { language, paidPartnership, organisation, resumable, signal, onProgress } = run;
-      const { mention } = run;
+      const { mention, part } = run;
       const words = { ...run.words, text: constructText(run.words.text) };
       const session = this.#session;
       if (!live() || session === undefined || session.accountText !== account) {
@@ -2787,6 +2809,7 @@ export class SessionController {
           clock: this.#clock(env),
           voice,
           organisation,
+          part,
           ...(language !== null && { language }),
           paidPartnership,
           ...(words.text !== "" && { words }),
@@ -2850,6 +2873,41 @@ export class SessionController {
       collaborations: collaborationsApi(hub, {
         readTerms: (request, organisation) =>
           this.#readTerms(env, crypto, hub, { account, request, organisation }, live, stored),
+        readDraft: (draft, organisation) =>
+          this.#readDraft(
+            env,
+            crypto,
+            hub,
+            { ...draft, account, organisation },
+            live,
+            stored,
+            mediaOf,
+          ),
+        publishStory: async (approved, organisation) => {
+          const session = this.#session;
+          if (!live() || session === undefined || session.accountText !== account) {
+            return { ok: false, problem: { kind: "unexpected" } };
+          }
+          const signing = { crypto, session, client: hub, fetch: env.fetch, voice, organisation };
+          const clock = this.#clock(env);
+          try {
+            const answer = await env.core.publishApprovedStory({ ...signing, clock, approved });
+            switch (answer.kind) {
+              case "published":
+                return { ok: true, value: null };
+              case "refused": {
+                const { code } = answer.refusal;
+                return { ok: false, problem: problemOfMediaStory(code, false, "photo") };
+              }
+              case "retry":
+                return { ok: false, problem: problemOfRetry(answer.reason) };
+              default:
+                return { ok: false, problem: { kind: "unexpected" } };
+            }
+          } catch {
+            return { ok: false, problem: { kind: "unexpected" } };
+          }
+        },
         signTerms: async (request, side, version, organisation) => {
           const session = this.#session;
           if (!live() || session === undefined || session.accountText !== account) {
@@ -3407,10 +3465,15 @@ export class SessionController {
           spoken?.session.dispose();
         }
       },
-      publishStory: async (story, organisation, signal) => {
-        const answer = await env.core.publishStory({ client: hub, story, signal });
+      publishStory: async (story, organisation, signal, part = null) => {
+        const answer = await env.core.publishStory({
+          ...{ client: hub, story, signal, part, organisation },
+        });
         if (answer.ok) return { ok: true, value: null };
         const { error } = answer;
+        const code = part !== null && error.kind === "problem" ? error.read().code : null;
+        const refusal = code == null ? null : collaborationRefusal(code);
+        if (refusal !== null) return { ok: false, problem: refusal };
         // The request is signed by the device, so its key is refused with a 401.
         const key = error.kind === "problem" && error.status === 403 && error.is("wrong_signer");
         return {
@@ -3777,6 +3840,7 @@ export class SessionController {
           organisation: post.organisation,
           highlight: post.highlight ?? false,
           heldAt: post.heldAt ?? null,
+          part: post.part ?? null,
         };
         try {
           const prepared =
@@ -4227,6 +4291,118 @@ export class SessionController {
     return api;
   }
 
+  /**
+   * Reads the draft `draft` that `author` submitted, with the viewer state of
+   * other accounts, as the terms are read. What no relay and no provider may
+   * show, and what this version cannot play yet, stands as `unsupported`.
+   */
+  async #readDraft(
+    env: Available,
+    crypto: WhitespaceCrypto,
+    hub: ApiClient,
+    {
+      account,
+      request,
+      draft,
+      author,
+      organisation,
+    }: DraftToRead & { readonly account: string; readonly organisation: string | null },
+    live: () => boolean,
+    stored: () => Promise<boolean>,
+    mediaOf: (viewer: ViewerState) => PostMedia,
+  ): Promise<Outcome<DraftRead>> {
+    const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
+    const { core } = env;
+    if (!live()) return unexpected;
+    try {
+      const viewer =
+        this.#othersPins ?? (await this.#newOthersPins(env, crypto, account, live, stored));
+      if (viewer === null) return unexpected;
+      const answer = await hub.get("/collaborations/requests/{id}/drafts/{draft}", {
+        path: { id: request, draft },
+        query: organisation === null ? {} : { organisation },
+      });
+      if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "collaboration") };
+      const { post, story, mention, manifest, manifest_received_at: at, delisted } = answer.data;
+      const { directory, submitted_at } = answer.data;
+      const unverified = { ok: true, value: { id: draft, kind: "unverified" } } as const;
+      const envelope = post ?? story;
+      if (envelope == null) return unverified;
+      addCertificates(core, viewer, { directory });
+      if (author !== account) await core.pinAccounts(hub, viewer, [author], undefined);
+      if (!live() || this.#othersPins !== viewer) return unexpected;
+      const verified = await core.checkWithPins(hub, viewer, undefined, (failed) => {
+        try {
+          const signed = core.fromBase64(envelope);
+          const requested = core.fromHex(draft);
+          const given = {
+            ...(manifest != null &&
+              at != null && {
+                manifest: { envelope: core.fromBase64(manifest), receivedAt: core.unixSeconds(at) },
+              }),
+            standings: directory.key_standings.map((one) => core.fromBase64(one)),
+            account: core.fromHex(author),
+            receivedAt: core.unixSeconds(submitted_at),
+          };
+          return post != null
+            ? viewer.verifyDraft({ ...given, post: signed, requestedPost: requested })
+            : viewer.verifyStoryDraft({
+                ...{ ...given, story: signed, requestedStory: requested },
+                ...(mention != null && { mention: core.fromBase64(mention) }),
+              });
+        } catch (error: unknown) {
+          failed(author, error);
+          return null;
+        }
+      });
+      if (!live() || this.#othersPins !== viewer) return unexpected;
+      if (verified === null) return unverified;
+      if ("storyIdText" in verified) {
+        const { content } = verified;
+        const shownBy = { id: verified.storyIdText, inProject: true };
+        const kept = { addresses: mediaOf(viewer).addresses, shownBy };
+        const isShown =
+          content.kind === "text" ||
+          (content.kind === "image" && !delisted.includes(content.imageOriginal));
+        return {
+          ok: true,
+          value: {
+            id: draft,
+            kind: "story",
+            // The hub makes nothing to play of a draft.
+            content: isShown ? stillStory(verified, content, null, kept) : null,
+            shows: verified,
+          },
+        };
+      }
+      const parts = partsOf(core, verified, { display_hints: [], delisted }, () => [], {
+        ...mediaOf(viewer),
+        inProject: true,
+      }).map((part): PostPart => {
+        // The hub makes nothing to play of a draft.
+        const hidden =
+          part.kind === "recording" ||
+          (part.kind === "image" && delisted.includes(part.image.original));
+        return hidden ? { kind: "unsupported" } : part;
+      });
+      return {
+        ok: true,
+        value: {
+          id: verified.postIdText,
+          kind: "text",
+          author: verified.accountText,
+          parts,
+          language: verified.language,
+          paidPartnership: verified.paidPartnership,
+          publishedAt: verified.publishedAt,
+          envelope,
+        },
+      };
+    } catch {
+      return unexpected;
+    }
+  }
+
   /** Reads the terms of a request with the viewer state of other accounts, as comments are read. */
   async #readTerms(
     env: Available,
@@ -4368,23 +4544,7 @@ export class SessionController {
           const kept = { addresses, shownBy: { id: shown.story.storyIdText, inProject: false } };
           const { displayHints: hints, playback } = shown;
           let storyContent: StoryContent;
-          if (content.kind === "image") {
-            storyContent = {
-              kind: "image",
-              words,
-              image: {
-                account: shown.story.accountText,
-                original: content.imageOriginal,
-                size: content.imageSize,
-                mediaType: content.imageMediaType,
-                locations: content.imageLocations,
-                ratio: ratioOf(content.aspectRatio),
-                altText: content.altText ?? "",
-                hints,
-                ...kept,
-              },
-            };
-          } else if (content.kind === "video") {
+          if (content.kind === "video") {
             if (playback === null) throw new Error("a video without what to play");
             // Its read brought what plays, so nothing asks for the story again.
             const picture = env.core.pictureOf(content);
@@ -4406,7 +4566,7 @@ export class SessionController {
             );
             storyContent = { kind: "video", recording, words };
           } else {
-            storyContent = { kind: "text", text: content.text };
+            storyContent = stillStory(shown.story, content, hints, kept);
           }
           return {
             id: shown.story.storyIdText,
@@ -4414,6 +4574,7 @@ export class SessionController {
             content: storyContent,
             language: shown.story.language,
             paidPartnership: shown.story.paidPartnership,
+            ...(shown.markedAsAd && { markedAsAd: true }),
             mentioned: shown.story.mentioned,
             publishedAt: shown.story.publishedAt,
             expiresAt: shown.story.expiresAt,
@@ -4865,7 +5026,11 @@ type PostMedia = {
 type PostsToVerify = Pick<PostPage, "posts" | "directory"> & Partial<Pick<PostPage, "next_cursor">>;
 
 /** Adds the page's hub key certificates to `viewer`. */
-function addCertificates(core: CryptoCore, viewer: ViewerState, page: PostsToVerify): void {
+function addCertificates(
+  core: CryptoCore,
+  viewer: ViewerState,
+  page: { readonly directory: Pick<PostPage["directory"], "hub_key_certificates"> },
+): void {
   for (const certificate of page.directory.hub_key_certificates) {
     try {
       viewer.addHubKeyCertificate(core.fromBase64(certificate));
@@ -4911,59 +5076,15 @@ function verifyPage(
         ...(accountBytes !== undefined && { requestedAccount: accountBytes }),
       });
       const versionsOf = versionsIn(core, viewer, input, view);
-      const images = core.imagesOf(post, view.display_hints);
-      const kept = {
-        addresses: media.addresses,
-        shownBy: { id: post.postIdText, inProject: view.project != null },
-      };
-      const parts = post.blocks.map((block, index): PostPart => {
-        if (block.kind === "text" && block.text !== null) return { kind: "text", text: block.text };
-        if (block.kind === "video" || block.kind === "audio") {
-          return {
-            kind: "recording",
-            recording: recordingOf(
-              block,
-              core.pictureOf(block, view.display_hints),
-              versionsOf,
-              view.delisted,
-              kept,
-              {
-                account: post.accountText,
-                read: (signal, gate) =>
-                  media.open(post.postIdText, block.recordingOriginal ?? "", signal, gate),
-              },
-            ),
-          };
-        }
-        if (block.kind !== "image") return { kind: "unsupported" };
-        const image = images.find((shown) => shown.block === index);
-        // An image block of a verified post names its original and ratio.
-        if (image === undefined) throw new Error("an image block without its manifest entry");
-        // Section 10.2: an image of a type this version does not know.
-        if (image.mediaType === null) return { kind: "unsupported" };
-        return {
-          kind: "image",
-          image: {
-            account: post.accountText,
-            original: image.original,
-            size: image.size,
-            mediaType: image.mediaType,
-            locations: image.locations,
-            ratio: ratioOf(image.aspectRatio),
-            altText: image.altText ?? "",
-            hints: image.hub,
-            ...kept,
-            versions: versionsOf(image.original),
-          },
-        };
+      const parts = partsOf(core, post, view, versionsOf, {
+        ...media,
+        inProject: view.project != null,
       });
       return {
         id: post.postIdText,
         kind: "text",
         author: post.accountText,
-        parts: parts.filter(
-          (part, i) => part.kind !== "unsupported" || parts[i - 1]?.kind !== "unsupported",
-        ),
+        parts,
         language: post.language,
         paidPartnership: post.paidPartnership,
         publishedAt: post.publishedAt,
@@ -4977,6 +5098,7 @@ function verifyPage(
           readers: view.readers ?? null,
         }),
         ...(view.highlight === true && { highlight: true }),
+        ...(view.marked_as_ad === true && { markedAsAd: true }),
       };
     } catch (error: unknown) {
       const author = account ?? claimedAuthorOf(core, view.post);
@@ -4984,6 +5106,61 @@ function verifyPage(
       return { id: view.post_id, kind: "unverified" };
     }
   });
+}
+
+/**
+ * What the blocks of the verified `post` show, in their order, with one mark
+ * for those that follow each other and that this version cannot show.
+ */
+function partsOf(
+  core: CryptoCore,
+  post: VerifiedPost,
+  { display_hints: hints, delisted }: Pick<PostPage["posts"][number], "display_hints" | "delisted">,
+  versionsOf: ReturnType<typeof versionsIn>,
+  media: PostMedia & { readonly inProject: boolean },
+): PostPart[] {
+  const images = core.imagesOf(post, hints);
+  const kept = {
+    addresses: media.addresses,
+    shownBy: { id: post.postIdText, inProject: media.inProject },
+  };
+  const parts = post.blocks.map((block, index): PostPart => {
+    if (block.kind === "text" && block.text !== null) return { kind: "text", text: block.text };
+    if (block.kind === "video" || block.kind === "audio") {
+      return {
+        kind: "recording",
+        recording: recordingOf(block, core.pictureOf(block, hints), versionsOf, delisted, kept, {
+          account: post.accountText,
+          read: (signal, gate) =>
+            media.open(post.postIdText, block.recordingOriginal ?? "", signal, gate),
+        }),
+      };
+    }
+    if (block.kind !== "image") return { kind: "unsupported" };
+    const image = images.find((shown) => shown.block === index);
+    // An image block of a verified post names its original and ratio.
+    if (image === undefined) throw new Error("an image block without its manifest entry");
+    // Section 10.2: an image of a type this version does not know.
+    if (image.mediaType === null) return { kind: "unsupported" };
+    return {
+      kind: "image",
+      image: {
+        account: post.accountText,
+        original: image.original,
+        size: image.size,
+        mediaType: image.mediaType,
+        locations: image.locations,
+        ratio: ratioOf(image.aspectRatio),
+        altText: image.altText ?? "",
+        hints: image.hub,
+        ...kept,
+        versions: versionsOf(image.original),
+      },
+    };
+  });
+  return parts.filter(
+    (part, i) => part.kind !== "unsupported" || parts[i - 1]?.kind !== "unsupported",
+  );
 }
 
 /**
@@ -5009,6 +5186,31 @@ function versionsIn(
   } catch {
     return () => [];
   }
+}
+
+/** What a story shows that does not play, with the hub's hints for its picture. */
+function stillStory(
+  { accountText, words }: VerifiedStory,
+  content: VerifiedTextContent | VerifiedImageContent,
+  hints: HubHints | null,
+  kept: Pick<PostImage, "addresses" | "shownBy">,
+): StoryContent {
+  if (content.kind === "text") return { kind: "text", text: content.text };
+  return {
+    kind: "image",
+    words,
+    image: {
+      account: accountText,
+      original: content.imageOriginal,
+      size: content.imageSize,
+      mediaType: content.imageMediaType,
+      locations: content.imageLocations,
+      ratio: ratioOf(content.aspectRatio),
+      altText: content.altText ?? "",
+      hints,
+      ...kept,
+    },
+  };
 }
 
 /** A post that the account read as a member of its project, when nobody else does. */

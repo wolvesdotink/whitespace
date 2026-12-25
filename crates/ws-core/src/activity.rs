@@ -11,7 +11,7 @@ use utoipa::ToSchema;
 use ws_protocol::AccountId;
 
 use crate::usage::parse_account;
-use crate::{AccountStanding, BlockCheck, Event, LookupFuture};
+use crate::{AccountStanding, AppState, BlockCheck, Event, LookupFuture};
 
 /// `social.followed`: `follower` began to follow `followee`. The social
 /// module publishes it in the transaction that adds the follow.
@@ -280,6 +280,29 @@ impl Event for OwnerLeft {
     }
 }
 
+/// `organisations.member_changed`: `account` holds less in `organisation` than
+/// before, belongs to it no more, or hides that it does. The organisations
+/// module publishes it in the transaction of the change. That may have changed
+/// again when a handler runs: ask [`ActsFor`](crate::ActsFor).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberChanged {
+    /// The organisation's id, as 32 lowercase hex digits.
+    pub organisation: String,
+    /// The person, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl Event for MemberChanged {
+    const TOPIC: &'static str = "organisations.member_changed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        let both = [&self.organisation, &self.account];
+        both.into_iter()
+            .filter_map(|id| parse_account(id))
+            .collect()
+    }
+}
+
 /// `payments.former_owner_login`: somebody no longer owns `organisation` who
 /// could set up how it receives money, so their login at the payment provider
 /// may still work. The payments module publishes it when it hears of
@@ -321,12 +344,14 @@ impl Event for PayoutFailed {
 /// something that `account` has to know of. The collaborations module publishes
 /// it in the transaction that stores the change, and none for a repeat, for a
 /// request that was declined or for one that was taken back. It does not name
-/// the other side.
+/// the other side. The one exception is [`CollaborationChange::ThreadOffered`],
+/// which comes from the own side of `account`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CollaborationChanged {
     /// The request's id, as 32 lowercase hex digits.
     pub request: String,
-    /// The side that did not cause it, as 32 lowercase hex digits.
+    /// The side that did not cause it, or the member that a thread was offered
+    /// to, as 32 lowercase hex digits.
     pub account: String,
     /// What the other side did.
     pub change: CollaborationChange,
@@ -344,6 +369,17 @@ pub enum CollaborationChange {
     Written,
     /// It signed a version of the terms.
     Signed,
+    /// It submitted a draft of a part.
+    DraftSubmitted,
+    /// It approved a draft, or did not answer in the agreed days.
+    DraftApproved,
+    /// It asked for changes to a draft.
+    ChangesAsked,
+    /// Its draft waits, and tomorrow the silence of `account` is a yes.
+    AnswerDue,
+    /// An organisation added `account`, who hides being its member, to the
+    /// thread. They belong to it once they say so themselves.
+    ThreadOffered,
 }
 
 impl Event for CollaborationChanged {
@@ -441,6 +477,15 @@ pub struct RequestWords {
     pub brief: String,
     /// The newest version of the terms that this side wrote, or null.
     pub terms: Option<RequestTermsWords>,
+    /// The words of each draft of this side that the hub keeps, the oldest
+    /// first: those nobody published, and those of stories that ran, which the
+    /// hub keeps after the story ended. Absent without one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drafts: Vec<String>,
+    /// What this side said to drafts of the other one, the oldest first. Absent
+    /// without a word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<String>,
 }
 
 /// The texts of one version of the terms.
@@ -479,8 +524,37 @@ pub struct HeldRequest {
     pub withheld: bool,
 }
 
+/// Who belongs to the message thread of a request to work together.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThreadPeople {
+    /// The people of both sides, each once. Empty for a request that nobody
+    /// accepted or that is gone.
+    pub accounts: Vec<AccountId>,
+    /// Whether they can write to each other now. Nobody is told why not.
+    pub open: bool,
+}
+
+/// `collaborations.thread_people_changed`: somebody may belong no more to the
+/// thread of `request`. The collaborations module publishes it for what it
+/// decides itself. What else ends it has an event of its own, such as
+/// [`MemberChanged`]. Ask [`CollaborationRequests::thread_people`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadPeopleChanged {
+    /// The request, as 32 lowercase hex digits.
+    pub request: String,
+}
+
+impl Event for ThreadPeopleChanged {
+    const TOPIC: &'static str = "collaborations.thread_people_changed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        Vec::new()
+    }
+}
+
 /// The requests to work together of an account, for the notifications module,
-/// and their words, for the moderation module, which keeps cases about them.
+/// their words, for the moderation module, which keeps cases about them, and
+/// the people of their threads, for the messaging module.
 /// The collaborations module implements it. Every method runs on the caller's
 /// connection, inside the caller's transaction, at `READ COMMITTED`. The ones
 /// that lock come after [`AccountStanding::lock_standing`] and before any lock
@@ -543,4 +617,24 @@ pub trait CollaborationRequests: Any + Send + Sync + 'static {
         request: &'a [u8; 16],
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
+
+    /// Who belongs to the thread of `request` now. Locks nothing, so it can be
+    /// asked under any lock, and the answer can change at once.
+    fn thread_people<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, ThreadPeople>;
+
+    /// The requests of `ids` to whose thread `account` belongs only once they
+    /// say so, each with the organisation whose member they hide to be. For
+    /// `account` alone: nobody else may learn of it. Locks nothing.
+    fn offered_threads<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        ids: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<([u8; 16], AccountId)>>;
 }

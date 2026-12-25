@@ -25,6 +25,9 @@ pub(crate) struct Known {
     pub(crate) public_at: Vec<([u8; 16], i64)>,
     /// The stories that mention the account.
     pub(crate) mentions: Vec<StoryMention>,
+    /// The requests whose thread waits for the word of the account, each with
+    /// the organisation that added it.
+    pub(crate) offered: Vec<([u8; 16], AccountId)>,
 }
 
 /// The page of the list of `account` above `newer_than` and below
@@ -52,7 +55,8 @@ pub(crate) async fn list(
 /// that does not go public any more or that `account` left, a key of an
 /// organisation of which `account` is no owner or admin any more, a request
 /// that no longer waits for the answer of `account`, or that is gone after it
-/// was accepted, a story that does not show or not mention `account` any more
+/// was accepted, a thread that does not wait for the word of `account` any
+/// more, a story that does not show or not mention `account` any more
 /// or whose page is not public, comments and a follow of accounts that are
 /// deleted or closed, and a follow, a mention and an invitation of an account that a block separates from `account`. No block
 /// is asked about for a comment: the comments module hides it when `account`
@@ -71,7 +75,7 @@ async fn ended(
 ) -> Result<(Vec<i64>, Known), Failure> {
     let (mut posts, mut followers, mut inviting) = (Vec::new(), Vec::new(), Vec::new());
     let (mut projects, mut own, mut owned) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut requests, mut naming) = (Vec::new(), Vec::new());
+    let (mut requests, mut naming, mut threads) = (Vec::new(), Vec::new(), Vec::new());
     // What stands, each with an account behind it.
     let mut stands: Vec<(Subject, Option<AccountId>)> = Vec::new();
     for row in rows {
@@ -90,7 +94,12 @@ async fn ended(
             Subject::CollaborationRequested(id)
             | Subject::CollaborationAccepted(id)
             | Subject::TermsWritten(id)
-            | Subject::TermsSigned(id) => requests.push(id),
+            | Subject::TermsSigned(id)
+            | Subject::DraftSubmitted(id)
+            | Subject::DraftApproved(id)
+            | Subject::DraftChangesAsked(id)
+            | Subject::DraftAnswerDue(id) => requests.push(id),
+            Subject::ThreadOffered(id) => threads.push(id),
             // What a person got stays theirs to read of, also when it went back.
             Subject::SupportReceived(_) => stands.push((row.subject, None)),
             Subject::KeyShared(id) => {
@@ -205,9 +214,21 @@ async fn ended(
                     (Subject::CollaborationAccepted(id), None),
                     (Subject::TermsWritten(id), None),
                     (Subject::TermsSigned(id), None),
+                    (Subject::DraftSubmitted(id), None),
+                    (Subject::DraftApproved(id), None),
+                    (Subject::DraftChangesAsked(id), None),
+                    (Subject::DraftAnswerDue(id), None),
                 ]),
             }
         }
+    }
+    if !threads.is_empty() {
+        let records = state.collaboration_requests().ok_or(UNWIRED)?;
+        known.offered = records
+            .offered_threads(state, conn, account, &threads)
+            .await?;
+        let ids = known.offered.iter().map(|(id, _)| *id);
+        stands.extend(ids.map(|id| (Subject::ThreadOffered(id), None)));
     }
     if !stands.is_empty() {
         let blocks = state.block_check().ok_or(UNWIRED)?;

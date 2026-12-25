@@ -24,13 +24,14 @@ export function useUnloadGuard(ask: boolean): void {
 /**
  * The guard for the drafts that outlive their screen, in this tab's memory
  * only (app README, "Decisions"): the post (`unfinished`), whose pending
- * state a closed tab can neither send again nor give up, and the story
- * (`unfinishedStory`). It renders nothing.
+ * state a closed tab can neither send again nor give up, the story
+ * (`unfinishedStory`), and those of either kind for parts of a collaboration. It renders nothing.
  */
 export function UnloadGuard({ api }: { api: AccountApi }) {
-  const { draft, storyDraft } = storesFor(api);
+  const { draft, partDrafts, partStories, storyDraft } = storesFor(api);
   const post = unfinished(useSnapshot(draft));
   const story = unfinishedStory(useSnapshot(storyDraft));
-  useUnloadGuard(post || story);
+  const parts = [useSnapshot(partDrafts), useSnapshot(partStories)];
+  useUnloadGuard(post || story || parts.some((unsent) => unsent !== "none"));
   return null;
 }

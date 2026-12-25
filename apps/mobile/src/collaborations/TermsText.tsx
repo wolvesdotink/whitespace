@@ -3,8 +3,10 @@ import type { MessageId } from "@whitespace/i18n";
 import { Panel, Text } from "@whitespace/ui";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
+import { formatRate } from "../costs/format";
 import { isolate } from "../i18n/isolate";
 import { Section } from "../members/Section";
+import { euros, shares } from "../money/amount";
 
 const DAY = 86_400_000;
 
@@ -24,7 +26,7 @@ type Line = { readonly field: MessageId; readonly text: string };
 function linesOf(terms: CollaborationTerms, intl: IntlShape, who: Who): Line[] {
   const say = (id: MessageId, values?: Record<string, number>) =>
     intl.formatMessage({ id }, values);
-  const { answerDays: days, changeRounds: rounds, publicDays } = terms;
+  const { answerDays: days, changeRounds: rounds, publicDays, payment } = terms;
   // The days say nothing about a story (collaborations protocol, section 5).
   const hasPost = terms.parts.some(({ kind }) => kind === "post");
   return [
@@ -57,11 +59,31 @@ function linesOf(terms: CollaborationTerms, intl: IntlShape, who: Who): Line[] {
       field: "collaborations.terms.field.agreed",
       text: terms.agreed || say("collaborations.terms.agreedNothing"),
     },
+    {
+      field: "collaborations.terms.field.payment",
+      text: payment === null ? say("collaborations.terms.paymentNone") : paid(payment, intl, who),
+    },
   ];
 }
 
+function paid(
+  { payer, commissionRate }: NonNullable<CollaborationTerms["payment"]>,
+  intl: IntlShape,
+  who: Who,
+) {
+  const rate = formatRate(intl, commissionRate);
+  const name = who(payer);
+  return name === null
+    ? intl.formatMessage({ id: "collaborations.terms.paymentYou" }, { rate })
+    : intl.formatMessage({ id: "collaborations.terms.payment" }, { rate, who: name });
+}
+
 export const samePart = (a: TermsPart, b: TermsPart) =>
-  a.kind === b.kind && a.by === b.by && a.lastDay === b.lastDay && a.shows === b.shows;
+  a.kind === b.kind &&
+  a.by === b.by &&
+  a.lastDay === b.lastDay &&
+  a.shows === b.shows &&
+  a.price === b.price;
 
 /** The parts of `of` that `among` does not have. The same part twice needs two there. */
 export function partsBeyond(of: readonly TermsPart[], among: readonly TermsPart[]): TermsPart[] {
@@ -124,14 +146,14 @@ export function TermsText({
         {terms.parts.map((part, at) => (
           // Parts have no id, and two can say the same.
           // biome-ignore lint/suspicious/noArrayIndexKey: a version never changes.
-          <PartPanel key={at} {...{ part, who }} isNew={added.has(part)} />
+          <PartPanel key={at} {...{ part, who }} payment={terms.payment} isNew={added.has(part)} />
         ))}
       </Section>
       {gone.length > 0 && (
         <Section title={intl.formatMessage({ id: "collaborations.terms.partsGone" })}>
           {gone.map((part, at) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: a version never changes.
-            <PartPanel key={at} {...{ part, who }} />
+            <PartPanel key={at} {...{ part, who }} payment={before?.payment ?? null} />
           ))}
         </Section>
       )}
@@ -140,22 +162,49 @@ export function TermsText({
 }
 
 function PartPanel({
-  part: { kind, by, lastDay, shows },
+  part,
+  payment,
   who,
   isNew = false,
 }: {
   part: TermsPart;
+  payment: CollaborationTerms["payment"];
   who: Who;
   isNew?: boolean;
 }) {
   const intl = useIntl();
-  const name = who(by);
-  const day = dateOf(intl, lastDay);
   return (
     <Panel testID="terms-part">
       {isNew && (
         <Text variant="label">{intl.formatMessage({ id: "collaborations.terms.partNew" })}</Text>
       )}
+      <PartWords {...{ part, payment, who }} />
+    </Panel>
+  );
+}
+
+/** What a part is, who delivers it, what it shows, until when it goes live, and its price. */
+export function PartWords({
+  part: { kind, by, lastDay, shows, price },
+  payment,
+  who,
+}: {
+  part: TermsPart;
+  /** Who pays by the version that has the part. */
+  payment: CollaborationTerms["payment"];
+  who: Who;
+}) {
+  const intl = useIntl();
+  const name = who(by);
+  const day = dateOf(intl, lastDay);
+  const { kept, left } = shares(price ?? 0, payment?.commissionRate ?? 0);
+  const money = {
+    amount: euros(intl, price ?? 0),
+    kept: euros(intl, kept),
+    left: euros(intl, left),
+  };
+  return (
+    <>
       <Text variant="label" level={3}>
         {name === null
           ? intl.formatMessage({ id: "collaborations.terms.partYou" }, { kind })
@@ -165,6 +214,16 @@ function PartPanel({
       <Text tone="muted">
         {intl.formatMessage({ id: "collaborations.terms.partUntil" }, { day })}
       </Text>
-    </Panel>
+      {price !== null && (
+        <Text>
+          {name === null
+            ? intl.formatMessage({ id: "collaborations.terms.priceYou" }, money)
+            : intl.formatMessage({ id: "collaborations.terms.price" }, { ...money, who: name })}
+        </Text>
+      )}
+      {kind === "story" && (
+        <Text tone="muted">{intl.formatMessage({ id: "collaborations.terms.storyKept" })}</Text>
+      )}
+    </>
   );
 }

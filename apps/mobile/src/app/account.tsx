@@ -76,16 +76,20 @@ export default function AccountScreen() {
   const { state, actions } = useSession();
   if (state.status !== "signed_in") return null;
   const signOut = async (without: readonly Kept[]) => {
-    const { draft, conversations } = storesFor(state.api);
+    const { draft, partDrafts, conversations } = storesFor(state.api);
+    const drafts = [draft, ...partDrafts.all()];
     // All of it while the hub still accepts this device, and the messages
     // first: without them the person may stay, and then with the post.
     await actions.signOut(async () => {
       const lost = without.includes("messages") ? null : await conversations.backup.beforeSignOut();
       if (lost !== null) return lost;
-      const gate = await draft.beforeSignOut(!without.includes("post"));
-      return gate.ok ? null : gate.problem;
+      for (const one of drafts) {
+        const gate = await one.beforeSignOut(!without.includes("post"));
+        if (!gate.ok) return gate.problem;
+      }
+      return null;
     });
-    if (actions.getState().status === "signed_in") draft.signOutFailed();
+    if (actions.getState().status === "signed_in") for (const one of drafts) one.signOutFailed();
   };
   return (
     <SignedInDevice key={state.record} state={state} signOut={(without) => void signOut(without)} />
@@ -106,7 +110,9 @@ function SignedInDevice({
   // A post the composer began to publish. Signing out gives it up at the
   // hub first, so the question says so, and closes if that changes while
   // it is open.
-  const atStake = useSnapshot(storesFor(state.api).draft).pending !== "none";
+  const { draft, partDrafts } = storesFor(state.api);
+  const isPostPending = useSnapshot(draft).pending !== "none";
+  const atStake = useSnapshot(partDrafts) === "pending" || isPostPending;
   // The tab bar asks the hub (`useNewMark`).
   const fresh = useSnapshot(storesFor(state.api).newNotifications);
   const nodeAccounts = useSnapshot(storesFor(state.api).nodes);

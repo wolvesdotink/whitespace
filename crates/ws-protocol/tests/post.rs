@@ -621,20 +621,6 @@ fn the_shapes_of_a_video_and_its_poster() {
 }
 
 #[test]
-fn a_deliverable_carries_the_label() {
-    assert_eq!(
-        text_post().check_deliverable().map_err(|e| e.code()),
-        Err(PublishCode::MissingPartnershipLabel)
-    );
-    assert!(
-        text_post()
-            .with_paid_partnership(true)
-            .check_deliverable()
-            .is_ok()
-    );
-}
-
-#[test]
 fn media_types_of_images() {
     // Every image type of the storage protocol is shown, no other.
     let creator = key("creator");

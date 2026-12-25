@@ -25,7 +25,7 @@ use crate::recipients::{self, owners_if_open};
 use crate::store::clock;
 use crate::transfers::ask;
 use crate::{
-    PaymentService, SupportKind, cases, goals, lists, log_word, monthly, split, support,
+    PaymentService, SupportKind, cases, goals, lists, log_word, monthly, parts, split, support,
     supporters, terms, years,
 };
 
@@ -54,6 +54,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .merge(goals::routes())
         .merge(supporters::routes())
         .merge(years::routes())
+        .merge(parts::routes())
         .layer(DefaultBodyLimit::max(4096)) // For a few members and a reason, or a goal.
         .layer(map_response(no_store))
 }

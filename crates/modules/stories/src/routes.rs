@@ -195,6 +195,10 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
 /// A story signed with a mention comes with its opening in `mention`, which the
 /// hub serves beside the story until the mentioned person takes their name out;
 /// a retry does not put it back.
+/// With `draft` it is the part of a collaboration whose approved draft that is:
+/// it shows the same, and mentions the same account. The hub reads `draft` when
+/// it publishes the story: one that is published already stays what it was, and
+/// sending it again with `draft` does not make the part live.
 /// For a text story, the hub checks the
 /// publish rule of the text. For an image or a video story, the manifest
 /// must already be published (`PUT /media/manifests/{id}`), must have an
@@ -274,6 +278,9 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
                            is the story's own, no person with an open account, not in the \
                            private project the story is for, or in a block with whoever \
                            publishes. The answer does not say which. \
+                           `draft_not_approved`: the other side of the collaboration did \
+                           not approve `draft`, the story shows something else, or the story \
+                           is a draft itself. \
                            `media_not_scanned`: the hub \
                            holds no pixel size for the image or the poster, or has not finished \
                            with the video.",
@@ -328,7 +335,9 @@ async fn put_story(
     let story_id = path_story_id(story_id)?;
     nothing_else(!signed.query_pairs().is_empty(), &[])?;
     let body: NewStory = serde_json::from_slice(signed.body()).map_err(|_| {
-        malformed("The body is not a JSON object with only a story, a project and a mention.")
+        malformed(
+            "The body is not a JSON object with only a story, a project, a mention and a draft.",
+        )
     })?;
     let project = body
         .project
@@ -342,6 +351,11 @@ async fn put_story(
         })
         .map(|opening| opening.ok_or_else(|| malformed("mention is not 48 bytes in base64url.")))
         .transpose()?;
+    let draft = body
+        .draft
+        .map(|id| ContentId::from_text(&id))
+        .transpose()
+        .map_err(|_| malformed("draft is not a content id."))?;
     let envelope = URL_SAFE_NO_PAD
         .decode(&body.story)
         .map_err(|_| malformed("story is not base64url without padding."))?;
@@ -357,25 +371,55 @@ async fn put_story(
         store::Hub {
             keys: directory(&state)?,
             directory: hub(&state)?,
-            media_key: media_key(&state)?,
+            media_key: Some(media_key(&state)?),
             manifests: manifest_records(&state)?,
             videos: state.extension().copied().unwrap_or_default(),
         },
         &signed,
         &story,
-        project,
-        mention.as_ref(),
+        store::Beside {
+            project,
+            mention: mention.as_ref(),
+            draft: draft.as_ref(),
+        },
     )
     .await?;
     let (status, record) = match outcome {
         Outcome::Published(record) => (StatusCode::CREATED, record),
         Outcome::Existing(record) => (StatusCode::OK, record),
+        Outcome::Draft(_) => return Err(Failure::Internal("a publication was a check alone")),
     };
     let view = StoryPublished {
         story_id: story_id.to_text(),
         publication: b64(&record),
     };
     Ok((status, Json(view)).into_response())
+}
+
+/// For [`ws_core::StoryDrafts::check_draft`].
+pub(crate) async fn check_draft(
+    state: &AppState,
+    asked: &SignedRequest,
+    story: &SignedStory,
+    mention: Option<&MentionOpening>,
+) -> Result<Option<UnixTime>, Failure> {
+    let hub = store::Hub {
+        keys: directory(state)?,
+        directory: hub(state)?,
+        media_key: None,
+        manifests: manifest_records(state)?,
+        videos: state.extension().copied().unwrap_or_default(),
+    };
+    let beside = store::Beside {
+        project: None,
+        mention,
+        draft: None,
+    };
+    let outcome = store::publish(state, hub, asked, story, beside).await?;
+    Ok(match outcome {
+        Outcome::Draft(passed_at) => Some(passed_at),
+        Outcome::Published(_) | Outcome::Existing(_) => None,
+    })
 }
 
 /// Delete a story.
@@ -906,6 +950,7 @@ fn story_view(served: &Served) -> StoryView {
         publication: b64(&served.record),
         project: served.story.project.map(|id| hex(id.as_bytes())),
         taken_off: served.story.taken_off,
+        marked_as_ad: served.story.marked_as_ad,
         mention: served.mention.as_deref().map(b64),
         manifest: served.story.manifest.as_ref().map(|m| b64(&m.envelope)),
         display_hints: served

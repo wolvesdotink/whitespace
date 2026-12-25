@@ -1,9 +1,9 @@
 // Making a highlight of a story: an ordinary post with a manifest of its own,
 // so it outlives the story. A story that is over leaves it.
 
-import type { MemoryPendingStore, PublishResult, RetryReason } from "@whitespace/crypto";
+import type { MemoryPendingStore, PublishResult } from "@whitespace/crypto";
 import { headerSize } from "@whitespace/crypto/image-header";
-import { placeOf } from "../compose/refusals";
+import { placeOf, problemOfRetry } from "../compose/refusals";
 import type { AccountApi, ComposedPhoto, Outcome, Post, Story } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { STORY_ASPECT } from "../stories/localPicture";
@@ -49,25 +49,6 @@ export const highlightOf = (story: Story, posts: readonly Post[]): Post | undefi
   const mark = markOfStory(story);
   return mark === null ? undefined : posts.find((post) => markOfPost(post) === mark);
 };
-
-function problemOfRetry(reason: RetryReason): Problem {
-  switch (reason) {
-    case "network":
-      return { kind: "unreachable" };
-    case "rate_limited":
-      return { kind: "rate_limited" };
-    case "node_off":
-    case "node_full":
-    case "node_slow":
-      return { kind: "node_unreachable" };
-    case "unavailable":
-    case "upload_running":
-    case "scan_pending":
-    case "unexpected":
-    case "in_flight":
-      return { kind: "server" };
-  }
-}
 
 /** What a refusal of the post means, in the words of a story, which is what the person sees. */
 function problemOfRefusal(code: string): Problem {

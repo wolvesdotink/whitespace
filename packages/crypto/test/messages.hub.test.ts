@@ -5,16 +5,19 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createApiClient, type FetchFunction } from "@whitespace/api-client";
+import { type ApiClient, createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
   directoryAddresses,
+  type GroupResult,
   loadCrypto,
   MemoryMessageStore,
+  MemorySecretStore,
   type MessageLine,
   type MessagePhoto,
   type MessageRef,
   type MessageStore,
   Messages,
+  OrganisationKeys,
   type PhotoResult,
   type Restored,
   type RootKey,
@@ -36,7 +39,9 @@ let hub: TestHub;
 
 beforeAll(async () => {
   crypto = await loadCrypto();
-  hub = await startHub(withHandlers);
+  // Only an organisation with an account and a public page works together.
+  const env = { WS_TEST_HUB_VOICES: "yes", WS_TEST_HUB_PROVES_WEBSITES: "yes" };
+  hub = await startHub({ ...withHandlers, env });
 });
 
 afterAll(stopAllHubs);
@@ -916,12 +921,21 @@ test("what somebody wrote before they were out of a group goes to nobody after t
   await bob.sync();
   expect(await bob.shown(id)).toEqual(["late: Only for Alice and Carol."]);
 
+  // A hub that calls it a thread now, so that others can be added, is not believed.
+  bob.fetch = async (input, init) => {
+    const answer = await globalThis.fetch(input, init);
+    if (!String(input).includes("/messaging/queue") || answer.status !== 200) return answer;
+    const thread = `"group":{"thread":"${"ab".repeat(16)}",`;
+    return new Response((await answer.text()).replaceAll('"group":{', thread), answer);
+  };
+  bob.stop();
   await founder.invite(id, [dave.session.accountText]);
   await founder.invite(id, [accountText]);
   await bob.sync();
   await bob.say(id, "Hello.");
   await dave.sync();
   expect(await bob.shown(id)).toEqual(["late: Only for Alice and Carol.", "sent: Hello."]);
+  expect((await bob.messages()).conversations[0]?.group?.thread).toBeUndefined();
   expect(await dave.shown(id)).toEqual(["+1 -0", "received: Hello."]);
 });
 
@@ -963,6 +977,232 @@ test("a change that the hub did not confirm waits, and the last member can be ta
   await expect(founder.startGroup([accountText, accountText], null)).rejects.toMatchObject({
     code: "invalid_input",
   });
+});
+
+function done<T>(answer: { ok: true; data: T } | { ok: false; error: Error }): T {
+  if (!answer.ok) throw answer.error;
+  return answer.data;
+}
+
+/** An accepted request of `person` to a new organisation, where `member` works. */
+async function workTogether(person: Device, member: Device, on = hub) {
+  const { first, viewer } = await withSecondDevice(crypto, on);
+  const owner = new Device(first, on);
+  await owner.sync();
+  const [asking, owning, joining] = [person, owner, member].map(({ session }) =>
+    clientOf(on, session),
+  ) as [ApiClient, ApiClient, ApiClient];
+  const creation_key = "0a".repeat(16);
+  const body = { creation_key, name: "North" };
+  const { id } = done(await owning.post("/organisations", { body }));
+  const path = { id };
+  const invited = done(
+    await owning.post("/organisations/{id}/invitations", {
+      path,
+      body: { account: member.session.accountText, role: "editor" },
+    }),
+  );
+  done(
+    await joining.post("/organisations/{id}/invitations/{invitation_id}/accept", {
+      path: { ...path, invitation_id: invited.id },
+    }),
+  );
+  const legal_notice = { entity: "North", address: "1 Hill Road", contact: "mail@north.example" };
+  done(await owning.put("/organisations/{id}/legal-notice", { path, body: legal_notice }));
+  const website = { website: `https://n${id.slice(0, 8)}.example` };
+  done(await owning.put("/organisations/{id}/website", { path, body: website }));
+  const keys = new OrganisationKeys({
+    crypto,
+    store: new MemorySecretStore(),
+    clientOf: (by) => clientOf(on, by),
+    session: first.session,
+    viewer: async () => viewer,
+  });
+  expect(await keys.setUp(id)).toBe("done");
+  const query = { organisation: id };
+  done(
+    await owning.put("/collaborations/requests-from", {
+      query,
+      body: { requests_from: "everyone" },
+    }),
+  );
+  const request = done(
+    await asking.post("/collaborations/requests", {
+      body: { account: id, title: "A walk", brief: "Ten photos.", creation_key },
+    }),
+  );
+  const accepted = { path: { id: request.id }, query };
+  done(await owning.post("/collaborations/requests/{id}/accept", accepted));
+  const named = { path: { ...accepted.path, account: member.session.accountText }, query };
+  return {
+    owner,
+    request: request.id,
+    name: async () =>
+      done(await owning.put("/collaborations/requests/{id}/thread/people/{account}", named)),
+    unname: async () =>
+      done(await owning.delete("/collaborations/requests/{id}/thread/people/{account}", named)),
+    /** The owner hides that they work there, so they are out of the thread. */
+    hide: async () =>
+      done(await owning.put("/organisations/{id}/membership", { path, body: { hidden: true } })),
+  };
+}
+
+/** Reads the queue of `device` until `accounts` are the others in the group `id`. */
+async function withOthers(device: Device, id: string, accounts: readonly string[]) {
+  const messages = await device.messages();
+  while (messages.members(id).join() !== accounts.join()) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await messages.sync();
+  }
+}
+
+test("a thread has one group, which takes in and lets go whom the hub names", async () => {
+  const [alice, carol] = (await people(2)) as [Device, Device];
+  const { owner: bob, request, name, unname } = await workTogether(alice, carol);
+  const open = async (device: Device) => (await device.messages()).openThread(request);
+  const state = async (device: Device) => (await device.messages()).conversations.at(-1)?.state;
+
+  // Alice's group reaches the hub while Bob's is on its way.
+  let first: GroupResult | null = null;
+  bob.fetch = async (input, init) => {
+    if (String(input).endsWith("/messaging/groups")) first ??= await open(alice);
+    return globalThis.fetch(input, init);
+  };
+  bob.stop();
+  expect(await open(bob)).toMatchObject({ ok: false, error: "thread_exists" });
+  const { id } = (await alice.messages()).conversations[0] ?? { id: "" };
+  expect(first).toEqual({ ok: true, id, waiting: false });
+  expect(await open(bob)).toEqual({ ok: true, id, waiting: false });
+  await bob.say(id, "Shall we start?");
+
+  // Whoever is in the group brings in who was named since.
+  await name();
+  await open(alice);
+  await alice.say(id, "Welcome, Carol.");
+  for (const device of [bob, carol]) await device.sync();
+  expect(await carol.shown(id)).toEqual(["received: Welcome, Carol."]);
+  expect((await carol.messages()).conversations).toMatchObject([
+    { with: null, group: { founder: null, name: null, thread: request }, state: "open" },
+  ]);
+
+  // The hub's events take her out, and the next commit is Bob's.
+  await unname();
+  while ((await state(carol)) !== "ended") {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await carol.sync();
+  }
+  await bob.sync();
+  await bob.say(id, "The two of us.");
+  await alice.sync();
+  expect((await alice.shown(id)).slice(-2)).toEqual(["+0 -1", "received: The two of us."]);
+
+  // Named once more, she is back without a day's wait.
+  await name();
+  await open(bob);
+  await bob.say(id, "Back again?");
+  await carol.sync();
+  expect(await state(carol)).toBe("open");
+  expect((await carol.shown(id)).at(-1)).toBe("received: Back again?");
+
+  // Who left is not brought back.
+  await (await carol.messages()).end(id);
+  for (const device of [carol, alice, bob]) await device.sync();
+  expect(await open(carol)).toEqual({ ok: false, error: "account_left", accounts: [] });
+  expect((await alice.messages()).members(id)).toEqual([bob.session.accountText]);
+});
+
+test("a thread goes on with whoever comes after the last other person in it", async () => {
+  const [alice, carol] = (await people(2)) as [Device, Device];
+  const { owner: bob, request, name, hide } = await workTogether(alice, carol);
+  const opened = await (await alice.messages()).openThread(request);
+  if (!opened.ok) throw new Error(String(opened.error));
+  const { id } = opened;
+  await bob.sync();
+  await hide();
+  await withOthers(alice, id, []);
+  await alice.say(id, "Who goes on with this?");
+  expect(await alice.shown(id)).toEqual(["+0 -1", "waiting: Who goes on with this?"]);
+
+  await name();
+  expect(await (await alice.messages()).openThread(request)).toEqual(opened);
+  await carol.sync();
+  await carol.say(id, "I do.");
+  for (const device of [alice, bob]) await device.sync();
+  expect((await alice.shown(id)).slice(1)).toEqual([
+    "sent: Who goes on with this?",
+    "+1 -0",
+    "received: I do.",
+  ]);
+  expect(await bob.states()).toEqual(["ended"]);
+});
+
+// `test:native` leaves it out by its name, as above.
+test("a moderator closes an account in a thread of two, and both write again after the reversal", async () => {
+  const key = crypto.generateStaffKey();
+  const env = {
+    WS_STAFF_FIRST_OWNER_KEY: key.verifyingKeyText,
+    WS_TEST_HUB_VOICES: "yes",
+    WS_TEST_HUB_PROVES_WEBSITES: "yes",
+  };
+  const staffed = await startHub({ ...withHandlers, env });
+  const { rootKey: hubRootKey, firstOwner, url: baseUrl } = staffed;
+  const signer = key.staffSigner({ hubRootKey, staffId: firstOwner ?? "" });
+  const moderator = new StaffClient({ baseUrl, signer, allowCleartextSigning: true });
+  const [alice, carol] = [
+    new Device(await newAccount(crypto, staffed), staffed),
+    new Device(await newAccount(crypto, staffed), staffed),
+  ];
+  await alice.sync();
+  const { owner: bob, request } = await workTogether(alice, carol, staffed);
+  const opened = await (await bob.messages()).openThread(request);
+  if (!opened.ok) throw new Error(String(opened.error));
+  const { id } = opened;
+  await alice.sync();
+  await alice.say(id, "I know where you live.");
+  await bob.sync();
+  const { accountText } = alice.session;
+  await bob.report(id, accountText, await bob.lines(id));
+  const case_id = done(await moderator.cases()).cases[0]?.case_id ?? "";
+  const decided = await moderator.decide(case_id, {
+    outcome: "warned",
+    ground: "illegal",
+    law: "§ 241 StGB",
+    messages: [0],
+    close_account: "grave",
+    explanation: "A threat.",
+  });
+  done(decided);
+
+  // The leaf goes even while the hub does not say who belongs to the thread.
+  bob.fetch = async (input, init) =>
+    String(input).endsWith("/thread") ? problem(503, "unavailable") : globalThis.fetch(input, init);
+  bob.stop();
+  await withOthers(bob, id, []);
+  bob.fetch = undefined;
+  bob.stop();
+  await bob.say(id, "Are you there?");
+  expect(await bob.states()).toEqual(["open"]);
+  expect((await bob.shown(id)).at(-1)).toBe("waiting: Are you there?");
+  // What was written before can still be reported.
+  const [threat] = await bob.lines(id);
+  if (threat === undefined) throw new Error("no line");
+  expect((await bob.messages()).reported([threat])).toHaveLength(1);
+
+  const complaint = { case_id, explanation: "It was a quote." };
+  done(await clientOf(staffed, alice.session).post("/moderation/complaints", { body: complaint }));
+  const [open] = done(await moderator.complaints()).complaints;
+  const reversal = { outcome: "reversed", reasons: "It was a quote." } as const;
+  done(await moderator.decideComplaint(open?.complaint_id ?? "", reversal));
+  expect(await (await bob.messages()).openThread(request)).toEqual(opened);
+  await withOthers(bob, id, [accountText]);
+  await alice.sync();
+  await alice.say(id, "I am back.");
+  await bob.sync();
+  expect((await alice.shown(id)).slice(-2)).toEqual([
+    "received: Are you there?",
+    "sent: I am back.",
+  ]);
+  expect((await bob.shown(id)).at(-1)).toBe("received: I am back.");
 });
 
 test("a group that did not reach the hub is started once", async () => {

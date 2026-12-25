@@ -24,8 +24,10 @@ pub mod payments;
 
 pub use ws_process::{connect, init_logging, listen_for_shutdown};
 
+use std::sync::Arc;
+
 use sqlx::PgPool;
-use ws_core::{AppState, ModuleRegistry};
+use ws_core::{Agreements, AppState, ModuleRegistry, PartsMoney};
 
 use crate::legal::LegalTexts;
 
@@ -105,12 +107,12 @@ pub fn handler_state(pool: PgPool) -> AppState {
         .with_published_posts(published_posts())
         .with_published_stories(published_stories())
         .with_manifest_users(ws_stories::ChainedManifestUsers::new(
-            ws_posts::PostsManifests,
+            ws_collaborations::DraftManifests(ws_posts::PostsManifests),
             ws_identity::IdentityDirectory::new(),
         ))
         .with_content_cases(ws_moderation::Cases)
         .with_media_delisting(ws_media::Delister(ws_stories::ChainedManifestUsers::new(
-            ws_posts::PostsManifests,
+            ws_collaborations::DraftManifests(ws_posts::PostsManifests),
             ws_identity::IdentityDirectory::new(),
         )))
         .with_published_organisations(ws_organisations::OrganisationRecords(Box::new(
@@ -127,6 +129,20 @@ pub fn handler_state(pool: PgPool) -> AppState {
             ws_identity::IdentityDirectory::new(),
         )))
         .with_pages(ws_projects::ProjectPages(Box::new(ws_organisations::Roles)))
+        .with_extension(agreements())
+        .with_extension(parts_money())
+}
+
+/// The collaborations module's signed terms. The hub and its worker both hear
+/// of charges, and take none for a part without them.
+pub fn agreements() -> Agreements {
+    let clock = ws_identity::IdentityDirectory::new();
+    Agreements(Arc::new(ws_collaborations::SignedParts(clock)))
+}
+
+/// The payments module's money of the parts.
+pub fn parts_money() -> PartsMoney {
+    PartsMoney(Arc::new(ws_payments::PartPayments))
 }
 
 /// [`handler_state`] with what the settings of both processes hold: the
@@ -189,6 +205,15 @@ mod tests {
     async fn the_handlers_can_ask_about_blocks() {
         let pool = PgPool::connect_lazy_with(PgConnectOptions::new());
         assert!(super::handler_state(pool).block_check().is_some());
+    }
+
+    /// Without them, a charge for a part waits, and what it holds never moves.
+    #[tokio::test]
+    async fn the_worker_knows_the_terms_and_the_money_of_a_part() {
+        let pool = PgPool::connect_lazy_with(PgConnectOptions::new());
+        let state = super::handler_state(pool);
+        assert!(state.extension::<ws_core::Agreements>().is_some());
+        assert!(state.extension::<ws_core::PartsMoney>().is_some());
     }
 
     /// Without them, no push for something new goes out.

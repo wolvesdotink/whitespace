@@ -18,8 +18,8 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 use support::*;
 use ws_protocol::post::{DirectoryAnswers, KeyStatus, PublishCode};
-use ws_protocol::terms::{Side, SignedTerms, Terms, TermsFields, TermsSignature};
-use ws_protocol::{AccountId, ContentId, Error, KeyId, StructureType, UnixTime};
+use ws_protocol::terms::{Payment, Side, SignedTerms, Terms, TermsFields, TermsSignature};
+use ws_protocol::{AccountId, ContentId, Error, Extension, KeyId, StructureType, UnixTime};
 
 const VECTOR_FILE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -101,6 +101,13 @@ fn terms() -> T {
         extensions: vec![0],
         trailing: Vec::new(),
     }
+}
+
+/// An extension list with the prices of the parts, which the side `payer` pays.
+fn priced(payer: u8, rate: u16, prices: &[u32]) -> Vec<u8> {
+    let prices: Vec<u8> = prices.iter().flat_map(|p| p.to_be_bytes()).collect();
+    let value = [&[payer][..], &rate.to_be_bytes(), &prices].concat();
+    [&[1, 0, 2][..], &string(&value)].concat()
 }
 
 fn with(f: impl Fn(&mut T)) -> Vec<u8> {
@@ -198,6 +205,11 @@ fn cases() -> Vec<Case> {
             t.agreed = "ä".repeat(2000).into();
             t.parts = vec![(1, 2, "ä".repeat(500).into()); 10];
         }), OK),
+        case("priced", "The first side pays 500 euros for the first part, of which the platform keeps 5 percent.", with(|t| t.extensions = priced(1, 500, &[50_000, 0])), OK),
+        case("prices-at-limits", "A part at the lowest price and one at the highest, and all of it goes to the platform.", with(|t| {
+            t.parts[1].1 = 2;
+            t.extensions = priced(1, 10_000, &[1000, 200_000]);
+        }), OK),
         signed("signed-at-skew", "Signed 300 seconds after now, the most the skew allows.", sign(payload("account", 1, NOW + 300, &plain), "creator"), OK),
         Case { directory: ("creator", "account", Some(NOW + 1)), ..signed("revoked-after-receipt", "The key was revoked one second after the receipt.", sign(payload("account", 1, NOW, &plain), "creator"), OK) },
 
@@ -206,6 +218,8 @@ fn cases() -> Vec<Case> {
         refused("answer-too-long", "Fifteen days to answer a draft.", with(|t| t.numbers.0 = 15), OutOfRange),
         refused("too-many-rounds", "Six rounds of changes.", with(|t| t.numbers.1 = 6), OutOfRange),
         refused("public-too-long", "366 days public.", with(|t| t.numbers.2 = 366), OutOfRange),
+        refused("price-too-low", "A part for 9.99 euros.", with(|t| t.extensions = priced(1, 500, &[999, 0])), OutOfRange),
+        refused("price-too-high", "A part for 2000.01 euros.", with(|t| t.extensions = priced(1, 500, &[200_001, 0])), OutOfRange),
         refused("title-too-long", "A title of 61 grapheme clusters.", with(|t| t.title = "ä".repeat(61).into()), TooLong),
         refused("title-of-two-lines", "A line break in the title.", with(|t| t.title = "Hafen\nNacht".into()), InvalidFormat),
         refused("agreed-too-long", "2001 grapheme clusters in what else is agreed.", with(|t| t.agreed = "ä".repeat(2001).into()), TooLong),
@@ -227,7 +241,13 @@ fn cases() -> Vec<Case> {
         bad("part-kind-unknown", "A part of the kind 3.", with(|t| t.parts[0].0 = 3), Malformed),
         bad("part-side-unknown", "A part that the side 0 delivers.", with(|t| t.parts[0].1 = 0), Malformed),
         bad("part-empty", "A part that shows nothing.", with(|t| t.parts[1].2.clear()), Malformed),
-        bad("price", "The critical extension 2, reserved for prices.", with(|t| t.extensions = vec![1, 0, 2, 0, 1, b'x']), UnknownCriticalExtension),
+        bad("critical-extension", "The unknown critical extension 4.", with(|t| t.extensions = vec![1, 0, 4, 0, 1, b'x']), UnknownCriticalExtension),
+        bad("payer-unknown", "The side 3 pays.", with(|t| t.extensions = priced(3, 500, &[50_000, 0])), Malformed),
+        bad("payer-delivers", "The side that pays delivers the part with the price.", with(|t| t.extensions = priced(2, 500, &[50_000, 0])), Malformed),
+        bad("commission-above-the-whole", "A commission of 100.01 percent.", with(|t| t.extensions = priced(1, 10_001, &[50_000, 0])), Malformed),
+        bad("no-price", "Prices of which none is above 0.", with(|t| t.extensions = priced(1, 500, &[0, 0])), Malformed),
+        bad("price-missing", "One price for two parts.", with(|t| t.extensions = priced(1, 500, &[50_000])), Malformed),
+        bad("price-beyond-parts", "Three prices for two parts.", with(|t| t.extensions = priced(1, 500, &[50_000, 0, 0])), Malformed),
         bad("terms-trailing", "A byte after the terms, within their length.", with(|t| t.trailing.push(0)), Malformed),
 
         signed("signature-version", "A signature of version 2.", sign([&[2], &payload("account", 1, NOW, &plain)[1..]].concat(), "creator"), Err(UnknownVersion)),
@@ -293,7 +313,12 @@ fn contents(signature: &TermsSignature) -> Value {
                 "by": part.by.code(),
                 "last_day": part.last_day,
                 "shows": part.shows,
+                "price": part.price,
             })).collect::<Vec<_>>(),
+            "payment": f.payment.map(|payment| json!({
+                "payer": payment.payer.code(),
+                "commission_rate": payment.commission_rate,
+            })),
             "extensions": extensions
                 .map(|e| json!({ "type": e.kind(), "value": hex(e.value()) }))
                 .collect::<Vec<_>>(),
@@ -380,7 +405,9 @@ fn terms_that_nobody_could_read_cannot_be_made() {
             .fields()
             .clone();
         change(&mut fields);
-        Terms::new(fields).map(|_| ())
+        let terms = Terms::new(fields)?;
+        assert_eq!(Terms::from_bytes(terms.as_bytes()).as_ref(), Ok(&terms));
+        Ok(())
     };
     assert_eq!(made(|f| f.parts = vec![f.parts[0].clone(); 10]), Ok(()));
     let eleven = made(|f| f.parts = vec![f.parts[0].clone(); 11]);
@@ -389,6 +416,26 @@ fn terms_that_nobody_could_read_cannot_be_made() {
     let agreed = made(|f| f.agreed.push('\u{202e}'));
     let part = made(|f| f.parts[1].shows.push('\u{202e}'));
     assert_eq!([title, agreed, part], [Err(Error::Malformed); 3]);
+    // A price of nothing, and one that nobody pays, would be gone when read.
+    let nothing = made(|f| {
+        (f.parts[0].price, f.parts[1].price) = (Some(0), Some(5000));
+        f.payment = Some(Payment {
+            payer: Side::First,
+            commission_rate: 500,
+        });
+        f.parts[1].by = Side::Second;
+    });
+    let beside = made(|f| {
+        f.parts[0].price = Some(5000);
+        f.payment = Some(Payment {
+            payer: Side::First,
+            commission_rate: 500,
+        });
+        f.extensions = vec![Extension::new(3, b"x").unwrap()];
+    });
+    assert_eq!(beside, Ok(()));
+    let nobody = made(|f| f.parts[0].price = Some(5000));
+    assert_eq!([nothing, nobody], [Err(Error::Malformed); 2]);
 }
 
 /// Terms with any texts and numbers that the format allows.
@@ -397,7 +444,10 @@ fn any_terms() -> impl Strategy<Value = Vec<u8>> {
     let numbers = (any::<u8>(), any::<u8>(), any::<u16>(), 0..=1u8);
     let texts = ("[a-zäöü]{1,40}", "[a-z \n]{0,40}");
     let parts = prop::collection::vec(part, 1..=10);
-    (1u32.., 1..=2u8, numbers, texts, parts).prop_map(|(number, owner, numbers, texts, parts)| {
+    // Whoever does not pay gets the price for each of their parts.
+    let paid = prop::option::of((1..=2u8, 0..=10_000u16, 1u32..));
+    let all = (1u32.., 1..=2u8, numbers, texts, parts, paid);
+    all.prop_map(|(number, owner, numbers, texts, parts, paid)| {
         with(|t| {
             (t.number, t.owner, t.numbers) = (number, owner, numbers);
             (t.title, t.agreed) = (texts.0.clone().into(), texts.1.clone().into());
@@ -405,6 +455,15 @@ fn any_terms() -> impl Strategy<Value = Vec<u8>> {
             t.parts = parts
                 .map(|(kind, by, shows)| (kind, by, shows.into()))
                 .collect();
+            let Some((payer, rate, price)) = paid else {
+                return;
+            };
+            let prices = t.parts.iter();
+            let prices = prices.map(|(_, by, _)| if *by == payer { 0 } else { price });
+            let prices: Vec<u32> = prices.collect();
+            if prices.contains(&price) {
+                t.extensions = priced(payer, rate, &prices);
+            }
         })
     })
 }

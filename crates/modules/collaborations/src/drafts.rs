@@ -1,0 +1,700 @@
+//! The drafts of the parts of terms that hold.
+//!
+//! A part is known by its words and not by its place in the terms, so a new
+//! version that keeps it keeps its drafts, and one that changes a word of it has
+//! another part.
+
+use std::collections::HashMap;
+
+use sqlx::PgConnection;
+use ws_core::{
+    ActingRole, AppState, CollaborationChange, CollaborationDrafts, DraftStanding, LookupError,
+    LookupFuture, ManifestReleased, ManifestUse, ManifestUsers, ShowsImage, SignedAnswers,
+    SignedRequest, Standing, begin_write, hex, publish,
+};
+use ws_crypto::ContentHash;
+use ws_protocol::story::SignedStory;
+use ws_protocol::terms::{Part, Side, Terms};
+use ws_protocol::{AccountId, ContentId, Error, KeyId, UnixTime};
+
+use crate::answers::Answer;
+use crate::error::{Code, Failure, unverified};
+use crate::moderation::lookup;
+use crate::parts;
+use crate::store::{Others, id, published, reading};
+use crate::submitted::Submitted;
+use crate::terms::{Party, changed, last_day_passed, read_side, stored, versions};
+
+/// The seconds of a day of the hub clock.
+pub(crate) const DAY: u64 = 86_400;
+const DAY_STAMP: i64 = 86_400;
+
+/// Which part of the terms: its words, and which one of several with the same
+/// words, from 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct PartKey {
+    pub(crate) words: [u8; 32],
+    pub(crate) nth: i16,
+}
+
+/// The keys of the parts of `terms`, in their order.
+pub(crate) fn keys(terms: &Terms) -> Vec<PartKey> {
+    let mut seen = HashMap::<[u8; 32], i16>::new();
+    let key = |part: &Part| {
+        let mut words = vec![part.kind.code(), part.by.code()];
+        words.extend(part.last_day.to_be_bytes());
+        words.extend(part.shows.as_bytes());
+        let words = *ContentHash::of(&words).as_bytes();
+        let next = seen.entry(words).or_default();
+        let nth = *next;
+        *next = next.saturating_add(1);
+        PartKey { words, nth }
+    };
+    terms.fields().parts.iter().map(key).collect()
+}
+
+fn part_not_found() -> Failure {
+    Failure::refuse(
+        Code::PartNotFound,
+        "The terms that hold have no such part for the caller to deliver.",
+    )
+}
+
+fn used() -> Failure {
+    Failure::refuse(
+        Code::DraftUsed,
+        "This is public already, or the draft of another part.",
+    )
+}
+
+pub(crate) fn stamp(at: UnixTime) -> Result<i64, Failure> {
+    i64::try_from(at.as_secs()).map_err(|_| Failure::Internal("the hub clock is out of range"))
+}
+
+/// The side of the caller submits `content` for the part `part` of the version
+/// `number`, which holds. Returns whether the draft is new: a repeat finds it.
+pub(crate) async fn submit(
+    state: &AppState,
+    signed: &SignedRequest,
+    request: &[u8; 16],
+    (number, part): (u32, usize),
+    content: &Submitted,
+) -> Result<bool, Failure> {
+    // First, since a retry can come when a story is too old to pass again.
+    if submitted_before(state, signed, request, &content.id()).await? {
+        return Ok(false);
+    }
+    let passed_at = content.check(state, signed).await?;
+    let (account, manifest) = content.names()?;
+    let mut tx = begin_write(state.pool()).await?;
+    // Before the accounts, as a publication locks it. From here to the commit
+    // nobody deletes the manifest, and after it the draft names it.
+    if let Some(manifest) = &manifest {
+        let records = state
+            .manifest_records()
+            .ok_or(Failure::Internal("the app has no manifest records"))?;
+        let receipt = records.lock_manifest(&mut tx, manifest).await?;
+        if receipt.is_none_or(|receipt| receipt.is_deleted()) {
+            // It went since the check, which says so when asked again.
+            return Err(Failure::Busy);
+        }
+    }
+    // So that what follows a deletion of the mentioned account finds the draft.
+    if let Some(opening) = content.mention() {
+        let standing = Others::of(state)?.standing;
+        let account = [opening.account()];
+        let mentioned = standing.lock_standing(&mut tx, &account).await?;
+        if mentioned.contains(&Standing::Deleted) {
+            return Err(Failure::Busy);
+        }
+    }
+    let mut party = Party::on(tx, state, signed, request).await?;
+    let content_id = content.id().to_bytes();
+    let earlier: Option<([u8; 16], i16)> =
+        sqlx::query_as("SELECT request, side FROM collaborations.drafts WHERE content_id = $1")
+            .bind(&content_id[..])
+            .fetch_optional(&mut *party.tx)
+            .await?;
+    let side = i16::from(party.side.code());
+    let now = match (earlier, passed_at) {
+        (Some(earlier), _) if earlier == (*request, side) => return Ok(false),
+        (None, Some(passed_at)) => passed_at,
+        _ => return Err(used()),
+    };
+    let (held, terms) = party.held().await?.ok_or_else(changed)?;
+    if held != number {
+        return Err(changed());
+    }
+    let key = keys(&terms).get(part).copied();
+    let agreed = terms.fields().parts.get(part);
+    let agreed = agreed.filter(|part| part.kind == content.kind() && part.by == party.side);
+    let (key, agreed) = key.zip(agreed).ok_or_else(part_not_found)?;
+    if account != party.account() {
+        return Err(unverified(Error::WrongAccount));
+    }
+    if u64::from(agreed.last_day) < now.as_secs() / DAY {
+        return Err(last_day_passed());
+    }
+    if agreed.price.is_some() && !content.is_labelled()? {
+        return Err(Failure::refuse(
+            Code::MissingPartnershipLabel,
+            "This part has a price, so what it shows carries the paid-partnership label.",
+        ));
+    }
+    let newest: Option<(i32, bool, bool)> = sqlx::query_as(
+        "SELECT number, answer IS NULL AND envelope IS NOT NULL, live_at IS NOT NULL FROM collaborations.drafts
+         WHERE request = $1 AND part = $2 AND nth = $3 ORDER BY number DESC LIMIT 1",
+    )
+    .bind(&request[..])
+    .bind(&key.words[..])
+    .bind(key.nth)
+    .fetch_optional(&mut *party.tx)
+    .await?;
+    if let Some((.., true)) = newest {
+        return Err(Failure::refuse(Code::PartLive, "This part is live."));
+    }
+    if let Some((_, true, _)) = newest {
+        return Err(Failure::refuse(
+            Code::DraftWaits,
+            "A draft of this part waits for the answer of the other side.",
+        ));
+    }
+    let answer_days = u64::from(terms.fields().answer_days);
+    let answer_by = now.saturating_add(answer_days.saturating_mul(DAY));
+    let stored = sqlx::query(
+        "INSERT INTO collaborations.drafts
+             (content_id, request, part, nth, number, side, last_day, envelope, manifest_id,
+              submitted_at, answer_by, due_at, kind, mention)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11 - $12, $13, $14)
+         ON CONFLICT (content_id) DO NOTHING",
+    )
+    .bind(&content_id[..])
+    .bind(&request[..])
+    .bind(&key.words[..])
+    .bind(key.nth)
+    .bind(newest.map_or(0, |(number, ..)| number).saturating_add(1))
+    .bind(side)
+    .bind(i64::from(agreed.last_day))
+    .bind(content.as_bytes())
+    .bind(manifest.map(|id| id.to_bytes().to_vec()))
+    .bind(stamp(now)?)
+    .bind(stamp(answer_by)?)
+    .bind(DAY_STAMP)
+    .bind(i16::from(content.kind().code()))
+    .bind(content.mention().map(|opening| opening.to_bytes().to_vec()))
+    .execute(&mut *party.tx)
+    .await?;
+    if stored.rows_affected() == 0 {
+        return Err(used());
+    }
+    let earlier = release_earlier(&mut party.tx, request, &key, &content_id);
+    for earlier in earlier
+        .await?
+        .into_iter()
+        .filter(|id| Some(id) != manifest.as_ref())
+    {
+        let event = ManifestReleased {
+            manifest_id: earlier.to_text(),
+            account: hex(account.as_bytes()),
+        };
+        published(publish(&mut party.tx, &event).await)?;
+    }
+    let clock = party.directory;
+    clock.hub_clock_at_least(&mut party.tx, now).await?;
+    party.commit(CollaborationChange::DraftSubmitted).await?;
+    Ok(true)
+}
+
+/// Whether the side that `signed` acts for submitted the draft `content` for
+/// `request`. Whoever is no side learns nothing.
+async fn submitted_before(
+    state: &AppState,
+    signed: &SignedRequest,
+    request: &[u8; 16],
+    content: &ContentId,
+) -> Result<bool, Failure> {
+    let standing = Others::of(state)?.standing;
+    let (mut tx, account) = reading(state, signed).await?;
+    let versions = versions(&mut tx, standing, &account, request, false).await?;
+    let found: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM collaborations.drafts
+                        WHERE content_id = $1 AND request = $2 AND side = $3)",
+    )
+    .bind(&content.to_bytes()[..])
+    .bind(&request[..])
+    .bind(i16::from(versions.side.code()))
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(found)
+}
+
+/// Forgets the posts of the drafts of a part before `newest`, which takes their
+/// place. Returns the manifests they named.
+async fn release_earlier(
+    conn: &mut PgConnection,
+    request: &[u8; 16],
+    key: &PartKey,
+    newest: &[u8],
+) -> Result<Vec<ContentId>, Failure> {
+    let manifests: Vec<Option<Vec<u8>>> = sqlx::query_scalar(
+        "UPDATE collaborations.drafts d SET envelope = NULL, manifest_id = NULL, mention = NULL
+         FROM (SELECT content_id, manifest_id FROM collaborations.drafts
+               WHERE request = $1 AND part = $2 AND nth = $3 AND content_id <> $4
+                 AND envelope IS NOT NULL) before
+         WHERE d.content_id = before.content_id RETURNING before.manifest_id",
+    )
+    .bind(&request[..])
+    .bind(&key.words[..])
+    .bind(key.nth)
+    .bind(newest)
+    .fetch_all(conn)
+    .await?;
+    manifests.iter().flatten().map(|id| read_id(id)).collect()
+}
+
+/// One draft as both sides read it.
+pub(crate) struct Draft {
+    pub(crate) id: ContentId,
+    pub(crate) submitted_at: i64,
+    pub(crate) answer_by: i64,
+    /// What the other side said, and when.
+    pub(crate) answer: Option<(Answer, i64)>,
+    /// The words beside a wish for changes, unless their writer is gone.
+    pub(crate) note: Option<String>,
+    /// When it went live.
+    pub(crate) live_at: Option<i64>,
+}
+
+/// The columns of a [`Draft`].
+type DraftRow = (
+    Vec<u8>,
+    i64,
+    i64,
+    Option<i16>,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+);
+
+impl Draft {
+    fn from_row(row: DraftRow) -> Result<Self, Failure> {
+        let (id, submitted_at, answer_by, answer, answered_at, note, live_at) = row;
+        let answer = answer.map(Answer::from_row).transpose()?;
+        Ok(Self {
+            id: read_id(&id)?,
+            submitted_at,
+            answer_by,
+            answer: answer.zip(answered_at),
+            note,
+            live_at,
+        })
+    }
+}
+
+/// The parts of the terms that hold, each with its drafts.
+pub(crate) struct Parts {
+    /// The number of the version that holds.
+    pub(crate) number: u32,
+    /// In the order of the terms, each with its drafts, the newest first.
+    pub(crate) drafts: Vec<Vec<Draft>>,
+}
+
+/// The parts of `request` for the side that `signed` acts for, or `None`
+/// without terms that hold. Of a request that a decision withholds nobody
+/// reads drafts, and those of a
+/// side that the hub deleted are gone at once.
+pub(crate) async fn read(
+    state: &AppState,
+    signed: &SignedRequest,
+    request: &[u8; 16],
+) -> Result<Option<Parts>, Failure> {
+    let standing = Others::of(state)?.standing;
+    let (mut tx, account) = reading(state, signed).await?;
+    let versions = versions(&mut tx, standing, &account, request, false).await?;
+    let holds = versions.versions.iter();
+    let holds = holds.clone().find(|v| versions.holds == Some(v.number));
+    let Some(version) = holds else {
+        return Ok(None);
+    };
+    let mut drafts = if versions.removed {
+        HashMap::new()
+    } else {
+        let only = versions.other_gone.then_some(versions.side);
+        drafts_of(&mut tx, request, only).await?
+    };
+    let keys = keys(&stored(&version.terms)?).into_iter();
+    Ok(Some(Parts {
+        number: version.number,
+        drafts: keys
+            .map(|key| drafts.remove(&key).unwrap_or_default())
+            .collect(),
+    }))
+}
+
+/// The columns of a [`PartKey`], then those of a [`Draft`].
+type Row = (
+    [u8; 32],
+    i16,
+    Vec<u8>,
+    i64,
+    i64,
+    Option<i16>,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+);
+
+/// The drafts of `request` by their part, the newest first. With `only`, those
+/// of one side, whose other side is gone with its notes.
+async fn drafts_of(
+    conn: &mut PgConnection,
+    request: &[u8; 16],
+    only: Option<Side>,
+) -> Result<HashMap<PartKey, Vec<Draft>>, Failure> {
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT part, nth, content_id, submitted_at, answer_by, answer, answered_at,
+                CASE WHEN $2::smallint IS NULL THEN note END AS note, live_at
+         FROM collaborations.drafts
+         WHERE request = $1 AND ($2::smallint IS NULL OR side = $2) ORDER BY number DESC",
+    )
+    .bind(&request[..])
+    .bind(only.map(|side| i16::from(side.code())))
+    .fetch_all(conn)
+    .await?;
+    let mut drafts = HashMap::<PartKey, Vec<Draft>>::new();
+    for (words, nth, id, submitted_at, answer_by, answer, answered_at, note, live) in rows {
+        let draft =
+            Draft::from_row((id, submitted_at, answer_by, answer, answered_at, note, live))?;
+        let key = PartKey { words, nth };
+        drafts.entry(key).or_default().push(draft);
+    }
+    Ok(drafts)
+}
+
+/// The manifest of a draft as the hub holds it.
+pub(crate) struct DraftManifest {
+    pub(crate) envelope: Vec<u8>,
+    pub(crate) received_at: i64,
+    /// Those of its objects that nobody shows.
+    pub(crate) delisted: Vec<ContentId>,
+}
+
+/// A draft with what a viewer verifies it with.
+pub(crate) struct Whole {
+    pub(crate) content: Submitted,
+    pub(crate) submitted_at: i64,
+    pub(crate) manifest: Option<DraftManifest>,
+    pub(crate) directory: SignedAnswers,
+}
+
+/// The side, the kind, the envelope, the mention, the time and the manifest of a
+/// [`Whole`].
+type WholeRow = (i16, i16, Vec<u8>, Option<Vec<u8>>, i64, Option<Vec<u8>>);
+
+fn draft_not_found() -> Failure {
+    Failure::refuse(
+        Code::DraftNotFound,
+        "The request has no such draft that the caller reads.",
+    )
+}
+
+/// The draft `draft` of `request` for the side that `signed` acts for, by the
+/// rules of [`read`].
+pub(crate) async fn read_one(
+    state: &AppState,
+    signed: &SignedRequest,
+    request: &[u8; 16],
+    draft: &ContentId,
+) -> Result<Whole, Failure> {
+    let standing = Others::of(state)?.standing;
+    let (mut tx, account) = reading(state, signed).await?;
+    let versions = versions(&mut tx, standing, &account, request, false).await?;
+    let only = versions.other_gone.then(|| i16::from(versions.side.code()));
+    let row: Option<WholeRow> = sqlx::query_as(
+        "SELECT side, kind, envelope, mention, submitted_at, manifest_id FROM collaborations.drafts
+         WHERE content_id = $1 AND request = $2 AND envelope IS NOT NULL
+           AND ($3::smallint IS NULL OR side = $3)",
+    )
+    .bind(&draft.to_bytes()[..])
+    .bind(&request[..])
+    .bind(only)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let row = row.filter(|_| !versions.removed);
+    let row = row.ok_or_else(draft_not_found)?;
+    let (side, kind, envelope, mention, submitted_at, manifest) = row;
+    let content = Submitted::stored(kind, &envelope, mention.as_deref())?;
+    let mut signers = vec![content.signer()];
+    let mut found = None;
+    if let Some(id) = manifest {
+        let id = read_id(&id)?;
+        let own = read_side(side)? == versions.side;
+        let (manifest, signer) = manifest_of(state, &mut tx, &id, own).await?;
+        signers.push(signer);
+        found = Some(manifest);
+    }
+    tx.commit().await?;
+    let hub = state
+        .hub_directory()
+        .ok_or(Failure::Internal("the app has no hub directory"))?;
+    Ok(Whole {
+        content,
+        submitted_at,
+        manifest: found,
+        directory: hub.answers(state, &signers, &[]).await?,
+    })
+}
+
+/// The manifest `id` of a draft, and the key that signed it. For the other side
+/// a picture that a list of known pictures knows is delisted: the hub would
+/// withhold the published post for it.
+async fn manifest_of(
+    state: &AppState,
+    conn: &mut PgConnection,
+    id: &ContentId,
+    own: bool,
+) -> Result<(DraftManifest, KeyId), Failure> {
+    let records = state
+        .manifest_records()
+        .ok_or(Failure::Internal("the app has no manifest records"))?;
+    let ids = std::slice::from_ref(id);
+    let receipt = records.manifests(conn, ids).await?.pop();
+    let missing = Failure::Internal("the manifest of a draft is gone");
+    let (_, receipt) = receipt.ok_or(missing)?;
+    let envelope = receipt.envelope;
+    let envelope = envelope.ok_or(Failure::Internal("the manifest of a draft is deleted"))?;
+    let delisted = records.delisted(conn, ids).await?;
+    let mut delisted: Vec<_> = delisted.into_iter().map(|(_, object)| object).collect();
+    if !own {
+        let known = records.matched_images(conn, id).await?;
+        delisted.extend(known.into_iter().map(|picture| picture.content_id));
+    }
+    let manifest = DraftManifest {
+        envelope,
+        received_at: stamp(receipt.received_at)?,
+        delisted,
+    };
+    Ok((manifest, receipt.signer))
+}
+
+/// The module's [`CollaborationDrafts`], for the app state.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DraftRecords;
+
+impl CollaborationDrafts for DraftRecords {
+    fn lock_draft<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        content: &'a ContentId,
+    ) -> LookupFuture<'a, DraftStanding> {
+        Box::pin(async move { parts::lock_draft(conn, content).await.map_err(lookup) })
+    }
+
+    fn lock_story<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story: &'a SignedStory,
+        mentioned: Option<&'a AccountId>,
+        draft: Option<&'a ContentId>,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let may = parts::lock_story(conn, story, mentioned, draft);
+            may.await.map_err(lookup)
+        })
+    }
+
+    fn draft_went_live<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        content: &'a ContentId,
+        at: UnixTime,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move { parts::went_live(conn, content, at).await.map_err(lookup) })
+    }
+
+    fn has_open_part<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+        account: Option<&'a AccountId>,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let open = parts::has_open_part(state, conn, project, account);
+            open.await.map_err(lookup)
+        })
+    }
+
+    fn draft_author<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        content: &'a ContentId,
+        person: &'a AccountId,
+    ) -> LookupFuture<'a, Option<AccountId>> {
+        Box::pin(async move {
+            let row: Option<([u8; 16], [u8; 16], i16)> = sqlx::query_as(
+                "SELECT r.sender, r.recipient, d.side
+                 FROM collaborations.drafts d JOIN collaborations.requests r ON r.id = d.request
+                 WHERE d.content_id = $1 AND d.envelope IS NOT NULL AND r.removed_by = '{}'",
+            )
+            .bind(&content.to_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+            let Some((sender, recipient, side)) = row else {
+                return Ok(None);
+            };
+            let sides = [sender, recipient].map(AccountId::from_bytes);
+            let [first, second] = sides;
+            let author = if side == 1 { first } else { second };
+            for side in sides {
+                let mut reads = side == *person;
+                if let (false, Some(roles)) = (reads, state.acts_for()) {
+                    let acts = roles.acts_for(conn, person, &side, ActingRole::Admin);
+                    reads = acts.await?;
+                }
+                if reads {
+                    return Ok(Some(author));
+                }
+            }
+            Ok(None)
+        })
+    }
+}
+
+/// A draft in the export of an account.
+pub(crate) struct Exported {
+    pub(crate) by: Side,
+    pub(crate) last_day: i32,
+    pub(crate) draft: Draft,
+    /// The signed post or story, if the account submitted it.
+    pub(crate) envelope: Option<Vec<u8>>,
+    /// The opening of whom that story mentions.
+    pub(crate) mention: Option<Vec<u8>>,
+}
+
+/// The columns of an [`Exported`].
+type ExportedRow = (
+    i16,
+    i32,
+    Option<Vec<u8>>,
+    Vec<u8>,
+    i64,
+    i64,
+    Option<i16>,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+    Option<Vec<u8>>,
+);
+
+/// The drafts of `request` for the export of `account`, the oldest first: all
+/// it submitted, and those of the other side. If a decision withholds the
+/// request, only those of the other side that the account wrote a note to, and
+/// no note of the other side.
+pub(crate) async fn exported(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    request: &[u8; 16],
+) -> Result<Vec<Exported>, Failure> {
+    let rows: Vec<ExportedRow> = sqlx::query_as(
+        "SELECT d.side, d.last_day, CASE WHEN own.side = d.side THEN d.envelope END,
+                d.content_id, d.submitted_at, d.answer_by, d.answer, d.answered_at,
+                CASE WHEN own.side <> d.side OR r.removed_by = '{}' THEN d.note END, d.live_at,
+                CASE WHEN own.side = d.side THEN d.mention END
+         FROM collaborations.requests r
+         CROSS JOIN LATERAL (SELECT CASE WHEN r.sender = $2 THEN 1 ELSE 2 END AS side) own
+         JOIN collaborations.drafts d ON d.request = r.id
+         WHERE r.id = $1 AND (own.side = d.side OR r.removed_by = '{}' OR d.note IS NOT NULL)
+         ORDER BY d.submitted_at, d.content_id",
+    )
+    .bind(&request[..])
+    .bind(id(account))
+    .fetch_all(conn)
+    .await?;
+    let read = |row: ExportedRow| {
+        let (
+            side,
+            last_day,
+            envelope,
+            id,
+            submitted_at,
+            answer_by,
+            answer,
+            at,
+            note,
+            live,
+            mention,
+        ) = row;
+        Ok(Exported {
+            by: read_side(side)?,
+            last_day,
+            draft: Draft::from_row((id, submitted_at, answer_by, answer, at, note, live))?,
+            envelope,
+            mention,
+        })
+    };
+    rows.into_iter().map(read).collect()
+}
+
+pub(crate) fn read_id(stored: &[u8]) -> Result<ContentId, Failure> {
+    ContentId::from_bytes(stored)
+        .map_err(|_| Failure::Internal("a stored content id does not parse"))
+}
+
+/// The module's word on top of `P`, the answers of the posts module, to the
+/// media module: a draft that the hub holds needs its manifest as a post does.
+/// The app wraps the posts module's answers in it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DraftManifests<P>(pub P);
+
+impl<P: ManifestUsers> ManifestUsers for DraftManifests<P> {
+    fn manifest_use<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, ManifestUse> {
+        Box::pin(async move {
+            let named: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM collaborations.drafts WHERE manifest_id = $1)",
+            )
+            .bind(&manifest_id.to_bytes()[..])
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(LookupError::Database)?;
+            if named {
+                return Ok(ManifestUse::Served);
+            }
+            self.0.manifest_use(conn, manifest_id).await
+        })
+    }
+
+    fn content_manifest<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        content_id: &'a ContentId,
+    ) -> LookupFuture<'a, Option<ContentId>> {
+        Box::pin(async move {
+            if let Some(manifest) = self.0.content_manifest(conn, content_id).await? {
+                return Ok(Some(manifest));
+            }
+            let found: Option<Option<Vec<u8>>> = sqlx::query_scalar(
+                "SELECT manifest_id FROM collaborations.drafts WHERE content_id = $1",
+            )
+            .bind(&content_id.to_bytes()[..])
+            .fetch_optional(conn)
+            .await?;
+            let id = found.flatten().map(|id| ContentId::from_bytes(&id));
+            let unread = |_| LookupError::Internal("a stored manifest id does not parse");
+            id.transpose().map_err(unread)
+        })
+    }
+
+    fn contents<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        manifest_id: &'a ContentId,
+    ) -> LookupFuture<'a, Vec<(ShowsImage, AccountId)>> {
+        self.0.contents(conn, manifest_id)
+    }
+}

@@ -296,6 +296,8 @@ export interface TermsPart {
   readonly lastDay: number;
   /** What it shows. */
   readonly shows: string;
+  /** What `payment.payer` pays for it, in euro cents, or `null` without a price. */
+  readonly price: number | null;
 }
 
 /** One version of the terms of a collaboration (collaborations protocol section 5). */
@@ -324,6 +326,39 @@ export interface CollaborationTerms {
   /** What else they agree on, may be empty. */
   readonly agreed: string;
   readonly parts: readonly TermsPart[];
+  /**
+   * Who pays for the parts with a price, and the platform's commission in
+   * hundredths of a percent of each price, rounded down to a whole cent. `null`
+   * if no part has a price.
+   */
+  readonly payment: { readonly payer: TermsSide; readonly commissionRate: number } | null;
+}
+
+/** What the checks of a draft share. The times are the hub's word. */
+interface GivenDraft {
+  readonly receivedAt: UnixSeconds;
+  /** The media manifest of a draft with media, decoded. */
+  readonly manifest?: { readonly envelope: Uint8Array; readonly receivedAt: UnixSeconds };
+  /** Key standing answers for the device keys that signed both. */
+  readonly standings: readonly Uint8Array[];
+  /** The side that delivers the part, 16 bytes. */
+  readonly account: Uint8Array;
+}
+
+/** What `ViewerState.verifyDraft` checks. */
+export interface DraftToVerify extends GivenDraft {
+  /** The post envelope, decoded. */
+  readonly post: Uint8Array;
+  readonly requestedPost: Uint8Array;
+}
+
+/** What `ViewerState.verifyStoryDraft` checks. */
+export interface StoryDraftToVerify extends GivenDraft {
+  /** The story envelope, decoded. */
+  readonly story: Uint8Array;
+  readonly requestedStory: Uint8Array;
+  /** What the hub serves to name the account it mentions, decoded. */
+  readonly mention?: Uint8Array;
 }
 
 /** What `ViewerState.verifyTerms` checks. */
@@ -375,6 +410,13 @@ export interface StoryDraft {
    * for the hub holds the name beside the story, so the hub can forget it.
    */
   readonly mention?: string;
+  /**
+   * Whether it is the draft of a part of a collaboration, which the other side
+   * approves. Then the manifest of its photo or video is one of `signManifest`,
+   * which lasts, so no hub publishes it. A text story has no manifest that tells
+   * a draft from a story that runs.
+   */
+  readonly forApproval?: boolean;
 }
 
 /** A signed story and the body of `PUT /stories/{story_id}`. */
@@ -746,15 +788,17 @@ function sideOf(code: number): TermsSide {
 function collaborationTerms(made: wasm.CollaborationTerms): CollaborationTerms {
   try {
     const parts = made.parts.map((part): TermsPart => {
-      const { kind, by, lastDay, shows } = part;
+      const { kind, by, lastDay, shows, price } = part;
       part.free();
       return Object.freeze({
         kind: kind === 1 ? "post" : "story",
         by: sideOf(by),
         lastDay,
         shows,
+        price: price ?? null,
       });
     });
+    const { payer, commissionRate } = made;
     return Object.freeze({
       termsIdText: made.termsIdText,
       requestText: made.requestText,
@@ -768,6 +812,10 @@ function collaborationTerms(made: wasm.CollaborationTerms): CollaborationTerms {
       title: made.title,
       agreed: made.agreed,
       parts: Object.freeze(parts),
+      payment:
+        payer === undefined || commissionRate === undefined
+          ? null
+          : Object.freeze({ payer: sideOf(payer), commissionRate }),
     });
   } finally {
     made.free();
@@ -988,6 +1036,7 @@ function withStoryDraft<T>(
   try {
     if (words !== undefined) made.setWords(wordsPlaces[words.place], wellFormed(words.text));
     if (mention !== undefined) made.setMention(fromHex(mention));
+    if (draft.forApproval === true) made.setForApproval();
     return use(made);
   } finally {
     made.free();
@@ -2121,6 +2170,55 @@ export class ViewerState {
   }
 
   /**
+   * Verifies the draft of a part of a collaboration (collaborations protocol
+   * section 10). Nobody published it, so `receivedAt` and `publishedAt` of the
+   * result are both the time the hub says it came. Pin the root key of
+   * `account` first.
+   */
+  verifyDraft(input: DraftToVerify): VerifiedPost {
+    const receivedAt = unixSeconds(input.receivedAt);
+    const manifestAt = input.manifest && unixSeconds(input.manifest.receivedAt);
+    const now = this.#now();
+    const made = call(() =>
+      this.#state.verifyDraft(
+        input.post,
+        input.manifest?.envelope,
+        manifestAt,
+        [...input.standings],
+        input.requestedPost,
+        input.account,
+        receivedAt,
+        now,
+      ),
+    );
+    return verifiedPost(this.#module, made);
+  }
+
+  /**
+   * As `verifyDraft` for a part that is a story. All three times of the result
+   * are the time the hub says it came: nobody published it, so it has no end.
+   */
+  verifyStoryDraft(input: StoryDraftToVerify): VerifiedStory {
+    const receivedAt = unixSeconds(input.receivedAt);
+    const manifestAt = input.manifest && unixSeconds(input.manifest.receivedAt);
+    const now = this.#now();
+    const made = call(() =>
+      this.#state.verifyStoryDraft(
+        input.story,
+        input.manifest?.envelope,
+        manifestAt,
+        [...input.standings],
+        input.requestedStory,
+        input.account,
+        input.mention,
+        receivedAt,
+        now,
+      ),
+    );
+    return verifiedStory(this.#module, made);
+  }
+
+  /**
    * Verifies the signature of one side under the terms the app shows
    * (collaborations protocol section 8). Pin the root key of `account` first.
    */
@@ -2537,7 +2635,6 @@ export class WhitespaceCrypto {
   /**
    * Reads one version of the terms of a collaboration from its exact bytes.
    * An app shows these fields, and nothing else the hub says about them.
-   * Terms with a price fail with `unknown_critical_extension`.
    */
   readTerms(terms: Uint8Array): CollaborationTerms {
     return collaborationTerms(call(() => this.#module.readTerms(terms)));

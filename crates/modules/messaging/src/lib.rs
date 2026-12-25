@@ -40,14 +40,16 @@ mod messages;
 mod queues;
 mod routes;
 mod store;
+mod threads;
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
-    AccountDeleted, AccountExport, AppState, CancellationToken, Delivery, DeviceRevoked, Migration,
-    Module, Subscription, Task, TaskExit,
+    AccountDeleted, AccountExport, AccountSuspended, AppState, CancellationToken, Delivery,
+    DeviceRevoked, Event, MemberChanged, Migration, Module, Subscription, Task, TaskExit,
+    ThreadPeopleChanged, parse_hex,
 };
 
 pub use error::Code;
@@ -115,6 +117,11 @@ impl Module for Messaging {
                 "group room",
                 include_str!("../migrations/0011_group_room.sql"),
             ),
+            Migration::new(
+                12,
+                "threads",
+                include_str!("../migrations/0012_threads.sql"),
+            ),
         ]
     }
 
@@ -123,7 +130,13 @@ impl Module for Messaging {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![erase_on_deletion(), end_on_revocation()]
+        vec![
+            erase_on_deletion(),
+            end_on_revocation(),
+            settle_on_change(),
+            settle_after::<MemberChanged>("settle_threads_of_a_member"),
+            settle_after::<AccountSuspended>("settle_threads_after_a_closing"),
+        ]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
@@ -131,7 +144,12 @@ impl Module for Messaging {
     }
 
     fn tasks(&self) -> Vec<Task> {
-        vec![Task::new("expire_entries", expire_entries)]
+        vec![
+            Task::new("expire_entries", expire_entries),
+            Task::every("settle_threads", EXPIRY_INTERVAL, |state| async move {
+                settle_threads_now(&state).await
+            }),
+        ]
     }
 }
 
@@ -149,6 +167,17 @@ const EXPIRY_INTERVAL: Duration = Duration::from_secs(3600);
 pub async fn expire_entries_now(state: &AppState) -> Result<(), String> {
     let expired = queues::expire(state).await;
     expired.map_err(|failure| failure.loggable())
+}
+
+/// One round of the task that takes out of every thread whoever belongs to it
+/// no more, also when no event told of it. The worker runs it every hour.
+///
+/// # Errors
+///
+/// A description fit for a log, which names no account and no group.
+pub async fn settle_threads_now(state: &AppState) -> Result<(), String> {
+    let settled = threads::settle_all(state).await;
+    settled.map_err(|failure| failure.loggable())
 }
 
 async fn expire_entries(state: AppState, shutdown: CancellationToken) -> TaskExit {
@@ -180,6 +209,33 @@ fn erase_on_deletion() -> Subscription {
             store::erase_account(state.pool(), &account).await?;
             let ended = groups::end_delivery(&state, &account, None).await;
             ended.map_err(|failure| failure.loggable().into())
+        },
+    )
+}
+
+/// Settles the threads of each account that an event names.
+fn settle_after<E: Event>(handler: &'static str) -> Subscription {
+    Subscription::new(
+        handler,
+        |state: AppState, delivery: Delivery<E>| async move {
+            for account in delivery.event.accounts() {
+                let settled = threads::settle_of(&state, &account).await;
+                settled.map_err(|failure| failure.loggable())?;
+            }
+            Ok(())
+        },
+    )
+}
+
+/// Settles the thread of a request whose people changed.
+fn settle_on_change() -> Subscription {
+    Subscription::new(
+        "settle_thread",
+        |state: AppState, delivery: Delivery<ThreadPeopleChanged>| async move {
+            let request = parse_hex(delivery.event.request.as_bytes());
+            let request = request.ok_or("the event names no request")?;
+            let settled = threads::settle_request(&state, &request).await;
+            settled.map_err(|failure| failure.loggable().into())
         },
     )
 }

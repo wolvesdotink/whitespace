@@ -7,17 +7,21 @@
 //! two sides. Whoever answers or withdraws holds the request alone.
 
 use serde::{Deserialize, Serialize};
+use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use ws_core::{
     AccountStanding, ActingRole, AppState, BlockCheck, CollaborationChange, CollaborationChanged,
-    FollowGraph, Page, Position, RequestPlace, SignedRequest, Standing, begin_acting_on,
-    begin_reading, begin_write, hex, one_more, public_organisations, publish,
+    Event, FollowGraph, Page, Position, RequestPlace, SignedRequest, Standing, ThreadPeopleChanged,
+    begin_acting_on, begin_reading, begin_write, hex, one_more, public_organisations, publish,
 };
 use ws_protocol::AccountId;
 
+use crate::directory;
 use crate::error::{Code, Failure};
+use crate::figures::{self, Chosen, RequestFigures};
+use crate::thread;
 
 /// How long a request waits for an answer.
 const OPEN_DAYS: i32 = 30;
@@ -58,7 +62,7 @@ impl RequestsFrom {
     /// in `docs/decisions/0011-collaborations.md`.
     pub const DEFAULT: Self = Self::VerifiedOrganisations;
 
-    const fn stored(self) -> i16 {
+    pub(crate) const fn stored(self) -> i16 {
         match self {
             Self::Everyone => 0,
             Self::VerifiedOrganisations => 1,
@@ -151,6 +155,8 @@ pub(crate) struct Request {
     pub(crate) recipient: AccountId,
     pub(crate) title: String,
     pub(crate) brief: String,
+    /// What the sender attached. Nobody reads that of a removed request.
+    pub(crate) figures: Option<RequestFigures>,
     pub(crate) state: RequestState,
     pub(crate) sent_at: OffsetDateTime,
     pub(crate) expires_at: OffsetDateTime,
@@ -165,6 +171,15 @@ pub(crate) struct Request {
     pub(crate) other_gone: bool,
 }
 
+impl Request {
+    /// Leaves out what its sender wrote and attached.
+    fn clear(&mut self) {
+        self.title.clear();
+        self.brief.clear();
+        self.figures = None;
+    }
+}
+
 /// The columns of a [`Request`], in its order.
 type Row = (
     [u8; 16],
@@ -172,6 +187,7 @@ type Row = (
     [u8; 16],
     String,
     String,
+    Option<Json<RequestFigures>>,
     i16,
     OffsetDateTime,
     OffsetDateTime,
@@ -184,7 +200,7 @@ type Row = (
 
 macro_rules! columns {
     () => {
-        "id, sender, recipient, title, brief,
+        "id, sender, recipient, title, brief, figures,
          CASE WHEN state = 0 AND expires_at <= now() THEN 4::smallint ELSE state END,
          sent_at, expires_at, ended_at,
          EXISTS (SELECT 1 FROM collaborations.agreed a WHERE a.request = requests.id),
@@ -199,6 +215,7 @@ fn from_row(row: Row) -> Result<Request, Failure> {
         recipient,
         title,
         brief,
+        figures,
         state,
         sent_at,
         expires_at,
@@ -214,6 +231,7 @@ fn from_row(row: Row) -> Result<Request, Failure> {
         recipient: AccountId::from_bytes(recipient),
         title,
         brief,
+        figures: figures.filter(|_| !removed).map(|Json(figures)| figures),
         state: RequestState::read(state)?,
         sent_at,
         expires_at,
@@ -257,7 +275,7 @@ pub(crate) async fn reading(state: &AppState, signed: &SignedRequest) -> Result<
 
 /// Begins a writing transaction of the caller, or of the organisation the
 /// request names. The role does not end before the transaction does.
-async fn writing(state: &AppState, signed: &SignedRequest) -> Result<Acting, Failure> {
+pub(crate) async fn writing(state: &AppState, signed: &SignedRequest) -> Result<Acting, Failure> {
     let caller = signed.caller().account();
     let (tx, account, _) =
         begin_acting_on::<Code>(state, signed, ActingRole::Admin, &caller).await?;
@@ -304,15 +322,73 @@ const fn takes_requests(standing: Standing) -> bool {
 }
 
 /// Whoever wants to send a request.
-struct Sender {
+pub(crate) struct Sender {
     account: AccountId,
     /// Whether it is an organisation, for which the caller acts.
     is_organisation: bool,
 }
 
-/// Whether `sender` may send `to` a request, whose standing is `standing`. An
+impl Sender {
+    /// `account`, for which the signer of the request acts.
+    pub(crate) fn new(signed: &SignedRequest, account: AccountId) -> Self {
+        let is_organisation = account != signed.caller().account();
+        Self {
+            account,
+            is_organisation,
+        }
+    }
+}
+
+/// Those of `to` whom `sender` may send a request, in no particular order,
+/// each given with its standing. This is the only place with that rule. An
 /// organisation takes part while its page is public, which is while it is
 /// verified and no decision withholds the page.
+pub(crate) async fn may_send_among(
+    conn: &mut PgConnection,
+    state: &AppState,
+    sender: &Sender,
+    to: &[(AccountId, Standing)],
+) -> Result<Vec<AccountId>, Failure> {
+    let (others, from) = (Others::of(state)?, &sender.account);
+    let mut asked: Vec<_> = to.iter().map(|(account, _)| *account).collect();
+    asked.push(*from);
+    let public = public_organisations(state, conn, &asked).await?;
+    if sender.is_organisation && !public.contains(from) {
+        return Ok(Vec::new());
+    }
+    let hidden = others.standing.hidden(conn, &asked).await?;
+    let blocked = others.blocks.blocked_among(conn, from, &asked).await?;
+    let followed = others.graph.followers_among(conn, from, &asked).await?;
+    let chosen: Vec<([u8; 16], i16)> = sqlx::query_as(
+        "SELECT account, requests_from FROM collaborations.sides
+         WHERE account = ANY($1) AND requests_from IS NOT NULL",
+    )
+    .bind(asked.iter().map(id).collect::<Vec<_>>())
+    .fetch_all(conn)
+    .await?;
+    let mut reached = Vec::new();
+    for (account, standing) in to {
+        let own = chosen.iter().find(|(of, _)| of == account.as_bytes());
+        let takes = match own.map_or(Ok(RequestsFrom::DEFAULT), |(_, s)| RequestsFrom::read(*s))? {
+            RequestsFrom::Everyone => true,
+            RequestsFrom::Following => followed.contains(account),
+            RequestsFrom::VerifiedOrganisations => sender.is_organisation,
+            RequestsFrom::Nobody => false,
+        };
+        if takes
+            && account != from
+            && takes_requests(*standing)
+            && (*standing != Standing::Organisation || public.contains(account))
+            && !hidden.contains(account)
+            && !blocked.contains(account)
+        {
+            reached.push(*account);
+        }
+    }
+    Ok(reached)
+}
+
+/// Whether `sender` may send `to` a request, whose standing is `standing`.
 async fn may_send(
     conn: &mut PgConnection,
     state: &AppState,
@@ -320,32 +396,8 @@ async fn may_send(
     to: &AccountId,
     standing: Standing,
 ) -> Result<bool, Failure> {
-    let (others, from) = (Others::of(state)?, &sender.account);
-    if from == to || !takes_requests(standing) {
-        return Ok(false);
-    }
-    let public = public_organisations(state, conn, &[*from, *to]).await?;
-    if (sender.is_organisation && !public.contains(from))
-        || (standing == Standing::Organisation && !public.contains(to))
-    {
-        return Ok(false);
-    }
-    let one = std::slice::from_ref(to);
-    if !others.standing.hidden(conn, one).await?.is_empty()
-        || others.blocks.blocked_between(conn, from, to).await?
-    {
-        return Ok(false);
-    }
-    match setting(conn, to).await?.0 {
-        RequestsFrom::Everyone => Ok(true),
-        RequestsFrom::Following => Ok(!others
-            .graph
-            .followers_among(conn, from, one)
-            .await?
-            .is_empty()),
-        RequestsFrom::VerifiedOrganisations => Ok(sender.is_organisation),
-        RequestsFrom::Nobody => Ok(false),
-    }
+    let reached = may_send_among(conn, state, sender, &[(*to, standing)]).await?;
+    Ok(!reached.is_empty())
 }
 
 /// Begins the transaction of whoever wants to send `to` a request, whose
@@ -357,12 +409,7 @@ async fn sending(
 ) -> Result<(Transaction<'static, Postgres>, Sender, Standing), Failure> {
     let (tx, account, standing) =
         begin_acting_on::<Code>(state, signed, ActingRole::Admin, to).await?;
-    let is_organisation = account != signed.caller().account();
-    let sender = Sender {
-        account,
-        is_organisation,
-    };
-    Ok((tx, sender, standing))
+    Ok((tx, Sender::new(signed, account), standing))
 }
 
 /// Whether whoever acts may send `to` a request.
@@ -380,6 +427,7 @@ pub(crate) struct Draft {
     pub(crate) to: AccountId,
     pub(crate) title: String,
     pub(crate) brief: String,
+    pub(crate) figures: Option<Chosen>,
     pub(crate) client_key: [u8; 16],
 }
 
@@ -413,7 +461,20 @@ pub(crate) async fn tell(
         account: hex(account.as_bytes()),
         change,
     };
-    match publish(tx, &event).await {
+    announce(tx, &event).await
+}
+
+/// Publishes `event`, once `tx` commits.
+pub(crate) async fn announce(
+    tx: &mut Transaction<'_, Postgres>,
+    event: &impl Event,
+) -> Result<(), Failure> {
+    published(publish(tx, event).await)
+}
+
+/// The result of publishing an event.
+pub(crate) fn published<T>(result: Result<T, ws_core::Error>) -> Result<(), Failure> {
+    match result {
         Ok(_) => Ok(()),
         Err(ws_core::Error::Database(err)) => Err(Failure::Database(err)),
         Err(_) => Err(Failure::Internal("an event could not be published")),
@@ -492,13 +553,17 @@ pub(crate) async fn send(
             "The caller sent 10 requests in the last 24 hours, the most there can be.",
         ));
     }
+    let figures = match &draft.figures {
+        Some(chosen) => Some(Json(figures::take(state, &mut tx, caller, chosen).await?)),
+        None => None,
+    };
     let mut new = [0u8; 16];
     getrandom::fill(&mut new).map_err(|_| Failure::Internal("the random source failed"))?;
     sqlx::query(
         "INSERT INTO collaborations.requests
              (id, sender, recipient, client_key, title, brief, expires_at,
-              sender_is_organisation, recipient_is_organisation)
-         VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7), $8, $9)",
+              sender_is_organisation, recipient_is_organisation, figures)
+         VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(days => $7), $8, $9, $10)",
     )
     .bind(&new[..])
     .bind(id(caller))
@@ -509,6 +574,7 @@ pub(crate) async fn send(
     .bind(OPEN_DAYS)
     .bind(sender.is_organisation)
     .bind(standing == Standing::Organisation)
+    .bind(figures)
     .execute(&mut *tx)
     .await?;
     let request = made_with(&mut tx, caller, &draft.client_key).await?;
@@ -606,7 +672,7 @@ pub(crate) async fn answer(
     }
 }
 
-/// Whoever acts takes back a request it sent. Succeeds when there is none to
+/// Whoever acts takes back a request it sent, and with it the figures. Succeeds when there is none to
 /// take back, also for one that expired or is somebody else's.
 pub(crate) async fn withdraw(
     state: &AppState,
@@ -625,7 +691,7 @@ pub(crate) async fn withdraw(
         return Err(answered());
     }
     sqlx::query(
-        "UPDATE collaborations.requests SET state = $3, ended_at = now()
+        "UPDATE collaborations.requests SET state = $3, ended_at = now(), figures = NULL
          WHERE id = $1 AND sender = $2 AND state = 0 AND expires_at > now()",
     )
     .bind(&request[..])
@@ -676,7 +742,7 @@ impl List {
 }
 
 /// `requests` without the open ones that a decision withholds, and without the
-/// title and the brief of the answered ones.
+/// words of the answered ones.
 fn without_removed(requests: Vec<Request>) -> Vec<Request> {
     let mut shown = Vec::new();
     for mut request in requests {
@@ -687,8 +753,7 @@ fn without_removed(requests: Vec<Request>) -> Vec<Request> {
             ) {
                 continue;
             }
-            request.title.clear();
-            request.brief.clear();
+            request.clear();
         }
         shown.push(request);
     }
@@ -700,7 +765,7 @@ fn without_removed(requests: Vec<Request>) -> Vec<Request> {
 /// ends in no other way, so its absence would tell of the block. The list of
 /// the ended ones then holds it, where it looks like one that was taken back.
 /// Of a side that the hub deleted, the other keeps what both signed terms for,
-/// without the words of that side.
+/// without the words and the figures of that side.
 async fn without_hidden(
     conn: &mut PgConnection,
     (standing, blocks): Hiding<'_>,
@@ -720,8 +785,7 @@ async fn without_hidden(
         let other = list.other(&request);
         request.other_gone = gone.contains(&other);
         if request.other_gone && list != List::Sent {
-            request.title.clear();
-            request.brief.clear();
+            request.clear();
         }
         let is_hidden = request.state == RequestState::Open && hidden.contains(&other);
         let is_listed = match list {
@@ -888,9 +952,10 @@ pub(crate) async fn erase(
     let mut after = Vec::new();
     loop {
         let mut tx = begin_write(pool).await?;
-        let rows: Vec<([u8; 16], [u8; 16], bool)> = sqlx::query_as(
+        let rows: Vec<([u8; 16], [u8; 16], bool, bool)> = sqlx::query_as(
             "SELECT id, CASE WHEN sender = $1 THEN recipient ELSE sender END,
-                    EXISTS (SELECT 1 FROM collaborations.agreed a WHERE a.request = requests.id)
+                    EXISTS (SELECT 1 FROM collaborations.agreed a WHERE a.request = requests.id),
+                    state = $4
              FROM collaborations.requests
              WHERE (sender = $1 OR recipient = $1) AND id > $2
              ORDER BY id LIMIT $3 FOR UPDATE",
@@ -898,6 +963,7 @@ pub(crate) async fn erase(
         .bind(id(account))
         .bind(&after)
         .bind(REMOVE_BATCH)
+        .bind(ACCEPTED)
         .fetch_all(&mut *tx)
         .await?;
         let Some((last, ..)) = rows.last() else {
@@ -906,18 +972,18 @@ pub(crate) async fn erase(
         after = last.to_vec();
         let others: Vec<_> = rows.iter().map(|r| AccountId::from_bytes(r.1)).collect();
         let gone = standing.deleted(&mut tx, &others).await?;
-        let (kept, ended): (Vec<_>, Vec<_>) = rows.iter().partition(|(_, other, agreed)| {
+        let (kept, ended): (Vec<_>, Vec<_>) = rows.iter().partition(|(_, other, agreed, _)| {
             *agreed && !gone.contains(&AccountId::from_bytes(*other))
         });
         let ids =
-            |rows: Vec<&([u8; 16], _, _)>| rows.iter().map(|r| r.0.to_vec()).collect::<Vec<_>>();
+            |rows: Vec<&([u8; 16], _, _, _)>| rows.iter().map(|r| r.0.to_vec()).collect::<Vec<_>>();
         let kept = ids(kept);
         sqlx::query("DELETE FROM collaborations.requests WHERE id = ANY($1)")
             .bind(ids(ended))
             .execute(&mut *tx)
             .await?;
         sqlx::query(
-            "UPDATE collaborations.requests SET title = '', brief = ''
+            "UPDATE collaborations.requests SET title = '', brief = '', figures = NULL
              WHERE id = ANY($1) AND sender = $2",
         )
         .bind(&kept)
@@ -933,6 +999,20 @@ pub(crate) async fn erase(
         .execute(&mut *tx)
         .await?;
         sqlx::query(
+            "DELETE FROM collaborations.drafts d USING collaborations.requests r
+             WHERE r.id = d.request AND r.id = ANY($1)
+               AND d.side = CASE WHEN r.sender = $2 THEN 1 ELSE 2 END",
+        )
+        .bind(&kept)
+        .bind(id(account))
+        .execute(&mut *tx)
+        .await?;
+        // Those that are left are of the other side, with the notes of this one.
+        sqlx::query("UPDATE collaborations.drafts SET note = NULL WHERE request = ANY($1)")
+            .bind(&kept)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
             "UPDATE collaborations.terms t SET note = '' FROM collaborations.requests r
              WHERE r.id = t.request AND r.id = ANY($1)
                AND t.side = CASE WHEN r.sender = $2 THEN 1 ELSE 2 END",
@@ -941,13 +1021,33 @@ pub(crate) async fn erase(
         .bind(id(account))
         .execute(&mut *tx)
         .await?;
+        sqlx::query(
+            "DELETE FROM collaborations.thread_people p USING collaborations.requests r
+             WHERE r.id = p.request AND r.id = ANY($1)
+               AND p.side = CASE WHEN r.sender = $2 THEN 1 ELSE 2 END",
+        )
+        .bind(&kept)
+        .bind(id(account))
+        .execute(&mut *tx)
+        .await?;
+        for (request, ..) in rows.iter().filter(|(.., accepted)| *accepted) {
+            let request = hex(request);
+            announce(&mut tx, &ThreadPeopleChanged { request }).await?;
+        }
         tx.commit().await?;
     }
+    thread::forget(pool, account).await?;
+    sqlx::query(
+        "UPDATE collaborations.drafts SET mention = NULL WHERE substr(mention, 1, 16) = $1",
+    )
+    .bind(id(account))
+    .execute(pool)
+    .await?;
     sqlx::query("DELETE FROM collaborations.sides WHERE account = $1")
         .bind(id(account))
         .execute(pool)
         .await?;
-    Ok(())
+    directory::remove(&mut *pool.acquire().await?, account).await
 }
 
 /// Removes the requests that led to nothing and ended long enough ago, in

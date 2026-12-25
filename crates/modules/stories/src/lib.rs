@@ -66,9 +66,10 @@ use sqlx::PgConnection;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AppState, KeyDirectory, LookupFuture, ManifestUse, ManifestUsers, Migration,
-    Module, ShowsImage, Subscription, Task,
+    Module, Problem, ShowsImage, SignedRequest, StoryDrafts, Subscription, Task,
 };
-use ws_protocol::{AccountId, ContentId};
+use ws_protocol::story::{MentionOpening, SignedStory};
+use ws_protocol::{AccountId, ContentId, UnixTime};
 
 pub use bodies::{
     DisplayHints, FollowedStories, FollowedStory, NewStory, StoryDirectory, StoryOrder, StoryPage,
@@ -93,6 +94,28 @@ pub enum VideoStories {
     Off,
     /// The hub publishes them.
     On,
+}
+
+/// The module's check of a draft, by the rules of a publication. The app puts
+/// it into the [`AppState`] with [`AppState::with_story_drafts`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DraftChecks;
+
+impl StoryDrafts for DraftChecks {
+    fn check_draft<'a>(
+        &'a self,
+        state: &'a AppState,
+        asked: &'a SignedRequest,
+        story: &'a SignedStory,
+        mention: Option<&'a MentionOpening>,
+    ) -> LookupFuture<'a, Result<Option<UnixTime>, Box<Problem>>> {
+        Box::pin(async move {
+            match routes::check_draft(state, asked, story, mention).await {
+                Ok(passed_at) => Ok(Ok(passed_at)),
+                Err(failure) => failure.answered().map(Err),
+            }
+        })
+    }
 }
 
 /// The questions of the media module, answered for two modules: whether a
@@ -220,6 +243,11 @@ impl Module for Stories {
                 9,
                 "who a story mentions",
                 include_str!("../migrations/0009_mention.sql"),
+            ),
+            Migration::new(
+                10,
+                "the mark of an advertisement",
+                include_str!("../migrations/0010_marked_as_ad.sql"),
             ),
         ]
     }

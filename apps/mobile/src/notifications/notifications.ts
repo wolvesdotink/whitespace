@@ -5,7 +5,14 @@
 import type { MessageId } from "@whitespace/i18n";
 import type { Href } from "expo-router";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
-import { REQUESTS_PATH, requestsPath, termsHref } from "../collaborations/routes";
+import {
+  partsPath,
+  REQUESTS_PATH,
+  requestsPath,
+  termsHref,
+  threadHref,
+} from "../collaborations/routes";
+import { MESSAGES_OFFERED } from "../messages/offered";
 import {
   GIVEN_PATH,
   MONTHLY_PATH,
@@ -166,12 +173,14 @@ type EntryWords = {
 /**
  * The words of one kind, with the members of it this version knows: `kind`
  * and one id, or those of which `id` names the one for the links. A link that
- * needs the id gets it, with the reader's account.
+ * needs the id gets it, with the reader's account, or with the member that
+ * `organisation` names in its place.
  * `since` names the member that holds the day of the sentence.
  */
 type KindWords = {
   readonly members: ReadonlySet<string>;
   readonly id?: string;
+  readonly organisation?: string;
   readonly since?: string;
   readonly sentence: MessageId;
   readonly links: KindLinks;
@@ -214,6 +223,26 @@ const ofTerms = (sentence: MessageId, voice: MessageId): KindWords => ({
   voice: { sentence: voice, links: [{ label: "collaborations.terms.open", href: termsHref }] },
 });
 
+/** The words of a kind that leads to the parts of the terms and their drafts. */
+const ofParts = (sentence: MessageId, voice: MessageId): KindWords => ({
+  members: new Set(["kind", "request"]),
+  sentence,
+  links: [{ label: "collaborations.parts.open", href: (request) => partsPath(request) }],
+  voice: { sentence: voice, links: [{ label: "collaborations.parts.open", href: partsPath }] },
+});
+
+/** Leads to the page where the person says that they take part, for the organisation that added them. */
+const OFFERED_THREAD: [string, KindWords] = [
+  "thread_offered",
+  {
+    members: new Set(["kind", "request", "organisation"]),
+    id: "request",
+    organisation: "organisation",
+    sentence: "notifications.threadOffered",
+    links: [{ label: "collaborations.thread.title", href: threadHref }],
+  },
+];
+
 /** The kinds of requests to work together, whose pages a build may leave out. */
 const COLLABORATION_KINDS: ReadonlyArray<[string, KindWords]> = [
   [
@@ -239,6 +268,20 @@ const COLLABORATION_KINDS: ReadonlyArray<[string, KindWords]> = [
   ],
   ["terms_written", ofTerms("notifications.termsWritten", "notifications.voice.termsWritten")],
   ["terms_signed", ofTerms("notifications.termsSigned", "notifications.voice.termsSigned")],
+  [
+    "draft_submitted",
+    ofParts("notifications.draftSubmitted", "notifications.voice.draftSubmitted"),
+  ],
+  ["draft_approved", ofParts("notifications.draftApproved", "notifications.voice.draftApproved")],
+  [
+    "draft_changes_asked",
+    ofParts("notifications.draftChangesAsked", "notifications.voice.draftChangesAsked"),
+  ],
+  [
+    "draft_answer_due",
+    ofParts("notifications.draftAnswerDue", "notifications.voice.draftAnswerDue"),
+  ],
+  ...(MESSAGES_OFFERED ? [OFFERED_THREAD] : []),
 ];
 
 /**
@@ -264,6 +307,15 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       sentence: "notifications.topicRemoved",
       links: [{ label: "statements.link", href: "/decisions" }],
       voice: { sentence: "notifications.voice.topicRemoved", links: VOICE_DECISIONS },
+    },
+  ],
+  [
+    "marked_as_ad",
+    {
+      members: new Set(["kind", "case_id"]),
+      sentence: "notifications.markedAsAd",
+      links: [{ label: "statements.link", href: "/decisions" }],
+      voice: { sentence: "notifications.voice.markedAsAd", links: VOICE_DECISIONS },
     },
   ],
   [
@@ -613,12 +665,13 @@ export function notificationSentence(
       ? words.members.has(member) && member !== words.since
       : member === words.id,
   )?.[1];
-  if (typeof id !== "string" || id === "") return UNKNOWN;
+  const by = words.organisation === undefined ? account : values.get(words.organisation);
+  if (typeof id !== "string" || id === "" || typeof by !== "string") return UNKNOWN;
   const said = voice ? words.voice : words;
   if (said === undefined) return UNKNOWN;
   const links = said.links.map(({ label, href }) => ({
     label,
-    href: typeof href === "function" ? href(id, account) : href,
+    href: typeof href === "function" ? href(id, by) : href,
   }));
   return { sentence: said.sentence, ...(typeof since === "number" && { since }), links };
 }
