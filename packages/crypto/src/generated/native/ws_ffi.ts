@@ -6634,6 +6634,44 @@ export class ViewerState extends UniffiAbstractObject {
     }
     
 /**
+ * Verifies the draft `requested_post`, 33 bytes, of `account`, 16 bytes,
+ * the side that delivers the part. `received_at` and `manifest_received_at`
+ * are the hub's unsigned word: no record stands beside a post that nobody
+ * published, and the returned post says it was published when the hub
+ * received it. Pin the root key of `account` first.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an id of the wrong length,
+ * or a manifest without its time or a time without its manifest, then the
+ * errors of collaborations section 10.
+ */
+    verifyDraft(post: Uint8Array, manifest: Uint8Array | undefined, manifestReceivedAt: bigint | undefined, standings: Array<Uint8Array>, requestedPost: Uint8Array, account: Uint8Array, receivedAt: bigint, systemTime: bigint): VerifiedPost /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_draft(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(post, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(manifest, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalUInt64.lower(manifestReceivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(requestedPost, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(receivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeVerifiedPost.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Verifies the derivations the hub signed for the images of the post
  * `requested_post`, and returns the smaller versions they list (storage
  * section 9.4), those of one derivation in its order. A derivation that
@@ -7794,6 +7832,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_derivation() !== 64398) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_derivation");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_draft() !== 10076) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_draft");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_image_versions() !== 54744) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_image_versions");

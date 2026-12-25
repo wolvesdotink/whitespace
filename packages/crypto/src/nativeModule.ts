@@ -515,6 +515,16 @@ class ViewerState extends Owned implements wasm.ViewerState {
     return post(run(verify));
   }
 
+  verifyDraft(...given: Given<Parameters<wasm.ViewerState["verifyDraft"]>>): wasm.VerifiedPost {
+    const [envelope, manifest, manifestAt, standings, id, account, received, at] = given;
+    const media = manifest ?? undefined;
+    const mediaAt = manifestAt == null ? undefined : BigInt(manifestAt);
+    const [receivedAt, now] = [BigInt(received), BigInt(at)];
+    const verify = () =>
+      this.#state.verifyDraft(envelope, media, mediaAt, standings, id, account, receivedAt, now);
+    return post(run(verify));
+  }
+
   verifyDerivation(
     ...given: Given<Parameters<wasm.ViewerState["verifyDerivation"]>>
   ): wasm.DerivedObject[] {

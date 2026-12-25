@@ -39,10 +39,10 @@ use ws_protocol::{AccountId, ContentId, KeyId};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
-use crate::ordering::{Rule, Topic, explore_hour};
+use crate::ordering::{Rule, explore_hour};
 use crate::store::{self, Audience, Eligibility, Outcome, Place, Places, Served};
 use crate::text;
-use ws_core::HubRecordSigner;
+use ws_core::{HubRecordSigner, Topic};
 
 /// The largest body the module reads: the JSON of a publication with the
 /// largest envelope the protocol allows, in base64url, and room for the
@@ -1035,7 +1035,7 @@ async fn put_post(
         directory(&state)?,
         hub(&state)?,
         records(&state)?,
-        media_key(&state)?,
+        Some(media_key(&state)?),
         &signed,
         &post,
         wanted,
@@ -1060,7 +1060,22 @@ async fn put_post(
                 .into_response()
         }
         Outcome::Existing(record) => (StatusCode::OK, Json(view(&record))).into_response(),
+        Outcome::Draft => return Err(Failure::Internal("a publication was a check alone")),
     })
+}
+
+/// For [`ws_core::PostDrafts::check_draft`].
+pub(crate) async fn check_draft(
+    state: &AppState,
+    asked: &SignedRequest,
+    post: &SignedPost,
+) -> Result<bool, Failure> {
+    let (directory, hub, records) = (directory(state)?, hub(state)?, records(state)?);
+    let env = Env::default();
+    let outcome = store::publish(
+        state, directory, hub, records, None, asked, post, None, None, None, &env,
+    );
+    Ok(outcome.await? == Outcome::Draft)
 }
 
 /// Read a post.
