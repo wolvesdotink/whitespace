@@ -8,11 +8,11 @@ import appConfig from "../../app.config.js";
 
 const before = { ...process.env };
 const { PATH } = before;
-let folder: string | undefined;
+let leftover: string | undefined;
 afterEach(() => {
   process.env = { ...before };
-  if (folder !== undefined) rmSync(folder, { recursive: true });
-  folder = undefined;
+  if (leftover !== undefined) rmSync(leftover, { recursive: true });
+  leftover = undefined;
 });
 
 it("opens the pages people send each other, the ones the web server names", () => {
@@ -30,12 +30,12 @@ it("opens the pages people send each other, the ones the web server names", () =
 });
 
 it("builds nothing from a wrong setting, and puts package.json back when it is stopped", () => {
-  const made = mkdtempSync(join(tmpdir(), "release-"));
-  folder = made;
+  const folder = mkdtempSync(join(tmpdir(), "release-"));
+  leftover = folder;
   // The script in a repository of its own, whose tools only pretend.
   const app = join(folder, "repository/apps/mobile");
   const tools = join(folder, "tools");
-  for (const inner of [join(app, "scripts"), tools]) mkdirSync(inner, { recursive: true });
+  for (const made of [join(app, "scripts"), tools]) mkdirSync(made, { recursive: true });
   const script = join(app, "scripts/release.sh");
   copyFileSync(join(__dirname, "../../scripts/release.sh"), script);
   const fake = (path: string, does: string) =>
