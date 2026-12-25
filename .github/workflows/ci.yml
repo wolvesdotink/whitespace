@@ -18,7 +18,34 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Whether a pull request can alter what the jobs that only build and test
+  # Rust say. A push to main runs them all, so a wrong answer here shows there.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.paths.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit GitHub made for the pull request, and its parents.
+          fetch-depth: 2
+      - name: Read which paths changed
+        id: paths
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            git diff --name-only --no-renames HEAD^1 HEAD | node scripts/ci-changes.mjs | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          fi
+
   rust:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     # Without a cache this job took 12 to 17 minutes on 22 December 2026, and
     # two runs that evening were cancelled at the limit of 20 with their
@@ -156,6 +183,8 @@ jobs:
   # Checking them for those targets proves they build there without a C
   # cross-compiler.
   crypto-targets:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -189,6 +218,8 @@ jobs:
   # so the known-answer and property tests run on a native arm64 runner,
   # once with NEON and once with the portable path.
   crypto-aarch64:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
@@ -213,6 +244,8 @@ jobs:
   # Both targets compile the same portable libcrux code. See
   # crates/ws-crypto/tests/vectors/README.md for what this does not cover.
   crypto-wasm:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -252,6 +285,8 @@ jobs:
   # it and fails if the result differs from what is committed, so the
   # module is what the sources and the pinned tools give.
   crypto-wasm-build:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -494,6 +529,8 @@ jobs:
         run: deploy/prove/run.sh "$RUNNER_TEMP"/release/*.tar.gz "$RUNNER_TEMP/keys"
 
   deny:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
