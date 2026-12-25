@@ -155,6 +155,18 @@ ws-storage-http = { path = "crates/ws-storage-http" }
 ws-web-push = { path = "crates/ws-web-push" }
 zeroize = "1.9.2"
 
+# Line tables instead of full debug information: a backtrace still names the
+# function, file and line of each frame, and a target directory takes about
+# half the space. Many checkouts on one machine fill its disk otherwise. For a
+# debugger, which also shows variables: `cargo test --profile debugging`. See
+# "Test speed in CI" in CONTRIBUTING.md.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.debugging]
+inherits = "dev"
+debug = "full"
+
 # Optimise dependencies in dev and test builds; our own crates stay
 # unoptimised. The tests spend most of their time in dependency code:
 # libcrux's ML-DSA and ML-KEM in the protocol tests, other dependencies

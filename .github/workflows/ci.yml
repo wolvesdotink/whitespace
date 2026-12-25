@@ -47,9 +47,9 @@ jobs:
       # Line tables instead of full debug information: backtraces still
       # name the function, file and line of each frame. On 4 cores the
       # test build took 71 s instead of 98 s and the target directory
-      # 7 GB instead of 15 GB. Only CI sets this, so local builds keep
-      # full debug information for debuggers. See "Test speed in CI" in
-      # CONTRIBUTING.md.
+      # 7 GB instead of 15 GB. Cargo.toml says the same for every build; it
+      # stays here because the key of the cache contains it. See "Test speed
+      # in CI" in CONTRIBUTING.md.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       # cargo-nextest runs the tests. Keep the version in step with
       # .config/nextest.toml. The digest is the SHA-256 of the release
