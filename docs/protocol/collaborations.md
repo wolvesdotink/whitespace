@@ -1,10 +1,10 @@
 # Whitespace collaborations protocol, version 1
 
-Status: draft, 2026-12-23. The reference implementation is the `terms` module of `crates/ws-protocol`.
+Status: draft, 2026-12-23. The reference implementation is the `terms` module of `crates/ws-protocol`, and for section 10 its `directory` module.
 
-This document defines what two sides sign when they agree on a collaboration: the terms, how they are encoded, the signature of a side under them, and how the other side verifies it. It is written so that anyone can build an app or a hub from this text alone, under any licence, without our code.
+This document defines what two sides sign when they agree on a collaboration: the terms, how they are encoded, the signature of a side under them, and how the other side verifies it. It also defines how the two sides verify a draft of a part. It is written so that anyone can build an app or a hub from this text alone, under any licence, without our code.
 
-It does not cover requests, drafts, the project or money. [Decision 0011](../decisions/0011-collaborations.md) describes how these work together. This document reuses the envelope of the storage protocol, `docs/protocol/storage.md`, and the text rules and error codes of the posts protocol, `docs/protocol/posts.md`, and refers to their sections as "storage section N" and "posts section N".
+It does not cover requests, how a draft is approved, the project or money. [Decision 0011](../decisions/0011-collaborations.md) describes how these work together. This document reuses the envelope of the storage protocol, `docs/protocol/storage.md`, and the text rules and error codes of the posts protocol, `docs/protocol/posts.md`, and refers to their sections as "storage section N" and "posts section N".
 
 ## Contents
 
@@ -17,9 +17,10 @@ It does not cover requests, drafts, the project or money. [Decision 0011](../dec
 7. Signature
 8. Verifying a signature
 9. Changing terms
-10. Versioning and extension
-11. Error codes
-12. Test vectors
+10. Verifying a draft
+11. Versioning and extension
+12. Error codes
+13. Test vectors
 
 ## 1. Conventions
 
@@ -183,15 +184,30 @@ Terms hold when a signature of each side under the same terms id verifies, and n
 
 A version never changes. Either side writes a new one with the next number. The version with the highest number that both signed holds, until both sign a later one. The hub refuses a signature under a version that is not the newest.
 
-## 10. Versioning and extension
+## 10. Verifying a draft
+
+A draft of a part is a signed post (posts section 6) that nobody has published. No publication record stands beside it, and only the hub says when it came. The signature proves who wrote these exact bytes, and the post id names them.
+
+The verifier knows the post id it asked for and the account of the side that delivers the part. The hub gives it the post envelope, the media manifest that the post names, the time at which it received each, and key standing answers. Then the verifier:
+
+1. Refuses a post envelope whose content id is not the post id it asked for: `publication_mismatch`.
+2. Runs steps 4 to 11 of posts section 11, with the account of the side for the record's account, and the two times of the hub for the record's receipt times. Each signer key is looked up as in section 8.
+
+An app MUST show a draft as one, and never as a post that is public. What verifies as a draft proves nothing about a publication, and a viewer of a published post still needs its record (posts section 11).
+
+The hub names the times, and no signature covers them. A hub that lies about them, together with the thief of a revoked key, can make a draft count that was signed after the revocation, as in section 4. Whoever approves a draft approves its id, so what goes live is what they read, whoever signed it.
+
+Rejected alternative: a record that the hub signs for each draft. It would prove when a draft came. The hub alone would hold the key, and the two sides already take its word for the days to answer.
+
+## 11. Versioning and extension
 
 As posts section 17: the terms and the signature each have a version byte, a reader keeps and ignores an unknown optional extension and refuses an unknown critical one. Nobody signs terms with an extension their app does not know (section 6), because the app cannot show it.
 
-## 11. Error codes
+## 12. Error codes
 
 The codes of posts section 18.1 with the meanings of sections 5 and 8, and two more: `terms_mismatch` of section 8, and `out_of_range` of section 6, beside the publish codes of posts section 18.2 that apply to text.
 
-## 12. Test vectors
+## 13. Test vectors
 
 The file `crates/ws-protocol/tests/vectors/collaborations-v1.json` holds machine-readable test vectors. As for the posts vectors, the vectors decide when this document and the reference implementation disagree.
 

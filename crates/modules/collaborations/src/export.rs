@@ -1,26 +1,40 @@
 //! The section `collaborations` of the account export and the handler of an
 //! account deletion.
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Serialize;
 use sqlx::PgConnection;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
-    ExportFuture, ExportSink, Failure, Subscription, hex,
+    ExportFuture, ExportSink, Failure, FollowerBand, Subscription, hex,
 };
 use ws_protocol::AccountId;
 
+use crate::directory::{self, DirectoryWords};
+use crate::drafts;
+use crate::drafts_routes::{CollaborationDraft, draft_view};
 use crate::routes::{RequestsFromSetting, view};
 use crate::store::{self, List, RequestState};
 use crate::terms;
-use crate::terms_routes::{CollaborationVersion, version_view};
+use crate::terms_routes::{CollaborationSide, CollaborationVersion, version_view};
 
 /// How many requests the export reads at once.
 const EXPORT_BATCH: i64 = 100;
 
-/// Writes the setting, if the account chose one, every request it sent, and of
-/// those it received the ones its own list shows, each followed by the versions
-/// of its terms.
+/// Writes the setting, if the account chose one, its entry in the directory,
+/// every request it sent, and of those it received the ones its own list
+/// shows, each followed by the versions of its terms and by the drafts.
 pub(crate) struct CollaborationsExport;
+
+/// The entry in the directory in the export.
+#[derive(Serialize)]
+struct DirectoryRecord {
+    #[serde(flatten)]
+    words: DirectoryWords,
+    /// The band that others read.
+    band: FollowerBand,
+}
 
 /// One version of the terms in the export.
 #[derive(Serialize)]
@@ -29,6 +43,23 @@ struct TermsRecord {
     request: String,
     #[serde(flatten)]
     version: CollaborationVersion,
+}
+
+/// One draft in the export.
+#[derive(Serialize)]
+struct DraftRecord {
+    /// The request.
+    request: String,
+    /// The side that submitted it.
+    by: CollaborationSide,
+    /// The last day of its part, in days since 1970-01-01.
+    last_day: i32,
+    #[serde(flatten)]
+    draft: CollaborationDraft,
+    /// The signed post, in base64url without padding, if the account submitted
+    /// it and the hub still holds it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    envelope: Option<String>,
 }
 
 async fn write(
@@ -41,6 +72,10 @@ async fn write(
     let blocks = blocks.ok_or(ExportError::Internal("the app has no block check"))?;
     if let Some(requests_from) = store::chosen(conn, account).await? {
         sink.record("setting", &RequestsFromSetting { requests_from })
+            .await?;
+    }
+    if let Some((words, band)) = directory::entry(conn, account).await? {
+        sink.record("directory_entry", &DirectoryRecord { words, band })
             .await?;
     }
     for (list, kind) in [
@@ -72,6 +107,16 @@ async fn write(
                     let request = hex(&id);
                     sink.record("terms", &TermsRecord { request, version })
                         .await?;
+                }
+                for draft in drafts::exported(conn, account, &id).await? {
+                    let draft = DraftRecord {
+                        request: hex(&id),
+                        by: draft.by.into(),
+                        last_day: draft.last_day,
+                        draft: draft_view(draft.draft),
+                        envelope: draft.envelope.map(|bytes| URL_SAFE_NO_PAD.encode(bytes)),
+                    };
+                    sink.record("draft", &draft).await?;
                 }
             }
             after = next;

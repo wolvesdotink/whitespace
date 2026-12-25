@@ -58,6 +58,7 @@ export {
   type DraftFault,
   type DraftImage,
   type DraftSound,
+  type DraftToVerify,
   type DraftVideo,
   ExportRequest,
   type HeldBackupKey,
