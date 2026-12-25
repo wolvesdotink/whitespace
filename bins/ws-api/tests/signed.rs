@@ -50,9 +50,8 @@ async fn setup(pool: PgPool, limits: Limits) -> Setup {
     let registry = registry_with_identity();
     // Every module's schema, as `ws-api` migrates it, because the hub key
     // check stores into the directory module's tables.
-    ws_app::registry()
-        .unwrap_or_else(|err| panic!("{err}"))
-        .migrate(&pool)
+    let every_module = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    common::template::migrate(&every_module, &pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     let audience = Audience::of(common::hub::root().verifying_key());

@@ -714,9 +714,8 @@ impl AccountStanding for Stalling {
 
 #[sqlx::test(migrations = false)]
 async fn the_limit_holds_while_the_step_is_idle_between_statements(pool: PgPool) {
-    ws_app::registry()
-        .unwrap_or_else(|err| panic!("{err}"))
-        .migrate(&pool)
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    common::template::migrate(&registry, &pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     let day = ws_core::day_of(now());
@@ -747,9 +746,8 @@ async fn the_limit_holds_while_the_step_is_idle_between_statements(pool: PgPool)
 #[sqlx::test(migrations = false)]
 async fn a_step_that_charges_the_tested_number_of_accounts_fits_its_limit(pool: PgPool) {
     use ws_api::metering::TESTED_HOLDERS;
-    ws_app::registry()
-        .unwrap_or_else(|err| panic!("{err}"))
-        .migrate(&pool)
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    common::template::migrate(&registry, &pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     let store = ws_storage::PgStateStore::new(pool.clone());
@@ -905,9 +903,8 @@ impl AccountStanding for Standings {
 
 #[sqlx::test(migrations = false)]
 async fn the_sink_publishes_batches_of_active_accounts_and_organisations_only(pool: PgPool) {
-    ws_app::registry()
-        .unwrap_or_else(|err| panic!("{err}"))
-        .migrate(&pool)
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    common::template::migrate(&registry, &pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     let day = ws_core::day_of(now());

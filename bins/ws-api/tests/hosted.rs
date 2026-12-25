@@ -1091,9 +1091,8 @@ async fn start_hub(
 }
 
 async fn migrate(pool: &PgPool) {
-    ws_app::registry()
-        .unwrap_or_else(|err| panic!("{err}"))
-        .migrate(pool)
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    common::template::migrate(&registry, pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
 }

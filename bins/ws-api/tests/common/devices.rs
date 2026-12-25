@@ -201,8 +201,7 @@ impl Setup {
             None => (None, ws_costs::Costs::new()),
         };
         let registry = ws_app::registry_with_costs(costs).unwrap_or_else(|err| panic!("{err}"));
-        registry
-            .migrate(&pool)
+        super::template::migrate(&registry, &pool)
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         // The hub starts as `ws-api` does: its keys are checked against the
@@ -299,7 +298,7 @@ impl Setup {
         records: R,
     ) -> Result<Self, ws_api::RunError> {
         let registry = manual_registry(&clock);
-        registry.migrate(&pool).await?;
+        super::template::migrate(&registry, &pool).await?;
         let audience = Audience::of(super::hub::root().verifying_key());
         let start_clock = ws_identity::IdentityDirectory::with_clock(clock.clone());
         let (media_key, directory) = ws_api::load_hub_keys(&pool, &start_clock, settings).await?;

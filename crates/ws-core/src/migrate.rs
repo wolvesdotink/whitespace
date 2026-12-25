@@ -355,6 +355,14 @@ pub(crate) const CORE_MIGRATIONS: &[Migration] = &[
     Migration::new(2, "erasure", include_str!("../migrations/0002_erasure.sql")),
 ];
 
+/// ws-core's own migrations, for tests that keep a migrated database and
+/// have to know when it is out of date.
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub fn core_migrations() -> &'static [Migration] {
+    CORE_MIGRATIONS
+}
+
 /// Applies ws-core's own migrations.
 pub(crate) async fn migrate_core(pool: &PgPool) -> Result<Vec<i64>, Error> {
     run(pool, CORE_SCHEMA, CORE_MIGRATIONS).await

@@ -561,9 +561,8 @@ fn enter_costs(database_url: &str, dir: &TempDir, text: &str) -> std::process::O
 
 /// Migrates the database to this version, as the hub does at start.
 async fn migrate(pool: &PgPool) {
-    ws_app::registry()
-        .unwrap_or_else(|err| panic!("{err}"))
-        .migrate(pool)
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    common::template::migrate(&registry, pool)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
 }
@@ -735,11 +734,7 @@ async fn the_hub_closes_the_cost_month_that_ended(pool: PgPool) {
 /// allowed skew, and keeps one that has not.
 #[sqlx::test(migrations = false)]
 async fn with_hosted_storage_off_expired_grants_are_removed(pool: PgPool) {
-    ws_app::registry()
-        .unwrap_or_else(|err| panic!("{err}"))
-        .migrate(&pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
+    migrate(&pool).await;
     let now = system_now();
     let now = i64::try_from(now).unwrap_or(i64::MAX);
     for (seed, expires_at) in [(1u8, 1_000_i64), (2, now + 3600)] {
