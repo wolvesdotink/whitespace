@@ -386,7 +386,7 @@ The constants of `src/ordering.rs`:
 
 ## Topics
 
-A post has at most one topic of a fixed list, `Topic` in `src/ordering.rs`, or none. Its author says it with the publication or later, and an editor, an admin or an owner of an organisation for a post in its voice. The post keeps its record and its place in every list. The words that the list does not have are refused. A stored word that left the list reads as no topic, and so does one that an app does not know.
+A post has at most one topic of a fixed list, `Topic` in `ws-core`, or none. Its author says it with the publication or later, and an editor, an admin or an owner of an organisation for a post in its voice. The post keeps its record and its place in every list. The words that the list does not have are refused. A stored word that left the list reads as no topic, and so does one that an app does not know.
 
 No signature of the post covers the topic, so a reader takes the hub's word for it. The hub could name another one, or none. It keeps the first choice with the publication request, and no request for a later one.
 

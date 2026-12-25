@@ -321,10 +321,10 @@ use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::events::{PostDeleted, PostPublished};
 use crate::hooks::hook;
-use crate::ordering::{OrderingInput, PostAttributes, Rule, Topic};
+use crate::ordering::{OrderingInput, PostAttributes, Rule};
 use crate::routes::{MAX_HIGHLIGHTS, PostReaders};
 use crate::text;
-use ws_core::HubRecordSigner;
+use ws_core::{HubRecordSigner, Topic};
 
 mod explore;
 mod places;
@@ -354,6 +354,8 @@ pub(crate) enum Outcome {
     /// The hub had published the post before. This is the record it
     /// signed then.
     Existing(Vec<u8>),
+    /// The hub may publish the draft now. It did not.
+    Draft,
 }
 
 /// A post the store may serve: its envelope and record, exactly as stored,
@@ -635,6 +637,10 @@ async fn told(state: &AppState, conn: &mut PgConnection, case: &[u8]) -> Result<
 /// request's signature again. A retry returns before anything is written,
 /// so it never replaces the stored request.
 ///
+/// Without `media_key` the post is a draft: it passes the same checks, with
+/// one reading of the clock as both times and without the counter, and nothing
+/// is published.
+///
 /// The caller compared the post id in the request with the envelope's
 /// content id and parsed the envelope before.
 #[expect(
@@ -646,7 +652,7 @@ pub(crate) async fn publish(
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
-    media_key: &dyn HubRecordSigner,
+    media_key: Option<&dyn HubRecordSigner>,
     asked: &SignedRequest,
     signed: &SignedPost,
     wanted: Option<Places>,
@@ -787,6 +793,23 @@ pub(crate) async fn publish(
     let received_at = directory.peek_hub_clock(&mut tx).await?;
     hook!(env, PublishChecked);
 
+    // The checks with the time, and the first fault in the protocol's order.
+    let late = |now: UnixTime| {
+        let (standing, manifest) = (standing.as_ref(), manifest.as_ref());
+        if !check::timed(&post, manifest, standing, &media, received_at, now) {
+            return None;
+        }
+        Some(
+            match check::verify(signed, standing, &media, &account, received_at, now) {
+                Err(failure) => failure,
+                Ok(_) => Failure::Internal("a post the timed checks refused passed them all"),
+            },
+        )
+    };
+    let Some(media_key) = media_key else {
+        return late(received_at).map_or(Ok(Outcome::Draft), Err);
+    };
+
     // The serialized section: the counter row, held until the commit, and
     // the publication time read after it, stored, and never before the
     // receipt time. Nor before the manifest's (section 12.2): the media
@@ -806,26 +829,7 @@ pub(crate) async fn publish(
         Media::None | Media::Missing(_) => None,
     };
     hook!(env, PublishLocked);
-    if check::timed(
-        &post,
-        manifest.as_ref(),
-        standing.as_ref(),
-        &media,
-        received_at,
-        now,
-    ) {
-        // The full check in the protocol's order names the first fault.
-        let failure = match check::verify(
-            signed,
-            standing.as_ref(),
-            &media,
-            &account,
-            received_at,
-            now,
-        ) {
-            Err(failure) => failure,
-            Ok(_) => Failure::Internal("a post the timed checks refused passed them all"),
-        };
+    if let Some(failure) = late(now) {
         tx.commit().await?;
         return Err(failure);
     }

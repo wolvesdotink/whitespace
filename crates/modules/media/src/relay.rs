@@ -285,7 +285,7 @@ pub(crate) async fn relayed(
     })
 }
 
-/// The account of `content`, a post or a story that `viewer` reads now.
+/// The account of `content`, a post, a story or a draft that `viewer` reads now.
 async fn author(
     state: &AppState,
     conn: &mut PgConnection,
@@ -308,14 +308,24 @@ async fn author(
                 .published_stories()
                 .ok_or(Failure::Internal("the app has no published stories"))?;
             let live = stories.live_among(conn, ids).await?;
-            let (_, story) = live.first().ok_or_else(not_found)?;
-            if let Some(project) = story.project {
-                let read = read_as_member(&state.pages(), conn, person, &[project]).await?;
-                if read.is_empty() {
-                    return Err(not_found());
+            match live.first() {
+                Some((_, story)) => {
+                    if let Some(project) = story.project {
+                        let pages = state.pages();
+                        let read = read_as_member(&pages, conn, person, &[project]).await?;
+                        if read.is_empty() {
+                            return Err(not_found());
+                        }
+                    }
+                    story.author
+                }
+                None => {
+                    let drafts = state.collaboration_drafts().zip(person);
+                    let (drafts, person) = drafts.ok_or_else(not_found)?;
+                    let author = drafts.draft_author(state, conn, content, person).await?;
+                    author.ok_or_else(not_found)?
                 }
             }
-            story.author
         }
     };
     let standing = crate::routes::standing(state)?;
