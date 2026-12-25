@@ -73,17 +73,14 @@ struct Worker {
 
 impl Worker {
     fn start(database_url: &str) -> Self {
-        Self::start_with(database_url, None)
+        Self::start_with(database_url, &[])
     }
 
-    /// Starts the worker with the debug build's test task `fault`, see the
-    /// docs of `src/main.rs`.
-    fn start_with(database_url: &str, fault: Option<&str>) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ws-worker"));
-        if let Some(fault) = fault {
-            command.env("WS_WORKER_TEST_FAULT", fault);
-        }
-        let mut child = command
+    /// Starts the worker with `settings` of the debug build, see the docs of
+    /// `src/main.rs`.
+    fn start_with(database_url: &str, settings: &[(&str, &str)]) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ws-worker"))
+            .envs(settings.iter().copied())
             .env("DATABASE_URL", database_url)
             .env("WS_LOG_FORMAT", "json")
             .env("RUST_LOG", "info")
@@ -143,16 +140,12 @@ impl Worker {
     }
 
     fn wait_for_exit(&mut self) -> ExitStatus {
-        self.wait_for_exit_within(WAIT_LIMIT)
-    }
-
-    fn wait_for_exit_within(&mut self, limit: Duration) -> ExitStatus {
-        let deadline = Instant::now() + limit;
+        let deadline = Instant::now() + WAIT_LIMIT;
         loop {
             match self.child.try_wait() {
                 Ok(Some(status)) => return status,
                 Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
-                Ok(None) => panic!("ws-worker did not exit within {limit:?}"),
+                Ok(None) => panic!("ws-worker did not exit within {WAIT_LIMIT:?}"),
                 Err(err) => panic!("waiting for ws-worker: {err}"),
             }
         }
@@ -253,14 +246,23 @@ async fn sigterm_while_the_worker_waits_for_the_migration_lock_exits_cleanly(poo
     worker.wait_for_log("stopped");
 }
 
-/// The longest a worker may take to exit after SIGTERM: the default
-/// handler timeout (30 s) plus the shutdown margin (10 s) plus the pool
-/// close bound (5 s), plus slack for a slow machine.
-const SHUTDOWN_BOUND: Duration = Duration::from_secs(60);
+/// One second to stop, where a deployment gives 40: the two tests below wait
+/// until that time is over.
+const SHORT_GRACE: (&str, &str) = ("WS_WORKER_TEST_GRACE_SECS", "1");
+
+/// The worker stopped what did not end in the second of [`SHORT_GRACE`].
+fn assert_stopped_at_the_deadline(worker: &mut Worker) {
+    let status = worker.wait_for_exit();
+    assert!(status.success(), "ws-worker exited with {status}");
+    let line =
+        worker.wait_for_log("the dispatcher or a module task did not stop in time and was stopped");
+    assert_eq!(line["fields"]["grace_secs"], 1, "{line}");
+    worker.wait_for_log("stopped");
+}
 
 #[sqlx::test(migrations = false)]
 async fn sigterm_while_the_database_stalls_a_round_still_exits(pool: PgPool) {
-    let mut worker = Worker::start(&database_url(&pool));
+    let mut worker = Worker::start_with(&database_url(&pool), &[SHORT_GRACE]);
     worker.wait_for_log("dispatcher started");
 
     // Stall the dispatcher: its next round waits for this lock and would
@@ -273,10 +275,7 @@ async fn sigterm_while_the_database_stalls_a_round_still_exits(pool: PgPool) {
     wait_until_blocked(&pool, "ws-worker", "relation").await;
 
     worker.terminate();
-    let status = worker.wait_for_exit_within(SHUTDOWN_BOUND);
-    assert!(status.success(), "ws-worker exited with {status}");
-    worker.wait_for_log("the dispatcher or a module task did not stop in time and was stopped");
-    worker.wait_for_log("stopped");
+    assert_stopped_at_the_deadline(&mut worker);
     stall.rollback().await.unwrap_or_else(|err| panic!("{err}"));
 }
 
@@ -285,7 +284,8 @@ async fn sigterm_while_the_database_stalls_a_round_still_exits(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn a_task_that_panics_or_returns_stops_the_worker_with_a_failure(pool: PgPool) {
     for fault in ["panic", "return"] {
-        let mut worker = Worker::start_with(&database_url(&pool), Some(fault));
+        let mut worker =
+            Worker::start_with(&database_url(&pool), &[("WS_WORKER_TEST_FAULT", fault)]);
         let line = worker
             .wait_for_log("a module task ended before the shutdown signal, so the worker stops");
         assert_eq!(line["level"], "ERROR", "{line}");
@@ -306,13 +306,13 @@ async fn a_task_that_panics_or_returns_stops_the_worker_with_a_failure(pool: PgP
 /// worker from exiting within its bound.
 #[sqlx::test(migrations = false)]
 async fn sigterm_with_a_task_that_never_returns_still_exits(pool: PgPool) {
-    let mut worker = Worker::start_with(&database_url(&pool), Some("hang"));
+    let mut worker = Worker::start_with(
+        &database_url(&pool),
+        &[("WS_WORKER_TEST_FAULT", "hang"), SHORT_GRACE],
+    );
     worker.wait_for_log("dispatcher started");
     worker.terminate();
-    let status = worker.wait_for_exit_within(SHUTDOWN_BOUND);
-    assert!(status.success(), "ws-worker exited with {status}");
-    worker.wait_for_log("the dispatcher or a module task did not stop in time and was stopped");
-    worker.wait_for_log("stopped");
+    assert_stopped_at_the_deadline(&mut worker);
 }
 
 #[test]

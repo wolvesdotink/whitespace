@@ -29,10 +29,11 @@
 //! bounds, and exits with status 1, so that its supervisor starts it again.
 //! A task that says it has nothing to run is not a fault.
 //!
-//! A debug build reads one more variable, for the process tests only:
+//! A debug build reads two more variables, for the process tests only:
 //! `WS_WORKER_TEST_FAULT` set to `panic`, `return` or `hang` adds a task
 //! `fault` of the module `test` that panics, returns at once, or never
-//! returns and ignores the signal. A release build ignores the variable.
+//! returns and ignores the signal. `WS_WORKER_TEST_GRACE_SECS` replaces the
+//! 40 seconds after the signal. A release build ignores both.
 
 #![expect(
     clippy::print_stderr,
@@ -131,9 +132,11 @@ async fn run(
     let mut fault = None;
     if migrated {
         let dispatcher_config = DispatcherConfig::default();
-        let grace = dispatcher_config
-            .handler_timeout
-            .saturating_add(SHUTDOWN_MARGIN);
+        let grace = test_grace().unwrap_or(
+            dispatcher_config
+                .handler_timeout
+                .saturating_add(SHUTDOWN_MARGIN),
+        );
         let mut state = ws_app::worker_state(pool.clone(), texts).with_extension(contacts);
         if let Some(reviewer) = reviewer {
             state = state.with_comment_reviewer(reviewer);
@@ -218,6 +221,20 @@ async fn run(
             Err(format!("the task {task} of the module {module} failed").into())
         }
     }
+}
+
+/// The time to stop that `WS_WORKER_TEST_GRACE_SECS` asks for, in a debug
+/// build: see the crate docs.
+#[cfg(debug_assertions)]
+fn test_grace() -> Option<Duration> {
+    let secs = std::env::var("WS_WORKER_TEST_GRACE_SECS").ok()?;
+    secs.parse().ok().map(Duration::from_secs)
+}
+
+/// A release build always waits the whole time.
+#[cfg(not(debug_assertions))]
+fn test_grace() -> Option<Duration> {
+    None
 }
 
 /// The task `WS_WORKER_TEST_FAULT` asks for, in a debug build: see the
