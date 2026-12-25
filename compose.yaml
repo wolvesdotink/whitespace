@@ -6,6 +6,11 @@ services:
   postgres:
     # Keep the image in step with the service container in .github/workflows/ci.yml.
     image: postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+    # Test data only, so it need not survive a crash of the machine. Every
+    # sqlx::test creates and drops a database, and each drop forces a
+    # checkpoint to disk. See "Test speed in CI" in CONTRIBUTING.md.
+    command:
+      ["postgres", "-c", "fsync=off", "-c", "full_page_writes=off", "-c", "synchronous_commit=off"]
     environment:
       POSTGRES_USER: whitespace
       POSTGRES_PASSWORD: whitespace
