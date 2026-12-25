@@ -1,15 +1,18 @@
 // What a release for the stores is made of: app.config.js and scripts/release.sh.
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import appConfig from "../../app.config.js";
 
 const before = { ...process.env };
 const { PATH } = before;
+let folder: string | undefined;
 afterEach(() => {
   process.env = { ...before };
+  if (folder !== undefined) rmSync(folder, { recursive: true });
+  folder = undefined;
 });
 
 it("opens the pages people send each other, the ones the web server names", () => {
@@ -27,11 +30,12 @@ it("opens the pages people send each other, the ones the web server names", () =
 });
 
 it("builds nothing from a wrong setting, and puts package.json back when it is stopped", () => {
-  const folder = mkdtempSync(join(tmpdir(), "release-"));
+  const made = mkdtempSync(join(tmpdir(), "release-"));
+  folder = made;
   // The script in a repository of its own, whose tools only pretend.
   const app = join(folder, "repository/apps/mobile");
   const tools = join(folder, "tools");
-  for (const made of [join(app, "scripts"), tools]) mkdirSync(made, { recursive: true });
+  for (const inner of [join(app, "scripts"), tools]) mkdirSync(inner, { recursive: true });
   const script = join(app, "scripts/release.sh");
   copyFileSync(join(__dirname, "../../scripts/release.sh"), script);
   const fake = (path: string, does: string) =>
