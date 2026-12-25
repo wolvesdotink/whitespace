@@ -21,8 +21,12 @@ const transform = {
   ],
 };
 
+const { run, project } = require("../../jest.machine.cjs");
+
 /** @type {import('jest').Config} */
 module.exports = {
+  ...run,
+  ...project,
   testEnvironment: "node",
   roots: ["<rootDir>/test"],
   // The hub tests need Rust and Postgres: `pnpm test:hub` runs them. The
