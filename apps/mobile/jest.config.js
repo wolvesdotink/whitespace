@@ -6,10 +6,14 @@ const transformIgnorePatterns = [
   "node_modules/(?!(?:\\.pnpm/)?(?:(?:jest-)?react-native|@react-native|expo|@expo|react-navigation|@react-navigation|standard-navigation|react-intl|intl-messageformat|@formatjs))",
 ];
 
+const { run, project } = require("../../jest.machine.cjs");
+
 /** @type {import('jest').Config} */
 module.exports = {
+  ...run,
   projects: [
     {
+      ...project,
       displayName: "native",
       preset: "jest-expo",
       setupFiles: ["./jest.setup.ts"],
@@ -20,6 +24,7 @@ module.exports = {
     {
       // Tests named *.web.test.tsx run the web build with react-native-web in
       // a DOM, for what only the web build does, such as tab panels.
+      ...project,
       displayName: "web",
       preset: "jest-expo/web",
       setupFiles: ["./jest.web.setup.ts"],
