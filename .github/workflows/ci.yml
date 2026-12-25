@@ -445,6 +445,10 @@ jobs:
         with:
           path: target/ffmpeg
           key: ffmpeg-${{ steps.ffmpeg.outputs.key }}
+      # The licence notices read the crates of every platform offline. A build
+      # for Linux downloads only its own, so without a cache some are missing.
+      - name: Fetch the crates of every platform
+        run: cargo fetch --locked
       - name: Make the keys and pack the release
         env:
           WS_ROOTKEY: target/release/ws-rootkey
