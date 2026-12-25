@@ -13,6 +13,8 @@ pnpm test
 
 Several checkouts share this machine. Put `scripts/slot.sh` before every command that compiles, runs a test suite, exports an app or opens a browser, such as `scripts/slot.sh cargo test --locked -p ws-posts`. It waits for one of a few slots and for free memory, and exit code 75 means that the command did not run. Run the tests of what you changed while you work, and the whole suites once before a push.
 
+Do not wait with a guessed `sleep 100`. Run the command in the foreground with a limit that is long enough. If you have other work meanwhile, run it in the background, do that work, and let its end wake you. For a process that you did not start, use `timeout 600 tail --pid=<pid> -f /dev/null`, and for anything else a loop that asks each second: `timeout 600 bash -c 'until grep -q listening hub.log; do sleep 1; done'`.
+
 After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.json` and `pnpm --filter @whitespace/api-client generate`.
 
 ## Rules and what enforces them
