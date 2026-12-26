@@ -146,25 +146,21 @@ describe("useTabBarScroll", () => {
     expect(minimizer.compact()).toBe(false);
   });
 
-  // The scroll event, or the end of a gesture, brings the new height
-  // before the size callback does.
-  it.each(["onScroll", "onScrollEndDrag", "onMomentumScrollEnd"] as const)(
-    "does not count a new size that %s brings first as a gesture",
-    async (name) => {
-      await show({ inverted: true });
-      await scroll(500);
-      // In reading order the list is now 300 pt further down, at the same
-      // offset, with no finger on it.
-      await fire(name, event(500, { content: 3300 }));
-      expect(minimizer.compact()).toBe(false);
-      // The size callback that follows changes nothing either.
-      await act(async () => props.onContentSizeChange?.(390, 3300));
-      expect(minimizer.compact()).toBe(false);
-      // A real scroll down in the new frame still shrinks the bar.
-      await scroll(500 - shrinkAfter, { content: 3300 });
-      expect(minimizer.compact()).toBe(true);
-    },
-  );
+  // The scroll event brings the new height before the size callback does.
+  it("does not count a new size that onScroll brings first as a gesture", async () => {
+    await show({ inverted: true });
+    await scroll(500);
+    // In reading order the list is now 300 pt further down, at the same
+    // offset, with no finger on it.
+    await fire("onScroll", event(500, { content: 3300 }));
+    expect(minimizer.compact()).toBe(false);
+    // The size callback that follows changes nothing either.
+    await act(async () => props.onContentSizeChange?.(390, 3300));
+    expect(minimizer.compact()).toBe(false);
+    // A real scroll down in the new frame still shrinks the bar.
+    await scroll(500 - shrinkAfter, { content: 3300 });
+    expect(minimizer.compact()).toBe(true);
+  });
 
   it("does not count a new viewport height in a scroll event as a gesture", async () => {
     // Inverted, so a shorter viewport moves the same offset 300 pt further

@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 use common::*;
 use serde_json::json;
 use ws_crypto::ContentHash;
+use ws_protocol::ContentId;
 
 #[sqlx::test(migrations = false)]
 async fn a_deleted_account_s_posts_are_hidden_at_once_and_erased_by_their_handler(
@@ -130,32 +131,40 @@ async fn every_read_leaves_out_a_deleted_author_by_its_standing(pool: sqlx::PgPo
         .assert_status(StatusCode::OK);
 }
 
-/// Publishes `live` posts of `creator` and then `deleted` more that it
-/// deletes. Returns the post ids of both, in publication order.
+/// Gives `creator` `live` posts and then `deleted` more that it deleted:
+/// one of each through the routes, and the rest as copies of those rows.
+/// Returns the post ids of both, in publication order.
 async fn fill(
     site: &Site,
     creator: &Creator,
     live: usize,
     deleted: usize,
 ) -> (Vec<String>, Vec<String>) {
-    let mut kept = Vec::new();
-    let mut gone = Vec::new();
-    for n in 0..live + deleted {
-        let envelope = creator.post(&format!("Post {n}."));
+    let mut seq = 0;
+    let mut lists = Vec::new();
+    for (count, delete) in [(live, false), (deleted, true)] {
+        let envelope = creator.post(&format!("Deleted: {delete}."));
         site.publish(creator, &envelope)
             .await
             .assert_status(StatusCode::CREATED);
-        let id = post_id(&envelope);
-        if n < live {
-            kept.push(id);
-        } else {
-            site.delete(creator.account, &id)
+        let original = ContentId::of(&envelope);
+        if delete {
+            site.delete(creator.account, &post_id(&envelope))
                 .await
                 .assert_status(StatusCode::NO_CONTENT);
-            gone.push(id);
         }
+        seq += 1;
+        let mut ids = vec![post_id(&envelope)];
+        for n in 1..count {
+            let copy = ContentId::of(format!("copy {n}, deleted: {delete}").as_bytes());
+            seq += 1;
+            site.copy_post(original, copy, seq, START).await;
+            ids.push(copy.to_text());
+        }
+        lists.push(ids);
     }
-    (kept, gone)
+    let gone = lists.pop().unwrap_or_default();
+    (lists.pop().unwrap_or_default(), gone)
 }
 
 /// One batch more than a batch of live posts, and exactly one batch of

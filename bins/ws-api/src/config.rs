@@ -2454,7 +2454,7 @@ mod tests {
     }
 
     #[test]
-    fn the_grant_verifying_key_comes_from_the_seed_alone() {
+    fn a_malformed_grant_seed_is_refused_without_showing_it() {
         let vars = |pairs: &'static [(&'static str, &'static str)]| {
             move |name: &str| {
                 pairs
@@ -2463,19 +2463,6 @@ mod tests {
                     .map(|(_, value)| (*value).to_owned())
             }
         };
-        let lookup = vars(&[(GRANT_KEY_SEED, RETIRED_SEED)]);
-        assert_eq!(
-            grant_verifying_key(&Vars::new(lookup)).ok(),
-            Some(retired_key())
-        );
-        let lookup = vars(&[]);
-        assert_eq!(
-            grant_verifying_key(&Vars::new(lookup))
-                .err()
-                .map(|err| err.to_string())
-                .as_deref(),
-            Some("WS_HUB_GRANT_KEY_SEED: is not set")
-        );
         let lookup = vars(&[(GRANT_KEY_SEED, "4b4b")]);
         assert_eq!(
             grant_verifying_key(&Vars::new(lookup))

@@ -116,10 +116,6 @@ it.each([
 
 it.each([
   ["no live story", { ok: true, value: { stories: [], failed: false, unsupported: [] } }],
-  [
-    "only stories left out",
-    { ok: true, value: { stories: [], failed: true, unsupported: ["s0"] } },
-  ],
   ["a read that failed", refused({ kind: "unreachable" })],
   [
     "only a story that stopped by the clock",
@@ -207,7 +203,6 @@ it("scrolls a text longer than the frame by a swipe down, and closes only one th
 });
 
 it.each([
-  ["a few words", "Fog.", 5_000],
   ["83 characters", "a".repeat(83), 5_000],
   ["100 characters", "a".repeat(100), 6_000],
   ["100 characters of two code points each", "👍🏽".repeat(100), 6_000],

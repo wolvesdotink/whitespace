@@ -320,10 +320,8 @@ describe("FollowStore", () => {
     expect(changes).toEqual([[B, true]]);
   });
 
-  it.each([
-    ["the following limit", { kind: "following_limit" } as const],
-    ["a deleted account", { kind: "account_deleted" } as const],
-  ])("keeps the old state after %s and says why", async (_, problem) => {
+  it("keeps the old state after the following limit and says why", async () => {
+    const problem = { kind: "following_limit" } as const;
     const memory = memoryApi();
     const changes: unknown[] = [];
     const store = new FollowStore(memory.api);

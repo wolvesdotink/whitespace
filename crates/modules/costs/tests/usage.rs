@@ -302,24 +302,30 @@ async fn a_deletion_removes_the_accounts_usage_and_keeps_the_platform_totals(poo
 
 #[sqlx::test(migrations = false)]
 async fn the_export_lists_every_day_and_kind(pool: PgPool) {
-    let site = Site::start(pool).await;
+    let site = Site::start(pool.clone()).await;
     let owner = account(1);
     let other = account(2);
     TestStanding::add(&site.pool, owner).await;
     TestStanding::add(&site.pool, other).await;
     // More rows than one export page holds.
     let start = day("2025-01-01");
-    for n in 0..260 {
-        let on = ws_core::format_day(start + time::Duration::days(n));
-        let mut event = usage(owner, &on, UsageKind::ServedBytes, 1);
-        let stored = usage(owner, &on, UsageKind::StoredByteSeconds, 2);
-        event.entries.extend(stored.entries);
-        event.platform.extend(stored.platform);
-        site.publish(&event).await;
-    }
-    site.publish(&usage(other, "2025-01-01", UsageKind::ServedBytes, 3))
-        .await;
-    site.run_outbox().await;
+    sqlx::query(
+        "INSERT INTO costs.account_days (account, day, kind, amount)
+         SELECT $1, date '2025-01-01' + n, kind, amount FROM generate_series(0, 259) n,
+             (VALUES ('served_bytes', 1), ('stored_byte_seconds', 2)) AS k (kind, amount)",
+    )
+    .bind(&owner.as_bytes()[..])
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query(
+        "INSERT INTO costs.account_days (account, day, kind, amount)
+         VALUES ($1, date '2025-01-01', 'served_bytes', 3)",
+    )
+    .bind(&other.as_bytes()[..])
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
     let records = site.export(owner).await;
     assert_eq!(records.len(), 520);
     assert_eq!(

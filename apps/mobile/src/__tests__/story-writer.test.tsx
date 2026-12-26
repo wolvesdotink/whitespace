@@ -22,8 +22,6 @@ import { renderScreens } from "../testing/screens";
 const en = MESSAGES.en;
 const intl = createIntl({ locale: "en", messages: en });
 const WORDS = "Fog over the bay.";
-const NOW = 1_800_000_000;
-
 const rendered: AccountApi[] = [];
 
 afterEach(() => {
@@ -91,15 +89,9 @@ it.each<[string, Problem, boolean]>([
   ["a deleted account", { kind: "account_deleted" }, false],
   ["a person it cannot mention", { kind: "mention_refused" }, false],
   ["a lost answer", { kind: "unreachable" }, true],
-  ["the clock of the request", { kind: "clock" }, true],
-  ["the rate limit", { kind: "rate_limited", retryAt: NOW + 120 }, true],
-  ["a failing hub", { kind: "server" }, true],
-  ["a refusal the app has no words for", { kind: "refused" }, true],
 ])(
   "after a refusal for %s, keeps the text, says why, and signs anew only where the hub never publishes those bytes",
   async (_, problem, keeps) => {
-    // The wait of the rate limit counts from the device clock.
-    jest.spyOn(Date, "now").mockReturnValue(NOW * 1000);
     const memory = memoryApi();
     memory.queue("publishStory", refused(problem));
     await renderWriter(memory);

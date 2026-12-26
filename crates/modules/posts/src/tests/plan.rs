@@ -234,8 +234,8 @@ async fn assert_bounded(pool: &PgPool, name: &str, batch: &Batch) {
 #[sqlx::test(migrations = false)]
 async fn a_feed_page_reads_at_most_a_batch_per_followed_account_and_page(pool: PgPool) {
     Site::start(pool.clone()).await;
-    // 400 accounts with 100 posts each, and 200 more without posts.
-    let (active, history) = (400, 100);
+    // 200 accounts with 100 posts each, and 100 more without posts.
+    let (active, history) = (200, 100);
     let total = u64::from(active) * history;
     fill(&pool, active, total).await;
     let cases = [
@@ -257,8 +257,8 @@ async fn a_feed_page_reads_at_most_a_batch_per_followed_account_and_page(pool: P
         }
         for (name, below, rows) in cases {
             let batch = Batch {
-                followed: 600,
-                pages: 200,
+                followed: 300,
+                pages: 100,
                 below,
                 rows,
             };

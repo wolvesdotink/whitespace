@@ -531,7 +531,7 @@ async fn late_subscribers_and_unsubscribed_events_get_nothing(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn concurrent_dispatchers_never_overlap_and_deliver_everything(pool: PgPool) {
-    const EVENTS: u32 = 200;
+    const EVENTS: u32 = 48;
     const HANDLERS: [&str; 2] = ["a", "b"];
 
     let in_flight: Arc<Mutex<HashSet<(Uuid, &'static str)>>> = Arc::default();

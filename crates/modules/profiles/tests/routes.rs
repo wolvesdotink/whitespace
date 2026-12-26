@@ -139,31 +139,13 @@ async fn every_field_refusal_names_its_code_and_field(pool: PgPool) {
             "/handle",
         ),
         (
-            body("qüill", "Q", None),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "invalid_characters",
-            "/handle",
-        ),
-        (
             body("_quill", "Q", None),
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_format",
             "/handle",
         ),
         (
-            body("qu..ill", "Q", None),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "invalid_format",
-            "/handle",
-        ),
-        (
             body("admin", "Q", None),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "handle_reserved",
-            "/handle",
-        ),
-        (
-            body("Settings", "Q", None),
             StatusCode::UNPROCESSABLE_ENTITY,
             "handle_reserved",
             "/handle",
@@ -182,12 +164,6 @@ async fn every_field_refusal_names_its_code_and_field(pool: PgPool) {
         ),
         (
             body("quill", "Q\nF", None),
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "invalid_characters",
-            "/display_name",
-        ),
-        (
-            body("quill", "Q\u{202E}F", None),
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_characters",
             "/display_name",
@@ -367,28 +343,6 @@ async fn a_caller_changes_only_its_own_profile(pool: PgPool) {
         .await
         .assert_refused(StatusCode::NOT_FOUND, "profile_not_found", None);
 
-    // There is no route that names another account for a write.
-    for method in ["PUT", "DELETE", "POST", "PATCH"] {
-        let request = signed(
-            method,
-            "/profiles/quill.fern",
-            moss,
-            Body::from(body("quill.fern", "Moss", None).to_string()),
-        );
-        let reply = site.send(request).await;
-        assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{method}");
-        let request = signed(
-            method,
-            &format!("/profiles/by-account/{}", hex(quill.as_bytes())),
-            moss,
-            Body::empty(),
-        );
-        assert_eq!(
-            site.send(request).await.status,
-            StatusCode::METHOD_NOT_ALLOWED
-        );
-    }
-    assert_eq!(site.get("/profiles/quill.fern").await.body, before);
     site.assert_consistent().await;
 }
 

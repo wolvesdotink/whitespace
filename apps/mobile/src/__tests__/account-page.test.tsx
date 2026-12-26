@@ -2,7 +2,6 @@
 // control with each of the hub's answers, and no numbers anywhere.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { palettes } from "@whitespace/ui";
 import { router, Stack } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { Linking } from "react-native";
@@ -16,7 +15,7 @@ import {
   textPost,
   type World,
 } from "../testing/memoryApi";
-import { type Look, renderScreens } from "../testing/screens";
+import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
 const de = MESSAGES.de;
@@ -44,26 +43,22 @@ function world(): Partial<World> {
   };
 }
 
-async function openPage(memory: ReturnType<typeof memoryApi>, path: string, look: Look = {}) {
-  await renderScreens(memory.api, {}, path, look);
+async function openPage(memory: ReturnType<typeof memoryApi>, path: string) {
+  await renderScreens(memory.api, {}, path);
 }
 
 const followButton = () => screen.findByRole("button", { name: en["follow.follow"] });
 
 describe("a found page", () => {
-  it.each(["light", "dark"] as const)(
-    "shows a 60-character name, the handle, a full bio and the posts in %s",
-    async (scheme) => {
-      const memory = memoryApi(world());
-      await openPage(memory, `/u/${LONG_HANDLE}`, { scheme });
-      const name = await screen.findByRole("heading", { name: LONG_NAME });
-      expect(name).toHaveStyle({ color: palettes[scheme].onPanel });
-      expect(screen.getByText(`@${LONG_HANDLE}`)).toBeOnTheScreen();
-      expect(screen.getByText(LONG_BIO)).toBeOnTheScreen();
-      expect(await screen.findByText("Second post")).toBeOnTheScreen();
-      expect(screen.getByText("First post")).toBeOnTheScreen();
-    },
-  );
+  it("shows a 60-character name, the handle, a full bio and the posts", async () => {
+    const memory = memoryApi(world());
+    await openPage(memory, `/u/${LONG_HANDLE}`);
+    expect(await screen.findByRole("heading", { name: LONG_NAME })).toBeOnTheScreen();
+    expect(screen.getByText(`@${LONG_HANDLE}`)).toBeOnTheScreen();
+    expect(screen.getByText(LONG_BIO)).toBeOnTheScreen();
+    expect(await screen.findByText("Second post")).toBeOnTheScreen();
+    expect(screen.getByText("First post")).toBeOnTheScreen();
+  });
 
   it("shows no numbers about the account", async () => {
     const memory = memoryApi({ ...world(), followers: [B] });

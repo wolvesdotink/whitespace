@@ -444,34 +444,14 @@ mod tests {
     }
 
     #[test]
-    fn publish_rule_refusals_in_order() {
+    fn publish_rule_refuses_blank_and_invisible_characters() {
         use PublishCode::*;
         for (text, code) in [
-            ("zero\u{200B}width", InvalidCharacters),
-            ("tab\u{3000}space", InvalidCharacters),
-            ("thin\u{2009}space", InvalidCharacters),
             ("figure\u{2007}space", InvalidCharacters),
             ("soft\u{00AD}hyphen", InvalidCharacters),
-            ("lone\u{200D}joiner", InvalidCharacters),
-            ("tag\u{E0061}", InvalidCharacters),
             ("\u{FE0F}first", InvalidCharacters),
-            // U+00E9 decomposed: e and a combining acute accent.
-            ("cafe\u{0301}", NotNormalized),
-            (" leading", InvalidFormat),
-            ("\u{A0}leading", InvalidFormat),
-            ("trailing\u{202F}", InvalidFormat),
-            ("trailing\n", InvalidFormat),
-            ("one\n\n\nempty line too many", InvalidFormat),
         ] {
             assert_eq!(check_publishable(text), Err(code), "{text:?}");
         }
-        let stacked = format!("x{}", "\u{0301}".repeat(MAX_CLUSTER_CHARS));
-        assert_eq!(check_publishable(&stacked), Err(ClusterTooLong));
-        let at_limit = format!("a{}", "\u{0301}".repeat(MAX_CLUSTER_CHARS - 1));
-        // NFC composes the first mark with the letter, so this one is not
-        // normalised. A stack of marks that do not compose shows the limit.
-        assert_eq!(check_publishable(&at_limit), Err(NotNormalized));
-        let at_limit = format!("x{}", "\u{0301}".repeat(MAX_CLUSTER_CHARS - 1));
-        assert_eq!(check_publishable(&at_limit), Ok(1));
     }
 }

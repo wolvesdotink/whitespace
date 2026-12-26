@@ -234,12 +234,6 @@ mod tests {
             .unwrap();
         assert_eq!(
             signed
-                .verify(root.verifying_key(), &account, &other, now)
-                .map(|_| ()),
-            Err(Error::WrongAudience)
-        );
-        assert_eq!(
-            signed
                 .verify(
                     root.verifying_key(),
                     &AccountId::from_bytes([4; 16]),

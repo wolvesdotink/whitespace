@@ -470,18 +470,20 @@ fn refused_start(pool: &PgPool, keys: &KeyFiles, extra: &[(&str, &str)]) -> (Opt
     (output.status.code(), last)
 }
 
+/// Three starts on one database: a refused start activates nothing.
 #[sqlx::test(migrations = false)]
-async fn startup_refuses_a_media_key_whose_certificate_ran_out(pool: PgPool) {
+async fn startup_refuses_hub_keys_it_may_not_use(pool: PgPool) {
+    migrate(&pool).await;
     let media_id: String =
         ws_protocol::KeyId::of(common::hub::working(&MEDIA_SEED).verifying_key())
             .as_bytes()
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-    // Ran out an hour ago.
+    // A media key whose certificate ran out an hour ago.
     let expired = KeyFiles::new(system_now() - 3600);
     let (code, error) = refused_start(&pool, &expired, &[]);
-    assert_eq!(code, Some(1));
+    assert_eq!(code, Some(1), "ran out: {error}");
     assert!(
         error.starts_with(&format!(
             "hub keys: the hub may not sign with its media key (key id {media_id}): its \
@@ -489,29 +491,24 @@ async fn startup_refuses_a_media_key_whose_certificate_ran_out(pool: PgPool) {
         )),
         "{error}"
     );
-}
 
-#[sqlx::test(migrations = false)]
-async fn startup_refuses_a_grant_key_without_a_certificate(pool: PgPool) {
+    // A grant key without a certificate.
     let keys = KeyFiles::valid();
     let grant = seed_hex(&common::hub::GRANT_SEED);
     let (code, error) = refused_start(&pool, &keys, &[("WS_HUB_GRANT_KEY_SEED", &grant)]);
-    assert_eq!(code, Some(1));
+    assert_eq!(code, Some(1), "no certificate: {error}");
     assert!(
         error.starts_with("hub keys: no hub key certificate names the grant key (key id "),
         "{error}"
     );
-}
 
-#[sqlx::test(migrations = false)]
-async fn startup_refuses_one_key_for_two_roles(pool: PgPool) {
-    let keys = KeyFiles::valid();
+    // One key for two roles.
     let (code, error) = refused_start(
         &pool,
         &keys,
         &[("WS_HUB_DIRECTORY_KEY_SEED", &seed_hex(&MEDIA_SEED))],
     );
-    assert_eq!(code, Some(1));
+    assert_eq!(code, Some(1), "two roles: {error}");
     assert_eq!(
         error,
         "hub keys: the same key is configured as the media key and the directory key. Each role \
@@ -707,31 +704,10 @@ async fn enter_costs_refuses_a_database_not_at_its_version(pool: PgPool) {
     assert_eq!(entries().await, 0);
 }
 
-/// The running hub closes the cost month that ended, at start: it stores
-/// the number of accounts once.
-#[sqlx::test(migrations = false)]
-async fn the_hub_closes_the_cost_month_that_ended(pool: PgPool) {
-    let mut server = Server::start(&database_url(&pool));
-    // This hub has no legal texts, which the operator learns from the log.
-    server.wait_for_log(
-        "this hub publishes no legal texts and records no acceptance: set WS_API_LEGAL_TEXTS_DIR \
-         before it opens to people",
-    );
-    let closed = server.wait_for_log("cost month closed");
-    assert_eq!(closed["fields"]["accounts"], 0, "{closed}");
-    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM costs.month_accounts")
-        .fetch_one(&pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(rows, 1);
-    server.terminate();
-    let status = server.wait_for_exit();
-    assert!(status.success(), "ws-api exited with {status}");
-}
-
-/// With hosted storage off, the background task still runs: the first run
-/// at startup removes a grant that expired by the hub clock plus the
-/// allowed skew, and keeps one that has not.
+/// With hosted storage off, the background tasks still run: the first runs
+/// at startup remove a grant that expired by the hub clock plus the
+/// allowed skew, keep one that has not, and close the cost month that
+/// ended, storing the number of accounts once.
 #[sqlx::test(migrations = false)]
 async fn with_hosted_storage_off_expired_grants_are_removed(pool: PgPool) {
     migrate(&pool).await;
@@ -756,6 +732,11 @@ async fn with_hosted_storage_off_expired_grants_are_removed(pool: PgPool) {
 
     let mut server = Server::start(&database_url(&pool));
     server.wait_for_log("hosted storage is off");
+    // This hub has no legal texts, which the operator learns from the log.
+    server.wait_for_log(
+        "this hub publishes no legal texts and records no acceptance: set WS_API_LEGAL_TEXTS_DIR \
+         before it opens to people",
+    );
     let renewed = server.wait_for_log("media leases renewed");
     assert!(
         renewed["fields"]["report"]
@@ -768,6 +749,19 @@ async fn with_hosted_storage_off_expired_grants_are_removed(pool: PgPool) {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(left, vec![vec![2u8; 16]]);
+
+    let deadline = Instant::now() + WAIT_LIMIT;
+    let months = loop {
+        let months: Vec<i64> = sqlx::query_scalar("SELECT accounts FROM costs.month_accounts")
+            .fetch_all(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        if !months.is_empty() || Instant::now() > deadline {
+            break months;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(months, [0]);
 
     server.terminate();
     let status = server.wait_for_exit();
@@ -924,6 +918,7 @@ async fn unbound_storage(pool: &PgPool, dir: &TempDir) -> (Vec<u8>, std::path::P
 /// it as usual.
 #[sqlx::test(migrations = false)]
 async fn adopt_storage_refuses_then_adopts_then_the_api_starts(pool: PgPool) {
+    migrate(&pool).await;
     let keys = KeyFiles::valid().with_grant(&GRANT_SEED, HubKeyState::Active);
     let dir = TempDir::new();
     let (bytes, file) = unbound_storage(&pool, &dir).await;
@@ -964,6 +959,7 @@ async fn adopt_storage_refuses_then_adopts_then_the_api_starts(pool: PgPool) {
 /// to the others, and the hub has no other grant key to publish.
 #[sqlx::test(migrations = false)]
 async fn hosted_storage_starts_after_the_hub_keys_with_a_certified_grant_key(pool: PgPool) {
+    migrate(&pool).await;
     let keys = KeyFiles::valid().with_grant(&GRANT_SEED, HubKeyState::Active);
     let dir = TempDir::new();
     let mut server = Server::start_with(&database_url(&pool), keys, &hosted_env(&dir));
@@ -1071,6 +1067,7 @@ fn hub_key_certificates(addr: SocketAddr) -> Vec<Vec<u8>> {
 /// that binding.
 #[sqlx::test(migrations = false)]
 async fn startup_refuses_hosted_storage_without_a_certified_grant_key(pool: PgPool) {
+    migrate(&pool).await;
     let keys = KeyFiles::valid();
     let dir = TempDir::new();
     let env = hosted_env(&dir);
@@ -1089,6 +1086,7 @@ async fn startup_refuses_hosted_storage_without_a_certified_grant_key(pool: PgPo
 /// server names the setting and does not start.
 #[sqlx::test(migrations = false)]
 async fn startup_refuses_a_retired_grant_key_that_no_certificate_retires(pool: PgPool) {
+    migrate(&pool).await;
     let keys = KeyFiles::valid().with_grant(&GRANT_SEED, HubKeyState::Active);
     let dir = TempDir::new();
     let retired = ws_media::GrantKey::from_seed(&common::hub::GRANT_SEED).verifying_key_text();

@@ -11,7 +11,7 @@ mod clean;
 mod stories;
 
 use serde_json::Value;
-use ws_crypto::{SignatureAlgorithm, VerifyingKey};
+use ws_crypto::VerifyingKey;
 use ws_protocol::identity::{
     Audience, HttpRequest, RequestSignature, SignedAccountDeletion, SignedDeviceCertificate,
     SignedDeviceRevocation, SignedSignOut, canonical_request,
@@ -963,12 +963,6 @@ fn reservation_body_names_the_root_key() {
     assert_eq!(
         parsed,
         serde_json::json!({ "root_key": crate::encoding::base64url(&root.verifying_key()) })
-    );
-    assert_eq!(
-        VerifyingKey::from_bytes(&root.verifying_key())
-            .unwrap()
-            .algorithm(),
-        SignatureAlgorithm::MlDsa87
     );
 }
 

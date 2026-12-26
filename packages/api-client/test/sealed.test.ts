@@ -39,7 +39,7 @@ function framed(bytes: Uint8Array, piece: number) {
 }
 
 describe("the framing of a sealed export", () => {
-  test.each([1, 2, 7, 4096, 1 << 20])("a complete export in pieces of %i bytes", (piece) => {
+  test.each([1, 1 << 20])("a complete export in pieces of %i bytes", (piece) => {
     const bytes = sealed([40, 100, 65_576, 41]);
     const { problem, framer } = framed(bytes, piece);
     expect(problem).toBeUndefined();

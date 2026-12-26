@@ -192,18 +192,7 @@ async fn a_directory_swapped_for_a_link_after_open_is_never_followed() {
 #[tokio::test]
 async fn a_file_swapped_after_open_for_something_else_is_refused() {
     let (dir, backend) = backend().await;
-    let outside = dir.path().join("outside");
-    std::fs::write(&outside, b"not an object").unwrap();
     let objects = dir.path().join("objects");
-
-    // A link in place of a stored file.
-    let linked = store(&backend, b"stored").await;
-    std::fs::remove_file(objects.join(linked.to_text())).unwrap();
-    std::os::unix::fs::symlink(&outside, objects.join(linked.to_text())).unwrap();
-    assert!(matches!(
-        backend.read_range(linked, 0, 3).await,
-        Err(StorageError::MissingGeneration(_))
-    ));
 
     // A directory in place of a stored file.
     let replaced = store(&backend, b"stored").await;

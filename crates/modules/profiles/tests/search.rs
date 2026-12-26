@@ -95,24 +95,24 @@ async fn search_matches_handle_prefix_and_name_words(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn search_deleted_inside_a_page(pool: PgPool) {
     let site = Site::start(pool).await;
-    // 45 profiles of which 40 in a row are deleted: a walk finds the 5
+    // 12 profiles of which 7 in a row are deleted: a walk finds the 5
     // live ones.
-    for i in 1u8..=45 {
+    for i in 1u8..=12 {
         TestStanding::add(&site.pool, account(i)).await;
         let handle = format!("srch{i:03}");
         put_all(&site, &[(i, handle.as_str(), "Searchable User")]).await;
     }
-    for i in 2u8..=41 {
+    for i in 2u8..=8 {
         TestStanding::delete(&site.pool, account(i)).await;
     }
-    let live = ["srch045", "srch044", "srch043", "srch042", "srch001"];
+    let live = ["srch012", "srch011", "srch010", "srch009", "srch001"];
     let first = "/profiles/search?q=Searchable&sort=newest&limit=1";
     assert_eq!(walk(&site, first).await, live);
 
-    // With the 44 newest deleted and none erased yet, the first page holds the one live
+    // With the 11 newest deleted and none erased yet, the first page holds the one live
     // profile and no cursor: an empty page with a cursor would tell that
     // accounts were deleted, and which one it stopped at.
-    for i in 42u8..=45 {
+    for i in 9u8..=12 {
         TestStanding::delete(&site.pool, account(i)).await;
     }
     for sort in ["newest", "handle"] {

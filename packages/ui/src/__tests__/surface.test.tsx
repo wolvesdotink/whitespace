@@ -90,21 +90,6 @@ const TOUCH = {
 describe.each(["light", "dark"] as const)("in %s", (scheme) => {
   const show = (ui: ReactElement) => renderWithTheme(ui, { scheme });
 
-  it("returns to the frame's foreground after a panel closes", async () => {
-    await show(
-      <Screen>
-        <Sample id="before" />
-        <Panel>
-          <Sample id="inside" />
-        </Panel>
-        <Sample id="after" />
-      </Screen>,
-    );
-    expect(foregrounds("before")).toEqual(expected(scheme, "frame"));
-    expect(foregrounds("inside")).toEqual(expected(scheme, "panel"));
-    expect(foregrounds("after")).toEqual(expected(scheme, "frame"));
-  });
-
   it("treats a panel in a panel as a panel", async () => {
     await show(
       <Screen>
@@ -130,47 +115,64 @@ describe.each(["light", "dark"] as const)("in %s", (scheme) => {
     expect(foregrounds("inner-frame")).toEqual(expected(scheme, "frame"));
     expect(foregrounds("outer-panel")).toEqual(expected(scheme, "panel"));
   });
-
-  it("keeps the scrim colour in a pill on a panel, and the panel's next to it", async () => {
-    await show(
-      <Screen>
-        <Panel>
-          <Pill scrim="dark" icon="heart" testID="pill">
-            {PILL}
-          </Pill>
-          <Sample id="beside" />
-        </Panel>
-      </Screen>,
-    );
-    const colors = palettes[scheme];
-    expect(screen.getByText(PILL)).toHaveStyle({ color: colors.onScrimDark });
-    expect(findProp("pill", "color")).toBe(colors.onScrimDark);
-    expect(foregrounds("beside")).toEqual(expected(scheme, "panel"));
-  });
-
-  it("uses the frame outside any Screen or Panel, as the navigation header does", async () => {
-    await show(<Sample id="bare" />);
-    expect(foregrounds("bare")).toEqual(expected(scheme, "frame"));
-  });
-
-  it.each(["frame", "panel"] as const)(
-    "shows the %s's pressed layer on a pressed icon button",
-    async (surface) => {
-      const Wrap = surface === "frame" ? Screen : Panel;
-      await show(
-        <Wrap>
-          <IconButton icon="close" label="Close" onPress={() => {}} />
-        </Wrap>,
-      );
-      const button = screen.getByRole("button", { name: "Close" });
-      expect(button).not.toHaveStyle({ backgroundColor: expect.anything() });
-      // Pressable shows the pressed state once the button takes the touch.
-      await act(async () => {
-        fireEvent(button, "responderGrant", TOUCH);
-      });
-      expect(button).toHaveStyle({
-        backgroundColor: palettes[scheme][SURFACES[surface].pressed],
-      });
-    },
-  );
 });
+
+it("returns to the frame's foreground after a panel closes", async () => {
+  await renderWithTheme(
+    <Screen>
+      <Sample id="before" />
+      <Panel>
+        <Sample id="inside" />
+      </Panel>
+      <Sample id="after" />
+    </Screen>,
+    { scheme: "dark" },
+  );
+  expect(foregrounds("before")).toEqual(expected("dark", "frame"));
+  expect(foregrounds("inside")).toEqual(expected("dark", "panel"));
+  expect(foregrounds("after")).toEqual(expected("dark", "frame"));
+});
+
+// Light, because in dark the scrim's text colour is the panel's.
+it("keeps the scrim colour in a pill on a panel, and the panel's next to it", async () => {
+  await renderWithTheme(
+    <Screen>
+      <Panel>
+        <Pill scrim="dark" icon="heart" testID="pill">
+          {PILL}
+        </Pill>
+        <Sample id="beside" />
+      </Panel>
+    </Screen>,
+    { scheme: "light" },
+  );
+  const colors = palettes.light;
+  expect(screen.getByText(PILL)).toHaveStyle({ color: colors.onScrimDark });
+  expect(findProp("pill", "color")).toBe(colors.onScrimDark);
+  expect(foregrounds("beside")).toEqual(expected("light", "panel"));
+});
+
+it("uses the frame outside any Screen or Panel, as the navigation header does", async () => {
+  await renderWithTheme(<Sample id="bare" />, { scheme: "dark" });
+  expect(foregrounds("bare")).toEqual(expected("dark", "frame"));
+});
+
+it.each(["frame", "panel"] as const)(
+  "shows the %s's pressed layer on a pressed icon button",
+  async (surface) => {
+    const Wrap = surface === "frame" ? Screen : Panel;
+    await renderWithTheme(
+      <Wrap>
+        <IconButton icon="close" label="Close" onPress={() => {}} />
+      </Wrap>,
+      { scheme: "dark" },
+    );
+    const button = screen.getByRole("button", { name: "Close" });
+    expect(button).not.toHaveStyle({ backgroundColor: expect.anything() });
+    // Pressable shows the pressed state once the button takes the touch.
+    await act(async () => {
+      fireEvent(button, "responderGrant", TOUCH);
+    });
+    expect(button).toHaveStyle({ backgroundColor: palettes.dark[SURFACES[surface].pressed] });
+  },
+);

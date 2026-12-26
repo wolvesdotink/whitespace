@@ -756,7 +756,7 @@ fn path_for(template: &str, device: &Device) -> String {
 /// Every route whose 429 says its account can be refused must spend the
 /// account budget. A route that takes `UnspentSignedRequest` and never
 /// spends would pass every other test, so each such route gets two valid
-/// signed requests of a fresh account under a budget of one, and the
+/// signed requests under a budget of one that is full again, and the
 /// second must be refused for the account.
 #[sqlx::test(migrations = false)]
 async fn every_route_that_names_the_account_spends_its_budget(pool: PgPool) {
@@ -765,10 +765,11 @@ async fn every_route_that_names_the_account_spends_its_budget(pool: PgPool) {
         .filter(|class| class.has_account_budget())
         .map(|class| (*class, account(1, 3600)))
         .collect();
-    let (setup, _clock) = start(pool, limits(&classes)).await;
+    let (setup, clock) = start(pool, limits(&classes)).await;
     let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
     let doc = ws_api::openapi(&registry).unwrap_or_else(|err| panic!("{err}"));
     let mut checked = std::collections::BTreeSet::new();
+    let device = setup.device().await;
     for (template, item) in &doc.paths.paths {
         for (method, operation) in ws_core::operations(item) {
             let Some(utoipa::openapi::RefOr::T(response)) =
@@ -779,7 +780,8 @@ async fn every_route_that_names_the_account_spends_its_budget(pool: PgPool) {
             if !names_the_signer(&response.description) {
                 continue;
             }
-            let device = setup.device().await;
+            // The budget is one request an hour, so it is full again.
+            clock.advance(Duration::from_secs(3600));
             let path = path_for(template, &device);
             let second = if template.ends_with("/certificates") {
                 // Enrolment verifies with the key it enrols.

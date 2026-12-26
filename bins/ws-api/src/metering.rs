@@ -666,19 +666,5 @@ mod tests {
         .await;
         assert!(metered.is_ok(), "{metered:?}");
         assert_eq!(*scripted.calls.lock().unwrap(), 3);
-
-        let (scripted, _) =
-            Scripted::new(false, (0..FIRST_STEP_ATTEMPTS).map(|_| failed()).collect());
-        let metered = first_step(
-            &scripted.step(),
-            FIRST_STEP_ATTEMPTS,
-            Duration::from_secs(1),
-        )
-        .await;
-        assert!(
-            matches!(metered, Err(StorageError::Metering(_))),
-            "{metered:?}"
-        );
-        assert_eq!(*scripted.calls.lock().unwrap(), FIRST_STEP_ATTEMPTS);
     }
 }

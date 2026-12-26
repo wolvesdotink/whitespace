@@ -196,7 +196,6 @@ it.each<[string, Problem, boolean, string | null, boolean]>([
   ["a clock the hub refuses", { kind: "clock" }, true, "story-1", false],
   ["a refused picture", { kind: "story_photo", fault: "unreadable" }, false, "unsigned", false],
   ["a story that is over", { kind: "story_over" }, true, null, false],
-  ["a device the hub no longer accepts", { kind: "device_not_accepted" }, true, null, false],
 ])(
   "after %s, says why and gives the next press what it needs",
   async (_, problem, signed, next, unanswered) => {

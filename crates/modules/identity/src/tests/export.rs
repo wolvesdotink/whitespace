@@ -782,7 +782,7 @@ async fn inherited_longer_limits_do_not_outlast_the_deadline(pool: PgPool) {
             ("idle_in_transaction_session_timeout", "60s"),
             ("lock_timeout", "60s"),
         ],
-        Duration::from_secs(3),
+        Duration::from_secs(2),
         WAIT_LIMIT,
     )
     .await;
@@ -818,7 +818,7 @@ async fn an_inherited_longer_idle_timeout_does_not_outlast_the_deadline(pool: Pg
     // idle in its transaction: only the server's timers can end it.
     let proxy = Proxy::start(&pool).await;
     let limits = ExportLimits {
-        deadline: Duration::from_secs(3),
+        deadline: Duration::from_secs(2),
         ..ExportLimits::default()
     };
     let (hub, gates) = hub_with_session_defaults(

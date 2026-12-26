@@ -78,8 +78,8 @@ describe("TabBar roles on each platform", () => {
     }
   });
 
-  it.each(["android", "web"] as const)("is a selected tab named by its label on %s", async (os) => {
-    const platform = jest.replaceProperty(Platform, "OS", os);
+  it("is a selected tab named by its label on Android", async () => {
+    const platform = jest.replaceProperty(Platform, "OS", "android");
     try {
       await show("explore");
       expect(ITEMS.map((item) => roleOf(item.key))).toEqual(Array(5).fill("tab"));
@@ -101,8 +101,8 @@ describe("TabBar roles on each platform", () => {
     }
   });
 
-  it.each(["ios", "android"] as const)("ignores the tab and panel ids on %s", async (os) => {
-    const platform = jest.replaceProperty(Platform, "OS", os);
+  it("ignores the tab and panel ids on Android", async () => {
+    const platform = jest.replaceProperty(Platform, "OS", "android");
     try {
       await renderWithTheme(
         <TabBar

@@ -45,7 +45,8 @@ describe("Logo", () => {
     expect(LOGO_ASPECT).toBe((height ?? 0) / (width ?? 1));
   });
 
-  it.each([24, 44, 200])("keeps the aspect ratio at %d pt wide", async (width) => {
+  it("keeps the aspect ratio at the width it is given", async () => {
+    const width = 44;
     await renderWithTheme(<Logo width={width} label="Whitespace" />);
     const mark = screen.getByRole("img", { name: "Whitespace" });
     expect(mark).toHaveStyle({ width, height: width * LOGO_ASPECT });

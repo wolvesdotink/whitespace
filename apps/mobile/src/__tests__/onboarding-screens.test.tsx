@@ -1,5 +1,5 @@
 // Each onboarding screen and the profile form on their own, in each state,
-// in both languages and both schemes, with worst-case content.
+// with worst-case content; some cases in both languages and both schemes.
 
 import { fireEvent, render, screen, within } from "@testing-library/react-native";
 import { MESSAGES } from "@whitespace/i18n";
@@ -69,13 +69,6 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
     expect(onCreate).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a busy welcome that does not create twice", async () => {
-    const onCreate = jest.fn();
-    await renderIn(<Welcome busy problem={null} onCreate={onCreate} />, locale, scheme);
-    const button = screen.getByRole("button", { name: m["welcome.creating"] });
-    expect(button).toBeDisabled();
-  });
-
   it.each([
     ["unreachable", "problem.unreachable"],
     ["server", "problem.server"],
@@ -86,6 +79,43 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
   ] as const)("explains a %s problem on the welcome screen", async (kind, id) => {
     await renderIn(<Welcome busy={false} problem={{ kind }} onCreate={noop} />, locale, scheme);
     expect(screen.getByText(m[id])).toBeOnTheScreen();
+  });
+
+  it("offers to try again when the store did not answer, and never to create", async () => {
+    const onRetry = jest.fn();
+    await renderIn(
+      <StoreFailed busy={false} problem={{ kind: "storage" }} onRetry={onRetry} />,
+      locale,
+      scheme,
+    );
+    expect(screen.getByRole("heading", { name: m["storeFailed.title"] })).toBeOnTheScreen();
+    expect(screen.getByText(m["storeFailed.body"])).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: m["welcome.create"] })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: m["common.tryAgain"] }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("promises nothing about the profile and posts of an account that may be deleted", () => {
+    // The hub's reason can be lost when local storage refuses its write, and
+    // then this ordinary question shows for an account the hub deleted.
+    const qualified = {
+      en: "unless the account was already deleted",
+      de: "Sofern das Konto nicht schon gelöscht wurde",
+    };
+    expect(m["signedOut.confirm"]).toContain(qualified[locale]);
+  });
+});
+
+describe("once, in English and light", () => {
+  const locale: Locale = "en";
+  const scheme: Scheme = "light";
+  const m = MESSAGES.en;
+
+  it("shows a busy welcome that does not create twice", async () => {
+    const onCreate = jest.fn();
+    await renderIn(<Welcome busy problem={null} onCreate={onCreate} />, locale, scheme);
+    const button = screen.getByRole("button", { name: m["welcome.creating"] });
+    expect(button).toBeDisabled();
   });
 
   it("explains a creation that never reached the hub", async () => {
@@ -167,20 +197,6 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
     await fireEvent.press(screen.getByRole("button", { name: m["pending.startOver"] }));
     await fireEvent.press(screen.getByRole("button", { name: m["pending.confirmDiscard"] }));
     expect(onDiscard).toHaveBeenCalledTimes(1);
-  });
-
-  it("offers to try again when the store did not answer, and never to create", async () => {
-    const onRetry = jest.fn();
-    await renderIn(
-      <StoreFailed busy={false} problem={{ kind: "storage" }} onRetry={onRetry} />,
-      locale,
-      scheme,
-    );
-    expect(screen.getByRole("heading", { name: m["storeFailed.title"] })).toBeOnTheScreen();
-    expect(screen.getByText(m["storeFailed.body"])).toBeOnTheScreen();
-    expect(screen.queryByRole("button", { name: m["welcome.create"] })).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: m["common.tryAgain"] }));
-    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it("shows a creation that is finishing", async () => {
@@ -331,16 +347,6 @@ describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
     expect(screen.queryByRole("button", { name: m["signedOut.remove"] })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: m["signedOut.confirmRemove"] }));
     expect(onRemove).toHaveBeenCalledTimes(1);
-  });
-
-  it("promises nothing about the profile and posts of an account that may be deleted", () => {
-    // The hub's reason can be lost when local storage refuses its write, and
-    // then this ordinary question shows for an account the hub deleted.
-    const qualified = {
-      en: "unless the account was already deleted",
-      de: "Sofern das Konto nicht schon gelöscht wurde",
-    };
-    expect(m["signedOut.confirm"]).toContain(qualified[locale]);
   });
 
   it.each([

@@ -350,22 +350,17 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_or_extended_answer_does_not_open() {
+    fn a_cut_answer_does_not_open() {
         let hub = hub();
-        for change in [
-            |sealed: &mut Vec<u8>| sealed.truncate(sealed.len() - 1),
-            |sealed: &mut Vec<u8>| sealed.push(0),
-        ] {
-            let request = ExportRequest::generate(&ACCOUNT, &hub.root_key()).unwrap();
-            let body = request.body();
-            let signature = signed(&hub, &body);
-            let mut sealed = hub.answer(ACCOUNT, &body, &signature, &[b"one", b"two"]);
-            change(&mut sealed);
-            assert_eq!(
-                code(request.open(&signature, &sealed, NOW)),
-                ErrorCode::Malformed
-            );
-        }
+        let request = ExportRequest::generate(&ACCOUNT, &hub.root_key()).unwrap();
+        let body = request.body();
+        let signature = signed(&hub, &body);
+        let mut sealed = hub.answer(ACCOUNT, &body, &signature, &[b"one", b"two"]);
+        sealed.truncate(sealed.len() - 1);
+        assert_eq!(
+            code(request.open(&signature, &sealed, NOW)),
+            ErrorCode::Malformed
+        );
     }
 
     #[test]

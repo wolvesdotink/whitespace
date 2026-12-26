@@ -1058,28 +1058,36 @@ fn a_full_group_says_so_before_anything_is_sent() {
     let first = [package(&world, 1), package(&world, 2)];
     world.start_with(&[2, 3], &first);
     let id = world.1;
-    let devices = |n: u8, count: usize| {
-        let more: Vec<_> = (0..count).map(|_| World::new([n]).0.remove(0)).collect();
-        more
-    };
-    let mut there = 3;
-    for (n, count, refusal) in [
-        (4, 33, Some(MessengerError::TooManyAdded)),
-        (5, 32, None),
-        (6, 32, None),
-        (7, 32, None),
-        (8, 2, Some(MessengerError::GroupFull)),
-    ] {
+    // The packages of `count` new phones of account `n`.
+    let packages = |world: &mut World, n: u8, count: usize| -> Vec<Vec<u8>> {
         let from = world.0.len();
-        world.0.extend(devices(n, count));
-        let packages: Vec<_> = (from..from + count).map(|n| package(&world, n)).collect();
-        let invited = world.save(0, |m, basis| m.invite(&id, &[account(n)], &packages, basis));
-        assert_eq!(invited.err(), refusal, "{n}");
-        if refusal.is_none() {
-            assert_eq!(world.exchange(0), None);
-            world.read(0);
-            there += count;
-        }
+        let new = (0..count).map(|_| World::new([n]).0.remove(0));
+        world.0.extend(new);
+        (from..from + count).map(|n| package(world, n)).collect()
+    };
+    let invite = |world: &World, n: u8, packages: &[Vec<u8>]| {
+        let invited = world.save(0, |m, basis| m.invite(&id, &[account(n)], packages, basis));
+        invited.err()
+    };
+    let over = packages(&mut world, 4, 33);
+    let too_many = Some(MessengerError::TooManyAdded);
+    assert_eq!(invite(&world, 4, &over), too_many);
+    let mut there = 3;
+    for n in 4..=6 {
+        let added = if n == 4 {
+            over[..32].to_vec()
+        } else {
+            packages(&mut world, n, 32)
+        };
+        assert_eq!(invite(&world, n, &added), None, "{n}");
+        // The phone merges its own commit, without the hub's checks of it.
+        let Some(Request::Commit { commit, .. }) = world.request(0) else {
+            panic!("no commit");
+        };
+        world.get(0, &Content::Commit(commit));
+        there += added.len();
     }
+    let more = packages(&mut world, 7, 2);
+    assert_eq!(invite(&world, 7, &more), Some(MessengerError::GroupFull));
     assert_eq!(there, 99);
 }

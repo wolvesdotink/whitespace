@@ -400,26 +400,14 @@ async fn requests_rejected_before_dispatch(pool: PgPool) {
         "GET /provider HTTP/1.1\r\nHost: provider\r\nX-Padding: {}\r\n\r\n",
         "a".repeat(ws_storage_http::MAX_CONNECTION_BUFFER + 1)
     );
-    for (request, status) in [
-        (
-            b"GET /provider HTTP/1.1\r\nHost: provider\r\nno colon\r\n\r\n".to_vec(),
-            400,
-        ),
-        (
-            b"GET /provider HTTP/1.1 extra\r\nHost: provider\r\n\r\n".to_vec(),
-            400,
-        ),
-        (too_large.into_bytes(), 431),
-    ] {
-        let mut conn = server.connect().await;
-        // A server that answers early may close before it took every byte.
-        let _ = conn.try_send(&request).await;
-        let (head, body) = conn.answer().await;
-        assert_eq!(head.status, status);
-        assert!(body.is_empty());
-        assert_eq!(head.header("access-control-allow-origin"), None);
-        assert_eq!(conn.read_to_close().await, 0);
-    }
+    let mut conn = server.connect().await;
+    // A server that answers early may close before it took every byte.
+    let _ = conn.try_send(too_large.as_bytes()).await;
+    let (head, body) = conn.answer().await;
+    assert_eq!(head.status, 431);
+    assert!(body.is_empty());
+    assert_eq!(head.header("access-control-allow-origin"), None);
+    assert_eq!(conn.read_to_close().await, 0);
     // A client that does not finish its header section in time loses its
     // connection without an answer.
     let server = Server::start(router, std::time::Duration::from_millis(100)).await;

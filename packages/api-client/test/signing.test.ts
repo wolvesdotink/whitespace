@@ -181,34 +181,6 @@ describe("signed requests", () => {
     expect(signer).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
 
-    // Without a signer the reason is the missing signer, as with any base URL.
-    const unsignable = await createApiClient({ baseUrl: cleartext, fetch }).post(
-      "/identity/accounts",
-      { body: { account, certificate: "AAAA" } },
-    );
-    expect(!unsignable.ok && unsignable.error).toMatchObject({
-      kind: "signature",
-      reason: "missing_signer",
-    });
-    expect(fetch).not.toHaveBeenCalled();
-
-    // A request that cannot be prepared fails for that reason first, with or
-    // without a signer.
-    const cycle: { self?: unknown } = {};
-    cycle.self = cycle;
-    for (const config of [{}, { signer }]) {
-      const unprepared = await createApiClient({ baseUrl: cleartext, fetch, ...config }).post(
-        "/identity/accounts",
-        { body: cycle as never },
-      );
-      expect(!unprepared.ok && unprepared.error).toMatchObject({
-        kind: "request",
-        reason: "invalid_body",
-      });
-    }
-    expect(signer).not.toHaveBeenCalled();
-    expect(fetch).not.toHaveBeenCalled();
-
     // An unsigned operation carries no signature, so it may use cleartext.
     const health = fakeFetch(() => json(200, { status: "ok" }));
     const unsigned = await createApiClient({

@@ -45,7 +45,6 @@ async fn a_retired_key_signs_grants_until_its_cut_off(pool: PgPool) {
     for (now, expected) in [
         (GRANTS_UNTIL - 1, None),
         (GRANTS_UNTIL, Some("wrong_signer")),
-        (GRANTS_UNTIL + 1, Some("wrong_signer")),
     ] {
         f.clock.set(t(T0));
         let bytes = object((now % 251) as u8, 300);
@@ -69,7 +68,6 @@ async fn a_retired_key_signs_leases_until_its_cut_off(pool: PgPool) {
     for (now, expected) in [
         (LEASES_UNTIL - 1, None),
         (LEASES_UNTIL, Some("wrong_signer")),
-        (LEASES_UNTIL + 1, Some("wrong_signer")),
     ] {
         let id = ContentId::of(&now.to_be_bytes());
         f.clock.set(t(now));

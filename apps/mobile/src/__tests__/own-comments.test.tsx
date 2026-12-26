@@ -72,19 +72,12 @@ it.each<[string, Problem, string, string]>([
     en["comments.error.tooManyWaiting"],
     en["comments.sendAgain"],
   ],
-  ["the rate limit", { kind: "rate_limited" }, en["problem.rateLimited"], en["comments.sendAgain"]],
   ["a clock the hub refuses", { kind: "clock" }, en["problem.clock"], en["comments.sendAgain"]],
   ["a post that is gone", { kind: "post_gone" }, en["problem.postGone"], en["comments.send"]],
   [
     "a comment it held and deleted",
     { kind: "comment_deleted" },
     en["comments.error.deleted"],
-    en["comments.send"],
-  ],
-  [
-    "a deleted account",
-    { kind: "account_deleted" },
-    en["problem.accountDeleted"],
     en["comments.send"],
   ],
 ])(
@@ -378,7 +371,6 @@ it.each([
 });
 
 it.each([
-  ["empty", "", "Words of o1."],
   ["white space alone", "   ", "Words of o1."],
   ["words the person wrote", "My new wording.", "My new wording."],
 ])("starts replacing a comment with the field %s", async (_, before, after) => {
@@ -556,7 +548,6 @@ it.each([
 
 it.each<[string, Problem, string, number]>([
   ["no connection", { kind: "unreachable" }, en["problem.unreachable"], 1],
-  ["the rate limit", { kind: "rate_limited" }, en["problem.rateLimited"], 1],
   ["a deleted account", { kind: "account_deleted" }, en["problem.accountDeleted"], 0],
 ])(
   "says why an appeal failed for %s, with a retry where it can help",

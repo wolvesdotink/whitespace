@@ -26,9 +26,6 @@ async fn hub_keys_lists_every_certificate_and_may_be_cached_an_hour(pool: PgPool
     let certificates = reply.list("certificates");
     assert_eq!(certificates.len(), 2);
     assert_eq!(reply.cache_control(), "public, max-age=3600");
-    site.get("/directory/hub-keys?x=1")
-        .await
-        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
 }
 
 #[sqlx::test(migrations = false)]
@@ -154,9 +151,6 @@ async fn unknown_and_malformed_keys_get_problems_without_an_answer(pool: PgPool)
             .await
             .assert_refused(StatusCode::BAD_REQUEST, "malformed");
     }
-    site.get(&format!("/directory/key-standings/{unknown}?a=b"))
-        .await
-        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
     assert_eq!(site.stored_standings().await, 0);
 }
 

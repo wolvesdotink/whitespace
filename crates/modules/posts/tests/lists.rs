@@ -843,7 +843,6 @@ async fn a_withheld_post_changes_no_answer(pool: PgPool) {
                 publish_at(&site, &creator, &format!("Post {j}."), at).await;
             }
         }
-        marks.push(hub_mark(&site).await);
         let reader = account(seed + 20);
         site.follow(reader, creator.account).await;
         site.follow(everyone, creator.account).await;
@@ -866,8 +865,10 @@ async fn a_withheld_post_changes_no_answer(pool: PgPool) {
                 out.push(walk_bodies(site, *creator, None, None, limit).await);
                 out.push(walk_bodies(site, *creator, Some(*reader), None, limit).await);
             }
-            for mark in marks {
-                out.push(walk_bodies(site, everyone, Some(everyone), Some(mark), limit).await);
+            if [2, 3, 50].contains(&limit) {
+                for mark in marks {
+                    out.push(walk_bodies(site, everyone, Some(everyone), Some(mark), limit).await);
+                }
             }
             out.push(walk_bodies(site, everyone, Some(everyone), None, limit).await);
         }

@@ -49,21 +49,17 @@ describe.each(SETUPS)("in $scheme, $direction", ({ scheme, direction }) => {
     expect(screen.getAllByText(name)).toHaveLength(7);
     expect(screen.getByRole("button", { name })).toBeOnTheScreen();
   });
+});
 
-  it("sets nothing that would clip text when it grows", async () => {
-    await show(<Showcase name={name} />);
-    expect(findClippingRisks(screen.toJSON())).toEqual([]);
-  });
+it("sets nothing that would clip text when it grows", async () => {
+  await renderWithTheme(<Showcase name={LONG_NAME} />, { scheme: "light", direction: "ltr" });
+  expect(findClippingRisks(screen.toJSON())).toEqual([]);
+});
 
-  it("paints the frame and the panel from the theme", async () => {
-    await show(<Showcase name={name} />);
-    expect(screen.getByTestId("screen")).toHaveStyle({
-      backgroundColor: palettes[scheme].frame,
-    });
-    expect(screen.getByTestId("panel")).toHaveStyle({
-      backgroundColor: palettes[scheme].panel,
-    });
-  });
+it.each(["light", "dark"] as const)("paints the frame and the panel in %s", async (scheme) => {
+  await renderWithTheme(<Showcase name={LONG_NAME} />, { scheme, direction: "ltr" });
+  expect(screen.getByTestId("screen")).toHaveStyle({ backgroundColor: palettes[scheme].frame });
+  expect(screen.getByTestId("panel")).toHaveStyle({ backgroundColor: palettes[scheme].panel });
 });
 
 describe("text and the system font size", () => {

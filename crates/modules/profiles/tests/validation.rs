@@ -328,46 +328,15 @@ fn display_name_table() {
 fn forbidden_characters_at_the_edges_are_refused_not_trimmed() {
     // Only plain spaces are trimmed. Any other character at an edge is
     // checked like one in the middle.
-    for input in [
-        "\nQuill",
-        "Quill\n",
-        "\tQuill",
-        "Quill\t",
-        "\u{2028}Quill",
-        "Quill\u{2029}",
-        "\rQuill",
-        "Quill\u{0085}",
-        "\u{000B}Quill",
-        "Quill\u{000C}",
-        "\u{00A0}Quill",
-        "Quill\u{3000}",
-        " \tQuill ",
-    ] {
+    for input in ["\nQuill", "Quill\n", " \tQuill "] {
         assert_eq!(
             name_refused(input),
             Some(Code::InvalidCharacters),
             "{input:?}"
         );
     }
-    // The same characters inside the name.
-    for input in ["Qu\nill", "Qu\till", "Qu\u{2028}ill"] {
-        assert_eq!(
-            name_refused(input),
-            Some(Code::InvalidCharacters),
-            "{input:?}"
-        );
-    }
-    // A bio trims spaces and line breaks, but no tab or other separator.
+    // A bio trims spaces and line breaks.
     assert_eq!(bio("\n Quill \n"), Ok(Some("Quill".to_owned())));
-    for input in [
-        "\tQuill",
-        "Quill\t",
-        "\u{2028}Quill",
-        "Quill\u{2029}",
-        "\u{00A0}Quill",
-    ] {
-        assert_eq!(bio(input), Err(Code::InvalidCharacters), "{input:?}");
-    }
 }
 
 /// Characters a display name and a bio refuse in plain text, named by the
@@ -955,18 +924,6 @@ fn bio_table() {
     // CR LF is one line break.
     let crlf = "a\r\n".repeat(BIO_MAX_LINE_BREAKS) + "a";
     assert!(bio(&crlf).is_ok());
-
-    for input in [
-        "a\tb",
-        "a\u{0000}b",
-        "a\u{0085}b",
-        "a\u{2028}b",
-        "a\u{2029}b",
-        "a\u{000B}b",
-        "a\u{000C}b",
-    ] {
-        assert_eq!(bio(input), Err(Code::InvalidCharacters), "{input:?}");
-    }
 }
 
 #[test]

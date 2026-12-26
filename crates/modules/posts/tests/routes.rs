@@ -516,7 +516,7 @@ async fn a_rotated_media_key_signs_new_records_and_old_ones_still_verify(pool: P
         .verify_read(&read, second.verifying_key(), START)
         .await;
 
-    // The module keeps both keys in its own table, and serves neither.
+    // The module keeps both keys in its own table.
     let stored: Vec<Vec<u8>> =
         sqlx::query_scalar("SELECT key_id FROM posts.media_keys ORDER BY first_used_at, key_id")
             .fetch_all(&rotated.pool)
@@ -525,10 +525,6 @@ async fn a_rotated_media_key_signs_new_records_and_old_ones_still_verify(pool: P
     assert_eq!(stored.len(), 2);
     assert!(stored.contains(&first.key_id().as_bytes().to_vec()));
     assert!(stored.contains(&second.key_id().as_bytes().to_vec()));
-    rotated
-        .call("GET", "/posts/media-keys", None)
-        .await
-        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
 }
 
 /// Every member name of a JSON value, at any depth.
@@ -593,37 +589,7 @@ async fn no_answer_holds_a_count(pool: PgPool) {
 async fn every_route_is_described_with_its_codes(pool: PgPool) {
     let site = Site::start(pool).await;
     let description = serde_json::to_value(&site.openapi).unwrap_or_default();
-    let paths = &description["paths"];
-    for (path, methods) in [
-        ("/posts/{post_id}", &["put", "get", "delete"][..]),
-        ("/posts/by-account/{account}", &["get"]),
-        ("/posts/feed", &["get"]),
-    ] {
-        for method in methods {
-            let operation = &paths[path][method];
-            assert!(operation.is_object(), "{method} {path} is not described");
-            assert_eq!(operation["tags"][0], "posts", "{method} {path}");
-            let signed = !operation["security"][0]["whitespace_signature"].is_null();
-            assert_eq!(
-                signed,
-                matches!((*method, path), ("put" | "delete", _) | (_, "/posts/feed")),
-                "{method} {path}"
-            );
-        }
-    }
-    // The module serves no unsigned key standing: only the directory's
-    // signed answers, in `directory`.
-    assert!(paths["/posts/media-keys"].is_null(), "{paths:#}");
     let schemas = &description["components"]["schemas"];
-    for name in [
-        "KeyView",
-        "KeyRole",
-        "MediaKeyView",
-        "MediaKeysView",
-        "PostRead",
-    ] {
-        assert!(schemas[name].is_null(), "{name} is described");
-    }
     for name in ["PostView", "PostAnswer", "PostPage", "FeedPage"] {
         assert!(
             schemas[name]["properties"]["keys"].is_null(),

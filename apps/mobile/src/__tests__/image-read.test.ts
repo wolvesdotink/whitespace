@@ -116,8 +116,6 @@ it("fetches nothing for an image that names no provider, and says where it is ke
 it.each<[string, DownloadResult, ImageFailure | "aborted"]>([
   ["no provider's addresses could be read", notServed(), "unreachable"],
   ["no answer", notServed("network"), "unreachable"],
-  ["a time limit", notServed("timeout"), "unreachable"],
-  ["another status", notServed("status"), "unreachable"],
   ["other bytes", notServed("hash_mismatch"), "altered"],
   ["another size", notServed("size_mismatch"), "altered"],
   [

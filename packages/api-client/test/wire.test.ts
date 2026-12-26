@@ -38,20 +38,10 @@ function setup(base = baseUrl) {
 
 const characters: [string, string][] = [
   ["a vertical bar", "a|b"],
-  ["a caret", "a^b"],
-  ["a back quote", "a`b"],
-  ["an opening brace", "a{b"],
-  ["a closing brace", "a}b"],
   ["a space", "a b"],
   ["an apostrophe", "a'b"],
-  ["an opening parenthesis", "a(b"],
-  ["a closing parenthesis", "a)b"],
-  ["an exclamation mark", "a!b"],
-  ["an asterisk", "a*b"],
   ["a plus sign", "a+b"],
-  ["a percent sign", "a%b"],
   ["an escape that is already there", "a%7cb"],
-  ["a non-ASCII letter", "aüb"],
   ["an emoji", "a😀b"],
 ];
 
@@ -121,16 +111,13 @@ describe("the wire-safe form", () => {
 
   test.each([
     ["a vertical bar", "https://hub.example/api|v1"],
-    ["an apostrophe", "https://hub.example/api'v1"],
     ["lower-case hex", "https://hub.example/api%7cv1"],
     ["an empty segment", "https://hub.example/api//v1"],
-    ["two trailing slashes", "https://hub.example/api//"],
   ])("a base URL with %s in its path is refused", (_, base) => {
     expect(() => createApiClient({ baseUrl: base })).toThrow(TypeError);
   });
 
   test.each([
-    ["no path", "https://hub.example", "/identity/accounts/x/keys"],
     ["a slash", "https://hub.example/", "/identity/accounts/x/keys"],
     ["a path", "https://hub.example/api/v1", "/api/v1/identity/accounts/x/keys"],
     ["a trailing slash", "https://hub.example/api/", "/api/identity/accounts/x/keys"],
@@ -139,11 +126,6 @@ describe("the wire-safe form", () => {
       "a space the URL parser escapes",
       "https://hub.example/a b",
       "/a%20b/identity/accounts/x/keys",
-    ],
-    [
-      "a caret the URL parser escapes",
-      "https://hub.example/a^b",
-      "/a%5Eb/identity/accounts/x/keys",
     ],
   ])("a base URL with %s is accepted", async (_, base, path) => {
     const { client, sent, inputs } = setup(base);

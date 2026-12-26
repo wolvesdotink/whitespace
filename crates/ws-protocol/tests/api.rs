@@ -1,5 +1,5 @@
-//! One test per validation rule and error case in the specification, run
-//! through the public API.
+//! Validation rules and error cases of the specification, run through the
+//! public API. Refusals that the committed vectors hold are not repeated.
 
 mod support;
 
@@ -14,8 +14,8 @@ use ws_protocol::{
     UploadGrantFields,
     limits::{
         MAX_CLOCK_SKEW_SECS, MAX_DERIVED_OBJECTS, MAX_ENVELOPE_LEN, MAX_EXTENSION_LEN,
-        MAX_LEASE_DELIVERY_SECS, MAX_LEASE_OBJECTS, MAX_MANIFEST_LIFETIME_SECS,
-        MAX_MANIFEST_OBJECTS, MAX_OBJECT_SIZE, MAX_PAYLOAD_LEN, MAX_STORY_PUBLISH_DELAY_SECS,
+        MAX_LEASE_OBJECTS, MAX_MANIFEST_LIFETIME_SECS, MAX_MANIFEST_OBJECTS, MAX_OBJECT_SIZE,
+        MAX_PAYLOAD_LEN, MAX_STORY_PUBLISH_DELAY_SECS,
     },
 };
 
@@ -197,29 +197,8 @@ fn envelope_signature_rules() {
         simple_manifest(now()).to_payload_bytes().unwrap(),
         &creator,
     );
-    let signed_part = spec.signed_part();
-    // No signature.
-    assert_eq!(
-        SignedManifest::from_bytes(&signed_part),
-        Err(Error::Malformed)
-    );
-    // Unknown signature tag, including the tag of a verifying key.
-    for tag in [0x00, 0x31, 0x99] {
-        let mut bytes = signed_part.clone();
-        bytes.push(tag);
-        bytes.extend_from_slice(&[0; 3309]);
-        assert_eq!(
-            SignedManifest::from_bytes(&bytes),
-            Err(Error::UnsupportedAlgorithm)
-        );
-    }
-    // Known tag with the wrong length.
-    let full = spec.build();
-    assert_eq!(
-        SignedManifest::from_bytes(&full[..full.len() - 1]),
-        Err(Error::Malformed)
-    );
-    let mut long = full.clone();
+    // One byte after the signature.
+    let mut long = spec.build();
     long.push(0);
     assert_eq!(SignedManifest::from_bytes(&long), Err(Error::Malformed));
 }
@@ -366,21 +345,6 @@ fn manifest_payload_unknown_version() {
 
 #[test]
 fn manifest_object_count() {
-    let mut payload = simple_manifest(now()).to_payload_bytes().unwrap();
-    payload[COUNT_OFFSET..OBJECTS_OFFSET].copy_from_slice(&0u16.to_be_bytes());
-    payload.truncate(OBJECTS_OFFSET);
-    payload.push(0);
-    assert_eq!(
-        verify_manifest(&manifest_envelope(payload.clone())),
-        Err(Error::Malformed)
-    );
-    payload[COUNT_OFFSET..OBJECTS_OFFSET]
-        .copy_from_slice(&(MAX_MANIFEST_OBJECTS as u16 + 1).to_be_bytes());
-    assert_eq!(
-        verify_manifest(&manifest_envelope(payload)),
-        Err(Error::OverLimit)
-    );
-
     assert_eq!(
         Manifest::new(account(), now(), vec![]),
         Err(Error::Malformed)
@@ -401,21 +365,7 @@ fn manifest_object_count() {
 fn manifest_duplicate_object() {
     let e = entry(b"a", ObjectRole::Original);
     assert_eq!(
-        Manifest::new(account(), now(), vec![e.clone(), e.clone()]),
-        Err(Error::Malformed)
-    );
-    let one = Manifest::new(account(), now(), vec![e])
-        .unwrap()
-        .to_payload_bytes()
-        .unwrap();
-    let object = &one[OBJECTS_OFFSET..one.len() - 1];
-    let mut payload = one[..OBJECTS_OFFSET].to_vec();
-    payload[COUNT_OFFSET..OBJECTS_OFFSET].copy_from_slice(&2u16.to_be_bytes());
-    payload.extend_from_slice(object);
-    payload.extend_from_slice(object);
-    payload.push(0);
-    assert_eq!(
-        verify_manifest(&manifest_envelope(payload)),
+        Manifest::new(account(), now(), vec![e.clone(), e]),
         Err(Error::Malformed)
     );
 }
@@ -585,37 +535,12 @@ fn grant_construction_rules() {
 
 #[test]
 fn grant_payload_rules() {
-    let base = simple_grant().to_payload_bytes().unwrap();
-    // Offsets: version 0, id 1, account 17, device key 33, provider 65,
-    // object 97, size 130, media type 138, issued 140, expires 148.
-    let cases: [(usize, Vec<u8>, Error); 8] = [
-        (0, vec![2], Error::UnknownVersion),
-        (97, vec![9], Error::UnsupportedAlgorithm),
-        (130, 0u64.to_be_bytes().to_vec(), Error::Malformed),
-        (
-            130,
-            (MAX_OBJECT_SIZE + 1).to_be_bytes().to_vec(),
-            Error::OverLimit,
-        ),
-        (138, vec![0, 0], Error::Malformed),
-        (138, vec![0, 200], Error::UnknownMediaType),
-        (148, NOW.to_be_bytes().to_vec(), Error::Malformed),
-        (148, (NOW + 3601).to_be_bytes().to_vec(), Error::OverLimit),
-    ];
-    for (offset, value, expected) in cases {
-        let mut payload = base.clone();
-        payload[offset..offset + value.len()].copy_from_slice(&value);
-        assert_eq!(
-            verify_grant_at(&grant_envelope(payload), NOW).map(|_| ()),
-            Err(expected),
-            "offset {offset}"
-        );
-    }
-    let mut long = base.clone();
-    long.push(0);
+    // The hash algorithm of the object, at offset 97.
+    let mut payload = simple_grant().to_payload_bytes().unwrap();
+    payload[97] = 9;
     assert_eq!(
-        verify_grant_at(&grant_envelope(long), NOW).map(|_| ()),
-        Err(Error::Malformed)
+        verify_grant_at(&grant_envelope(payload), NOW).map(|_| ()),
+        Err(Error::UnsupportedAlgorithm)
     );
 }
 
@@ -751,26 +676,11 @@ fn derivation_payload_rules() {
     let hub = key("hub-media");
     let envelope =
         |payload: Vec<u8>| EnvelopeSpec::new(StructureType::Derivation, payload, &hub).build();
-    // Role byte of the first object: version 1, manifest 33, source 33,
-    // created 8, count 2, then id 33, size 8, media type 2.
-    let role_offset = 1 + 33 + 33 + 8 + 2 + 33 + 8 + 2;
-    let mut original = base.clone();
-    original[role_offset] = ObjectRole::Original.code();
-    assert_eq!(
-        verify_derivation(&envelope(original), &manifest).map(|_| ()),
-        Err(Error::Malformed)
-    );
     let mut version = base.clone();
     version[0] = 0;
     assert_eq!(
         verify_derivation(&envelope(version), &manifest).map(|_| ()),
         Err(Error::UnknownVersion)
-    );
-    let mut count = base.clone();
-    count[75..77].copy_from_slice(&(MAX_DERIVED_OBJECTS as u16 + 1).to_be_bytes());
-    assert_eq!(
-        verify_derivation(&envelope(count), &manifest).map(|_| ()),
-        Err(Error::OverLimit)
     );
 }
 
@@ -1170,35 +1080,11 @@ fn lease_without_end() {
 }
 
 #[test]
-fn lease_timing_with_skew() {
-    let skew = MAX_CLOCK_SKEW_SECS;
-    let delivery_end = NOW + MAX_LEASE_DELIVERY_SECS + skew;
-    let open = simple_lease(lease_reference(), UnixTime::NEVER)
-        .sign(&key("hub-grant"))
-        .unwrap();
-    let cases = [
-        (NOW - skew, Ok(())),
-        (NOW - skew - 1, Err(Error::NotYetValid)),
-        (delivery_end - 1, Ok(())),
-        (delivery_end, Err(Error::Expired)),
-        (u64::MAX, Err(Error::Expired)),
-    ];
-    for (at, expected) in cases {
-        assert_eq!(
-            verify_lease_at(open.as_bytes(), at).map(|_| ()),
-            expected,
-            "lease without end at {at}"
-        );
-    }
+fn lease_window_saturates_and_the_provider_comes_first() {
     // A lease whose retain until passes inside the delivery window.
     let short = simple_lease(lease_reference(), UnixTime::from_secs(NOW + 100))
         .sign(&key("hub-grant"))
         .unwrap();
-    assert!(verify_lease_at(short.as_bytes(), NOW + 100 + skew - 1).is_ok());
-    assert_eq!(
-        verify_lease_at(short.as_bytes(), NOW + 100 + skew).map(|_| ()),
-        Err(Error::Expired)
-    );
     // Issued near the top of the range: the window saturates and still
     // ends at the last representable time.
     let late = Lease::new(
@@ -1272,7 +1158,6 @@ fn lease_payload_rules() {
     let base = simple_lease(lease_reference(), UnixTime::from_secs(NOW + DAY))
         .to_payload_bytes()
         .unwrap();
-    let object = base[LEASE_OBJECTS..LEASE_OBJECTS + 33].to_vec();
     let check = |payload: Vec<u8>, expected: Error, what: &str| {
         assert_eq!(
             verify_lease_at(&lease_envelope(payload), NOW).map(|_| ()),
@@ -1285,56 +1170,9 @@ fn lease_payload_rules() {
         p[offset..offset + value.len()].copy_from_slice(value);
         p
     };
-    check(patched(0, &[2]), Error::UnknownVersion, "version");
-    check(
-        patched(LEASE_REFERENCE, &[2]),
-        Error::UnsupportedAlgorithm,
-        "reference algorithm",
-    );
-    check(
-        patched(LEASE_RETAIN, &NOW.to_be_bytes()),
-        Error::Malformed,
-        "retain until at issue",
-    );
-    check(
-        patched(LEASE_RETAIN, &0u64.to_be_bytes()),
-        Error::Malformed,
-        "retain until before issue",
-    );
-    let mut empty = patched(LEASE_COUNT, &0u16.to_be_bytes());
-    empty.truncate(LEASE_OBJECTS);
-    empty.push(0);
-    check(empty, Error::Malformed, "no objects");
-    check(
-        patched(LEASE_COUNT, &(MAX_LEASE_OBJECTS as u16 + 1).to_be_bytes()),
-        Error::OverLimit,
-        "too many objects",
-    );
-    check(
-        patched(LEASE_OBJECTS, &[2]),
-        Error::UnsupportedAlgorithm,
-        "object algorithm",
-    );
-    let mut duplicate = patched(LEASE_COUNT, &2u16.to_be_bytes());
-    duplicate.truncate(LEASE_OBJECTS);
-    duplicate.extend_from_slice(&object);
-    duplicate.extend_from_slice(&object);
-    duplicate.push(0);
-    check(duplicate, Error::Malformed, "duplicate object");
-    let mut trailing = base.clone();
-    trailing.push(0);
-    check(trailing, Error::Malformed, "trailing byte");
     for len in 1..base.len() {
         check(base[..len].to_vec(), Error::Malformed, "truncated");
     }
-    let mut critical = base[..base.len() - 1].to_vec();
-    critical.extend_from_slice(&[1, 0, 4, 0, 0]);
-    check(
-        critical,
-        Error::UnknownCriticalExtension,
-        "critical extension",
-    );
-
     // Earlier fields decide: a bad reference algorithm wins over a bad
     // period, and a bad period over an empty object list.
     let mut first = patched(LEASE_REFERENCE, &[2]);
@@ -1351,13 +1189,8 @@ fn lease_payload_rules() {
 }
 
 #[test]
-fn lease_signed_by_wrong_key() {
+fn lease_is_not_signed_with_ml_dsa_87() {
     let lease = simple_lease(lease_reference(), UnixTime::NEVER);
-    let by_media = lease.sign(&key("hub-media")).unwrap();
-    assert_eq!(
-        verify_lease_at(by_media.as_bytes(), NOW).map(|_| ()),
-        Err(Error::WrongSigner)
-    );
     assert_eq!(
         lease.sign(&key("creator-ml-dsa-87")).map(|_| ()),
         Err(Error::UnsupportedAlgorithm)
@@ -1482,27 +1315,7 @@ fn acknowledgement_parse_rules() {
         .to_bytes()
         .unwrap();
     let parse = |bytes: &[u8]| LeaseAcknowledgement::from_bytes(bytes).map(|_| ());
-    let with = |offset: usize, value: &[u8]| {
-        let mut b = good.clone();
-        b[offset..offset + value.len()].copy_from_slice(value);
-        b
-    };
-    assert_eq!(parse(&good), Ok(()));
-    assert_eq!(parse(&with(0, &[2])), Err(Error::UnknownVersion));
-    assert_eq!(parse(&with(1, &[2])), Err(Error::UnsupportedAlgorithm));
-    assert_eq!(parse(&with(34, &[0, 0])), Err(Error::Malformed));
-    let over = u16::try_from(MAX_LEASE_OBJECTS + 1).unwrap().to_be_bytes();
-    assert_eq!(parse(&with(34, &over)), Err(Error::OverLimit));
-    assert_eq!(parse(&with(36, &[0])), Err(Error::Malformed));
-    assert_eq!(parse(&with(37, &[3])), Err(Error::Malformed));
-    let mut trailing = good.clone();
-    trailing.push(0);
-    assert_eq!(parse(&trailing), Err(Error::Malformed));
-    assert_eq!(parse(&good[..good.len() - 1]), Err(Error::Malformed));
     assert_eq!(parse(&[]), Err(Error::Malformed));
-    let mut critical = good[..good.len() - 1].to_vec();
-    critical.extend([1, 0, 2, 0, 0]);
-    assert_eq!(parse(&critical), Err(Error::UnknownCriticalExtension));
     let mut optional = good[..good.len() - 1].to_vec();
     optional.extend([1, 0, 3, 0, 1, 9]);
     let kept = LeaseAcknowledgement::from_bytes(&optional).unwrap();

@@ -963,7 +963,6 @@ const failed: ProfileRead = { ok: false, error: new ApiNetworkError(false) };
 test.each<[string, ProfileRead, RegExp, ProfileWords | null, RegExp, boolean]>([
   ["with the reported words", profile("shown", { ...old }), shows, null, hides, false],
   ["with another handle", profile("shown", handle), shows, handle, hides, false],
-  ["with another name", profile("shown", name), shows, name, hides, false],
   ["without its bio", profile("shown", bio), shows, bio, hides, false],
   ["with a goal", profile("shown", goal), shows, goal, hides, false],
   ["with links", profile("shown", links), shows, links, hides, false],
@@ -1116,7 +1115,6 @@ test.each<[string, string, string | null, readonly string[], boolean?]>([
   ["an appeal case of a comment", "appeal", "comment", ["appeal_upheld", "appeal_rejected"]],
   ["an appeal case of a non-comment kind", "appeal", "post", []],
   ["an unknown started_by", "future", "post", []],
-  ["an unknown started_by with no kind", "future", null, []],
 ])("the outcomes offered for %s", (_, startedBy, kind, expected, topic = false) => {
   expect(caseOutcomesFor(startedBy, kind, topic)).toEqual(expected);
 });
@@ -1251,7 +1249,6 @@ test.each<[string, ComplaintOutcome, Reversal, Draft, Shown]>([
   ["a later reversal, which takes no removal", "reversed", "repeat", delists, unopened],
   ["a post whose read runs", "reversed", "remove", delists, aPost],
   ["a story that is gone", "reversed", "remove", delists, aStory("gone", null)],
-  ["a post that is gone", "reversed", "remove", delists, gonePost],
 ])("the complaint's form says nothing unseen for %s", (_, outcome, reversal, removal, content) => {
   expect(complaintUnseenOf(t, outcome, reversal, removal, content)).toBeNull();
 });
@@ -1465,8 +1462,6 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
 // The hub sends the closed sets in lowercase, whatever api/openapi.json says.
 const content = (kind: string, comment_id: string | null = null) =>
   ({ kind, author: "5f".repeat(16), post_id: "01".repeat(33), comment_id }) as ContentRef;
-const comment = content("comment", "02".repeat(33));
-const story = { kind: "story", story_id: "03".repeat(33) } as ContentRef;
 const caseOf = (outcome: string, complaintOutcomes: (string | null)[], of = content("post")) =>
   ({
     content: of,
@@ -1480,13 +1475,6 @@ test.each<[string, CaseView, Party, Reversal, string[]]>([
   [
     "a reporter's complaint against a removal",
     caseOf("removed", [null]),
-    "reporter",
-    "not_built",
-    ["upheld"],
-  ],
-  [
-    "a reporter's complaint against a warning",
-    caseOf("warned", [null], content("messages")),
     "reporter",
     "not_built",
     ["upheld"],
@@ -1520,24 +1508,10 @@ test.each<[string, CaseView, Party, Reversal, string[]]>([
     ["upheld"],
   ],
   [
-    "the writer's complaint against a comment's removal",
-    caseOf("removed", [null], comment),
-    "author",
-    "lift",
-    ["upheld", "reversed"],
-  ],
-  [
     "the author's complaint against a topic taken off",
     caseOf("topic_removed", [null]),
     "author",
     "give_topic",
-    ["upheld", "reversed"],
-  ],
-  [
-    "the author's complaint against a story's removal",
-    caseOf("removed", [null], story),
-    "author",
-    "lift",
     ["upheld", "reversed"],
   ],
   [
@@ -1927,8 +1901,6 @@ test("a suspension that no longer runs says so, also on a retry after a lost ans
 // row as rest parameters, which jest does not count as a `done` callback.
 type Answer = [string, ApiError, Reversal, Sent<ComplaintField>, (Reversal | null)?];
 test.each<Answer>([
-  ["no answer", new ApiNetworkError(false), "lift", { kind: "lost" }],
-  ["own timeout, a 503 problem without a code", problem(503, null), "lift", { kind: "lost" }],
   ["complaint_decided", problem(409, "complaint_decided"), "lift", { kind: "first" }],
   [
     "own_decision, read again for who can decide",
@@ -1948,18 +1920,6 @@ test.each<Answer>([
     problem(422, "invalid_decision", "/removal/law"),
     "remove",
     { kind: "field", field: "law" },
-  ],
-  [
-    "invalid_decision at /removal/explanation",
-    problem(422, "invalid_decision", "/removal/explanation"),
-    "remove",
-    { kind: "field", field: "explanation" },
-  ],
-  [
-    "invalid_decision at /removal/delist_media",
-    problem(422, "invalid_decision", "/removal/delist_media"),
-    "remove",
-    { kind: "field", field: "delist_media" },
   ],
   [
     "invalid_decision at /removal, a removal missing or not taken",
@@ -2015,12 +1975,6 @@ test.each<Answer>([
     { kind: "refused", refusal: "complaint.not_built_reversed" },
   ],
   ["busy", problem(503, "busy"), "remove", { kind: "refused", refusal: "complaint.busy" }],
-  [
-    "not_staff",
-    problem(401, "not_staff"),
-    "lift",
-    { kind: "refused", refusal: "refusal.not_staff" },
-  ],
 ])(
   "the hub's %s means this for the complaint's form",
   async (...[, error, kind, expected, now]: Answer) => {

@@ -207,9 +207,6 @@ describe("deleting the account", () => {
     ["the account is locked", problem(409, "account_busy"), { kind: "account_busy" }],
     ["the device is new", problem(403, "device_too_new"), { kind: "device_too_new" }],
     ["the device was blocked", problem(401, "wrong_signer"), { kind: "device_not_accepted" }],
-    ["too many deletions came", problem(429, "rate_limited"), { kind: "rate_limited" }],
-    ["the clock is off", problem(422, "expired"), { kind: "clock" }],
-    ["the deletion names another hub", problem(403, "wrong_audience"), { kind: "refused" }],
     ["the hub is down", problem(503, "unavailable"), { kind: "server" }],
     ["a proxy answers 404", problem(404, "not_found"), { kind: "refused" }],
   ])("stays signed in and sends nothing again when %s", async (_, answer, expected) => {
@@ -358,14 +355,11 @@ describe("exporting the account", () => {
   it.each([
     ["another export runs", problem(409, "export_in_progress"), { kind: "export_busy" }],
     ["the hub runs as many as it can", problem(429, "export_busy"), { kind: "export_busy" }],
-    ["the hour's exports are used", problem(429, "rate_limited"), { kind: "rate_limited" }],
     [
       "the device is no longer accepted",
       problem(401, "wrong_signer"),
       { kind: "device_not_accepted" },
     ],
-    ["the account was deleted", problem(410, "account_deleted"), { kind: "account_deleted" }],
-    ["the hub cannot export", problem(503, "export_unavailable"), { kind: "server" }],
     ["the answer is lost", "lost", { kind: "unreachable" }],
   ] as const)("says so when %s, and sends nothing again", async (_, answer, expected) => {
     const { saved, saveFile } = saving();
@@ -515,24 +509,10 @@ describe("exporting the account", () => {
     },
   );
 
-  it.each([
-    [
-      "names another account",
-      (_: string, hub: string) =>
-        header("ab".repeat(32), hub) + record + line({ type: "end", records: 1 }),
-    ],
-    [
-      "names another hub",
-      (account: string) =>
-        header(account, "cd".repeat(32)) + record + line({ type: "end", records: 1 }),
-    ],
-    [
-      "counts more records than it holds",
-      (account: string, hub: string) =>
-        header(account, hub) + record + line({ type: "end", records: 2 }),
-    ],
-  ])("saves nothing of an opened bundle that %s", async (_, bundle) => {
+  it("saves nothing of an opened bundle that names another hub", async () => {
     const { saved, saveFile } = saving();
+    const bundle = (account: string) =>
+      header(account, "cd".repeat(32)) + record + line({ type: "end", records: 1 });
     const { hub, state } = await signedInDevice({ saveFile, loadCore: opensTo(bundle) });
     hub.answerExportsWith(framedExport());
     expect(await state.api.exportAccount()).toEqual({

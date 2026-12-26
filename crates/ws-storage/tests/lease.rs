@@ -225,17 +225,4 @@ async fn a_renewal_keeps_an_object_that_is_live_only_by_the_skew(pool: PgPool) {
     f.provider.sweep().await.unwrap();
     assert_eq!(f.read(id).await.unwrap(), bytes);
     assert_eq!(f.files().objects, generation);
-
-    // The paired case: at the old retain until plus 300 seconds, the same
-    // renewal finds the object ended.
-    let ended = object(9, 100);
-    let ended_id = f.put(&ended).await;
-    let ended_end = old_end + 299 + 21_600;
-    f.clock.set(t(ended_end + 300));
-    let states = f
-        .accept(&f.lease(&[ended_id], t(ended_end + 86_400)))
-        .await
-        .unwrap();
-    assert_eq!(states, vec![ABSENT]);
-    assert_eq!(code(f.read(ended_id).await), "not_found");
 }

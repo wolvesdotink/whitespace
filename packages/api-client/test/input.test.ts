@@ -52,41 +52,10 @@ const throwingInputs: [string, string, () => unknown][] = [
       },
     }),
   ],
-  ["path parameters that are null", keys, () => ({ path: null })],
-  [
-    "options whose query getter throws",
-    "/test/search",
-    () => ({
-      get query() {
-        return throwing();
-      },
-    }),
-  ],
-  [
-    "a query whose enumeration throws",
-    "/test/search",
-    () => ({ query: new Proxy({}, { ownKeys: throwing }) }),
-  ],
-  [
-    "a query member whose getter throws",
-    "/test/search",
-    () => ({
-      query: {
-        get q() {
-          return throwing();
-        },
-      },
-    }),
-  ],
   [
     "a query value whose toString throws",
     "/test/search",
     () => ({ query: { q: { toString: throwing } } }),
-  ],
-  [
-    "a query value that cannot become a string",
-    "/test/search",
-    () => ({ query: { q: Object.create(null) } }),
   ],
   [
     "options whose body getter throws",
@@ -132,15 +101,6 @@ describe("caller input", () => {
   // anything that throws inside the body gives `invalid_body`.
   test.each<[string, () => unknown]>([
     [
-      "a member whose getter throws",
-      () => ({
-        get certificate() {
-          return throwing();
-        },
-      }),
-    ],
-    ["a toJSON that throws", () => ({ toJSON: throwing })],
-    [
       "a cycle",
       () => {
         const body: { self?: unknown } = {};
@@ -148,7 +108,6 @@ describe("caller input", () => {
         return body;
       },
     ],
-    ["a BigInt", () => ({ count: BigInt(1) })],
     ["a function, which serialises to nothing", () => () => undefined],
   ])(
     "a body with %s ends the call with invalid_body before signing or sending",

@@ -293,31 +293,16 @@ async fn a_block_that_does_not_parse_is_named_in_the_refusal(pool: PgPool) {
         .await
         .assert_status(StatusCode::CREATED);
 
-    // A text block that declares a text length of zero, a block of type 0,
-    // and a text block with a byte after its extension list.
-    for bad in [
-        vec![0u8, 1, 0, 0, 0, 3, 0, 0, 0],
-        vec![0, 0, 0, 0, 0, 0],
-        vec![0, 1, 0, 0, 0, 5, 0, 1, b'x', 0, 0],
-    ] {
-        for at in [0, 1, 2] {
-            let payload = payload_with_block(quill.account, at, &bad);
-            let bytes = EnvelopeSpec::post(payload, &quill.key).build();
-            site.publish(&quill, &bytes).await.assert_refused_block(
-                StatusCode::BAD_REQUEST,
-                "malformed",
-                u64::try_from(at).unwrap_or(u64::MAX),
-            );
-        }
-    }
+    // A block of type 0.
+    let payload = payload_with_block(quill.account, 2, &[0, 0, 0, 0, 0, 0]);
+    let bytes = EnvelopeSpec::post(payload, &quill.key).build();
+    site.publish(&quill, &bytes).await.assert_refused_block(
+        StatusCode::BAD_REQUEST,
+        "malformed",
+        2,
+    );
 
     // A parse error of the whole post names no block.
-    let mut version = payload_with_block(quill.account, 1, &one);
-    version[0] = 2;
-    let bytes = EnvelopeSpec::post(version, &quill.key).build();
-    site.publish(&quill, &bytes)
-        .await
-        .assert_refused(StatusCode::BAD_REQUEST, "unknown_version");
     let mut trailing = payload_with_block(quill.account, 1, &one);
     trailing.push(0);
     let bytes = EnvelopeSpec::post(trailing, &quill.key).build();

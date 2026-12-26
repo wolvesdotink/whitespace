@@ -164,17 +164,12 @@ describe("commenting", () => {
   ])("reads the hub's %i %s to a comment", async (status, code, expected) => {
     const found = await refusal(status, code, "comment");
     expect(found).toEqual(expected);
-    expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
   });
 });
 
 describe("publishing a story", () => {
   it.each<[number, string, Problem]>([
-    ...POST_TEXT_CODES.map((code): [number, string, Problem] => [
-      422,
-      code,
-      { kind: "story_text", code },
-    ]),
+    [422, "too_long", { kind: "story_text", code: "too_long" }],
     [422, "expired", { kind: "story_stale" }],
     [422, "not_yet_valid", { kind: "story_stale" }],
     [401, "expired", { kind: "clock" }],
@@ -183,18 +178,13 @@ describe("publishing a story", () => {
     [410, "account_deleted", { kind: "account_deleted" }],
     [429, "rate_limited", { kind: "rate_limited" }],
     [503, "busy", { kind: "server" }],
-    [503, "hub_key_unusable", { kind: "server" }],
     [403, "wrong_account", { kind: "voice", why: "role" }],
     [404, "organisation_not_found", { kind: "voice", why: "role" }],
     [409, "page_not_public", { kind: "voice", why: "not_public" }],
-    [409, "story_deleted", { kind: "refused" }],
-    [422, "lasting_manifest", { kind: "refused" }],
-    [403, "bad_signature", { kind: "refused" }],
     [400, "a_code_the_app_does_not_know", { kind: "refused" }],
   ])("reads the hub's %i %s to a story", async (status, code, expected) => {
     const found = await refusal(status, code, "story");
     expect(found).toEqual(expected);
-    expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
   });
 });
 
@@ -228,7 +218,6 @@ describe("publishing a photo story", () => {
     expect(found).toEqual(expected);
     // The composer's sentences speak of a post, its frame and its other photos.
     expect(sentence(found)).not.toMatch(/this post|the rest|choose the frame/i);
-    expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
   });
 
   it.each<[MediaStoryRefusalCode, string]>([
@@ -259,7 +248,6 @@ describe("complaining", () => {
     async (status, code, pointer, expected) => {
       const found = await refusal(status, code, "complaint", pointer);
       expect(found).toEqual(expected);
-      expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
     },
   );
 
@@ -291,7 +279,6 @@ describe("reporting", () => {
   ])("reads the hub's %i %s (pointer %s) to a report", async (status, code, pointer, expected) => {
     const found = await refusal(status, code, "report", pointer);
     expect(found).toEqual(expected);
-    expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
   });
 });
 

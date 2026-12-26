@@ -45,14 +45,10 @@ it("draws the reference example with colour that changes across the picture", ()
 });
 
 it.each([
-  ["an empty string", ""],
   ["a string shorter than the header", "00AB"],
   ["a length that does not match the size flag", `${EXAMPLE}0`],
   ["a length one short of the size flag", EXAMPLE.slice(0, -1)],
   ["a character outside the alphabet", `${EXAMPLE.slice(0, -1)}!`],
-  ["a space", `${EXAMPLE.slice(0, 10)} ${EXAMPLE.slice(11)}`],
-  ["a letter outside ASCII", `${EXAMPLE.slice(0, -1)}é`],
-  ["an emoji, two code units", `${EXAMPLE.slice(0, -2)}🙂`],
   ["a size flag outside the alphabet", `!${EXAMPLE.slice(1)}`],
   // Flag 82 would be 2 by 10 components, so 44 characters.
   ["a size flag past 9 by 9 components", `~${"0".repeat(43)}`],

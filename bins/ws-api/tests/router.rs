@@ -1,5 +1,5 @@
 //! Router-level tests: the full application, one request at a time, with a
-//! real database from `sqlx::test`.
+//! real database from `sqlx::test` where a request runs a query.
 
 use crate::common;
 
@@ -11,6 +11,11 @@ use common::{app, get, send};
 use sqlx::PgPool;
 use uuid::Uuid;
 use ws_api::config::Limits;
+
+/// A pool that never connects, for the tests whose requests run no query.
+fn unused_pool() -> PgPool {
+    PgPool::connect_lazy("postgres://localhost/unused").unwrap_or_else(|err| panic!("{err}"))
+}
 
 #[sqlx::test(migrations = false)]
 async fn healthz_answers_ok(pool: PgPool) {
@@ -39,9 +44,9 @@ async fn readyz_fails_with_problem_details_when_the_database_does_not(pool: PgPo
     assert_eq!(send(&app, get("/healthz")).await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = false)]
-async fn unknown_routes_get_problem_details(pool: PgPool) {
-    let app = app(pool, Limits::default());
+#[tokio::test]
+async fn unknown_routes_get_problem_details() {
+    let app = app(unused_pool(), Limits::default());
     for path in ["/nowhere", "/probe/nowhere", "/item", "/"] {
         let reply = send(&app, get(path)).await;
         let problem = reply.assert_problem(StatusCode::NOT_FOUND);
@@ -49,28 +54,32 @@ async fn unknown_routes_get_problem_details(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = false)]
-async fn wrong_methods_get_problem_details(pool: PgPool) {
+#[tokio::test]
+async fn wrong_methods_get_problem_details() {
     let request = Request::delete("/healthz").body(Body::empty()).unwrap();
-    let reply = send(&app(pool, Limits::default()), request).await;
+    let reply = send(&app(unused_pool(), Limits::default()), request).await;
     reply.assert_problem(StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(reply.header("allow"), "GET,HEAD");
 }
 
-#[sqlx::test(migrations = false)]
-async fn rejected_input_gets_problem_details_without_the_old_body(pool: PgPool) {
+#[tokio::test]
+async fn rejected_input_gets_problem_details_without_the_old_body() {
     let request = Request::post("/probe/items")
         .header("content-type", "application/json")
         .body(Body::from(r#"{"name": 1}"#))
         .unwrap();
-    let reply = send(&app(pool, Limits::default()), request).await;
+    let reply = send(&app(unused_pool(), Limits::default()), request).await;
     let problem = reply.assert_problem(StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(problem.get("detail"), None, "{problem}");
 }
 
-#[sqlx::test(migrations = false)]
-async fn replaced_error_bodies_lose_their_representation_headers(pool: PgPool) {
-    let reply = send(&app(pool, Limits::default()), get("/probe/gzip-error")).await;
+#[tokio::test]
+async fn replaced_error_bodies_lose_their_representation_headers() {
+    let reply = send(
+        &app(unused_pool(), Limits::default()),
+        get("/probe/gzip-error"),
+    )
+    .await;
     let problem = reply.assert_problem(StatusCode::BAD_REQUEST);
     assert_eq!(problem.get("detail"), None, "{problem}");
     for name in [
@@ -89,9 +98,9 @@ async fn replaced_error_bodies_lose_their_representation_headers(pool: PgPool) {
     assert!(reply.headers.contains_key("x-request-id"));
 }
 
-#[sqlx::test(migrations = false)]
-async fn error_bodies_that_never_end_are_not_read(pool: PgPool) {
-    let app = app(pool, Limits::default());
+#[tokio::test]
+async fn error_bodies_that_never_end_are_not_read() {
+    let app = app(unused_pool(), Limits::default());
     let reply = tokio::time::timeout(
         Duration::from_secs(10),
         send(&app, get("/probe/endless-error")),
@@ -116,9 +125,8 @@ async fn a_module_named_like_a_built_in_route_is_an_error() {
     registry
         .register(Healthz)
         .unwrap_or_else(|err| panic!("{err}"));
-    let pool = sqlx::PgPool::connect_lazy("postgres://localhost/unused")
-        .unwrap_or_else(|err| panic!("{err}"));
-    let result = ws_api::app(&registry, ws_core::AppState::new(pool), Limits::default());
+    let state = ws_core::AppState::new(unused_pool());
+    let result = ws_api::app(&registry, state, Limits::default());
     let err = result.err().map(|err| err.to_string());
     assert_eq!(
         err.as_deref(),
@@ -134,9 +142,9 @@ async fn module_routes_mount_under_the_module_name(pool: PgPool) {
     assert_eq!(reply.json(), serde_json::json!({"name": "probe"}));
 }
 
-#[sqlx::test(migrations = false)]
-async fn generates_a_request_id_and_echoes_it(pool: PgPool) {
-    let app = app(pool, Limits::default());
+#[tokio::test]
+async fn generates_a_request_id_and_echoes_it() {
+    let app = app(unused_pool(), Limits::default());
     let first = send(&app, get("/healthz")).await;
     let second = send(&app, get("/nowhere")).await;
 
@@ -146,29 +154,27 @@ async fn generates_a_request_id_and_echoes_it(pool: PgPool) {
     assert_ne!(first, second);
 }
 
-#[sqlx::test(migrations = false)]
-async fn keeps_a_valid_incoming_request_id(pool: PgPool) {
+#[tokio::test]
+async fn keeps_a_valid_incoming_request_id() {
     let request = Request::get("/healthz")
         .header("x-request-id", "edge-7f3a.42_x")
         .body(Body::empty())
         .unwrap();
-    let reply = send(&app(pool, Limits::default()), request).await;
+    let reply = send(&app(unused_pool(), Limits::default()), request).await;
     assert_eq!(reply.header("x-request-id"), "edge-7f3a.42_x");
 }
 
-#[sqlx::test(migrations = false)]
-async fn replaces_a_hostile_or_oversized_request_id(pool: PgPool) {
-    let app = app(pool, Limits::default());
-    let long = "a".repeat(65);
-    for hostile in ["evil\" injected=\"1", "a b", "<script>", "", long.as_str()] {
-        let request = Request::get("/healthz")
-            .header("x-request-id", hostile)
-            .body(Body::empty())
-            .unwrap();
-        let reply = send(&app, request).await;
-        let id = reply.header("x-request-id");
-        assert!(Uuid::parse_str(id).is_ok(), "{hostile:?} became {id:?}");
-    }
+#[tokio::test]
+async fn replaces_a_hostile_request_id() {
+    let app = app(unused_pool(), Limits::default());
+    let hostile = "evil\" injected=\"1";
+    let request = Request::get("/healthz")
+        .header("x-request-id", hostile)
+        .body(Body::empty())
+        .unwrap();
+    let reply = send(&app, request).await;
+    let id = reply.header("x-request-id");
+    assert!(Uuid::parse_str(id).is_ok(), "{hostile:?} became {id:?}");
 }
 
 fn small_body_limit() -> Limits {
@@ -209,13 +215,13 @@ async fn rejects_a_streamed_body_over_the_limit(pool: PgPool) {
     reply.assert_problem(StatusCode::PAYLOAD_TOO_LARGE);
 }
 
-#[sqlx::test(migrations = false)]
-async fn cancels_a_request_at_the_timeout(pool: PgPool) {
+#[tokio::test]
+async fn cancels_a_request_at_the_timeout() {
     let limits = Limits {
         request_timeout: Duration::from_millis(50),
         ..Limits::default()
     };
-    let app = app(pool, limits);
+    let app = app(unused_pool(), limits);
 
     let reply = send(&app, get("/probe/slow")).await;
     let problem = reply.assert_problem(StatusCode::SERVICE_UNAVAILABLE);
@@ -229,14 +235,14 @@ async fn cancels_a_request_at_the_timeout(pool: PgPool) {
     assert_eq!(send(&app, get("/healthz")).await.status, StatusCode::OK);
 }
 
-#[sqlx::test(migrations = false)]
-async fn responses_without_their_own_cache_policy_are_not_stored(pool: PgPool) {
+#[tokio::test]
+async fn responses_without_their_own_cache_policy_are_not_stored() {
     let quick = Limits {
         body_limit: 16,
         request_timeout: Duration::from_millis(50),
         ..Limits::default()
     };
-    let app = app(pool, quick);
+    let app = app(unused_pool(), quick);
     let too_large = Request::post("/probe/echo")
         .header("content-length", "17")
         .body(Body::from(vec![b'x'; 17]))
@@ -263,17 +269,17 @@ async fn responses_without_their_own_cache_policy_are_not_stored(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrations = false)]
-async fn a_route_keeps_its_own_cache_policy(pool: PgPool) {
-    let reply = send(&app(pool, Limits::default()), get("/probe/cached")).await;
+#[tokio::test]
+async fn a_route_keeps_its_own_cache_policy() {
+    let reply = send(&app(unused_pool(), Limits::default()), get("/probe/cached")).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.header("cache-control"), "public, max-age=5");
     assert_eq!(reply.headers.get_all("cache-control").iter().count(), 1);
 }
 
-#[sqlx::test(migrations = false)]
-async fn every_answer_reserves_mining_and_robots_txt_names_only_training(pool: PgPool) {
-    let app = app(pool, Limits::default());
+#[tokio::test]
+async fn every_answer_reserves_mining_and_robots_txt_names_only_training() {
+    let app = app(unused_pool(), Limits::default());
     for path in ["/healthz", "/nowhere", "/robots.txt"] {
         let reply = send(&app, get(path)).await;
         assert_eq!(reply.header("tdm-reservation"), "1", "{path}");
@@ -287,9 +293,9 @@ async fn every_answer_reserves_mining_and_robots_txt_names_only_training(pool: P
     assert!(!text.contains("User-agent: *"), "{text}");
 }
 
-#[sqlx::test(migrations = false)]
-async fn serves_the_openapi_document(pool: PgPool) {
-    let reply = send(&app(pool, Limits::default()), get("/openapi.json")).await;
+#[tokio::test]
+async fn serves_the_openapi_document() {
+    let reply = send(&app(unused_pool(), Limits::default()), get("/openapi.json")).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.header("content-type"), "application/json");
     let served = reply.json();

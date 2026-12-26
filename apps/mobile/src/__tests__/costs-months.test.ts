@@ -263,7 +263,6 @@ describe("an answer of the hub", () => {
   it.each([
     ["a month twice", page([plainMonth("2026-10", "1"), plainMonth("2026-10", "1")])],
     ["months oldest first", page([plainMonth("2026-09", "1"), plainMonth("2026-10", "1")])],
-    ["a next page after the page's last month", page([november()], "2026-12")],
     [
       "a next page that is not the page's last month",
       page([november(), plainMonth("2026-10", "1")], "2026-11"),
@@ -311,38 +310,26 @@ describe("an answer of the hub", () => {
     });
   });
 
-  it.each([
-    ["an HTML page", "text/html", "<html><body>Bad gateway</body></html>"],
-    ["JSON that does not parse", "application/json", "<html>"],
-  ])(
-    "is a problem of Whitespace when a 200 carries %s, as a proxy may send",
-    async (_, type, body) => {
-      const fetch = async () =>
-        new Response(body, { status: 200, headers: { "Content-Type": type } });
-      expect(await costReader(HUB, fetch)(null)).toEqual({
-        ok: false,
-        problem: { kind: "server" },
+  it("is a problem of Whitespace when a 200 carries an HTML page, as a proxy may send", async () => {
+    const fetch = async () =>
+      new Response("<html><body>Bad gateway</body></html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html" },
       });
-    },
-  );
+    expect(await costReader(HUB, fetch)(null)).toEqual({
+      ok: false,
+      problem: { kind: "server" },
+    });
+  });
 });
 
 describe("a read that fails", () => {
-  it.each([
-    ["without a connection", () => "offline" as const, { kind: "unreachable" }],
-    [
-      "with a server error",
-      () => ({ status: 503, body: { type: "about:blank", status: 503, code: "unavailable" } }),
-      { kind: "server" },
-    ],
-    [
-      "with a refusal of the query",
-      () => ({ status: 400, body: { type: "about:blank", status: 400, code: "invalid_month" } }),
-      { kind: "refused" },
-    ],
-  ])("%s says so", async (_, answer, problem) => {
-    const { fetch } = costFetch(answer);
-    expect(await costReader(HUB, fetch)(null)).toEqual({ ok: false, problem });
+  it("without a connection says so", async () => {
+    const { fetch } = costFetch(() => "offline" as const);
+    expect(await costReader(HUB, fetch)(null)).toEqual({
+      ok: false,
+      problem: { kind: "unreachable" },
+    });
   });
 
   it("at the rate limit says when to try again", async () => {

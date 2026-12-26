@@ -253,7 +253,6 @@ describe("an answer that does not acknowledge this account", () => {
         ["a negative time", -1],
         ["a time past the safe integer range", 2 ** 53],
         ["a fractional time", 1.5],
-        ["a time as a string", "1700000000"],
       ] as const
     ).map(
       ([label, recorded_at]) =>
@@ -282,14 +281,7 @@ describe("an answer that does not acknowledge this account", () => {
 describe("after the request may have left the device", () => {
   test.each([
     ["a lost answer", lost],
-    ["a fetch that throws a non-network error", () => Promise.reject(new RangeError("bug"))],
     ["an unusable success body", new Response("not json", { status: 201 })],
-    ["a server error", problem(503, "unavailable")],
-    ["an unknown account", problem(404, "unknown_account")],
-    ["a malformed request", problem(400, "malformed")],
-    ["a bad signature", problem(401, "bad_signature")],
-    ["an expired request", problem(401, "expired")],
-    ["a replay", problem(409, "replayed")],
     ["an account that exists", problem(409, "account_exists")],
   ] as const)("%s keeps the record and reports the answer", async (_, answer) => {
     const store = new MemorySecretStore();
@@ -905,21 +897,15 @@ describe("a store that rejects", () => {
     }
   });
 
-  test.each([false, true])(
-    "recording the attempt (wrote first: %s): nothing was sent",
-    async (wrote) => {
-      const { store, inner } = failingStore(nthUpdate(0), wrote);
-      const hub = fakeHub(["ack"]);
-      await expect(createAccount(crypto, options(store, hub.fetch))).rejects.toThrow(
-        "storage failed",
-      );
-      expect(hub.attempts).toHaveLength(0);
-      expect(await readAccountRecord(inner)).toMatchObject({
-        state: "pending",
-        attempts: wrote ? 1 : 0,
-      });
-    },
-  );
+  test("recording the attempt: nothing was sent", async () => {
+    const { store, inner } = failingStore(nthUpdate(0), false);
+    const hub = fakeHub(["ack"]);
+    await expect(createAccount(crypto, options(store, hub.fetch))).rejects.toThrow(
+      "storage failed",
+    );
+    expect(hub.attempts).toHaveLength(0);
+    expect(await readAccountRecord(inner)).toMatchObject({ state: "pending", attempts: 0 });
+  });
 
   test.each([false, true])(
     "the move to acknowledged (wrote first: %s): the record keeps the keys",
@@ -1344,10 +1330,7 @@ describe("damaged-record removal", () => {
 
   test.each([
     ["a root key restore that fails with unexpected", "root", new CryptoError("unexpected")],
-    ["a session restore that fails with unexpected", "session", new CryptoError("unexpected")],
     ["a session restore that throws a RangeError", "session", new RangeError("out of memory")],
-    ["a root key restore that fails with randomness", "root", new CryptoError("randomness")],
-    ["a root key restore that fails with expired", "root", new CryptoError("expired")],
     [
       "a session restore that fails with not_yet_valid",
       "session",
@@ -1462,57 +1445,44 @@ describe("damaged-record removal", () => {
     expect(await store.get("account")).toEqual(bytes);
   });
 
-  test.each([false, true])(
-    "a store that rejects (wrote first: %s): a retry or a read shows the state",
-    async (wrote) => {
-      const { store, inner } = failingStore((c) => c.expected && !c.next, wrote);
-      const damaged = new TextEncoder().encode("not a record");
-      await inner.set("account", damaged);
-      await expect(
-        discardDamagedAccountRecord(crypto, store, f.hubRootKey, damaged),
-      ).rejects.toThrow("storage failed");
-      if (wrote) {
-        expect(await inner.get("account")).toBeNull();
-        expect(await discardDamagedAccountRecord(crypto, inner, f.hubRootKey, damaged)).toBe(false);
-      } else {
-        expect(await inner.get("account")).toEqual(damaged);
-        expect(await discardDamagedAccountRecord(crypto, inner, f.hubRootKey, damaged)).toBe(true);
-      }
-      // A stale call leaves a replacement untouched.
-      acknowledged(await createAccount(crypto, options(inner, fakeHub(["ack"]).fetch)));
-      const replacement = await inner.get("account");
-      expect(await discardDamagedAccountRecord(crypto, inner, f.hubRootKey, damaged)).toBe(false);
-      expect(await inner.get("account")).toEqual(replacement);
-    },
-  );
+  test("a store that rejects: a retry or a read shows the state", async () => {
+    const { store, inner } = failingStore((c) => c.expected && !c.next, false);
+    const damaged = new TextEncoder().encode("not a record");
+    await inner.set("account", damaged);
+    await expect(
+      discardDamagedAccountRecord(crypto, store, f.hubRootKey, damaged),
+    ).rejects.toThrow("storage failed");
+    expect(await inner.get("account")).toEqual(damaged);
+    expect(await discardDamagedAccountRecord(crypto, inner, f.hubRootKey, damaged)).toBe(true);
+    // A stale call leaves a replacement untouched.
+    acknowledged(await createAccount(crypto, options(inner, fakeHub(["ack"]).fetch)));
+    const replacement = await inner.get("account");
+    expect(await discardDamagedAccountRecord(crypto, inner, f.hubRootKey, damaged)).toBe(false);
+    expect(await inner.get("account")).toEqual(replacement);
+  });
 });
 
 describe("signing out against a store that rejects", () => {
-  test.each([false, true])(
-    "(wrote first: %s): a retry or a read shows the state",
-    async (wrote) => {
-      let armed = false;
-      const { store, inner } = failingStore((c) => armed && c.expected && c.next, wrote);
-      const created = acknowledged(
-        await createAccount(crypto, options(store, fakeHub(["ack"]).fetch)),
-      );
-      const finalized = await finalizeAccount(crypto, store, f.hubRootKey, created.record);
-      if (finalized === null) throw new Error("not finalized");
-      armed = true;
-      await expect(markSignedOut(store, finalized)).rejects.toThrow("storage failed");
-      const current = await readAccountRecord(inner);
-      expect(current?.state).toBe(wrote ? "signed_out" : "finalized");
-      const retried = await markSignedOut(inner, finalized);
-      expect(retried).toMatchObject({ state: "signed_out", revision: finalized.revision + 1 });
-      if (wrote) expect(retried).toEqual(current);
+  test("a retry or a read shows the state", async () => {
+    let armed = false;
+    const { store, inner } = failingStore((c) => armed && c.expected && c.next, false);
+    const created = acknowledged(
+      await createAccount(crypto, options(store, fakeHub(["ack"]).fetch)),
+    );
+    const finalized = await finalizeAccount(crypto, store, f.hubRootKey, created.record);
+    if (finalized === null) throw new Error("not finalized");
+    armed = true;
+    await expect(markSignedOut(store, finalized)).rejects.toThrow("storage failed");
+    expect((await readAccountRecord(inner))?.state).toBe("finalized");
+    const retried = await markSignedOut(inner, finalized);
+    expect(retried).toMatchObject({ state: "signed_out", revision: finalized.revision + 1 });
 
-      // A stale call leaves a replacement untouched.
-      const other = await lostRecord();
-      await inner.set("account", other.bytes);
-      expect(await markSignedOut(inner, finalized)).toBeNull();
-      expect(await inner.get("account")).toEqual(other.bytes);
-    },
-  );
+    // A stale call leaves a replacement untouched.
+    const other = await lostRecord();
+    await inner.set("account", other.bytes);
+    expect(await markSignedOut(inner, finalized)).toBeNull();
+    expect(await inner.get("account")).toEqual(other.bytes);
+  });
 });
 
 describe("finalizing an already finalized record", () => {

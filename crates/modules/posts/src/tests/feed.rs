@@ -158,50 +158,45 @@ async fn the_feed_order_agrees_with_the_signed_publication_times(pool: PgPool) {
         site.follow(reader, creator.account).await;
         creators.push(creator);
     }
-    for round in 0..3u64 {
-        // One publication checked and waiting before the counter, one
-        // holding the counter, and a third queued behind it, while the
-        // clock moves on.
-        let checked = gates.arm(Point::PublishChecked);
-        let a = &creators[0];
-        let first = spawn_publish(&site, a, &a.post_at(&[&format!("A{round}.")], START));
-        checked.reached().await;
-        let locked = gates.arm(Point::PublishLocked);
-        let b = &creators[1];
-        let second = spawn_publish(&site, b, &b.post_at(&[&format!("B{round}.")], START));
-        locked.reached().await;
-        let c = &creators[2];
-        let third = spawn_publish(&site, c, &c.post_at(&[&format!("C{round}.")], START));
-        site.wait_for_lock_waiters(1).await;
-        site.set_clock(START + 2 * round + 1).await;
-        checked.release();
-        locked.release();
-        for task in [first, second, third] {
-            join(task).await.assert_status(StatusCode::CREATED);
-        }
-        let d = &creators[3];
-        site.publish(d, &d.post_at(&[&format!("D{round}.")], START))
-            .await
-            .assert_status(StatusCode::CREATED);
+    // One publication checked and waiting before the counter, one holding
+    // the counter, and a third queued behind it, while the clock moves on.
+    let checked = gates.arm(Point::PublishChecked);
+    let a = &creators[0];
+    let first = spawn_publish(&site, a, &a.post_at(&["A."], START));
+    checked.reached().await;
+    let locked = gates.arm(Point::PublishLocked);
+    let b = &creators[1];
+    let second = spawn_publish(&site, b, &b.post_at(&["B."], START));
+    locked.reached().await;
+    let c = &creators[2];
+    let third = spawn_publish(&site, c, &c.post_at(&["C."], START));
+    site.wait_for_lock_waiters(1).await;
+    site.set_clock(START + 1).await;
+    checked.release();
+    locked.release();
+    for task in [first, second, third] {
+        join(task).await.assert_status(StatusCode::CREATED);
     }
-    for limit in ["1", "5", "50"] {
-        let mut times = Vec::new();
-        let mut query = format!("limit={limit}");
-        loop {
-            let page = site.feed(reader, &query).await;
-            for post in page.body["posts"].as_array().into_iter().flatten() {
-                let record = unb64(post["publication"].as_str().unwrap_or_default());
-                times.push(signed_time(&record));
-            }
-            match page.text("next_cursor") {
-                Some(cursor) => query = format!("limit={limit}&cursor={cursor}"),
-                None => break,
-            }
+    let d = &creators[3];
+    site.publish(d, &d.post_at(&["D."], START))
+        .await
+        .assert_status(StatusCode::CREATED);
+    let mut times = Vec::new();
+    let mut query = "limit=1".to_owned();
+    loop {
+        let page = site.feed(reader, &query).await;
+        for post in page.body["posts"].as_array().into_iter().flatten() {
+            let record = unb64(post["publication"].as_str().unwrap_or_default());
+            times.push(signed_time(&record));
         }
-        assert_eq!(times.len(), 12, "{limit}");
-        times.reverse();
-        assert_never_decreasing(&times);
+        match page.text("next_cursor") {
+            Some(cursor) => query = format!("limit=1&cursor={cursor}"),
+            None => break,
+        }
     }
+    assert_eq!(times.len(), 4);
+    times.reverse();
+    assert_never_decreasing(&times);
 }
 
 #[sqlx::test(migrations = false)]

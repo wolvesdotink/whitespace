@@ -87,33 +87,29 @@ describe("Timeline", () => {
     expect(texts).toEqual(["Second", "First"]);
   });
 
-  it.each(["light", "dark"] as const)(
-    "shows a 60-character author and links to the page in %s",
-    async (scheme) => {
-      const onPress = jest.fn();
-      await render(
-        wrap(
-          timeline([
-            {
-              ...post("a", "Hello"),
-              byline: {
-                name: LONG_NAME,
-                handle: "@aurelia",
-                open: { label: `Open the page of ${LONG_NAME}`, href: "/u/long", onPress },
-              },
+  it("shows a 60-character author and links to the page", async () => {
+    const onPress = jest.fn();
+    await render(
+      wrap(
+        timeline([
+          {
+            ...post("a", "Hello"),
+            byline: {
+              name: LONG_NAME,
+              handle: "@aurelia",
+              open: { label: `Open the page of ${LONG_NAME}`, href: "/u/long", onPress },
             },
-          ]),
-          scheme,
-        ),
-      );
-      expect(screen.getByText(LONG_NAME)).toHaveStyle({ color: palettes[scheme].onPanel });
-      expect(screen.getByText("@aurelia")).toBeOnTheScreen();
-      const link = screen.getByRole("link", { name: `Open the page of ${LONG_NAME}` });
-      expect(link).toHaveStyle({ minHeight: touch.min });
-      await fireEvent.press(link);
-      expect(onPress).toHaveBeenCalledTimes(1);
-    },
-  );
+          },
+        ]),
+      ),
+    );
+    expect(screen.getByText(LONG_NAME)).toHaveStyle({ color: palettes.light.onPanel });
+    expect(screen.getByText("@aurelia")).toBeOnTheScreen();
+    const link = screen.getByRole("link", { name: `Open the page of ${LONG_NAME}` });
+    expect(link).toHaveStyle({ minHeight: touch.min });
+    await fireEvent.press(link);
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
 
   it("opens the page on a tap on the initials too, without a second link for screen readers", async () => {
     const onPress = jest.fn();

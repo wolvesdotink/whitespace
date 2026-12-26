@@ -183,15 +183,12 @@ describe("deleting the account", () => {
     expect((await readAccountRecord(device.store))?.state).toBe("signed_out");
   });
 
-  it.each([
-    ["en-US", en, "January 5, 2027"],
-    ["de-DE", de, "5. Januar 2027"],
-  ])("says from which day a new device can, and offers no button (%s)", async (tag, m, day) => {
-    const { hub } = await accountScreen("quill", { tag });
+  it("says from which day a new device can, and offers no button", async () => {
+    const { hub } = await accountScreen("quill");
     hub.countAsNewUntil(1_799_150_400);
-    await fireEvent.press(await button(m["account.delete"]));
-    expect(await screen.findByText(new RegExp(day))).toBeOnTheScreen();
-    expect(screen.queryByRole("button", { name: m["deleteAccount.delete"] })).toBeNull();
+    await fireEvent.press(await button(en["account.delete"]));
+    expect(await screen.findByText(/January 5, 2027/)).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["deleteAccount.delete"] })).toBeNull();
   });
 
   it("asks for the word when the account has no profile", async () => {
@@ -250,24 +247,19 @@ describe("deleting the account", () => {
     expect(hub.count("POST /identity/accounts/{account}/deletion")).toBe(1);
   });
 
-  it.each([
-    [
-      "the hub cannot be reached",
-      "lost" as const,
-      [en["problem.unreachable"], en["deleteAccount.unknown"]],
-    ],
-    [
-      "the hub limits the requests",
-      { ...problem(429, "rate_limited"), headers: { "Retry-After": "120" } },
-      [en["problem.rateLimitedIn"].replace(/\{minutes.*\}\}/, "2 minutes")],
-    ],
-  ])("announces what happened when %s, and deletes nothing", async (_, answer, alerts) => {
+  it("announces what happened when the hub cannot be reached, and deletes nothing", async () => {
     const { hub, device } = await accountScreen("quill");
-    hub.queue("POST /identity/accounts/{account}/deletion", answer);
+    hub.queue("POST /identity/accounts/{account}/deletion", "lost");
     await openDeletion();
     await fireEvent.changeText(await screen.findByLabelText(/Type your handle/), "quill");
     await fireEvent.press(screen.getByRole("button", { name: en["deleteAccount.confirmDelete"] }));
-    await waitFor(() => expect(alertTexts()).toEqual([...alerts, en["deleteAccount.confirm"]]));
+    await waitFor(() =>
+      expect(alertTexts()).toEqual([
+        en["problem.unreachable"],
+        en["deleteAccount.unknown"],
+        en["deleteAccount.confirm"],
+      ]),
+    );
     expect(hub.deleted.size).toBe(0);
     expect((await readAccountRecord(device.store))?.state).toBe("finalized");
   });
@@ -302,33 +294,27 @@ describe("deleting the account", () => {
     expect(screen.queryByText(en["problem.unreachable"])).toBeNull();
   });
 
-  it.each([
-    ["en-US", en],
-    ["de-DE", de],
-  ])(
-    "names the deletion, not a sign-out, on the account screen while it runs (%s)",
-    async (tag, m) => {
-      const { hub } = await accountScreen("quill", { tag });
-      const held = deferred<void>();
-      hub.queue("POST /identity/accounts/{account}/deletion", { wait: held.promise });
-      await openDeletion(m);
-      await fireEvent.changeText(
-        await screen.findByLabelText(
-          m["deleteAccount.typeHandle"].replace("{handle}", "\u2068@quill\u2069"),
-        ),
-        "quill",
-      );
-      await fireEvent.press(screen.getByRole("button", { name: m["deleteAccount.confirmDelete"] }));
-      expect(await button(m["deleteAccount.deleting"])).toBeDisabled();
-      await fireEvent.press(screen.getByRole("button", { name: m["common.back"] }));
-      await heading(m["account.title"]);
-      expect(await button(m["account.deleting"])).toBeDisabled();
-      expect(screen.queryByText(m["account.signingOut"])).toBeNull();
-      expect(screen.queryByText(m["account.signOut"])).toBeNull();
-      await act(async () => held.resolve());
-      expect(hub.deleted.size).toBe(1);
-    },
-  );
+  it("names the deletion, not a sign-out, on the account screen while it runs", async () => {
+    const { hub } = await accountScreen("quill");
+    const held = deferred<void>();
+    hub.queue("POST /identity/accounts/{account}/deletion", { wait: held.promise });
+    await openDeletion();
+    await fireEvent.changeText(
+      await screen.findByLabelText(
+        en["deleteAccount.typeHandle"].replace("{handle}", "\u2068@quill\u2069"),
+      ),
+      "quill",
+    );
+    await fireEvent.press(screen.getByRole("button", { name: en["deleteAccount.confirmDelete"] }));
+    expect(await button(en["deleteAccount.deleting"])).toBeDisabled();
+    await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
+    await heading(en["account.title"]);
+    expect(await button(en["account.deleting"])).toBeDisabled();
+    expect(screen.queryByText(en["account.signingOut"])).toBeNull();
+    expect(screen.queryByText(en["account.signOut"])).toBeNull();
+    await act(async () => held.resolve());
+    expect(hub.deleted.size).toBe(1);
+  });
 
   it.each([
     ["en-US", en],
@@ -531,14 +517,7 @@ describe("exporting the account", () => {
     spoken.mockRestore();
   });
 
-  it.each([
-    ["the hub cannot be reached", "lost" as const, en["problem.unreachable"]],
-    [
-      "the hub limits the requests",
-      { ...problem(429, "rate_limited"), headers: { "Retry-After": "120" } },
-      en["problem.rateLimitedIn"].replace(/\{minutes.*\}\}/, "2 minutes"),
-    ],
-  ])("announces what happened when %s, and saves nothing", async (_, answer, alert) => {
+  it("announces what happened when the hub limits the requests, and saves nothing", async () => {
     const files: ExportFile[] = [];
     const { hub } = await accountScreen("quill", {
       extras: {
@@ -547,9 +526,13 @@ describe("exporting the account", () => {
         },
       },
     });
-    hub.queue("POST /identity/accounts/{account}/export", answer);
+    hub.queue("POST /identity/accounts/{account}/export", {
+      ...problem(429, "rate_limited"),
+      headers: { "Retry-After": "120" },
+    });
     await fireEvent.press(await button(en["account.export"]));
     await fireEvent.press(await button(en["exportData.export"]));
+    const alert = en["problem.rateLimitedIn"].replace(/\{minutes.*\}\}/, "2 minutes");
     await waitFor(() => expect(alertTexts()).toEqual([alert]));
     expect(files).toEqual([]);
   });

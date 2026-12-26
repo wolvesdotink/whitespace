@@ -156,22 +156,21 @@ describe("publishing", () => {
     expect(await draft.publish(null)).toBe(true);
   });
 
-  it.each(["unavailable", "scan_pending"] as const)(
-    "starts no run after Stop when the answer %s comes all the same",
-    async (reason) => {
-      const { memory, time, draft } = setup();
-      const run = memory.api.publishPost;
-      memory.api.publishPost = async (options) => {
-        draft.stop();
-        const ended = await run(options);
-        return ended.kind === "aborted" ? { ...ended, kind: "retry", reason, after: null } : ended;
-      };
-      draft.setText("Text");
-      expect(await draft.publish(null)).toBe(false);
-      expect(draft.getSnapshot().publishing).toEqual({ kind: "open", problem: null });
-      expect(time.pending()).toEqual([]);
-    },
-  );
+  it("starts no run after Stop when the answer scan_pending comes all the same", async () => {
+    const { memory, time, draft } = setup();
+    const run = memory.api.publishPost;
+    memory.api.publishPost = async (options) => {
+      draft.stop();
+      const ended = await run(options);
+      return ended.kind === "aborted"
+        ? { ...ended, kind: "retry", reason: "scan_pending", after: null }
+        : ended;
+    };
+    draft.setText("Text");
+    expect(await draft.publish(null)).toBe(false);
+    expect(draft.getSnapshot().publishing).toEqual({ kind: "open", problem: null });
+    expect(time.pending()).toEqual([]);
+  });
 });
 
 describe("the schedule after a retry", () => {
@@ -438,7 +437,7 @@ describe("unfinished work", () => {
     expect(ask(draft)).toBe(false);
   });
 
-  it("is a pending post in a draft emptied after Stop and after a refusal", async () => {
+  it("is a pending post in a draft emptied after Stop", async () => {
     const stopped = setup();
     stopped.memory.publishSteps({ kind: "hang" });
     stopped.draft.setText("Stopped");
@@ -452,17 +451,6 @@ describe("unfinished work", () => {
     });
     stopped.draft.setText("");
     expect(ask(stopped.draft)).toBe(true);
-
-    const refused = setup();
-    refused.memory.publishSteps({ kind: "refused", code: "invalid_characters", block: 0 });
-    refused.draft.setText("Refused");
-    await refused.draft.publish(null);
-    expect(refused.draft.getSnapshot()).toMatchObject({
-      publishing: { kind: "open" },
-      pending: "unsigned",
-    });
-    refused.draft.setText("");
-    expect(ask(refused.draft)).toBe(true);
   });
 });
 

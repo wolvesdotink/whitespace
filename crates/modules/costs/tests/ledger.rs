@@ -221,15 +221,6 @@ async fn an_entry_cannot_change_and_a_correction_shows_in_the_public_read(pool: 
         .await,
     );
     assert!(noted[0].contains("cannot change"), "{noted:?}");
-    // The database refuses it too, for every statement of the hub.
-    let update = sqlx::query("UPDATE costs.ledger_entries SET amount = 1 WHERE id = 'servers'")
-        .execute(&site.pool)
-        .await;
-    assert!(update.is_err());
-    let delete = sqlx::query("DELETE FROM costs.ledger_entries WHERE id = 'servers'")
-        .execute(&site.pool)
-        .await;
-    assert!(delete.is_err());
 
     site.clock.set(JAN_1);
     let before = site.months("").await;

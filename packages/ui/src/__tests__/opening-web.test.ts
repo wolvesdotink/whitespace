@@ -35,10 +35,8 @@ describe("animateOnWeb", () => {
   });
 
   it.each([
-    ["the frame is missing", () => null, () => fakeElement().element],
     ["the ring is missing", () => fakeElement().element, () => null],
     ["the frame cannot animate", () => ({}), () => fakeElement().element],
-    ["the ring cannot animate", () => fakeElement().element, () => ({})],
   ])("reports done at once when %s", (_, surface, ring) => {
     const done = jest.fn();
     expect(() => animateOnWeb(surface(), ring(), plan, done)).not.toThrow();

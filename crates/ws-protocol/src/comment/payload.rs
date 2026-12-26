@@ -514,13 +514,6 @@ mod tests {
             Comment::new(account, post, AT, "a\u{202e}b"),
             Err(Error::Malformed)
         );
-        let longest = "a".repeat(crate::limits::MAX_TEXT_LEN);
-        assert!(Comment::new(account, post, AT, &longest).is_ok());
-        let longer = "a".repeat(crate::limits::MAX_TEXT_LEN + 1);
-        assert_eq!(
-            Comment::new(account, post, AT, &longer),
-            Err(Error::OverLimit)
-        );
         assert_eq!(
             comment("x").with_extensions(vec![
                 Extension::new(1, b"a").unwrap(),

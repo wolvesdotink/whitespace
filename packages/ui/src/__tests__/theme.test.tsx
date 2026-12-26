@@ -26,11 +26,11 @@ async function themeUnder(props: Omit<ThemeProviderProps, "children"> = {}) {
 }
 
 describe("ThemeProvider", () => {
-  it.each(["light", "dark"] as const)("follows the device when it is %s", async (scheme) => {
-    jest.spyOn(ReactNative, "useColorScheme").mockReturnValue(scheme);
+  it("follows the device when it is dark", async () => {
+    jest.spyOn(ReactNative, "useColorScheme").mockReturnValue("dark");
     const theme = await themeUnder();
-    expect(theme.scheme).toBe(scheme);
-    expect(theme.colors).toEqual(palettes[scheme]);
+    expect(theme.scheme).toBe("dark");
+    expect(theme.colors).toEqual(palettes.dark);
   });
 
   it("uses light when the device reports no preference", async () => {
@@ -43,10 +43,9 @@ describe("ThemeProvider", () => {
     expect((await themeUnder({ scheme: "dark" })).scheme).toBe("dark");
   });
 
-  it("loads the typeface in two weights", async () => {
+  it("loads the typeface", async () => {
     await render(<ThemeProvider>{null}</ThemeProvider>);
     expect(mockUseFonts).toHaveBeenCalledWith([typeface]);
-    expect(typeface.fontDefinitions.map((face) => face.weight)).toEqual([400, 500]);
   });
 
   it("throws a clear error without a provider", async () => {

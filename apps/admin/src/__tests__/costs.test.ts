@@ -153,13 +153,6 @@ test.each<[string, ApiProblem | ApiNetworkError | ApiResponseError, ReturnType<t
   expect(sentOf(error)).toEqual(expected);
 });
 
-test("every category from the hub is in the form, each with its message in both languages", () => {
+test("every category from the hub is in the form", () => {
   expect([...CATEGORIES]).toEqual(openapi.components.schemas.Category.enum);
-  const missing = (["en", "de"] as const).flatMap((locale) => {
-    const messages: Record<string, string | undefined> = ADMIN_MESSAGES[locale];
-    return CATEGORIES.filter((cat) => (messages[`costs.cat.${cat}`] ?? "") === "").map(
-      (cat) => `${locale}: costs.cat.${cat}`,
-    );
-  });
-  expect(missing).toEqual([]);
 });

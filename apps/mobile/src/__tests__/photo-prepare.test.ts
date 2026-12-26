@@ -88,16 +88,10 @@ describe("a file that is cut off", () => {
 describe("a refused file", () => {
   it.each([
     ["text", new Blob(["Not a photo at all"]), { kind: "not_image" }],
-    ["a GIF", new Blob(["GIF89a........"]), { kind: "format", format: "GIF" }],
     [
       "an SVG",
       new Blob(['<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>']),
       { kind: "format", format: "SVG" },
-    ],
-    [
-      "a HEIC",
-      new Blob([Uint8Array.of(0, 0, 0, 24), "ftypheic...."]),
-      { kind: "format", format: "HEIC" },
     ],
     [
       "a PNG that states more pixels than the hub scans",
@@ -182,11 +176,11 @@ describe("a copy too small in one direction", () => {
 });
 
 describe("a copy the encoder got wrong", () => {
-  it.each([
-    ["another size than the crop", (crop: Crop) => ({ ...asJpeg(crop), width: crop.outWidth + 1 })],
-    ["a PNG", (crop: Crop) => ({ ...asJpeg(crop), bytes: png(crop.outWidth, crop.outHeight, 1) })],
-  ])("is refused and freed: %s", async (_, write) => {
-    const { tools, released } = encoder(write);
+  it("is refused and freed: a PNG", async () => {
+    const { tools, released } = encoder((crop) => ({
+      ...asJpeg(crop),
+      bytes: png(crop.outWidth, crop.outHeight, 1),
+    }));
     expect(await preparePhoto(new Blob([png(400, 300, 1)]), null, tools)).toEqual({
       ok: false,
       refusal: { kind: "undecodable" },

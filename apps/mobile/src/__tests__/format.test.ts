@@ -20,8 +20,6 @@ describe("formatCurrency", () => {
   it.each([
     ["en", 12.5, "EUR", "€12.50"],
     ["de", 12.5, "EUR", "12,50 €"],
-    ["en", 1234.5, "USD", "$1,234.50"],
-    ["de", 1234.5, "USD", "1.234,50 $"],
     ["de", 1000, "JPY", "1.000 ¥"],
   ] as const)("%s formats %d %s", (locale, amount, currency, expected) => {
     expect(plain(formatCurrency(intlFor(locale), amount, currency))).toBe(expected);

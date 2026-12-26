@@ -260,8 +260,11 @@ async fn a_cancelled_run_releases_the_migration_lock(pool: PgPool) {
     assert!(applied(&pool, "blog").await.is_empty());
 }
 
-#[sqlx::test(migrations = false)]
-async fn rejects_invalid_module_names(pool: PgPool) {
+#[tokio::test]
+async fn rejects_invalid_module_names() {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://unused@localhost/unused")
+        .unwrap();
     for name in ["ws_core", "Blog", "pg_temp", "blog; DROP SCHEMA public"] {
         let err = migrate(&pool, name, &[]).await.unwrap_err();
         assert!(matches!(err, Error::InvalidName { .. }), "{name}: {err}");

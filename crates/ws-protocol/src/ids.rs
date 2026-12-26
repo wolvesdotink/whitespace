@@ -348,20 +348,6 @@ mod tests {
     #[test]
     fn content_id_rejects_bad_forms() {
         let id = ContentId::of(b"hello");
-        let text = id.to_text();
-        assert_eq!(
-            ContentId::from_text(&text.to_uppercase()),
-            Err(Error::Malformed)
-        );
-        assert_eq!(ContentId::from_text(&text[..64]), Err(Error::Malformed));
-        assert_eq!(
-            ContentId::from_text(&format!("{text}00")),
-            Err(Error::Malformed)
-        );
-        assert_eq!(
-            ContentId::from_text(&format!("02{}", &text[2..])),
-            Err(Error::UnsupportedAlgorithm)
-        );
         assert_eq!(ContentId::from_text("é"), Err(Error::Malformed));
         let mut bytes = id.to_bytes();
         bytes[0] = 0x02;

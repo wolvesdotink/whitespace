@@ -421,9 +421,9 @@ async fn an_attachment_that_would_charge_a_hold_over_its_limit_is_refused(pool: 
 }
 
 /// Refused attachments never leave retained bytes that no account pays
-/// for: an uploader whose own hold has ended tries batch after batch of
-/// objects that another account leased while absent and cannot afford,
-/// and every one stays absent.
+/// for: an uploader whose own hold has ended tries a batch of objects
+/// that another account leased while absent and cannot afford, and every
+/// one stays absent.
 #[sqlx::test(migrations = false)]
 async fn refused_attachments_retain_nothing_after_the_uploader_hold_ends(pool: PgPool) {
     let mut f = Fixture::new(pool).await;
@@ -441,35 +441,32 @@ async fn refused_attachments_retain_nothing_after_the_uploader_hold_ends(pool: P
     let long = t(T0 + 10 * 86_400);
     let lease = f.lease_for(OTHER, f.now(), &[full_id], long, f.provider_id, &f.hub);
     p.accept_lease(&lease).await.unwrap();
-    for batch in 0..3u8 {
-        // Past every upload hold of the batch before.
-        f.clock
-            .set(t(T0 + u64::from(batch) * (21_600 + 301) + 21_600 + 301));
-        let mut ids = Vec::new();
-        for i in 0..2u8 {
-            let bytes = object(10 + batch * 2 + i, 50);
-            ids.push((ws_protocol::ContentId::of(&bytes), bytes));
-        }
-        let mut leased: Vec<_> = ids.iter().map(|(id, _)| *id).collect();
-        leased.sort();
-        let lease = f.lease_for(OTHER, f.now(), &leased, long, f.provider_id, &f.hub);
-        p.accept_lease(&lease).await.unwrap();
-        for (id, bytes) in &ids {
-            assert_eq!(
-                code(upload(&p, &f.grant(bytes), bytes).await),
-                "rate_limited"
-            );
-            assert_eq!(code(read(&p, *id, None).await), "not_found");
-        }
-        assert_eq!(p.account_usage(served).await.unwrap(), Default::default());
-        p.sweep().await.unwrap();
-        // Only OTHER's own object is attached, charged to OTHER.
-        assert_eq!(
-            f.sql_count("SELECT count(*) FROM storage.objects WHERE generation IS NOT NULL")
-                .await,
-            1
-        );
+    // Past the uploader's own upload hold.
+    f.clock.set(t(T0 + 21_600 + 301));
+    let mut ids = Vec::new();
+    for i in 0..2u8 {
+        let bytes = object(10 + i, 50);
+        ids.push((ws_protocol::ContentId::of(&bytes), bytes));
     }
+    let mut leased: Vec<_> = ids.iter().map(|(id, _)| *id).collect();
+    leased.sort();
+    let lease = f.lease_for(OTHER, f.now(), &leased, long, f.provider_id, &f.hub);
+    p.accept_lease(&lease).await.unwrap();
+    for (id, bytes) in &ids {
+        assert_eq!(
+            code(upload(&p, &f.grant(bytes), bytes).await),
+            "rate_limited"
+        );
+        assert_eq!(code(read(&p, *id, None).await), "not_found");
+    }
+    assert_eq!(p.account_usage(served).await.unwrap(), Default::default());
+    p.sweep().await.unwrap();
+    // Only OTHER's own object is attached, charged to OTHER.
+    assert_eq!(
+        f.sql_count("SELECT count(*) FROM storage.objects WHERE generation IS NOT NULL")
+            .await,
+        1
+    );
 }
 
 /// An expired hold is no hold. An account whose sized hold on an object

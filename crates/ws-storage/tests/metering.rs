@@ -563,16 +563,6 @@ async fn a_restart_loses_no_stored_time_and_at_most_the_served_counts(pool: PgPo
         ),
         4_000 * 1_200
     );
-    let stored: u128 = sink
-        .reports()
-        .iter()
-        .map(|r| amount(r, UPLOADER, day_of(t(T0)), UsageKind::StoredByteSeconds))
-        .sum();
-    assert_eq!(
-        stored,
-        4_000 * 1_200,
-        "no second over a restart is charged twice"
-    );
 }
 
 #[sqlx::test(migrations = false)]

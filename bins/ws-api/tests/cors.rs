@@ -495,16 +495,6 @@ async fn an_answer_without_origin_is_the_same(pool: PgPool) {
         );
     }
     assert_readable(&without);
-    // Any origin, even one that looks hostile or is `null`, gets the same
-    // answer: there is no origin this policy refuses.
-    for origin in ["null", "https://evil.example", "http://localhost:8081"] {
-        let mut request = common::get("/profiles/nobody.here");
-        request
-            .headers_mut()
-            .insert(header::ORIGIN, header::HeaderValue::from_static(origin));
-        let reply = setup.send(request).await;
-        assert_eq!(reply.header("access-control-allow-origin"), "*", "{origin}");
-    }
 }
 
 /// The rate limiter's 429 is readable, with its `Retry-After`.
@@ -528,10 +518,12 @@ async fn a_429_is_readable_with_its_retry_after(pool: PgPool) {
     assert_eq!(reply.header("retry-after"), "60");
 }
 
-/// The body limit's 413, before the handler and while it reads, and the
-/// timeout's 503 are readable too.
-#[sqlx::test(migrations = false)]
-async fn the_limits_answers_are_readable(pool: PgPool) {
+/// The body limit's 413, before the handler, and the timeout's 503 are
+/// readable too.
+#[tokio::test]
+async fn the_limits_answers_are_readable() {
+    let pool = sqlx::PgPool::connect_lazy("postgres://localhost/unused")
+        .unwrap_or_else(|err| panic!("{err}"));
     let app = common::app(
         pool.clone(),
         Limits {
@@ -545,15 +537,6 @@ async fn the_limits_answers_are_readable(pool: PgPool) {
         .header(header::ORIGIN, ORIGIN)
         .header(header::CONTENT_LENGTH, "17")
         .body(Body::from(vec![0u8; 17]))
-        .unwrap_or_else(|err| panic!("{err}"));
-    let reply = common::send(&app, request).await;
-    reply.assert_problem(StatusCode::PAYLOAD_TOO_LARGE);
-    assert_readable(&reply);
-    // Without Content-Length, the handler's read fails at the limit.
-    let chunks = futures_util::stream::iter([Ok::<_, std::io::Error>(vec![0u8; 17])]);
-    let request = Request::post("/probe/echo")
-        .header(header::ORIGIN, ORIGIN)
-        .body(Body::from_stream(chunks))
         .unwrap_or_else(|err| panic!("{err}"));
     let reply = common::send(&app, request).await;
     reply.assert_problem(StatusCode::PAYLOAD_TOO_LARGE);

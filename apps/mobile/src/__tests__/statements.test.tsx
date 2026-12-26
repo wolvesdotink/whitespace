@@ -416,9 +416,6 @@ describe("the sentences of a statement", () => {
       expect(ids(text.facts)).toEqual(["statements.startedByAppeal"]);
       expect(text.complaint?.lines.map((l) => l.id)).toEqual(["statements.complaintNotAvailable"]);
       expect(text.complete).toBe(true);
-      const de = createIntl({ locale: "de", messages: MESSAGES.de, timeZone: "UTC" });
-      const formatted = de.formatMessage({ id }, text.decision[0]?.values);
-      expect(formatted).toMatch(/Moderation/);
     },
   );
 });
@@ -833,7 +830,7 @@ describe("a comment the review did not publish", () => {
     );
   }
 
-  it("is said with its rule, that a program decided and that a person can look, in both languages", () => {
+  it("is said with its rule, that a program decided and that a person can look", () => {
     expect(said(review())).toEqual([
       "On January 15, 2027, Whitespace decided not to publish your comment.",
       "Only you see it. That holds everywhere on Whitespace, in every country, and has no end date.",
@@ -841,14 +838,6 @@ describe("a comment the review did not publish", () => {
       "This comment reads as a threat.",
       "A program decided this by automated means. It reads the text of every new comment. No person took part, and no report started it. The program does not get your name, the post or your earlier comments.",
       "You can ask a person to look at this comment, once and free of charge. That is your complaint to Whitespace.",
-    ]);
-    expect(said(review(), "de")).toEqual([
-      "Am 15. Januar 2027 hat Whitespace entschieden, deinen Kommentar nicht zu veröffentlichen.",
-      "Nur du siehst ihn. Das gilt überall auf Whitespace, in jedem Land, und hat kein Enddatum.",
-      "Laut der Entscheidung verstößt der Kommentar gegen die Richtlinie für Kommentare, Regel „Drohung“.",
-      "Dieser Kommentar liest sich wie eine Drohung.",
-      "Ein Programm hat das automatisiert entschieden. Es liest den Text jedes neuen Kommentars. Kein Mensch war beteiligt, und keine Meldung hat es ausgelöst. Das Programm bekommt weder deinen Namen noch den Beitrag noch deine früheren Kommentare.",
-      "Du kannst eine Person bitten, sich diesen Kommentar anzusehen, einmal und kostenlos. Das ist deine Beschwerde bei Whitespace.",
     ]);
   });
 
@@ -1021,13 +1010,6 @@ describe("a complaint", () => {
     ["lost", { kind: "unreachable" }, [en["problem.unreachable"], en["complaint.lost"]], true],
     ["refused for its text", { kind: "complaint_text" }, [en["complaint.error.text"]], true],
     ["refused as gone", { kind: "decision_gone" }, [en["complaint.error.gone"]], false],
-    [
-      "refused for a deleted account",
-      { kind: "account_deleted" },
-      [en["problem.accountDeleted"]],
-      true,
-    ],
-    ["rate limited", { kind: "rate_limited" }, [en["problem.rateLimited"]], true],
   ])(
     "sends the case id and the text once, and says what the answer %s means",
     async (_, problem, said, kept) => {

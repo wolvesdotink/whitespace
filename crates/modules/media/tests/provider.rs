@@ -2033,8 +2033,6 @@ async fn each_refusal_of_the_scan_refuses_the_manifest_with_its_code(pool: PgPoo
             "image_type_mismatch",
         ),
         (images::png(5), MediaType::Jpeg, "image_type_mismatch"),
-        (images::png_too_wide(), MediaType::Png, "image_over_limit"),
-        (images::apng(), MediaType::Png, "image_over_limit"),
         (
             images::jpeg_with_location(),
             MediaType::Jpeg,

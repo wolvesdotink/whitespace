@@ -1,5 +1,6 @@
 //! The wire types of the HTTP binding, `docs/protocol/storage-http.md`:
-//! round trips, each rejection in the documented order, and properties.
+//! round trips, the order of rejections, and properties. Most single
+//! rejections are in the committed vectors.
 
 mod support;
 
@@ -12,9 +13,8 @@ use ws_protocol::{
         decode_grant_header, encode_grant_header,
     },
     limits::{
-        MAX_ACKNOWLEDGEMENT_LEN, MAX_ENVELOPE_LEN, MAX_GRANT_EXTENSION_LIST_LEN,
-        MAX_GRANT_HEADER_ENVELOPE_LEN, MAX_GRANT_HEADER_LEN, MAX_LEASE_BATCH, MAX_LEASE_BATCH_LEN,
-        MAX_OBJECT_SIZE,
+        MAX_ENVELOPE_LEN, MAX_GRANT_EXTENSION_LIST_LEN, MAX_GRANT_HEADER_ENVELOPE_LEN,
+        MAX_GRANT_HEADER_LEN, MAX_LEASE_BATCH, MAX_LEASE_BATCH_LEN, MAX_OBJECT_SIZE,
     },
 };
 
@@ -99,25 +99,8 @@ fn largest_lease_batch_fits_its_limit() {
 }
 
 #[test]
-fn lease_batch_rejections_in_order() {
-    let cases: [(&[u8], Error); 9] = [
-        (&[], Error::Malformed),
-        (&[2, 0, 1, 0, 0, 0, 1, 9, 0], Error::UnknownVersion),
-        (&[1, 0, 0, 0], Error::Malformed),
-        (&[1, 0, 17], Error::OverLimit),
-        (&[1, 0, 1, 0, 0, 0, 0], Error::Malformed),
-        // 540673 bytes, refused before the bytes are read.
-        (&[1, 0, 1, 0, 0x08, 0x40, 0x01], Error::OverLimit),
-        (&[1, 0, 1, 0, 0, 0, 2, 9], Error::Malformed),
-        (
-            &[1, 0, 1, 0, 0, 0, 1, 9, 1, 0, 2, 0, 0],
-            Error::UnknownCriticalExtension,
-        ),
-        (&[1, 0, 1, 0, 0, 0, 1, 9, 0, 0], Error::Malformed),
-    ];
-    for (bytes, error) in cases {
-        assert_eq!(LeaseBatch::from_bytes(bytes), Err(error), "{bytes:?}");
-    }
+fn lease_batch_parser_boundaries() {
+    assert_eq!(LeaseBatch::from_bytes(&[]), Err(Error::Malformed));
     // The largest envelope length passes the length check.
     assert_eq!(
         LeaseBatch::from_bytes(&[1, 0, 1, 0, 0x08, 0x40, 0x00]),
@@ -140,22 +123,6 @@ fn lease_batch_request_body_has_one_outcome() {
     assert_eq!(
         LeaseBatch::from_request_body(&bytes, 2),
         Err(code("too_large"))
-    );
-    // A count of 17 is a framing error, whatever the provider advertises.
-    for max in [1, 16] {
-        assert_eq!(
-            LeaseBatch::from_request_body(&[1, 0, 17], max),
-            Err(code("over_limit"))
-        );
-    }
-    // Other framing errors keep their parser codes.
-    assert_eq!(
-        LeaseBatch::from_request_body(&[1, 0, 0, 0], 16),
-        Err(code("malformed"))
-    );
-    assert_eq!(
-        LeaseBatch::from_request_body(&[2, 0, 1, 0, 0, 0, 1, 9, 0], 16),
-        Err(code("unknown_version"))
     );
     // A body above the byte cap: too_large, before parsing. The same
     // bytes alone parse to another error, so the order is visible.
@@ -255,44 +222,13 @@ fn lease_batch_answer_rejections_in_order() {
         bytes.push(0);
         bytes
     };
-    let mut bad_state = ack.clone();
-    bad_state[36] = 3;
-    let over = u16::try_from(MAX_ACKNOWLEDGEMENT_LEN + 1).unwrap();
     let cases: Vec<(Vec<u8>, Error)> = vec![
         (vec![], Error::Malformed),
-        (vec![2, 0, 1, 2, 1, b'a', 0], Error::UnknownVersion),
-        (vec![1, 0, 0, 0], Error::Malformed),
-        (vec![1, 0, 17], Error::OverLimit),
-        // Tag 3 in front of a complete, valid refusal and in front of a
-        // complete, valid acknowledgement: only the tag check can refuse
-        // these.
-        (vec![1, 0, 1, 3, 1, b'a', 0], Error::Malformed),
-        (
-            {
-                let mut bytes = with_ack(ack.len() as u16, &ack);
-                bytes[3] = 3;
-                bytes
-            },
-            Error::Malformed,
-        ),
-        // An acknowledgement length of 0. Without the explicit check the
-        // acknowledgement parser refuses the empty bytes with the same
-        // code, so this case verifies the observable rejection, not which
-        // of the two checks gives it.
-        (with_ack(0, &[]), Error::Malformed),
-        (with_ack(over, &[]), Error::OverLimit),
-        (with_ack(ack.len() as u16, &bad_state), Error::Malformed),
-        // A length one short of the acknowledgement cuts it off.
-        (with_ack(ack.len() as u16 - 1, &ack), Error::Malformed),
-        (vec![1, 0, 1, 2, 0, 0], Error::Malformed),
-        (vec![1, 0, 1, 2, 33], Error::OverLimit),
-        (vec![1, 0, 1, 2, 1, b'A', 0], Error::Malformed),
         (vec![1, 0, 1, 2, 2, b'a', 0], Error::Malformed),
         (
             vec![1, 0, 1, 2, 1, b'a', 1, 0, 4, 0, 0],
             Error::UnknownCriticalExtension,
         ),
-        (vec![1, 0, 1, 2, 1, b'a', 0, 0], Error::Malformed),
     ];
     for (bytes, error) in cases {
         assert_eq!(
@@ -360,28 +296,14 @@ fn provider_description_rejections_in_order() {
         bytes.extend_from_slice(rest);
         bytes
     };
-    let mut wrong_version = tail(1, 1, &[0]);
-    wrong_version[0] = 2;
-    let mut nine = head(&[]);
-    nine[33] = 9;
     let cases: Vec<(Vec<u8>, Error)> = vec![
         (vec![], Error::Malformed),
-        (wrong_version, Error::UnknownVersion),
-        (head(&[]), Error::Malformed),
-        (nine, Error::OverLimit),
-        (head(&[0]), Error::Malformed),
         (head(&[2, 2]), Error::Malformed),
-        (head(&[2, 1]), Error::Malformed),
-        (tail(0, 1, &[0]), Error::Malformed),
-        (tail(MAX_OBJECT_SIZE + 1, 1, &[0]), Error::OverLimit),
-        (tail(1, 0, &[0]), Error::Malformed),
-        (tail(1, 17, &[0]), Error::OverLimit),
         (
             tail(1, 1, &[1, 0, 2, 0, 0]),
             Error::UnknownCriticalExtension,
         ),
         (tail(1, 1, &[]), Error::Malformed),
-        (tail(1, 1, &[0, 0]), Error::Malformed),
     ];
     for (bytes, error) in cases {
         assert_eq!(

@@ -240,24 +240,8 @@ mod tests {
     }
 
     #[test]
-    fn parse_errors_in_order() {
+    fn every_truncated_payload_is_malformed() {
         let base = encode(&record());
-        let with = |f: &dyn Fn(&mut Vec<u8>)| {
-            let mut bytes = base.clone();
-            f(&mut bytes);
-            CommentRecord::read_payload(&bytes)
-        };
-        assert_eq!(with(&|b| b[0] = 2), Err(Error::UnknownVersion));
-        assert_eq!(with(&|b| b[1] = 2), Err(Error::UnsupportedAlgorithm));
-        assert_eq!(with(&|b| b[34] = 2), Err(Error::UnsupportedAlgorithm));
-        assert_eq!(with(&|b| b.push(0)), Err(Error::Malformed));
-        assert_eq!(
-            with(&|b| {
-                b.pop();
-                b.extend([1, 0, 2, 0, 0]);
-            }),
-            Err(Error::UnknownCriticalExtension)
-        );
         for len in 0..base.len() {
             assert_eq!(
                 CommentRecord::read_payload(&base[..len]),

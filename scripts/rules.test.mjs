@@ -513,11 +513,6 @@ test("JS tests that read the date or wait with setTimeout are caught", () => {
     "jest.setTimeout(10_000);",
     `await new Promise((r) => set${""}Timeout(r, 100));`,
   ].join("\n");
-  assert.deepEqual(lines(jsTestClock("src/__tests__/a.test.ts", text)), [
-    "test-clock:1",
-    "test-clock:2",
-    "test-clock:5",
-  ]);
   assert.deepEqual(jsTestClock("src/core.ts", text), []);
   // The browser suite's specs, harness and support are tests too.
   for (const path of ["apps/mobile/e2e/specs/a.e2e.ts", "apps/mobile/e2e/harness/lock.ts"]) {

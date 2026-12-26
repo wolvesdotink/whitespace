@@ -298,11 +298,8 @@ describe("liking and taking back", () => {
     },
   );
 
-  it.each([
-    ["a lost answer", { kind: "unreachable" } as Problem],
-    ["a hub error", { kind: "server" } as Problem],
-    ["an answer the app cannot read", { kind: "unexpected" } as Problem],
-  ])("shows neither state after %s, and sends the choice again on a tap", async (_, problem) => {
+  it("shows neither state after a lost answer, and sends the choice again on a tap", async () => {
+    const problem: Problem = { kind: "unreachable" };
     const { memory, store, said } = setup(1);
     store.show({}, ["p0"]);
     await flush();

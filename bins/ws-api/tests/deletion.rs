@@ -609,15 +609,42 @@ async fn assert_retained(pool: &PgPool, gone: &Device, deleted_at: i64) {
     );
 }
 
-#[sqlx::test(migrations = false)]
-async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
-    deletion_leaves_only_what_it_keeps(pool, false).await;
-}
-
-/// The same state, and the operator's entry in the staff log.
+/// The command ends the account as the person's own deletion does, and adds
+/// the operator's entry in the staff log.
 #[sqlx::test(migrations = false)]
 async fn a_deletion_by_the_operator_ends_as_the_persons_own(pool: PgPool) {
-    deletion_leaves_only_what_it_keeps(pool, true).await;
+    let setup = Setup::start(pool.clone()).await;
+    let gone = setup.device().await;
+    let profile = json!({"handle": HANDLE, "display_name": "Gone"});
+    let reply = setup
+        .send(setup.signed(&gone, "PUT", "/profiles/me", &profile.to_string()))
+        .await;
+    assert_status(&reply, StatusCode::CREATED);
+
+    delete_as_operator(&setup, &gone).await;
+    assert_status(
+        &setup.call(&gone, "GET", "/profiles/me").await,
+        StatusCode::UNAUTHORIZED,
+    );
+    run_outbox(&pool).await;
+    let status = setup.send(get(&deletion_path(&gone))).await;
+    assert_eq!(status.json()["complete"], true, "{:?}", status.body);
+    let needles = BTreeMap::from([
+        ("account id".to_owned(), hex(gone.account.as_bytes())),
+        (
+            "device key id".to_owned(),
+            hex(KeyId::of(gone.key.verifying_key()).as_bytes()),
+        ),
+        ("handle".to_owned(), HANDLE.to_owned()),
+    ]);
+    let kept = places(&[
+        ("identity.account_ids.account", &["account id"]),
+        ("identity.deleted_accounts.account", &["account id"]),
+        ("identity.retired_keys.key_id", &["device key id"]),
+        ("profiles.handles.handle", &["handle"]),
+        ("staff.log.resource", &["account id"]),
+    ]);
+    assert_eq!(scan(&pool, &needles).await, kept);
 }
 
 /// Refused with a wrong handle, without a terminal to ask at, for staff who
@@ -656,7 +683,8 @@ async fn delete_as_operator(setup: &Setup, gone: &Device) {
     assert_eq!(operator_entries(setup.state.pool()).await, [entry]);
 }
 
-async fn deletion_leaves_only_what_it_keeps(pool: PgPool, by_operator: bool) {
+#[sqlx::test(migrations = false)]
+async fn a_deleted_account_leaves_only_what_the_deletion_keeps(pool: PgPool) {
     let (setup, hosted, _dir) = start_hosted(&pool, None).await;
     let filled = fill(&setup).await;
     let Filled {
@@ -769,14 +797,8 @@ async fn deletion_leaves_only_what_it_keeps(pool: PgPool, by_operator: bool) {
         hex(gone.account.as_bytes())
     );
 
-    let mut logged = BTreeMap::new();
-    if by_operator {
-        delete_as_operator(&setup, gone).await;
-        logged = places(&[("staff.log.resource", &["account id"])]);
-    } else {
-        let reply = setup.send(setup.deletion(gone)).await;
-        assert_status(&reply, StatusCode::ACCEPTED);
-    }
+    let reply = setup.send(setup.deletion(gone)).await;
+    assert_status(&reply, StatusCode::ACCEPTED);
 
     // From the moment the hub accepted it, before any handler ran.
     let status = setup.send(get(&deletion_path(gone))).await;
@@ -856,7 +878,7 @@ async fn deletion_leaves_only_what_it_keeps(pool: PgPool, by_operator: bool) {
     // its list of ended accounts until its sweep removes the entry, 4200
     // seconds after the reading of the first sweep that found it.
     let grants: &[&str] = &["unused grant id", "used grant id"];
-    let mut kept = places(&[
+    let kept = places(&[
         ("identity.account_ids.account", &["account id"]),
         ("identity.deleted_accounts.account", &["account id"]),
         (
@@ -874,7 +896,6 @@ async fn deletion_leaves_only_what_it_keeps(pool: PgPool, by_operator: bool) {
         ("storage.grant_records.grant_id", &["used grant id"]),
         ("storage.revoked_grants.grant_id", grants),
     ]);
-    kept.extend(logged.clone());
     assert_eq!(scan(&pool, needles).await, kept);
     // The costs module keeps the platform's total, which names nobody, and
     // the ledger and the closed month as they were.
@@ -933,7 +954,7 @@ async fn deletion_leaves_only_what_it_keeps(pool: PgPool, by_operator: bool) {
         .send(setup.signed(other, "PUT", "/profiles/me", &profile.to_string()))
         .await;
     assert_status(&reply, StatusCode::OK);
-    let mut kept = places(&[
+    let kept = places(&[
         ("identity.account_ids.account", &["account id"]),
         ("identity.deleted_accounts.account", &["account id"]),
         (
@@ -950,7 +971,6 @@ async fn deletion_leaves_only_what_it_keeps(pool: PgPool, by_operator: bool) {
         ("storage.grant_records.grant_id", &["used grant id"]),
         ("storage.revoked_grants.grant_id", grants),
     ]);
-    kept.extend(logged);
     assert_eq!(scan(&pool, needles).await, kept);
     assert!(!hosted.stopped());
 }
@@ -1020,6 +1040,14 @@ async fn the_operators_export_is_the_persons_own(pool: PgPool) {
         .execute(&mut *tx)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
+    // The command's session takes this shorter limit over its own of 5 s.
+    sqlx::query(
+        "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET lock_timeout = ''300ms''',
+                                    current_database()); END $$",
+    )
+    .execute(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
     let failed = export(&account, staff, "File 14", right);
     assert_eq!(failed.status.code(), Some(1), "{failed:?}");
     let stderr = String::from_utf8_lossy(&failed.stderr);

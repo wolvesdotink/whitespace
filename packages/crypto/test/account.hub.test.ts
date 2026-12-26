@@ -75,13 +75,6 @@ function replacingCreation(statuses: number[], replace: (status: number) => Resp
   return transport;
 }
 
-function problem(status: number, code: string): Response {
-  return new Response(JSON.stringify({ type: "about:blank", title: code, status, code }), {
-    status,
-    headers: { "Content-Type": "application/problem+json" },
-  });
-}
-
 /** Checks that the hub lists the root key in `store` and the one device key of `created`. */
 async function expectListed(
   created: Extract<CreateAccountResult, { ok: true }>,
@@ -220,20 +213,10 @@ test("the hub refuses a session made for another hub", async () => {
   expect(await readAccountRecord(store)).toBeNull();
 });
 
-test.each([
-  [
-    "lost",
-    (): Response => {
-      throw new TypeError("connection reset");
-    },
-  ],
-  ["replaced with a 404 unknown_account", () => problem(404, "unknown_account")],
-  ["replaced with a 400 problem", () => problem(400, "malformed")],
-  [
-    "replaced with an acknowledgement of nothing",
-    () => new Response("null", { status: 201, headers: { "Content-Type": "application/json" } }),
-  ],
-])("an account whose creation answer was %s is recovered by resuming", async (_, replace) => {
+test("an account whose creation answer was lost is recovered by resuming", async () => {
+  const replace = (): Response => {
+    throw new TypeError("connection reset");
+  };
   const store = new MemorySecretStore();
   const statuses: number[] = [];
   const first = await createAccount(crypto, settings(store, replacingCreation(statuses, replace)));

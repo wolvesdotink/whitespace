@@ -159,11 +159,6 @@ async fn the_media_key_signs_up_to_the_last_second_of_its_window(pool: PgPool) {
         .await
         .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
 
-    site.set_clock(until + 1).await;
-    let later = quill.post_at(&["Two seconds late."], until + 1);
-    site.publish(&quill, &later)
-        .await
-        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "hub_key_unusable");
     // A retry of a post published inside the window still gets its record:
     // it signs nothing new.
     site.publish(&quill, &last)

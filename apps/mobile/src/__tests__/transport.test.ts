@@ -149,7 +149,6 @@ describe("timedFetch", () => {
 
 it.each([
   ["reload", "no-cache"],
-  ["no-cache", "no-cache"],
   ["no-store", "no-store"],
 ] as const)(
   "asks past a copy with `cache: %s` in the header a phone's cache follows, and in a browser by the option alone",

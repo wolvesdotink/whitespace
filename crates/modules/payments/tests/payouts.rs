@@ -7,6 +7,8 @@
 use crate::common;
 use crate::site;
 
+use std::collections::BTreeSet;
+
 use axum::body::Body;
 use axum::http::Request;
 use common::{PAYEE, Paid, START, act, eur};
@@ -67,7 +69,7 @@ impl Hub {
         tokio::join!(look(), look());
     }
 
-    async fn work(&self, days: std::ops::RangeInclusive<u64>) {
+    async fn work(&self, days: impl IntoIterator<Item = u64>) {
         for day in days {
             self.money.work(day * DAY).await;
             self.pay_out(day * DAY).await;
@@ -168,19 +170,19 @@ async fn money_leaves_in_the_month_it_is_enough_and_else_before_the_90_days_end(
     hub.gift(3000, 0).await;
     hub.gift(3000, 1).await;
     hub.gift(1000, 20).await;
-    hub.work(0..=6).await;
+    hub.work([0, 6]).await;
     assert_eq!(hub.payouts().await, json!([]));
     hub.work(7..=7).await;
     let mut paid = vec![json!([2600, 7, "in_transit"])];
     assert_eq!(hub.payouts().await, json!(paid));
     assert_eq!(hub.next().await, json!(null));
-    hub.work(8..=16).await;
+    hub.work([8, 16]).await;
     let next = hub.read().await["next"].clone();
     assert_eq!(next, json!({"wait": "month", "at": FEBRUARY}));
-    hub.work(17..=27).await;
+    hub.work([17, 18, 27]).await;
     paid.push(json!([2600, 17, "in_transit"]));
     assert_eq!(hub.next().await, json!(["sum", 95]));
-    hub.work(28..=94).await;
+    hub.work([28, 94]).await;
     assert_eq!(hub.payouts().await, json!(paid));
     hub.work(95..=95).await;
     paid.push(json!([800, 95, "in_transit"]));
@@ -224,7 +226,8 @@ async fn disputed_money_neither_leaves_for_the_bank_nor_stays_past_its_time(pool
     hub.dispute(&lost, None, 7 * DAY).await;
     hub.pay_out(7 * DAY).await;
     assert_eq!(hub.next().await, json!(["disputed", null]));
-    hub.work(8..=74).await;
+    hub.work(8..=9).await;
+    hub.work(73..=74).await;
     assert_eq!(hub.next().await, json!(["sum", 76]));
     assert_eq!(hub.balance().await, 3 * 1700);
     // What is still disputed goes back to the platform, not to the bank, also
@@ -257,10 +260,21 @@ async fn a_gift_won_late_leaves_at_its_own_time(pool: PgPool) {
         hub.money.work((begin + 7) * DAY).await;
         hub.dispute(&gift, None, (begin + 7) * DAY).await;
         hub.gift(3000, begin + 30).await;
-        hub.work(begin + 8..=won - 1).await;
+        // Only the days around a deadline can change anything.
+        let around = [8, 36, 37, 38, 74, 75, 76, 77].map(|day| begin + day);
+        let before: BTreeSet<u64> = around
+            .into_iter()
+            .chain([won - 1])
+            .filter(|day| *day < won)
+            .collect();
+        hub.work(before).await;
         hub.dispute(&gift, Some(DisputeStatus::Won), won * DAY)
             .await;
-        hub.work(won..=left).await;
+        let after: BTreeSet<u64> = [won, won + 1, left - 1, left]
+            .into_iter()
+            .filter(|day| (won..=left).contains(day))
+            .collect();
+        hub.work(after).await;
         paid.push(json!([2600, begin + 37, "in_transit"]));
         paid.push(json!([1700, left, "in_transit"]));
         assert_eq!(hub.payouts().await, json!(paid));
@@ -324,7 +338,7 @@ async fn a_returned_payout_is_told_once_and_waits_for_other_bank_details(pool: P
             .await;
         hub.pay_out(8 * DAY).await;
     }
-    hub.work(9..=79).await;
+    hub.work([9, 10, 78, 79]).await;
     assert_eq!(hub.payouts().await, json!([[2600, 7, "failed"]]));
     assert_eq!(hub.next().await, json!(["bank", null]));
     let told = "SELECT payload ->> 'recipient' FROM ws_core.events \
@@ -336,7 +350,7 @@ async fn a_returned_payout_is_told_once_and_waits_for_other_bank_details(pool: P
     assert_eq!(told, [hex(PAYEE.as_bytes())]);
     assert_eq!(hub.staff(&gift, 79).await, [""; 0]);
     assert_eq!(hub.staff(&gift, 80).await, ["waits_for_payout"]);
-    hub.work(81..=120).await;
+    hub.work([81, 82, 119, 120]).await;
     assert_eq!(hub.staff(&gift, 120).await, ["waits_for_payout"]);
 
     // The second bank returns it on the same day.
@@ -406,7 +420,8 @@ async fn no_account_keeps_money_past_its_time_unless_the_provider_pays_nothing(p
     let hub = Hub::start(pool).await;
     // Less than the provider pays out waits for the next gift.
     let small = hub.gift(200, 0).await;
-    hub.work(7..=80).await;
+    hub.work(7..=8).await;
+    hub.work(78..=80).await;
     assert_eq!(hub.next().await, json!(["small", null]));
     assert_eq!(hub.staff(&small, 80).await, ["waits_for_payout"]);
     hub.gift(200, 81).await;
@@ -423,7 +438,8 @@ async fn no_account_keeps_money_past_its_time_unless_the_provider_pays_nothing(p
     let connected = &hub.money.connected;
     let set = |status| hub.money.provider.set_account_status(connected, status);
     set(AccountStatus::InReview).unwrap();
-    hub.work(108..=175).await;
+    hub.work(108..=109).await;
+    hub.work(174..=175).await;
     assert_eq!(hub.next().await, json!(["account", null]));
     set(AccountStatus::Enabled).unwrap();
     hub.work(176..=176).await;
@@ -435,7 +451,8 @@ async fn no_account_keeps_money_past_its_time_unless_the_provider_pays_nothing(p
     hub.gift(1000, 200).await;
     hub.work(207..=207).await;
     hub.site.erase(1).await;
-    hub.work(208..=275).await;
+    hub.work(208..=209).await;
+    hub.work(274..=275).await;
     assert_eq!((hub.at_provider().await.len(), hub.balance().await), (3, 0));
     assert_eq!(hub.site.ask("GET", PAYEE, "/payouts").await.status, 410);
 }

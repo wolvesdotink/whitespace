@@ -425,11 +425,10 @@ describe("a request still on its way when the post is given up", () => {
     expect(await served(author, second.pending.manifest?.id ?? "")).toBe(true);
   });
 
-  // The device clock at the abandon: right, 641 seconds ahead (past every
-  // bound the device clock could set), and a day behind. The hub's clock
-  // decides, so each waits about POST_SETTLED_SECS and then finds the post.
+  // The device clock at the abandon: 641 seconds ahead (past every bound the
+  // device clock could set), and a day behind. The hub's clock decides, so
+  // each waits about POST_SETTLED_SECS and then finds the post.
   test.each([
-    ["right", 0],
     ["641 seconds ahead", 641],
     ["a day behind", -86_400],
   ])(

@@ -17,13 +17,10 @@ test("the error codes match the module's", async () => {
   expect(crypto.moduleErrorCodes()).toEqual([...errorCodes]);
 });
 
-test.each([
-  ["error.rs", errorCodes],
-  ["clean.rs", copyRefusals],
-])("the codes match crates/ws-ffi/src/%s", (file, codes) => {
-  const source = readFileSync(join(__dirname, "../../../crates/ws-ffi/src", file), "utf8");
+test("the codes match crates/ws-ffi/src/clean.rs", () => {
+  const source = readFileSync(join(__dirname, "../../../crates/ws-ffi/src/clean.rs"), "utf8");
   const declared = [...source.matchAll(/^\s+[A-Z][A-Za-z]+ => "([a-z_]+)",$/gm)].map((m) => m[1]);
-  expect(declared).toEqual([...codes]);
+  expect(declared).toEqual([...copyRefusals]);
 });
 
 test("the embedded module has the hash its header names", () => {

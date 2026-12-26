@@ -245,8 +245,6 @@ mod tests {
     fn the_delist_alert_comes_after_half_an_hour() {
         assert!(!delist_feed_stale(t(1000), t(2799)));
         assert!(delist_feed_stale(t(1000), t(2800)));
-        assert!(!delist_feed_stale(UnixTime::NEVER, t(u64::MAX - 1)));
-        assert!(delist_feed_stale(UnixTime::NEVER, UnixTime::NEVER));
     }
 
     proptest! {

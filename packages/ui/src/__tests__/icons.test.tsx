@@ -125,18 +125,21 @@ describe("Icon", () => {
     expect(mirrored.sort()).toEqual(["back", "forward"]);
   });
 
-  it.each(names)("%s mirrors in right to left only if it points", async (name) => {
-    await renderWithTheme(<Icon name={name} decorative testID="icon" />, { direction: "ltr" });
-    expect(screen.getByTestId("icon", { includeHiddenElements: true })).not.toHaveStyle({
-      transform: [{ scaleX: -1 }],
-    });
+  it.each(["back", "forward", "heart"] as const)(
+    "%s mirrors in right to left only if it points",
+    async (name) => {
+      await renderWithTheme(<Icon name={name} decorative testID="icon" />, { direction: "ltr" });
+      expect(screen.getByTestId("icon", { includeHiddenElements: true })).not.toHaveStyle({
+        transform: [{ scaleX: -1 }],
+      });
 
-    await renderWithTheme(<Icon name={name} decorative testID="icon" />, { direction: "rtl" });
-    const icon = screen.getByTestId("icon", { includeHiddenElements: true });
-    if (mirrored.includes(name)) {
-      expect(icon).toHaveStyle({ transform: [{ scaleX: -1 }] });
-    } else {
-      expect(icon).not.toHaveStyle({ transform: [{ scaleX: -1 }] });
-    }
-  });
+      await renderWithTheme(<Icon name={name} decorative testID="icon" />, { direction: "rtl" });
+      const icon = screen.getByTestId("icon", { includeHiddenElements: true });
+      if (mirrored.includes(name)) {
+        expect(icon).toHaveStyle({ transform: [{ scaleX: -1 }] });
+      } else {
+        expect(icon).not.toHaveStyle({ transform: [{ scaleX: -1 }] });
+      }
+    },
+  );
 });

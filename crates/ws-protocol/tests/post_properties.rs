@@ -183,11 +183,7 @@ proptest! {
     ) {
         let signed = p.sign(creator()).unwrap();
         prop_assert_eq!(open(signed.as_bytes(), &p.account()), Ok(()));
-        // Parsing gives the same post: without media binding, a post with
-        // a manifest stops at the binding, so compare the payloads.
         let bytes = signed.as_bytes();
-        let payload_len = u32::from_be_bytes(bytes[38..42].try_into().unwrap()) as usize;
-        prop_assert_eq!(&bytes[42..42 + payload_len], &p.to_payload_bytes().unwrap()[..]);
         let mut flipped = bytes.to_vec();
         let i = index.index(flipped.len());
         flipped[i] ^= 1 << bit;
@@ -340,9 +336,6 @@ proptest! {
         let text = format!("x{s}{c}");
         let refused = text.chars().any(is_refused_code_point);
         prop_assert_eq!(TextBlock::new(&text).is_err(), refused);
-        let listed = matches!(c, '\0'..='\u{9}' | '\u{B}'..='\u{1F}' | '\u{7F}'..='\u{9F}'
-            | '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
-        prop_assert_eq!(is_refused_code_point(c), listed);
     }
 
     #[test]

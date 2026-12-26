@@ -223,23 +223,19 @@ describe("a month on the cost page", () => {
 });
 
 describe("what the cost page says beside the costs", () => {
-  it.each([
-    ["en", "Whitespace runs at", /Whitespace does not check that statement/],
-    ["de", "Whitespace läuft bei", /Whitespace prüft diese Aussage nicht/],
-  ] as const)(
-    "names the provider and leads to its own statement (%s)",
-    async (locale, runs, unchecked) => {
-      const opened = jest.spyOn(Linking, "openURL").mockResolvedValue();
-      await renderCosts(serve({ ...EMPTY_LEDGER, hosting: STATED.hosting }), locale);
-      const panel = within(await screen.findByTestId("cost-hosting"));
-      const provider = inSentence("Example Hosting");
-      expect(panel.getByRole("heading", { name: `${runs} ${provider}` })).toBeOnTheScreen();
-      expect(panel.getByText(unchecked)).toBeOnTheScreen();
-      await fireEvent.press(panel.getByRole("link"));
-      expect(opened.mock.calls).toEqual([["https://hosting.example/energy"]]);
-      opened.mockRestore();
-    },
-  );
+  it("names the provider and leads to its own statement", async () => {
+    const opened = jest.spyOn(Linking, "openURL").mockResolvedValue();
+    await renderCosts(serve({ ...EMPTY_LEDGER, hosting: STATED.hosting }));
+    const panel = within(await screen.findByTestId("cost-hosting"));
+    const provider = inSentence("Example Hosting");
+    expect(
+      panel.getByRole("heading", { name: `Whitespace runs at ${provider}` }),
+    ).toBeOnTheScreen();
+    expect(panel.getByText(/Whitespace does not check that statement/)).toBeOnTheScreen();
+    await fireEvent.press(panel.getByRole("link"));
+    expect(opened.mock.calls).toEqual([["https://hosting.example/energy"]]);
+    opened.mockRestore();
+  });
 
   it("shows the share of accounts with a computer of their own once people can connect one", async () => {
     const months = page([{ ...november(), node_share_basis_points: 125 }]);

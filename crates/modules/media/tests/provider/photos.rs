@@ -5,13 +5,13 @@ use ws_media::make_next_photo_versions;
 
 use super::*;
 
-/// A photo of 800 by 600 pixels, which gets one smaller version.
+/// A photo of 800 by 120 pixels, which gets one smaller version.
 fn photo(seed: u8) -> Vec<u8> {
     let grain = |at: u32| (at.wrapping_mul(2_654_435_761) >> 27) as u8;
-    let pixels: Vec<u8> = (0..800 * 600).map(|at| grain(at) + seed).collect();
+    let pixels: Vec<u8> = (0..800 * 120).map(|at| grain(at) + seed).collect();
     let mut bytes = Vec::new();
     jpeg_encoder::Encoder::new(&mut bytes, 90)
-        .encode(&pixels, 800, 600, jpeg_encoder::ColorType::Luma)
+        .encode(&pixels, 800, 120, jpeg_encoder::ColorType::Luma)
         .unwrap();
     bytes
 }
@@ -80,7 +80,7 @@ async fn a_posted_photo_gets_its_smaller_versions(pool: PgPool) {
     let sizes = objects
         .iter()
         .map(|o| o.pixel_size().unwrap().map(u16::from));
-    assert_eq!(sizes.collect::<Vec<_>>(), [[720, 540]]);
+    assert_eq!(sizes.collect::<Vec<_>>(), [[720, 108]]);
     let version = bytes_of(&world.provider, objects[0].id()).await;
     assert_eq!(ContentId::of(&version), objects[0].id());
     let paid = (bytes.len() + version.len()) as u64;

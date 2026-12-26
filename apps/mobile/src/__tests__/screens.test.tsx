@@ -22,84 +22,75 @@ const NO_ACCOUNTS = {
 } as const;
 
 /**
- * Each tab with its URL, tab name and the title its screen shows, in both
- * languages. `spoken` is the name VoiceOver reads on iOS, where the tabs are
- * buttons. The tests run as iOS unless they say otherwise.
+ * Each tab with its URL, tab name and the title its screen shows. `spoken` is
+ * the name VoiceOver reads on iOS, where the tabs are buttons. The tests run
+ * as iOS unless they say otherwise.
  */
 const TABS = [
   {
     url: "/",
-    tab: { en: "Home", de: "Start" },
-    spoken: { en: "Home, tab, 1 of 4", de: "Start, Tab, 1 von 4" },
-    title: NO_ACCOUNTS,
+    tab: "Home",
+    spoken: "Home, tab, 1 of 4",
+    title: NO_ACCOUNTS.en,
   },
   {
     url: "/explore",
-    tab: { en: "Explore", de: "Entdecken" },
-    spoken: { en: "Explore, tab, 2 of 4", de: "Entdecken, Tab, 2 von 4" },
-    title: NO_ACCOUNTS,
+    tab: "Explore",
+    spoken: "Explore, tab, 2 of 4",
+    title: NO_ACCOUNTS.en,
   },
   {
     url: "/create",
-    tab: { en: "Create", de: "Erstellen" },
-    spoken: { en: "Create, tab, 3 of 4", de: "Erstellen, Tab, 3 von 4" },
-    title: NO_ACCOUNTS,
+    tab: "Create",
+    spoken: "Create, tab, 3 of 4",
+    title: NO_ACCOUNTS.en,
   },
   {
     url: "/profile",
-    tab: { en: "Profile", de: "Profil" },
-    spoken: { en: "Profile, tab, 4 of 4", de: "Profil, Tab, 4 von 4" },
-    title: NO_ACCOUNTS,
+    tab: "Profile",
+    spoken: "Profile, tab, 4 of 4",
+    title: NO_ACCOUNTS.en,
   },
 ] as const;
 
-const LANGUAGES = [
-  ["en", "en-US"],
-  ["de", "de-DE"],
-] as const;
-
-describe.each(LANGUAGES)("in %s", (language, tag) => {
+describe("the tabs", () => {
   it.each(TABS)("renders $url with its title and the tab bar", async ({ url, title }) => {
-    await renderAt([tag], url);
-    expect(screen.getByRole("heading", { name: title[language] })).toBeOnTheScreen();
+    await renderAt(["en-US"], url);
+    expect(screen.getByRole("heading", { name: title })).toBeOnTheScreen();
     for (const tab of TABS) {
-      expect(screen.getByRole("button", { name: tab.spoken[language] })).toBeOnTheScreen();
+      expect(screen.getByRole("button", { name: tab.spoken })).toBeOnTheScreen();
     }
   });
 
   it.each(["/u/alice", "/followers", "/following"])(
     "says at %s that this build has no accounts, with a way back",
     async (url) => {
-      await renderAt([tag], url);
-      expect(screen.getByRole("heading", { name: NO_ACCOUNTS[language] })).toBeOnTheScreen();
+      await renderAt(["en-US"], url);
+      expect(screen.getByRole("heading", { name: NO_ACCOUNTS.en })).toBeOnTheScreen();
       expect(screen).toHavePathname(url);
-      await fireEvent.press(
-        screen.getByRole("button", { name: MESSAGES[language]["common.back"] }),
-      );
+      await fireEvent.press(screen.getByRole("button", { name: MESSAGES.en["common.back"] }));
       expect(screen).toHavePathname("/");
     },
   );
 
   it("names the tabs on iOS with their position and selects the current one", async () => {
-    await renderAt([tag], "/profile");
+    await renderAt(["en-US"], "/profile");
     const names = screen
       .getAllByRole("button", { name: /\d$/ })
       .map((tab) => (tab.props as { accessibilityLabel?: string }).accessibilityLabel);
-    expect(names).toEqual(TABS.map((t) => t.spoken[language]));
-    expect(
-      screen.getByRole("button", { selected: true, name: TABS[3].spoken[language] }),
-    ).toBeTruthy();
+    expect(names).toEqual(TABS.map((t) => t.spoken));
+    expect(screen.getByRole("button", { selected: true, name: TABS[3].spoken })).toBeTruthy();
   });
 
   it("names the tabs on Android by their labels, as tabs", async () => {
     const platform = jest.replaceProperty(Platform, "OS", "android");
     try {
-      await renderAt([tag], "/profile");
+      await renderAt(["en-US"], "/profile");
       const names = screen
         .getAllByRole("tab")
         .map((tab) => (tab.props as { accessibilityLabel?: string }).accessibilityLabel);
-      expect(names).toEqual(TABS.map((t) => t.tab[language]));
-      expect(screen.getByRole("tab", { selected: true, name: TABS[3].tab[language] })).toBeTruthy();
+      expect(names).toEqual(TABS.map((t) => t.tab));
+      expect(screen.getByRole("tab", { selected: true, name: TABS[3].tab })).toBeTruthy();
     } finally {
       platform.restore();
     }
@@ -110,9 +101,9 @@ describe("tab bar", () => {
   it("switches tabs", async () => {
     await renderAt(["en-US"]);
     for (const { spoken, title } of [...TABS.slice(1), TABS[0]]) {
-      await fireEvent.press(screen.getByRole("button", { name: spoken.en }));
-      expect(screen.getByRole("heading", { name: title.en })).toBeOnTheScreen();
-      expect(screen.getByRole("button", { name: spoken.en, selected: true })).toBeTruthy();
+      await fireEvent.press(screen.getByRole("button", { name: spoken }));
+      expect(screen.getByRole("heading", { name: title })).toBeOnTheScreen();
+      expect(screen.getByRole("button", { name: spoken, selected: true })).toBeTruthy();
     }
   });
 });

@@ -106,30 +106,31 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     expect(surfaceOf("Go to the home screen").backgroundColor).toBe(colors.frame);
     expect(colorOf("Go to the home screen")).toBe(colors.onFrame);
   });
+});
 
-  it("lets the not-found link label shrink beside its arrow", async () => {
-    await renderRouter(routes, { initialUrl: "/does-not-exist" });
-    const label = screen.getByText("Go to the home screen") as unknown as HostNode;
-    expect(label.parent?.props.style).toMatchObject({ flexShrink: 1, minWidth: 0 });
-  });
+it("lets the not-found link label shrink beside its arrow", async () => {
+  await renderRouter(routes, { initialUrl: "/does-not-exist" });
+  const label = screen.getByText("Go to the home screen") as unknown as HostNode;
+  expect(label.parent?.props.style).toMatchObject({ flexShrink: 1, minWidth: 0 });
+});
 
-  it("gives the status bar light content for the near-black frame", async () => {
-    await renderRouter(routes, { initialUrl: "/" });
-    expect(jest.mocked(StatusBar)).toHaveBeenCalledWith(
-      expect.objectContaining({ style: "light" }),
-      undefined,
-    );
-  });
+it("gives the status bar light content for the near-black frame", async () => {
+  await renderRouter(routes, { initialUrl: "/" });
+  expect(jest.mocked(StatusBar)).toHaveBeenCalledWith(
+    expect.objectContaining({ style: "light" }),
+    undefined,
+  );
+});
 
-  it("colours navigation from the frame tokens", () => {
-    const theme = navigationTheme(colors);
-    expect(theme.dark).toBe(true);
-    expect(theme.colors).toMatchObject({
-      background: colors.frame,
-      card: colors.frame,
-      text: colors.onFrame,
-      primary: colors.onFrame,
-      border: colors.frameHairline,
-    });
+it("colours navigation from the frame tokens", () => {
+  const colors = palettes.light;
+  const theme = navigationTheme(colors);
+  expect(theme.dark).toBe(true);
+  expect(theme.colors).toMatchObject({
+    background: colors.frame,
+    card: colors.frame,
+    text: colors.onFrame,
+    primary: colors.onFrame,
+    border: colors.frameHairline,
   });
 });

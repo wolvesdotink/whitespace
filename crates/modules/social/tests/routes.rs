@@ -332,18 +332,15 @@ async fn the_follow_limit_holds_at_its_edge(pool: PgPool) {
 async fn lists_are_newest_first_with_a_default_and_a_largest_page(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = account(1);
-    let others: Vec<_> = (0..=MAX_PAGE_LIMIT).map(many).collect();
-    for &other in &others {
-        site.follow(quill, other)
-            .await
-            .assert_status(StatusCode::CREATED);
-        site.follow(other, quill)
-            .await
-            .assert_status(StatusCode::CREATED);
-    }
-    let newest_first: Vec<String> = others.iter().rev().map(|&o| id(o)).collect();
+    site.fill_following(quill, MAX_PAGE_LIMIT + 1).await;
+    site.fill_followers(quill, 1000, MAX_PAGE_LIMIT + 1).await;
 
     for followers in [false, true] {
+        let oldest = if followers { 1000 } else { 0 };
+        let newest_first: Vec<String> = (oldest..=oldest + MAX_PAGE_LIMIT)
+            .rev()
+            .map(|n| id(many(n)))
+            .collect();
         let first = |query: &'static str| {
             let site = site.clone();
             async move {

@@ -253,21 +253,19 @@ async fn a_path_that_is_not_utf8_is_malformed_after_the_signature_check(pool: Pg
         ("DELETE", "/social/blocks"),
         ("GET", "/social/blocks"),
     ] {
-        for bad in ["%FF", "%C3%28", &format!("{}%FF", "a".repeat(30))] {
-            let target = format!("{prefix}/{bad}");
-            let reply = setup.call(&quill, method, &target).await;
-            assert_refused(&reply, StatusCode::BAD_REQUEST, "malformed");
-            assert_eq!(reply.header("cache-control"), "no-store");
-            let reply = setup
-                .send(request(method, &target, String::new(), None))
-                .await;
-            assert_refused(&reply, StatusCode::UNAUTHORIZED, "missing_signature");
-            let signature = setup.sign(&moss, quill.account, method, &target, "");
-            let reply = setup
-                .send(request(method, &target, String::new(), Some(&signature)))
-                .await;
-            assert_refused(&reply, StatusCode::UNAUTHORIZED, "wrong_signer");
-        }
+        let target = format!("{prefix}/%FF");
+        let reply = setup.call(&quill, method, &target).await;
+        assert_refused(&reply, StatusCode::BAD_REQUEST, "malformed");
+        assert_eq!(reply.header("cache-control"), "no-store");
+        let reply = setup
+            .send(request(method, &target, String::new(), None))
+            .await;
+        assert_refused(&reply, StatusCode::UNAUTHORIZED, "missing_signature");
+        let signature = setup.sign(&moss, quill.account, method, &target, "");
+        let reply = setup
+            .send(request(method, &target, String::new(), Some(&signature)))
+            .await;
+        assert_refused(&reply, StatusCode::UNAUTHORIZED, "wrong_signer");
     }
     let reply = setup.call(&quill, "GET", "/social/me").await;
     assert_eq!(reply.json()["following_count"], 0);

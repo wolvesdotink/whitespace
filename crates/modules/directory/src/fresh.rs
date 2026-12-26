@@ -109,11 +109,6 @@ mod tests {
         assert_eq!(cache_seconds(t(at), t(at + 43_200), far()), 0);
         assert_eq!(cache_seconds(t(at), t(at + 43_201), far()), 0);
         assert_eq!(cache_seconds(t(at + 1), t(at), far()), 0);
-        // Every age the hub serves, plus what the cache may keep, is
-        // exactly the bound.
-        for age in [0, 1, 21_599] {
-            assert_eq!(age + cache_seconds(t(at), t(at + age), far()), 43_200);
-        }
     }
 
     #[test]

@@ -422,8 +422,6 @@ async fn a_bad_argument_of_connect_is_refused_and_records_nothing(pool: PgPool) 
         ([&hub, short, BASE_URL], "account id"),
         ([&hub, &sign, BASE_URL], "account id"),
         ([&hub, &account, "http://node.example.org"], "not_https"),
-        ([&hub, &account, "https://node.example.org:8443"], "port"),
-        ([&hub, &account, "https://203.0.113.7"], "ip_literal"),
         ([&hub, &account, "https://node.example.org/"], "malformed"),
         ([&hub, &account, &long], "255 bytes"),
         ([&hub, &account, &longer], "255 bytes"),

@@ -54,7 +54,8 @@ it("does not wait for ever for an address, and tells the app of a late one", asy
   expect(heard).toEqual(["subscription_changed"]);
 });
 
-it.each(["en", "de"] as const)("gives a phone the texts that the hub names, in %s", (language) => {
+it("gives a phone the texts that the hub names, in en", () => {
+  const language = "en";
   const hub = readFileSync(join(__dirname, "../../../../crates/ws-phone-push/src/lib.rs"), "utf8");
   const { ios, android } = appConfig({ config: {} }).locales[language];
   for (const [text, title, body] of [

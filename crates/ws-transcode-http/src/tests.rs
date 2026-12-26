@@ -159,7 +159,7 @@ async fn a_server_that_does_not_take_the_job_sees_no_video_and_the_next_is_asked
     let (free, _) = server(|connection| answering(connection, good())).await;
 
     let mut all = servers(&[&busy, &older, &stuck, &away, &free]);
-    all.limits.take = Duration::from_secs(2);
+    all.limits.take = Duration::from_secs(1);
     assert_eq!(convert(all).await.unwrap(), [b"large", b"small"]);
     let (line, rest) = seen.await.unwrap();
     assert_eq!(Job::from_line(&line), Some(job(VIDEO.len())));
