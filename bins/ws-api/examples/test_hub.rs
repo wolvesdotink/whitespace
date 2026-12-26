@@ -382,9 +382,7 @@ const HANDLERS_STOP: std::time::Duration = std::time::Duration::from_secs(5);
 /// The port of `WS_TEST_HUB_PORT`, or 0 for a free one.
 fn chosen_port() -> Result<u16, Error> {
     match std::env::var("WS_TEST_HUB_PORT") {
-        Ok(port) => Ok(port
-            .parse()
-            .map_err(|_| "WS_TEST_HUB_PORT is not a port")?),
+        Ok(port) => Ok(port.parse().map_err(|_| "WS_TEST_HUB_PORT is not a port")?),
         Err(_) => Ok(0),
     }
 }
