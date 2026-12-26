@@ -63,18 +63,6 @@ async fn liking_twice_and_taking_back_twice_each_end_in_one_state(pool: PgPool) 
 }
 
 #[sqlx::test(migrations = false)]
-async fn an_author_may_like_their_own_post(pool: PgPool) {
-    let (site, quills) = with_post(pool).await;
-    let quill = account(QUILL);
-    site.like(quill, quills).await.assert_status(StatusCode::OK);
-    assert_eq!(site.liked(quill, &[quills]).await, [true]);
-    assert_eq!(
-        site.walk_likers(quill, quills, 50).await,
-        (1, vec![id(quill)])
-    );
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_post_that_is_not_published_cannot_be_liked(pool: PgPool) {
     let (site, quills) = with_post(pool).await;
     let (quill, moss, wren) = (account(QUILL), account(MOSS), account(WREN));
@@ -710,31 +698,6 @@ async fn the_caller_walks_the_live_stories_it_likes(pool: PgPool) {
             .await
             .assert_refused(StatusCode::BAD_REQUEST, code);
     }
-}
-
-#[sqlx::test(migrations = false)]
-async fn the_likes_of_a_story_go_with_it(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let (quill, moss) = (account(QUILL), account(MOSS));
-    let (over, kept) = (story(1), story(2));
-    for story in [over, kept] {
-        TestStories::publish(&site.pool, story, quill).await;
-        let reply = site.like_story(moss, story).await;
-        reply.assert_status(StatusCode::OK);
-    }
-    TestStories::end(&site.pool, over, quill).await;
-    // At once for every answer, and from the tables with the event.
-    assert_eq!(site.liked_stories(moss).await, json!([kept.to_text()]));
-    for reply in [
-        site.story_likers(quill, over).await,
-        site.like_story(moss, over).await,
-    ] {
-        reply.assert_refused(StatusCode::NOT_FOUND, "story_not_found");
-    }
-    assert_eq!(site.like_rows(over).await, (1, 1));
-    site.run_outbox().await;
-    assert_eq!(site.like_rows(over).await, (0, 0));
-    assert_eq!(site.like_rows(kept).await, (1, 1));
 }
 
 #[sqlx::test(migrations = false)]

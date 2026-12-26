@@ -95,18 +95,6 @@ describe("Checkbox on the web", () => {
     expect(hint?.textContent).toBe("You need it later.");
   });
 
-  it("toggles on Space and keeps the page from scrolling", async () => {
-    const { onChange, box } = await show();
-    expect(await key("keydown", " ")).toBe(true);
-    await key("keyup", " ");
-    expect(onChange.mock.calls).toEqual([[true]]);
-    expect(box.getAttribute("aria-checked")).toBe("true");
-    await key("keydown", " ");
-    await key("keyup", " ");
-    expect(onChange.mock.calls).toEqual([[true], [false]]);
-    expect(box.getAttribute("aria-checked")).toBe("false");
-  });
-
   it("toggles once while Space is held, and keeps the page from scrolling on every repeat", async () => {
     const { onChange, box } = await show();
     expect(await key("keydown", " ")).toBe(true);
@@ -115,6 +103,10 @@ describe("Checkbox on the web", () => {
     await key("keyup", " ");
     expect(onChange.mock.calls).toEqual([[true]]);
     expect(box.getAttribute("aria-checked")).toBe("true");
+    await key("keydown", " ");
+    await key("keyup", " ");
+    expect(onChange.mock.calls).toEqual([[true], [false]]);
+    expect(box.getAttribute("aria-checked")).toBe("false");
   });
 
   it("does nothing on Enter", async () => {

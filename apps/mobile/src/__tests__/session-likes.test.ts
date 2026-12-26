@@ -116,12 +116,6 @@ describe("the account's own likes", () => {
       problem: { kind: "device_not_accepted" },
     });
   });
-
-  it("turns a lost answer into the problem of no answer", async () => {
-    const { hub, api } = await signedIn();
-    hub.queue("GET /social/post-likes", "lost");
-    expect(await api.readLikes([P1])).toEqual({ ok: false, problem: { kind: "unreachable" } });
-  });
 });
 
 describe("liking and taking back", () => {

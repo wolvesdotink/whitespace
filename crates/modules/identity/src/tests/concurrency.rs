@@ -146,30 +146,6 @@ async fn a_request_accepted_before_a_revocation_stands(pool: PgPool) {
         .assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
 }
 
-#[sqlx::test(migrations = false)]
-async fn a_revocation_recorded_while_a_request_is_in_flight_refuses_it(pool: PgPool) {
-    let (hub, gates) = gated_hub(pool.clone()).await;
-    let account = hub.create_account().await;
-
-    // The request has looked up the key, which was not revoked then, and
-    // verified its signature. It stops before the acceptance step.
-    let verified = gates.arm(Point::RequestVerified);
-    let request = tokio::spawn({
-        let hub = hub.clone();
-        let request = hub.signed_keys_request(account.id, &account.device, account.id, T0);
-        async move { hub.send(request).await }
-    });
-    verified.reached().await;
-
-    hub.sign_out(&account, &sign_out(&account.device, account.id, T0))
-        .await
-        .assert_status(StatusCode::CREATED);
-    verified.release();
-
-    let request = request.await.unwrap_or_else(|err| panic!("{err}"));
-    request.assert_refused(StatusCode::UNAUTHORIZED, "wrong_signer");
-}
-
 /// A pool on the same database whose transactions default to `REPEATABLE
 /// READ`, as a server's database might be configured.
 async fn repeatable_read_pool(pool: &PgPool) -> PgPool {

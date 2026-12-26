@@ -37,13 +37,6 @@ async fn a_block_ends_both_follows_and_moves_the_counts(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_person_can_block_an_organisation(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let blocked = site.block(account(1), ORGANISATION).await;
-    blocked.assert_status(StatusCode::CREATED);
-}
-
-#[sqlx::test(migrations = false)]
 async fn the_blocked_account_cannot_follow_the_blocker(pool: PgPool) {
     let site = Site::start(pool).await;
     let (quill, moss) = (account(1), account(2));

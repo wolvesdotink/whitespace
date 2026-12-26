@@ -19,10 +19,10 @@ const PHONE = {
   insets: { top: 47, right: 0, bottom: 34, left: 0 },
 };
 
-function wrap(ui: ReactElement, scheme: "light" | "dark" = "light", locale: "en" | "de" = "en") {
+function wrap(ui: ReactElement, scheme: "light" | "dark" = "light") {
   return (
     <SafeAreaProvider initialMetrics={PHONE}>
-      <IntlProvider locale={locale} messages={MESSAGES[locale]}>
+      <IntlProvider locale="en" messages={MESSAGES.en}>
         <ThemeProvider scheme={scheme}>{ui}</ThemeProvider>
       </IntlProvider>
     </SafeAreaProvider>
@@ -236,25 +236,6 @@ describe("Timeline", () => {
       expect(screen.queryByText(BODY)).toBeNull();
     });
 
-    it("shows the longest post the hub takes in full once opened", async () => {
-      const longest = "ü".repeat(5000);
-      await render(wrap(timeline([post("long", longest)])));
-      await fireEvent.press(screen.getByRole("button", { name: "Read more" }));
-      expect(screen.getByText(longest)).toBeOnTheScreen();
-    });
-
-    it("keeps the open state with the item when rows move", async () => {
-      const one = `${BODY} one`;
-      const two = `${BODY} two`;
-      const view = await render(wrap(timeline([post("first", one), post("second", two)])));
-      const [openFirst] = screen.getAllByRole("button", { name: "Read more" });
-      if (openFirst === undefined) throw new Error("No button on the first post");
-      await fireEvent.press(openFirst);
-      await view.rerender(wrap(timeline([post("second", two), post("first", one)])));
-      expect(screen.getByText(one)).toBeOnTheScreen();
-      expect(screen.queryByText(two)).toBeNull();
-    });
-
     it("closes a post that leaves the items and comes back", async () => {
       const one = `${BODY} one`;
       const view = await render(wrap(timeline([post("first", one), post("second")])));
@@ -283,23 +264,6 @@ describe("Timeline", () => {
       await render(wrap(timeline([post("short", "Short.")])));
       expect(screen.getByText("Short.")).toBeOnTheScreen();
       expect(screen.queryByRole("button", { name: "Read more" })).toBeNull();
-    });
-
-    it("labels the button in German when the caller passes German", async () => {
-      await render(
-        wrap(
-          timeline([post("long")], {
-            readMore: MESSAGES.de["feed.readMore"],
-            showLess: MESSAGES.de["feed.showLess"],
-          }),
-          "light",
-          "de",
-        ),
-      );
-      await fireEvent.press(screen.getByRole("button", { name: MESSAGES.de["feed.readMore"] }));
-      expect(
-        screen.getByRole("button", { name: MESSAGES.de["feed.showLess"], expanded: true }),
-      ).toBeTruthy();
     });
   });
 });

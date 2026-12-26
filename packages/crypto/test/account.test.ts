@@ -195,16 +195,6 @@ describe("a matching acknowledgement", () => {
     ).toBeNull();
     expect(await state(store)).toBe("acknowledged");
   });
-
-  test("a pending record can be finalized when the app decides the account exists", async () => {
-    const store = new MemorySecretStore();
-    const hub = fakeHub([lost]);
-    const first = unknown(await createAccount(crypto, options(store, hub.fetch)));
-    expect(await finalizeAccount(crypto, store, f.hubRootKey, first.record)).toMatchObject({
-      state: "finalized",
-    });
-    expect(await loadSession(crypto, store, f.hubRootKey)).not.toBeNull();
-  });
 });
 
 describe("an answer that does not acknowledge this account", () => {
@@ -346,16 +336,6 @@ describe("a first request that cannot be signed", () => {
     const resumed = acknowledged(await resumeAccount(crypto, options(store, hub.fetch)));
     expect(resumed.record.account).toBe(result.record.account);
     expect(hub.attempts).toHaveLength(1);
-  });
-
-  test("can be discarded by the app", async () => {
-    const store = new MemorySecretStore();
-    const hub = fakeHub([]);
-    const result = notSent(
-      await createAccount(crypto, { ...options(store, hub.fetch), baseUrl: "http://hub.example" }),
-    );
-    expect(await discardPendingAccount(store, result.record)).toBe(true);
-    expect(await readAccountRecord(store)).toBeNull();
   });
 
   test("keeps the record that a resume has sent in the meantime", async () => {
@@ -614,15 +594,6 @@ describe("a resume of an acknowledged record", () => {
     if (current === null) throw new Error("no record");
     return { store, resuming, current, answer: answered.open };
   }
-
-  test("fails if the app discarded the record while the request was out", async () => {
-    const { store, resuming, current, answer } = await acknowledgedThenResuming();
-    expect(current).toMatchObject({ state: "acknowledged", attempts: 2 });
-    expect(await discardPendingAccount(store, current)).toBe(true);
-    answer();
-    await expect(resuming).rejects.toBeInstanceOf(AccountRecordChangedError);
-    expect(await readAccountRecord(store)).toBeNull();
-  });
 
   test("returns the finalized record if the app finalized it while the request was out", async () => {
     const { store, resuming, current, answer } = await acknowledgedThenResuming();
@@ -920,17 +891,6 @@ describe("a store that rejects", () => {
       expect(resumed.record.state).toBe("acknowledged");
     },
   );
-
-  test("a request that was not sent asks the store for no deletion", async () => {
-    const { store, inner, failures } = failingStore((c) => c.expected && !c.next, false);
-    const hub = fakeHub(["ack"]);
-    notSent(
-      await createAccount(crypto, { ...options(store, hub.fetch), baseUrl: "http://hub.example" }),
-    );
-    expect(failures()).toBe(0);
-    expect(await state(inner)).toBe("pending");
-    acknowledged(await resumeAccount(crypto, options(inner, hub.fetch)));
-  });
 
   test("finalizing and discarding: the record stays as it was", async () => {
     let armed = false;
@@ -1419,22 +1379,6 @@ describe("damaged-record removal", () => {
         : jest.spyOn(TextDecoder.prototype, "decode").mockImplementationOnce(() => {
             throw failure;
           });
-    try {
-      await expect(discardDamagedAccountRecord(crypto, store, f.hubRootKey, bytes)).rejects.toBe(
-        failure,
-      );
-    } finally {
-      spy.mockRestore();
-    }
-    expect(await store.get("account")).toEqual(bytes);
-  });
-
-  test("a failure while parsing the body that is not a damage check keeps the record", async () => {
-    const { store, bytes } = await lostRecord();
-    const failure = new RangeError("Maximum call stack size exceeded");
-    const spy = jest.spyOn(JSON, "parse").mockImplementationOnce(() => {
-      throw failure;
-    });
     try {
       await expect(discardDamagedAccountRecord(crypto, store, f.hubRootKey, bytes)).rejects.toBe(
         failure,

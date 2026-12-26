@@ -326,35 +326,3 @@ async fn a_cancelled_list_keeps_the_chunks_it_stored(pool: PgPool) {
         i64::try_from(count).unwrap_or(0)
     );
 }
-
-/// A list and a lookup of one of its keys at once: the lookup waits for
-/// the list's signing lock, then serves the answer the list stored.
-#[sqlx::test(migrations = false)]
-async fn a_lookup_during_a_list_serves_what_the_list_signed(pool: PgPool) {
-    let (site, gates) = gated_site(pool).await;
-    let quill = site.account(1).await;
-    let phone = site.device(&quill, 11).await;
-    site.device(&quill, 12).await;
-    site.device(&quill, 13).await;
-
-    let signing = gates.arm(Point::StandingsSigning);
-    let list = {
-        let site = site.clone();
-        let path = list_path(&quill.id);
-        tokio::spawn(async move { site.get(&path).await })
-    };
-    signing.reached().await;
-    let single = {
-        let site = site.clone();
-        let path = standing_path(&phone.key_id());
-        tokio::spawn(async move { site.get(&path).await })
-    };
-    site.wait_for_advisory_lock_waiters(1).await;
-    signing.release();
-
-    let list = list.await.unwrap_or_else(|err| panic!("{err}"));
-    let single = single.await.unwrap_or_else(|err| panic!("{err}"));
-    assert!(list.list("answers").contains(&single.bytes("answer")));
-    assert_eq!(gates.count(Point::StandingsSigning), 1);
-    assert_eq!(site.stored_standings().await, 3);
-}

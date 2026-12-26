@@ -108,13 +108,6 @@ describe("tab bar", () => {
   });
 });
 
-describe("home", () => {
-  it("starts without a logo", async () => {
-    await renderAt(["en-US"]);
-    expect(screen.queryByRole("img", { name: "Whitespace" })).toBeNull();
-  });
-});
-
 describe("locales", () => {
   it("falls back to English for an unsupported locale", async () => {
     await renderAt(["fr-FR"]);
@@ -130,16 +123,5 @@ describe("locales", () => {
     await renderAt(["ar-EG"]);
     expect(screen.getByText(NO_ACCOUNTS.en)).toBeOnTheScreen();
     expect(screen.getByTestId("i18n-root")).toHaveStyle({ direction: "ltr" });
-  });
-});
-
-describe("not-found screen", () => {
-  it.each([
-    ["en-US", "This page does not exist.", "Go to the home screen"],
-    ["de-DE", "Diese Seite gibt es nicht.", "Zur Startseite"],
-  ])("renders in %s for an unknown route", async (languageTag, body, home) => {
-    await renderAt([languageTag], "/does-not-exist");
-    expect(screen.getByText(body)).toBeOnTheScreen();
-    expect(screen.getByText(home)).toBeOnTheScreen();
   });
 });

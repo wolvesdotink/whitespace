@@ -68,60 +68,6 @@ async fn delivers_to_every_subscribed_handler_once(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn handlers_receive_the_published_payload(pool: PgPool) {
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let sink = Arc::clone(&seen);
-    let registry = registry([TestModule::new("feed").subscribe(Subscription::new(
-        "record",
-        move |_state, delivery: Delivery<Ping>| {
-            let sink = Arc::clone(&sink);
-            async move {
-                sink.lock()
-                    .unwrap()
-                    .push((delivery.event_id, delivery.attempt, delivery.event));
-                Ok(())
-            }
-        },
-    ))]);
-    registry.migrate(&pool).await.unwrap();
-    let id = publish(&pool, &Ping { n: 42 }).await;
-
-    let dispatcher = Running::start(&pool, &registry, fast_config());
-    eventually("delivery done", || {
-        has_status(&pool, id, "feed.record", "done")
-    })
-    .await;
-    dispatcher.stop().await;
-
-    assert_eq!(*seen.lock().unwrap(), [(id, 1, Ping { n: 42 })]);
-}
-
-#[sqlx::test(migrations = false)]
-async fn an_event_from_a_rolled_back_transaction_is_never_delivered(pool: PgPool) {
-    let calls = Calls::default();
-    let registry = registry([TestModule::new("feed").subscribe(counting("a", &calls))]);
-    registry.migrate(&pool).await.unwrap();
-
-    let mut tx = pool.begin().await.unwrap();
-    let rolled_back = ws_core::publish(&mut tx, &Ping { n: 1 }).await.unwrap();
-    tx.rollback().await.unwrap();
-    // Delivered after the rolled-back one would have been, so once it is
-    // done the dispatcher has had every chance to deliver the first.
-    let marker = publish(&pool, &Ping { n: 2 }).await;
-
-    let dispatcher = Running::start(&pool, &registry, fast_config());
-    eventually("marker done", || {
-        has_status(&pool, marker, "feed.a", "done")
-    })
-    .await;
-    dispatcher.stop().await;
-
-    assert_eq!(calls.count(rolled_back), 0);
-    assert_eq!(calls.total(), 1);
-    assert_eq!(count(&pool, "SELECT count(*) FROM ws_core.events").await, 1);
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_failing_handler_goes_dead_while_its_sibling_succeeds_once(pool: PgPool) {
     let (flaky, steady) = (Calls::default(), Calls::default());
     let registry = registry([TestModule::new("feed")

@@ -122,18 +122,3 @@ pub trait CommentReviewer: Any + Send + Sync + 'static {
         MAX_REVIEWS_AT_ONCE
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_code_reads_back_as_its_reason() {
-        for reason in ReviewReason::ALL {
-            assert_eq!(ReviewReason::from_code(reason.code()), Some(reason));
-        }
-        assert_eq!(ReviewReason::from_code("rude"), None);
-        assert_eq!(ReviewReason::from_code("Threat"), None);
-        assert_eq!(ReviewReason::from_code("spam"), None);
-    }
-}

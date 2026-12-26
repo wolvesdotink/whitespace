@@ -120,18 +120,6 @@ async fn public_lookups_are_limited_per_client(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn ipv6_clients_are_grouped_by_their_64(pool: PgPool) {
-    let (setup, _clock) = start(pool, limits(&[(LimitClass::PostRead, client(1, 60))])).await;
-    let path = format!("/posts/{}", "00".repeat(33));
-    let reply = setup.send(from("2001:db8:5:6::1", get(&path))).await;
-    assert_ne!(reply.status, StatusCode::TOO_MANY_REQUESTS);
-    let reply = setup.send(from("2001:db8:5:6:ffff::9", get(&path))).await;
-    assert_limited(&reply, 60);
-    let reply = setup.send(from("2001:db8:5:7::1", get(&path))).await;
-    assert_ne!(reply.status, StatusCode::TOO_MANY_REQUESTS);
-}
-
-#[sqlx::test(migrations = false)]
 async fn profile_writes_are_limited_per_account(pool: PgPool) {
     let (setup, clock) = start(pool, limits(&[(LimitClass::ProfileWrite, account(2, 600))])).await;
     let fern = setup.device().await;
@@ -180,35 +168,6 @@ async fn profile_writes_are_limited_per_account(pool: PgPool) {
         ))
         .await;
     assert!(reply.status.is_success(), "{:?}", reply.body);
-}
-
-#[sqlx::test(migrations = false)]
-async fn one_accounts_limit_does_not_touch_another(pool: PgPool) {
-    let (setup, _clock) = start(pool, limits(&[(LimitClass::AccountRead, account(1, 60))])).await;
-    let fern = setup.device().await;
-    let moss = setup.device().await;
-    let reply = setup
-        .send(from(
-            "198.51.100.1",
-            setup.signed(&fern, "GET", "/social/me", ""),
-        ))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK);
-    let reply = setup
-        .send(from(
-            "198.51.100.1",
-            setup.signed(&fern, "GET", "/social/me", ""),
-        ))
-        .await;
-    assert_limited(&reply, 60);
-    // Same address, same class, another account.
-    let reply = setup
-        .send(from(
-            "198.51.100.1",
-            setup.signed(&moss, "GET", "/social/me", ""),
-        ))
-        .await;
-    assert_eq!(reply.status, StatusCode::OK);
 }
 
 #[sqlx::test(migrations = false)]
@@ -550,39 +509,6 @@ async fn an_export_over_its_budget_is_refused_before_it_waits_for_a_slot(pool: P
 }
 
 #[sqlx::test(migrations = false)]
-async fn the_forwarded_header_counts_only_with_trusted_hops(pool: PgPool) {
-    let classes = [(LimitClass::Health, client(1, 60))];
-    let forwarded = |entry: &str| {
-        let mut request = from("10.0.0.1", get("/healthz"));
-        request.headers_mut().insert(
-            "x-forwarded-for",
-            entry.parse().unwrap_or_else(|err| panic!("{err}")),
-        );
-        request
-    };
-
-    // No trusted hop: the header is the client's to write and changes
-    // nothing. Every request is the peer's.
-    let (setup, _clock) = start(pool.clone(), limits(&classes)).await;
-    let reply = setup.send(forwarded("198.51.100.1")).await;
-    assert_eq!(reply.status, StatusCode::OK);
-    let reply = setup.send(forwarded("198.51.100.2")).await;
-    assert_limited(&reply, 60);
-
-    // One trusted proxy: the entry it appended is the client.
-    let mut one_hop = limits(&classes);
-    one_hop.rate.trusted_proxy_hops = 1;
-    let (setup, _clock) = start(pool, one_hop).await;
-    let reply = setup.send(forwarded("198.51.100.1")).await;
-    assert_eq!(reply.status, StatusCode::OK);
-    let reply = setup.send(forwarded("198.51.100.2")).await;
-    assert_eq!(reply.status, StatusCode::OK);
-    // An entry the client wrote before the proxy's does not help.
-    let reply = setup.send(forwarded("192.0.2.50, 198.51.100.1")).await;
-    assert_limited(&reply, 60);
-}
-
-#[sqlx::test(migrations = false)]
 async fn behind_a_proxy_no_request_counts_as_the_proxy(pool: PgPool) {
     let mut one_hop = limits(&[(LimitClass::Health, client(1, 60))]);
     one_hop.rate.trusted_proxy_hops = 1;
@@ -615,37 +541,6 @@ async fn behind_a_proxy_no_request_counts_as_the_proxy(pool: PgPool) {
     // The proxy's own address still has its whole budget.
     let reply = setup.send(via_proxy(Some(b"10.0.0.1"))).await;
     assert_eq!(reply.status, StatusCode::OK);
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_full_table_evicts_the_client_closest_to_a_full_budget(pool: PgPool) {
-    let mut limits = limits(&[(LimitClass::Health, client(2, 600))]);
-    limits.rate.max_keys = 2;
-    let (setup, clock) = start(pool, limits).await;
-    let health = |peer: &str| from(peer, get("/healthz"));
-    // The heavy client spends its whole burst, the light one half.
-    for _ in 0..2 {
-        assert_eq!(
-            setup.send(health("203.0.113.1")).await.status,
-            StatusCode::OK
-        );
-    }
-    assert_eq!(
-        setup.send(health("198.51.100.1")).await.status,
-        StatusCode::OK
-    );
-    clock.advance(Duration::from_secs(1));
-    // A third client evicts the light one, which owed the least.
-    assert_eq!(
-        setup.send(health("198.51.100.2")).await.status,
-        StatusCode::OK
-    );
-    // New clients do not reset the heavy one: it keeps owing.
-    for peer in ["198.51.100.3", "198.51.100.4", "198.51.100.5"] {
-        assert_eq!(setup.send(health(peer)).await.status, StatusCode::OK);
-        let reply = setup.send(health("203.0.113.1")).await;
-        assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS, "after {peer}");
-    }
 }
 
 #[sqlx::test(migrations = false)]

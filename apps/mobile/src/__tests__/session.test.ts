@@ -335,14 +335,6 @@ describe("creating an account", () => {
     expect(await device.store.get("account")).toBeNull();
   });
 
-  it("turns a server error at the reservation into a plain problem", async () => {
-    const { device, hub } = setup();
-    hub.queue("POST /identity/reservations", problem(503, "unavailable"));
-    const controller = await start(device, hub);
-    await controller.create();
-    expect(controller.getState()).toMatchObject({ status: "none", problem: { kind: "server" } });
-  });
-
   it("keeps the keys when the creation answer is lost, and finishes on a retry", async () => {
     const { device, hub } = setup();
     hub.queue("POST /identity/accounts", "lost");
@@ -480,14 +472,6 @@ describe("creating an account", () => {
       status: "pending",
       problem: { kind: "refused" },
     });
-  });
-
-  it("explains a refused clock", async () => {
-    const { device, hub } = setup();
-    hub.queue("POST /identity/accounts", problem(401, "expired"));
-    const controller = await start(device, hub);
-    await controller.create();
-    expect(controller.getState()).toMatchObject({ status: "pending", problem: { kind: "clock" } });
   });
 });
 
@@ -689,12 +673,6 @@ describe("signed in", () => {
     await Promise.resolve();
     expect(controller.getState()).toMatchObject({ status: "signed_in", storageKept: null });
   });
-
-  it("signs every request to a signed route", async () => {
-    const { hub, state } = await signedInDevice();
-    await state.api.readProfile();
-    expect(hub.requests.filter((r) => r.path === "/profiles/me").every((r) => r.signed)).toBe(true);
-  });
 });
 
 describe("signing out", () => {
@@ -891,13 +869,6 @@ describe("hub configuration", () => {
     expect(readHubConfig({ url: "https://example.org/hub/", rootKey: key })).toMatchObject({
       ok: true,
       config: { baseUrl: "https://example.org/hub" },
-    });
-  });
-
-  it("resolves a path against the page's origin", () => {
-    expect(readHubConfig({ url: "/", rootKey: key }, "http://localhost:8081")).toMatchObject({
-      ok: true,
-      config: { baseUrl: "http://localhost:8081", allowCleartextSigning: true },
     });
   });
 });

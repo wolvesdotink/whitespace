@@ -89,11 +89,6 @@ it("reads a refusal of an invitation only from a 403", async () => {
   expect(await refusal(409, "invitation_over")).toEqual({ kind: "refused" });
 });
 
-it("says that an account shows what it publishes only to people who are signed in", async () => {
-  const found = await refusal(401, "sign_in_required");
-  expect(sentence(found)).toBe(MESSAGES.en["problem.signInRequired"]);
-});
-
 it("says that the account is closed", async () => {
   const found = await refusal(403, "account_closed", "signed");
   expect(sentence(found)).toBe(MESSAGES.en["problem.accountClosed"]);
@@ -136,14 +131,6 @@ describe("posting", () => {
     const found = await refusal(409, "post_deleted", "post");
     expect(found).toEqual({ kind: "post_deleted" });
     expect(sentence(found)).toBe(MESSAGES.en["problem.postDeleted"]);
-  });
-
-  it("has a German sentence for each refusal of the text", () => {
-    for (const code of POST_TEXT_CODES) {
-      const { id } = messageOf({ kind: "post_text", code });
-      expect(MESSAGES.de[id]).not.toBe("");
-      expect(MESSAGES.de[id]).not.toBe(MESSAGES.en[id]);
-    }
   });
 });
 

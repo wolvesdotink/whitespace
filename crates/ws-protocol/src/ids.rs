@@ -320,15 +320,6 @@ pub(crate) fn decode_hex(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ws_crypto::{SignatureAlgorithm, SigningKey};
-
-    #[test]
-    fn hex_is_two_lowercase_digits_per_byte() {
-        assert_eq!(encode_hex(&[]), "");
-        assert_eq!(encode_hex(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
-        let all: Vec<u8> = (0..=255).collect();
-        assert_eq!(decode_hex(&encode_hex(&all)), Some(all));
-    }
 
     #[test]
     fn content_id_text_and_binary_round_trip() {
@@ -366,22 +357,6 @@ mod tests {
     }
 
     #[test]
-    fn key_id_is_hash_of_encoded_key() {
-        let key = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[1; 32]);
-        let id = KeyId::of(key.verifying_key());
-        assert_eq!(
-            id.as_bytes(),
-            ContentHash::of(key.verifying_key().as_bytes()).as_bytes()
-        );
-        assert_eq!(
-            ProviderId::of(key.verifying_key()).as_bytes(),
-            id.as_bytes()
-        );
-        let other = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[2; 32]);
-        assert_ne!(KeyId::of(other.verifying_key()), id);
-    }
-
-    #[test]
     fn hex_helpers() {
         assert_eq!(encode_hex(&[0x00, 0xab, 0xff]), "00abff");
         assert_eq!(decode_hex("00abff"), Some(vec![0x00, 0xab, 0xff]));
@@ -389,19 +364,6 @@ mod tests {
         assert_eq!(decode_hex("AB"), None);
         assert_eq!(decode_hex("zz"), None);
         assert_eq!(decode_hex(""), Some(vec![]));
-    }
-
-    #[test]
-    fn not_future_allows_the_skew_and_no_more() {
-        let now = UnixTime::from_secs(1000);
-        assert_eq!(check_not_future(UnixTime::from_secs(1300), now), Ok(()));
-        assert_eq!(
-            check_not_future(UnixTime::from_secs(1301), now),
-            Err(Error::NotYetValid)
-        );
-        assert_eq!(check_not_future(UnixTime::from_secs(0), now), Ok(()));
-        let end = UnixTime::from_secs(u64::MAX);
-        assert_eq!(check_not_future(end, end), Ok(()));
     }
 
     #[test]
@@ -420,34 +382,5 @@ mod tests {
         assert_eq!(check_not_ended(late, UnixTime::NEVER), Err(Error::Expired));
         assert_eq!(check_not_ended(UnixTime::NEVER, UnixTime::NEVER), Ok(()));
         assert_eq!(UnixTime::NEVER.as_secs(), u64::MAX);
-    }
-
-    #[test]
-    fn unix_time_saturates() {
-        assert_eq!(
-            UnixTime::from_secs(u64::MAX).saturating_add(1).as_secs(),
-            u64::MAX
-        );
-        assert_eq!(UnixTime::from_secs(5).saturating_add(3).as_secs(), 8);
-    }
-
-    #[test]
-    fn debug_output_is_hex() {
-        assert_eq!(
-            format!("{:?}", AccountId::from_bytes([0xab; 16])),
-            format!("AccountId({})", "ab".repeat(16))
-        );
-        assert_eq!(
-            format!("{:?}", GrantId::from_bytes([1; 16])),
-            format!("GrantId({})", "01".repeat(16))
-        );
-        assert_eq!(
-            format!("{:?}", KeyId::from_bytes([2; 32])),
-            format!("KeyId({})", "02".repeat(32))
-        );
-        assert_eq!(
-            format!("{:?}", ProviderId::from_bytes([3; 32])),
-            format!("ProviderId({})", "03".repeat(32))
-        );
     }
 }

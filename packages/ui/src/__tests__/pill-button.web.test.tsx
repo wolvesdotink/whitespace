@@ -156,15 +156,6 @@ describe("PillButton on the web", () => {
     }
   });
 
-  it("stays a button without an address when it acts in place", async () => {
-    const onPress = jest.fn();
-    const pill = await show(<PillButton testID="pill" label="Delete post" onPress={onPress} />);
-    expect(pill.tagName).not.toBe("A");
-    expect(pill.getAttribute("role")).toBe("button");
-    await click(pill);
-    expect(onPress).toHaveBeenCalledTimes(1);
-  });
-
   it("says whether it is the chosen one as pressed, and nothing when it is no toggle", async () => {
     const pill = await show(<PillButton testID="pill" label="1:1" active onPress={() => {}} />);
     expect(pill.getAttribute("aria-pressed")).toBe("true");

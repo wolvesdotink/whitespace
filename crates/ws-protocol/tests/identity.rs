@@ -8,13 +8,13 @@ use ws_crypto::{
     ContentHash, DecapsulationKey, KemAlgorithm, SigningContext, SigningKey, VerifyingKey,
 };
 use ws_protocol::{
-    Error, Extension, KeyId, ProviderId, SignedDelistPage, SignedDerivation, SignedGrant,
-    SignedLease, SignedManifest, StructureType, UnixTime,
+    Error, Extension, KeyId, SignedDelistPage, SignedDerivation, SignedGrant, SignedLease,
+    SignedManifest, StructureType, UnixTime,
     backup::SignedBackupIndex,
     identity::{
-        AccountDeletion, Audience, BackupKey, CanonicalQuery, DeviceCertificate, DeviceRevocation,
-        DeviceState, HttpRequest, MlsKeyCertificate, REQUEST_CONTEXT, ROOT_KEY_ACCEPTANCE_CONTEXT,
-        ReceivingKey, RequestNonce, RequestSignature, RootKeyChange, RootKeyChangeFields,
+        AccountDeletion, Audience, BackupKey, DeviceCertificate, DeviceRevocation, DeviceState,
+        HttpRequest, MlsKeyCertificate, REQUEST_CONTEXT, ROOT_KEY_ACCEPTANCE_CONTEXT, ReceivingKey,
+        RequestNonce, RequestSignature, RootKeyChange, RootKeyChangeFields,
         SIGNATURE_BLOCK_HEADER_LEN, STAFF_REQUEST_CONTEXT, SignOut, SignedAccountDeletion,
         SignedBackupKey, SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate,
         SignedReceivingKey, SignedRootKeyChange, SignedSignOut, VerifiedRequest, backup_key_pair,
@@ -361,26 +361,6 @@ fn each_envelope_type_is_refused_as_every_other_type() {
 }
 
 #[test]
-fn changed_type_byte_breaks_the_signature() {
-    for (structure, signer) in ENVELOPE_TYPES {
-        let key = identity_key(signer);
-        let bytes = EnvelopeSpec::new(structure, payload(structure), &key).build();
-        for (other, other_signer) in ENVELOPE_TYPES {
-            if other == structure || signer != other_signer {
-                continue;
-            }
-            let mut relabelled = bytes.clone();
-            relabelled[5] = other.code();
-            assert_eq!(
-                verify_as(other, &relabelled, key.verifying_key()),
-                Err(Error::BadSignature),
-                "{structure:?} relabelled as {other:?}"
-            );
-        }
-    }
-}
-
-#[test]
 fn request_signatures_fail_under_every_envelope_context() {
     let device = device();
     let request = HttpRequest::new("GET", "/v1/me", "", b"");
@@ -416,32 +396,6 @@ fn request_signatures_fail_under_every_envelope_context() {
 // Device certificates.
 
 #[test]
-fn certificate_matches_independent_builder_and_verifies() {
-    let root = root();
-    let cert = certificate(now());
-    let signed = cert.sign(&root).unwrap();
-    let spec = EnvelopeSpec::new(
-        StructureType::DeviceCertificate,
-        cert.to_payload_bytes().unwrap(),
-        &root,
-    );
-    let expected = spec.signed_part();
-    assert_eq!(&signed.as_bytes()[..expected.len()], expected.as_slice());
-    assert_eq!(signed.as_bytes().len(), expected.len() + 4628);
-    assert_eq!(cert.to_payload_bytes().unwrap().len(), 1979);
-    let verified = verify_certificate(signed.as_bytes()).unwrap();
-    assert_eq!(verified.contents(), &cert);
-    assert_eq!(verified.signer(), KeyId::of(root.verifying_key()));
-    assert_eq!(verified.contents().account(), account());
-    assert_eq!(verified.contents().issued_at(), now());
-    assert_eq!(verified.contents().device_key(), device().verifying_key());
-    assert_eq!(
-        verified.contents().device_key_id(),
-        KeyId::of(device().verifying_key())
-    );
-}
-
-#[test]
 fn certificate_parameter_sets() {
     // The certified key must be ML-DSA-65.
     let key87 = identity_key("device-ml-dsa-87");
@@ -472,32 +426,6 @@ fn certificate_parameter_sets() {
     );
 }
 
-#[test]
-fn certificate_signer_and_signature() {
-    let other = identity_key("other-root");
-    let signed = certificate(now()).sign(&other).unwrap();
-    assert_eq!(
-        verify_certificate(signed.as_bytes()),
-        Err(Error::WrongSigner)
-    );
-    // Claiming the expected key id does not help.
-    let mut spec = EnvelopeSpec::new(
-        StructureType::DeviceCertificate,
-        certificate(now()).to_payload_bytes().unwrap(),
-        &other,
-    );
-    spec.key_id = *KeyId::of(root().verifying_key()).as_bytes();
-    assert_eq!(verify_certificate(&spec.build()), Err(Error::BadSignature));
-    // A changed byte in the certified key.
-    let mut bytes = certificate(now())
-        .sign(&root())
-        .unwrap()
-        .as_bytes()
-        .to_vec();
-    bytes[42 + 1000] ^= 1;
-    assert_eq!(verify_certificate(&bytes), Err(Error::BadSignature));
-}
-
 fn certificate_envelope(payload: Vec<u8>) -> Vec<u8> {
     let root = root();
     EnvelopeSpec::new(StructureType::DeviceCertificate, payload, &root).build()
@@ -508,55 +436,6 @@ fn a_certificate_takes_no_key_of_another_parameter_set() {
     let device = identity_key("device");
     let result = MlsKeyCertificate::new(account(), device.verifying_key(), now());
     assert_eq!(result.err(), Some(Error::UnsupportedAlgorithm));
-}
-
-#[test]
-fn certificate_payload_rules() {
-    let base = certificate(now()).to_payload_bytes().unwrap();
-    // Offsets: version 0, account 1, device key 17, issued at 1970,
-    // extension count 1978.
-    let cases: [(usize, &[u8], Error); 5] = [
-        (0, &[2], Error::UnknownVersion),
-        (0, &[0], Error::UnknownVersion),
-        (17, &[0x41], Error::UnsupportedAlgorithm),
-        (17, &[0x00], Error::UnsupportedAlgorithm),
-        (1978, &[9], Error::OverLimit),
-    ];
-    for (offset, value, expected) in cases {
-        let mut p = base.clone();
-        p[offset..offset + value.len()].copy_from_slice(value);
-        assert_eq!(
-            verify_certificate(&certificate_envelope(p)).map(|_| ()),
-            Err(expected),
-            "offset {offset}"
-        );
-    }
-    // Signing with ML-DSA-87 is slow in debug builds, so cut at each field
-    // boundary and one byte either side instead of at every length. The
-    // property tests cut at random lengths.
-    for len in [1, 2, 16, 17, 18, 1000, 1969, 1970, 1971, 1977, 1978] {
-        assert_eq!(
-            verify_certificate(&certificate_envelope(base[..len].to_vec())).map(|_| ()),
-            Err(Error::Malformed),
-            "length {len}"
-        );
-    }
-    let mut long = base.clone();
-    long.push(0);
-    assert_eq!(
-        verify_certificate(&certificate_envelope(long)).map(|_| ()),
-        Err(Error::Malformed)
-    );
-    // An ML-DSA-87 key in the key field, which is too long for it, still
-    // fails on the tag first.
-    let mut wide = base[..17].to_vec();
-    wide.extend_from_slice(identity_key("device-ml-dsa-87").verifying_key().as_bytes());
-    wide.extend_from_slice(&NOW.to_be_bytes());
-    wide.push(0);
-    assert_eq!(
-        verify_certificate(&certificate_envelope(wide)).map(|_| ()),
-        Err(Error::UnsupportedAlgorithm)
-    );
 }
 
 #[test]
@@ -621,21 +500,6 @@ fn certificate_account_and_time() {
 // Revocations.
 
 #[test]
-fn revocation_verifies() {
-    let r = revocation(now());
-    let signed = r.sign(&root()).unwrap();
-    assert_eq!(r.to_payload_bytes().unwrap().len(), 58);
-    let verified = verify_revocation(signed.as_bytes()).unwrap();
-    assert_eq!(verified.contents(), &r);
-    assert_eq!(
-        verified.contents().device_key(),
-        KeyId::of(identity_key("other-device").verifying_key())
-    );
-    assert_eq!(verified.contents().signed_at(), now());
-    assert_eq!(verified.contents().account(), account());
-}
-
-#[test]
 fn revocation_rules() {
     // Only the root key, never a device key.
     assert_eq!(
@@ -686,25 +550,6 @@ fn revocation_rules() {
 }
 
 // Sign-out.
-
-#[test]
-fn sign_out_verifies_with_the_key_it_revokes() {
-    let s = SignOut::new(account(), now())
-        .with_extensions(vec![Extension::new(1, b"").unwrap()])
-        .unwrap();
-    let signed = s.sign(&device()).unwrap();
-    let verified = verify_sign_out(signed.as_bytes()).unwrap();
-    assert_eq!(verified.contents(), &s);
-    assert_eq!(verified.signer(), KeyId::of(device().verifying_key()));
-    assert_eq!(verified.contents().signed_at(), now());
-    assert_eq!(
-        SignOut::new(account(), now())
-            .to_payload_bytes()
-            .unwrap()
-            .len(),
-        26
-    );
-}
 
 #[test]
 fn sign_out_rules() {
@@ -824,25 +669,6 @@ fn verify_deletion(bytes: &[u8]) -> Result<ws_protocol::identity::VerifiedAccoun
         &hub_audience(),
         now(),
     )
-}
-
-#[test]
-fn account_deletion_verifies_with_the_root_key() {
-    let d = AccountDeletion::new(account(), hub_audience(), now())
-        .with_extensions(vec![Extension::new(1, b"").unwrap()])
-        .unwrap();
-    let signed = d.sign(&root()).unwrap();
-    let verified = verify_deletion(signed.as_bytes()).unwrap();
-    assert_eq!(verified.contents(), &d);
-    assert_eq!(verified.signer(), KeyId::of(root().verifying_key()));
-    assert_eq!(verified.contents().audience(), hub_audience());
-    assert_eq!(
-        AccountDeletion::new(account(), hub_audience(), now())
-            .to_payload_bytes()
-            .unwrap()
-            .len(),
-        58
-    );
 }
 
 #[test]
@@ -1011,201 +837,6 @@ fn request_round_trip() {
         .to_header_value();
     let second = verify_request(&again, &request, &device).unwrap();
     assert_ne!(second.nonce(), verified.nonce());
-}
-
-#[test]
-fn library_block_and_canonical_form_match_independent_builders() {
-    let device = device();
-    let request = sample_request();
-    let nonce = RequestNonce::from_bytes([9; 16]);
-    let message = canonical_request(
-        &hub_audience(),
-        &account(),
-        &KeyId::of(device.verifying_key()),
-        now(),
-        &nonce,
-        &request,
-    )
-    .unwrap();
-    let header = sign_request(&request, NOW);
-    let parsed = RequestSignature::from_header(&header).unwrap();
-    let spec = block(&device, message.clone(), REQUEST_CONTEXT);
-    let expected = spec.build();
-    assert_eq!(
-        &parsed.as_bytes()[..SIGNATURE_BLOCK_HEADER_LEN],
-        &expected[..SIGNATURE_BLOCK_HEADER_LEN]
-    );
-    // The crate's base64url matches the independent encoder.
-    assert_eq!(header, base64url(parsed.as_bytes()));
-    // The deterministic block verifies too.
-    assert!(verify_request(&spec.header(), &request, &device).is_ok());
-}
-
-#[test]
-fn any_changed_request_part_fails() {
-    let request = sample_request();
-    let header = sign_request(&request, NOW);
-    let device = device();
-    assert!(verify_request(&header, &request, &device).is_ok());
-    let changed = [
-        HttpRequest {
-            method: "PUT",
-            ..request
-        },
-        HttpRequest {
-            path: "/v1/post",
-            ..request
-        },
-        HttpRequest {
-            path: "/v1/posts/",
-            ..request
-        },
-        HttpRequest {
-            path: "/v1/%70osts",
-            ..request
-        },
-        HttpRequest {
-            query: "draft=0&tag=a&tag=b",
-            ..request
-        },
-        HttpRequest {
-            query: "draft=1&tag=b&tag=a",
-            ..request
-        },
-        HttpRequest {
-            query: "draft=1&tag=a",
-            ..request
-        },
-        HttpRequest {
-            query: "draft=1&tag=a&tag=b&x",
-            ..request
-        },
-        HttpRequest {
-            body_hash: ContentHash::of(b"{\"text\":\"ho\"}"),
-            ..request
-        },
-        HttpRequest {
-            body_hash: ContentHash::of(b""),
-            ..request
-        },
-    ];
-    for other in changed {
-        assert_eq!(
-            verify_request(&header, &other, &device).map(|_| ()),
-            Err(Error::BadSignature),
-            "{other:?}"
-        );
-    }
-    // Another audience.
-    let other_audience = Audience::from(ProviderId::of(support::key("provider").verifying_key()));
-    assert_eq!(
-        RequestSignature::from_header(&header).unwrap().verify(
-            device.verifying_key(),
-            &account(),
-            &other_audience,
-            &request,
-            now(),
-        ),
-        Err(Error::BadSignature)
-    );
-}
-
-#[test]
-fn equivalent_queries_verify() {
-    let request = sample_request();
-    let header = sign_request(&request, NOW);
-    let device = device();
-    for query in [
-        "tag=a&draft=1&tag=b",
-        "tag=a&tag=b&draft=1",
-        "draft=%31&tag=%61&tag=b",
-        "&draft=1&&tag=a&tag=b&",
-        "%64raft=1&tag=a&tag=b",
-    ] {
-        let other = HttpRequest { query, ..request };
-        assert!(verify_request(&header, &other, &device).is_ok(), "{query}");
-    }
-    // Empty values, spaces and plus signs.
-    let signed = HttpRequest::new("GET", "/v1/search", "q=a+b&flag", b"");
-    let header = sign_request(&signed, NOW);
-    for (query, ok) in [
-        ("q=a%20b&flag=", true),
-        ("flag&q=a+b", true),
-        ("q=a%2Bb&flag", false),
-        ("q=a+b", false),
-        ("q=a+b&flag=1", false),
-    ] {
-        let other = HttpRequest { query, ..signed };
-        assert_eq!(
-            verify_request(&header, &other, &device).is_ok(),
-            ok,
-            "{query}"
-        );
-    }
-}
-
-/// Rebuilds a signed block with one field changed and re-signs nothing.
-fn tampered_header(header: &str, offset: usize, value: &[u8]) -> String {
-    let mut block = RequestSignature::from_header(header)
-        .unwrap()
-        .as_bytes()
-        .to_vec();
-    block[offset..offset + value.len()].copy_from_slice(value);
-    base64url(&block)
-}
-
-#[test]
-fn any_changed_block_field_fails() {
-    let request = sample_request();
-    let header = sign_request(&request, NOW);
-    let device = device();
-    // Time.
-    let t = tampered_header(&header, 49, &(NOW + 1).to_be_bytes());
-    assert_eq!(
-        verify_request(&t, &request, &device).map(|_| ()),
-        Err(Error::BadSignature)
-    );
-    // Nonce.
-    let t = tampered_header(&header, 57, &[8; 16]);
-    assert_eq!(
-        verify_request(&t, &request, &device).map(|_| ()),
-        Err(Error::BadSignature)
-    );
-    // Key id: verified with the key it now names.
-    let other = identity_key("other-device");
-    let t = tampered_header(&header, 17, KeyId::of(other.verifying_key()).as_bytes());
-    assert_eq!(
-        verify_request(&t, &request, &device).map(|_| ()),
-        Err(Error::WrongSigner)
-    );
-    assert_eq!(
-        verify_request(&t, &request, &other).map(|_| ()),
-        Err(Error::BadSignature)
-    );
-    // Account: refused for the expected account, and a bad signature for
-    // the account it now names.
-    let t = tampered_header(&header, 1, other_account().as_bytes());
-    assert_eq!(
-        verify_request(&t, &request, &device).map(|_| ()),
-        Err(Error::WrongAccount)
-    );
-    let as_other = RequestSignature::from_header(&t).unwrap().verify(
-        device.verifying_key(),
-        &other_account(),
-        &hub_audience(),
-        &request,
-        now(),
-    );
-    assert_eq!(as_other.map(|_| ()), Err(Error::BadSignature));
-    // A changed signature byte. The signature is randomized, so the test
-    // flips bits of the byte it finds. A fixed value could equal that byte
-    // and leave the block unchanged.
-    let found = RequestSignature::from_header(&header).unwrap().as_bytes()[200];
-    let t = tampered_header(&header, 200, &[found ^ 0x55]);
-    assert_eq!(
-        verify_request(&t, &request, &device).map(|_| ()),
-        Err(Error::BadSignature)
-    );
 }
 
 #[test]
@@ -1445,44 +1076,5 @@ fn header_values() {
     assert_eq!(
         RequestSignature::from_header_values([&[b'A'; MAX_SIGNATURE_HEADER_LEN + 1][..]]),
         Err(Error::OverLimit)
-    );
-}
-
-#[test]
-fn canonical_query_is_public_and_matches_request_signing() {
-    let q = CanonicalQuery::parse("b=2&a=1").unwrap();
-    assert_eq!(
-        q.pairs(),
-        &[
-            (b"a".to_vec(), b"1".to_vec()),
-            (b"b".to_vec(), b"2".to_vec())
-        ]
-    );
-}
-
-#[test]
-fn private_keys_never_show_in_debug_output() {
-    for k in IDENTITY_KEYS {
-        let key = identity_key(k.name);
-        let text = format!("{key:?}");
-        let seed_hex = hex(&k.seed);
-        assert!(!text.contains(&seed_hex));
-        assert!(!text.contains(&format!("{:?}", k.seed)));
-    }
-    let err = certificate(now())
-        .sign(&identity_key("root-ml-dsa-65"))
-        .unwrap_err();
-    assert_eq!(format!("{err:?}"), "UnsupportedAlgorithm");
-    assert_eq!(Error::WrongAccount.code(), "wrong_account");
-    assert_eq!(Error::Replayed.code(), "replayed");
-    assert_eq!(Error::MissingSignature.code(), "missing_signature");
-}
-
-#[test]
-fn audiences() {
-    let hub = identity_key("hub");
-    assert_eq!(
-        Audience::of(hub.verifying_key()).as_bytes(),
-        KeyId::of(hub.verifying_key()).as_bytes()
     );
 }

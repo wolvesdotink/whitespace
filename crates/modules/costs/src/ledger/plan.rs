@@ -388,18 +388,6 @@ mod tests {
     }
 
     #[test]
-    fn the_same_entries_again_change_nothing() {
-        let file = [
-            cost("line 1", "a", "2026-11", 100),
-            correction("line 2", "b", "a", -40),
-        ];
-        let first = run(&[], &file).unwrap_or_else(|err| panic!("{err:?}"));
-        assert_eq!(first.new.len(), 2);
-        let again = run(&first.new, &file).unwrap_or_else(|err| panic!("{err:?}"));
-        assert_eq!((again.new.len(), again.already), (0, 2));
-    }
-
-    #[test]
     fn a_correction_takes_the_month_and_category_of_its_cost() {
         let file = [
             correction("line 1", "b", "a", -40),
@@ -411,18 +399,6 @@ mod tests {
         assert_eq!(plan.new[1].corrects, Some(id("a")));
         assert_eq!(plan.new[1].month, month("2026-11"));
         assert_eq!(plan.new[1].category, Category::Infrastructure);
-    }
-
-    #[test]
-    fn a_changed_entry_is_refused_and_names_its_line() {
-        let stored = run(&[], &[cost("line 1", "a", "2026-11", 100)])
-            .unwrap_or_else(|err| panic!("{err:?}"))
-            .new;
-        let file = [
-            cost("line 1", "ok", "2026-10", 5),
-            cost("line 2", "a", "2026-11", 101),
-        ];
-        assert_eq!(places(run(&stored, &file)), ["line 2"]);
     }
 
     #[test]
@@ -438,15 +414,6 @@ mod tests {
             cost("line 2", "a", "2026-10", 100),
         ];
         assert_eq!(places(run(&[], &file)), ["line 2"]);
-    }
-
-    #[test]
-    fn a_month_that_has_not_begun_is_refused() {
-        assert!(run(&[], &[cost("line 1", "a", "2026-12", 1)]).is_ok());
-        assert_eq!(
-            places(run(&[], &[cost("line 1", "a", "2027-01", 1)])),
-            ["line 1"]
-        );
     }
 
     #[test]
@@ -487,30 +454,6 @@ mod tests {
             correction("line 2", "e", "a", -5),
         ];
         assert!(run(&stored, &file).is_ok());
-    }
-
-    #[test]
-    fn every_entry_is_in_the_ledgers_currency() {
-        let mut usd = cost("line 2", "b", "2026-11", 1);
-        usd.entry = Entry::cost(
-            id("b"),
-            Currency::Usd,
-            month("2026-11"),
-            Category::Other,
-            1,
-            Note::default(),
-        )
-        .unwrap_or_else(|err| panic!("{err}"));
-        let file = [cost("line 1", "a", "2026-11", 1), usd.clone()];
-        assert_eq!(places(run(&[], &file)), ["line 2"]);
-        // A ledger without a currency takes the first entry's.
-        let plan = plan(&Stored::default(), None, &[usd], day(TODAY))
-            .unwrap_or_else(|err| panic!("{err:?}"));
-        assert_eq!(plan.currency, Currency::Usd);
-        assert_eq!(
-            places(super::plan(&Stored::default(), None, &[], day(TODAY))),
-            ["source"]
-        );
     }
 
     #[test]

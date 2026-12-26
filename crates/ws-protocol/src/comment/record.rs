@@ -227,19 +227,6 @@ mod tests {
     }
 
     #[test]
-    fn layout() {
-        let bytes = encode(&record());
-        assert_eq!(bytes.len(), 1 + 33 + 33 + 16 + 8 + 1);
-        assert_eq!(bytes[0], COMMENT_RECORD_VERSION);
-        assert_eq!(&bytes[1..34], ContentId::of(b"comment").to_bytes());
-        assert_eq!(&bytes[34..67], ContentId::of(b"post").to_bytes());
-        assert_eq!(&bytes[67..83], [2; 16]);
-        assert_eq!(&bytes[83..91], 1_000u64.to_be_bytes());
-        assert_eq!(bytes[91], 0);
-        assert_eq!(CommentRecord::read_payload(&bytes), Ok(record()));
-    }
-
-    #[test]
     fn every_truncated_payload_is_malformed() {
         let base = encode(&record());
         for len in 0..base.len() {

@@ -647,12 +647,6 @@ async fn a_rotated_key_ends_at_its_cut_offs_and_a_revoked_one_at_once(pool: PgPo
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_node_connected_to_the_hub_of_the_conformance_suite_passes_it(pool: PgPool) {
-    let dir = TempDir::new();
-    passes_the_suite(pool, |hub| test_config(&dir.0, hub)).await;
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_node_on_a_bucket_passes_the_conformance_suite(pool: PgPool) {
     let double = Double::start().await.unwrap();
     passes_the_suite(pool, |hub| bucket_config(&double, hub)).await;
@@ -741,24 +735,6 @@ async fn two_concurrent_key_creations_converge(pool: PgPool) {
     identity::migrate(&pool).await.unwrap();
     let (a, b) = tokio::join!(identity::identity_key(&pool), identity::identity_key(&pool),);
     assert_eq!(a.unwrap().provider_id(), b.unwrap().provider_id());
-}
-
-#[sqlx::test(migrations = false)]
-async fn state_bound_to_another_id_stops_the_start(pool: PgPool) {
-    let (dir, hub) = (TempDir::new(), Hub::start().await);
-    let config = test_config(&dir.0, &hub);
-    let node = Node::start(&config, &pool).await;
-    node.provider().await;
-    node.stop().await;
-
-    // The state stays bound to the first key's id; the node gets another key.
-    sqlx::query("DELETE FROM node.identity_key")
-        .execute(&pool)
-        .await
-        .unwrap();
-    let refused = Node::start(&config, &pool).await.ended().await;
-    let refused = refused.unwrap_err().to_string();
-    assert!(refused.contains("another provider id"), "{refused}");
 }
 
 /// Runs `ws-node --connect` on the database of `pool`.

@@ -438,14 +438,6 @@ impl InMemoryProvider {
             .book(&Platform, kind, (amount, 0), currency, None);
     }
 
-    /// Completes an open checkout with a payment method that settles later:
-    /// it has no charge until [`complete_checkout`](Self::complete_checkout).
-    pub fn leave_checkout_unpaid(&self, id: &CheckoutId) -> Result<(), ProviderError> {
-        let mut state = self.state();
-        let checkout = &mut find_mut(&mut state.sessions, id.as_str())?.checkout;
-        end_open(checkout, CheckoutState::Unpaid).map(|_| ())
-    }
-
     /// Completes an open or unpaid checkout as paid, which creates its
     /// charge. The charge has no fee and is not on the balance until
     /// [`settle_charge`](Self::settle_charge).

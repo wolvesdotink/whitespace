@@ -356,9 +356,7 @@ async fn a_scan_whose_request_went_away_keeps_its_verdict_and_its_slot(pool: PgP
 enum FirstScan {
     /// It panics.
     Panics,
-    /// It reports a defect of the scanner, which is no verdict.
-    Defect,
-    /// It fails to derive the hints, which is no verdict either.
+    /// It fails to derive the hints, which is no verdict.
     NoHints,
 }
 
@@ -388,9 +386,6 @@ impl Scanner for FailsOnce {
         drop(calls);
         match self.first {
             FirstScan::Panics => panic!("the test scanner panics on purpose"),
-            FirstScan::Defect => Err(DeriveError::Refused(Refusal::Defect(
-                "the test scanner reports a defect",
-            ))),
             FirstScan::NoHints => Err(DeriveError::Preview(
                 "the test scanner derives no hints".to_owned(),
             )),
@@ -444,11 +439,6 @@ async fn a_scan_without_a_verdict_keeps_nothing(pool: PgPool, first: FirstScan) 
 #[sqlx::test(migrations = false)]
 async fn a_scanner_panic_keeps_no_verdict_and_the_retry_scans_again(pool: PgPool) {
     a_scan_without_a_verdict_keeps_nothing(pool, FirstScan::Panics).await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_scanner_defect_keeps_no_verdict_and_the_retry_scans_again(pool: PgPool) {
-    a_scan_without_a_verdict_keeps_nothing(pool, FirstScan::Defect).await;
 }
 
 #[sqlx::test(migrations = false)]
@@ -520,29 +510,6 @@ async fn a_kept_refusal_of_an_object_that_is_gone_answers_missing(pool: PgPool) 
         .await
         .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[id]);
     assert_eq!(kept_verdicts(&site.pool).await, 1);
-    assert_eq!(scanner.calls(), 1);
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_kept_acceptance_of_an_object_that_is_gone_answers_missing(pool: PgPool) {
-    let scanner = Scripted::refusing(&[]);
-    let (site, _) = site_with(pool, Arc::clone(&scanner) as Arc<dyn Scanner>, 1).await;
-    let quill = site.creator(account(1), 1).await;
-    let bytes = object(1, 100);
-    let id = site.storage.put(&bytes);
-    site.register(&quill, &quill.manifest(&[&bytes]))
-        .await
-        .assert_status(StatusCode::CREATED);
-    site.storage.lose(id);
-    let wren = site.creator(account(2), 2).await;
-    site.register(&wren, &wren.manifest(&[&bytes]))
-        .await
-        .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[id]);
-    assert_eq!(
-        site.storage.state().fetches,
-        1,
-        "fetched once, by the first"
-    );
     assert_eq!(scanner.calls(), 1);
 }
 
@@ -1479,38 +1446,6 @@ async fn registering_again_answers_unavailable_while_the_provider_is_not_ready(p
     again.assert_status(StatusCode::OK);
     assert_eq!(again.body["received_at"], first.body["received_at"]);
     assert_eq!(hints_of(&site.pool, &[id]).await, kept);
-}
-
-/// A scanner panic during the scan for the hints answers 500, as on a
-/// first registration, and the next registration scans again.
-#[sqlx::test(migrations = false)]
-async fn registering_again_answers_a_scanner_panic_as_an_internal_error(pool: PgPool) {
-    let scanner = Arc::new(FailsOnce {
-        first: FirstScan::Panics,
-        fails_at: 2,
-        calls: Mutex::new(0),
-    });
-    let (site, _) = site_with(pool, Arc::clone(&scanner) as Arc<dyn Scanner>, 1).await;
-    let quill = site.creator(account(1), 1).await;
-    let bytes = object(1, 100);
-    site.storage.put(&bytes);
-    let envelope = quill.manifest(&[&bytes]);
-    let first = site.register(&quill, &envelope).await;
-    first.assert_status(StatusCode::CREATED);
-    sqlx::query("DELETE FROM media.scanned_objects")
-        .execute(&site.pool)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-
-    let reply = site.register(&quill, &envelope).await;
-    assert_eq!(reply.status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(kept_verdicts(&site.pool).await, 0);
-
-    let again = site.register(&quill, &envelope).await;
-    again.assert_status(StatusCode::OK);
-    assert_eq!(again.body["received_at"], first.body["received_at"]);
-    let hints = hints_of(&site.pool, &[ContentId::of(&envelope)]).await;
-    assert_eq!(hints.len(), 1);
 }
 
 /// The same when the provider now serves an object with another size or

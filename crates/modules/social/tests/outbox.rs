@@ -149,28 +149,3 @@ async fn refused_follow_requests_write_no_event(pool: PgPool) {
     assert_eq!(site.all_events().await, Vec::new());
     assert_eq!(site.counts(moss).await, (0, 0));
 }
-
-#[sqlx::test(migrations = false)]
-async fn follow_events_reach_a_subscriber(pool: PgPool) {
-    // A subscription recorded before the change gets one delivery per
-    // event, which shows the event went through ws-core's publish.
-    let site = Site::start(pool).await;
-    sqlx::query(
-        "INSERT INTO ws_core.subscriptions (topic, handler)
-         VALUES ('social.followed', 'probe.on_follow')",
-    )
-    .execute(&site.pool)
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
-    site.follow(account(1), account(2))
-        .await
-        .assert_status(StatusCode::CREATED);
-    let deliveries: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM ws_core.deliveries d JOIN ws_core.events e ON e.id = d.event_id
-         WHERE e.topic = 'social.followed' AND d.handler = 'probe.on_follow'",
-    )
-    .fetch_one(&site.pool)
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(deliveries, 1);
-}

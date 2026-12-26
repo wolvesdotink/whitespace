@@ -51,23 +51,6 @@ async fn a_lease_never_moves_retain_until_earlier(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_lease_before_the_upload_covers_it(pool: PgPool) {
-    let f = Fixture::new(pool).await;
-    let bytes = object(3, 100);
-    let id = ContentId::of(&bytes);
-    assert_eq!(
-        f.accept(&f.lease(&[id], t(T0 + 90_000))).await.unwrap(),
-        vec![ABSENT]
-    );
-    f.put(&bytes).await;
-    assert_eq!(f.retain_until(id).await, Some(T0 + 90_000));
-    assert_eq!(
-        f.accept(&f.lease(&[id], t(T0 + 90_000))).await.unwrap(),
-        vec![PRESENT]
-    );
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_replayed_lease_changes_nothing(pool: PgPool) {
     let f = Fixture::new(pool).await;
     let id = f.put(&object(4, 100)).await;

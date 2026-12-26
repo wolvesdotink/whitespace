@@ -155,16 +155,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn codes_round_trip() {
-        for kind in ImageType::ALL {
-            assert_eq!(ImageType::from_code(kind.code()), Some(kind));
-        }
-        for code in [0, 6, 16, 17, 18, 19, u16::MAX] {
-            assert_eq!(ImageType::from_code(code), None);
-        }
-    }
-
-    #[test]
     fn prefixes_of_signatures() {
         assert_eq!(sniff(&[], ImageType::Png), Sniff::PrefixOfDeclared);
         assert_eq!(

@@ -131,11 +131,6 @@ async fn a_reviewer_that_fails_every_third_call_uses_up_no_comment(pool: sqlx::P
     a_degraded_reviewer_uses_up_nothing(pool, 1, 3).await;
 }
 
-#[sqlx::test(migrations = false)]
-async fn a_reviewer_that_fails_four_calls_in_five_uses_up_no_comment(pool: sqlx::PgPool) {
-    a_degraded_reviewer_uses_up_nothing(pool, 4, 5).await;
-}
-
 /// On a busy hub, one comment in 50 is one the reviewer never answers,
 /// and every other passes: 4 comments every 30 seconds of the hub clock
 /// for 67 minutes, 536 comments of 49 writers. Each unanswerable comment

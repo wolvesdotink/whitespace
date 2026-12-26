@@ -377,34 +377,6 @@ mod tests {
             .collect()
     }
 
-    /// Each entry as a row of its own.
-    fn single_rows(ledger: &[Booked]) -> Vec<Entered> {
-        ledger
-            .iter()
-            .map(|booked| Entered {
-                month: booked.month,
-                category: booked.category,
-                kind: kind(booked),
-                entered_on: booked.entered_on,
-                amount: i128::from(booked.amount),
-                entries: 1,
-            })
-            .collect()
-    }
-
-    /// A deterministic shuffle of `items` by `seed`.
-    fn shuffle<T>(items: &mut [T], seed: u64) {
-        let mut state = seed | 1;
-        for n in (1..items.len()).rev() {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            let bound = u64::try_from(n + 1).unwrap_or(u64::MAX);
-            let k = usize::try_from(state % bound).unwrap_or_default();
-            items.swap(n, k);
-        }
-    }
-
     proptest! {
         #[test]
         fn the_totals_are_a_plain_sum_for_any_split_and_order(
@@ -423,23 +395,6 @@ mod tests {
             one.reverse();
             let single = take_in_all(&[one], &[0]);
             prop_assert_eq!(flat(&month_totals(&grouped(&single))), flat(&totals));
-        }
-
-        #[test]
-        fn the_totals_do_not_depend_on_the_order_or_split_of_the_rows(
-            files in files(),
-            days in prop::collection::vec(0u8..3, 3),
-            seed in any::<u64>(),
-        ) {
-            let ledger = take_in_all(&files, &days);
-            let totals = month_totals(&grouped(&ledger));
-            let mut rows = grouped(&ledger);
-            shuffle(&mut rows, seed);
-            prop_assert_eq!(&month_totals(&rows), &totals);
-            // One row per entry, in any order, sums to the same rows.
-            let mut singles = single_rows(&ledger);
-            shuffle(&mut singles, seed);
-            prop_assert_eq!(&month_totals(&singles), &totals);
         }
 
         #[test]

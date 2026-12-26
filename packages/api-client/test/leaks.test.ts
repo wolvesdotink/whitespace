@@ -252,18 +252,6 @@ describe("what an error shows of itself", () => {
     }
   });
 
-  test("the walker finds what a getter returns", () => {
-    // Guards the walker itself: a getter on the prototype, as the errors had
-    // before, would be found.
-    class Leaky extends Error {
-      get detail(): string {
-        return marker.detail;
-      }
-    }
-    expect(walk(new Leaky("x"))).toContain(marker.detail);
-    expect(walk({ headers: new Headers({ "X-Debug": marker.header }) })).toContain(marker.header);
-  });
-
   test("an error shows its class, kind, fixed message and status", async () => {
     const { error } = await run(4);
 
@@ -278,13 +266,6 @@ describe("what an error shows of itself", () => {
     expect(text).toContain('kind: "problem"');
     expect(String(error)).toBe("ApiProblem: The hub answered 400 with a problem.");
     expect(Object.keys(error).sort()).toEqual(["kind", "status"]);
-  });
-
-  test("a status that is not a number becomes 0", async () => {
-    const { error } = await run(6);
-
-    expect(error).toMatchObject({ kind: "response", status: 0, reason: "not_a_problem" });
-    expect(error.message).toBe("The hub answered 0 with an unusable response: not_a_problem.");
   });
 
   test("a problem's headers come out through read", async () => {

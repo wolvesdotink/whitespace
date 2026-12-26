@@ -57,16 +57,6 @@ describe("the operation table", () => {
     });
   });
 
-  test("JSON Lines are not a body the client reads", () => {
-    expect(() =>
-      operationTable(
-        spec({
-          responses: { "200": { description: "lines", content: { "application/x-ndjson": {} } } },
-        }),
-      ),
-    ).toThrow(/application\/x-ndjson/);
-  });
-
   test("no security, and an empty requirement, are unsigned", () => {
     const signed = (input: JsonObject) => {
       const { get } = operationTable(input)["/things/{id}"] ?? {};

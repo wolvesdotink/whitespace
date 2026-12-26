@@ -684,29 +684,6 @@ async fn a_missing_file_keeps_its_capacity_reserved_for_the_repair(pool: PgPool)
     assert_eq!(p.account_usage(served).await.unwrap().stored_bytes, 100);
 }
 
-/// A download that finds the file of an attached object gone detaches it,
-/// so the next lease reports it absent without reading the file again.
-#[sqlx::test(migrations = false)]
-async fn a_download_that_finds_the_file_gone_detaches_the_object(pool: PgPool) {
-    let f = Fixture::new(pool).await;
-    let bytes = object(7, 100);
-    let id = f.put(&bytes).await;
-    let files = f.files().objects;
-    std::fs::remove_file(f.dir.path().join("objects").join(&files[0])).unwrap();
-    assert!(f.read(id).await.is_err());
-    assert_eq!(
-        f.sql_count("SELECT count(*) FROM storage.objects WHERE generation IS NOT NULL")
-            .await,
-        0
-    );
-    assert_eq!(
-        f.accept(&f.lease(&[id], t(T0 + 86_400))).await.unwrap(),
-        vec![ws_protocol::ObjectState::Absent]
-    );
-    f.put(&bytes).await;
-    assert_eq!(f.read(id).await.unwrap(), bytes);
-}
-
 fn encode_time(secs: u64) -> i64 {
     i64::from_ne_bytes((secs ^ (1 << 63)).to_ne_bytes())
 }

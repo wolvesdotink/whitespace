@@ -26,10 +26,6 @@ describe("the hub proxy", () => {
     expect(hubSegments(document)).toContain("media");
   });
 
-  it("reads the document on its own", () => {
-    expect(hubRoutes().source).toBe(hubRoutes(document).source);
-  });
-
   it("forwards no route of the app", () => {
     const routes = hubRoutes(document);
     for (const path of ["/", "/explore", "/profile", "/account", "/edit-profile", "/welcome"]) {

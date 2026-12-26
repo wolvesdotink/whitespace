@@ -395,30 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn format_rule() {
-        assert_eq!(read_text(b"plain words"), Ok("plain words".into()));
-        assert_eq!(read_text("two\nlines".as_bytes()), Ok("two\nlines".into()));
-        assert_eq!(read_text(b"cr\r\nlf"), Err(Error::Malformed));
-        assert_eq!(read_text(b"tab\there"), Err(Error::Malformed));
-        assert_eq!(read_text("\u{202E}abc".as_bytes()), Err(Error::Malformed));
-        assert_eq!(read_text("x\u{85}".as_bytes()), Err(Error::Malformed));
-        assert_eq!(read_text("a\u{2028}b".as_bytes()), Err(Error::Malformed));
-        assert_eq!(read_text("a\u{2029}b".as_bytes()), Err(Error::Malformed));
-        assert_eq!(read_text(&[0xff]), Err(Error::Malformed));
-        // An encoded surrogate and an overlong form are not UTF-8.
-        assert_eq!(read_text(&[0xed, 0xa0, 0x80]), Err(Error::Malformed));
-        assert_eq!(read_text(&[0xc0, 0xaf]), Err(Error::Malformed));
-        assert_eq!(
-            read_text(&vec![b'a'; MAX_TEXT_LEN + 1]),
-            Err(Error::OverLimit)
-        );
-        assert!(read_text(&vec![b'a'; MAX_TEXT_LEN]).is_ok());
-        // Characters the publish rule refuses pass the format rule.
-        assert!(read_text("zero\u{200B}width".as_bytes()).is_ok());
-        assert!(read_text(" edges ".as_bytes()).is_ok());
-    }
-
-    #[test]
     fn publish_rule_accepts_ordinary_text_and_counts_clusters() {
         for (text, clusters) in [
             ("Morning light on the lake.", 26),

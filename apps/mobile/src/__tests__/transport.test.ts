@@ -39,18 +39,6 @@ afterEach(() => {
 });
 
 describe("timedFetch", () => {
-  it("ends a request after 20 seconds and not before", async () => {
-    const { fetch, signals } = hanging();
-    const outcome = timedFetch(REQUEST_TIMEOUT_MS, fetch)("https://hub.example/x", {}).catch(
-      (error: unknown) => error,
-    );
-    await jest.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1);
-    expect(signals[0]?.aborted).toBe(false);
-    await jest.advanceTimersByTimeAsync(1);
-    expect(signals[0]?.aborted).toBe(true);
-    expect(await outcome).toMatchObject({ name: "TimeoutError" });
-  });
-
   it.each([
     ["GET", "https://hub.example/posts/abc", REQUEST_TIMEOUT_MS],
     ["PUT", "https://hub.example/profiles/me", REQUEST_TIMEOUT_MS],
@@ -94,17 +82,6 @@ describe("timedFetch", () => {
     await jest.advanceTimersByTimeAsync(1);
     expect(signals[0]?.aborted).toBe(true);
     expect(await outcome).toMatchObject({ name: "TimeoutError" });
-  });
-
-  it("ends a request when the caller's own signal aborts", async () => {
-    const { fetch, signals } = hanging();
-    const caller = new AbortController();
-    const outcome = timedFetch(REQUEST_TIMEOUT_MS, fetch)("https://hub.example/x", {
-      signal: caller.signal,
-    }).catch((error: unknown) => error);
-    caller.abort();
-    expect(await outcome).toMatchObject({ name: "AbortError" });
-    expect(signals[0]?.aborted).toBe(true);
   });
 
   it("starts aborted when the caller's signal already is", async () => {

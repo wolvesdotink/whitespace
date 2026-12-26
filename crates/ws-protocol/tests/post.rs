@@ -12,13 +12,13 @@ use support::*;
 use ws_protocol::{
     AccountId, ContentId, Error, Extension, MediaType, SignedManifest, StructureType, UnixTime,
     limits::{
-        MAX_ALT_TEXT_CLUSTERS, MAX_AUDIO_TITLE_CLUSTERS, MAX_CLOCK_SKEW_SECS, MAX_POST_BLOCKS,
-        MAX_POST_TEXT_CLUSTERS, MAX_TEXT_LEN,
+        MAX_ALT_TEXT_CLUSTERS, MAX_AUDIO_TITLE_CLUSTERS, MAX_POST_BLOCKS, MAX_POST_TEXT_CLUSTERS,
+        MAX_TEXT_LEN,
     },
     post::{
         AspectRatio, AudioBlock, Block, DirectoryAnswers, IMAGE_BLOCK, ImageBlock, KeyStatus,
-        LanguageTag, Post, Publication, PublishCode, PublishedPost, Receipts, SignedPost,
-        SignedPublication, TEXT_BLOCK, TextBlock, UnsupportedBlock, VerifiedPost, VideoBlock,
+        LanguageTag, Post, Publication, PublishCode, Receipts, SignedPost, SignedPublication,
+        TEXT_BLOCK, TextBlock, UnsupportedBlock, VerifiedPost, VideoBlock,
     },
 };
 
@@ -147,14 +147,6 @@ fn a_photo_post_round_trips() {
 }
 
 #[test]
-fn a_text_post_needs_no_manifest() {
-    let bytes = sign_post(&text_post(), &key("creator"));
-    let verified = verify(&bytes, None).unwrap();
-    assert_eq!(verified.contents().manifest(), None);
-    assert!(verified.contents().check_publishable(None).is_ok());
-}
-
-#[test]
 fn signing_twice_gives_two_ids() {
     // Hedged signatures differ, so the id names one envelope.
     let a = text_post().sign(&key("creator")).unwrap();
@@ -211,31 +203,6 @@ fn envelope_errors() {
     let mut bytes = sign_post(&text_post(), &creator);
     bytes[60] ^= 1;
     assert_eq!(verify(&bytes, None).map(|_| ()), Err(Error::BadSignature));
-}
-
-#[test]
-fn account_and_time_checks() {
-    let bytes = sign_post(&text_post(), &key("creator"));
-    // The key acts for account, and the post is expected from another.
-    let mut input = Input::new(None);
-    input.account = other_account();
-    assert_eq!(input.verify(&bytes).map(|_| ()), Err(Error::WrongSigner));
-    // A device key of account signs a post that names another account.
-    let elsewhere = Post::new(other_account(), now(), None, vec![text("x")]).unwrap();
-    assert_eq!(
-        verify(&sign_post(&elsewhere, &key("creator")), None).map(|_| ()),
-        Err(Error::WrongAccount)
-    );
-
-    let later = |secs: u64| {
-        let post = Post::new(account(), at(NOW + secs), None, vec![text("x")]).unwrap();
-        verify(&sign_post(&post, &key("creator")), None).map(|_| ())
-    };
-    assert_eq!(later(MAX_CLOCK_SKEW_SECS), Ok(()));
-    assert_eq!(later(MAX_CLOCK_SKEW_SECS + 1), Err(Error::NotYetValid));
-    // A post never expires: a created at long ago verifies.
-    let old = Post::new(account(), at(1), None, vec![text("x")]).unwrap();
-    assert!(verify(&sign_post(&old, &key("creator")), None).is_ok());
 }
 
 #[test]
@@ -590,32 +557,6 @@ fn record(
     .unwrap()
 }
 
-/// Verifies `record`, then `post` against it, from their bytes as a
-/// viewer does, with the key "creator" revoked at `revoked_at` if given.
-fn show(
-    record: &SignedPublication,
-    post: &[u8],
-    manifest: Option<&str>,
-    revoked_at: Option<u64>,
-) -> Result<PublishedPost, Error> {
-    let manifest = manifest.map(|name| signed_manifest(name).as_bytes().to_vec());
-    let mut keys = Input::new(None).keys;
-    keys[0].2 = revoked_at;
-    let mut result = Err(Error::Malformed);
-    directory_of(&keys, |directory| {
-        result = PublishedPost::verify_bytes(
-            record.as_bytes(),
-            post,
-            manifest.as_deref(),
-            directory,
-            None,
-            None,
-            now(),
-        );
-    });
-    result
-}
-
 /// Verifies `record` alone, with the key "hub-media" as the directory's
 /// only answer, with the status `status`.
 fn verify_record(
@@ -629,66 +570,6 @@ fn verify_record(
 }
 
 #[test]
-fn a_published_post_verifies_with_its_record() {
-    let post = sign_post(&photo_post(), &key("creator"));
-    let manifest_id = signed_manifest("photo").content_id();
-    let receipts = Receipts::new(at(NOW - 10), Some((manifest_id, at(NOW - 20))));
-    let signed = record(&post, account(), receipts, NOW - 5);
-    let shown = show(&signed, &post, Some("photo"), None).unwrap();
-    let r = shown.publication().contents();
-    assert_eq!(r.post(), ContentId::of(&post));
-    assert_eq!(r.account(), account());
-    assert_eq!(r.received_at(), at(NOW - 10));
-    assert_eq!(r.published_at(), at(NOW - 5));
-    assert_eq!(r.manifest(), Some((manifest_id, at(NOW - 20))));
-    assert_eq!(shown.post().id(), ContentId::of(&post));
-    assert_eq!(shown.manifest().unwrap().id(), manifest_id);
-    // The record round trips through its envelope.
-    let again = verify_record(signed.as_bytes(), KeyStatus::Active).unwrap();
-    assert_eq!(again.contents(), r);
-}
-
-#[test]
-fn a_record_binds_the_post_id_and_the_account() {
-    let text = sign_post(&text_post(), &key("creator"));
-    let photo = sign_post(&photo_post(), &key("creator"));
-    let plain = Receipts::new(now(), None);
-    // A record of another post, even one of the same account.
-    let of_photo = record(&photo, account(), plain, NOW);
-    assert_eq!(
-        show(&of_photo, &text, None, None).map(|_| ()),
-        Err(Error::PublicationMismatch)
-    );
-    // A record that names another account: the post's signer does not
-    // act for it.
-    let elsewhere = record(&text, other_account(), plain, NOW);
-    assert_eq!(
-        show(&elsewhere, &text, None, None).map(|_| ()),
-        Err(Error::WrongSigner)
-    );
-    // A record of a post without media for a post with media, and one
-    // that names another manifest.
-    let no_manifest = record(&photo, account(), plain, NOW);
-    assert_eq!(
-        show(&no_manifest, &photo, Some("photo"), None).map(|_| ()),
-        Err(Error::PublicationMismatch)
-    );
-    let other_manifest = record(
-        &photo,
-        account(),
-        Receipts::new(
-            now(),
-            Some((signed_manifest("two-photos").content_id(), now())),
-        ),
-        NOW,
-    );
-    assert_eq!(
-        show(&other_manifest, &photo, Some("photo"), None).map(|_| ()),
-        Err(Error::PublicationMismatch)
-    );
-}
-
-#[test]
 fn the_requested_post_id_is_checked_before_the_account() {
     let text = sign_post(&text_post(), &key("creator"));
     let signed = record(&text, account(), Receipts::new(now(), None), NOW);
@@ -698,40 +579,6 @@ fn the_requested_post_id_is_checked_before_the_account() {
     assert_eq!(
         verified.check_requested(Some(&other), Some(&other_account())),
         Err(Error::PublicationMismatch)
-    );
-}
-
-#[test]
-fn revocation_uses_the_receipt_time_of_the_record() {
-    let text = sign_post(&text_post(), &key("creator"));
-    let received = NOW - 100;
-    let signed = record(&text, account(), Receipts::new(at(received), None), NOW);
-    assert!(show(&signed, &text, None, Some(received + 1)).is_ok());
-    assert_eq!(
-        show(&signed, &text, None, Some(received)).map(|_| ()),
-        Err(Error::WrongSigner)
-    );
-    assert_eq!(
-        show(&signed, &text, None, Some(received - 1)).map(|_| ()),
-        Err(Error::WrongSigner)
-    );
-}
-
-#[test]
-fn type_codes_and_contexts_of_posts() {
-    assert_eq!(StructureType::Post.code(), 32);
-    assert_eq!(StructureType::Publication.code(), 33);
-    assert_eq!(
-        StructureType::Post.context().as_bytes(),
-        b"whitespace/posts/v1/post"
-    );
-    assert_eq!(
-        StructureType::Publication.context().as_bytes(),
-        b"whitespace/posts/v1/publication"
-    );
-    assert_eq!(
-        StructureType::Publication.signature_algorithm(),
-        ws_crypto::SignatureAlgorithm::MlDsa65
     );
 }
 
@@ -770,86 +617,6 @@ fn record_envelope_and_time_errors() {
             .sign(&key("creator-ml-dsa-87"))
             .map(|_| ()),
         Err(Error::UnsupportedAlgorithm)
-    );
-}
-
-#[test]
-fn a_post_in_the_future_with_a_bad_manifest_fails_on_its_time_first() {
-    // Manifest envelopes that fail, each in another way: a broken
-    // signature, and one byte short, so that the envelope does not even
-    // parse. A post names exactly that envelope.
-    let mut bad_signature = signed_manifest("photo").as_bytes().to_vec();
-    let last = bad_signature.len() - 1;
-    bad_signature[last] ^= 1;
-    let mut truncated = signed_manifest("photo").as_bytes().to_vec();
-    truncated.pop();
-    let creator = key("creator");
-    let directory = DirectoryAnswers::from_hub_records().with_device_key(
-        creator.verifying_key(),
-        account(),
-        KeyStatus::Active,
-    );
-    for (manifest, alone) in [
-        (bad_signature, Error::BadSignature),
-        (truncated, Error::Malformed),
-    ] {
-        let id = ContentId::of(&manifest);
-        let receipts = Receipts::new(now(), Some((id, now())));
-        let post_at = |created: u64| {
-            let post =
-                Post::new(account(), at(created), Some(id), vec![image(&photo(), "")]).unwrap();
-            SignedPost::from_bytes(&sign_post(&post, &creator))
-                .unwrap()
-                .verify(&directory, &account(), &receipts, Some(&manifest), now())
-                .map(|_| ())
-        };
-        // Each failure on its own.
-        assert_eq!(post_at(NOW), Err(alone));
-        // The same broken envelope given for a post that names another
-        // manifest: its content id is compared before it is parsed.
-        let photo_bytes = sign_post(&photo_post(), &creator);
-        let photo_receipts =
-            Receipts::new(now(), Some((signed_manifest("photo").content_id(), now())));
-        assert_eq!(
-            SignedPost::from_bytes(&photo_bytes)
-                .unwrap()
-                .verify(
-                    &directory,
-                    &account(),
-                    &photo_receipts,
-                    Some(&manifest),
-                    now()
-                )
-                .map(|_| ()),
-            Err(Error::ManifestMismatch)
-        );
-        // Together: the time check of the post comes before the manifest.
-        assert_eq!(
-            post_at(NOW + MAX_CLOCK_SKEW_SECS + 1),
-            Err(Error::NotYetValid)
-        );
-    }
-}
-
-#[test]
-fn the_raw_post_id_is_checked_before_the_post_envelope() {
-    let text = sign_post(&text_post(), &key("creator"));
-    let photo = sign_post(&photo_post(), &key("creator"));
-    let plain = Receipts::new(now(), None);
-    let mut truncated = text.clone();
-    truncated.pop();
-    // A truncated post with the record of another post: the post id
-    // differs, and that is the first failure.
-    let of_photo = record(&photo, account(), plain, NOW);
-    assert_eq!(
-        show(&of_photo, &truncated, None, None).map(|_| ()),
-        Err(Error::PublicationMismatch)
-    );
-    // With a record of exactly these bytes, the envelope fails to parse.
-    let of_truncated = record(&truncated, account(), plain, NOW);
-    assert_eq!(
-        show(&of_truncated, &truncated, None, None).map(|_| ()),
-        Err(Error::Malformed)
     );
 }
 

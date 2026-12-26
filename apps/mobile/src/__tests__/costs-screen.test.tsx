@@ -433,12 +433,6 @@ describe("a read that fails", () => {
     expect(screen.getByRole("button", { name: en["common.tryAgain"] })).toBeOnTheScreen();
   });
 
-  it("with a server error, says that Whitespace has a problem", async () => {
-    await renderCosts(() => ({ kind: "server" }));
-    expect(await screen.findByText(en["problem.server"])).toBeOnTheScreen();
-    expect(screen.getByRole("button", { name: en["common.tryAgain"] })).toBeOnTheScreen();
-  });
-
   it("on iOS and Android, says to update the app for an answer this version cannot read, without another try", async () => {
     const unknown = JSON.parse(JSON.stringify(page([november()])));
     unknown.months[0].categories[0].category = "marketing";

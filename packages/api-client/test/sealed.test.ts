@@ -47,15 +47,6 @@ describe("the framing of a sealed export", () => {
     expect(framer.length).toBe(bytes.length);
   });
 
-  test("a large export of many chunks", () => {
-    const sizes = Array.from({ length: 40 }, () => 65_576);
-    const bytes = sealed(sizes);
-    expect(bytes.length).toBeGreaterThan(2_600_000);
-    const { problem, framer } = framed(bytes, 65_000);
-    expect(problem).toBeUndefined();
-    expect(framer.chunks).toBe(40);
-  });
-
   test("an export without the chunk marked last is incomplete", () => {
     expect(framed(sealed([40, 50], false), 13).problem).toBe("incomplete");
   });

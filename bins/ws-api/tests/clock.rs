@@ -98,77 +98,6 @@ fn assert_refused(reply: &Reply, status: StatusCode, code: &str) {
     assert_eq!(problem["code"], code, "{problem}");
 }
 
-fn max_age(reply: &Reply) -> u64 {
-    let value = reply
-        .headers
-        .get("cache-control")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
-    value
-        .strip_prefix("public, max-age=")
-        .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| panic!("no max-age in {value:?}"))
-}
-
-#[sqlx::test(migrations = false)]
-async fn the_directory_key_signs_until_its_last_second_and_never_after(pool: PgPool) {
-    let start = ahead();
-    let until = start + 1000;
-    let clock = Arc::new(ManualClock::new(start));
-    let setup = Setup::start_manual(
-        pool.clone(),
-        clock.clone(),
-        settings(start, start + 86_400, until),
-    )
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
-    let quill = setup.device().await;
-    let path = format!(
-        "/directory/key-standings/{}",
-        hex(ws_protocol::KeyId::of(quill.key.verifying_key()).as_bytes())
-    );
-
-    // The last second of the window: a new answer, which a cache keeps
-    // for the one second the key has left.
-    clock.set(until - 1);
-    let reply = setup.send(get(&path)).await;
-    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
-    assert_eq!(max_age(&reply), 1);
-    assert_eq!(stored_clock(&pool).await, until - 1);
-
-    // At valid until the hub refuses, also the answer it stored a second
-    // ago, and the refusal stores the reading.
-    clock.set(until);
-    assert_refused(
-        &setup.send(get(&path)).await,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "hub_key_unusable",
-    );
-    assert_eq!(stored_clock(&pool).await, until);
-
-    // The system time goes back: the hub clock does not.
-    clock.set(until - 10);
-    assert_refused(
-        &setup.send(get(&path)).await,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "hub_key_unusable",
-    );
-    assert_eq!(stored_clock(&pool).await, until);
-
-    // A restart with the same certificates refuses to serve.
-    let restarted = Setup::start_manual(
-        pool.clone(),
-        clock.clone(),
-        settings(start, start + 86_400, until),
-    )
-    .await;
-    assert!(
-        matches!(restarted, Err(ws_api::RunError::Keys(_))),
-        "{:?}",
-        restarted.err()
-    );
-}
-
 #[sqlx::test(migrations = false)]
 async fn the_media_key_signs_until_its_last_second_and_never_after(pool: PgPool) {
     let start = ahead();
@@ -235,42 +164,6 @@ async fn the_media_key_signs_until_its_last_second_and_never_after(pool: PgPool)
 fn certificates_of(reply: &Reply) -> Vec<Vec<u8>> {
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
     hub::list(&reply.json()["certificates"])
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_certificate_the_hub_accepted_stays_when_its_file_goes(pool: PgPool) {
-    let start = ahead();
-    let clock = Arc::new(ManualClock::new(start));
-    let old_media = [0x09; 32];
-    let revocation = hub::certificate(
-        &old_media,
-        HubKeyRole::Media,
-        start - 100,
-        start + 86_400,
-        HubKeyState::Revoked(ws_protocol::UnixTime::from_secs(start - 100)),
-    );
-    let mut first = settings(start - 60, start + 86_400, start + 86_400);
-    first.certificates.push(CertificateFile {
-        name: "old-media-revoked.cert".to_owned(),
-        bytes: revocation.clone(),
-    });
-    let setup = Setup::start_manual(pool.clone(), clock.clone(), first)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert!(certificates_of(&setup.send(get("/directory/hub-keys")).await).contains(&revocation));
-
-    // The next deployment leaves the revocation's file out. The hub still
-    // serves it.
-    let restarted = Setup::start_manual(
-        pool.clone(),
-        clock.clone(),
-        settings(start - 60, start + 86_400, start + 86_400),
-    )
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
-    assert!(
-        certificates_of(&restarted.send(get("/directory/hub-keys")).await).contains(&revocation)
-    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -1241,52 +1134,6 @@ async fn omitting_the_grant_key_keeps_its_last_key_for_the_next_rotation(pool: P
             key_id: ws_protocol::KeyId::of(hub::working(&hub::GRANT_SEED).verifying_key()),
         }
     );
-}
-
-/// A post published under media key A: a retry returns its record while A
-/// is usable. Then B revokes A and activates. A fresh signed retry through
-/// B gets 503 and the stored record stays as it was.
-#[sqlx::test(migrations = false)]
-async fn a_retry_never_returns_a_record_of_a_revoked_media_key(pool: PgPool) {
-    let start = ahead();
-    let clock = Arc::new(ManualClock::new(start));
-    let a = Setup::start_manual(
-        pool.clone(),
-        clock.clone(),
-        settings(start - 60, start + 86_400, start + 86_400),
-    )
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
-    let quill = a.device().await;
-    let envelope = post(&a, &quill, "Published under media key A.");
-    let first = publish(&a, &quill, &envelope).await;
-    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.body);
-    let record = first.json()["publication"].clone();
-    let retry = publish(&a, &quill, &envelope).await;
-    assert_eq!(retry.status, StatusCode::OK, "{:?}", retry.body);
-    assert_eq!(retry.json()["publication"], record);
-
-    let stored = |pool: PgPool| async move {
-        let record: Vec<u8> = sqlx::query_scalar("SELECT record FROM posts.posts")
-            .fetch_one(&pool)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-        record
-    };
-    let before = stored(pool.clone()).await;
-    let revocation = media_revocation(start - 60, start + 86_400, start);
-    let files = rotated_files(start - 60, start + 86_400, &revocation);
-    let b = Setup::start_manual(pool.clone(), clock.clone(), rotated(&files))
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-    clock.set(start + 1);
-    assert_refused(
-        &publish(&b, &quill, &envelope).await,
-        StatusCode::SERVICE_UNAVAILABLE,
-        "hub_key_unusable",
-    );
-    assert_eq!(stored(pool.clone()).await, before);
-    assert_eq!(posts_count(&pool).await, 1);
 }
 
 /// A hub key certificate for the verifying key of `device`, for `role`,

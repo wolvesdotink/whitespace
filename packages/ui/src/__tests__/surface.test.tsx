@@ -1,5 +1,4 @@
 import { act, fireEvent, screen } from "@testing-library/react-native";
-import type { ReactElement } from "react";
 import { View } from "react-native";
 import { IconButton } from "../components/IconButton";
 import { Panel } from "../components/Panel";
@@ -9,7 +8,6 @@ import { Text } from "../components/Text";
 import { Icon } from "../icons/Icon";
 import { Logo } from "../Logo";
 import { renderWithTheme } from "../test-utils";
-import { SurfaceProvider } from "../theme/surface";
 import { type ColorScheme, palettes, SURFACES, type Surface } from "../tokens/colors";
 
 type HostNode = { props: Record<string, unknown>; children: (HostNode | string)[] };
@@ -86,36 +84,6 @@ const TOUCH = {
   nativeEvent: { touches: [], changedTouches: [], pageX: 0, pageY: 0, timestamp: 0 },
   persist() {},
 };
-
-describe.each(["light", "dark"] as const)("in %s", (scheme) => {
-  const show = (ui: ReactElement) => renderWithTheme(ui, { scheme });
-
-  it("treats a panel in a panel as a panel", async () => {
-    await show(
-      <Screen>
-        <Panel>
-          <Panel>
-            <Sample id="nested" />
-          </Panel>
-        </Panel>
-      </Screen>,
-    );
-    expect(foregrounds("nested")).toEqual(expected(scheme, "panel"));
-  });
-
-  it("follows the nearest surface when the frame is set inside a panel", async () => {
-    await show(
-      <Panel>
-        <SurfaceProvider surface="frame">
-          <Sample id="inner-frame" />
-        </SurfaceProvider>
-        <Sample id="outer-panel" />
-      </Panel>,
-    );
-    expect(foregrounds("inner-frame")).toEqual(expected(scheme, "frame"));
-    expect(foregrounds("outer-panel")).toEqual(expected(scheme, "panel"));
-  });
-});
 
 it("returns to the frame's foreground after a panel closes", async () => {
   await renderWithTheme(

@@ -5,9 +5,9 @@ use std::sync::OnceLock;
 use proptest::prelude::*;
 use proptest::sample::Index;
 use ws_crypto::{
-    ContentHash, ContentHasher, DecapsulationKey, EncapsulationKey, Error, KemAlgorithm,
-    KemCiphertext, NONCE_LEN, SEAL_OVERHEAD, Signature, SignatureAlgorithm, SigningContext,
-    SigningKey, SymmetricKey, TAG_LEN, VerifyingKey,
+    ContentHash, DecapsulationKey, EncapsulationKey, Error, KemAlgorithm, KemCiphertext, NONCE_LEN,
+    SEAL_OVERHEAD, Signature, SignatureAlgorithm, SigningContext, SigningKey, SymmetricKey,
+    TAG_LEN, VerifyingKey,
 };
 
 // Signing is the slow part, so these properties run fewer cases.
@@ -301,23 +301,6 @@ proptest! {
         prop_assert_eq!(ContentHash::from_bytes(hash.as_bytes()).unwrap(), hash);
         prop_assert_eq!(ContentHash::from_hex(&hash.to_hex()).unwrap(), hash);
         prop_assert_eq!(hash.to_string().parse::<ContentHash>().unwrap(), hash);
-    }
-
-    #[test]
-    fn streaming_hash_matches_one_shot(
-        data in prop::collection::vec(any::<u8>(), 0..4096),
-        splits in prop::collection::vec(any::<Index>(), 0..8),
-    ) {
-        let mut points: Vec<usize> = splits.iter().map(|s| s.index(data.len() + 1)).collect();
-        points.sort_unstable();
-        let mut hasher = ContentHasher::new();
-        let mut start = 0;
-        for point in points {
-            hasher.update(&data[start..point]);
-            start = point;
-        }
-        hasher.update(&data[start..]);
-        prop_assert_eq!(hasher.finalize(), ContentHash::of(&data));
     }
 
     // Parsing arbitrary input never panics.

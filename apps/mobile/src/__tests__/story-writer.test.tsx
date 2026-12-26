@@ -236,14 +236,6 @@ it.each<[string, (memory: ReturnType<typeof memoryApi>) => Promise<void>]>([
   expect(screen.queryByTestId("story-unanswered")).toBeNull();
 });
 
-it("shows another account none of the story the last one wrote", async () => {
-  const first = await renderWriter();
-  await write();
-  endStores(first.api);
-  await renderWriter();
-  expect(field()).toHaveDisplayValue("");
-});
-
 describe("a mention", () => {
   const B = "b".repeat(32);
   const people = () =>

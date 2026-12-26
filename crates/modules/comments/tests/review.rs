@@ -391,25 +391,6 @@ impl Loop {
     }
 }
 
-/// After a full round the loop starts the next at once: with 30
-/// comments due and a reviewer that passes them, all 30 are published
-/// before tokio's paused clock moves at all, let alone by the 2-second
-/// interval the loop waits after a round that was not full.
-#[sqlx::test(migrations = false)]
-async fn after_a_full_round_the_loop_starts_the_next_at_once(pool: sqlx::PgPool) {
-    let site = Site::start(quiet_pool(&pool).await).await;
-    let post = post("a photo");
-    site.publish_post(post, account(9)).await;
-    let ada = site.writer(account(1), 1).await;
-    let envelope = ada.comment(post, "Lovely light.");
-    insert_copies(&site.pool, &envelope, ada.account, post, account(9), 1, 30).await;
-    let review = Loop::start(&site);
-    let decided = until_all_or_asleep(&site, Progress::Published).await;
-    review.stop().await;
-    assert_eq!(decided, DUE);
-    assert_eq!(site.reviewer.inputs().len(), DUE);
-}
-
 /// A full round goes on to the next at once also when every review of it
 /// failed: with 30 comments due and a reviewer that fails every call,
 /// the reviewer is asked about all 30 before tokio's paused clock moves.

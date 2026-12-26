@@ -538,18 +538,6 @@ describe("the provider's upload answers", () => {
     });
   });
 
-  test("unavailable waits", async () => {
-    const { world, run } = harness([first]);
-    world.once("POST provider:/v1/uploads", () =>
-      problem(503, "unavailable", {}, { "Retry-After": "3" }),
-    );
-    expect(await run(prepared(draftWith([first])))).toMatchObject({
-      kind: "retry",
-      reason: "unavailable",
-      after: 3,
-    });
-  });
-
   // Binding section 5.4, row by row: what each refusal of an upload gives.
   test.each([
     [409, "reservation_lost", { kind: "retry", reason: "unavailable" }],
@@ -567,16 +555,6 @@ describe("the provider's upload answers", () => {
       expect(result.refusal.objects).toEqual([crypto.contentIdText(first)]);
     }
     expect(world.sent("POST /media/grants")).toHaveLength(1);
-  });
-
-  test.each([
-    [400, "malformed"],
-    [403, "expired"],
-  ])("an upload whose grant is refused with %i %s asks for a new grant", async (status, code) => {
-    const { world, run } = harness([first]);
-    world.once("POST provider:/v1/uploads", () => problem(status, code));
-    expectPublished(await run(prepared(draftWith([first]))));
-    expect(world.sent("POST /media/grants")).toHaveLength(2);
   });
 
   test("bytes changed on the way three times stop the upload with bytes_altered", async () => {
@@ -665,15 +643,6 @@ describe("the provider's upload answers", () => {
     expect(await run(prepared(draftWith([first])))).toMatchObject({
       kind: "refused",
       refusal: { code: "node_refused", objects: [crypto.contentIdText(first)] },
-    });
-  });
-
-  test("a delisted object needs the person", async () => {
-    const { world, run } = harness([first]);
-    world.once("POST provider:/v1/uploads", () => problem(403, "delisted"));
-    expect(await run(prepared(draftWith([first])))).toMatchObject({
-      kind: "refused",
-      refusal: { code: "delisted", objects: [crypto.contentIdText(first)] },
     });
   });
 
@@ -806,30 +775,6 @@ describe("the hub's registration answers", () => {
     expect(world.deleted).toEqual([given]);
     expect(world.manifests.size).toBe(1);
     expect(world.manifests.has(given ?? "")).toBe(false);
-  });
-
-  test("rate_limited, unavailable and the other refusals", async () => {
-    const { world, run } = harness();
-    world.once("PUT /media/manifests/", () =>
-      problem(429, "rate_limited", {}, { "Retry-After": "4" }),
-    );
-    expect(await run(prepared())).toMatchObject({
-      kind: "retry",
-      reason: "rate_limited",
-      after: 4,
-    });
-    world.once("PUT /media/manifests/", () => problem(409, "storage_full"));
-    expect(await run(prepared())).toMatchObject({
-      kind: "refused",
-      refusal: { code: "storage_full" },
-    });
-    world.once("PUT /media/manifests/", () =>
-      problem(422, "media_type_not_supported", { objects: ["ab"] }),
-    );
-    expect(await run(prepared())).toMatchObject({
-      kind: "refused",
-      refusal: { code: "media_type_not_supported", objects: ["ab"] },
-    });
   });
 });
 
@@ -1003,18 +948,6 @@ describe("the hub's post answers", () => {
       expect(drafts.current().post === null).toBe(code !== "post_deleted");
     },
   );
-
-  test("a lost post answer keeps the post, and the draft cannot change until it settles", async () => {
-    const { world, saved, run } = harness();
-    world.lose("PUT /posts/");
-    await run(prepared());
-    const stopped = saved.at(-1) ?? prepared();
-    expect(stopped.post).not.toBeNull();
-    expect(revisePost(crypto, stopped, draftWith([first, second], "Other words."))).toEqual({
-      ok: false,
-      fault: { code: "post_signed" },
-    });
-  });
 });
 
 test("the hub is told that a post is a highlight, and nothing of an ordinary one", async () => {

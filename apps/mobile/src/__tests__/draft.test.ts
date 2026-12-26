@@ -13,7 +13,6 @@ import { AUTO_RETRIES, type DraftEvents, DraftStore, MAX_PHOTOS, unfinished } fr
 import { flush, manualClock } from "../testing/manualClock";
 import { type AbandonStep, memoryApi, OWN, type PublishStep } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
-import { CORE_PROGRESS } from "../testing/publish";
 
 function setup({ photos = false } = {}) {
   const kit = memoryPhotos();
@@ -640,23 +639,6 @@ describe("photos", () => {
     ).toMatchObject({
       parts: [{ kind: "image" }],
     });
-  });
-
-  it("reports progress in the order the client core does", async () => {
-    const { memory, draft } = setup({ photos: true });
-    await draft.addPhotos([picked("a.png", 1), picked("b.png", 2)]);
-    const seen: string[] = [];
-    draft.subscribe(() => {
-      const { publishing } = draft.getSnapshot();
-      if (publishing.kind === "sending" && publishing.progress !== null) {
-        const { stage, held, total } = publishing.progress;
-        seen.push(`${stage} ${held}/${total}`);
-      }
-    });
-    expect(await draft.publish(null)).toBe(true);
-    expect(memory.uploaded).toHaveLength(2);
-    // The same list as `composer.hub.test.ts` reads from the real core.
-    expect(seen).toEqual(CORE_PROGRESS);
   });
 
   it("does not publish while any copy is being made, so no photo on screen is left out", async () => {

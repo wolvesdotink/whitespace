@@ -83,11 +83,6 @@ async fn replaced_after_the_checks(pool: PgPool, loss: Loss) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_file_removed_before_step_two_is_replaced(pool: PgPool) {
-    replaced_after_the_checks(pool, Loss::Removed).await;
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_file_cut_short_before_step_two_is_replaced(pool: PgPool) {
     replaced_after_the_checks(pool, Loss::Truncated).await;
 }

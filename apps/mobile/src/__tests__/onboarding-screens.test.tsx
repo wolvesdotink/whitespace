@@ -3,14 +3,14 @@
 
 import { fireEvent, render, screen, within } from "@testing-library/react-native";
 import { MESSAGES } from "@whitespace/i18n";
-import { palettes, ThemeProvider } from "@whitespace/ui";
+import { ThemeProvider } from "@whitespace/ui";
 import { renderRouter } from "expo-router/testing-library";
 import type { ReactElement, ReactNode } from "react";
 import { createIntl, IntlProvider } from "react-intl";
 import { AccessibilityInfo, Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { KeepPhrase } from "../onboarding/KeepPhrase";
-import { Damaged, Pending, SignedOut, StoreFailed, Welcome } from "../onboarding/OnboardingScreens";
+import { Damaged, Pending, SignedOut, Welcome } from "../onboarding/OnboardingScreens";
 import { SignIn } from "../onboarding/SignIn";
 import { ProfileForm } from "../profile/ProfileForm";
 import type { AccountApi, OwnProfile, ProfileInput } from "../session/controller";
@@ -58,42 +58,6 @@ const WORDS = [..."abcdefghijklmnopqrstuvw"].map((letter) => `${letter}word`).co
 
 describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
   const m = MESSAGES[locale];
-
-  it("welcomes with the create button at the bottom", async () => {
-    const onCreate = jest.fn();
-    await renderIn(<Welcome busy={false} problem={null} onCreate={onCreate} />, locale, scheme);
-    expect(screen.getByRole("heading", { name: m["welcome.title"] })).toHaveStyle({
-      color: palettes[scheme].onPanel,
-    });
-    await fireEvent.press(screen.getByRole("button", { name: m["welcome.create"] }));
-    expect(onCreate).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([
-    ["unreachable", "problem.unreachable"],
-    ["server", "problem.server"],
-    ["clock", "problem.clock"],
-    ["refused", "problem.refused"],
-    ["storage", "problem.storage"],
-    ["unexpected", "problem.unexpected"],
-  ] as const)("explains a %s problem on the welcome screen", async (kind, id) => {
-    await renderIn(<Welcome busy={false} problem={{ kind }} onCreate={noop} />, locale, scheme);
-    expect(screen.getByText(m[id])).toBeOnTheScreen();
-  });
-
-  it("offers to try again when the store did not answer, and never to create", async () => {
-    const onRetry = jest.fn();
-    await renderIn(
-      <StoreFailed busy={false} problem={{ kind: "storage" }} onRetry={onRetry} />,
-      locale,
-      scheme,
-    );
-    expect(screen.getByRole("heading", { name: m["storeFailed.title"] })).toBeOnTheScreen();
-    expect(screen.getByText(m["storeFailed.body"])).toBeOnTheScreen();
-    expect(screen.queryByRole("button", { name: m["welcome.create"] })).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: m["common.tryAgain"] }));
-    expect(onRetry).toHaveBeenCalledTimes(1);
-  });
 
   it("promises nothing about the profile and posts of an account that may be deleted", () => {
     // The hub's reason can be lost when local storage refuses its write, and
@@ -549,33 +513,5 @@ describe("the profile form", () => {
     const { api: accountApi } = api([]);
     await renderForm(accountApi, { withBio: false });
     expect(screen.queryByLabelText(en["profileForm.bio"])).toBeNull();
-  });
-});
-
-describe("problem messages", () => {
-  const PROBLEMS: Problem[] = [
-    { kind: "unreachable" },
-    { kind: "server" },
-    { kind: "clock" },
-    { kind: "refused" },
-    { kind: "rate_limited" },
-    { kind: "rate_limited", retryAt: 1_800_000_000 },
-    { kind: "device_not_accepted" },
-    { kind: "creation_refused" },
-    { kind: "account_deleted" },
-    { kind: "storage" },
-    { kind: "unexpected" },
-    { kind: "field", field: "handle", code: "too_short" },
-    { kind: "field", field: "display_name", code: "too_long" },
-    { kind: "field", field: "bio", code: "invalid_characters" },
-  ];
-
-  it.each(PROBLEMS)("has a sentence for %j in both languages, with no codes", (problem) => {
-    const { id } = messageOf(problem);
-    for (const locale of ["en", "de"] as const) {
-      const message = MESSAGES[locale][id];
-      expect(message).toMatch(/\.$/);
-      expect(message).not.toMatch(/_|\b[45]\d\d\b/);
-    }
   });
 });

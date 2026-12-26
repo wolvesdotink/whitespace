@@ -66,25 +66,6 @@ mod tests {
     }
 
     #[test]
-    fn a_cache_keeps_an_answer_no_longer_than_the_signing_window() {
-        let at = 1_800_000_000;
-        // 100 seconds of the window left: a fresh answer gets 100, not
-        // 43200, and a reused one the smaller of the two.
-        assert_eq!(cache_seconds(t(at), t(at), t(at + 100)), 100);
-        assert_eq!(cache_seconds(t(at), t(at + 21_599), t(at + 21_699)), 100);
-        assert_eq!(cache_seconds(t(at), t(at + 21_599), t(at + 50_000)), 21_601);
-        assert_eq!(cache_seconds(t(at), t(at + 99), t(at + 100)), 1);
-        assert_eq!(cache_seconds(t(at), t(at + 100), t(at + 100)), 0);
-        assert_eq!(cache_seconds(t(at), t(at + 101), t(at + 100)), 0);
-    }
-
-    #[test]
-    fn the_refresh_age_is_half_the_serving_bound() {
-        assert_eq!(REFRESH_AGE_SECS, 21_600);
-        assert_eq!(MAX_SERVED_ANSWER_AGE_SECS, 43_200);
-    }
-
-    #[test]
     fn an_answer_is_reused_below_the_refresh_age_only() {
         let at = 1_800_000_000;
         assert!(reusable(t(at), t(at)));

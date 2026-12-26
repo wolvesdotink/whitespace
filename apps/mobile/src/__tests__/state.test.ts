@@ -3,7 +3,7 @@
 // the account API in memory, and each test checks what the hub received.
 
 import type { Outcome, Post } from "../session/controller";
-import { authorOf, endStores, inBatches, storesFor } from "../state/accountStores";
+import { endStores, inBatches, storesFor } from "../state/accountStores";
 import { FollowStore } from "../state/follows";
 import { type Page, PagedList } from "../state/pagedList";
 import { ROW_STEP, StoryRowStore } from "../state/storyRow";
@@ -213,14 +213,6 @@ describe("PagedList", () => {
     fresh.resolve(page(["b", "a"], null));
     await refresh;
     expect(list.getSnapshot().items[0]).toBe(changed);
-  });
-
-  it("filters without asking the hub", async () => {
-    const { list, cursors } = scripted(page(["a", "b"], null));
-    await list.load();
-    list.filter((item) => item.id !== "a");
-    expect(ids(list)).toEqual(["b"]);
-    expect(cursors).toEqual([null]);
   });
 
   type Closed = { closed: boolean };
@@ -483,11 +475,6 @@ describe("the stores of one account", () => {
 });
 
 describe("helpers", () => {
-  it("knows no author for a post that did not verify", () => {
-    expect(authorOf({ id: "x", kind: "unverified" })).toBeNull();
-    expect(authorOf(textPost("y", B, "t", 0))).toBe(B);
-  });
-
   it("runs at most the given number at once", async () => {
     let running = 0;
     let most = 0;

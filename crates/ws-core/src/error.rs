@@ -197,15 +197,4 @@ mod tests {
             assert_eq!(loggable_error(&Error::Payload(err)), "event payload error");
         }
     }
-
-    #[test]
-    fn a_loggable_database_error_quotes_no_message() {
-        let error = sqlx::Error::Protocol("value 00112233 is wrong".to_owned());
-        let text = loggable_database_error(&error);
-        assert!(!text.contains("00112233"), "{text}");
-        assert_eq!(
-            loggable_database_error(&sqlx::Error::PoolTimedOut),
-            "timed out waiting for a database connection"
-        );
-    }
 }

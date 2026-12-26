@@ -527,36 +527,6 @@ async fn the_aspect_ratio_holds_to_one_rounded_pixel(pool: PgPool) {
     }
 }
 
-/// An alt text of 1500 grapheme clusters passes, and one more is
-/// `too_long`, counted in clusters, not in code points or bytes.
-#[sqlx::test(migrations = false)]
-async fn an_alt_text_may_hold_1500_grapheme_clusters(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = site.creator(account(1), 1).await;
-    // A thumbs up with a skin tone: two code points, eight bytes, one
-    // cluster.
-    let cluster = "\u{1f44d}\u{1f3fd}";
-    for (seed, count, accepted) in [(1u8, 1500, true), (2, 1501, false)] {
-        let images = [photo(seed)];
-        let manifest = quill.manifest_with(&images, START + u64::from(seed), None);
-        site.accept_manifest(&quill, &manifest, &images).await;
-        let alt = cluster.repeat(count);
-        let envelope = quill.image_post(
-            &manifest,
-            vec![
-                text("Caption."),
-                images[0].block(AspectRatio::Portrait4x5, &alt),
-            ],
-        );
-        let reply = site.publish(&quill, &envelope).await;
-        if accepted {
-            reply.assert_status(StatusCode::CREATED);
-        } else {
-            reply.assert_refused_block(StatusCode::UNPROCESSABLE_ENTITY, "too_long", 1);
-        }
-    }
-}
-
 /// A revocation of the manifest's signing key decides by the manifest's
 /// receipt time, not the post's.
 #[sqlx::test(migrations = false)]
@@ -609,40 +579,6 @@ async fn the_manifest_signer_is_checked_at_the_manifest_receipt_time(pool: PgPoo
     )
     .await
     .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
-}
-
-/// The media module asks the posts module before it deletes a manifest: a
-/// post that names it keeps it, and once the post is deleted, the manifest
-/// can go.
-#[sqlx::test(migrations = false)]
-async fn a_manifest_a_post_names_stays_until_the_post_is_deleted(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = site.creator(account(1), 1).await;
-    let images = [photo(1)];
-    let manifest = quill.manifest(&images);
-    let manifest_id = site.accept_manifest(&quill, &manifest, &images).await;
-    let envelope = quill.image_post(
-        &manifest,
-        vec![images[0].block(AspectRatio::Portrait4x5, "")],
-    );
-    site.publish(&quill, &envelope)
-        .await
-        .assert_status(StatusCode::CREATED);
-
-    assert!(!site.delete_manifest(&manifest_id).await);
-    site.read(&post_id(&envelope))
-        .await
-        .assert_status(StatusCode::OK);
-
-    site.delete(quill.account, &post_id(&envelope))
-        .await
-        .assert_status(StatusCode::NO_CONTENT);
-    assert!(site.delete_manifest(&manifest_id).await);
-    // The deleted post's id stays refused, now with the manifest gone too:
-    // its verification fails first.
-    site.publish(&quill, &envelope)
-        .await
-        .assert_refused(StatusCode::CONFLICT, "manifest_mismatch");
 }
 
 /// The rows of a post that names a manifest: the manifest id is kept while

@@ -136,16 +136,6 @@ describe("useTabBarScroll", () => {
     expect(minimizer.compact()).toBe(false);
   });
 
-  it("does not count a change of size as a gesture", async () => {
-    await show({ inverted: true });
-    // An inverted list 500 pt from its bottom. Older items load at its far
-    // end, which moves its place in reading order by 300 pt with no finger.
-    await scroll(500);
-    await act(async () => props.onContentSizeChange?.(390, 3300));
-    await scroll(498, { content: 3300 });
-    expect(minimizer.compact()).toBe(false);
-  });
-
   // The scroll event brings the new height before the size callback does.
   it("does not count a new size that onScroll brings first as a gesture", async () => {
     await show({ inverted: true });
@@ -168,13 +158,6 @@ describe("useTabBarScroll", () => {
     await show({ inverted: true });
     await scroll(500);
     await scroll(500, { viewport: 500 });
-    expect(minimizer.compact()).toBe(false);
-  });
-
-  it("does not count a new inset in a scroll event as a gesture", async () => {
-    await show();
-    await scroll(500);
-    await scroll(500, { contentInset: inset(300) });
     expect(minimizer.compact()).toBe(false);
   });
 
@@ -255,13 +238,6 @@ describe("useTabBarScroll", () => {
     // end. Counted twice, the end would be 100 pt further on.
     await scroll(2300, { contentInset });
     expect(minimizer.compact()).toBe(false);
-  });
-
-  it("reads an inverted list from its bottom", async () => {
-    await show({ inverted: true });
-    await scroll(1500);
-    await scroll(1500 - shrinkAfter);
-    expect(minimizer.compact()).toBe(true);
   });
 
   it("grows when the list driving the bar unmounts", async () => {

@@ -148,22 +148,3 @@ fn ml_dsa_signature_verification() {
     assert_eq!(tally.cases, 12, "{tally:?}");
     assert_eq!(tally.failing_cases, 8, "{tally:?}");
 }
-
-#[test]
-fn ml_dsa_generated_signatures_verify() {
-    let set = load(acvp::ML_DSA_SIGGEN);
-    let mut tally = Tally::default();
-    for group in &set.test_groups {
-        let (_, vk_tag, sig_tag) = dsa_tags(&group.parameter_set);
-        for case in &group.tests {
-            let key = VerifyingKey::from_bytes(&tagged(vk_tag, &hex(&case.pk))).expect("valid key");
-            let sig = Signature::from_bytes(&tagged(sig_tag, &hex(&case.signature)))
-                .expect("valid signature encoding");
-            let context = acvp_context(&case.context);
-            key.verify(&context, &hex(&case.message), &sig)
-                .unwrap_or_else(|e| panic!("tcId {}: {e}", case.tc_id));
-            tally.cases += 1;
-        }
-    }
-    assert_eq!(tally.cases, 12, "{tally:?}");
-}

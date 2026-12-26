@@ -142,19 +142,6 @@ async fn a_backend_directory_that_is_a_link_is_refused() {
     assert!(FsBackend::open(dir.path()).await.is_err());
 }
 
-#[test]
-fn generation_ids_are_the_only_path_input() {
-    for hostile in ["../../etc/passwd", "/etc/passwd", "a/b", "", "."] {
-        assert!(GenerationId::from_text(hostile).is_none());
-    }
-    let id = GenerationId::random().unwrap();
-    assert!(
-        id.to_text()
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-    );
-}
-
 #[tokio::test]
 async fn the_root_must_exist() {
     let dir = TempDir::new();

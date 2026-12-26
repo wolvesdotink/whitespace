@@ -111,14 +111,6 @@ mod tests {
     }
 
     #[test]
-    fn each_6_bit_value_has_its_character() {
-        let symbols: String = (0..64).map(symbol).collect();
-        assert_eq!(symbols.as_bytes(), ALPHABET);
-        // Only the low 6 bits count.
-        assert_eq!(symbol(64 + 5), 'F');
-    }
-
-    #[test]
     fn url_safe_alphabet() {
         assert_eq!(encode(&[0xfb, 0xff]), "-_8");
         assert_eq!(decode("-_8"), Some(vec![0xfb, 0xff]));

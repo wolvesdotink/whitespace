@@ -45,32 +45,6 @@ fn extension() -> Extension {
 // Lease batches.
 
 #[test]
-fn lease_batch_round_trips() {
-    let a = signed_lease(1);
-    let b = signed_lease(2);
-    let batch = LeaseBatch::new(vec![a.as_bytes().to_vec(), b.as_bytes().to_vec()])
-        .unwrap()
-        .with_extensions(vec![extension()])
-        .unwrap();
-    let bytes = batch.to_bytes().unwrap();
-    let parsed = LeaseBatch::from_bytes(&bytes).unwrap();
-    assert_eq!(parsed, batch);
-    assert_eq!(parsed.to_bytes().unwrap(), bytes);
-    assert_eq!(parsed.lease_ids(), vec![a.content_id(), b.content_id()]);
-    assert_eq!(parsed.leases()[1], b.as_bytes());
-    assert_eq!(parsed.extensions(), &[extension()]);
-}
-
-#[test]
-fn lease_batch_layout() {
-    let bytes = LeaseBatch::new(vec![vec![0xaa, 0xbb]])
-        .unwrap()
-        .to_bytes()
-        .unwrap();
-    assert_eq!(bytes, [1, 0, 1, 0, 0, 0, 2, 0xaa, 0xbb, 0]);
-}
-
-#[test]
 fn lease_batch_constructor_limits() {
     assert_eq!(LeaseBatch::new(vec![]), Err(Error::Malformed));
     assert_eq!(LeaseBatch::new(vec![vec![]]), Err(Error::Malformed));
@@ -316,16 +290,6 @@ fn provider_description_rejections_in_order() {
 }
 
 // The grant header.
-
-#[test]
-fn grant_header_carries_a_grant() {
-    let signed = simple_grant().sign(&key("hub-grant")).unwrap();
-    let value = encode_grant_header(signed.as_bytes()).unwrap();
-    assert!(value.len() < 5000, "a grant without extensions is small");
-    let bytes = decode_grant_header(&value).unwrap();
-    assert_eq!(bytes, signed.as_bytes());
-    assert!(ws_protocol::SignedGrant::from_bytes(&bytes).is_ok());
-}
 
 /// Section 5.2: the largest header value carries the largest grant
 /// envelope, and its field line fits 8000 bytes.

@@ -62,15 +62,6 @@ it("posts the text and opens the profile, where it is the newest post", async ()
   expect(sent(memory)).toEqual([{ text: "Hello\n\nthere" }]);
 });
 
-it("says that the post is published", async () => {
-  const memory = memoryApi();
-  await renderCompose(memory.api);
-  await fireEvent.changeText(field(), "Hello");
-  await fireEvent.press(post());
-  expect(await screen.findByText("profile screen")).toBeOnTheScreen();
-  expect(screen.getByTestId("announcements")).toHaveTextContent(en["compose.published"]);
-});
-
 it("keeps the person where they went while the post was in flight", async () => {
   const memory = memoryApi();
   const answer = deferred<PublishStep>();

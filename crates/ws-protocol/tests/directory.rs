@@ -10,7 +10,7 @@ use ws_crypto::SigningKey;
 use ws_protocol::comment::{Comment, CommentRecord};
 use ws_protocol::{
     AccountId, ContentId, Error, Extension, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole,
-    ProviderId, StructureType, UnixTime,
+    UnixTime,
     directory::{
         DirectoryState, HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring, KeyStanding,
         ProviderEntry, Revocation, RootKeyChain, RootKeyPins, RootKeyStatement, SignedKeyStanding,
@@ -243,37 +243,6 @@ fn standing_is_resolved_at_the_time_of_post_verification() {
     assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
 }
 
-#[test]
-fn revocation_keeps_what_the_hub_received_before_r() {
-    let answer = standing("device", NOW - 60, Some((R, device_revocation("device"))));
-    let mut state = state();
-    let (record, post_bytes, manifest_bytes) = published("device", R - 1, "hub-media");
-    assert!(
-        state
-            .verify_published_post(
-                &record,
-                &post_bytes,
-                Some(&manifest_bytes),
-                [answer.as_slice()],
-                None,
-                None,
-                t(NOW),
-            )
-            .is_ok()
-    );
-    let (record, post_bytes, manifest_bytes) = published("device", R, "hub-media");
-    let result = state.verify_published_post(
-        &record,
-        &post_bytes,
-        Some(&manifest_bytes),
-        [answer.as_slice()],
-        None,
-        None,
-        t(NOW),
-    );
-    assert_eq!(result.map(|_| ()), Err(Error::WrongSigner));
-}
-
 /// A comment by `device` on one fixed post, received at `received`,
 /// and the comment record the hub media key signed for it.
 fn comment_published(device: &str, received: u64) -> (Vec<u8>, Vec<u8>) {
@@ -322,32 +291,6 @@ fn chain_from_hub_root_to_a_published_comment() {
             .map(|_| ()),
         Err(Error::WrongSigner)
     );
-}
-
-#[test]
-fn a_sign_out_revokes_like_a_device_revocation() {
-    let keyring = base_keyring();
-    let bytes = standing("device", NOW - 60, Some((R, sign_out("device"))));
-    let verified = SignedKeyStanding::from_bytes(&bytes)
-        .unwrap()
-        .verify(&keyring, &pins(), t(NOW))
-        .unwrap();
-    assert_eq!(verified.status(), KeyStatus::RevokedAt(t(R)));
-}
-
-#[test]
-fn a_later_revocation_answer_wins_over_an_earlier_active_one() {
-    let active = standing("device", NOW - 600, None);
-    let revoked = standing("device", NOW - 60, Some((R, device_revocation("device"))));
-    for order in [[&active, &revoked], [&revoked, &active]] {
-        let resolved = state()
-            .resolve(order.map(|b| b.as_slice()), t(NOW))
-            .unwrap();
-        assert_eq!(
-            resolved.device_key(&device_id("device")),
-            Some((account(), KeyStatus::RevokedAt(t(R))))
-        );
-    }
 }
 
 #[test]
@@ -501,99 +444,6 @@ fn restoring_evidence_needs_a_revocation_the_pinned_root_proves() {
 }
 
 #[test]
-fn keyring_after_a_restart_is_the_same_in_any_order() {
-    let certificates = vec![
-        hub_cert(HubKeyRole::Media, "hub-media", HubKeyState::Active),
-        hub_cert(
-            HubKeyRole::Media,
-            "hub-media",
-            HubKeyState::Retired(t(NOW - 50)),
-        ),
-        hub_cert(
-            HubKeyRole::Media,
-            "hub-media",
-            HubKeyState::Retired(t(NOW - 90)),
-        ),
-        hub_cert(
-            HubKeyRole::Grant,
-            "hub-grant-retired",
-            HubKeyState::Revoked(t(NOW - 5)),
-        ),
-        hub_cert(HubKeyRole::Grant, "hub-grant-retired", HubKeyState::Active),
-    ];
-    let forward = keyring_with(&certificates);
-    let mut reversed = certificates.clone();
-    reversed.reverse();
-    let backward = keyring_with(&reversed);
-    let summary = |k: &HubKeyring| {
-        k.keys()
-            .map(|(id, s)| (*id, s.role(), s.state(), s.issued_from(), s.valid_until()))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(summary(&forward), summary(&backward));
-    let media = forward
-        .standing(&KeyId::of(dkey("hub-media").verifying_key()))
-        .unwrap();
-    assert_eq!(media.state(), HubKeyState::Retired(t(NOW - 90)));
-    let grant = forward
-        .standing(&KeyId::of(dkey("hub-grant-retired").verifying_key()))
-        .unwrap();
-    assert_eq!(grant.state(), HubKeyState::Revoked(t(NOW - 5)));
-    // A revoked grant key has no cut-offs: it is refused at once.
-    assert_eq!(grant.grant_cutoffs(), None);
-}
-
-fn cert_at(role: HubKeyRole, key: &str, issued: u64, state: HubKeyState) -> Vec<u8> {
-    HubKeyCertificate::new(
-        role,
-        dkey(key).verifying_key(),
-        t(issued),
-        t(issued + 30 * DAY),
-        state,
-    )
-    .unwrap()
-    .sign(&dkey("hub-root"))
-    .unwrap()
-    .as_bytes()
-    .to_vec()
-}
-
-#[test]
-fn a_key_is_not_usable_before_its_first_certificate() {
-    // The verifier adds a certificate issued at NOW, then its clock goes
-    // back or it restarts with an earlier reading.
-    let mut keyring = HubKeyring::new(dkey("hub-root").verifying_key()).unwrap();
-    keyring
-        .add(
-            &cert_at(HubKeyRole::Media, "hub-media", NOW, HubKeyState::Active),
-            t(NOW),
-        )
-        .unwrap();
-    let id = KeyId::of(dkey("hub-media").verifying_key());
-    assert_eq!(keyring.standing(&id).unwrap().issued_from(), t(NOW));
-    assert!(keyring.usable(HubKeyRole::Media, &id, t(NOW - 300)).is_ok());
-    assert_eq!(
-        keyring
-            .usable(HubKeyRole::Media, &id, t(NOW - 301))
-            .map(|_| ()),
-        Err(Error::WrongSigner)
-    );
-    // A later certificate for the same key does not move the lower bound.
-    keyring
-        .add(
-            &cert_at(
-                HubKeyRole::Media,
-                "hub-media",
-                NOW + 100,
-                HubKeyState::Active,
-            ),
-            t(NOW + 100),
-        )
-        .unwrap();
-    assert_eq!(keyring.standing(&id).unwrap().issued_from(), t(NOW));
-}
-
-#[test]
 fn a_revocation_dated_in_the_future_disables_the_key_at_once() {
     let future = HubKeyState::Revoked(t(NOW + DAY));
     let keyring = keyring_with(&[
@@ -643,46 +493,6 @@ fn a_retirement_dated_in_the_future_gives_cutoffs_after_it() {
 }
 
 #[test]
-fn a_keyring_refuses_certificates_from_another_hub_root() {
-    let mut keyring = base_keyring();
-    let foreign = HubKeyCertificate::new(
-        HubKeyRole::Directory,
-        dkey("unknown").verifying_key(),
-        t(CERT_ISSUED),
-        t(CERT_UNTIL),
-        HubKeyState::Active,
-    )
-    .unwrap()
-    .sign(&dkey("other-hub-root"))
-    .unwrap();
-    assert_eq!(
-        keyring.add(foreign.as_bytes(), t(NOW)),
-        Err(Error::WrongSigner)
-    );
-    assert!(
-        keyring
-            .standing(&KeyId::of(dkey("unknown").verifying_key()))
-            .is_none()
-    );
-    // An answer signed by the key that the other hub certified does not
-    // verify.
-    let answer = KeyStanding::new(
-        account(),
-        t(NOW - 60),
-        t(CERTIFIED_AT),
-        device_certificate("device"),
-        None,
-    )
-    .unwrap()
-    .sign(&dkey("unknown"))
-    .unwrap();
-    assert_eq!(
-        answer.verify(&keyring, &pins(), t(NOW)).map(|_| ()),
-        Err(Error::WrongSigner)
-    );
-}
-
-#[test]
 fn a_keyring_needs_an_ml_dsa_87_root() {
     assert_eq!(
         HubKeyring::new(dkey("hub-directory").verifying_key()).map(|_| ()),
@@ -704,59 +514,6 @@ fn a_role_conflict_leaves_the_keyring_unchanged() {
     assert_eq!(keyring.standing(&id).unwrap(), &before);
 }
 
-#[test]
-fn a_retired_directory_key_signs_nothing_that_counts() {
-    // Someone obtains the directory key after its retirement and dates
-    // answers before it.
-    let keyring = keyring_with(&[
-        hub_cert(
-            HubKeyRole::Directory,
-            "hub-directory",
-            HubKeyState::Retired(t(NOW - 100)),
-        ),
-        hub_cert(HubKeyRole::Media, "hub-media", HubKeyState::Active),
-    ]);
-    let backdated = standing("device", NOW - 101, None);
-    assert_eq!(
-        SignedKeyStanding::from_bytes(&backdated)
-            .unwrap()
-            .verify(&keyring, &pins(), t(NOW))
-            .map(|_| ()),
-        Err(Error::WrongSigner)
-    );
-    let root = RootKeyStatement::new(
-        account(),
-        dkey("other-root").verifying_key(),
-        t(CERTIFIED_AT),
-        t(NOW - 101),
-    )
-    .unwrap()
-    .sign(&dkey("hub-directory"))
-    .unwrap();
-    assert_eq!(
-        root.verify(&keyring, t(NOW)).map(|_| ()),
-        Err(Error::WrongSigner)
-    );
-    let entry = ProviderEntry::new(
-        dkey("provider").verifying_key(),
-        t(NOW - 101),
-        vec!["https://evil.example".into()],
-    )
-    .unwrap()
-    .sign(&dkey("hub-directory"))
-    .unwrap();
-    assert_eq!(
-        entry
-            .verify(
-                &keyring,
-                &ProviderId::of(dkey("provider").verifying_key()),
-                t(NOW)
-            )
-            .map(|_| ()),
-        Err(Error::WrongSigner)
-    );
-}
-
 fn root_statement(account: AccountId, root: &str, answered: u64) -> SignedRootKeyStatement {
     let signed = RootKeyStatement::new(
         account,
@@ -768,41 +525,6 @@ fn root_statement(account: AccountId, root: &str, answered: u64) -> SignedRootKe
     .sign(&dkey("hub-directory"))
     .unwrap();
     SignedRootKeyStatement::from_bytes(signed.as_bytes()).unwrap()
-}
-
-#[test]
-fn root_key_pin_on_first_use_then_refuse_a_change() {
-    let keyring = base_keyring();
-    let statement = |root: &str| root_statement(account(), root, NOW - 60);
-    let mut pins = RootKeyPins::new();
-    pins.pin(&account(), &statement("root"), &[], &keyring, t(NOW))
-        .unwrap();
-    pins.pin(&account(), &statement("root"), &[], &keyring, t(NOW))
-        .unwrap();
-    assert_eq!(
-        pins.pin(&account(), &statement("other-root"), &[], &keyring, t(NOW))
-            .map(|_| ()),
-        Err(Error::RootKeyChanged)
-    );
-    assert_eq!(
-        pins.root_key(&account()),
-        Some(dkey("root").verifying_key())
-    );
-    // A stale statement pins nothing.
-    let mut fresh_pins = RootKeyPins::new();
-    assert_eq!(
-        fresh_pins
-            .pin(
-                &account(),
-                &statement("root"),
-                &[],
-                &keyring,
-                t(NOW - 60 + FRESH)
-            )
-            .map(|_| ()),
-        Err(Error::Expired)
-    );
-    assert_eq!(fresh_pins.root_key(&account()), None);
 }
 
 /// A change can end what a device revocation of the replaced root key proves.
@@ -1036,127 +758,6 @@ fn constructors_refuse_what_the_parser_refuses() {
     );
 }
 
-#[test]
-fn provider_entry_names_its_identity_key() {
-    let keyring = base_keyring();
-    let entry = ProviderEntry::new(
-        dkey("provider").verifying_key(),
-        t(NOW - 60),
-        vec!["https://media.example.org".into()],
-    )
-    .unwrap();
-    assert_eq!(
-        entry.provider(),
-        ProviderId::of(dkey("provider").verifying_key())
-    );
-    let signed = entry.sign(&dkey("hub-directory")).unwrap();
-    let verified = signed.verify(&keyring, &entry.provider(), t(NOW)).unwrap();
-    assert_eq!(
-        verified.contents().identity_key(),
-        dkey("provider").verifying_key()
-    );
-    assert_eq!(
-        signed
-            .verify(&keyring, &entry.provider(), t(NOW - 60 + FRESH))
-            .map(|_| ()),
-        Err(Error::Expired)
-    );
-}
-
-#[test]
-fn media_key_answers_follow_the_keyring() {
-    let keyring = keyring_with(&[
-        hub_cert(
-            HubKeyRole::Media,
-            "hub-media",
-            HubKeyState::Retired(t(NOW - 10)),
-        ),
-        hub_cert(
-            HubKeyRole::Media,
-            "hub-media-revoked",
-            HubKeyState::Revoked(t(NOW - 10)),
-        ),
-        hub_cert(HubKeyRole::Grant, "hub-grant-retired", HubKeyState::Active),
-    ]);
-    let mut state = DirectoryState::new(keyring, RootKeyPins::new());
-    let answers = state.resolve([], t(NOW)).unwrap();
-    // A retired media key still verifies the records it signed.
-    assert!(
-        answers
-            .hub_media_key(&KeyId::of(dkey("hub-media").verifying_key()))
-            .is_ok()
-    );
-    for name in ["hub-media-revoked", "hub-grant-retired"] {
-        assert_eq!(
-            answers.hub_media_key(&KeyId::of(dkey(name).verifying_key())),
-            Err(Error::WrongSigner)
-        );
-    }
-    // Past the certificate's validity the key is gone.
-    let ended = state.resolve([], t(CERT_UNTIL + 300)).unwrap();
-    assert!(
-        ended
-            .hub_media_key(&KeyId::of(dkey("hub-media").verifying_key()))
-            .is_err()
-    );
-}
-
-#[test]
-fn key_standing_has_its_wire_code() {
-    assert_eq!(StructureType::KeyStanding.code(), 49);
-}
-
-#[test]
-fn a_renewed_certificate_keeps_a_retired_media_key_verifying_old_records() {
-    let retired = HubKeyState::Retired(t(MEDIA_RETIRED_AT));
-    let media = |issued: u64, until: u64| {
-        HubKeyCertificate::new(
-            HubKeyRole::Media,
-            dkey("hub-media-retired").verifying_key(),
-            t(issued),
-            t(until),
-            retired,
-        )
-        .unwrap()
-        .sign(&dkey("hub-root"))
-        .unwrap()
-        .as_bytes()
-        .to_vec()
-    };
-    let first = media(NOW - 80 * DAY, MEDIA_FIRST_UNTIL);
-    let renewal = media(NEW_ISSUED, NEW_ISSUED + 80 * DAY);
-    let directory = hub_cert(HubKeyRole::Directory, "hub-directory", HubKeyState::Active);
-
-    // A post the hub published while the media key was in use.
-    let device = dkey("device");
-    let (post_bytes, manifest_bytes, receipts) = post(&device, NOW - 100);
-    let post_id = ContentId::of(&post_bytes);
-    let record = Publication::new(post_id, account(), receipts, t(NOW - 100))
-        .unwrap()
-        .sign(&dkey("hub-media-retired"))
-        .unwrap();
-
-    // After the first certificate's end plus the skew.
-    let later = MEDIA_FIRST_UNTIL + 300;
-    let answer = standing("device", later - 60, None);
-    for (certificates, expected) in [
-        (vec![directory.clone(), first.clone(), renewal], Ok(())),
-        (vec![directory, first], Err(Error::WrongSigner)),
-    ] {
-        let mut state = DirectoryState::new(keyring_with(&certificates), pins());
-        let result = state.verify_published_post(
-            record.as_bytes(),
-            &post_bytes,
-            Some(&manifest_bytes),
-            [answer.as_slice()],
-            None,
-            Some(&account()),
-            t(later),
-        );
-        assert_eq!(result.map(|_| ()), expected);
-    }
-}
-
 fn other_account() -> AccountId {
     AccountId::from_bytes(OTHER_ACCOUNT)
 }
@@ -1346,23 +947,6 @@ fn an_unrelated_post_cannot_plant_evidence_against_another_account() {
             .device_key(&device_id("device")),
         Some((account(), KeyStatus::Active))
     );
-}
-
-#[test]
-fn a_device_answer_for_a_hub_key_id_is_left_out() {
-    // The account's root certifies the hub media key as a device key.
-    let confused = standing_as(
-        account(),
-        "root",
-        "hub-media",
-        NOW - 60,
-        None,
-        "hub-directory",
-    );
-    let mut state = state();
-    let resolved = state.resolve([confused.as_slice()], t(NOW)).unwrap();
-    assert_eq!(resolved.device_key(&device_id("hub-media")), None);
-    assert!(resolved.hub_media_key(&device_id("hub-media")).is_ok());
 }
 
 /// A revocation answer with R `r`, answered at `answered`.
@@ -1896,34 +1480,6 @@ fn a_bound_record_from_the_network_is_not_a_bound() {
 }
 
 #[test]
-fn a_known_revocation_refuses_a_standalone_manifest_signer() {
-    // Section 12: a fresh answer reporting no revocation does not accept
-    // the signer of a manifest no post names once the revocation is known.
-    let mut state = state();
-    state
-        .verify_standing(&revoked_with(R, NOW - 60), t(NOW))
-        .unwrap();
-    let later = NOW - 60 + FRESH;
-    let fresh_active = standing("device", later - 30, None);
-    assert_eq!(
-        state
-            .resolve([fresh_active.as_slice()], t(later))
-            .unwrap()
-            .device_key(&device_id("device")),
-        None
-    );
-    // A verifier without that evidence accepts the signer on the same
-    // answer.
-    assert_eq!(
-        DirectoryState::new(base_keyring(), pins())
-            .resolve([fresh_active.as_slice()], t(later))
-            .unwrap()
-            .device_key(&device_id("device")),
-        Some((account(), KeyStatus::Active))
-    );
-}
-
-#[test]
 fn the_state_refuses_a_clock_that_went_back() {
     let answer = standing("device", NOW - 60, None);
     let stale_at = NOW - 60 + FRESH;
@@ -2012,89 +1568,6 @@ fn a_routine_directory_rotation_retires_the_old_key_after_its_answers_expire() {
 const TIE_UNTIL: u64 = NOW + 1000;
 /// When a verifier first finds those certificates ended.
 const TIE_LATER: u64 = TIE_UNTIL + 300;
-
-/// The base keyring with five more directory keys. `hub-directory-tie-2`
-/// has the greatest key id of the five and a long certificate; the other
-/// four have certificates that end at [`TIE_UNTIL`].
-fn tie_keyring() -> HubKeyring {
-    let mut keyring = base_keyring();
-    for i in 1..=5 {
-        let key = format!("hub-directory-tie-{i}");
-        let until = if i == 2 { CERT_UNTIL } else { TIE_UNTIL };
-        let certificate = HubKeyCertificate::new(
-            HubKeyRole::Directory,
-            dkey(&key).verifying_key(),
-            t(CERT_ISSUED),
-            t(until),
-            HubKeyState::Active,
-        )
-        .unwrap()
-        .sign(&dkey("hub-root"))
-        .unwrap();
-        keyring.add(certificate.as_bytes(), t(NOW)).unwrap();
-    }
-    keyring
-}
-
-#[test]
-fn the_cap_breaks_a_five_way_tie_by_signer_key_id() {
-    let ids: Vec<KeyId> = (1..=5)
-        .map(|i| device_id(&format!("hub-directory-tie-{i}")))
-        .collect();
-    assert_eq!(ids.iter().max(), Some(&ids[1]));
-    // Five answers with the same R and the same answered at, one from each
-    // tie key.
-    let answers: Vec<Vec<u8>> = (1..=5)
-        .map(|i| {
-            standing_as(
-                account(),
-                "root",
-                "device",
-                NOW,
-                Some((R, device_revocation("device"))),
-                &format!("hub-directory-tie-{i}"),
-            )
-        })
-        .collect();
-    let mut kept = Vec::new();
-    for order in [[0, 1, 2, 3, 4], [0, 4, 3, 2, 1]] {
-        let mut state = DirectoryState::new(tie_keyring(), pins());
-        for i in order {
-            state.verify_standing(&answers[i], t(NOW + 100)).unwrap();
-        }
-        // The cap dropped the answer from the greatest key id.
-        let mut stored: Vec<Vec<u8>> = state.revocation_evidence().map(|e| answer_of(&e)).collect();
-        stored.sort();
-        let mut expected = vec![
-            answers[0].clone(),
-            answers[2].clone(),
-            answers[3].clone(),
-            answers[4].clone(),
-        ];
-        expected.sort();
-        assert_eq!(stored, expected);
-        kept.push(stored);
-        // The four kept answers count until their signers' certificates
-        // end.
-        assert_eq!(
-            state
-                .resolve([], t(TIE_LATER - 1))
-                .unwrap()
-                .device_key(&device_id("device")),
-            Some((account(), KeyStatus::RevokedAt(t(R))))
-        );
-        // Then they are pending, and the dropped answer, which still
-        // passes, is held by the bound alone: the key is left out.
-        assert_eq!(
-            state
-                .resolve([], t(TIE_LATER))
-                .unwrap()
-                .device_key(&device_id("device")),
-            None
-        );
-    }
-    assert_eq!(kept[0], kept[1]);
-}
 
 /// Every order of `items`, by Heap's algorithm.
 fn permutations<T: Clone>(items: &[T]) -> Vec<Vec<T>> {

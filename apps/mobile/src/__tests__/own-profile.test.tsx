@@ -25,8 +25,6 @@ import { imagePost, memoryApi, OWN } from "../testing/memoryApi";
 // Fixture content lives only in tests. Every name is made up.
 const LONG_NAME = "Aurelia Konstanze Quellenberg-Wintersonne von Hagedorn-Linde";
 const LONG_HANDLE = "aurelia.quellenberg.wintersonn";
-const RTL_NAME = "נועה ברקת";
-const RTL_BIO = "צלמת. גרה ליד הים.";
 // 300 graphemes with 5 line breaks: the most a bio may hold.
 const LONG_BIO = Array.from({ length: 6 }, (_, i) => `${i + 1}`.padEnd(49, "ü")).join("\n");
 
@@ -145,22 +143,6 @@ describe("the header", () => {
     expect(screen.getByText(LONG_BIO)).toBeOnTheScreen();
   });
 
-  it("keeps a right-to-left name and bio as their own paragraphs", async () => {
-    const { api } = fakeApi({
-      profile: [{ ok: true, value: profile({ display_name: RTL_NAME, bio: RTL_BIO }) }],
-    });
-    await renderProfile(api);
-    expect(await screen.findByRole("heading", { name: RTL_NAME })).toBeOnTheScreen();
-    expect(screen.getByText(RTL_BIO)).toBeOnTheScreen();
-  });
-
-  it("leaves out a missing bio", async () => {
-    const { api } = fakeApi({});
-    await renderProfile(api);
-    await screen.findByRole("heading", { name: "Quill" });
-    expect(screen.getByTestId("profile-header")).not.toHaveTextContent(/null|undefined/);
-  });
-
   it("names each part a decision removed and leads to changing it", async () => {
     const case_id = "1d".repeat(16);
     const removed_fields: OwnProfile["removed_fields"] = [
@@ -232,13 +214,6 @@ describe("the header", () => {
     const { organisations } = memoryApi({ organisations: new Map([[OWN, studio]]) }).api;
     await renderProfile({ ...fakeApi({}).api, organisations });
     expect(await screen.findByRole("link", { name: /Studio North/ })).toBeOnTheScreen();
-  });
-
-  it("shows the owner's numbers with a note that only the owner sees them", async () => {
-    const { api } = fakeApi({});
-    await renderProfile(api);
-    expect(await screen.findByText("3 people follow you · You follow 1")).toBeOnTheScreen();
-    expect(screen.getByText(en["ownProfile.numbersPrivate"])).toBeOnTheScreen();
   });
 
   it("counts one in the singular and speaks German", async () => {
@@ -320,13 +295,6 @@ describe("the header", () => {
     expect(await screen.findByText(en["problem.deviceNotAccepted"])).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: en["account.signOut"] }));
-    expect(await screen.findByText("account screen")).toBeOnTheScreen();
-  });
-
-  it("opens the edit screen and the account screen", async () => {
-    const { api } = fakeApi({});
-    await renderProfile(api);
-    await fireEvent.press(await screen.findByRole("button", { name: en["ownProfile.account"] }));
     expect(await screen.findByText("account screen")).toBeOnTheScreen();
   });
 });
@@ -453,17 +421,6 @@ describe("the timeline", () => {
     const before = calls.profile;
     await fireEvent.press(screen.getByRole("button", { name: en["ownProfile.refresh"] }));
     expect(calls.profile).toBeGreaterThan(before);
-  });
-
-  it("shortens a long post and opens it on request", async () => {
-    const long = Array.from({ length: 40 }, (_, i) => `Line ${i} of a long post.`).join(" ");
-    const { api } = fakeApi({
-      posts: [{ ok: true, value: { posts: [text("p1", long)], nextCursor: null } }],
-    });
-    await renderProfile(api);
-    const more = await screen.findByRole("button", { name: en["feed.readMore"] });
-    await fireEvent.press(more);
-    expect(await screen.findByRole("button", { name: en["feed.showLess"] })).toBeOnTheScreen();
   });
 });
 

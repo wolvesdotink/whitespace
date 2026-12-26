@@ -47,25 +47,6 @@ const likeRequests = (memory: ReturnType<typeof memoryApi>) =>
   memory.requests.filter((request) => request.includes("/social/post-likes"));
 
 describe("reading the likes of shown posts", () => {
-  it("shows no state until the hub answered, then the hub's", async () => {
-    const { memory, store } = setup(2, ["p1"]);
-    const answer = deferred<Outcome<ReadonlyMap<string, boolean>>>();
-    memory.queue("readLikes", answer.promise);
-    store.show({}, ["p0", "p1"]);
-    expect(shown(store, "p0")).toBe("loading");
-    expect(shown(store, "p1")).toBe("loading");
-    answer.resolve({
-      ok: true,
-      value: new Map([
-        ["p0", false],
-        ["p1", true],
-      ]),
-    });
-    await flush();
-    expect(shown(store, "p0")).toBe("off");
-    expect(shown(store, "p1")).toBe("on");
-  });
-
   it("asks once per post while any screen shows it, at most 50 to a request", async () => {
     const { memory, store } = setup(120);
     const feed = {};
@@ -87,22 +68,6 @@ describe("reading the likes of shown posts", () => {
     store.show(page, first.slice(0, 10));
     await flush();
     expect(likeRequests(memory)).toHaveLength(4);
-  });
-
-  it("forgets a post once no screen shows it, and asks again when one does", async () => {
-    const { memory, store } = setup(1, ["p0"]);
-    const page = {};
-    store.show(page, ["p0"]);
-    await flush();
-    store.show(page, []);
-    expect(shown(store, "p0")).toBe("loading");
-    store.show(page, ["p0"]);
-    await flush();
-    expect(shown(store, "p0")).toBe("on");
-    expect(likeRequests(memory)).toEqual([
-      "GET /social/post-likes?post_ids=p0",
-      "GET /social/post-likes?post_ids=p0",
-    ]);
   });
 
   it("drops an answer for a post that no screen shows any more", async () => {

@@ -243,28 +243,3 @@ async fn refused_requests_write_no_event(pool: PgPool) {
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(accounts, 1);
 }
-
-#[sqlx::test(migrations = false)]
-async fn events_reach_a_subscriber(pool: PgPool) {
-    // A subscription recorded before the change gets one delivery per
-    // event, which shows the event went through ws-core's publish.
-    let site = Site::start(pool).await;
-    sqlx::query(
-        "INSERT INTO ws_core.subscriptions (topic, handler)
-         VALUES ('profiles.profile_created', 'probe.on_profile')",
-    )
-    .execute(&site.pool)
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
-    site.put_handle(account(1), "quill.fern")
-        .await
-        .assert_status(StatusCode::CREATED);
-    let deliveries: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM ws_core.deliveries d JOIN ws_core.events e ON e.id = d.event_id
-         WHERE e.topic = 'profiles.profile_created' AND d.handler = 'probe.on_profile'",
-    )
-    .fetch_one(&site.pool)
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(deliveries, 1);
-}

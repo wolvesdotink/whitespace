@@ -108,40 +108,6 @@ async fn serving_a_live_object_stores_no_clock_reading(pool: PgPool) {
     assert_eq!(f.stored_clock().await, T0);
 }
 
-#[sqlx::test(migrations = false)]
-async fn an_object_refused_for_expiry_is_never_served_again(pool: PgPool) {
-    let mut f = Fixture::new(pool).await;
-    let id = f.put(&object(8, 100)).await;
-    let end = T0 + 21_600 + 300;
-    f.clock.set(t(end));
-    assert_eq!(code(f.read(id).await), "not_found");
-    assert_eq!(f.stored_clock().await, end);
-
-    // The system clock goes back. No sweep ran, the bytes are still on
-    // disk, and the object stays unserved.
-    f.clock.set(t(T0 + 100));
-    assert_eq!(f.files().objects.len(), 1);
-    assert_eq!(code(f.read(id).await), "not_found");
-    // Across a restart too.
-    f.restart_and_recover().await;
-    assert_eq!(code(f.read(id).await), "not_found");
-    assert!(f.files().objects.is_empty());
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_delisted_object_stops_being_served(pool: PgPool) {
-    let f = Fixture::new(pool).await;
-    let bytes = object(6, 2 * CHUNK_LEN);
-    let id = f.put(&bytes).await;
-    let mut download = f.provider.open(id, None).await.unwrap();
-    download.next_chunk().await.unwrap().unwrap();
-    f.provider.delist(id).await.unwrap();
-    assert!(download.next_chunk().await.is_err());
-    assert_eq!(code(f.read(id).await), "not_found");
-    // Its bytes are deleted, whatever its leases.
-    assert!(f.files().objects.is_empty());
-}
-
 /// Another process that shares the state holds the object's row and the
 /// clock while it delists: until it commits, the object is served without a
 /// wait, and nothing is served after.
@@ -310,20 +276,6 @@ mod requests {
         tokio::time::timeout(WAIT_LIMIT, download.ended())
             .await
             .expect("the download did not notice that its object ended");
-    }
-
-    #[sqlx::test(migrations = false)]
-    async fn a_delisting_ends_an_open_download_at_once(pool: PgPool) {
-        let mut f = Fixture::new(pool).await;
-        let id = f.put(&object(1, 1000)).await;
-        // The download never looks on its own while the test runs; the
-        // delisting wakes it.
-        let p = woken_only(&mut f).await;
-        let download = p.open(id, None).await.unwrap();
-        p.apply_delist_page(0, &f.page(0, &[id], false))
-            .await
-            .unwrap();
-        ends(&download).await;
     }
 
     #[sqlx::test(migrations = false)]

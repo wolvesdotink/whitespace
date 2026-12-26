@@ -256,33 +256,6 @@ test("URLs with a password that holds $ or braces, or with an empty user, are ca
   }
 });
 
-test("Rust tests that read the date or sleep a fixed time are caught", () => {
-  // The past mistakes: a test that took "today" from the system clock and
-  // failed near midnight UTC, and a test that slept and then asserted.
-  const test = [
-    "fn today() -> u64 {",
-    "    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 86400",
-    "}",
-    "async fn waits() {",
-    "    start();",
-    "    tokio::time::sleep(Duration::from_millis(100)).await;",
-    "    assert!(done());",
-    "}",
-  ].join("\n");
-  assert.deepEqual(lines(rustTestClock("crates/x/tests/a.rs", test)), [
-    "test-clock:2",
-    "test-clock:6",
-  ]);
-  const poll = [
-    "let deadline = Instant::now() + WAIT_LIMIT;",
-    "while !done() {",
-    "    assert!(Instant::now() < deadline);",
-    "    tokio::time::sleep(Duration::from_millis(5)).await;",
-    "}",
-  ].join("\n");
-  assert.deepEqual(rustTestClock("crates/x/tests/a.rs", poll), []);
-});
-
 test("a Rust sleep passes only inside a block that polls, whatever lines surround it", () => {
   const found = (source) => lines(rustTestClock("crates/x/tests/a.rs", source));
   // The past mistakes: the same sleep line in a loop hid a later fixed

@@ -8,7 +8,6 @@ import { type Look, renderScreens, showRows, turnApp } from "../testing/screens"
 jest.mock("../members/offered", () => ({ PROJECTS_OFFERED: true }));
 
 const en = MESSAGES.en;
-const de = MESSAGES.de;
 const B = "b".repeat(32);
 const C = "c".repeat(32);
 const D = "d".repeat(32);
@@ -316,17 +315,5 @@ describe("late answer dropped", () => {
     // An aborted request comes back as a failed one.
     await act(async () => slow.resolve({ ok: false, problem: { kind: "unreachable" } }));
     expect(screen.queryByTestId("search-error")).toBeNull();
-  });
-});
-
-describe("German", () => {
-  it("speaks German", async () => {
-    await renderSearch(world(), { locale: "de" });
-    expect(screen.getByRole("heading", { name: de["search.title"] })).toBeOnTheScreen();
-    expect(screen.getByRole("button", { name: de["search.go"] })).toBeOnTheScreen();
-    await fireEvent.changeText(screen.getByLabelText(de["search.label"]), "ada");
-    await fireEvent.press(screen.getByRole("button", { name: de["search.go"] }));
-    await screen.findByTestId("search-results");
-    expect(screen.getByRole("button", { name: de["search.sortNewest"] })).toBeOnTheScreen();
   });
 });

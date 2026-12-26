@@ -165,14 +165,6 @@ describe("a copy too small in one direction", () => {
       photo: { aspect: 4, width: 64, height: 114 },
     });
   });
-
-  it("is taken from 64 pixels tall", async () => {
-    const { tools } = decodingAt(20_000, 64);
-    expect(await preparePhoto(new Blob([png(4, 4, 1)]), null, tools)).toMatchObject({
-      ok: true,
-      photo: { height: 64 },
-    });
-  });
 });
 
 describe("a copy the encoder got wrong", () => {

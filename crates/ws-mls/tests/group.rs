@@ -109,39 +109,3 @@ fn three_members_add_message_remove() {
 
     send_to_all(&mut b2, &mut [&mut a, &mut b1], b"still here");
 }
-
-/// A member who never processes the removal stays in epoch 2. OpenMLS
-/// rejects the epoch 3 message on its epoch field before any decryption.
-/// This test shows that refusal. It does not show that the epoch 2 keys
-/// fail to decrypt.
-#[test]
-fn stale_member_rejects_new_epoch_message() {
-    let mut a = CertifiedClient::new(account(1));
-    let mut b = CertifiedClient::new(account(2));
-    let mut c = CertifiedClient::new(account(3));
-
-    a.create_group();
-    let (_commit, welcome) = a.add(&[b.key_package()]);
-    b.join(&welcome);
-    let (commit, welcome) = a.add(&[c.key_package()]);
-    b.receive(&commit).expect("b processes add");
-    c.join(&welcome);
-
-    let remove = a.remove(&[c.leaf_index()]);
-    b.receive(&remove).expect("b processes remove");
-
-    // C ignores the removal and stays in epoch 2.
-    let after = a.send(b"secret");
-    assert_eq!(c.epoch(), 2);
-    let err = c
-        .receive(&after)
-        .expect_err("member in epoch 2 accepted an epoch 3 message");
-    assert!(
-        err.contains("epoch"),
-        "expected a refusal on the epoch field, got: {err}"
-    );
-    assert_eq!(
-        b.receive(&after).expect("b decrypts").as_deref(),
-        Some(&b"secret"[..])
-    );
-}

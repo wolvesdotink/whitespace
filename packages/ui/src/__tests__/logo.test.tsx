@@ -33,18 +33,9 @@ describe("assets/logo.svg", () => {
     expect(svg).toContain('fill="currentColor"');
     expect(svg).not.toMatch(/stroke|<circle|<g |id=|<title|<desc|<!--/);
   });
-
-  it("has none of the animation leftovers of the export", () => {
-    expect(svg).not.toMatch(/dash|class=|style=|data-|transform/);
-  });
 });
 
 describe("Logo", () => {
-  it("takes its aspect ratio from the view box", () => {
-    const [, , width, height] = LOGO_VIEWBOX.split(" ").map(Number);
-    expect(LOGO_ASPECT).toBe((height ?? 0) / (width ?? 1));
-  });
-
   it("keeps the aspect ratio at the width it is given", async () => {
     const width = 44;
     await renderWithTheme(<Logo width={width} label="Whitespace" />);

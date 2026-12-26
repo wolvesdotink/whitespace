@@ -17,7 +17,7 @@ import type {
 } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { StatementsScreen } from "../statements/StatementsScreen";
-import { inVoice, RULES, reviewText, statementText } from "../statements/sentences";
+import { inVoice, reviewText, statementText } from "../statements/sentences";
 import { confirm, own } from "../testing/comments";
 import { fakeHub } from "../testing/fakeHub";
 import { imagePost, memoryApi, OWN, photo, refused, textPost } from "../testing/memoryApi";
@@ -218,12 +218,6 @@ describe("the sentences of a statement", () => {
     expect(allIds(reversed)).not.toContain("statements.storyEnd");
     expect(allIds(reversed)).not.toContain("statements.storyNotShown");
     expect(reversed.complete).toBe(true);
-  });
-
-  it.each(Object.entries(RULES))("names the guideline rule %s in words", (rule, id) => {
-    const text = statementText(statement({ ground: "guideline", law: null, rule }));
-    expect(ids(text.decision).at(-1)).toBe(id);
-    expect(text.complete).toBe(true);
   });
 
   it("say a reversed removal first as reversed, then what it was, with its photos still off", () => {

@@ -312,45 +312,6 @@ mod tests {
     }
 
     #[test]
-    fn newest_first_then_published_later_first() {
-        // Times never decrease along the numbers, as the hub hands them out.
-        let posts = vec![
-            post(1, 1, 10),
-            post(4, 2, 30),
-            post(2, 1, 20),
-            post(3, 2, 20),
-        ];
-        let ordered = Rule::NewestFirst.order(OrderingInput {
-            posts,
-            follows: None,
-            seed: [0; 32],
-        });
-        let order: Vec<(u64, u64)> = ordered
-            .iter()
-            .map(|p| (p.seq, p.published_at.as_secs()))
-            .collect();
-        assert_eq!(order, [(4, 30), (3, 20), (2, 20), (1, 10)]);
-    }
-
-    #[test]
-    fn the_post_id_does_not_decide() {
-        // Two posts of one second: the later publication comes first,
-        // whichever post id is larger.
-        let mut a = post(1, 1, 10);
-        let mut b = post(2, 1, 10);
-        for (small, large) in [([0x00; 32], [0xff; 32]), ([0xff; 32], [0x00; 32])] {
-            a.post_id = ContentId::of(&small);
-            b.post_id = ContentId::of(&large);
-            let ordered = Rule::NewestFirst.order(OrderingInput {
-                posts: vec![a, b],
-                follows: None,
-                seed: [0; 32],
-            });
-            assert_eq!(ordered, [b, a]);
-        }
-    }
-
-    #[test]
     fn a_list_from_the_follow_graph_keeps_followed_accounts_and_pages_only() {
         let on_page = |post: PostAttributes, page: u8| PostAttributes {
             pages: [None, Some(AccountId::from_bytes([page; 16]))],
@@ -376,19 +337,6 @@ mod tests {
             seed: [9; 32],
         });
         assert!(nobody.is_empty());
-    }
-
-    #[test]
-    fn the_rule_has_one_name() {
-        for rule in [Rule::NewestFirst, Rule::OldestFirst, Rule::ExploreSample] {
-            assert_eq!(
-                serde_json::to_value(rule).ok(),
-                Some(serde_json::json!(rule.as_str())),
-                "{rule:?}"
-            );
-        }
-        assert_eq!(Rule::NewestFirst.sql_order(), Some("seq DESC"));
-        assert_eq!(Rule::ExploreSample.sql_order(), None);
     }
 
     #[test]

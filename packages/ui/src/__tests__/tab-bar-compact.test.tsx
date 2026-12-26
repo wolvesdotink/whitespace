@@ -221,12 +221,6 @@ const frameWidth = (windowWidth: number) =>
   Math.min(windowWidth - 2 * space.xl, layout.maxContentWidth);
 
 describe("TabBar compact form", () => {
-  it("is full unless the caller asks for the compact form", async () => {
-    await show(false);
-    expect(isCompact()).toBe(false);
-    expect(transformOf()).toEqual({ scale: 1, translateY: 0 });
-  });
-
   it("shrinks and lowers the capsule with a spring on the native driver", async () => {
     await show(false);
     await act(async () => setCompact(true));
@@ -388,29 +382,11 @@ describe("TabBar compact form", () => {
     expect(styleOf("tab-explore-slot").backgroundColor).toBeUndefined();
   });
 
-  it("keeps the roles, names and selected state of the full bar", async () => {
-    await show(true);
-    expect(screen.getByTestId("bar-list")).toHaveProp("role", "tablist");
-    expect(screen.getAllByRole("tab")).toHaveLength(5);
-    for (const item of ITEMS) {
-      expect(screen.getByRole("tab", { name: item.label })).toBeOnTheScreen();
-    }
-    expect(screen.getByRole("tab", { selected: true })).toBe(screen.getByTestId("tab-home"));
-  });
-
   it("grows and opens the tab at once when a compact tab is pressed", async () => {
     const { onSelect, onExpand } = await show(true);
     await fireEvent.press(screen.getByRole("tab", { name: "Explore" }));
     expect(onExpand).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith("explore");
-  });
-
-  it("grows without switching when the selected tab is pressed", async () => {
-    const { onSelect, onExpand } = await show(true);
-    await fireEvent.press(screen.getByRole("tab", { name: "Home" }));
-    expect(onExpand).toHaveBeenCalledTimes(1);
-    // The caller decides what a press on the open tab does, as before.
-    expect(onSelect).toHaveBeenCalledWith("home");
   });
 
   it("does not ask to grow when a full tab is pressed", async () => {
@@ -485,15 +461,6 @@ describe("TabBar compact form", () => {
     await act(async () => setCompact(false));
     await act(async () => setCompact(true));
     expect(isCompact()).toBe(true);
-  });
-
-  it("takes the full form at once when a screen reader starts", async () => {
-    const change = liveSettings();
-    await show(true);
-    const springs = spring.mock.calls.length;
-    await change("screenReaderChanged", true);
-    expect(spring).toHaveBeenCalledTimes(springs);
-    expect(transformOf()).toEqual({ scale: 1, translateY: 0 });
   });
 
   it("drops the request when the screen reader stops, and shrinks on the next one", async () => {

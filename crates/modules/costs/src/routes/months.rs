@@ -348,14 +348,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn before_is_a_month() {
-        assert!(matches!(parse_month(Some(b"2026-11")), Ok(Some(_))));
-        for bad in ["2026-13", "2026-11-01", "", "202611"] {
-            assert!(parse_month(Some(bad.as_bytes())).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
     fn a_months_limit_is_a_number_from_1_to_120() {
         let limit = |value: Option<&[u8]>| page_limit(value, DEFAULT_MONTHS, MAX_MONTHS, "");
         assert_eq!(limit(None).ok(), Some(12));

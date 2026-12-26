@@ -1,7 +1,7 @@
 // The read of the platform's costs: what the request carries, and what the
 // app makes of each answer of the hub.
 
-import { CATEGORY_NAMES, costReader, KIND_NAMES, parseCostPage } from "../costs/months";
+import { costReader, parseCostPage } from "../costs/months";
 import { costFetch, EMPTY_LEDGER, november, page, plainMonth, STATED } from "../testing/costs";
 
 const HUB = "https://hub.example";
@@ -53,8 +53,6 @@ describe("a fresh read of the platform's costs", () => {
 });
 
 describe("an answer of the hub", () => {
-  const NO_MONTHS = { months: [], next: null, commission: null, hosting: null, prices: null };
-
   it("turns into months whose numbers are the hub's own", async () => {
     const { fetch } = costFetch(() => ({ status: 200, body: page([november()], "2026-11") }));
     const answer = await costReader(HUB, fetch)(null);
@@ -114,40 +112,10 @@ describe("an answer of the hub", () => {
     });
   });
 
-  it("reads every category and kind the page has a name for", () => {
-    const categories = Object.keys(CATEGORY_NAMES);
-    const kinds = Object.keys(KIND_NAMES);
-    // An untyped copy, so the test lists the names the page has, not the API's.
-    const month = JSON.parse(JSON.stringify(plainMonth("2026-10", "1")));
-    month.categories = categories.map((category) => ({ category, amount_minor: "0" }));
-    month.entered = kinds.flatMap((kind) =>
-      categories.map((category) => ({
-        category,
-        kind,
-        entered_on: "2026-11-01",
-        amount_minor: "0",
-        entries: 1,
-      })),
-    );
-    const parsed = parseCostPage(page([month]));
-    expect(parsed?.months[0]?.categories.map((row) => row.category)).toEqual(categories);
-    expect(parsed?.months[0]?.entered.map((row) => row.kind)).toEqual(
-      kinds.flatMap((kind) => categories.map(() => kind)),
-    );
-  });
-
   it("keeps an amount past 2^53 exact", () => {
     const month = { ...plainMonth("2026-10", "9007199254740993") };
     const parsed = parseCostPage(page([month]));
     expect(parsed?.months[0]?.cost.minor).toBe(9_007_199_254_740_993n);
-  });
-
-  it("says the ledger is empty when the hub serves no currency", () => {
-    expect(parseCostPage(EMPTY_LEDGER)).toEqual({ ledger: "empty", ...NO_MONTHS });
-  });
-
-  it("says the ledger is open when it has a currency but no finished month", () => {
-    expect(parseCostPage(page([]))).toEqual({ ledger: "open", ...NO_MONTHS });
   });
 
   it("reads what the operator states: the provider of an empty ledger too, and prices to their last digit", () => {

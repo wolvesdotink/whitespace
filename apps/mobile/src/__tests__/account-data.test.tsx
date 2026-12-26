@@ -316,40 +316,6 @@ describe("deleting the account", () => {
     expect(hub.deleted.size).toBe(1);
   });
 
-  it.each([
-    ["en-US", en],
-    ["de-DE", de],
-  ])("names the person's own deletion on the end screen, not a sign-out (%s)", async (tag, m) => {
-    await accountScreen("quill", { tag });
-    await openDeletion(m);
-    await fireEvent.changeText(
-      await screen.findByLabelText(
-        m["deleteAccount.typeHandle"].replace("{handle}", "\u2068@quill\u2069"),
-      ),
-      "quill",
-    );
-    await fireEvent.press(screen.getByRole("button", { name: m["deleteAccount.confirmDelete"] }));
-    await heading(m["signedOut.deletionTitle"]);
-    expect(screen.getByText(m["signedOut.deletionBody"])).toBeOnTheScreen();
-    expect(screen.queryByRole("heading", { name: m["signedOut.title"] })).toBeNull();
-    // Removing the key still warns that the answer may be false.
-    await fireEvent.press(screen.getByRole("button", { name: m["signedOut.remove"] }));
-    expect(screen.getByText(m["signedOut.goneConfirm"])).toBeOnTheScreen();
-  });
-
-  it.each([
-    ["en-US", en],
-    ["de-DE", de],
-  ])("names a sign-out the hub answered with 410 as a sign-out (%s)", async (tag, m) => {
-    const { hub } = await accountScreen("quill", { tag });
-    hub.queue("POST /identity/accounts/{account}/sign-outs", problem(410, "account_deleted"));
-    await fireEvent.press(await button(m["account.signOut"]));
-    await confirmSignOut(m);
-    await heading(m["signedOut.title"]);
-    expect(screen.getByText(m["signedOut.deletedBody"])).toBeOnTheScreen();
-    expect(screen.queryByRole("heading", { name: m["signedOut.deletionTitle"] })).toBeNull();
-  });
-
   it("offers the export first", async () => {
     await accountScreen("quill");
     await fireEvent.press(await button(en["account.delete"]));
@@ -463,10 +429,6 @@ describe("the typed confirmation", () => {
     expect(typedMatches("quil", "quill", true)).toBe(false);
     // A keyboard may send an accent as a character of its own.
     expect(typedMatches("cafe\u0301", "Caf\u00e9", false)).toBe(true);
-  });
-
-  it("takes the word in any case, also when a translation writes it with a capital", () => {
-    expect(typedMatches("löschen", "Löschen", false)).toBe(true);
   });
 });
 

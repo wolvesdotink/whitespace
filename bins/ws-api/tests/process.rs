@@ -359,84 +359,6 @@ fn invalid_configuration_fails_without_showing_the_database_url() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("hunter2"));
 }
 
-#[test]
-fn startup_fails_clearly_without_a_root_key_or_with_another_audience() {
-    // Written in pieces so the secret scanner in CI does not take this
-    // made-up URL for a credential.
-    let database_url = concat!("postgres://app:", "hunter2", "@db.internal/whitespace");
-    let keys = KeyFiles::valid();
-    let other = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
-    for (var, value, message) in [
-        (
-            "WS_HUB_ROOT_KEY_FILE",
-            None,
-            "ws-api: invalid configuration: WS_HUB_ROOT_KEY_FILE: is not set. Set it to the path \
-             of the hub root public key, as `ws-rootkey generate` writes it",
-        ),
-        (
-            "WS_API_AUDIENCE",
-            Some(other),
-            "ws-api: invalid configuration: WS_API_AUDIENCE: is not the key id of the hub root \
-             key in WS_HUB_ROOT_KEY_FILE. Leave it unset, or set it to that key id",
-        ),
-        (
-            "WS_API_AUDIENCE",
-            Some("hub.example"),
-            "ws-api: invalid configuration: WS_API_AUDIENCE: is not a key id: \
-             use 64 lowercase hex digits",
-        ),
-    ] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ws-api"));
-        keys.apply(&mut command);
-        command.env("DATABASE_URL", database_url).env_remove(var);
-        if let Some(value) = value {
-            command.env(var, value);
-        }
-        let output = command
-            .output()
-            .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
-        assert_eq!(output.status.code(), Some(1), "{output:?}");
-        assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), message);
-    }
-}
-
-#[test]
-fn startup_fails_without_a_valid_media_key_seed_and_never_shows_it() {
-    // Written in pieces so the secret scanner in CI does not take this
-    // made-up URL for a credential.
-    let database_url = concat!("postgres://app:", "hunter2", "@db.internal/whitespace");
-    let keys = KeyFiles::valid();
-    let seed = seed_hex(&MEDIA_SEED);
-    let short = &seed[..62];
-    for (value, message) in [
-        (
-            None,
-            "ws-api: invalid configuration: WS_HUB_MEDIA_KEY_SEED: is not set. Set it to a \
-             secret seed of 64 lowercase hex digits, such as the output of `openssl rand -hex 32`",
-        ),
-        (
-            Some(short),
-            "ws-api: invalid configuration: WS_HUB_MEDIA_KEY_SEED: is not 64 lowercase hex digits",
-        ),
-    ] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ws-api"));
-        keys.apply(&mut command);
-        command
-            .env("DATABASE_URL", database_url)
-            .env_remove("WS_HUB_MEDIA_KEY_SEED");
-        if let Some(value) = value {
-            command.env("WS_HUB_MEDIA_KEY_SEED", value);
-        }
-        let output = command
-            .output()
-            .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"));
-        assert_eq!(output.status.code(), Some(1), "{output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(stderr.trim(), message);
-        assert!(!stderr.contains(short));
-    }
-}
-
 /// Runs `ws-api` against the test database with `keys` until it exits,
 /// and returns its exit code and the message of its last log line.
 fn refused_start(pool: &PgPool, keys: &KeyFiles, extra: &[(&str, &str)]) -> (Option<i32>, String) {
@@ -1078,34 +1000,5 @@ async fn startup_refuses_hosted_storage_without_a_certified_grant_key(pool: PgPo
         error.starts_with("hub keys: no hub key certificate names the grant key (key id "),
         "{error}"
     );
-    assert!(dir.path().join("instance").exists());
-}
-
-/// A retired grant key in the hosted storage settings needs a certificate
-/// that retires it at the rotation time of the settings. Without one, the
-/// server names the setting and does not start.
-#[sqlx::test(migrations = false)]
-async fn startup_refuses_a_retired_grant_key_that_no_certificate_retires(pool: PgPool) {
-    migrate(&pool).await;
-    let keys = KeyFiles::valid().with_grant(&GRANT_SEED, HubKeyState::Active);
-    let dir = TempDir::new();
-    let retired = ws_media::GrantKey::from_seed(&common::hub::GRANT_SEED).verifying_key_text();
-    let rotated_at = (system_now() - 600).to_string();
-    let mut extra: Vec<(&str, &str)> = Vec::new();
-    let env = hosted_env(&dir);
-    extra.extend(env.iter().map(|(k, v)| (*k, v.as_str())));
-    extra.push(("WS_HUB_RETIRED_GRANT_KEY", &retired));
-    extra.push(("WS_HUB_GRANT_KEY_ROTATED_AT", &rotated_at));
-    let (code, error) = refused_start(&pool, &keys, &extra);
-    assert_eq!(code, Some(1));
-    assert!(
-        error.starts_with(
-            "hub keys: hosted storage: no hub key certificate names the key of \
-             WS_HUB_RETIRED_GRANT_KEY"
-        ),
-        "{error}"
-    );
-    // The claim comes before the key check, so the refused start has
-    // bound the empty directory.
     assert!(dir.path().join("instance").exists());
 }

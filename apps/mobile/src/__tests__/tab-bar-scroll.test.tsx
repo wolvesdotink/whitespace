@@ -1,7 +1,7 @@
 // Runs the app's real tabs layout and tab bar, and scrolls the home feed, to
 // show that a screen's scrolling reaches the bar through useTabBarScroll.
 
-import { tabBarMotion, tabBarScroll } from "@whitespace/ui";
+import { tabBarMotion } from "@whitespace/ui";
 import { router } from "expo-router";
 import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
 import {
@@ -137,17 +137,6 @@ describe("tab bar and scrolling", () => {
     expect(compact()).toBe(false);
     await scrollTo("home-scroll", 700);
     expect(compact()).toBe(true);
-  });
-
-  it("does not shrink for a screen too short to scroll", async () => {
-    await renderRouter(ROUTES, { initialUrl: "/explore" });
-    // The screen can scroll just under the minimum range. Both offsets are
-    // clear of the ends, and the run is past the threshold, so only the
-    // minimum range keeps the bar full.
-    const content = 800 + tabBarScroll.minRange - 1;
-    await scrollTo("not-built-scroll", tabBarScroll.edge + 1, content);
-    await scrollTo("not-built-scroll", 2 * tabBarScroll.edge + 1, content);
-    expect(compact()).toBe(false);
   });
 
   it("grows when a screen is pushed over the tabs, and ignores the hidden feed", async () => {

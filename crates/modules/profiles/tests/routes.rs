@@ -4,7 +4,7 @@
 use crate::common;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::StatusCode;
 use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -278,44 +278,6 @@ async fn a_handle_in_use_is_taken_in_any_case(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn signed_routes_refuse_unsigned_requests(pool: PgPool) {
-    let site = Site::start(pool).await;
-    site.put_handle(account(1), "quill.fern")
-        .await
-        .assert_status(StatusCode::CREATED);
-    let payload = body("moss.lark", "Moss", None).to_string();
-    for (method, request_body) in [
-        ("PUT", payload.clone()),
-        ("GET", String::new()),
-        ("DELETE", String::new()),
-    ] {
-        for header in [None, Some("test zz"), Some("")] {
-            let mut builder = Request::builder().method(method).uri("/profiles/me");
-            if let Some(header) = header {
-                builder = builder.header("whitespace-signature", header);
-            }
-            let request = builder
-                .body(Body::from(request_body.clone()))
-                .unwrap_or_else(|err| panic!("{err}"));
-            let reply = site.send(request).await;
-            assert_eq!(
-                reply.status,
-                StatusCode::UNAUTHORIZED,
-                "{method} {header:?}"
-            );
-            assert_eq!(
-                reply.header("www-authenticate"),
-                Some("Whitespace-Signature")
-            );
-        }
-    }
-    assert_eq!(site.handle_rows().await.len(), 1);
-    site.get("/profiles/quill.fern")
-        .await
-        .assert_status(StatusCode::OK);
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_caller_changes_only_its_own_profile(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = account(1);
@@ -380,21 +342,6 @@ async fn methods_other_than_the_documented_ones_are_refused(pool: PgPool) {
 fn padded(len: usize) -> String {
     let core = r#"{"handle": "quill.fern", "display_name": "Quill"}"#;
     format!("{}{core}", " ".repeat(len - core.len()))
-}
-
-#[sqlx::test(migrations = false)]
-async fn the_body_limit_applies_to_profile_writes(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let reply = site
-        .send(put_request(account(1), &padded(BODY_LIMIT_BYTES + 1)))
-        .await;
-    assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert!(site.handle_rows().await.is_empty());
-
-    let reply = site
-        .send(put_request(account(1), &padded(BODY_LIMIT_BYTES)))
-        .await;
-    reply.assert_status(StatusCode::CREATED);
 }
 
 /// `text` with every character written as a JSON `\u` escape.

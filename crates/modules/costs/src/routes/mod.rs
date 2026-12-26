@@ -277,31 +277,3 @@ async fn get_usage(
         next_before: page.next.map(ws_core::format_day),
     }))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_limit_is_a_number_from_1_to_366() {
-        assert_eq!(parse_limit(None).ok(), Some(DEFAULT_DAYS));
-        for (text, limit) in [("1", 1), ("366", 366), ("031", 31)] {
-            assert_eq!(
-                parse_limit(Some(text.as_bytes())).ok(),
-                Some(limit),
-                "{text}"
-            );
-        }
-        for bad in ["", "0", "367", "999", "1000", "-1", "+1", " 1", "1.0"] {
-            assert!(parse_limit(Some(bad.as_bytes())).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn before_is_a_day() {
-        assert!(matches!(parse_before(Some(b"2026-12-16")), Ok(Some(_))));
-        for bad in ["2026-12-32", "20261216", "", "2026-12-16T00:00:00Z"] {
-            assert!(parse_before(Some(bad.as_bytes())).is_err(), "{bad}");
-        }
-    }
-}

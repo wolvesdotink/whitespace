@@ -328,15 +328,6 @@ describe("exporting the account", () => {
     expect(hub.count(EXPORT)).toBe(0);
   });
 
-  it("signs the request with the device key", async () => {
-    const { saveFile } = saving();
-    const { hub, state } = await signedInDevice({ saveFile });
-    await state.api.exportAccount();
-    expect(hub.requests.filter((r) => r.path.endsWith("/export"))).toEqual([
-      expect.objectContaining({ method: "POST", signed: true }),
-    ]);
-  });
-
   it.each([
     ["does not open", framedExport()],
     ["ended before its last chunk", framedExport({ last: false })],

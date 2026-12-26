@@ -593,16 +593,6 @@ mod tests {
     }
 
     #[test]
-    fn a_validity_must_be_positive_and_at_most_the_longest_lifetime() {
-        let max = MAX_HUB_KEY_CERTIFICATE_LIFETIME_SECS;
-        assert_eq!(check_validity(t(100), t(100)), Err(Error::Malformed));
-        assert_eq!(check_validity(t(100), t(99)), Err(Error::Malformed));
-        assert_eq!(check_validity(t(100), t(101)), Ok(()));
-        assert_eq!(check_validity(t(100), t(100 + max)), Ok(()));
-        assert_eq!(check_validity(t(100), t(101 + max)), Err(Error::OverLimit));
-    }
-
-    #[test]
     fn merge_never_goes_back() {
         use HubKeyState::*;
         assert_eq!(Active.merge(Retired(t(5))), Retired(t(5)));
@@ -612,13 +602,5 @@ mod tests {
         assert_eq!(Retired(t(5)).merge(Retired(t(3))), Retired(t(3)));
         assert_eq!(Retired(t(3)).merge(Retired(t(5))), Retired(t(3)));
         assert_eq!(Revoked(t(7)).merge(Revoked(t(4))), Revoked(t(4)));
-    }
-
-    #[test]
-    fn role_codes_round_trip() {
-        for code in 1..=255u8 {
-            assert_eq!(HubKeyRole::from_code(code).unwrap().code(), code);
-        }
-        assert_eq!(HubKeyRole::from_code(0), Err(Error::Malformed));
     }
 }

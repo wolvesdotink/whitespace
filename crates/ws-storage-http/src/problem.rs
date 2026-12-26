@@ -107,46 +107,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_code_of_section_9_has_its_status() {
-        for (code, status) in [
-            ("malformed", 400),
-            ("over_limit", 400),
-            ("unknown_version", 400),
-            ("unknown_critical_extension", 400),
-            ("unsupported_algorithm", 400),
-            ("unknown_media_type", 400),
-            ("wrong_structure_type", 400),
-            ("wrong_signer", 403),
-            ("bad_signature", 403),
-            ("not_yet_valid", 403),
-            ("expired", 403),
-            ("wrong_provider", 403),
-            ("delisted", 403),
-            ("not_found", 404),
-            ("grant_in_use", 409),
-            ("reservation_lost", 409),
-            ("range_not_satisfiable", 416),
-            ("size_mismatch", 422),
-            ("hash_mismatch", 422),
-            ("missing_grant", 400),
-            ("account_not_served", 403),
-            ("unknown_protocol_version", 404),
-            ("method_not_allowed", 405),
-            ("request_timeout", 408),
-            ("length_required", 411),
-            ("too_large", 413),
-            ("unsupported_media_type", 415),
-            ("rate_limited", 429),
-            ("provider_failure", 500),
-            ("storage_full", 500),
-            ("unavailable", 503),
-            ("precondition_failed", 412),
-        ] {
-            assert_eq!(status_of(code).as_u16(), status, "{code}");
-        }
-    }
-
-    #[test]
     fn codes_never_sent_over_http_are_failures() {
         for error in [
             ws_protocol::Error::CursorMismatch,

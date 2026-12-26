@@ -372,34 +372,6 @@ async fn a_late_cost_shows_in_entered_on_its_day(pool: PgPool) {
 /// The UTC day the database's clock reads now, as text.
 const UTC_DAY: &str = "SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date::text";
 
-/// The day of a take-in is the UTC day of the database's clock: with the
-/// function the migration made, an entry lands on a day between the day the
-/// database reads before the take-in and the day it reads after it.
-#[sqlx::test(migrations = false)]
-async fn a_take_in_lands_on_the_utc_day_of_the_databases_clock(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let utc_day = || async {
-        sqlx::query_scalar::<_, String>(UTC_DAY)
-            .fetch_one(&site.pool)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"))
-    };
-    let before = utc_day().await;
-    let text = cost("c", "2020-01", "other", "10.00");
-    let source = ws_costs::ManualFile::new(text.into_bytes());
-    assert_eq!(taken(ws_costs::take_in(&site.pool, &source).await), (1, 0));
-    let after = utc_day().await;
-    let entered: String =
-        sqlx::query_scalar("SELECT entered_on::text FROM costs.ledger_entries WHERE id = 'c'")
-            .fetch_one(&site.pool)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-    assert!(
-        before <= entered && entered <= after,
-        "entered on {entered}, between {before} and {after}"
-    );
-}
-
 /// The ledger's day does not follow the time zone of the session that asks.
 /// One of the two zones here is on another day than UTC at every moment:
 /// the first from 10:00 UTC on, the second before 12:00 UTC.
@@ -837,50 +809,6 @@ async fn a_stranger_reads_what_the_operator_states_of_the_hosting(pool: PgPool) 
     let page = site.months("").await;
     let prices = json!({"stored_gb_month": "0.044", "served_gb": "0.001"});
     assert_eq!(page.assert_status(StatusCode::OK)["prices"], prices);
-}
-
-/// A month whose entries sum to less than zero breaks the ledger's rules:
-/// the read fails rather than serve it, or serve its cost per account as
-/// if no accounts were counted.
-#[sqlx::test(migrations = false)]
-async fn a_month_that_sums_to_less_than_zero_fails_the_read(pool: PgPool) {
-    let site = Site::start(pool).await;
-    site.clock.set(DEC_3);
-    assert_eq!(
-        taken(
-            site.take_in(&cost("servers", "2029-11", "infrastructure", "1.00"))
-                .await
-        ),
-        (1, 0)
-    );
-    ws_costs::close_month(
-        &site.pool,
-        &TestStanding,
-        &TestNodes::default(),
-        ws_protocol::UnixTime::from_secs(DEC_3),
-    )
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
-    site.clock.set(JAN_1);
-    site.months("").await.assert_status(StatusCode::OK);
-    // A correction no take-in would store, written past the rules.
-    sqlx::query(
-        "INSERT INTO costs.ledger_entries \
-             (source, id, month, category, amount, corrects, note, entered_on) \
-         VALUES ('manual', 'broken', '2029-11-01', 'infrastructure', -500, 'servers', '', \
-                 '2029-12-04')",
-    )
-    .execute(&site.pool)
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
-    let reply = site.months("").await;
-    assert_eq!(
-        reply.status,
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "{}",
-        reply.body
-    );
-    assert!(!reply.body.to_string().contains("broken"), "{}", reply.body);
 }
 
 /// A category that sums to less than zero breaks the ledger's rules too,

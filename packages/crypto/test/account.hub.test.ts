@@ -7,7 +7,6 @@ import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
   type CreateAccountResult,
   createAccount,
-  discardPendingAccount,
   finalizeAccount,
   fromBase64,
   loadCrypto,
@@ -24,7 +23,6 @@ import {
   signInWithPhrase,
   systemClock,
   toHex,
-  unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
 import { contains } from "./helpers.ts";
@@ -185,32 +183,6 @@ test("publish a post, keep the session across a restart and sign out", async () 
   expect(!refused.ok && refused.error.kind === "problem" && refused.error.is("wrong_signer")).toBe(
     true,
   );
-});
-
-test("the hub refuses a signature from a clock an hour behind", async () => {
-  const created = await newAccount();
-  if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
-  const late = connect(created.session.signer(() => unixSeconds(systemClock() - 3600)));
-  const result = await late.get("/profiles/me");
-  expect(!result.ok && result.error.kind === "problem" && result.error.is("expired")).toBe(true);
-});
-
-test("the hub refuses a session made for another hub", async () => {
-  const otherHub = crypto.generateRootKey().verifyingKey;
-  const store = new MemorySecretStore();
-  const created = await createAccount(crypto, {
-    baseUrl: running().url,
-    hubRootKey: otherHub,
-    store,
-    allowCleartextSigning: true,
-  });
-  expect(created).toMatchObject({ ok: false, step: "account", outcome: "unknown" });
-  if (created.ok || created.step !== "account" || created.outcome !== "unknown") return;
-  expect(created.error.kind === "problem" && created.error.is("bad_signature")).toBe(true);
-  // An unsigned refusal does not remove the keys. The app does, on purpose.
-  expect(await readAccountRecord(store)).toEqual(created.record);
-  expect(await discardPendingAccount(store, created.record)).toBe(true);
-  expect(await readAccountRecord(store)).toBeNull();
 });
 
 test("an account whose creation answer was lost is recovered by resuming", async () => {

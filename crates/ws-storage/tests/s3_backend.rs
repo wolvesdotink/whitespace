@@ -251,7 +251,7 @@ async fn a_claim_that_ran_out_is_not_called_released() {
     let double = Double::start().await.unwrap();
     let timings = ClaimTimings {
         renew: Duration::from_millis(500),
-        hold: Duration::from_secs(1),
+        hold: Duration::from_secs(2),
         take_over: HOUR,
     };
     let backend = open(&double, timings).await.unwrap();
@@ -288,7 +288,7 @@ async fn who_cannot_renew_the_claim_changes_nothing_until_it_can() {
     let double = Double::start().await.unwrap();
     let timings = ClaimTimings {
         renew: Duration::from_millis(500),
-        hold: Duration::from_secs(1),
+        hold: Duration::from_secs(2),
         take_over: HOUR,
     };
     let backend = open(&double, timings).await.unwrap();

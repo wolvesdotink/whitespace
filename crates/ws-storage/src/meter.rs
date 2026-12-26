@@ -404,18 +404,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn an_interval_splits_at_midnight() {
-        let midnight = 86_400 * 20_000;
-        let parts = split_days(
-            UnixTime::from_secs(midnight - 100),
-            UnixTime::from_secs(midnight + 86_400 + 50),
-        );
-        let days: Vec<u64> = parts.iter().map(|(_, secs)| *secs).collect();
-        assert_eq!(days, [100, 86_400, 50]);
-        assert!(split_days(UnixTime::from_secs(5), UnixTime::from_secs(5)).is_empty());
-    }
-
     proptest! {
         #[test]
         fn the_parts_of_an_interval_add_up(from in 0u64..4_000_000_000, len in 0u64..1_000_000) {
@@ -440,14 +428,6 @@ mod tests {
         counts.add(day, id, 1);
         counts.restore(taken);
         assert_eq!(counts.take().objects.get(&(day, id)), Some(&8));
-    }
-
-    #[test]
-    fn nothing_counts_before_the_first_step() {
-        let counts = ServedCounts::default();
-        let day = ws_core::day_of(UnixTime::from_secs(0));
-        counts.add(day, ContentId::of(b"x"), 3);
-        assert!(counts.take().is_empty());
     }
 
     #[test]

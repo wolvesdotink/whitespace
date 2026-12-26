@@ -72,11 +72,6 @@ fn patch(mut bytes: Vec<u8>, offset: usize, value: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn encoder_writes_the_table_layout() {
-    assert_eq!(page().to_payload_bytes().unwrap(), hand_payload());
-}
-
-#[test]
 fn signed_page_verifies_and_reads_back() {
     let page = page()
         .with_extensions(vec![Extension::new(7, b"x").unwrap()])

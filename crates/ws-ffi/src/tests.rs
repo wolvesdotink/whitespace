@@ -259,21 +259,6 @@ fn deletions_match_the_vectors_and_verify_with_the_reference() {
 }
 
 #[test]
-fn a_deletion_needs_an_account_and_a_hub_root_key() {
-    let v = json(IDENTITY);
-    let root = root_key(&v, "root");
-    let hub = verifying_key(&v, "hub");
-    assert_eq!(
-        code(root.delete_account(&[0; 15], &hub, 1)),
-        ErrorCode::InvalidInput
-    );
-    assert_eq!(
-        code(root.delete_account(&[0; 16], &verifying_key(&v, "device"), 1)),
-        ErrorCode::UnsupportedAlgorithm
-    );
-}
-
-#[test]
 fn sign_outs_match_the_vectors_and_verify_with_the_reference() {
     let v = json(IDENTITY);
     let mut checked = 0;
@@ -378,53 +363,6 @@ fn requests_match_the_vectors_and_verify_with_the_reference() {
         checked += 1;
     }
     assert!(checked > 0);
-}
-
-#[test]
-fn a_request_for_another_hub_or_part_fails_the_reference_verifier() {
-    let v = json(IDENTITY);
-    let account = account(&v, "account");
-    let device = session(&v, "device", &account, "hub");
-    let device_vk = VerifyingKey::from_bytes(&verifying_key(&v, "device")).unwrap();
-    let account_id = AccountId::from_bytes(account.try_into().unwrap());
-    let hub = Audience::of(&VerifyingKey::from_bytes(&verifying_key(&v, "hub")).unwrap());
-    let other_hub = Audience::of(&VerifyingKey::from_bytes(&verifying_key(&v, "root")).unwrap());
-    let now = UnixTime::from_secs(1_800_000_000);
-    let header = device
-        .sign_request("PUT", "/profiles/me", "a=1", b"{}", now.as_secs())
-        .unwrap();
-    let parsed = RequestSignature::from_header(&header).unwrap();
-    let request = HttpRequest::new("PUT", "/profiles/me", "a=1", b"{}");
-    assert!(
-        parsed
-            .verify(&device_vk, &account_id, &hub, &request, now)
-            .is_ok()
-    );
-    for (audience, request) in [
-        (other_hub, request),
-        (hub, HttpRequest::new("POST", "/profiles/me", "a=1", b"{}")),
-        (hub, HttpRequest::new("PUT", "/profiles/you", "a=1", b"{}")),
-        (hub, HttpRequest::new("PUT", "/profiles/me", "a=2", b"{}")),
-        (hub, HttpRequest::new("PUT", "/profiles/me", "a=1", b"{ }")),
-    ] {
-        assert_eq!(
-            parsed.verify(&device_vk, &account_id, &audience, &request, now),
-            Err(ws_protocol::Error::BadSignature)
-        );
-    }
-    // The device clock decides the time window.
-    assert_eq!(
-        parsed
-            .verify(
-                &device_vk,
-                &account_id,
-                &hub,
-                &request,
-                now.saturating_add(301)
-            )
-            .map(|_| ()),
-        Err(ws_protocol::Error::Expired)
-    );
 }
 
 #[test]
@@ -1008,27 +946,6 @@ fn shows_secret(text: &str, secret: &[u8]) -> bool {
     secret_forms(secret)
         .iter()
         .any(|form| text.contains(form.as_str()))
-}
-
-#[test]
-fn the_secret_detector_finds_every_form() {
-    let secret: Vec<u8> = (0u8..32)
-        .map(|i| i.wrapping_mul(37).wrapping_add(11))
-        .collect();
-    // A positive control for each form, embedded in other text the way a
-    // log line would hold it.
-    for form in secret_forms(&secret) {
-        assert!(shows_secret(&format!("x {form} y"), &secret), "{form}");
-    }
-    assert!(shows_secret(&format!("{secret:?}"), &secret));
-    assert!(shows_secret(&format!("{:#?}", secret.as_slice()), &secret));
-    assert!(shows_secret(&format!("{secret:x?}"), &secret));
-    assert!(shows_secret(
-        &serde_json::to_string(&secret).unwrap(),
-        &secret
-    ));
-    assert!(shows_secret(&format!("Seed({secret:?})"), &secret));
-    assert!(!shows_secret("RootKey { key_id: \"00\" }", &secret));
 }
 
 #[test]

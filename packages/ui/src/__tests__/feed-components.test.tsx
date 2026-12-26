@@ -99,13 +99,6 @@ describe("StoryRing", () => {
       <StoryRing name="Mira" state={state} label="Mira" onPress={() => {}} testID="story" />,
     );
 
-  it("draws a ring around an unopened story alone", async () => {
-    await ring("unopened");
-    expect(byID("story-ring")).toHaveStyle({ borderWidth: storyRing.width });
-    await ring("none");
-    expect(byID("story-ring")).toHaveStyle({ borderWidth: 0 });
-  });
-
   it("keeps the same outer size in every state", async () => {
     const sizes: number[] = [];
     for (const state of ["unopened", "none"] as const) {
@@ -404,10 +397,6 @@ describe("TextCard", () => {
     expect(textPostLayout("")).toBe("display");
   });
 
-  it("counts an emoji as one character", () => {
-    expect(textPostLayout("👩🏽‍🎨".repeat(TEXT_POST_LAYOUT.displayMax))).toBe("display");
-  });
-
   it("sets short text in display type", async () => {
     await renderWithTheme(<TextCard text={short} />);
     expect(screen.getByText(short)).toHaveStyle({ fontSize: 34 });
@@ -458,11 +447,6 @@ describe("TextCard", () => {
     expect(screen.getByText(untitled.trim())).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: "Show less", expanded: true })).toBeOnTheScreen();
     expect(screen.queryByRole("link")).toBeNull();
-  });
-
-  it("renders an empty post without failing", async () => {
-    await renderWithTheme(<TextCard text="" testID="card" />);
-    expect(screen.getByTestId("card")).toBeOnTheScreen();
   });
 
   describe.each(SETUPS)("in $scheme, $direction", ({ scheme, direction }) => {

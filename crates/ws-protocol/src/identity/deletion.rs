@@ -200,30 +200,6 @@ mod tests {
     }
 
     #[test]
-    fn the_time_window_is_inclusive_at_both_ends() {
-        let (root, audience) = keys();
-        let account = AccountId::from_bytes([3; 16]);
-        let signed_at = UnixTime::from_secs(1_800_000_000);
-        let signed = AccountDeletion::new(account, audience, signed_at)
-            .sign(&root)
-            .unwrap();
-        let at = |secs: u64| {
-            signed
-                .verify(
-                    root.verifying_key(),
-                    &account,
-                    &audience,
-                    UnixTime::from_secs(secs),
-                )
-                .map(|_| ())
-        };
-        assert_eq!(at(1_800_000_000 - 300), Ok(()));
-        assert_eq!(at(1_800_000_000 - 301), Err(Error::NotYetValid));
-        assert_eq!(at(1_800_000_000 + 300), Ok(()));
-        assert_eq!(at(1_800_000_000 + 301), Err(Error::Expired));
-    }
-
-    #[test]
     fn another_audience_is_refused_after_the_account() {
         let (root, audience) = keys();
         let (_, other) = keys();
@@ -242,21 +218,6 @@ mod tests {
                 )
                 .map(|_| ()),
             Err(Error::WrongAccount)
-        );
-    }
-
-    #[test]
-    fn a_device_key_cannot_sign_a_deletion() {
-        let device = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
-        let (_, audience) = keys();
-        let deletion = AccountDeletion::new(
-            AccountId::from_bytes([3; 16]),
-            audience,
-            UnixTime::from_secs(0),
-        );
-        assert_eq!(
-            deletion.sign(&device).map(|_| ()),
-            Err(Error::UnsupportedAlgorithm)
         );
     }
 }

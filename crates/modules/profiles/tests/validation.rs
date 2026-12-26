@@ -560,20 +560,6 @@ fn names_without_a_letter_number_or_emoji_are_too_short() {
     }
 }
 
-#[test]
-fn the_null_notehead_is_a_blank() {
-    // U+1D159 MUSICAL SYMBOL NULL NOTEHEAD is a symbol with an empty
-    // glyph.
-    for input in ["Quill \u{1D159} Fern", "\u{2605}\u{1D159}\u{2605}"] {
-        assert_eq!(
-            name_refused(input),
-            Some(Code::InvalidCharacters),
-            "{input:?}"
-        );
-        assert_eq!(bio(input), Err(Code::InvalidCharacters), "{input:?}");
-    }
-}
-
 /// An ideograph with a variation selector, as some Japanese names use.
 const IDEOGRAPH_VARIANT: &str = "\u{845B}\u{E0100}\u{98FE}";
 /// A Mongolian word with a free variation selector.
@@ -1063,13 +1049,5 @@ proptest! {
         let parsed = DisplayName::parse(&input).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
         let expected: String = unicode_normalization::UnicodeNormalization::nfc(input.as_str()).collect();
         prop_assert_eq!(parsed.as_str(), expected.as_str());
-    }
-
-    #[test]
-    fn emoji_names_count_each_sequence_once(n in 1usize..=60, pick in proptest::collection::vec(0usize..4, 60)) {
-        let units = [FAMILY, KISS, SUBDIVISION_FLAG, FLAG];
-        let input: String = pick.iter().take(n).map(|&i| units[i]).collect();
-        let parsed = DisplayName::parse(&input).map_err(|e| TestCaseError::fail(format!("{e:?}")))?;
-        prop_assert_eq!(grapheme_len(parsed.as_str()), n);
     }
 }

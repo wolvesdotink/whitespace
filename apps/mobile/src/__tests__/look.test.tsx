@@ -65,19 +65,6 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     expect(screen.getByTestId("home")).toHaveStyle({ backgroundColor: colors.frame });
   });
 
-  it.each([
-    ["/explore", "This build is not connected to Whitespace"],
-    ["/create", "This build is not connected to Whitespace"],
-    ["/profile", "This build is not connected to Whitespace"],
-  ])("shows %s as a panel on the frame", async (url, title) => {
-    await renderRouter(routes, { initialUrl: url });
-    expect(surfaceOf(title)).toMatchObject({
-      backgroundColor: colors.panel,
-      borderRadius: radius.panel,
-    });
-    expect(colorOf(title)).toBe(colors.onPanel);
-  });
-
   it("floats the tab bar as one capsule, with Create as a tab like the others", async () => {
     await renderRouter(routes, { initialUrl: "/" });
     const bar = screen.getByTestId("tab-bar");

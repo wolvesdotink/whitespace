@@ -21,7 +21,7 @@ export interface TestHub {
   stop(): Promise<void>;
 }
 
-/** What `startHub` runs and how long it waits. The defaults run the real hub. */
+/** What `startHub` runs. The defaults run the real hub. */
 export interface HubLaunch {
   /**
    * The hub's command. It gets the database name in `WS_TEST_HUB_DATABASE`
@@ -35,17 +35,6 @@ export interface HubLaunch {
    * SIGKILL.
    */
   readonly dropDatabase: (database: string, owner: string) => Promise<void>;
-  /** How long the hub may take to print its address, once the deadline is armed. */
-  readonly startupDeadline: number;
-  /**
-   * Resolves when the startup deadline starts counting. By default it
-   * counts from the call. A test passes a handshake from its stand-in hub,
-   * so a short deadline cannot expire before that hub runs. The hook gets
-   * the hub's process id, or `undefined` if the hub could not be spawned.
-   */
-  readonly armDeadline: (pid: number | undefined) => Promise<void>;
-  /** How long the hub may take to exit once its stdin closes. */
-  readonly stopGrace: number;
   /**
    * More environment for the hub, such as `WS_API_RATE_LIMIT_<CLASS>`
    * settings. The test hub turns every rate limit off but those it is given
@@ -68,14 +57,15 @@ export const withHandlers: Partial<HubLaunch> = {
 };
 
 /** The first run compiles the hub, so the deadlines are long. */
+const startupDeadline = 540_000;
+/** How long the hub may take to exit once its stdin closes. */
+const stopGrace = 30_000;
+
 const defaults: HubLaunch = {
   command: "cargo",
   args: cargoArgs,
   dropDatabase: (database, owner) =>
     runToEnd("cargo", [...cargoArgs, "--", "--drop", database, owner], 540_000),
-  startupDeadline: 540_000,
-  armDeadline: () => Promise.resolve(),
-  stopGrace: 30_000,
   env: {},
 };
 
@@ -277,7 +267,7 @@ export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
       try {
-        await stopGroup(started, launch.stopGrace);
+        await stopGroup(started, stopGrace);
         if (!(await started.spawned)) return;
         try {
           await launch.dropDatabase(database, owner);
@@ -295,21 +285,10 @@ export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
 
   return new Promise<TestHub>((resolve, reject) => {
     let settled = false;
-    let deadline: NodeJS.Timeout | undefined;
-    // Run the hook after registering the startup handlers. Routes
-    // synchronous throws and promise rejections through the same handler.
-    Promise.resolve()
-      .then(() => launch.armDeadline(started.child.pid))
-      .then(
-        () => {
-          if (settled) return;
-          deadline = setTimeout(
-            () => fail(new Error(`test_hub did not start within ${launch.startupDeadline} ms`)),
-            launch.startupDeadline,
-          );
-        },
-        (error: unknown) => fail(asError(error, "the deadline hook of the test hub failed")),
-      );
+    const deadline = setTimeout(
+      () => fail(new Error(`test_hub did not start within ${startupDeadline} ms`)),
+      startupDeadline,
+    );
     function fail(error: Error): void {
       if (settled) return;
       settled = true;

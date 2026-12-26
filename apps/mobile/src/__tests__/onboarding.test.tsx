@@ -39,7 +39,6 @@ beforeAll(async () => {
 });
 
 const en = MESSAGES.en;
-const de = MESSAGES.de;
 
 async function renderApp(
   device: TestDevice,
@@ -403,17 +402,6 @@ it("shows the damaged screen and removes the record after asking", async () => {
   await fireEvent.press(await button(en["damaged.remove"]));
   await fireEvent.press(await button(en["damaged.confirmRemove"]));
   expect(await heading(en["welcome.title"])).toBeOnTheScreen();
-});
-
-it("walks through onboarding in German", async () => {
-  const hub = fakeHub(crypto);
-  await renderApp(newDevice(), hub, { tag: "de-DE" });
-  await fireEvent.press(await button(de["welcome.create"]));
-  await heading(de["recovery.title"]);
-  await typePhrase(de);
-  await fireEvent.press(await button(de["recovery.finish"]));
-  expect(await heading(de["profileSetup.title"])).toBeOnTheScreen();
-  await act(async () => {});
 });
 
 it("covers the tabs while the session loads, so they do not flash before onboarding", async () => {

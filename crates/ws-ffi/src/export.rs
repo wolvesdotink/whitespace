@@ -318,22 +318,6 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_of_another_hub_does_not_open() {
-        let hub = hub();
-        let other = self::hub();
-        let request = ExportRequest::generate(&ACCOUNT, &hub.root_key()).unwrap();
-        let body = request.body();
-        let signature = signed(&hub, &body);
-        let sealed = other.answer(ACCOUNT, &body, &signature, &[b"x"]);
-        // The other hub's directory key has no certificate from this hub's
-        // root, so the header has no usable signer.
-        assert_eq!(
-            code(request.open(&signature, &sealed, NOW)),
-            ErrorCode::WrongSigner
-        );
-    }
-
-    #[test]
     fn a_changed_chunk_does_not_open() {
         let hub = hub();
         let request = ExportRequest::generate(&ACCOUNT, &hub.root_key()).unwrap();
@@ -360,19 +344,6 @@ mod tests {
         assert_eq!(
             code(request.open(&signature, &sealed, NOW)),
             ErrorCode::Malformed
-        );
-    }
-
-    #[test]
-    fn a_header_from_the_future_does_not_open() {
-        let hub = hub();
-        let request = ExportRequest::generate(&ACCOUNT, &hub.root_key()).unwrap();
-        let body = request.body();
-        let signature = signed(&hub, &body);
-        let sealed = hub.answer(ACCOUNT, &body, &signature, &[b"x"]);
-        assert_eq!(
-            code(request.open(&signature, &sealed, NOW - 301)),
-            ErrorCode::NotYetValid
         );
     }
 

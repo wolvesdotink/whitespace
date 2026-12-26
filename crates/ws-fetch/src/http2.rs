@@ -172,19 +172,19 @@ mod tests {
             roots.add(issued.cert.der().clone()).unwrap();
             Ok(roots)
         });
-        let post = async |path, ms| {
-            let deadline = after(Duration::from_millis(ms));
+        let post = async |path, secs| {
+            let deadline = after(Duration::from_secs(secs));
             let answer = client.post(path, &[], Bytes::from_static(b"hi"), 8, deadline);
             answer.await.map(|answer| answer.body.to_vec())
         };
-        let both = tokio::join!(post("/a", 30_000), post("/b", 30_000));
+        let both = tokio::join!(post("/a", 30), post("/b", 30));
         assert_eq!(both, (Ok(vec![1]), Ok(vec![1])));
         // The second failure comes when the new connection is in use.
-        let (late, ()) = tokio::join!(post("/silent", 750), async {
-            assert_eq!(post("/silent", 250).await, Err(FetchError::Deadline));
-            assert_eq!(post("/a", 30_000).await, Ok(vec![2]));
+        let (late, ()) = tokio::join!(post("/silent", 2), async {
+            assert_eq!(post("/silent", 1).await, Err(FetchError::Deadline));
+            assert_eq!(post("/a", 30).await, Ok(vec![2]));
         });
         assert_eq!(late, Err(FetchError::Deadline));
-        assert_eq!(post("/a", 30_000).await, Ok(vec![2]));
+        assert_eq!(post("/a", 30).await, Ok(vec![2]));
     }
 }

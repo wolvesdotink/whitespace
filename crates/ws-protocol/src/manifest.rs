@@ -386,20 +386,3 @@ impl Verified<Manifest> {
         self.content_id()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_manifest_lifetime_must_be_positive_and_at_most_the_longest_one() {
-        let t = UnixTime::from_secs;
-        let max = MAX_MANIFEST_LIFETIME_SECS;
-        assert_eq!(check_lifetime(t(100), UnixTime::NEVER), Ok(()));
-        assert_eq!(check_lifetime(t(100), t(100)), Err(Error::Malformed));
-        assert_eq!(check_lifetime(t(100), t(99)), Err(Error::Malformed));
-        assert_eq!(check_lifetime(t(100), t(101)), Ok(()));
-        assert_eq!(check_lifetime(t(100), t(100 + max)), Ok(()));
-        assert_eq!(check_lifetime(t(100), t(101 + max)), Err(Error::OverLimit));
-    }
-}

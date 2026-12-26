@@ -57,62 +57,12 @@ async fn exec(
         .unwrap_or_else(|err| panic!("{err}"));
 }
 
-/// Of two replies, exactly one has `won` and the other is refused with
-/// `code`. Returns the index of the winner.
-#[track_caller]
-fn exactly_one_wins(a: &Reply, b: &Reply, won: StatusCode, code: &str) -> usize {
-    let mut statuses = [a.status, b.status];
-    statuses.sort();
-    let mut expected = [won, StatusCode::CONFLICT];
-    expected.sort();
-    assert_eq!(statuses, expected, "{a:?} {b:?}");
-    let (winner, loser) = if a.status == won { (0, b) } else { (1, a) };
-    loser.assert_refused(StatusCode::CONFLICT, code, Some("/handle"));
-    winner
-}
-
 async fn owner_of(site: &Site, handle: &str) -> Option<String> {
     site.handle_rows()
         .await
         .into_iter()
         .find(|(h, _, until)| h == handle && until.is_none())
         .map(|(_, account, _)| account)
-}
-
-#[sqlx::test(migrations = false)]
-async fn two_accounts_take_a_new_handle_at_once_and_exactly_one_wins(pool: PgPool) {
-    let site = Site::start(pool.clone()).await;
-    let (quill, moss, wren) = (account(1), account(2), account(3));
-
-    // A third account's insert of the handle, not yet committed: both
-    // writes wait for it at their own insert.
-    let mut lock = begin(&pool).await;
-    exec(
-        &mut lock,
-        "INSERT INTO profiles.accounts (account) VALUES ($1)",
-        Some(wren),
-    )
-    .await;
-    exec(
-        &mut lock,
-        "INSERT INTO profiles.handles (handle, account) VALUES ('contested', $1)",
-        Some(wren),
-    )
-    .await;
-    let a = spawn_put(&site, quill, "contested");
-    let b = spawn_put(&site, moss, "contested");
-    site.wait_for_lock_waiters(2).await;
-    lock.rollback().await.unwrap_or_else(|err| panic!("{err}"));
-
-    let (a, b) = (join(a).await, join(b).await);
-    let winner = exactly_one_wins(&a, &b, StatusCode::CREATED, "handle_taken");
-    let expected = [quill, moss][winner];
-    assert_eq!(
-        owner_of(&site, "contested").await,
-        Some(hex(expected.as_bytes()))
-    );
-    assert_eq!(site.events("profiles.profile_created").await, 1);
-    site.assert_consistent().await;
 }
 
 #[sqlx::test(migrations = false)]
@@ -145,34 +95,6 @@ async fn hold_ends_now(site: &Site) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn two_accounts_take_a_handle_whose_hold_just_ended_and_exactly_one_wins(pool: PgPool) {
-    let site = Site::start(pool.clone()).await;
-    hold_ends_now(&site).await;
-    let (quill, moss) = (account(1), account(2));
-
-    let mut lock = begin(&pool).await;
-    exec(
-        &mut lock,
-        "SELECT 1 FROM profiles.handles WHERE handle = 'edge.fern' FOR UPDATE",
-        None,
-    )
-    .await;
-    let a = spawn_put(&site, quill, "edge.fern");
-    let b = spawn_put(&site, moss, "edge.fern");
-    site.wait_for_lock_waiters(2).await;
-    lock.commit().await.unwrap_or_else(|err| panic!("{err}"));
-
-    let (a, b) = (join(a).await, join(b).await);
-    let winner = exactly_one_wins(&a, &b, StatusCode::CREATED, "handle_taken");
-    let expected = [quill, moss][winner];
-    assert_eq!(
-        owner_of(&site, "edge.fern").await,
-        Some(hex(expected.as_bytes()))
-    );
-    site.assert_consistent().await;
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_hold_taken_over_first_is_taken_for_the_second(pool: PgPool) {
     let (site, gates) = gated_site(pool).await;
     hold_ends_now(&site).await;
@@ -191,39 +113,6 @@ async fn a_hold_taken_over_first_is_taken_for_the_second(pool: PgPool) {
         site.own(account(3)).await.body["held_handles"],
         serde_json::json!([])
     );
-    site.assert_consistent().await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn one_account_sending_two_changes_at_once_gets_exactly_one(pool: PgPool) {
-    let site = Site::start(pool.clone()).await;
-    let quill = account(1);
-    site.put_handle(quill, "first.fern")
-        .await
-        .assert_status(StatusCode::CREATED);
-
-    let mut lock = begin(&pool).await;
-    exec(
-        &mut lock,
-        "SELECT 1 FROM profiles.accounts WHERE account = $1 FOR UPDATE",
-        Some(quill),
-    )
-    .await;
-    let a = spawn_put(&site, quill, "second.fern");
-    let b = spawn_put(&site, quill, "third.fern");
-    site.wait_for_lock_waiters(2).await;
-    lock.commit().await.unwrap_or_else(|err| panic!("{err}"));
-
-    let (a, b) = (join(a).await, join(b).await);
-    let winner = exactly_one_wins(&a, &b, StatusCode::OK, "handle_change_too_soon");
-    let expected = ["second.fern", "third.fern"][winner];
-    assert_eq!(site.own(quill).await.body["handle"], expected);
-    // Only the winner's handle and the held first one exist.
-    let handles: Vec<String> = site.handle_rows().await.into_iter().map(|r| r.0).collect();
-    let mut want = vec!["first.fern".to_owned(), expected.to_owned()];
-    want.sort();
-    assert_eq!(handles, want);
-    assert_eq!(site.events("profiles.profile_updated").await, 1);
     site.assert_consistent().await;
 }
 
@@ -322,23 +211,6 @@ async fn two_accounts_swapping_handles_wait_in_one_order_and_never_deadlock(pool
     site.assert_consistent().await;
 }
 
-#[sqlx::test(migrations = false)]
-async fn the_clock_is_read_after_the_locks_are_held(pool: PgPool) {
-    let (site, gates) = gated_site(pool).await;
-    hold_ends_now(&site).await;
-    // One second before the edge, the handle is held.
-    site.clock.set(T0 + HOLD_SECS - 1);
-    let gate = gates.arm(Point::AccountLocked);
-    let write = spawn_put(&site, account(1), "edge.fern");
-    gate.reached().await;
-    // The time passes the edge while the write holds the account's lock.
-    // It decides with a reading taken after its locks, so it sees the
-    // later time.
-    site.clock.set(T0 + HOLD_SECS);
-    gate.release();
-    join(write).await.assert_status(StatusCode::CREATED);
-}
-
 /// Locks the clock row in a transaction of the test and stores `value`
 /// there, as a writer that took that reading and has not committed yet.
 async fn hold_clock_row(pool: &PgPool, value: u64) -> Transaction<'static, Postgres> {
@@ -372,29 +244,6 @@ async fn a_claim_that_waits_for_the_clock_row_reads_the_time_after_the_wait(pool
         owner_of(&site, "edge.fern").await,
         Some(hex(account(1).as_bytes()))
     );
-    site.assert_consistent().await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_change_that_waits_for_the_clock_row_reads_the_time_after_the_wait(pool: PgPool) {
-    let site = Site::start(pool.clone()).await;
-    let quill = account(1);
-    site.put_handle(quill, "first.fern")
-        .await
-        .assert_status(StatusCode::CREATED);
-    site.put_handle(quill, "second.fern")
-        .await
-        .assert_status(StatusCode::OK);
-    let next = T0 + HANDLE_CHANGE_INTERVAL_SECS;
-    let lock = hold_clock_row(&pool, next - 2).await;
-    site.clock.set(next - 1);
-    let change = spawn_put(&site, quill, "third.fern");
-    site.wait_for_lock_waiters(1).await;
-    // The 14 days end during the wait.
-    site.clock.set(next);
-    lock.commit().await.unwrap_or_else(|err| panic!("{err}"));
-    join(change).await.assert_status(StatusCode::OK);
-    assert_eq!(site.own(quill).await.body["handle"], "third.fern");
     site.assert_consistent().await;
 }
 

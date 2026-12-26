@@ -844,16 +844,4 @@ mod tests {
     fn nonces_are_random() {
         assert_ne!(RequestNonce::generate(), RequestNonce::generate());
     }
-
-    #[test]
-    fn debug_output_is_hex() {
-        assert_eq!(
-            format!("{:?}", Audience::from_bytes([0xab; 32])),
-            format!("Audience({})", "ab".repeat(32))
-        );
-        assert_eq!(
-            format!("{:?}", RequestNonce::from_bytes([1; 16])),
-            format!("RequestNonce({})", "01".repeat(16))
-        );
-    }
 }

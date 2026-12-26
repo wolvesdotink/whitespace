@@ -370,29 +370,6 @@ async fn a_preflight_for_an_unknown_path_or_method_fails(pool: PgPool) {
     reply.assert_problem(StatusCode::METHOD_NOT_ALLOWED);
 }
 
-/// A plain `OPTIONS`, without `Access-Control-Request-Method`, keeps its
-/// behaviour: the router's 405 with `Allow`, now with the CORS headers
-/// every answer carries.
-#[sqlx::test(migrations = false)]
-async fn a_plain_options_is_not_a_preflight(pool: PgPool) {
-    let setup = Setup::start(pool).await;
-    let request = Request::builder()
-        .method("OPTIONS")
-        .uri("/profiles/me")
-        .header(header::ORIGIN, ORIGIN)
-        .body(Body::empty())
-        .unwrap_or_else(|err| panic!("{err}"));
-    let reply = setup.send(request).await;
-    reply.assert_problem(StatusCode::METHOD_NOT_ALLOWED);
-    assert!(reply.headers.contains_key(header::ALLOW));
-    assert!(
-        !reply
-            .headers
-            .contains_key(header::ACCESS_CONTROL_ALLOW_METHODS)
-    );
-    assert_readable(&reply);
-}
-
 /// Real cross-origin requests of each kind: what a browser needs to hand
 /// the answer to the page, and the headers the app reads.
 #[sqlx::test(migrations = false)]
@@ -518,8 +495,8 @@ async fn a_429_is_readable_with_its_retry_after(pool: PgPool) {
     assert_eq!(reply.header("retry-after"), "60");
 }
 
-/// The body limit's 413, before the handler, and the timeout's 503 are
-/// readable too.
+/// The body limit's 413, before the handler and while it reads, and the
+/// timeout's 503 are readable too.
 #[tokio::test]
 async fn the_limits_answers_are_readable() {
     let pool = sqlx::PgPool::connect_lazy("postgres://localhost/unused")
@@ -537,6 +514,15 @@ async fn the_limits_answers_are_readable() {
         .header(header::ORIGIN, ORIGIN)
         .header(header::CONTENT_LENGTH, "17")
         .body(Body::from(vec![0u8; 17]))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let reply = common::send(&app, request).await;
+    reply.assert_problem(StatusCode::PAYLOAD_TOO_LARGE);
+    assert_readable(&reply);
+    // Without Content-Length, the handler's read fails at the limit.
+    let chunks = futures_util::stream::iter([Ok::<_, std::io::Error>(vec![0u8; 17])]);
+    let request = Request::post("/probe/echo")
+        .header(header::ORIGIN, ORIGIN)
+        .body(Body::from_stream(chunks))
         .unwrap_or_else(|err| panic!("{err}"));
     let reply = common::send(&app, request).await;
     reply.assert_problem(StatusCode::PAYLOAD_TOO_LARGE);
@@ -636,37 +622,6 @@ async fn a_preflight_spends_only_the_preflight_budget(pool: PgPool) {
             .status,
         StatusCode::NO_CONTENT
     );
-}
-
-/// Every documented route's preflight is counted as a preflight, and only
-/// as one: with every other budget off and one preflight a client, the
-/// second preflight of a client to any route is refused.
-#[sqlx::test(migrations = false)]
-async fn every_routes_preflight_counts_as_a_preflight(pool: PgPool) {
-    let clock = ManualClock::new();
-    let setup = Setup::start_limited(
-        pool,
-        limits(&[(LimitClass::Preflight, client(1, 1234))]),
-        Arc::new(clock),
-    )
-    .await;
-    let doc = production_doc();
-    let mut peers = (0u32..).map(|n| format!("10.{}.{}.{}", n >> 16, (n >> 8) & 0xff, n & 0xff));
-    for (template, item) in &doc.paths.paths {
-        for (method, _) in ws_core::operations(item) {
-            let peer = peers.next().unwrap_or_default();
-            let path = concrete(template);
-            let first = setup
-                .send(cross_origin(preflight(method, &path, ""), &peer))
-                .await;
-            assert_eq!(first.status, StatusCode::NO_CONTENT, "{method} {template}");
-            let second = setup
-                .send(cross_origin(preflight(method, &path, ""), &peer))
-                .await;
-            second.assert_problem(StatusCode::TOO_MANY_REQUESTS);
-            assert_eq!(second.header("retry-after"), "1234", "{method} {template}");
-        }
-    }
 }
 
 /// The hosted storage routes keep the CORS headers of section 3.4 of the

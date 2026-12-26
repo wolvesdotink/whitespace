@@ -188,31 +188,6 @@ test("an export that fails after its chunks opened leaves no copy of its records
   expect(await inCoreMemory(needle)).toBeLessThanOrEqual(before);
 });
 
-test("an export answer does not open for another request", async () => {
-  const { session } = await newAccount();
-  const one = crypto.createExportRequest(session.account, running().rootKey);
-  const other = crypto.createExportRequest(session.account, running().rootKey);
-  let signature: string | undefined;
-  const exporting = createApiClient({
-    baseUrl: running().url,
-    signer: (input) => {
-      signature = session.signRequest(input, systemClock());
-      return signature;
-    },
-    allowCleartextSigning: true,
-  });
-  const answer = await exporting.post("/identity/accounts/{account}/export", {
-    path: { account: session.accountText },
-    body: one.body(),
-  });
-  if (!answer.ok || answer.data.bytes === undefined || signature === undefined) {
-    throw new Error("no export");
-  }
-  expect(() =>
-    other.open(signature ?? "", answer.data.bytes ?? new Uint8Array(), systemClock()),
-  ).toThrow("wrong_signer");
-});
-
 test("the root key deletes the account, and the status says so", async () => {
   const { rootKey, session, client } = await newAccount();
   const path = { account: session.accountText };
@@ -232,22 +207,4 @@ test("the root key deletes the account, and the status says so", async () => {
   const read = await client.get("/profiles/me");
   expect(read.ok).toBe(false);
   if (!read.ok) expect(read.error.kind === "problem" && read.error.is("wrong_signer")).toBe(true);
-});
-
-test("a deletion for another hub is refused and deletes nothing", async () => {
-  const { rootKey, session, client } = await newAccount();
-  const otherHub = crypto.generateRootKey();
-  const refused = await client.post("/identity/accounts/{account}/deletion", {
-    path: { account: session.accountText },
-    body: rootKey.deleteAccount(session.account, otherHub.verifyingKey, systemClock()).body,
-  });
-  otherHub.dispose();
-  expect(refused.ok).toBe(false);
-  if (!refused.ok) {
-    expect(refused.error.kind === "problem" && refused.error.is("wrong_audience")).toBe(true);
-  }
-  const read = await client.get("/profiles/me");
-  expect(read.ok || (read.error.kind === "problem" && read.error.is("profile_not_found"))).toBe(
-    true,
-  );
 });

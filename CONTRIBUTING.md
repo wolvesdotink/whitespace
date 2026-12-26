@@ -58,7 +58,7 @@ Add Expo packages with `npx expo install` in `apps/mobile`, so their versions ma
 
 Tests must be deterministic. Do not sleep for a fixed time and then assert. Wait for the state you expect with a timeout instead, as the tests in `crates/ws-core/tests` do.
 
-Tests must not depend on the order in which they run or on having the database server to themselves. Nextest runs tests of different test binaries at the same time. `sqlx::test` names each test's database after the test's path, which for an integration test is the file name and the function name, such as `outbox::events_reach_a_subscriber`. Two packages can both have a `tests/outbox.rs`, so give a test a name that no test in a file of the same name in another package uses. CI fails when two tests share such a name.
+Tests must not depend on the order in which they run or on having the database server to themselves. Nextest runs tests of different test binaries at the same time. `sqlx::test` names each test's database after the test's path, which for an integration test is the file name and the function name, such as `outbox::each_change_writes_exactly_one_event`. Two packages can both have a `tests/outbox.rs`, so give a test a name that no test in a file of the same name in another package uses. CI fails when two tests share such a name.
 
 Never commit secrets, keys or `.env` files.
 

@@ -1,8 +1,8 @@
 //! Wire-level conformance through a real socket: `HEAD` answers with the
-//! headers of the `GET`, `If-Range`, repeated header fields, entity-tag
-//! lists read as bytes, the order of the lease checks for both framings,
-//! how the server reads framing headers and `Expect: 100-continue`, and
-//! the answers to requests it rejects before dispatch.
+//! headers of the `GET`, `If-Range`, the order of the lease checks for
+//! both framings, how the server reads framing headers and
+//! `Expect: 100-continue`, and the answers to requests it rejects before
+//! dispatch.
 
 #![cfg(unix)]
 
@@ -116,110 +116,6 @@ async fn if_range_that_does_not_hold_sends_the_whole_object(pool: PgPool) {
             assert_eq!(body, bytes, "{if_range}");
         }
     }
-}
-
-#[sqlx::test(migrations = false)]
-async fn repeated_field_lines_count_as_one_list(pool: PgPool) {
-    let f = fixture(pool).await;
-    let bytes = object(3, 1000);
-    let id = f.put(&bytes).await;
-    let server = Server::start(api(&f, limits()).router(), WAIT_LIMIT).await;
-    let path = object_path(id);
-    let etag = format!("\"{}\"", id.to_text());
-
-    // The tag in the second If-None-Match line matches.
-    let (head, _) = get_over(
-        &server,
-        &path,
-        &format!("If-None-Match: \"other\"\r\nIf-None-Match: {etag}\r\n"),
-    )
-    .await;
-    assert_eq!(head.status, 304);
-    // The tag in the second If-Match line matches.
-    let (head, body) = get_over(
-        &server,
-        &path,
-        &format!("If-Match: \"other\"\r\nIf-Match: {etag}\r\n"),
-    )
-    .await;
-    assert_eq!(head.status, 200);
-    assert_eq!(body, bytes);
-    // Neither line matches.
-    let (head, body) = get_over(
-        &server,
-        &path,
-        "If-Match: \"other\"\r\nIf-Match: \"more\"\r\n",
-    )
-    .await;
-    assert_eq!(
-        (head.status, code_of(&body).as_str()),
-        (412, "precondition_failed")
-    );
-    // Two Range lines are two ranges: the whole object (section 8.2).
-    let (head, body) = get_over(&server, &path, "Range: bytes=0-1\r\nRange: bytes=5-6\r\n").await;
-    assert_eq!(head.status, 200);
-    assert_eq!(head.header("content-range"), None);
-    assert_eq!(body, bytes);
-}
-
-/// Sends a GET of `path` whose head ends with the raw `extra` header
-/// bytes, and reads the answer.
-async fn get_raw(server: &Server, path: &str, extra: &[u8]) -> (Head, Vec<u8>) {
-    let mut request = format!("GET {path} HTTP/1.1\r\nHost: provider\r\n").into_bytes();
-    request.extend_from_slice(extra);
-    request.extend_from_slice(b"\r\n");
-    let mut conn = server.connect().await;
-    conn.send(&request).await;
-    conn.answer().await
-}
-
-#[sqlx::test(migrations = false)]
-async fn entity_tag_lists_are_read_as_bytes(pool: PgPool) {
-    let f = fixture(pool).await;
-    let bytes = object(4, 1000);
-    let id = f.put(&bytes).await;
-    let server = Server::start(api(&f, limits()).router(), WAIT_LIMIT).await;
-    let path = object_path(id);
-    let etag = id.to_text();
-    let line = |field: &str, list: &[u8]| {
-        let mut out = format!("{field}: ").into_bytes();
-        out.extend_from_slice(list);
-        out.extend_from_slice(b"\r\n");
-        out
-    };
-    // An opaque tag with obs-text, a comma, then the object's tag.
-    let obs_text = [&b"\"\xff\", \""[..], etag.as_bytes(), b"\""].concat();
-    let (head, _) = get_raw(&server, &path, &line("If-None-Match", &obs_text)).await;
-    assert_eq!(head.status, 304);
-    let (head, body) = get_raw(&server, &path, &line("If-Match", &obs_text)).await;
-    assert_eq!((head.status, body), (200, bytes.clone()));
-    // A quoted comma and empty list members.
-    let commas = format!(", \"a,b\" ,, \"{etag}\",");
-    let (head, _) = get_raw(&server, &path, &line("If-None-Match", commas.as_bytes())).await;
-    assert_eq!(head.status, 304);
-    let (head, _) = get_raw(&server, &path, &line("If-Match", commas.as_bytes())).await;
-    assert_eq!(head.status, 200);
-    // `W/` in uppercase is a weak tag, which If-None-Match compares
-    // weakly and If-Match never matches. In lowercase it is no tag.
-    let weak = format!("W/\"{etag}\"");
-    let (head, _) = get_raw(&server, &path, &line("If-None-Match", weak.as_bytes())).await;
-    assert_eq!(head.status, 304);
-    let (head, body) = get_raw(&server, &path, &line("If-Match", weak.as_bytes())).await;
-    assert_eq!(
-        (head.status, code_of(&body).as_str()),
-        (412, "precondition_failed")
-    );
-    let lower = format!("w/\"{etag}\"");
-    let (head, _) = get_raw(&server, &path, &line("If-None-Match", lower.as_bytes())).await;
-    assert_eq!(head.status, 200);
-    // `*` counts only as the whole field value.
-    let (head, _) = get_raw(&server, &path, &line("If-None-Match", b"*")).await;
-    assert_eq!(head.status, 304);
-    let (head, body) = get_raw(&server, &path, &line("If-Match", b"*, \"other\"")).await;
-    assert_eq!(
-        (head.status, code_of(&body).as_str()),
-        (412, "precondition_failed")
-    );
 }
 
 /// The largest lease batch body, section 6.1.

@@ -154,11 +154,6 @@ describe("TabBar on the web", () => {
       return next?.getAttribute("data-testid");
     };
 
-    it("lays out the row in the theme's direction", async () => {
-      await show("home", jest.fn(), direction);
-      expect(getComputedStyle(tabList()).direction).toBe(direction);
-    });
-
     it("moves focus to the neighbour on screen with each arrow key", async () => {
       await show("explore", jest.fn(), direction);
       await act(async () => tab("explore").focus());

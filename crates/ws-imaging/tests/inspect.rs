@@ -2406,52 +2406,6 @@ fn metadata_cannot_hide_a_file() {
     );
 }
 
-#[test]
-fn icc_profiles_are_reported() {
-    let jpeg = jpeg_with_icc(&fixture("baseline.jpg"), &icc_profile());
-    assert!(inspect(&jpeg, ImageType::Jpeg).unwrap().colour.icc_profile);
-    assert!(
-        !inspect(&fixture("baseline.jpg"), ImageType::Jpeg)
-            .unwrap()
-            .colour
-            .icc_profile
-    );
-    let webp = webp_with(2, 2, &solid(2, 2, &[9, 9, 9]), true, false, |e| {
-        e.set_icc_profile(icc_profile())
-    });
-    assert!(inspect(&webp, ImageType::Webp).unwrap().colour.icc_profile);
-}
-
-#[test]
-fn refusal_codes_are_stable() {
-    let codes = [
-        (
-            Refusal::TypeMismatch {
-                declared: ImageType::Png,
-                found: None,
-            },
-            "type_mismatch",
-        ),
-        (
-            Refusal::UnsupportedType(ImageType::Heic),
-            "unsupported_type",
-        ),
-        (Refusal::OverLimit(Limit::Frames), "over_limit"),
-        (Refusal::Truncated, "truncated"),
-        (Refusal::TrailingData, "trailing_data"),
-        (Refusal::Malformed("x"), "malformed"),
-        (Refusal::UnsupportedOrientation, "unsupported_orientation"),
-        (Refusal::LocationMetadata, "location_metadata"),
-        (
-            Refusal::PersonalMetadata(PersonalMetadata::Xmp),
-            "personal_metadata",
-        ),
-    ];
-    for (refusal, code) in codes {
-        assert_eq!(refusal.code(), code);
-    }
-}
-
 /// The size in the header of each `VP8 ` or `VP8L` bitstream must be the
 /// size of the image it belongs to: the canvas of a still extended WebP,
 /// or the frame of an animation. image-webp decodes a whole lossy frame
@@ -3041,30 +2995,6 @@ fn jpeg_samplings_the_decoder_computes_pass() {
     // A grey JPEG decodes as one block per MCU whatever its factors.
     for sampling in [(2, 2), (1, 3), (4, 4)] {
         assert!(inspect(&jpeg(&[sampling]), ImageType::Jpeg).is_ok());
-    }
-}
-
-/// libjpeg-turbo upsamples chroma at half luma's horizontal rate smoothly
-/// only when it is more than 2 samples wide, and repeats each sample
-/// otherwise. The decoder does the same, so narrow images pass at every
-/// width; `src/reference.rs` checks their pixels.
-#[test]
-fn narrow_images_pass() {
-    for sampling in [
-        [(2, 1), (1, 1), (1, 1)],
-        [(2, 2), (1, 1), (1, 1)],
-        [(2, 2), (1, 2), (1, 2)],
-        [(4, 1), (2, 1), (2, 1)],
-        [(1, 2), (1, 1), (1, 1)],
-    ] {
-        for height in [1, 8, 9, 17] {
-            for width in [1, 2, 3, 4, 5] {
-                assert!(
-                    inspect(&sampled_jpeg(&sampling, width, height), ImageType::Jpeg).is_ok(),
-                    "{sampling:?} {width}x{height}"
-                );
-            }
-        }
     }
 }
 

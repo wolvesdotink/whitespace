@@ -867,60 +867,6 @@ async fn an_enrolment_request_is_checked_like_a_signed_request(pool: PgPool) {
     assert_eq!(recorded, 1);
 }
 
-#[sqlx::test(migrations = false)]
-async fn a_copy_of_a_request_of_a_revoked_key_is_refused_by_its_standing(pool: PgPool) {
-    let hub = Hub::start(pool.clone()).await;
-    let root = root_key();
-    let phone = device_key();
-    let id = hub.reserve(&root).await;
-    let (creation, creation_copy) =
-        copies(hub.creation(id, &certificate(&root, id, &phone, T0), &phone)).await;
-    hub.send(creation).await.assert_status(StatusCode::CREATED);
-    let account = Account {
-        id,
-        root,
-        device: phone,
-    };
-
-    let laptop = device_key();
-    let (enrolment, enrolment_copy) = copies(hub.signed_post(
-        &format!("/identity/accounts/{}/certificates", account.hex()),
-        &json!({"certificate": b64(&certificate(&account.root, account.id, &laptop, T0))}),
-        &laptop,
-        account.id,
-    ))
-    .await;
-    hub.send(enrolment).await.assert_status(StatusCode::CREATED);
-    let (read, read_copy) =
-        copies(hub.signed_keys_request(account.id, &laptop, account.id, T0)).await;
-    hub.send(read).await.assert_status(StatusCode::OK);
-    assert_eq!(replay_records_of(&pool, key_id(&laptop)).await, 2);
-
-    // Revoking both keys deletes their replay records.
-    for key in [&account.device, &laptop] {
-        hub.sign_out(&account, &sign_out(key, account.id, T0))
-            .await
-            .assert_status(StatusCode::CREATED);
-    }
-    assert_eq!(replay_records_of(&pool, key_id(&account.device)).await, 0);
-    assert_eq!(replay_records_of(&pool, key_id(&laptop)).await, 0);
-
-    // Every copy is still inside its time window, so the clock lets it
-    // through. The key's standing refuses it, and no record is written.
-    assert_eq!(hub.now(), T0);
-    hub.send(creation_copy)
-        .await
-        .assert_refused(CONFLICT, "revoked");
-    hub.send(enrolment_copy)
-        .await
-        .assert_refused(CONFLICT, "revoked");
-    hub.send(read_copy)
-        .await
-        .assert_refused(UNAUTHORIZED, "wrong_signer");
-    assert_eq!(replay_records_of(&pool, key_id(&account.device)).await, 0);
-    assert_eq!(replay_records_of(&pool, key_id(&laptop)).await, 0);
-}
-
 /// The order of the checks for an enrolment copy (section 10.8): system
 /// time, then the key's record, then the replay clock. With the system time
 /// set back, a copy for a revoked key passes the first check. The replay

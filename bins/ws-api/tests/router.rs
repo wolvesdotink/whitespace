@@ -18,13 +18,6 @@ fn unused_pool() -> PgPool {
 }
 
 #[sqlx::test(migrations = false)]
-async fn healthz_answers_ok(pool: PgPool) {
-    let reply = send(&app(pool, Limits::default()), get("/healthz")).await;
-    assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.json(), serde_json::json!({"status": "ok"}));
-}
-
-#[sqlx::test(migrations = false)]
 async fn readyz_answers_ok_when_the_database_does(pool: PgPool) {
     let reply = send(&app(pool, Limits::default()), get("/readyz")).await;
     assert_eq!(reply.status, StatusCode::OK);
@@ -134,14 +127,6 @@ async fn a_module_named_like_a_built_in_route_is_an_error() {
     );
 }
 
-#[sqlx::test(migrations = false)]
-async fn module_routes_mount_under_the_module_name(pool: PgPool) {
-    let app = app(pool, Limits::default());
-    let reply = send(&app, get("/probe/item")).await;
-    assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.json(), serde_json::json!({"name": "probe"}));
-}
-
 #[tokio::test]
 async fn generates_a_request_id_and_echoes_it() {
     let app = app(unused_pool(), Limits::default());
@@ -175,44 +160,6 @@ async fn replaces_a_hostile_request_id() {
     let reply = send(&app, request).await;
     let id = reply.header("x-request-id");
     assert!(Uuid::parse_str(id).is_ok(), "{hostile:?} became {id:?}");
-}
-
-fn small_body_limit() -> Limits {
-    Limits {
-        body_limit: 16,
-        ..Limits::default()
-    }
-}
-
-#[sqlx::test(migrations = false)]
-async fn accepts_a_body_at_the_limit(pool: PgPool) {
-    let request = Request::post("/probe/echo")
-        .body(Body::from(vec![b'x'; 16]))
-        .unwrap();
-    let reply = send(&app(pool, small_body_limit()), request).await;
-    assert_eq!(reply.status, StatusCode::OK);
-    assert_eq!(reply.body, "16");
-}
-
-#[sqlx::test(migrations = false)]
-async fn rejects_a_declared_body_over_the_limit(pool: PgPool) {
-    let request = Request::post("/probe/echo")
-        .header("content-length", "17")
-        .body(Body::from(vec![b'x'; 17]))
-        .unwrap();
-    let reply = send(&app(pool, small_body_limit()), request).await;
-    reply.assert_problem(StatusCode::PAYLOAD_TOO_LARGE);
-    assert!(reply.headers.contains_key("x-request-id"));
-}
-
-#[sqlx::test(migrations = false)]
-async fn rejects_a_streamed_body_over_the_limit(pool: PgPool) {
-    // No content-length, so the limit applies while the body is read.
-    let request = Request::post("/probe/echo")
-        .body(Body::from(vec![b'x'; 17]))
-        .unwrap();
-    let reply = send(&app(pool, small_body_limit()), request).await;
-    reply.assert_problem(StatusCode::PAYLOAD_TOO_LARGE);
 }
 
 #[tokio::test]

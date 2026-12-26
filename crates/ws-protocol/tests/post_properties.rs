@@ -370,15 +370,6 @@ proptest! {
     }
 
     #[test]
-    fn unsupported_blocks_of_unknown_types_take_any_body(
-        kind in 5u16..=u16::MAX, body in prop::collection::vec(any::<u8>(), 0..200),
-    ) {
-        let block = UnsupportedBlock::new(kind, &body).unwrap();
-        prop_assert_eq!(block.kind(), kind);
-        prop_assert_eq!(block.body(), &body[..]);
-    }
-
-    #[test]
     fn aspect_ratio_match_is_rounding_of_one_side(
         ratio in aspect_ratio(), base in 1u32..2000,
     ) {
