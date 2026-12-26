@@ -8,7 +8,7 @@ use crate::common;
 use common::*;
 use sqlx::PgPool;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::{ContentId, Error, MediaType, ProviderId};
+use ws_protocol::{ContentId, MediaType, ProviderId};
 use ws_storage::{ProviderError, Refusal};
 
 #[sqlx::test(migrations = false)]

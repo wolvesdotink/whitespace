@@ -338,12 +338,6 @@ async fn methods_other_than_the_documented_ones_are_refused(pool: PgPool) {
     }
 }
 
-/// A profile body of `len` bytes: valid JSON, padded with spaces.
-fn padded(len: usize) -> String {
-    let core = r#"{"handle": "quill.fern", "display_name": "Quill"}"#;
-    format!("{}{core}", " ".repeat(len - core.len()))
-}
-
 /// `text` with every character written as a JSON `\u` escape.
 fn escaped(text: &str) -> String {
     let mut out = String::new();

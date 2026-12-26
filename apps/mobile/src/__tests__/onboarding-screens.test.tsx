@@ -46,17 +46,12 @@ const renderIn = (ui: ReactElement, locale: Locale = "en", scheme: Scheme = "lig
 const renderPage = (ui: ReactElement, locale: Locale, scheme: Scheme) =>
   renderRouter({ index: () => provide(ui, locale, scheme) });
 
-const COMBINATIONS = [
-  ["en", "light"],
-  ["de", "dark"],
-] as const;
-
 const noop = () => {};
 const signedOut = { busy: false, problem: null, read: jest.fn(), onKept: jest.fn() };
 
 const WORDS = [..."abcdefghijklmnopqrstuvw"].map((letter) => `${letter}word`).concat("zone");
 
-describe.each(COMBINATIONS)("in %s, %s", (locale, scheme) => {
+describe.each(["en", "de"] as const)("in %s", (locale) => {
   const m = MESSAGES[locale];
 
   it("promises nothing about the profile and posts of an account that may be deleted", () => {
