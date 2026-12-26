@@ -86,10 +86,13 @@ test("a reader answers a story, its author reads which one, and no request names
   await openApp(ada.page, "/your-messages");
   await expect(ada.page.getByText(text("messages.emptyTitle"))).toBeVisible();
 
-  // The answer of the hub gets lost: the next look sends the same message.
-  let lost = 0;
+  // The hub's answers get lost until the page has said so: a look the app takes
+  // by itself may send the message before the look of the button does.
+  let tries = 0;
+  let losing = true;
   await page.route("**/messaging/groups/*/messages", async (route) => {
-    if (lost++ > 0) return route.continue();
+    tries += 1;
+    if (!losing) return route.continue();
     await route.fetch();
     await route.abort("connectionreset");
   });
@@ -98,11 +101,12 @@ test("a reader answers a story, its author reads which one, and no request names
   await expect(said).toBeFocused();
   await expect(said).toHaveText(text("stories.answerWaiting", { name: isolated("Ada Author") }));
   await shoot(page, "answer written down");
+  losing = false;
   await page.getByRole("link", { name: text("messages.title"), exact: true }).click();
   const message = page.getByTestId("message");
   await expect(message).toContainText("Sent.");
   await expect(message.getByTestId("answered-story")).toContainText(WORDS);
-  expect(lost).toBe(2);
+  expect(tries).toBeGreaterThan(1);
 
   // Ada reads it once, with her story, and no longer which one when it is gone.
   await openAccountPage(ada.page, vera.handle);
