@@ -2,7 +2,7 @@
 //! of `docs/protocol/storage-http.md`). The provider is the one the test
 //! hub grants to, with a list opened for it as for a connected node.
 
-mod common;
+use crate::common;
 
 use axum::body::{Body, to_bytes};
 use axum::http::StatusCode;

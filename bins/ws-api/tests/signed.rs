@@ -2,7 +2,7 @@
 //! module requires a signature through `ws_core::SignedRequest`, and the
 //! identity module's verifier, wired in by `ws_api::state`, checks it.
 
-mod common;
+use crate::common;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -376,8 +376,11 @@ async fn the_body_limit_applies_before_verification(pool: PgPool) {
     assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
 }
 
-#[sqlx::test(migrations = false)]
-async fn without_a_verifier_signed_routes_fail_closed(pool: PgPool) {
+#[tokio::test]
+async fn without_a_verifier_signed_routes_fail_closed() {
+    // No request here runs a query.
+    let pool =
+        PgPool::connect_lazy("postgres://localhost/unused").unwrap_or_else(|err| panic!("{err}"));
     let app = common::app(pool, Limits::default());
     let body = "{\"no verifier\": true}";
     let reply = send(&app, post("/probe/signed", body, Some("anything"))).await;

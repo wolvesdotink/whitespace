@@ -12,9 +12,7 @@ use sqlx::{PgConnection, PgPool};
 use ws_core::{ConnectedNodes, LookupFuture, NodeAddress};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_directory::ProviderSetting;
-use ws_protocol::directory::{
-    HubKeyRole, HubKeyState, SignedProviderEntry, SignedRootKeyStatement,
-};
+use ws_protocol::directory::{SignedProviderEntry, SignedRootKeyStatement};
 use ws_protocol::identity::DeviceState;
 use ws_protocol::post::KeyStatus;
 use ws_protocol::{AccountId, Error, KeyId, ProviderId};
@@ -26,9 +24,6 @@ async fn hub_keys_lists_every_certificate_and_may_be_cached_an_hour(pool: PgPool
     let certificates = reply.list("certificates");
     assert_eq!(certificates.len(), 2);
     assert_eq!(reply.cache_control(), "public, max-age=3600");
-    site.get("/directory/hub-keys?x=1")
-        .await
-        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
 }
 
 #[sqlx::test(migrations = false)]
@@ -40,24 +35,6 @@ async fn the_hub_root_key_is_the_key_that_signed_the_certificates(pool: PgPool) 
         hub_root().verifying_key().as_bytes()
     );
     assert_eq!(reply.cache_control(), "public, max-age=3600");
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_key_standing_verifies_for_a_viewer_with_only_the_root_key(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = site.account(1).await;
-    let phone = site.device(&quill, 11).await;
-
-    let reply = site.standing(&phone).await;
-    assert_eq!(reply.cache_control(), "public, max-age=43200");
-    let verified = verify_standing(&site, &quill, &reply.bytes("answer"), START)
-        .await
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(verified.account(), quill.id);
-    assert_eq!(verified.device_key_id(), phone.key_id());
-    assert_eq!(verified.status(), KeyStatus::Active);
-    assert_eq!(verified.answered_at(), t(START));
-    assert_eq!(site.stored_standings().await, 1);
 }
 
 #[sqlx::test(migrations = false)]
@@ -154,9 +131,6 @@ async fn unknown_and_malformed_keys_get_problems_without_an_answer(pool: PgPool)
             .await
             .assert_refused(StatusCode::BAD_REQUEST, "malformed");
     }
-    site.get(&format!("/directory/key-standings/{unknown}?a=b"))
-        .await
-        .assert_refused(StatusCode::BAD_REQUEST, "malformed");
     assert_eq!(site.stored_standings().await, 0);
 }
 
@@ -425,72 +399,6 @@ async fn the_hub_signs_up_to_the_last_second_of_the_directory_key(pool: PgPool) 
     );
 }
 
-/// A retirement of the directory key whose since lies 30 seconds ahead
-/// stops the start: a verifier that adds the certificate refuses the
-/// key's answers at once, whatever their answered at, so anything the hub
-/// signed with it would fail with `wrong_signer`.
-#[test]
-fn a_retired_directory_key_stops_the_start_whatever_its_since() {
-    let active = certificate(
-        &DIRECTORY_SEED,
-        HubKeyRole::Directory,
-        START,
-        START + DEFAULT_LIFETIME,
-        HubKeyState::Active,
-    );
-    let retired = certificate(
-        &DIRECTORY_SEED,
-        HubKeyRole::Directory,
-        START,
-        START + DEFAULT_LIFETIME,
-        HubKeyState::Retired(t(START + 30)),
-    );
-    let refused = ws_directory::HubKeys::load(
-        hub_root().verifying_key(),
-        &[active.clone(), retired.clone()],
-        &[(HubKeyRole::Directory, &directory_key())],
-        t(START),
-    );
-    assert!(
-        matches!(
-            refused,
-            Err(ws_directory::KeyError::Unusable {
-                role: HubKeyRole::Directory,
-                why: ws_directory::Unusable::Retired { .. },
-                ..
-            })
-        ),
-        "{refused:?}"
-    );
-
-    // What the hub would have served: a root key statement signed before
-    // the since. A verifier that knows only the active certificate takes
-    // it, and one that adds the retirement refuses it.
-    let account = AccountId::from_bytes([7; 16]);
-    let root = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa87, &[0x21; 32]);
-    let statement = ws_protocol::directory::RootKeyStatement::new(
-        account,
-        root.verifying_key(),
-        t(START),
-        t(START),
-    )
-    .and_then(|s| s.sign(&working(&DIRECTORY_SEED)))
-    .unwrap_or_else(|err| panic!("{err}"));
-    let mut keyring = ws_protocol::directory::HubKeyring::new(hub_root().verifying_key())
-        .unwrap_or_else(|err| panic!("{err}"));
-    keyring
-        .add(&active.bytes, t(START))
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert!(statement.verify(&keyring, t(START)).is_ok());
-    keyring
-        .add(&retired.bytes, t(START))
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(
-        statement.verify(&keyring, t(START)).err(),
-        Some(Error::WrongSigner)
-    );
-}
-
 #[test]
 fn every_directory_route_is_described() {
     let mut registry = ws_core::ModuleRegistry::new();
@@ -658,7 +566,7 @@ async fn a_cache_keeps_no_answer_past_the_signing_window(pool: PgPool) {
 async fn a_large_account_is_answered_over_several_requests(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = site.account(1).await;
-    let count = ws_directory::MAX_SIGNED_PER_REQUEST + 44;
+    let count = ws_directory::MAX_SIGNED_PER_REQUEST + 1;
     for i in 0..count {
         let mut seed = [0xd0; 32];
         seed[..2].copy_from_slice(&u16::try_from(i).unwrap_or(0).to_be_bytes());

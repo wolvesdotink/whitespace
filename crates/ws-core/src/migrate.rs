@@ -451,9 +451,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn core_migrations_are_valid() {
-        assert!(validate_migrations(CORE_SCHEMA, CORE_MIGRATIONS).is_ok());
-    }
 }

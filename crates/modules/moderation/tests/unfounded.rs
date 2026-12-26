@@ -1,7 +1,7 @@
 //! Manifestly unfounded reports: the steps up to setting the reports of an
 //! account aside, what always goes through, and what a complaint lifts.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{

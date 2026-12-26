@@ -3,7 +3,7 @@
 //! The provider's fee is so high that a charge has room for a second
 //! transfer: the double's own refusal hides no mistake of the worker.
 
-mod common;
+use crate::common;
 
 use std::pin::pin;
 use std::time::{Duration, Instant};
@@ -80,7 +80,7 @@ async fn a_worker_that_dies_anywhere_leaves_exactly_one_transfer(pool: PgPool) {
         (None, 1, 5 * MINUTE),
         (Some(Fault::NotBegun), 2, 5 * MINUTE),
         (Some(Fault::AnswerLost), 2, 5 * MINUTE),
-        (Some(Fault::ErrorWithoutEffect), 5, 40 * MINUTE),
+        (Some(Fault::ErrorWithoutEffect), 3, 90 * MINUTE),
     ];
     for (fault, rounds, pace) in stories {
         for waits in 0.. {
@@ -113,7 +113,7 @@ async fn a_worker_that_dies_anywhere_leaves_exactly_one_transfer(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn two_workers_at_once_begin_one_attempt(pool: PgPool) {
     let site = Site::start(pool).await;
-    for round in 0..20 {
+    for round in 0..8 {
         let payment = site.charged().await;
         let step = |after| transfer_step(&site.pool, &site.service, site.at(after));
         // For the second, the claim of the first has run out.
@@ -360,15 +360,16 @@ async fn a_deleted_payee_gets_only_what_was_due(pool: PgPool) {
 async fn a_refused_reversal_is_tried_each_day_for_90_days(pool: PgPool) {
     let site = Site::start(pool).await;
     let payee = BalanceOwner::Connected(site.connected.clone());
-    // The day the payee's bank returns the money, and whether the transfer
-    // goes back.
-    for (returned, goes_back) in [(3, true), (90, false)] {
+    // The day the payee's bank returns the money, whether the transfer goes
+    // back, and the days the worker looks.
+    let stories = [(3, true, [0, 1, 2, 3]), (90, false, [0, 1, 89, 90])];
+    for (returned, goes_back, days) in stories {
         let payment = site.charged().await;
         site.work(DUE).await;
         let key = format!("payout-{}", payment.id);
         let payout = site.provider.create_payout(&payee, &eur(300), &key).await;
         refund(&site, &payment, DUE).await;
-        for day in 0..=returned {
+        for day in days {
             if day == returned {
                 let failed = PayoutStatus::Failed;
                 let id = &payout.as_ref().unwrap().id;

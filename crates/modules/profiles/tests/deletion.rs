@@ -2,7 +2,7 @@
 //! through the routes and the outbox. The account standing is the
 //! stand-in of `tests/common`.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

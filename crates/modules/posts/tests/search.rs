@@ -1,7 +1,7 @@
 //! The search for posts: which words find which post, the two orders and
 //! what a search leaves out.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

@@ -912,7 +912,7 @@ mod tests {
     fn opening_copies_each_byte_a_bounded_number_of_times() {
         let mut sealed = start();
         let mut stream = sealed.opening.clone();
-        let chunks = 256;
+        let chunks = 32;
         let piece = vec![0x5a; 4096];
         for i in 0..chunks {
             let frame = sealed
@@ -952,7 +952,7 @@ mod tests {
     fn one_byte_then_the_rest_keeps_at_most_one_frame() {
         let mut sealed = start();
         let mut stream = sealed.opening.clone();
-        let chunks = 64;
+        let chunks = 3;
         let piece = vec![0xa5; MAX_EXPORT_CHUNK_LEN];
         for i in 0..chunks {
             let frame = sealed

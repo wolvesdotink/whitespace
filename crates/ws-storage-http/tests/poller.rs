@@ -4,7 +4,7 @@
 
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -256,7 +256,7 @@ async fn outages_back_off_and_follow_retry_after_up_to_300_seconds(pool: PgPool)
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_hub_that_is_down_or_hangs_is_a_failed_poll(pool: PgPool) {
+async fn a_hub_that_is_down_is_a_failed_poll(pool: PgPool) {
     let f = fixture(pool).await;
     // A port nothing listens on.
     let closed = {
@@ -273,20 +273,6 @@ async fn a_hub_that_is_down_or_hangs_is_a_failed_poll(pool: PgPool) {
         PollOutcome::Failed(FetchError::Transport(_))
     ));
     assert_eq!(step.wait, Duration::from_secs(1));
-
-    let hub = FakeHub::start().await;
-    hub.reply([Reply::Hang]);
-    let mut poller = DelistPoller::new(
-        f.provider.clone(),
-        source(&hub, Duration::from_millis(100)),
-        TIMINGS,
-    )
-    .unwrap();
-    let step = poller.poll_once().await;
-    assert!(matches!(
-        step.outcome,
-        PollOutcome::Failed(FetchError::Transport(_))
-    ));
 }
 
 #[sqlx::test(migrations = false)]

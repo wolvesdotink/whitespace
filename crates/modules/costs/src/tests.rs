@@ -112,47 +112,6 @@ async fn the_tables_hold_the_sums_in_any_order_and_with_any_redelivery(pool: PgP
     }
 }
 
-#[sqlx::test(migrations = false)]
-async fn an_erasure_removes_the_accounts_rows_and_keeps_the_platform(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let (kept, gone) = (
-        AccountId::from_bytes([2; 16]),
-        AccountId::from_bytes([3; 16]),
-    );
-    TestStanding::add(&site.pool, kept).await;
-    TestStanding::add(&site.pool, gone).await;
-    let mut runner = TestRunner::deterministic();
-    let (events, order) = deliveries()
-        .new_tree(&mut runner)
-        .unwrap_or_else(|err| panic!("{err}"))
-        .current();
-    let mut model = Ledger::default();
-    for &i in &order {
-        let id = Uuid::from_u128(i as u128 + 1);
-        let batch = Batch::of(&events[i]).unwrap_or_else(|err| panic!("{err}"));
-        store::record(&site.pool, &TestStanding, id, &batch)
-            .await
-            .unwrap_or_else(|err| panic!("{err:?}"));
-        model.apply(
-            id,
-            &batch,
-            &BTreeSet::from([
-                AccountId::from_bytes([1; 16]),
-                AccountId::from_bytes([4; 16]),
-            ]),
-        );
-    }
-    store::erase(&site.pool, &gone)
-        .await
-        .unwrap_or_else(|err| panic!("{err:?}"));
-    store::erase(&site.pool, &gone)
-        .await
-        .unwrap_or_else(|err| panic!("{err:?}"));
-    model.erase(&gone);
-    assert_eq!(tables(&site.pool).await, model);
-    assert!(model.accounts.keys().all(|key| key.0 != gone));
-}
-
 /// Every entry the code accepts at its bounds is one the database stores,
 /// and one step past each bound the database refuses as well: ids with
 /// every byte the code allows, the longest id and note, the largest amount

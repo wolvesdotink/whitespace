@@ -25,12 +25,11 @@ export interface Violation {
 }
 
 /** The serious and critical violations of WCAG 2.2 A and AA that axe finds on the page. */
-export async function seriousViolations(page: Page, include?: string): Promise<Violation[]> {
-  let builder = new AxeBuilder({ page })
+async function seriousViolations(page: Page): Promise<Violation[]> {
+  const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-    .disableRules(AXE_EXCLUSIONS.map(({ rule }) => rule));
-  if (include !== undefined) builder = builder.include(include);
-  const results = await builder.analyze();
+    .disableRules(AXE_EXCLUSIONS.map(({ rule }) => rule))
+    .analyze();
   return results.violations
     .filter((violation) => violation.impact === "serious" || violation.impact === "critical")
     .map((violation) => ({
@@ -70,16 +69,17 @@ export async function expectAccessible(page: Page, screen: string): Promise<void
 export async function expectDrawn(page: Page, scope: string, name: string): Promise<void> {
   const photo = page.getByTestId(scope).getByRole("img", { name, exact: true });
   await expect(photo).toBeVisible({ timeout: 20_000 });
-  // The browser loads an image only near the viewport.
-  await photo.scrollIntoViewIfNeeded();
   await expect
-    .poll(() =>
-      photo.evaluate((element) =>
+    .poll(async () => {
+      // The browser loads an image only near the viewport, and photos above
+      // that appear later push this one out of it again.
+      await photo.scrollIntoViewIfNeeded();
+      return photo.evaluate((element) =>
         [...element.querySelectorAll("img")].some(
           (img) => img.complete && img.naturalWidth > 0 && img.src.startsWith("blob:"),
         ),
-      ),
-    )
+      );
+    })
     .toBe(true);
 }
 

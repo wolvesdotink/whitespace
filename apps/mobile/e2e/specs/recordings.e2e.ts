@@ -38,6 +38,13 @@ const expectOnly = async (guard: Guard, failure: string) => {
 };
 const RESET = "net::ERR_CONNECTION_RESET";
 
+// A player that still fetches as its page closes sends the next request past
+// the routes of the test, and the guard reports it as foreign. Leaving the
+// page ends the player first.
+test.afterEach(async ({ page }) => {
+  if (!page.isClosed()) await page.goto("about:blank");
+});
+
 /** The places in the fixture of what the long video plays: 9 is before the segments of 6 seconds. */
 const segmentAt = (seconds: number) => 10 + Math.floor(seconds / 6);
 
@@ -59,7 +66,7 @@ test.afterEach(async ({ page }) => {
   if (!page.isClosed()) await page.goto("about:blank");
 });
 
-test("nothing loads from somebody's own computer before a yes, which counts for all there, nor while it fails @desktop", async ({
+test("nothing loads from somebody's own computer before a yes, which counts for all there, nor while it fails", async ({
   page,
   stack,
   guard,
@@ -133,7 +140,7 @@ test("they play to the end by keyboard, one at a time @desktop", async ({ page, 
   expect((await media(long)).paused).toBe(true);
 });
 
-test("a sound shows its peaks behind its slider, and a video a plain bar @desktop", async ({
+test("a sound shows its peaks behind its slider, and a video a plain bar", async ({
   page,
   stack,
   shoot,

@@ -22,8 +22,8 @@ failure-output = "immediate-final"
 # The slowest tests take under two minutes on a busy machine.
 slow-timeout = { period = "60s", terminate-after = 5 }
 
-# The longest tests, at 30 to 40 seconds each where most take well under
+# The longest tests, at 20 to 25 seconds each where most take well under
 # one. Starting them first keeps them from holding up the end of a run.
 [[profile.default.overrides]]
-filter = 'binary_id(ws-storage::accounting_model)'
+filter = 'package(ws-storage) and test(accounting_model)'
 priority = 100

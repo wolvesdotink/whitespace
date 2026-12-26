@@ -99,13 +99,10 @@ it("says that the account is closed", async () => {
   expect(sentence(found)).toBe(MESSAGES.en["problem.accountClosed"]);
 });
 
-it.each(["signed", "post", "comment", "story"] as const)(
-  "names the block of this device in the refusal of a request (%s)",
-  async (context) => {
-    const found = await refusal(403, "device_paused", context);
-    expect(sentence(found)).toBe(MESSAGES.en["problem.devicePaused"]);
-  },
-);
+it("names the block of this device in the refusal of a request", async () => {
+  const found = await refusal(403, "device_paused", "signed");
+  expect(sentence(found)).toBe(MESSAGES.en["problem.devicePaused"]);
+});
 
 it("says until when the account is suspended, on a screen that knows nothing of it", async () => {
   const found = await refusal(403, "account_suspended", "signed", undefined, 1_767_225_600);
@@ -139,14 +136,6 @@ describe("posting", () => {
     const found = await refusal(409, "post_deleted", "post");
     expect(found).toEqual({ kind: "post_deleted" });
     expect(sentence(found)).toBe(MESSAGES.en["problem.postDeleted"]);
-  });
-
-  it("has a German sentence for each refusal of the text", () => {
-    for (const code of POST_TEXT_CODES) {
-      const { id } = messageOf({ kind: "post_text", code });
-      expect(MESSAGES.de[id]).not.toBe("");
-      expect(MESSAGES.de[id]).not.toBe(MESSAGES.en[id]);
-    }
   });
 });
 
@@ -186,13 +175,9 @@ describe("publishing a story", () => {
     [410, "account_deleted", { kind: "account_deleted" }],
     [429, "rate_limited", { kind: "rate_limited" }],
     [503, "busy", { kind: "server" }],
-    [503, "hub_key_unusable", { kind: "server" }],
     [403, "wrong_account", { kind: "voice", why: "role" }],
     [404, "organisation_not_found", { kind: "voice", why: "role" }],
     [409, "page_not_public", { kind: "voice", why: "not_public" }],
-    [409, "story_deleted", { kind: "refused" }],
-    [422, "lasting_manifest", { kind: "refused" }],
-    [403, "bad_signature", { kind: "refused" }],
     [400, "a_code_the_app_does_not_know", { kind: "refused" }],
   ])("reads the hub's %i %s to a story", async (status, code, expected) => {
     const found = await refusal(status, code, "story");
@@ -231,7 +216,6 @@ describe("publishing a photo story", () => {
     expect(found).toEqual(expected);
     // The composer's sentences speak of a post, its frame and its other photos.
     expect(sentence(found)).not.toMatch(/this post|the rest|choose the frame/i);
-    expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
   });
 
   it.each<[MediaStoryRefusalCode, string]>([

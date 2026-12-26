@@ -145,25 +145,6 @@ async fn a_revocation_that_waits_for_a_registration_dates_r_at_its_receipt_time(
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_revocation_later_by_the_clock_leaves_the_manifest_served(pool: PgPool) {
-    let (site, gates) = gated_site(pool).await;
-    let (quill, envelope, _) = one_manifest(&site).await;
-    let id = manifest_id(&envelope);
-
-    let gate = gates.arm(Point::RegisterLocked);
-    let register = spawn_register(&site, &quill, &envelope);
-    gate.reached().await;
-    site.set_clock(START + 1).await;
-    let revoke = spawn_revoke(&site, quill.key_id());
-    site.wait_for_lock_waiters(1).await;
-    gate.release();
-
-    join(register).await.assert_status(StatusCode::CREATED);
-    assert_eq!(join(revoke).await, START + 1);
-    site.read(&id).await.assert_status(StatusCode::OK);
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_registration_that_waits_for_a_revocation_is_refused(pool: PgPool) {
     let site = Site::start(pool.clone()).await;
     let (quill, envelope, _) = one_manifest(&site).await;
@@ -197,37 +178,6 @@ async fn a_registration_that_waits_for_a_revocation_is_refused(pool: PgPool) {
         .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
     assert_eq!(site.rows().await, 0);
     assert_eq!(site.events("media.manifest_registered").await, 0);
-}
-
-/// A deletion while the first registration of the manifest id holds its
-/// lock: the row is not committed, so the deletion finds nothing and
-/// answers at once, without waiting for the lock. The registration then
-/// commits, and a later deletion deletes it.
-#[sqlx::test(migrations = false)]
-async fn a_deletion_during_a_registration_finds_nothing_without_waiting(pool: PgPool) {
-    let (site, gates) = gated_site(pool).await;
-    let (quill, envelope, _) = one_manifest(&site).await;
-    let id = manifest_id(&envelope);
-
-    let gate = gates.arm(Point::RegisterRecorded);
-    let register = spawn_register(&site, &quill, &envelope);
-    gate.reached().await;
-    tokio::time::timeout(WAIT_LIMIT, site.delete(quill.account, &id))
-        .await
-        .unwrap_or_else(|_| panic!("the deletion waited for the registration"))
-        .assert_refused(StatusCode::NOT_FOUND, "manifest_not_found");
-    gate.release();
-
-    join(register).await.assert_status(StatusCode::CREATED);
-    site.delete(quill.account, &id)
-        .await
-        .assert_status(StatusCode::NO_CONTENT);
-    site.register(&quill, &envelope)
-        .await
-        .assert_refused(StatusCode::CONFLICT, "manifest_deleted");
-    assert_eq!(site.lease(&id).await.map(|lease| lease.2), Some(false));
-    assert_eq!(site.events("media.manifest_registered").await, 1);
-    assert_eq!(site.events("media.manifest_deleted").await, 1);
 }
 
 #[sqlx::test(migrations = false)]

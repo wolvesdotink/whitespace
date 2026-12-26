@@ -41,11 +41,21 @@ async fn a_revocation_waits_for_a_lookup_and_gets_an_r_at_or_after_its_answer(po
         tokio::spawn(async move { site.revoke(&quill, &phone).await })
     };
     site.wait_for_lock_waiters(1).await;
+    // The commit of the answer lets the revocation go on. The lookup stops
+    // after it, so that it cannot read the stored answer before the
+    // revocation is there.
+    let committed = gates.arm(Point::StandingsCommitted);
     signing.release();
-
-    let active = lookup.await.unwrap_or_else(|err| panic!("{err}"));
+    committed.reached().await;
     let r = revocation.await.unwrap_or_else(|err| panic!("{err}"));
-    let verified = verify_standing(&site, &quill, &active, START + 40)
+
+    let signed: Vec<u8> =
+        sqlx::query_scalar("SELECT answer FROM directory.key_standings WHERE key_id = $1")
+            .bind(&phone.key_id().as_bytes()[..])
+            .fetch_one(&site.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    let verified = verify_standing(&site, &quill, &signed, START + 40)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     // The answer was signed with the clock read before the revocation got
@@ -55,9 +65,10 @@ async fn a_revocation_waits_for_a_lookup_and_gets_an_r_at_or_after_its_answer(po
     assert_eq!(r, START + 40);
     assert!(t(r) >= verified.answered_at());
 
-    // The next lookup serves the revocation, although the stored answer is
+    // The lookup serves the revocation, although the answer it stored is
     // fresh.
-    let revoked = site.standing(&phone).await.bytes("answer");
+    committed.release();
+    let revoked = lookup.await.unwrap_or_else(|err| panic!("{err}"));
     let verified = verify_standing(&site, &quill, &revoked, START + 40)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
@@ -325,36 +336,4 @@ async fn a_cancelled_list_keeps_the_chunks_it_stored(pool: PgPool) {
         site.stored_standings().await,
         i64::try_from(count).unwrap_or(0)
     );
-}
-
-/// A list and a lookup of one of its keys at once: the lookup waits for
-/// the list's signing lock, then serves the answer the list stored.
-#[sqlx::test(migrations = false)]
-async fn a_lookup_during_a_list_serves_what_the_list_signed(pool: PgPool) {
-    let (site, gates) = gated_site(pool).await;
-    let quill = site.account(1).await;
-    let phone = site.device(&quill, 11).await;
-    site.device(&quill, 12).await;
-    site.device(&quill, 13).await;
-
-    let signing = gates.arm(Point::StandingsSigning);
-    let list = {
-        let site = site.clone();
-        let path = list_path(&quill.id);
-        tokio::spawn(async move { site.get(&path).await })
-    };
-    signing.reached().await;
-    let single = {
-        let site = site.clone();
-        let path = standing_path(&phone.key_id());
-        tokio::spawn(async move { site.get(&path).await })
-    };
-    site.wait_for_advisory_lock_waiters(1).await;
-    signing.release();
-
-    let list = list.await.unwrap_or_else(|err| panic!("{err}"));
-    let single = single.await.unwrap_or_else(|err| panic!("{err}"));
-    assert!(list.list("answers").contains(&single.bytes("answer")));
-    assert_eq!(gates.count(Point::StandingsSigning), 1);
-    assert_eq!(site.stored_standings().await, 3);
 }

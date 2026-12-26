@@ -1,6 +1,6 @@
 //! Highlights: where one shows, and how many there can be.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

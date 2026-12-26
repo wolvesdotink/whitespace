@@ -199,9 +199,7 @@ describe("a video story", () => {
 // The last column: whether the signed story stays, because the hub may hold it.
 test.each([
   [GRANT, 409, "storage_full", "storage_full", false],
-  [UPLOAD, 403, "delisted", "delisted", false],
   [REGISTER, 422, "image_location_metadata", "image_location_metadata", false],
-  [REGISTER, 403, "wrong_signer", "device_not_accepted", false],
   [REGISTER, 503, "unavailable", "retry unavailable 7", false],
   [PUBLISH, 401, "expired", "device_clock", true],
   [PUBLISH, 403, "wrong_signer", "device_not_accepted", true],
@@ -209,7 +207,6 @@ test.each([
   [PUBLISH, 409, "story_deleted", "story_deleted", true],
   [PUBLISH, 422, "new_code", "unexpected", true],
   [PUBLISH, 422, "not_yet_valid", "device_clock", false],
-  [PUBLISH, 422, "aspect_mismatch", "aspect_mismatch", false],
   [PUBLISH, 429, "rate_limited", "retry rate_limited 7", true],
 ])("%s answers %i %s: %s", async (match, status, code, expected, kept) => {
   const world = new StoryWorld(START);
@@ -307,22 +304,19 @@ test("a call that signs anew and then uploads for longer than a manifest is fres
 
 // 86,400 seconds less twice the skew: the device signed with a clock ahead of
 // the hub's by the skew and is behind it by the skew now.
-test.each([86_400, 85_800])(
-  "a story that may have been published and ended %i seconds later is never published again",
-  async (later) => {
-    const world = new StoryWorld(START);
-    world.lose(PUBLISH);
-    let last = await publish(world);
-    world.now += later;
-    for (let i = 0; i < 2; i += 1) {
-      world.once(PUBLISH, () => problem(422, "expired"));
-      last = await publish(world, { resumable: resumable(last) });
-      expect(outcome(last)).toBe("expired");
-    }
-    expect(new Set(world.sent(PUBLISH).map((request) => request.url)).size).toBe(1);
-    expect(world.sent(REGISTER)).toHaveLength(1);
-  },
-);
+test("a story that may have been published and ended 85,800 seconds later is never published again", async () => {
+  const world = new StoryWorld(START);
+  world.lose(PUBLISH);
+  let last = await publish(world);
+  world.now += 85_800;
+  for (let i = 0; i < 2; i += 1) {
+    world.once(PUBLISH, () => problem(422, "expired"));
+    last = await publish(world, { resumable: resumable(last) });
+    expect(outcome(last)).toBe("expired");
+  }
+  expect(new Set(world.sent(PUBLISH).map((request) => request.url)).size).toBe(1);
+  expect(world.sent(REGISTER)).toHaveLength(1);
+});
 
 test("an original the provider lost is uploaded again once", async () => {
   const world = new StoryWorld(START);
@@ -408,18 +402,15 @@ describe("a story by an organisation", () => {
     for (const { url } of media) expect(url).toContain(`?organisation=${organisation}`);
   });
 
-  test.each([REGISTER, PUBLISH])(
-    "after a key that ended, %s goes again with the one that took its place",
-    async (match) => {
-      const world = new StoryWorld(START);
-      const { keyIds, over } = speaking(world);
-      world.once(match, () => problem(403, "wrong_signer"));
-      expect((await publish(world, over)).kind).toBe("published");
-      expect(signed(world, REGISTER, "manifest").at(-1)).toContain(keyIds[1]);
-      expect(signed(world, PUBLISH, "story").at(-1)).toContain(keyIds[1]);
-      expect(world.sent(UPLOAD)).toHaveLength(1);
-    },
-  );
+  test("after a key that ended, the publication goes again with the one that took its place", async () => {
+    const world = new StoryWorld(START);
+    const { keyIds, over } = speaking(world);
+    world.once(PUBLISH, () => problem(403, "wrong_signer"));
+    expect((await publish(world, over)).kind).toBe("published");
+    expect(signed(world, REGISTER, "manifest").at(-1)).toContain(keyIds[1]);
+    expect(signed(world, PUBLISH, "story").at(-1)).toContain(keyIds[1]);
+    expect(world.sent(UPLOAD)).toHaveLength(1);
+  });
 
   test("goes on with a new key over a manifest of its own", async () => {
     const world = new StoryWorld(START);

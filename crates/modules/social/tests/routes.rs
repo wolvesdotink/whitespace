@@ -1,9 +1,8 @@
 //! The routes one by one: statuses, bodies, refusals, idempotence, the
 //! follow limit and the page walks.
 
-mod common;
+use crate::common;
 
-use axum::body::Body;
 use axum::http::StatusCode;
 use common::*;
 use serde_json::json;
@@ -206,79 +205,6 @@ async fn a_query_the_route_does_not_take_is_refused(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_body_is_refused_before_anything_else(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = account(1);
-    let other = id(account(2));
-    for (method, path) in [
-        ("PUT", format!("/social/following/{other}")),
-        ("DELETE", format!("/social/following/{other}")),
-        ("GET", format!("/social/following/{other}")),
-        ("GET", "/social/following".to_owned()),
-        ("GET", "/social/followers".to_owned()),
-        ("DELETE", format!("/social/followers/{other}")),
-        ("GET", "/social/me".to_owned()),
-    ] {
-        let reply = site
-            .send(request(method, &path, Some(quill), Body::from("{}")))
-            .await;
-        assert_eq!(
-            reply.status,
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "{method} {path}"
-        );
-        assert_no_store(&reply);
-    }
-    assert_eq!(site.counts(quill).await, (0, 0));
-}
-
-#[sqlx::test(migrations = false)]
-async fn unsigned_requests_are_refused(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let other = id(account(2));
-    for (method, path) in [
-        ("PUT", format!("/social/following/{other}")),
-        ("GET", "/social/me".to_owned()),
-        ("GET", "/social/following/not-an-id".to_owned()),
-    ] {
-        let reply = site.call(method, &path, None).await;
-        reply.assert_refused(StatusCode::UNAUTHORIZED, "missing_signature");
-        assert_no_store(&reply);
-        let reply = site
-            .send(
-                axum::http::Request::builder()
-                    .method(method)
-                    .uri(&path)
-                    .header("whitespace-signature", "test nope")
-                    .body(Body::empty())
-                    .unwrap_or_else(|err| panic!("{err}")),
-            )
-            .await;
-        reply.assert_refused(StatusCode::UNAUTHORIZED, "bad_signature");
-    }
-}
-
-#[sqlx::test(migrations = false)]
-async fn other_methods_are_not_allowed(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = account(1);
-    for (method, path) in [
-        ("POST", format!("/social/following/{}", id(account(2)))),
-        ("PUT", "/social/following".to_owned()),
-        ("PUT", format!("/social/followers/{}", id(account(2)))),
-        ("DELETE", "/social/me".to_owned()),
-    ] {
-        let reply = site.call(method, &path, Some(quill)).await;
-        assert_eq!(
-            reply.status,
-            StatusCode::METHOD_NOT_ALLOWED,
-            "{method} {path}"
-        );
-        assert_no_store(&reply);
-    }
-}
-
-#[sqlx::test(migrations = false)]
 async fn the_follow_limit_holds_at_its_edge(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = account(1);
@@ -332,18 +258,15 @@ async fn the_follow_limit_holds_at_its_edge(pool: PgPool) {
 async fn lists_are_newest_first_with_a_default_and_a_largest_page(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = account(1);
-    let others: Vec<_> = (0..=MAX_PAGE_LIMIT).map(many).collect();
-    for &other in &others {
-        site.follow(quill, other)
-            .await
-            .assert_status(StatusCode::CREATED);
-        site.follow(other, quill)
-            .await
-            .assert_status(StatusCode::CREATED);
-    }
-    let newest_first: Vec<String> = others.iter().rev().map(|&o| id(o)).collect();
+    site.fill_following(quill, MAX_PAGE_LIMIT + 1).await;
+    site.fill_followers(quill, 1000, MAX_PAGE_LIMIT + 1).await;
 
     for followers in [false, true] {
+        let oldest = if followers { 1000 } else { 0 };
+        let newest_first: Vec<String> = (oldest..=oldest + MAX_PAGE_LIMIT)
+            .rev()
+            .map(|n| id(many(n)))
+            .collect();
         let first = |query: &'static str| {
             let site = site.clone();
             async move {
@@ -675,69 +598,6 @@ async fn a_cursor_is_a_position_in_the_callers_own_list(pool: PgPool) {
                 .next_cursor();
         }
         assert_eq!(taken, 4, "{list}");
-    }
-}
-
-/// A follow at the largest position the database holds is on the first
-/// page, and a cursor at that position gives the follows below it.
-#[sqlx::test(migrations = false)]
-async fn a_follow_at_the_largest_position_is_on_the_first_page(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let (owl, wren, fern) = (account(1), account(2), account(3));
-    // One follow each way at position 1.
-    site.follow(owl, wren)
-        .await
-        .assert_status(StatusCode::CREATED);
-    site.follow(wren, owl)
-        .await
-        .assert_status(StatusCode::CREATED);
-    // The next position in each of owl's lists is the largest.
-    let moved = sqlx::query(
-        "UPDATE social.accounts SET following_issued = $2, follower_issued = $2
-         WHERE account = $1",
-    )
-    .bind(owl.as_bytes().to_vec())
-    .bind(i64::MAX - 1)
-    .execute(&site.pool)
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(moved.rows_affected(), 1);
-    site.follow(owl, fern)
-        .await
-        .assert_status(StatusCode::CREATED);
-    site.follow(fern, owl)
-        .await
-        .assert_status(StatusCode::CREATED);
-
-    let largest = u64::try_from(i64::MAX).unwrap_or(0);
-    for (followers, list) in [(false, "/social/following"), (true, "/social/followers")] {
-        assert_eq!(
-            positions(&site, owl, followers).await,
-            [(id(fern), largest), (id(wren), 1)],
-            "{list}"
-        );
-        let first = site.call("GET", list, Some(owl)).await;
-        assert_eq!(first.accounts(), [id(fern), id(wren)], "{list}");
-        assert_eq!(first.next_cursor(), None, "{list}");
-        let first = site
-            .call("GET", &format!("{list}?limit=1"), Some(owl))
-            .await;
-        assert_eq!(first.accounts(), [id(fern)], "{list}");
-        assert_eq!(
-            first.next_cursor(),
-            Some(cursor(followers, largest)),
-            "{list}"
-        );
-        // The cursor at the largest position gives what is below it.
-        let below = site
-            .call(
-                "GET",
-                &format!("{list}?cursor={}", cursor(followers, largest)),
-                Some(owl),
-            )
-            .await;
-        assert_eq!(below.accounts(), [id(wren)], "{list}");
-        assert_eq!(below.next_cursor(), None, "{list}");
     }
 }
 

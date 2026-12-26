@@ -3,9 +3,8 @@
 
 #![allow(dead_code, reason = "these tests use part of the shared helpers")]
 
-mod common;
-#[path = "../../../ws-core/tests/support/site.rs"]
-mod site;
+use crate::common;
+use crate::site;
 
 use std::sync::Arc;
 
@@ -572,9 +571,12 @@ impl Hub {
         let (newest, charged) = one.charges.last().unwrap().clone();
         // The fee can come days after the charge.
         let is_settled = provider.settle_charge(&newest, eur(55)).is_err();
-        let ended = self.ended(one.n).await;
-        let is_given = is_settled && ended.is_none_or(|at| charged <= at);
-        match dice.below(300) {
+        let roll = dice.below(300);
+        // Only a dispute asks whether the month was given.
+        let is_given = is_settled
+            && (2..5).contains(&roll)
+            && self.ended(one.n).await.is_none_or(|at| charged <= at);
+        match roll {
             0 | 1 => self.stopped(&[one.n], now).await,
             2..5 if is_given && !back.contains(&newest) => {
                 let end = [DisputeStatus::Won, DisputeStatus::Lost][dice.below(2)].clone();

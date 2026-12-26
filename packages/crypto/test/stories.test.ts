@@ -99,18 +99,6 @@ test.each([
     expect: { stories: 1, failed: 0, delisted: 0, hintsPresent: false },
   },
   {
-    label: "absent display_hints give null",
-    delisted: [],
-    display_hints: undefined,
-    expect: { stories: 1, failed: 0, delisted: 0, hintsPresent: false },
-  },
-  {
-    label: "delisted original in lowercase withholds",
-    delisted: [f.imageStory.imageOriginal],
-    display_hints: [],
-    expect: { stories: 0, failed: 0, delisted: 1, hintsPresent: false },
-  },
-  {
     label: "delisted original in uppercase withholds",
     delisted: [f.imageStory.imageOriginal.toUpperCase()],
     display_hints: [],

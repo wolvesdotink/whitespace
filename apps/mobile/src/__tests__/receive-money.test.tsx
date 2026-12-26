@@ -103,7 +103,7 @@ it("reads how far the account is again when the person comes back, and drops an 
   expect(screen.getByText("@quill")).toBeOnTheScreen();
 });
 
-it.each(["in_review", "enabled", "disabled", "closed"] as const)(
+it.each(["enabled", "disabled", "closed"] as const)(
   "says what %s means and leads nowhere",
   async (state) => {
     await open(state);

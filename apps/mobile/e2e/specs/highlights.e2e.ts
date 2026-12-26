@@ -25,7 +25,7 @@ test.use({ hubOrigin: "other" });
 const HILLS = "Hills under a pale sun, seen from the valley.";
 const OVER = "Up here since six this morning.";
 
-test("a person keeps a photo story on their profile, somebody else finds it there, and the person takes it off @desktop", async ({
+test("a person keeps a photo story on their profile, somebody else finds it there, and the person takes it off", async ({
   page,
   newContext,
   shoot,

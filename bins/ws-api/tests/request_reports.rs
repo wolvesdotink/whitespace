@@ -2,7 +2,7 @@
 //! with the real collaborations, moderation, notifications, staff and identity
 //! modules.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::devices::Device;
@@ -31,7 +31,7 @@ impl Site {
     }
 
     /// The reporter reports `request`. Returns the id of the newest open case.
-    async fn case(&self, request: &str) -> String {
+    async fn request_case(&self, request: &str) -> String {
         let named = json!({"collaboration_request_id": request});
         let content = json!({"kind": "request", "author": id(&self.owner),
                              "collaboration_request_id": request});
@@ -39,7 +39,7 @@ impl Site {
     }
 
     /// What the case serves its moderator.
-    async fn read(&self, case_id: &str) -> Value {
+    async fn read_request_case(&self, case_id: &str) -> Value {
         let path = format!("/moderation/cases/{case_id}/request");
         self.staff("GET", &path, None).await
     }
@@ -100,11 +100,11 @@ async fn a_reported_request_is_taken_down_and_put_back(pool: PgPool) {
         site.listed(&site.reporter, "ended").await,
         std::slice::from_ref(&request)
     );
-    let case_id = site.case(&request).await;
+    let case_id = site.request_case(&request).await;
     let words = json!({"title": "A walk", "brief": "Come alone.", "terms": null});
     let mut read = json!({"collaboration_request_id": request, "state": "shown",
                           "reported": words, "has_newer_terms": false});
-    assert_eq!(site.read(&case_id).await, read);
+    assert_eq!(site.read_request_case(&case_id).await, read);
     let profile = format!("/moderation/cases/{case_id}/profile");
     let (status, _) = site.try_staff("GET", &profile, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -116,7 +116,7 @@ async fn a_reported_request_is_taken_down_and_put_back(pool: PgPool) {
 
     assert_eq!(site.decide(&case_id, removed()).await["withheld"], true);
     read["state"] = json!("withheld");
-    assert_eq!(site.read(&case_id).await, read);
+    assert_eq!(site.read_request_case(&case_id).await, read);
     assert_eq!(site.listed(&site.owner, "sent").await, [""; 0]);
     assert_eq!(site.listed(&site.reporter, "ended").await, [""; 0]);
     let again = site.report_of(&site.reporter, named).await;
@@ -156,25 +156,28 @@ async fn a_case_keeps_the_terms_it_is_about_until_their_account_goes(pool: PgPoo
     let accepted = site.setup.call(&site.reporter, "POST", &accept).await;
     assert_eq!(accepted.status, StatusCode::NO_CONTENT);
     site.write(&request, 1).await;
-    let first = site.case(&request).await;
+    let first = site.request_case(&request).await;
     let words = |number: u32| {
         json!({"title": "A walk", "brief": "Come alone.",
                "terms": {"number": number, "title": "Harbour", "agreed": "",
                          "parts": ["Your street."], "note": format!("Note {number}")}})
     };
-    assert_eq!(site.read(&first).await["reported"], words(1));
-    assert_eq!(site.read(&first).await["has_newer_terms"], false);
+    assert_eq!(site.read_request_case(&first).await["reported"], words(1));
+    assert_eq!(
+        site.read_request_case(&first).await["has_newer_terms"],
+        false
+    );
 
     // Other words a moment later leave the case as it is, and open their own.
     site.write(&request, 2).await;
-    let read = site.read(&first).await;
+    let read = site.read_request_case(&first).await;
     assert_eq!(
         (&read["reported"], &read["has_newer_terms"]),
         (&words(1), &json!(true))
     );
-    let second = site.case(&request).await;
+    let second = site.request_case(&request).await;
     assert_ne!(first, second);
-    assert_eq!(site.read(&second).await["reported"], words(2));
+    assert_eq!(site.read_request_case(&second).await["reported"], words(2));
     // The same words again join their case.
     let named = json!({"collaboration_request_id": request});
     let again = site.report_of(&site.reporter, named).await;
@@ -187,7 +190,7 @@ async fn a_case_keeps_the_terms_it_is_about_until_their_account_goes(pool: PgPoo
     site.delete_account(&site.owner).await;
     // At once, and after the words are gone from the case.
     for _ in 0..2 {
-        assert_eq!(site.read(&first).await, deleted);
+        assert_eq!(site.read_request_case(&first).await, deleted);
         site.run_outbox().await;
     }
     let left: i64 = sqlx::query_scalar(

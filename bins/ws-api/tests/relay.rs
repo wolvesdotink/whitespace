@@ -1,7 +1,7 @@
 //! The relay of photos in the complete application, from a node that is a
 //! stand-in. `readers.rs` and `organisation_accounts.rs` ask who gets one.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

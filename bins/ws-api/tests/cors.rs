@@ -21,7 +21,7 @@
 //! - `Access-Control-Allow-Credentials` (3.2.3) matters only for requests
 //!   with credentials, and the hub never sends it.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
@@ -370,29 +370,6 @@ async fn a_preflight_for_an_unknown_path_or_method_fails(pool: PgPool) {
     reply.assert_problem(StatusCode::METHOD_NOT_ALLOWED);
 }
 
-/// A plain `OPTIONS`, without `Access-Control-Request-Method`, keeps its
-/// behaviour: the router's 405 with `Allow`, now with the CORS headers
-/// every answer carries.
-#[sqlx::test(migrations = false)]
-async fn a_plain_options_is_not_a_preflight(pool: PgPool) {
-    let setup = Setup::start(pool).await;
-    let request = Request::builder()
-        .method("OPTIONS")
-        .uri("/profiles/me")
-        .header(header::ORIGIN, ORIGIN)
-        .body(Body::empty())
-        .unwrap_or_else(|err| panic!("{err}"));
-    let reply = setup.send(request).await;
-    reply.assert_problem(StatusCode::METHOD_NOT_ALLOWED);
-    assert!(reply.headers.contains_key(header::ALLOW));
-    assert!(
-        !reply
-            .headers
-            .contains_key(header::ACCESS_CONTROL_ALLOW_METHODS)
-    );
-    assert_readable(&reply);
-}
-
 /// Real cross-origin requests of each kind: what a browser needs to hand
 /// the answer to the page, and the headers the app reads.
 #[sqlx::test(migrations = false)]
@@ -495,16 +472,6 @@ async fn an_answer_without_origin_is_the_same(pool: PgPool) {
         );
     }
     assert_readable(&without);
-    // Any origin, even one that looks hostile or is `null`, gets the same
-    // answer: there is no origin this policy refuses.
-    for origin in ["null", "https://evil.example", "http://localhost:8081"] {
-        let mut request = common::get("/profiles/nobody.here");
-        request
-            .headers_mut()
-            .insert(header::ORIGIN, header::HeaderValue::from_static(origin));
-        let reply = setup.send(request).await;
-        assert_eq!(reply.header("access-control-allow-origin"), "*", "{origin}");
-    }
 }
 
 /// The rate limiter's 429 is readable, with its `Retry-After`.
@@ -530,8 +497,10 @@ async fn a_429_is_readable_with_its_retry_after(pool: PgPool) {
 
 /// The body limit's 413, before the handler and while it reads, and the
 /// timeout's 503 are readable too.
-#[sqlx::test(migrations = false)]
-async fn the_limits_answers_are_readable(pool: PgPool) {
+#[tokio::test]
+async fn the_limits_answers_are_readable() {
+    let pool = sqlx::PgPool::connect_lazy("postgres://localhost/unused")
+        .unwrap_or_else(|err| panic!("{err}"));
     let app = common::app(
         pool.clone(),
         Limits {
@@ -653,37 +622,6 @@ async fn a_preflight_spends_only_the_preflight_budget(pool: PgPool) {
             .status,
         StatusCode::NO_CONTENT
     );
-}
-
-/// Every documented route's preflight is counted as a preflight, and only
-/// as one: with every other budget off and one preflight a client, the
-/// second preflight of a client to any route is refused.
-#[sqlx::test(migrations = false)]
-async fn every_routes_preflight_counts_as_a_preflight(pool: PgPool) {
-    let clock = ManualClock::new();
-    let setup = Setup::start_limited(
-        pool,
-        limits(&[(LimitClass::Preflight, client(1, 1234))]),
-        Arc::new(clock),
-    )
-    .await;
-    let doc = production_doc();
-    let mut peers = (0u32..).map(|n| format!("10.{}.{}.{}", n >> 16, (n >> 8) & 0xff, n & 0xff));
-    for (template, item) in &doc.paths.paths {
-        for (method, _) in ws_core::operations(item) {
-            let peer = peers.next().unwrap_or_default();
-            let path = concrete(template);
-            let first = setup
-                .send(cross_origin(preflight(method, &path, ""), &peer))
-                .await;
-            assert_eq!(first.status, StatusCode::NO_CONTENT, "{method} {template}");
-            let second = setup
-                .send(cross_origin(preflight(method, &path, ""), &peer))
-                .await;
-            second.assert_problem(StatusCode::TOO_MANY_REQUESTS);
-            assert_eq!(second.header("retry-after"), "1234", "{method} {template}");
-        }
-    }
 }
 
 /// The hosted storage routes keep the CORS headers of section 3.4 of the

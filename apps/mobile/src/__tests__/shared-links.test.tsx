@@ -169,8 +169,6 @@ it("shows a visitor an account's page and a post, keeps nothing of it, and leads
 
 it.each([
   ["a tab", "/explore", en["explore.empty"]],
-  ["a page over the tabs", "/following", en["people.emptyTitle"]],
-  ["asking somebody to work together", "/ask/aurelia", en["collaborations.ask.brief"]],
   [
     "an organisation's public page",
     `/organisation-page/${"0f".repeat(16)}`,

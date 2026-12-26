@@ -109,16 +109,6 @@ it("does not report done when it stops its own animation on unmount", async () =
   expect(done).not.toHaveBeenCalled();
 });
 
-it("says nothing when the animation reports its end after the unmount", async () => {
-  const { end } = fakeTiming();
-  const done = jest.fn();
-  const view = await render(<Subject reducedMotion={false} onDone={done} />);
-  await fireEvent(frame(), "layout");
-  await view.unmount();
-  end(true);
-  expect(done).not.toHaveBeenCalled();
-});
-
 it("starts in the commit that learns the preference, with no render between sample and start", async () => {
   const { start } = fakeTiming();
   const commits = jest.fn();

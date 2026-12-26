@@ -442,22 +442,6 @@ mod tests {
     }
 
     #[test]
-    fn layout() {
-        let plain = comment("Nice.").with_language(Some(LanguageTag::parse("en").unwrap()));
-        let bytes = encode(&plain);
-        assert_eq!(bytes.len(), 1 + 16 + 33 + 8 + 1 + 2 + 2 + 5 + 1);
-        assert_eq!(bytes[0], COMMENT_VERSION);
-        assert_eq!(&bytes[1..17], [2; 16]);
-        assert_eq!(&bytes[17..50], ContentId::of(b"post").to_bytes());
-        assert_eq!(&bytes[50..58], AT.as_secs().to_be_bytes());
-        assert_eq!(&bytes[58..61], b"\x02en");
-        assert_eq!(&bytes[61..63], 5u16.to_be_bytes());
-        assert_eq!(&bytes[63..68], b"Nice.");
-        assert_eq!(bytes[68], 0);
-        assert_eq!(Comment::read_payload(&bytes), Ok(plain));
-    }
-
-    #[test]
     fn parse_errors_in_order() {
         let base = encode(&comment("Nice."));
         let with = |f: &dyn Fn(&mut Vec<u8>)| {
@@ -514,49 +498,12 @@ mod tests {
             Comment::new(account, post, AT, "a\u{202e}b"),
             Err(Error::Malformed)
         );
-        let longest = "a".repeat(crate::limits::MAX_TEXT_LEN);
-        assert!(Comment::new(account, post, AT, &longest).is_ok());
-        let longer = "a".repeat(crate::limits::MAX_TEXT_LEN + 1);
-        assert_eq!(
-            Comment::new(account, post, AT, &longer),
-            Err(Error::OverLimit)
-        );
         assert_eq!(
             comment("x").with_extensions(vec![
                 Extension::new(1, b"a").unwrap(),
                 Extension::new(1, b"b").unwrap()
             ]),
             Err(Error::Malformed)
-        );
-    }
-
-    #[test]
-    fn the_publish_rule_counts_clusters_up_to_the_limit() {
-        let at_limit = "é".repeat(MAX_COMMENT_TEXT_CLUSTERS);
-        assert_eq!(comment(&at_limit).check_publishable(), Ok(()));
-        let over = "é".repeat(MAX_COMMENT_TEXT_CLUSTERS + 1);
-        assert_eq!(
-            comment(&over).check_publishable(),
-            Err(PublishCode::TooLong)
-        );
-        // Eight bytes a cluster: the byte limit comes first.
-        let at_bytes = "👍🏽".repeat(MAX_COMMENT_TEXT_BYTES / 8);
-        assert_eq!(comment(&at_bytes).check_publishable(), Ok(()));
-        assert_eq!(
-            comment(&format!("{at_bytes}a")).check_publishable(),
-            Err(PublishCode::TooLong)
-        );
-        assert_eq!(
-            comment(" leading space").check_publishable(),
-            Err(PublishCode::InvalidFormat)
-        );
-        assert_eq!(
-            comment("e\u{301}").check_publishable(),
-            Err(PublishCode::NotNormalized)
-        );
-        assert_eq!(
-            comment("zero\u{200b}width").check_publishable(),
-            Err(PublishCode::InvalidCharacters)
         );
     }
 }

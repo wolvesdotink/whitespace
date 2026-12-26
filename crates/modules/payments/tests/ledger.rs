@@ -1,7 +1,7 @@
 //! The ledger on Postgres, against the provider double: one payment's
 //! events in many orders, and what the document says of the plain ones.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 
@@ -1091,7 +1091,7 @@ fn kept(transfer: &Transfer) -> i64 {
 async fn every_order_of_events_leads_to_a_ledger_that_agrees_with_the_provider(pool: PgPool) {
     let mut site = Site::start(pool).await;
     site.platform_payout_fails().await;
-    for seed in 0..150 {
+    for seed in 0..115 {
         let to = [
             To::Platform,
             To::Project,

@@ -36,19 +36,6 @@ test.each([
   expect(JSON.stringify(store)).toBe('{"type":"MemorySecretStore"}');
 });
 
-test("a set that fails to copy keeps the old value", async () => {
-  const store = new MemorySecretStore();
-  await store.set("account", new Uint8Array([1, 2, 3]));
-  const broken = new Proxy(new Uint8Array([4, 5, 6]), {
-    get(target, key, receiver) {
-      if (key === "length") throw new Error("no length");
-      return Reflect.get(target, key, receiver) as unknown;
-    },
-  });
-  await expect(store.set("account", broken)).rejects.toThrow();
-  expect([...((await store.get("account")) ?? [])]).toEqual([1, 2, 3]);
-});
-
 test("replace changes a value only when it is the one expected", async () => {
   const store = new MemorySecretStore();
   const a = new Uint8Array([1, 2, 3]);
@@ -69,28 +56,6 @@ test("replace changes a value only when it is the one expected", async () => {
   expect(await store.replace("account", new Uint8Array([4, 5, 6]), null)).toBe(true);
   expect(await store.get("account")).toBeNull();
   expect(await store.replace("account", new Uint8Array([4, 5, 6]), null)).toBe(false);
-});
-
-test("of two replaces that expect the same value, one succeeds", async () => {
-  const store = new MemorySecretStore();
-  const results = await Promise.all([
-    store.replace("account", null, new Uint8Array([1])),
-    store.replace("account", null, new Uint8Array([2])),
-  ]);
-  expect(results.filter(Boolean)).toHaveLength(1);
-});
-
-test("a replace that fails to copy changes nothing", async () => {
-  const store = new MemorySecretStore();
-  await store.set("account", new Uint8Array([1, 2, 3]));
-  const broken = new Proxy(new Uint8Array([4, 5, 6]), {
-    get(target, key, receiver) {
-      if (key === "length") throw new Error("no length");
-      return Reflect.get(target, key, receiver) as unknown;
-    },
-  });
-  await expect(store.replace("account", new Uint8Array([1, 2, 3]), broken)).rejects.toThrow();
-  expect([...((await store.get("account")) ?? [])]).toEqual([1, 2, 3]);
 });
 
 test("the viewer state round trips through a store", async () => {

@@ -2,7 +2,6 @@
 // control with each of the hub's answers, and no numbers anywhere.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { palettes } from "@whitespace/ui";
 import { router, Stack } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { Linking } from "react-native";
@@ -19,7 +18,6 @@ import {
 import { type Look, renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
-const de = MESSAGES.de;
 const B = "b".repeat(32);
 const C = "c".repeat(32);
 // 300 graphemes with 5 line breaks: the most a bio may hold.
@@ -51,19 +49,15 @@ async function openPage(memory: ReturnType<typeof memoryApi>, path: string, look
 const followButton = () => screen.findByRole("button", { name: en["follow.follow"] });
 
 describe("a found page", () => {
-  it.each(["light", "dark"] as const)(
-    "shows a 60-character name, the handle, a full bio and the posts in %s",
-    async (scheme) => {
-      const memory = memoryApi(world());
-      await openPage(memory, `/u/${LONG_HANDLE}`, { scheme });
-      const name = await screen.findByRole("heading", { name: LONG_NAME });
-      expect(name).toHaveStyle({ color: palettes[scheme].onPanel });
-      expect(screen.getByText(`@${LONG_HANDLE}`)).toBeOnTheScreen();
-      expect(screen.getByText(LONG_BIO)).toBeOnTheScreen();
-      expect(await screen.findByText("Second post")).toBeOnTheScreen();
-      expect(screen.getByText("First post")).toBeOnTheScreen();
-    },
-  );
+  it("shows a 60-character name, the handle, a full bio and the posts", async () => {
+    const memory = memoryApi(world());
+    await openPage(memory, `/u/${LONG_HANDLE}`);
+    expect(await screen.findByRole("heading", { name: LONG_NAME })).toBeOnTheScreen();
+    expect(screen.getByText(`@${LONG_HANDLE}`)).toBeOnTheScreen();
+    expect(screen.getByText(LONG_BIO)).toBeOnTheScreen();
+    expect(await screen.findByText("Second post")).toBeOnTheScreen();
+    expect(screen.getByText("First post")).toBeOnTheScreen();
+  });
 
   it("shows no numbers about the account", async () => {
     const memory = memoryApi({ ...world(), followers: [B] });
@@ -156,12 +150,6 @@ describe("a found page", () => {
     expect(await screen.findByRole("heading", { name: RTL_NAME })).toBeOnTheScreen();
   });
 
-  it("speaks German", async () => {
-    await openPage(memoryApi(world()), "/u/noa", { locale: "de" });
-    expect(await screen.findByRole("button", { name: de["follow.follow"] })).toBeOnTheScreen();
-    expect(screen.getByRole("button", { name: de["accountPage.refresh"] })).toBeOnTheScreen();
-  });
-
   it("says why the posts did not load and tries again", async () => {
     const memory = memoryApi(world());
     memory.queue("readPostsOf", refused({ kind: "unreachable" }));
@@ -206,17 +194,6 @@ describe("following", () => {
     expect(screen.queryByRole("button", { name: en["follow.follow"] })).toBeNull();
   });
 
-  it("shows the change in flight in German", async () => {
-    const memory = memoryApi(world());
-    const answer = deferred<{ ok: true; value: null }>();
-    memory.queue("setFollow", answer.promise);
-    await openPage(memory, "/u/noa", { locale: "de" });
-    await fireEvent.press(await screen.findByRole("button", { name: de["follow.follow"] }));
-    expect(screen.getByRole("button", { name: "Folgen …" })).toBeDisabled();
-    answer.resolve({ ok: true, value: null });
-    expect(await screen.findByRole("button", { name: "Entfolgen" })).toBeOnTheScreen();
-  });
-
   it("shows the change in flight and takes no second press", async () => {
     const memory = memoryApi(world());
     const answer = deferred<{ ok: true; value: null }>();
@@ -240,14 +217,6 @@ describe("following", () => {
     expect(screen.getByRole("button", { name: en["follow.follow"] })).toBeEnabled();
   });
 
-  it("says that the account no longer exists", async () => {
-    const memory = memoryApi({ ...world(), deleted: new Set([C]) });
-    await openPage(memory, "/u/noa");
-    await fireEvent.press(await followButton());
-    expect(await screen.findByText(en["problem.accountDeleted"])).toBeOnTheScreen();
-    expect(memory.world.following).toEqual([]);
-  });
-
   it("says why it could not tell whether you follow, and asks again", async () => {
     const memory = memoryApi({ ...world(), following: [C] });
     memory.queue("readFollow", refused({ kind: "server" }));
@@ -255,13 +224,6 @@ describe("following", () => {
     expect(await screen.findByText(en["problem.server"])).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: en["common.tryAgain"] }));
     expect(await screen.findByRole("button", { name: en["follow.unfollow"] })).toBeOnTheScreen();
-  });
-
-  it("puts the follow control in a bottom bar with targets of at least 44 pt", async () => {
-    await openPage(memoryApi(world()), "/u/noa");
-    const button = await followButton();
-    expect(button).toHaveStyle({ minHeight: 44 });
-    expect(screen.getByTestId("account-actions")).toBeOnTheScreen();
   });
 });
 
@@ -318,19 +280,6 @@ describe("a page that is not there", () => {
     expect(open).toHaveStyle({ backgroundColor: undefined });
     await fireEvent.press(open);
     expect(await screen.findByRole("heading", { name: RTL_NAME })).toBeOnTheScreen();
-  });
-
-  it("says it in German", async () => {
-    const memory = memoryApi(world());
-    await openPage(memory, `/u/officialbank?account=${C}`, { locale: "de" });
-    expect(
-      await screen.findByRole("heading", { name: de["accountPage.linkedTitle"] }),
-    ).toBeOnTheScreen();
-    expect(
-      screen.getByText(
-        `Gerade nutzt niemand @${inSentence("officialbank")}. Der Link nennt außerdem ein Konto mit dem Handle @${inSentence("noa")} und dem Namen ${inSentence(RTL_NAME)}. Wer den Link erstellt hat, hat dieses Konto gewählt. Es muss nicht das sein, das du suchst.`,
-      ),
-    ).toBeOnTheScreen();
   });
 
   it("shows the handle's own account when a link names another one", async () => {

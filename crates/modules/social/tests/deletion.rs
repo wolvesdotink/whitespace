@@ -2,7 +2,7 @@
 //! the routes and the outbox. The account standing is the stand-in of
 //! `tests/common`.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;
@@ -93,31 +93,6 @@ async fn a_deleted_account_s_follows_are_hidden_at_once_and_erased_by_their_hand
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(pending, 0);
-}
-
-/// More edges than one batch holds, in both directions: the handler goes
-/// on until none is left.
-#[sqlx::test(migrations = false)]
-async fn the_handler_erases_in_batches(pool: sqlx::PgPool) {
-    let site = Site::start(pool.clone()).await;
-    let gone = account(1);
-    site.fill_following(gone, 150).await;
-    site.fill_followers(gone, 1_000, 250).await;
-    // One account in both directions.
-    site.follow(many(0), gone)
-        .await
-        .assert_status(StatusCode::CREATED);
-    site.follow(account(2), account(3))
-        .await
-        .assert_status(StatusCode::CREATED);
-    assert_eq!(site.rows_naming(gone).await, (401, 1));
-    TestStanding::delete(&pool, gone).await;
-    site.run_outbox().await;
-    assert_eq!(site.rows_naming(gone).await, (0, 0));
-    assert_eq!(site.counts(many(0)).await, (0, 0));
-    assert_eq!(site.counts(many(1_249)).await, (0, 0));
-    assert_eq!(site.counts(account(3)).await, (0, 1));
-    site.assert_counts_match_rows().await;
 }
 
 fn accounts_of(records: &[Value], kind: &str) -> Vec<String> {

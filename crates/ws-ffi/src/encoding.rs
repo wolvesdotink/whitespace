@@ -63,28 +63,3 @@ pub(crate) fn hub_root_key(bytes: &[u8]) -> Result<VerifyingKey> {
 pub(crate) fn hub_audience(bytes: &[u8]) -> Result<Audience> {
     Ok(Audience::of(&hub_root_key(bytes)?))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn text_forms() {
-        assert_eq!(hex(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
-        assert_eq!(base64url(&[0xfb, 0xff]), "-_8");
-        assert_eq!(base64url(b""), "");
-    }
-
-    #[test]
-    fn fixed_lengths() {
-        assert!(account(&[0; 16]).is_ok());
-        assert_eq!(
-            account(&[0; 15]).map_err(|e| e.code()),
-            Err(ErrorCode::InvalidInput)
-        );
-        assert_eq!(
-            key_id(&[0; 33]).map_err(|e| e.code()),
-            Err(ErrorCode::InvalidInput)
-        );
-    }
-}

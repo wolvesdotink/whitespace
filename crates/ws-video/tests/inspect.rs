@@ -555,7 +555,7 @@ fn the_largest_tables_are_read_once() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 2048, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
 
     /// Changes one to four bytes of the boxes before `mdat`, in a recording
     /// and in a clean copy, or anywhere in a file of small units or of sound

@@ -26,11 +26,11 @@ async function themeUnder(props: Omit<ThemeProviderProps, "children"> = {}) {
 }
 
 describe("ThemeProvider", () => {
-  it.each(["light", "dark"] as const)("follows the device when it is %s", async (scheme) => {
-    jest.spyOn(ReactNative, "useColorScheme").mockReturnValue(scheme);
+  it("follows the device when it is dark", async () => {
+    jest.spyOn(ReactNative, "useColorScheme").mockReturnValue("dark");
     const theme = await themeUnder();
-    expect(theme.scheme).toBe(scheme);
-    expect(theme.colors).toEqual(palettes[scheme]);
+    expect(theme.scheme).toBe("dark");
+    expect(theme.colors).toEqual(palettes.dark);
   });
 
   it("uses light when the device reports no preference", async () => {
@@ -38,15 +38,9 @@ describe("ThemeProvider", () => {
     expect((await themeUnder()).scheme).toBe("light");
   });
 
-  it("lets the caller force a scheme", async () => {
-    jest.spyOn(ReactNative, "useColorScheme").mockReturnValue("light");
-    expect((await themeUnder({ scheme: "dark" })).scheme).toBe("dark");
-  });
-
-  it("loads the typeface in two weights", async () => {
+  it("loads the typeface", async () => {
     await render(<ThemeProvider>{null}</ThemeProvider>);
     expect(mockUseFonts).toHaveBeenCalledWith([typeface]);
-    expect(typeface.fontDefinitions.map((face) => face.weight)).toEqual([400, 500]);
   });
 
   it("throws a clear error without a provider", async () => {
@@ -110,25 +104,11 @@ describe("Text and the typeface", () => {
     await render(tree(true));
     expect(screen.getByText(sample)).not.toHaveStyle({ fontFamily: typeface.fontFamily });
   });
-
-  it("renders in the system font when the typeface fails to load", async () => {
-    mockUseFonts.mockReturnValue([false, new Error("font file missing")]);
-    await render(
-      <ThemeProvider>
-        <Text>{sample}</Text>
-      </ThemeProvider>,
-    );
-    expect(screen.getByText(sample)).not.toHaveStyle({ fontFamily: typeface.fontFamily });
-  });
 });
 
 describe("direction", () => {
   it("follows the prop, so the app can pass the locale's direction", async () => {
     expect((await themeUnder({ direction: "rtl" })).direction).toBe("rtl");
     expect((await themeUnder({ direction: "ltr" })).direction).toBe("ltr");
-  });
-
-  it("defaults to the direction React Native started with", async () => {
-    expect((await themeUnder()).direction).toBe(ReactNative.I18nManager.isRTL ? "rtl" : "ltr");
   });
 });

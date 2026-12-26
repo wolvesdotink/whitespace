@@ -2,7 +2,7 @@
 //! writer whose comment the reviewer held or sent back appeals to a
 //! moderator, who upholds or rejects the appeal.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use base64::Engine;

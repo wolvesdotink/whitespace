@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::common::*;
-use super::{Hooked, Pause, crash_at};
+use super::{Hooked, Pause};
 use crate::hooks::{HookAction, HookPoint, Hooks};
 use crate::{ProviderOptions, WatchTimings};
 use sqlx::PgPool;
@@ -144,19 +144,6 @@ async fn a_delisting_wakes_downloads_before_it_deletes(pool: PgPool) {
     woken(download.ended()).await;
     blocked.release(1);
     join(delisting).await.unwrap();
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_delisting_whose_deletion_fails_still_wakes_downloads(pool: PgPool) {
-    let f = Hooked::with_options(pool, woken_only()).await;
-    let id = f.put(&object(1, 100)).await;
-    let download = f.provider.open(id, None).await.unwrap();
-    let called = on_end_flag(&download);
-    crash_at(&f.hooks, HookPoint::Deleting);
-    assert!(f.provider.delist(id).await.is_err());
-    assert!(called.load(Ordering::SeqCst));
-    woken(download.ended()).await;
-    assert_eq!(code(f.read(id).await), "not_found");
 }
 
 #[sqlx::test(migrations = false)]

@@ -1,12 +1,13 @@
 //! The explore sample: the stored sample, its draw and its pages.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;
 use sqlx::PgPool;
 use std::collections::HashSet;
 use ws_posts::ordering::{EXPLORE_PERIOD_SECS, EXPLORE_REDRAW_SECS, EXPLORE_WINDOW_SECS};
+use ws_protocol::ContentId;
 
 /// The time at which explore requests are made: the hour after START, so
 /// that posts published at or just after START are in the window of 24 hours.
@@ -271,9 +272,23 @@ async fn a_full_sample_holds_posts_of_its_window_only_and_lasts_the_hour(pool: P
     let mut ids = Vec::new();
     for i in 1..=170u8 {
         let c = site.creator(account(i), i).await;
-        for j in 0..3u64 {
-            let at = from + u64::from(i) * 3 + j;
-            ids.push(publish_at(&site, &c, &format!("P{i}_{j}"), at).await);
+        // One post through the route, and two copies of its row.
+        let at = from + u64::from(i) * 3;
+        site.set_clock(at).await;
+        let envelope = c.post_at(&[&format!("P{i}_0")], at);
+        site.publish(&c, &envelope)
+            .await
+            .assert_status(StatusCode::CREATED);
+        ids.push(post_id(&envelope));
+        // Each account takes three numbers, after the three of the early posts.
+        let seq = 3 * i64::from(i) + 1;
+        for j in 1..3u8 {
+            let copy = ContentId::of(&[i, j]);
+            let original = ContentId::of(&envelope);
+            let number = seq + i64::from(j);
+            site.copy_post(original, copy, number, at + u64::from(j))
+                .await;
+            ids.push(copy.to_text());
         }
     }
     // Two accounts the hub deleted: the sample takes the next posts

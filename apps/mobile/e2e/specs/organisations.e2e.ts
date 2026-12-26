@@ -30,7 +30,7 @@ async function confirm(page: Page, label: string, answer = label): Promise<void>
   await page.getByTestId("confirm").getByRole("button", { name: answer, exact: true }).click();
 }
 
-test("a person creates an organisation, invites another, changes their role, removes them, and leaves once there is a second owner @desktop", async ({
+test("a person creates an organisation, invites another, changes their role, removes them, and leaves once there is a second owner", async ({
   page,
   newContext,
   shoot,

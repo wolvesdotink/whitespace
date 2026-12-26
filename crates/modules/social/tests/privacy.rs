@@ -28,7 +28,7 @@
 //! of `GET` without `HEAD` being in the description, so the script sends
 //! every `GET` as `HEAD` too.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 

@@ -33,10 +33,7 @@ test.use({
   },
 });
 
-test("anyone reads what came in, what waits and how the rate follows @desktop", async ({
-  page,
-  shoot,
-}) => {
+test("anyone reads what came in, what waits and how the rate follows", async ({ page, shoot }) => {
   await openApp(page, "/platform-costs");
   const rate = page.getByTestId("cost-commission");
   await expect(rate.getByRole("heading", { level: 2, name: "Commission: 3.81%" })).toBeVisible();

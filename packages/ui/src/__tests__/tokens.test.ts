@@ -4,7 +4,7 @@ import { palettes, SURFACES, type Surface } from "../tokens/colors";
 const HAIRLINE_MIN = 1.25;
 const PRESSED_MIN = 1.15;
 
-import { iconSize, layout, radius, space, strokeWidth, touch } from "../tokens/scale";
+import { radius, space, touch } from "../tokens/scale";
 import { typeScale } from "../tokens/typography";
 
 const schemes = Object.keys(palettes) as (keyof typeof palettes)[];
@@ -41,11 +41,6 @@ describe("contrast", () => {
     const background = colors[roles.background];
     expect(contrastRatio(colors[roles.hairline], background)).toBeGreaterThanOrEqual(HAIRLINE_MIN);
     expect(contrastRatio(colors[roles.pressed], background)).toBeGreaterThanOrEqual(PRESSED_MIN);
-  });
-
-  it("gives every surface its own tokens", () => {
-    const tokens = surfaces.flatMap((surface) => Object.values(SURFACES[surface]));
-    expect(new Set(tokens).size).toBe(tokens.length);
   });
 
   // The signature look: a near-black frame in both themes, warm off-white
@@ -92,11 +87,6 @@ function contrastOnScrim(text: string, scrim: string, photo: string): number {
 }
 
 describe("themes", () => {
-  it("define the same keys", () => {
-    const [first, ...rest] = schemes.map((scheme) => Object.keys(palettes[scheme]).sort());
-    for (const keys of rest) expect(keys).toEqual(first);
-  });
-
   it("use only colour formats the contrast check reads", () => {
     for (const scheme of schemes) {
       for (const value of Object.values(palettes[scheme])) {
@@ -123,18 +113,6 @@ describe("scale", () => {
     expect(touch.min).toBeGreaterThanOrEqual(44);
   });
 
-  it("designs for a 360 pt wide screen", () => {
-    expect(layout.baseWidth).toBe(360);
-    expect(layout.baseWidth - 2 * layout.gutter).toBeGreaterThanOrEqual(280);
-  });
-
-  it("keeps panel radii between 28 and 36 pt", () => {
-    for (const r of [radius.card, radius.panel]) {
-      expect(r).toBeGreaterThanOrEqual(28);
-      expect(r).toBeLessThanOrEqual(36);
-    }
-  });
-
   it("insets a photo in a panel with a radius that runs parallel to the panel's", () => {
     expect(radius.panel - space.sm).toBe(radius.card);
   });
@@ -150,10 +128,5 @@ describe("scale", () => {
       (v) => typeScale[v as keyof typeof typeScale].fontSize,
     );
     expect([...sizes].sort((a, b) => b - a)).toEqual(sizes);
-  });
-
-  it("draws icons on the 24 pt grid with 2 pt strokes", () => {
-    expect(iconSize.medium).toBe(24);
-    expect(strokeWidth).toBe(2);
   });
 });

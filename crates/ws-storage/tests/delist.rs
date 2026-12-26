@@ -5,7 +5,7 @@
 // Every test here uses the filesystem backend, which is Unix only.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::*;
 use sqlx::PgPool;

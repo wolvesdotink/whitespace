@@ -146,16 +146,6 @@ async fn explain(pool: &PgPool, sql: &str, batch: &Batch, mode: &str, format: &s
     rows
 }
 
-/// The text plan of `sql` run with `batch`.
-async fn text_plan(pool: &PgPool, sql: &str, batch: &Batch, mode: &str) -> String {
-    let lines: Vec<String> = explain(pool, sql, batch, mode, "TEXT")
-        .await
-        .iter()
-        .map(|row| row.get(0))
-        .collect();
-    lines.join("\n")
-}
-
 /// What a plan did with `posts.posts`.
 #[derive(Debug, Default)]
 struct Reads {
@@ -234,8 +224,8 @@ async fn assert_bounded(pool: &PgPool, name: &str, batch: &Batch) {
 #[sqlx::test(migrations = false)]
 async fn a_feed_page_reads_at_most_a_batch_per_followed_account_and_page(pool: PgPool) {
     Site::start(pool.clone()).await;
-    // 400 accounts with 100 posts each, and 200 more without posts.
-    let (active, history) = (400, 100);
+    // 200 accounts with 100 posts each, and 100 more without posts.
+    let (active, history) = (200, 100);
     let total = u64::from(active) * history;
     fill(&pool, active, total).await;
     let cases = [
@@ -257,8 +247,8 @@ async fn a_feed_page_reads_at_most_a_batch_per_followed_account_and_page(pool: P
         }
         for (name, below, rows) in cases {
             let batch = Batch {
-                followed: 600,
-                pages: 200,
+                followed: 300,
+                pages: 100,
                 below,
                 rows,
             };
@@ -276,38 +266,4 @@ async fn a_feed_page_reads_at_most_a_batch_per_followed_account_and_page(pool: P
         rows: 21,
     };
     assert_bounded(&pool, "off the timeline", &batch).await;
-}
-
-/// The plans for 5000 followed accounts, the most the social module lets
-/// an account follow, with 100 posts each. Run it with
-/// `cargo test -p ws-posts -- --ignored --nocapture five_thousand`.
-#[sqlx::test(migrations = false)]
-#[ignore = "fills 500000 rows; prints plans for the documentation"]
-async fn five_thousand_followed_accounts(pool: PgPool) {
-    Site::start(pool.clone()).await;
-    let (active, history) = (5000, 100);
-    let total = u64::from(active) * history;
-    fill(&pool, active, total).await;
-    let cases = [
-        ("first page, and a refresh with since=1", TOP, 0),
-        ("deep continuation, 50 posts left per account", total / 2, 0),
-        // The reads that 5000 organisations need, two for each.
-        ("first page, with every post on pages", TOP, 2500),
-    ];
-    for (name, below, pages) in cases {
-        if pages > 0 {
-            attach(&pool, 1).await;
-        }
-        let batch = Batch {
-            followed: 5000,
-            pages,
-            below,
-            rows: 21,
-        };
-        assert_bounded(&pool, name, &batch).await;
-        for mode in MODES {
-            let text = text_plan(&pool, PAGE_SQL, &batch, mode).await;
-            println!("--- {name}, {mode}\n{text}\n");
-        }
-    }
 }

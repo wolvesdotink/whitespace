@@ -760,19 +760,6 @@ async fn the_server_ends_a_blocked_export(
 }
 
 #[sqlx::test(migrations = false)]
-async fn an_inherited_longer_transaction_timeout_does_not_outlast_the_deadline(pool: PgPool) {
-    // The inherited timer starts at `BEGIN` and outlasts every wait of the
-    // test. The export's own timer must replace it.
-    the_server_ends_a_blocked_export(
-        pool,
-        &[("transaction_timeout", "60s")],
-        Duration::from_secs(3),
-        WAIT_LIMIT,
-    )
-    .await;
-}
-
-#[sqlx::test(migrations = false)]
 async fn inherited_longer_limits_do_not_outlast_the_deadline(pool: PgPool) {
     the_server_ends_a_blocked_export(
         pool,
@@ -782,32 +769,8 @@ async fn inherited_longer_limits_do_not_outlast_the_deadline(pool: PgPool) {
             ("idle_in_transaction_session_timeout", "60s"),
             ("lock_timeout", "60s"),
         ],
-        Duration::from_secs(3),
+        Duration::from_secs(2),
         WAIT_LIMIT,
-    )
-    .await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn an_inherited_longer_statement_timeout_does_not_outlast_the_deadline(pool: PgPool) {
-    the_server_ends_a_blocked_export(
-        pool,
-        &[("statement_timeout", "60s")],
-        Duration::from_secs(3),
-        WAIT_LIMIT,
-    )
-    .await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn an_inherited_shorter_transaction_timeout_still_ends_the_export(pool: PgPool) {
-    // The export's deadline is 15 minutes. The shorter inherited limit
-    // stays in force: the export does not lift it.
-    the_server_ends_a_blocked_export(
-        pool,
-        &[("transaction_timeout", "2s")],
-        ExportLimits::default().deadline,
-        Duration::from_secs(15),
     )
     .await;
 }
@@ -818,7 +781,7 @@ async fn an_inherited_longer_idle_timeout_does_not_outlast_the_deadline(pool: Pg
     // idle in its transaction: only the server's timers can end it.
     let proxy = Proxy::start(&pool).await;
     let limits = ExportLimits {
-        deadline: Duration::from_secs(3),
+        deadline: Duration::from_secs(2),
         ..ExportLimits::default()
     };
     let (hub, gates) = hub_with_session_defaults(

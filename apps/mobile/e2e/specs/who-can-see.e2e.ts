@@ -14,7 +14,7 @@ import { expectAccessible } from "../support/checks";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 
-test("a person shows what they publish only to people who are signed in: somebody without an account finds them no more, a signed-in reader does @desktop", async ({
+test("a person shows what they publish only to people who are signed in: somebody without an account finds them no more, a signed-in reader does", async ({
   page,
   newContext,
   shoot,

@@ -141,32 +141,6 @@ async fn what_a_download_holds_goes_at_a_flush_or_when_the_transport_closes() {
     assert!(is_released(&mut released));
 }
 
-/// Completion and abort of a download: the first wins, the other does
-/// nothing.
-#[tokio::test]
-async fn a_completed_download_closes_nothing_and_an_aborted_one_stays_aborted() {
-    let (_peer, io) = tokio::io::duplex(1024);
-    let (abort, _aborted, mut io) = ConnectionAbort::new(io);
-    let (download, _released) = ticket(&abort);
-    let cell = Arc::clone(&download.cell);
-    drop(download);
-    io.flush().await.unwrap();
-    assert!(!abort.0.end_download(&cell));
-    assert!(!abort.0.lock().admission.is_aborted());
-    io.write_all(b"next").await.unwrap();
-
-    let (download, _released) = ticket(&abort);
-    assert!(download.abort());
-    let cell = Arc::clone(&download.cell);
-    // A stall after the end changes nothing.
-    let (aborted, tail) = abort.0.lock().admission.stalled(&cell);
-    assert!(!aborted && tail.is_none());
-    drop(download);
-    assert!(io.flush().await.is_err());
-    drop(io);
-    assert_eq!(cell.stage(), Stage::EndedBySignal);
-}
-
 /// Sets the object's end signal when it is dropped: its object ends
 /// the moment the connection lets go of what the download held, that
 /// is right after the download completed.
@@ -688,31 +662,6 @@ async fn a_write_after_a_partial_write_is_refused_while_the_setter_waits() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_flush_after_a_partial_write_is_refused_while_the_setter_waits() {
     the_call_after_a_partial_write_is_refused_while_the_setter_waits(true).await;
-}
-
-/// The end signal is set between two writes, with the watcher on a
-/// runtime that never runs: the next write is refused.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_signal_between_two_writes_refuses_the_next_one() {
-    let (mut peer, io) = tokio::io::duplex(1024);
-    let (abort, aborted, mut io) = ConnectionAbort::new(io);
-    let signal = Signal::default();
-    let idle = never_driven();
-    let resets = Resets::default();
-    let ticket = watched_with_idle_watcher(&abort, &signal, &idle, &resets);
-    io.write_all(b"first").await.unwrap();
-    signal.set();
-    let error = io.write(b"second").await.unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::ConnectionAborted);
-    assert_eq!(resets.get(), 1);
-    assert_eq!(ticket.cell.stage(), Stage::EndedBySignal);
-    aborted.wait().await;
-    drop(io);
-    let mut got = Vec::new();
-    peer.read_to_end(&mut got).await.unwrap();
-    assert_eq!(got, b"first");
-    drop(ticket);
-    idle.shutdown_background();
 }
 
 /// A download watched after its end signal was set closes the

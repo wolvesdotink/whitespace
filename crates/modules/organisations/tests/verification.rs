@@ -1,7 +1,7 @@
 //! What an owner and a stranger see while an organisation is verified by
 //! its website. The websites are a stand-in for the hub's fetcher.
 
-mod common;
+use crate::common;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

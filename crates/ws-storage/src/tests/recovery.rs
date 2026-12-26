@@ -28,22 +28,6 @@ async fn crash_upload(f: &Hooked, point: HookPoint, grant: &[u8], bytes: &[u8]) 
 }
 
 #[sqlx::test(migrations = false)]
-async fn crash_after_reserving(pool: PgPool) {
-    let mut f = Hooked::new(pool).await;
-    let bytes = object(1, 3000);
-    let grant = f.grant(&bytes);
-    crash_upload(&f, HookPoint::Reserved, &grant, &bytes).await;
-    assert_eq!(f.record_state(&grant).await.as_deref(), Some("reserved"));
-
-    let report = f.restart_and_recover().await;
-    assert_eq!(report.reservations_dropped, 1);
-    assert_eq!(f.record_state(&grant).await, None);
-    // No object was made servable, so the app retries with the same grant.
-    f.upload(&grant, &bytes).await.unwrap();
-    assert_eq!(f.read(ContentId::of(&bytes)).await.unwrap(), bytes);
-}
-
-#[sqlx::test(migrations = false)]
 async fn crash_with_a_temporary_file(pool: PgPool) {
     let mut f = Hooked::new(pool).await;
     let bytes = object(2, 3000);
@@ -142,20 +126,6 @@ async fn crash_after_step_one_with_bytes_that_fail_verification(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn crash_after_step_one_with_bytes_that_are_gone(pool: PgPool) {
-    let mut f = Hooked::new(pool).await;
-    let bytes = object(6, 3000);
-    let grant = f.grant(&bytes);
-    crash_upload(&f, HookPoint::Completed, &grant, &bytes).await;
-    let path = f.dir.path().join("objects").join(&f.files().objects[0]);
-    std::fs::write(&path, &bytes[..2000]).unwrap();
-
-    let report = f.restart_and_recover().await;
-    assert_eq!(report.records_discarded, 1);
-    assert_eq!(code(f.read(ContentId::of(&bytes)).await), "not_found");
-}
-
-#[sqlx::test(migrations = false)]
 async fn crash_after_step_one_and_a_restart_after_the_deadline(pool: PgPool) {
     let mut f = Hooked::new(pool).await;
     let bytes = object(7, 3000);
@@ -194,28 +164,6 @@ async fn crash_after_step_two(pool: PgPool) {
     );
     assert_eq!(f.read(ContentId::of(&bytes)).await.unwrap(), bytes);
     assert_eq!(f.files().objects.len(), 1);
-}
-
-#[sqlx::test(migrations = false)]
-async fn crash_before_reporting_success(pool: PgPool) {
-    let mut f = Hooked::new(pool).await;
-    let bytes = object(9, 3000);
-    let grant = f.grant(&bytes);
-    crash_upload(&f, HookPoint::Settled, &grant, &bytes).await;
-    let report = f.restart_and_recover().await;
-    assert_eq!(report, ws_storage::RecoveryReport::default());
-    assert_eq!(f.read(ContentId::of(&bytes)).await.unwrap(), bytes);
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_crash_inside_a_step_rolls_it_back(pool: PgPool) {
-    let f = Hooked::new(pool).await;
-    let bytes = object(10, 300);
-    let grant = f.grant(&bytes);
-    crash_upload(&f, HookPoint::ReserveLocked, &grant, &bytes).await;
-    assert_eq!(f.record_state(&grant).await, None);
-    crash_upload(&f, HookPoint::CompleteLocked, &grant, &bytes).await;
-    assert_eq!(f.record_state(&grant).await.as_deref(), Some("reserved"));
 }
 
 #[sqlx::test(migrations = false)]

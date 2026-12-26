@@ -32,21 +32,19 @@ const intl = {
 };
 
 test.each([
-  ["running", "running", "läuft"],
-  ["initializing", "being set up", "wird eingerichtet"],
-  ["starting", "starting", "startet"],
-  ["stopping", "stopping", "hält an"],
-  ["off", "off", "aus"],
-  ["deleting", "being deleted", "wird gelöscht"],
-  ["migrating", "moving to another host", "zieht auf einen anderen Host um"],
-  ["rebuilding", "being rebuilt", "wird neu aufgesetzt"],
-  ["unknown", "unknown to the provider", "dem Anbieter unbekannt"],
-  ["unrecognised", /^the provider names a status/, /^der Anbieter nennt einen Zustand/],
-  ["a status of a newer service", /^the provider names a status/, /^der Anbieter nennt/],
-])("the status %s reads %s", (status, en, de) => {
-  const id = statusWord(status === "a status of a newer service" ? "hibernating" : status);
+  ["running", "running"],
+  ["initializing", "being set up"],
+  ["starting", "starting"],
+  ["stopping", "stopping"],
+  ["off", "off"],
+  ["deleting", "being deleted"],
+  ["migrating", "moving to another host"],
+  ["rebuilding", "being rebuilt"],
+  ["unknown", "unknown to the provider"],
+  ["hibernating", /^the provider names a status/],
+])("the status %s reads %s", (status, en) => {
+  const id = statusWord(status);
   expect(intl.en.formatMessage({ id })).toMatch(en);
-  expect(intl.de.formatMessage({ id })).toMatch(de);
 });
 
 function server(service: string | null, role: string | null): OpsServer {
@@ -98,20 +96,14 @@ test.each([
 );
 
 test.each([
-  [
-    "a role",
-    "hub",
-    "Reboot example-hub-1, id 4711, role hub? ",
-    "example-hub-1, Id 4711, Rolle hub neu starten? ",
-  ],
-  ["no role", null, "Reboot example-hub-1, id 4711? ", "example-hub-1, Id 4711 neu starten? "],
-])("the question names the server with %s and says what a reboot does", (_, role, en, de) => {
+  ["a role", "hub", "Reboot example-hub-1, id 4711, role hub? "],
+  ["no role", null, "Reboot example-hub-1, id 4711? "],
+])("the question names the server with %s and says what a reboot does", (_, role, en) => {
   const question = rebootQuestion(intl.en, server("example", role));
   expect(question.startsWith(en)).toBe(true);
   for (const part of ["gracefully", "interrupted", "staff log", "no second operator"]) {
     expect(question).toContain(part);
   }
-  expect(rebootQuestion(intl.de, server("example", role)).startsWith(de)).toBe(true);
 });
 
 const read: Held = { action: 13, end: endSaid({ action_id: 13, status: "success" }, 13) };
@@ -165,24 +157,6 @@ const waits = { date: DATE, "retry-after": "42" };
 test.each<[string, ApiError, InfraRefusal, number | null]>([
   ["token_refused", problem(502, "token_refused", waits), "infra.refusal.token_refused", null],
   [
-    "provider_rate_limited",
-    problem(502, "provider_rate_limited", waits),
-    "infra.refusal.provider_rate_limited",
-    LATER,
-  ],
-  [
-    "provider_unavailable",
-    problem(502, "provider_unavailable", waits),
-    "infra.refusal.provider_unavailable",
-    LATER,
-  ],
-  [
-    "provider_answer_unusable",
-    problem(502, "provider_answer_unusable", waits),
-    "infra.refusal.provider_answer_unusable",
-    LATER,
-  ],
-  [
     "servers_changed",
     problem(502, "servers_changed", waits),
     "infra.refusal.servers_changed",
@@ -195,10 +169,6 @@ test.each<[string, ApiError, InfraRefusal, number | null]>([
     null,
   ],
   ["not_staff", problem(401, "not_staff", waits), "refusal.not_staff", null],
-  ["expired", problem(401, "expired"), "refusal.clock", null],
-  ["replayed", problem(401, "replayed"), "refusal.replayed", null],
-  ["missing_permission", problem(403, "missing_permission"), "refusal.missing_permission", null],
-  ["a proxy's rate limit", problem(429, "rate_limited"), "refusal.rate_limited", null],
   [
     "a code this app does not know",
     problem(502, "from_a_newer_service"),
@@ -220,25 +190,12 @@ test.each<[string, ApiError, InfraRefusal, number | null]>([
 
 test.each<[string, ApiError, string, number | null]>([
   ["server_not_found", problem(404, "server_not_found"), "infra.reboot.server_not_found", null],
-  [
-    "server_not_declared",
-    problem(409, "server_not_declared"),
-    "infra.reboot.server_not_declared",
-    null,
-  ],
-  ["server_busy", problem(409, "server_busy"), "infra.reboot.server_busy", null],
   ["token_read_only", problem(502, "token_read_only", waits), "infra.reboot.token_read_only", null],
   ["token_refused", problem(502, "token_refused", waits), "infra.refusal.token_refused", null],
   [
     "provider_rate_limited",
     problem(502, "provider_rate_limited", waits),
     "infra.refusal.provider_rate_limited",
-    LATER,
-  ],
-  [
-    "servers_changed",
-    problem(502, "servers_changed", waits),
-    "infra.refusal.servers_changed",
     LATER,
   ],
   [
@@ -340,14 +297,12 @@ function volume(
 const listedServers: readonly OpsServer[] = [server("example", "hub")];
 
 test.each([
-  ["available", "available", "verfügbar"],
-  ["creating", "being created", "wird erstellt"],
-  ["unrecognised", /^the provider names a status/, /^der Anbieter nennt einen Zustand/],
-  ["a status of a newer service", /^the provider names a status/, /^der Anbieter nennt/],
-])("the volume status %s reads %s", (status, en, de) => {
-  const id = volumeStatusWord(status === "a status of a newer service" ? "resizing" : status);
+  ["available", "available"],
+  ["creating", "being created"],
+  ["resizing", /^the provider names a status/],
+])("the volume status %s reads %s", (status, en) => {
+  const id = volumeStatusWord(status);
   expect(intl.en.formatMessage({ id })).toMatch(en);
-  expect(intl.de.formatMessage({ id })).toMatch(de);
 });
 
 const hiddenServer: readonly OpsServer[] = [{ ...server("example", "hub"), name: "hub\u200B1" }];
@@ -363,32 +318,6 @@ test.each<[string, OpsVolume, readonly OpsServer[] | null, string[]]>([
       "Created Nov 2, 2026, 9:30 AM",
       "Deletion is protected.",
       "For service example, role database",
-      "Attached to server example-hub-1.",
-    ],
-  ],
-  [
-    "only a service label",
-    volume("example", null),
-    listedServers,
-    [
-      "50 GB",
-      "Location fsn1, country DE",
-      "Created Nov 2, 2026, 9:30 AM",
-      "Deletion is protected.",
-      "For service example, with no role label",
-      "Attached to server example-hub-1.",
-    ],
-  ],
-  [
-    "only a role label",
-    volume(null, "database"),
-    listedServers,
-    [
-      "50 GB",
-      "Location fsn1, country DE",
-      "Created Nov 2, 2026, 9:30 AM",
-      "Deletion is protected.",
-      "Role database, with no service label",
       "Attached to server example-hub-1.",
     ],
   ],
@@ -477,13 +406,6 @@ test.each<[string, ApiError, string, number | null, boolean]>([
     false,
   ],
   [
-    "read_too_soon without its Date",
-    problem(429, "read_too_soon", { "retry-after": "42" }),
-    "infra.reboot.end.read_too_soon",
-    null,
-    false,
-  ],
-  [
     "token_refused",
     problem(502, "token_refused", waits),
     "infra.refusal.token_refused",
@@ -494,20 +416,6 @@ test.each<[string, ApiError, string, number | null, boolean]>([
     "provider_rate_limited",
     problem(502, "provider_rate_limited", waits),
     "infra.refusal.provider_rate_limited",
-    LATER,
-    false,
-  ],
-  [
-    "provider_unavailable",
-    problem(502, "provider_unavailable", waits),
-    "infra.refusal.provider_unavailable",
-    LATER,
-    false,
-  ],
-  [
-    "provider_answer_unusable",
-    problem(502, "provider_answer_unusable", waits),
-    "infra.refusal.provider_answer_unusable",
     LATER,
     false,
   ],

@@ -34,19 +34,19 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | The native client core behaves as the WebAssembly one, and the generated bindings fit the library | CI job `client-e2e`: `pnpm --filter @whitespace/crypto test:native` |
 | A pull request skips the Rust jobs only when no Rust source can read what it changes | test `every file outside the crates that a Rust source names starts the Rust jobs` in `scripts/ci-changes.test.mjs` |
 | The tests of `ws-crypto` and `ws-protocol` run at least the share of their lines that `scripts/coverage.sh` names | CI job `rust`: `scripts/coverage.sh` |
-| Licences, advisories, sources of dependencies | `deny.toml`, CI job `deny` |
+| Licences, advisories, sources of dependencies | `deny.toml`, CI job `checks` |
 | Every npm package and crate that ships has a licence text, and the notices the apps show are the ones of what ships | `node scripts/notices.mjs --check`, CI job `js` |
 | Every library that Gradle or CocoaPods brings into a phone build has a licence text, and the phone app shows those of its own platform | `scripts/phone-notices.mjs`, CI workflows `android.yml`, `ios.yml`; which app holds which list: `scripts/notices.mjs --check` |
-| No secrets in the history | CI job `secrets` (trufflehog) |
+| No secrets in the history | CI job `checks` (trufflehog) |
 | No URL with a user and password, no token literal of the services listed in `SECRET_PATTERNS`; trufflehog in CI is the gate | `scripts/rules.mjs`: `credential-url`, `secret-literal` |
-| The committed WebAssembly module is what the sources build | CI job `crypto-wasm-build` |
-| The crypto crates build for iOS, Android and the web, and pass there | CI jobs `crypto-targets`, `crypto-wasm` |
+| The committed WebAssembly module is what the sources build | CI job `crypto-targets` |
+| The crypto crates build for iOS, Android and the web, and pass there | CI job `crypto-targets` |
 | `ws-crypto` gives the known answers on Android's target and in the iOS simulator | CI workflows `android.yml`, `ios.yml` (on `main` only) |
 | The native projects that `expo prebuild` makes for the app compile: Android for arm64, iOS for the arm64 simulator without signing, each with the native client core built from `crates/ws-native` | CI workflows `android.yml`, `ios.yml`, see "Native builds in CI" in `CONTRIBUTING.md` |
 | The screens the browser suite opens work in Chromium against a real hub: Tab reaches each enabled control, axe finds no serious or critical violation apart from the defects listed in `apps/mobile/e2e/README.md`, and the page sends no request beyond 127.0.0.1 | CI job `client-e2e`: `pnpm --filter @whitespace/mobile test:e2e` |
 | A photo can be posted to a real `ws-node` over HTTPS, read by somebody else, and its lease renewed after an outage and after a disconnect, until the post or the account is deleted | CI job `client-e2e`: `pnpm --filter @whitespace/crypto test:node` |
 | The admin app's export runs under its content security policy with no violation, sends only signed requests to the hub, also for the images, the previews and the pieces of the videos and sounds of a reported post and for the photo of a reported message, except the public reads of the post a reported comment stands under, of the root key of the author of a reported post, comment or story and of that post, of a profile whose address a moderator enters with an order of an authority, of the images a moderator opens of the post a comment stands under and, after a drawing error, of the operator's contact text, and only signed `GET /ops/servers`, `GET /ops/volumes`, `POST /ops/servers/{id}/reboot` and `GET /ops/servers/{id}/reboot/{action_id}` to the operations service, and none beyond them, and its path from a new key to the sections its roles allow and back works in Chromium against a real hub: Tab reaches each enabled control, axe finds no serious or critical violation, in light and dark | CI job `client-e2e`: `pnpm --filter @whitespace/admin test:e2e` |
-| The declared infrastructure is formatted and valid, and its validations refuse a pool outside its limits and a location outside Germany and Finland | CI job `infra`: `tofu fmt -check`, `tofu validate`, `tofu test` in `infra/` |
+| The declared infrastructure is formatted and valid, and its validations refuse a pool outside its limits and a location outside Germany and Finland | CI job `checks`: `tofu fmt -check`, `tofu validate`, `tofu test` in `infra/` |
 | A packed release installs on fresh servers, serves sign-ups, posts with photos and a reviewed comment through its proxy, lets no process that fetches from strangers reach the private network (the server's firewall refuses it), tells the operator once of a waiting case, calls the people on call at the agreed minutes while a mail lies in the mailbox for authorities or an order is not decided, and comes back from its backups after both servers are lost, without an account deleted since. A server added then converts videos, opens no connection to the private network and keeps nothing; while it is away videos play as posted. Where the machine gives a container no namespace of processes, the run says NOT CHECKED, and fails in CI | CI job `release`: `deploy/prove/run.sh` |
 | The ffmpeg that ships is built from pinned sources, holds one decoder and one protocol, and makes what the hub accepts | CI job `release`: test `the_hub_accepts_what_the_ffmpeg_that_ships_makes` in `bins/ws-transcode/tests/job.rs` |
 | No newer ffmpeg or x264 is out than the ones we ship | weekly CI workflow `ffmpeg.yml`: `deploy/ffmpeg.sh outdated` |
@@ -63,6 +63,8 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | Type assertions only go down | `scripts/check.mjs`: `type-assertion`, baseline `scripts/baseline/type-assertions.json` |
 | Tests read no wall clock and do not sleep and then assert | `scripts/rules.mjs`: `test-clock` |
 | Every migration file is in the list of migrations of its own crate, or it never runs | `scripts/rules.mjs`: `migration-listed` |
+| Every test file of a crate whose integration tests share one binary is named in its `tests/all.rs`, or it never runs | `scripts/rules.mjs`: `test-listed` |
+| A test that caught a mistake, as [docs/good-tests.md](docs/good-tests.md) lists them, does not disappear unseen | `scripts/rules.mjs`: `good-test` |
 | README route tables match the routes | `scripts/rules.mjs`: `route-table` |
 | The README settings table matches what `ws-api` reads, with its defaults | tests `the_readme_lists_every_setting_the_api_reads_and_no_other`, `the_defaults_in_the_readme_are_the_defaults`, `the_readme_rate_limit_table_holds_the_default_budgets` in `bins/ws-api/src/config.rs` |
 | No em dashes, sentence-case headings | `scripts/rules.mjs`: `em-dash`, `heading-case` |
@@ -86,4 +88,4 @@ After a route changes: `cargo run -p ws-api -- --print-openapi > api/openapi.jso
 | An owner decision states the alternative it rejected (`docs/engineering.md`, "Decisions") | review |
 | A new crate that reads bytes from strangers is in `HOSTILE_CRATES` | review, see "New crates" in `docs/engineering.md` |
 
-A finding of a per-line rule of `scripts/rules.mjs` that is right to keep takes `check-allow(<rule>): <reason>`, with a reason of at least three words, after the code on its line or alone on the line above. `type-assertion`, `hostile-lints` and `migration-listed` take no marker: see docs/engineering.md. Add a row here when you add a check.
+A finding of a per-line rule of `scripts/rules.mjs` that is right to keep takes `check-allow(<rule>): <reason>`, with a reason of at least three words, after the code on its line or alone on the line above. `type-assertion`, `hostile-lints`, `migration-listed`, `test-listed` and `good-test` take no marker: see docs/engineering.md. Add a row here when you add a check.

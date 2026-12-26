@@ -1,7 +1,7 @@
 //! The drafts of the parts of terms that hold, over HTTP. What the hub checks
 //! of a post itself stands in `bins/ws-api/tests/collaborations.rs`.
 
-mod common;
+use crate::common;
 
 use std::sync::atomic::Ordering::SeqCst;
 

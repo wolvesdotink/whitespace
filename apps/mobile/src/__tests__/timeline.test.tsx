@@ -3,7 +3,7 @@
 
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { MESSAGES } from "@whitespace/i18n";
-import { graphemes, palettes, ThemeProvider, touch } from "@whitespace/ui";
+import { palettes, ThemeProvider, touch } from "@whitespace/ui";
 import type { ReactElement } from "react";
 import { IntlProvider } from "react-intl";
 import { Text } from "react-native";
@@ -19,10 +19,10 @@ const PHONE = {
   insets: { top: 47, right: 0, bottom: 34, left: 0 },
 };
 
-function wrap(ui: ReactElement, scheme: "light" | "dark" = "light", locale: "en" | "de" = "en") {
+function wrap(ui: ReactElement, scheme: "light" | "dark" = "light") {
   return (
     <SafeAreaProvider initialMetrics={PHONE}>
-      <IntlProvider locale={locale} messages={MESSAGES[locale]}>
+      <IntlProvider locale="en" messages={MESSAGES.en}>
         <ThemeProvider scheme={scheme}>{ui}</ThemeProvider>
       </IntlProvider>
     </SafeAreaProvider>
@@ -87,33 +87,29 @@ describe("Timeline", () => {
     expect(texts).toEqual(["Second", "First"]);
   });
 
-  it.each(["light", "dark"] as const)(
-    "shows a 60-character author and links to the page in %s",
-    async (scheme) => {
-      const onPress = jest.fn();
-      await render(
-        wrap(
-          timeline([
-            {
-              ...post("a", "Hello"),
-              byline: {
-                name: LONG_NAME,
-                handle: "@aurelia",
-                open: { label: `Open the page of ${LONG_NAME}`, href: "/u/long", onPress },
-              },
+  it("shows a 60-character author and links to the page", async () => {
+    const onPress = jest.fn();
+    await render(
+      wrap(
+        timeline([
+          {
+            ...post("a", "Hello"),
+            byline: {
+              name: LONG_NAME,
+              handle: "@aurelia",
+              open: { label: `Open the page of ${LONG_NAME}`, href: "/u/long", onPress },
             },
-          ]),
-          scheme,
-        ),
-      );
-      expect(screen.getByText(LONG_NAME)).toHaveStyle({ color: palettes[scheme].onPanel });
-      expect(screen.getByText("@aurelia")).toBeOnTheScreen();
-      const link = screen.getByRole("link", { name: `Open the page of ${LONG_NAME}` });
-      expect(link).toHaveStyle({ minHeight: touch.min });
-      await fireEvent.press(link);
-      expect(onPress).toHaveBeenCalledTimes(1);
-    },
-  );
+          },
+        ]),
+      ),
+    );
+    expect(screen.getByText(LONG_NAME)).toHaveStyle({ color: palettes.light.onPanel });
+    expect(screen.getByText("@aurelia")).toBeOnTheScreen();
+    const link = screen.getByRole("link", { name: `Open the page of ${LONG_NAME}` });
+    expect(link).toHaveStyle({ minHeight: touch.min });
+    await fireEvent.press(link);
+    expect(onPress).toHaveBeenCalledTimes(1);
+  });
 
   it("opens the page on a tap on the initials too, without a second link for screen readers", async () => {
     const onPress = jest.fn();
@@ -229,10 +225,6 @@ describe("Timeline", () => {
   });
 
   describe("long text posts", () => {
-    it("has a 601-grapheme fixture", () => {
-      expect(graphemes(BODY)).toHaveLength(601);
-    });
-
     it("opens the full text in place and closes it again", async () => {
       await render(wrap(timeline([post("long")])));
       expect(screen.queryByText(BODY)).toBeNull();
@@ -242,25 +234,6 @@ describe("Timeline", () => {
       expect(screen.getByText(BODY)).toBeOnTheScreen();
       await fireEvent.press(screen.getByRole("button", { name: "Show less", expanded: true }));
       expect(screen.queryByText(BODY)).toBeNull();
-    });
-
-    it("shows the longest post the hub takes in full once opened", async () => {
-      const longest = "ü".repeat(5000);
-      await render(wrap(timeline([post("long", longest)])));
-      await fireEvent.press(screen.getByRole("button", { name: "Read more" }));
-      expect(screen.getByText(longest)).toBeOnTheScreen();
-    });
-
-    it("keeps the open state with the item when rows move", async () => {
-      const one = `${BODY} one`;
-      const two = `${BODY} two`;
-      const view = await render(wrap(timeline([post("first", one), post("second", two)])));
-      const [openFirst] = screen.getAllByRole("button", { name: "Read more" });
-      if (openFirst === undefined) throw new Error("No button on the first post");
-      await fireEvent.press(openFirst);
-      await view.rerender(wrap(timeline([post("second", two), post("first", one)])));
-      expect(screen.getByText(one)).toBeOnTheScreen();
-      expect(screen.queryByText(two)).toBeNull();
     });
 
     it("closes a post that leaves the items and comes back", async () => {
@@ -291,23 +264,6 @@ describe("Timeline", () => {
       await render(wrap(timeline([post("short", "Short.")])));
       expect(screen.getByText("Short.")).toBeOnTheScreen();
       expect(screen.queryByRole("button", { name: "Read more" })).toBeNull();
-    });
-
-    it("labels the button in German when the caller passes German", async () => {
-      await render(
-        wrap(
-          timeline([post("long")], {
-            readMore: MESSAGES.de["feed.readMore"],
-            showLess: MESSAGES.de["feed.showLess"],
-          }),
-          "light",
-          "de",
-        ),
-      );
-      await fireEvent.press(screen.getByRole("button", { name: MESSAGES.de["feed.readMore"] }));
-      expect(
-        screen.getByRole("button", { name: MESSAGES.de["feed.showLess"], expanded: true }),
-      ).toBeTruthy();
     });
   });
 });

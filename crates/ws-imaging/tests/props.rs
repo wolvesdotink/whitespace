@@ -256,11 +256,6 @@ fn image_type() -> impl Strategy<Value = ImageType> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
 
-    #[test]
-    fn arbitrary_bytes(bytes in proptest::collection::vec(any::<u8>(), 0..2048), kind in image_type()) {
-        check(&bytes, kind);
-    }
-
     /// Arbitrary bytes behind a valid signature, so they reach the walks
     /// and the decoders.
     #[test]
@@ -295,14 +290,6 @@ proptest! {
             apply(&mut bytes, m);
         }
         check(&bytes, if declared_other { other } else { *kind });
-    }
-}
-
-#[test]
-fn seeds_pass_unchanged() {
-    let processor = RustProcessor::new(LIMITS);
-    for (kind, bytes) in seeds() {
-        processor.derive(bytes, *kind).unwrap();
     }
 }
 

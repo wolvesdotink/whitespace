@@ -12,7 +12,7 @@ import {
 import { text } from "../support/messages";
 import { stored } from "../support/storage";
 
-test("signing out on the account screen leaves nothing of the account in the browser @desktop", async ({
+test("signing out on the account screen leaves nothing of the account in the browser", async ({
   page,
   shoot,
 }) => {

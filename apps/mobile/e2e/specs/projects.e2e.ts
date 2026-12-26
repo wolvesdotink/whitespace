@@ -22,7 +22,7 @@ import { text } from "../support/messages";
 const NAME = "Night Shift";
 const named = { name: isolated(NAME) };
 
-test("a person creates a project, invites another, hands it over and leaves, and the new owner archives it @desktop", async ({
+test("a person creates a project, invites another, hands it over and leaves, and the new owner archives it", async ({
   page,
   newContext,
   shoot,

@@ -15,10 +15,9 @@ module.exports = {
     // no other test over this binding.
     "/(?!messages)[^/]*\\.hub\\.test\\.ts$",
     "\\.node\\.test\\.ts$",
-    // load.test.ts is about WebAssembly, hub.test.ts about the test hub, and
-    // keys.test.ts about the plain stored form, in whose place
-    // native.test.ts checks the sealed one.
-    "/(load|keys|hub)\\.test\\.ts$",
+    // load.test.ts is about WebAssembly, and keys.test.ts about the plain
+    // stored form, in whose place native.test.ts checks the sealed one.
+    "/(load|keys)\\.test\\.ts$",
   ],
   transform: base.transform,
   // The first run compiles the hub.

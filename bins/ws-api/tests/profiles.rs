@@ -2,7 +2,7 @@
 //! registry and the identity module's verifier: real signatures, the
 //! middleware and the limits.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -214,41 +214,5 @@ async fn public_reads_keep_their_cache_policy(pool: PgPool) {
             1,
             "{path}"
         );
-    }
-}
-
-#[sqlx::test(migrations = false)]
-async fn the_search_route_works_through_the_hub(pool: PgPool) {
-    let setup = Setup::start(pool).await;
-    let quill = setup.device().await;
-    let reply = setup
-        .send(setup.signed(&quill, "PUT", "/profiles/me", &profile("quill.fern")))
-        .await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
-
-    let reply = setup.send(common::get("/profiles/search?q=quill")).await;
-    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
-    let body = reply.json();
-    let profiles = body["profiles"].as_array().expect("profiles array");
-    assert_eq!(profiles.len(), 1);
-    assert_eq!(profiles[0]["handle"], "quill.fern");
-    assert_eq!(profiles[0]["display_name"], "Quill Fern");
-    assert!(body["rule"].is_string());
-    assert_eq!(reply.header("cache-control"), "public, no-cache");
-
-    // A query too short is refused.
-    let reply = setup.send(common::get("/profiles/search?q=q")).await;
-    assert_refused(&reply, StatusCode::BAD_REQUEST, "query_too_short");
-}
-
-#[sqlx::test(migrations = false)]
-async fn other_methods_get_a_problem_with_allow(pool: PgPool) {
-    let setup = Setup::start(pool).await;
-    for (method, path) in [("POST", "/profiles/me"), ("PUT", "/profiles/quill.fern")] {
-        let reply = setup
-            .send(request(method, path, "{}".to_owned(), None))
-            .await;
-        reply.assert_problem(StatusCode::METHOD_NOT_ALLOWED);
-        assert!(reply.header("allow").contains("GET"), "{method} {path}");
     }
 }

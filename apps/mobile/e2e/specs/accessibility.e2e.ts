@@ -1,7 +1,6 @@
 import { expect, test } from "../fixtures";
 import {
   chooseProfile,
-  confirmRecovery,
   createAccount,
   expectWelcome,
   newProfile,
@@ -12,7 +11,7 @@ import {
   putPhraseOff,
   signOutConfirm,
 } from "../support/app";
-import { expectAccessible, seriousViolations } from "../support/checks";
+import { expectAccessible } from "../support/checks";
 import { text } from "../support/messages";
 import { showScheme } from "../support/scheme";
 
@@ -36,6 +35,7 @@ test("every screen of the account flow passes axe in light and dark @desktop", a
   // The signed-out screen shows only while this browser holds the phrase.
   await putPhraseOff(page);
   await expect(page.getByTestId("profile-handle")).toBeVisible();
+  await expect(page.getByTestId("profile-handle")).toHaveAttribute("autocomplete", "username");
   await check("profile step");
   await chooseProfile(page, newProfile());
   await check("home");
@@ -52,17 +52,4 @@ test("every screen of the account flow passes axe in light and dark @desktop", a
   await signOutConfirm(page).click();
   await expect(page.getByTestId("signed-out")).toBeVisible({ timeout: 20_000 });
   await check("signed out");
-});
-
-test("the handle field asks the browser for a username with a valid token, and axe takes it", async ({
-  page,
-}) => {
-  // The field asks Android for a new username (`username-new`), which is no
-  // token on the web; TextField gives the web its own token.
-  await openApp(page);
-  await createAccount(page);
-  await confirmRecovery(page);
-  const handle = page.getByTestId("profile-handle");
-  await expect(handle).toHaveAttribute("autocomplete", "username");
-  expect(await seriousViolations(page, '[data-testid="profile-handle"]')).toEqual([]);
 });

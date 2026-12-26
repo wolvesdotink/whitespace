@@ -1,5 +1,5 @@
 terraform {
-  # The version CI checks with, see the job `infra` in .github/workflows/ci.yml.
+  # The version CI checks with, see the job `checks` in .github/workflows/ci.yml.
   required_version = "~> 1.13.12"
 
   required_providers {

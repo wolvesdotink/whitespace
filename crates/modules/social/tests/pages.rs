@@ -1,7 +1,7 @@
 //! Follows of organisations and projects: whose page is public, what stays
 //! when it stops being so, and who reads how many follow it.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

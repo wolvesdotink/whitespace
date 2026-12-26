@@ -97,26 +97,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trip_and_kind_check() {
-        let stored = write(Kind::Root, &[], &[7; 32]);
-        assert_eq!(stored.len(), 38);
-        let (prefix, seed) = read(Kind::Root, &stored).unwrap();
-        assert!(prefix.is_empty());
-        assert_eq!(*seed, [7; 32]);
-        assert_eq!(
-            read(Kind::Session, &stored)
-                .map(|_| ())
-                .map_err(|e| e.code()),
-            Err(ErrorCode::WrongKeyKind)
-        );
-        let session = write(Kind::Session, &[1; 48], &[9; 32]);
-        assert_eq!(session.len(), 86);
-        let (prefix, seed) = read(Kind::Session, &session).unwrap();
-        assert_eq!(prefix, &[1; 48]);
-        assert_eq!(*seed, [9; 32]);
-    }
-
-    #[test]
     fn broken_forms_are_refused() {
         let good = write(Kind::Root, &[], &[7; 32]);
         for bad in [

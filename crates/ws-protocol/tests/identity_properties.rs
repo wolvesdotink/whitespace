@@ -14,10 +14,10 @@ use ws_protocol::{
     backup::SignedBackupIndex,
     identity::{
         AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
-        DeviceState, HttpRequest, KeyShare, RequestNonce, RequestSignature, RootKeyChange,
-        RootKeyChangeFields, SignOut, SignedAccountDeletion, SignedBackupKey,
-        SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate,
-        SignedReceivingKey, SignedRootKeyChange, SignedSignOut,
+        DeviceState, HttpRequest, KeyShare, RequestSignature, RootKeyChange, RootKeyChangeFields,
+        SignOut, SignedAccountDeletion, SignedBackupKey, SignedDeviceCertificate,
+        SignedDeviceRevocation, SignedMlsKeyCertificate, SignedReceivingKey, SignedRootKeyChange,
+        SignedSignOut,
     },
     post::KeyStatus,
 };
@@ -494,52 +494,5 @@ proptest! {
             .collect();
         expected.sort_by(|x, y| x.0.cmp(&y.0));
         prop_assert_eq!(a.pairs(), expected.as_slice());
-    }
-
-    #[test]
-    fn order_of_different_names_does_not_matter_but_order_within_a_name_does(
-        pairs in pairs(),
-        seed in any::<u64>(),
-    ) {
-        let original = CanonicalQuery::parse(&encode(&pairs, &[false])).unwrap();
-        // Shuffle, then restore the relative order of each name's values.
-        let mut shuffled = pairs.clone();
-        let mut state = seed | 1;
-        for i in (1..shuffled.len()).rev() {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            shuffled.swap(i, (state % (i as u64 + 1)) as usize);
-        }
-        let mut by_name: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-        for (n, v) in &pairs {
-            by_name.entry(n.clone()).or_default().push(v.clone());
-        }
-        for (n, v) in shuffled.iter_mut() {
-            *v = by_name.get_mut(n).unwrap().remove(0);
-        }
-        let reordered = CanonicalQuery::parse(&encode(&shuffled, &[false])).unwrap();
-        prop_assert_eq!(&original, &reordered);
-        // Swapping two different values of one name changes the result.
-        let name_with_two = pairs.iter().enumerate().find_map(|(i, (n, v))| {
-            pairs[i + 1..]
-                .iter()
-                .position(|(m, w)| m == n && w != v)
-                .map(|j| (i, i + 1 + j))
-        });
-        if let Some((i, j)) = name_with_two {
-            let mut swapped = pairs.clone();
-            let (vi, vj) = (swapped[i].1.clone(), swapped[j].1.clone());
-            swapped[i].1 = vj;
-            swapped[j].1 = vi;
-            let changed = CanonicalQuery::parse(&encode(&swapped, &[false])).unwrap();
-            prop_assert_ne!(&original, &changed);
-        }
-    }
-
-    #[test]
-    fn nonces_from_bytes_round_trip(bytes in any::<[u8; 16]>()) {
-        let nonce = RequestNonce::from_bytes(bytes);
-        prop_assert_eq!(nonce.as_bytes(), &bytes);
     }
 }

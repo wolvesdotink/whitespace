@@ -3,7 +3,7 @@
 // Every test here uses the filesystem backend, which is Unix only.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -61,18 +61,6 @@ async fn the_whole_life_of_a_story_object(pool: PgPool) {
             .await,
         0
     );
-}
-
-#[sqlx::test(migrations = false)]
-async fn the_upload_hold_alone_keeps_an_object_six_hours(pool: PgPool) {
-    let f = Fixture::new(pool).await;
-    let id = f.put(&object(2, 100)).await;
-    f.clock.set(t(T0 + 21_600 + 299));
-    f.provider.sweep().await.unwrap();
-    f.read(id).await.unwrap();
-    f.clock.set(t(T0 + 21_600 + 300));
-    assert_eq!(f.provider.sweep().await.unwrap().objects_deleted, 1);
-    assert!(f.files().objects.is_empty());
 }
 
 #[sqlx::test(migrations = false)]

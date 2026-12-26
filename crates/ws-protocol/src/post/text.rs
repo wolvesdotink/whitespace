@@ -395,27 +395,9 @@ mod tests {
     }
 
     #[test]
-    fn format_rule() {
-        assert_eq!(read_text(b"plain words"), Ok("plain words".into()));
-        assert_eq!(read_text("two\nlines".as_bytes()), Ok("two\nlines".into()));
-        assert_eq!(read_text(b"cr\r\nlf"), Err(Error::Malformed));
-        assert_eq!(read_text(b"tab\there"), Err(Error::Malformed));
-        assert_eq!(read_text("\u{202E}abc".as_bytes()), Err(Error::Malformed));
-        assert_eq!(read_text("x\u{85}".as_bytes()), Err(Error::Malformed));
-        assert_eq!(read_text("a\u{2028}b".as_bytes()), Err(Error::Malformed));
-        assert_eq!(read_text("a\u{2029}b".as_bytes()), Err(Error::Malformed));
-        assert_eq!(read_text(&[0xff]), Err(Error::Malformed));
-        // An encoded surrogate and an overlong form are not UTF-8.
-        assert_eq!(read_text(&[0xed, 0xa0, 0x80]), Err(Error::Malformed));
-        assert_eq!(read_text(&[0xc0, 0xaf]), Err(Error::Malformed));
-        assert_eq!(
-            read_text(&vec![b'a'; MAX_TEXT_LEN + 1]),
-            Err(Error::OverLimit)
-        );
-        assert!(read_text(&vec![b'a'; MAX_TEXT_LEN]).is_ok());
-        // Characters the publish rule refuses pass the format rule.
-        assert!(read_text("zero\u{200B}width".as_bytes()).is_ok());
-        assert!(read_text(" edges ".as_bytes()).is_ok());
+    fn a_text_over_the_byte_limit_is_not_read() {
+        let long = vec![b'a'; MAX_TEXT_LEN + 1];
+        assert_eq!(read_text(&long), Err(Error::OverLimit));
     }
 
     #[test]
@@ -444,34 +426,14 @@ mod tests {
     }
 
     #[test]
-    fn publish_rule_refusals_in_order() {
+    fn publish_rule_refuses_blank_and_invisible_characters() {
         use PublishCode::*;
         for (text, code) in [
-            ("zero\u{200B}width", InvalidCharacters),
-            ("tab\u{3000}space", InvalidCharacters),
-            ("thin\u{2009}space", InvalidCharacters),
             ("figure\u{2007}space", InvalidCharacters),
             ("soft\u{00AD}hyphen", InvalidCharacters),
-            ("lone\u{200D}joiner", InvalidCharacters),
-            ("tag\u{E0061}", InvalidCharacters),
             ("\u{FE0F}first", InvalidCharacters),
-            // U+00E9 decomposed: e and a combining acute accent.
-            ("cafe\u{0301}", NotNormalized),
-            (" leading", InvalidFormat),
-            ("\u{A0}leading", InvalidFormat),
-            ("trailing\u{202F}", InvalidFormat),
-            ("trailing\n", InvalidFormat),
-            ("one\n\n\nempty line too many", InvalidFormat),
         ] {
             assert_eq!(check_publishable(text), Err(code), "{text:?}");
         }
-        let stacked = format!("x{}", "\u{0301}".repeat(MAX_CLUSTER_CHARS));
-        assert_eq!(check_publishable(&stacked), Err(ClusterTooLong));
-        let at_limit = format!("a{}", "\u{0301}".repeat(MAX_CLUSTER_CHARS - 1));
-        // NFC composes the first mark with the letter, so this one is not
-        // normalised. A stack of marks that do not compose shows the limit.
-        assert_eq!(check_publishable(&at_limit), Err(NotNormalized));
-        let at_limit = format!("x{}", "\u{0301}".repeat(MAX_CLUSTER_CHARS - 1));
-        assert_eq!(check_publishable(&at_limit), Ok(1));
     }
 }

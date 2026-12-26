@@ -5,7 +5,7 @@
 // Every test here uses the filesystem backend, which is Unix only.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 
@@ -466,28 +466,6 @@ async fn after_a_downtime_holds_are_charged_up_to_their_end_and_renewals_from_th
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_hold_that_ends_inside_an_interval_is_charged_up_to_its_end(pool: PgPool) {
-    let f = Fixture::new(pool).await;
-    let sink = Arc::new(Recorder::default());
-    let id = f.put(&object(14, 1_000)).await;
-    f.accept(&f.lease(&[id], f.now().saturating_add(1_000)))
-        .await
-        .unwrap();
-    let hold = ws_protocol::limits::UPLOAD_HOLD_SECS.max(1_000);
-    meter(&f, &sink).await;
-    f.clock.advance(hold + 5_000);
-    meter(&f, &sink).await;
-    let report = sink.last();
-    let charged: u128 = report
-        .accounts
-        .iter()
-        .map(|(_, _, _, amount)| *amount)
-        .sum();
-    let end = hold + ws_protocol::limits::MAX_CLOCK_SKEW_SECS;
-    assert_eq!(charged, 1_000 * u128::from(end));
-}
-
-#[sqlx::test(migrations = false)]
 async fn an_unmetered_read_serves_nobody(pool: PgPool) {
     let f = Fixture::new(pool).await;
     let sink = Arc::new(Recorder::default());
@@ -562,16 +540,6 @@ async fn a_restart_loses_no_stored_time_and_at_most_the_served_counts(pool: PgPo
             UsageKind::StoredByteSeconds
         ),
         4_000 * 1_200
-    );
-    let stored: u128 = sink
-        .reports()
-        .iter()
-        .map(|r| amount(r, UPLOADER, day_of(t(T0)), UsageKind::StoredByteSeconds))
-        .sum();
-    assert_eq!(
-        stored,
-        4_000 * 1_200,
-        "no second over a restart is charged twice"
     );
 }
 

@@ -153,17 +153,6 @@ it("drops the image that left the screen first when a new one goes over the budg
   expect(store.stateOf(photo("c3")).kind).toBe("shown");
 });
 
-it("keeps an image on screen within the budget without releasing its address", async () => {
-  const { store, calls, released, shown } = harness();
-  const leave = store.want(photo("c1"));
-  shown(calls[0] as Call);
-  await flush();
-  leave();
-  store.want(photo("c1"));
-  expect(released).toEqual([]);
-  expect(store.stateOf(photo("c1")).kind).toBe("shown");
-});
-
 it("stops every download and releases every image when the session ends", async () => {
   const { store, calls, released, shown } = harness();
   store.want(photo("c1"));

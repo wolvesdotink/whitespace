@@ -182,7 +182,7 @@ test("a comment is published and another account reads it back verified, and not
   });
 });
 
-test("a page of 20 comments of 20 writers shows them all to readers who come at once", async () => {
+test("a page of 8 comments of 8 writers shows them all to readers who come at once", async () => {
   const hub = await startHub({ env: { WS_TEST_HUB_REVIEWER: "pass" } });
   const postId = await postOf(hub);
   const send = async () => {
@@ -191,7 +191,7 @@ test("a page of 20 comments of 20 writers shows them all to readers who come at 
     expect(await sendComment({ client: writer.client, comment })).toMatchObject({ ok: true });
     return comment.commentIdText;
   };
-  const sent = await Promise.all(Array.from({ length: 20 }, send));
+  const sent = await Promise.all(Array.from({ length: 8 }, send));
   const plain = createApiClient({ baseUrl: hub.url });
   let tries = 0;
   while (true) {

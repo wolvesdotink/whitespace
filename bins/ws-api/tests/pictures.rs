@@ -1,7 +1,7 @@
 //! The pictures of pages: of people, organisations and projects, with the
 //! real modules and hosted storage.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::Reply;

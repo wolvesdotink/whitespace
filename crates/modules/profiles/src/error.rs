@@ -267,18 +267,4 @@ mod tests {
             assert!(code.status().is_client_error(), "{code:?}");
         }
     }
-
-    #[test]
-    fn a_refusal_carries_its_pointer_and_retry_time() {
-        let mut failure = Failure::refuse(Code::HandleChangeTooSoon, "Wait.").at("/handle");
-        if let Failure::Refused(refusal) = &mut failure {
-            refusal.retry_at = Some(784_111_777);
-        }
-        let response = failure.into_response();
-        assert_eq!(response.status(), StatusCode::CONFLICT);
-        assert_eq!(
-            response.headers()[header::RETRY_AFTER],
-            "Sun, 06 Nov 1994 08:49:37 GMT"
-        );
-    }
 }

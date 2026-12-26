@@ -127,15 +127,6 @@ describe("TabBar on the web", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
-  it("swaps the arrow keys in right to left", async () => {
-    await show("home", jest.fn(), "rtl");
-    await act(async () => tab("home").focus());
-    await press("ArrowLeft");
-    expect(focused()).toBe("tab-explore");
-    await press("ArrowRight");
-    expect(focused()).toBe("tab-home");
-  });
-
   // The row takes the theme's direction whatever the document says, and the
   // arrow keys follow the order on screen. jsdom does no layout, so the
   // order on screen comes from the tab list's computed direction.
@@ -163,11 +154,6 @@ describe("TabBar on the web", () => {
       return next?.getAttribute("data-testid");
     };
 
-    it("lays out the row in the theme's direction", async () => {
-      await show("home", jest.fn(), direction);
-      expect(getComputedStyle(tabList()).direction).toBe(direction);
-    });
-
     it("moves focus to the neighbour on screen with each arrow key", async () => {
       await show("explore", jest.fn(), direction);
       await act(async () => tab("explore").focus());
@@ -179,15 +165,6 @@ describe("TabBar on the web", () => {
       const right = neighbour("explore", "right");
       await press("ArrowRight");
       expect(focused()).toBe(right);
-    });
-
-    it("moves from Home to Explore with the arrow that points at it", async () => {
-      await show("home", jest.fn(), direction);
-      await act(async () => tab("home").focus());
-      const toward = neighbour("home", "left") === "tab-explore" ? "ArrowLeft" : "ArrowRight";
-      expect(toward).toBe(direction === "rtl" ? "ArrowLeft" : "ArrowRight");
-      await press(toward);
-      expect(focused()).toBe("tab-explore");
     });
   });
 

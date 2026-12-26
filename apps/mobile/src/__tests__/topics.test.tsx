@@ -22,42 +22,38 @@ const about = (n: number, author: string, topic: Topic) => ({
   topic,
 });
 
-const open = (api: AccountApi, url: string, locale: "en" | "de" = "en") => {
+const open = (api: AccountApi, url: string) => {
   mockApi = api;
   const index = () => <ExploreScreen api={api} />;
-  return renderScreens(api, { index, "topic/[topic]": TopicRoute }, url, { locale });
+  return renderScreens(api, { index, "topic/[topic]": TopicRoute }, url);
 };
 
-it.each(["en", "de"] as const)(
-  "leads from Explore to the posts of a topic, newest first, and names none of them to the hub (%s)",
-  async (locale) => {
-    const m = MESSAGES[locale];
-    const posts = new Map([
-      [B, [about(4, B, "music"), about(3, B, "food"), about(1, B, "music")]],
-      [C, [about(2, C, "music")]],
-      [D, [about(5, D, "music")]],
-    ]);
-    const { api, requests } = memoryApi({ ...world(), posts, blocked: [D] });
-    await open(api, "/", locale);
-    await screen.findByText("Words 3");
-    expect(screen.getByText(m["explore.rule"])).toBeOnTheScreen();
-    expect(within(screen.getByTestId("explore-topics")).getAllByRole("link")).toHaveLength(12);
-    const before = requests.length;
-    await fireEvent.press(screen.getByRole("link", { name: m["topic.music"] }));
-    expect(await screen.findByRole("heading", { name: m["topic.music"] })).toBeOnTheScreen();
-    await screen.findByText("Words 1");
-    expect(screen.getByText(m["topic.rule"])).toBeOnTheScreen();
-    const shown = within(screen.getByTestId("topic")).getAllByText(/^Words/);
-    for (const [at, words] of ["Words 4", "Words 2", "Words 1"].entries()) {
-      expect(shown[at]).toHaveTextContent(words);
-    }
-    expect(requests.slice(before)).toContain("GET /posts/by-topic/music");
-    expect(requests.slice(before).filter((r) => !r.startsWith("GET /posts/by-topic"))).toEqual(
-      [B, C].map((account) => `GET /profiles/by-account/${account}`),
-    );
-    expect(screen.queryByTestId("like-control")).toBeNull();
-  },
-);
+it("leads from Explore to the posts of a topic, newest first, and names none of them to the hub", async () => {
+  const posts = new Map([
+    [B, [about(4, B, "music"), about(3, B, "food"), about(1, B, "music")]],
+    [C, [about(2, C, "music")]],
+    [D, [about(5, D, "music")]],
+  ]);
+  const { api, requests } = memoryApi({ ...world(), posts, blocked: [D] });
+  await open(api, "/");
+  await screen.findByText("Words 3");
+  expect(screen.getByText(en["explore.rule"])).toBeOnTheScreen();
+  expect(within(screen.getByTestId("explore-topics")).getAllByRole("link")).toHaveLength(12);
+  const before = requests.length;
+  await fireEvent.press(screen.getByRole("link", { name: en["topic.music"] }));
+  expect(await screen.findByRole("heading", { name: en["topic.music"] })).toBeOnTheScreen();
+  await screen.findByText("Words 1");
+  expect(screen.getByText(en["topic.rule"])).toBeOnTheScreen();
+  const shown = within(screen.getByTestId("topic")).getAllByText(/^Words/);
+  for (const [at, words] of ["Words 4", "Words 2", "Words 1"].entries()) {
+    expect(shown[at]).toHaveTextContent(words);
+  }
+  expect(requests.slice(before)).toContain("GET /posts/by-topic/music");
+  expect(requests.slice(before).filter((r) => !r.startsWith("GET /posts/by-topic"))).toEqual(
+    [B, C].map((account) => `GET /profiles/by-account/${account}`),
+  );
+  expect(screen.queryByTestId("like-control")).toBeNull();
+});
 
 it("says that no post has the topic, and that there is no page for a word that is none", async () => {
   await open(memoryApi().api, "/topic/travel");

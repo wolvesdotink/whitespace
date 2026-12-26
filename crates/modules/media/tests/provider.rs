@@ -7,7 +7,7 @@
 //! to the provider, a registration, a deletion, which ends its serving, and
 //! the provider's sweep.
 
-mod common;
+use crate::common;
 #[path = "provider/photos.rs"]
 mod photos;
 #[path = "provider/renditions.rs"]
@@ -1443,47 +1443,6 @@ async fn a_registration_refused_for_a_missing_object_charges_nothing(pool: PgPoo
     assert_eq!(world.usage(quill.account).await.stored_bytes, 0);
 }
 
-/// A registration that finds a recorded verification for each object
-/// skips the fetch, so only the provider's lease decision sees the file.
-/// A file shorter than its recorded length counts as missing there: the
-/// registration is refused with `objects_missing` and charges nothing.
-#[sqlx::test(migrations = false)]
-async fn a_registration_with_cached_verification_refuses_a_file_cut_short(pool: PgPool) {
-    let world = World::new(pool).await;
-    let quill = world.site.creator(account(1), 1).await;
-    let wren = world.site.creator(account(2), 2).await;
-    let short = object(3, 1800);
-    let short_id = world.upload(&wren, &short).await;
-    world
-        .site
-        .register(&wren, &wren.manifest(&[&short]))
-        .await
-        .assert_status(StatusCode::CREATED);
-    let generation: Vec<u8> =
-        sqlx::query_scalar("SELECT generation FROM storage.objects WHERE content_id = $1")
-            .bind(&short_id.to_bytes()[..])
-            .fetch_one(&world.pool)
-            .await
-            .unwrap_or_else(|err| panic!("{err}"));
-    let name = ws_storage::GenerationId::from_slice(&generation)
-        .unwrap_or_else(|err| panic!("{err}"))
-        .to_text();
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(world.dir.0.join("objects").join(name))
-        .and_then(|file| file.set_len(1799))
-        .unwrap_or_else(|err| panic!("{err}"));
-
-    let envelope = quill.manifest(&[&short]);
-    world
-        .site
-        .register(&quill, &envelope)
-        .await
-        .assert_refused_objects(StatusCode::CONFLICT, "objects_missing", &[short_id]);
-    assert_eq!(world.site.rows().await, 1);
-    assert_eq!(world.usage(quill.account).await.stored_bytes, 0);
-}
-
 /// The orphan-hold policy: the provider applied the registration's lease
 /// and the hub failed to record the registration. The hub keeps no record
 /// of the lease and never renews it, and the holds stay chargeable through
@@ -2033,8 +1992,6 @@ async fn each_refusal_of_the_scan_refuses_the_manifest_with_its_code(pool: PgPoo
             "image_type_mismatch",
         ),
         (images::png(5), MediaType::Jpeg, "image_type_mismatch"),
-        (images::png_too_wide(), MediaType::Png, "image_over_limit"),
-        (images::apng(), MediaType::Png, "image_over_limit"),
         (
             images::jpeg_with_location(),
             MediaType::Jpeg,

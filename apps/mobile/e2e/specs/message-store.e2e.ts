@@ -19,7 +19,7 @@ const storeOf = (tab: Page) =>
     return new module.IndexedDbMessageStore(indexedDB);
   }, "/store/indexedDbMessages");
 
-test("two tabs share the rows of the conversations @desktop", async ({ page, context }) => {
+test("two tabs share the rows of the conversations", async ({ page, context }) => {
   await context.route("**/store/*", async (route) => {
     const name = basename(new URL(route.request().url()).pathname, ".ts");
     const source = SOURCES.find((path) => basename(path, ".ts") === name) ?? name;

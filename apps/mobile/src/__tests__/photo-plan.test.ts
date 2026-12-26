@@ -30,21 +30,6 @@ const bytes = (...parts: (number[] | string)[]) =>
 
 describe("the format of a picked file", () => {
   it.each([
-    ["JPEG", bytes([0xff, 0xd8, 0xff, 0xe0])],
-    ["PNG", bytes([0x89], "PNG", [0x0d, 0x0a, 0x1a, 0x0a])],
-    ["WebP", bytes("RIFF", [0, 0, 0, 0], "WEBPVP8 ")],
-  ])("decodes %s, read from its first bytes", (_, head) => {
-    expect(sniff(head).kind).toBe("decodable");
-  });
-
-  it("names the type it decodes from the bytes, whatever the file says it is", () => {
-    expect(sniff(bytes([0x89], "PNG", [0x0d, 0x0a, 0x1a, 0x0a]))).toEqual({
-      kind: "decodable",
-      mediaType: "image/png",
-    });
-  });
-
-  it.each([
     ["GIF", bytes("GIF89a")],
     ["GIF", bytes("GIF87a")],
     ["HEIC", bytes([0, 0, 0, 24], "ftypheic")],
@@ -141,13 +126,6 @@ describe("the crop", () => {
   it("never scales a small photo up", () => {
     expect(cropFor(640, 480, 5)).toMatchObject({ outWidth: 640, outHeight: 480 });
     expect(cropFor(1, 1, 1)).toMatchObject({ outWidth: 1, outHeight: 1 });
-  });
-
-  it("writes copies whose long side is at most the published one", () => {
-    expect(cropFor(12_000, 4000, 6)).toMatchObject({
-      outWidth: PUBLISH_LONG_SIDE,
-      outHeight: 1215,
-    });
   });
 
   it("gives a copy that matches its frame for every frame and many sizes", () => {

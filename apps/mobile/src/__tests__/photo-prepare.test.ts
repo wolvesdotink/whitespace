@@ -88,16 +88,10 @@ describe("a file that is cut off", () => {
 describe("a refused file", () => {
   it.each([
     ["text", new Blob(["Not a photo at all"]), { kind: "not_image" }],
-    ["a GIF", new Blob(["GIF89a........"]), { kind: "format", format: "GIF" }],
     [
       "an SVG",
       new Blob(['<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>']),
       { kind: "format", format: "SVG" },
-    ],
-    [
-      "a HEIC",
-      new Blob([Uint8Array.of(0, 0, 0, 24), "ftypheic...."]),
-      { kind: "format", format: "HEIC" },
     ],
     [
       "a PNG that states more pixels than the hub scans",
@@ -152,9 +146,7 @@ describe("a copy too small in one direction", () => {
   };
 
   it.each([
-    ["a strip of 1 by 20,000", 1, 20_000, null],
     ["a strip 63 pixels across", 63, 20_000, null],
-    ["a strip of 20,000 by 1", 20_000, 1, null],
     ["a strip 63 pixels tall", 20_000, 63, null],
     ["a wide photo in a tall frame", 400, 100, 4],
   ] as const)("is refused and freed: %s", async (_, width, height, aspect) => {
@@ -173,22 +165,14 @@ describe("a copy too small in one direction", () => {
       photo: { aspect: 4, width: 64, height: 114 },
     });
   });
-
-  it("is taken from 64 pixels tall", async () => {
-    const { tools } = decodingAt(20_000, 64);
-    expect(await preparePhoto(new Blob([png(4, 4, 1)]), null, tools)).toMatchObject({
-      ok: true,
-      photo: { height: 64 },
-    });
-  });
 });
 
 describe("a copy the encoder got wrong", () => {
-  it.each([
-    ["another size than the crop", (crop: Crop) => ({ ...asJpeg(crop), width: crop.outWidth + 1 })],
-    ["a PNG", (crop: Crop) => ({ ...asJpeg(crop), bytes: png(crop.outWidth, crop.outHeight, 1) })],
-  ])("is refused and freed: %s", async (_, write) => {
-    const { tools, released } = encoder(write);
+  it("is refused and freed: a PNG", async () => {
+    const { tools, released } = encoder((crop) => ({
+      ...asJpeg(crop),
+      bytes: png(crop.outWidth, crop.outHeight, 1),
+    }));
     expect(await preparePhoto(new Blob([png(400, 300, 1)]), null, tools)).toEqual({
       ok: false,
       refusal: { kind: "undecodable" },

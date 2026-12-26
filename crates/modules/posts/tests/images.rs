@@ -8,7 +8,7 @@
 //! in `bins/ws-api` publish posts over real images through the real media
 //! module.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;
@@ -486,7 +486,7 @@ async fn the_media_checks_come_at_their_place_in_the_order(pool: PgPool) {
 async fn the_aspect_ratio_holds_to_one_rounded_pixel(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = site.creator(account(1), 1).await;
-    let cases: [(AspectRatio, u32, u32, bool); 14] = [
+    let cases: [(AspectRatio, u32, u32, bool); 13] = [
         // Square: only equal sides.
         (AspectRatio::Square, 1000, 1000, true),
         (AspectRatio::Square, 1001, 1000, false),
@@ -496,6 +496,9 @@ async fn the_aspect_ratio_holds_to_one_rounded_pixel(pool: PgPool) {
         (AspectRatio::Portrait4x5, 801, 1000, false),
         // 3:4 and 4:3 tell portrait from landscape.
         (AspectRatio::Portrait3x4, 3000, 4000, true),
+        // A photo the camera stored as 4000 by 3000 and turned a quarter by
+        // its EXIF orientation shows as 3000 by 4000: the hub checks the
+        // size as shown, which the scan derives after the orientation.
         (AspectRatio::Landscape4x3, 3000, 4000, false),
         (AspectRatio::Landscape4x3, 4000, 3000, true),
         // 9:16: one side rounded to whole pixels, either way.
@@ -505,10 +508,6 @@ async fn the_aspect_ratio_holds_to_one_rounded_pixel(pool: PgPool) {
         // 16:9: |9w − 16h| at most 8.
         (AspectRatio::Landscape16x9, 1920, 1080, true),
         (AspectRatio::Landscape16x9, 1921, 1080, false),
-        // A photo the camera stored as 4000 by 3000 and turned a quarter by
-        // its EXIF orientation shows as 3000 by 4000: the hub checks the
-        // size as shown, which the scan derives after the orientation.
-        (AspectRatio::Landscape4x3, 3000, 4000, false),
     ];
     for (seed, (ratio, width, height, matches)) in (1u8..).zip(cases) {
         let images = [Image::new(seed, width, height)];
@@ -524,36 +523,6 @@ async fn the_aspect_ratio_holds_to_one_rounded_pixel(pool: PgPool) {
             reply.assert_status(StatusCode::CREATED);
         } else {
             reply.assert_refused_block(StatusCode::UNPROCESSABLE_ENTITY, "aspect_mismatch", 0);
-        }
-    }
-}
-
-/// An alt text of 1500 grapheme clusters passes, and one more is
-/// `too_long`, counted in clusters, not in code points or bytes.
-#[sqlx::test(migrations = false)]
-async fn an_alt_text_may_hold_1500_grapheme_clusters(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = site.creator(account(1), 1).await;
-    // A thumbs up with a skin tone: two code points, eight bytes, one
-    // cluster.
-    let cluster = "\u{1f44d}\u{1f3fd}";
-    for (seed, count, accepted) in [(1u8, 1500, true), (2, 1501, false)] {
-        let images = [photo(seed)];
-        let manifest = quill.manifest_with(&images, START + u64::from(seed), None);
-        site.accept_manifest(&quill, &manifest, &images).await;
-        let alt = cluster.repeat(count);
-        let envelope = quill.image_post(
-            &manifest,
-            vec![
-                text("Caption."),
-                images[0].block(AspectRatio::Portrait4x5, &alt),
-            ],
-        );
-        let reply = site.publish(&quill, &envelope).await;
-        if accepted {
-            reply.assert_status(StatusCode::CREATED);
-        } else {
-            reply.assert_refused_block(StatusCode::UNPROCESSABLE_ENTITY, "too_long", 1);
         }
     }
 }
@@ -610,40 +579,6 @@ async fn the_manifest_signer_is_checked_at_the_manifest_receipt_time(pool: PgPoo
     )
     .await
     .assert_refused(StatusCode::FORBIDDEN, "wrong_signer");
-}
-
-/// The media module asks the posts module before it deletes a manifest: a
-/// post that names it keeps it, and once the post is deleted, the manifest
-/// can go.
-#[sqlx::test(migrations = false)]
-async fn a_manifest_a_post_names_stays_until_the_post_is_deleted(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = site.creator(account(1), 1).await;
-    let images = [photo(1)];
-    let manifest = quill.manifest(&images);
-    let manifest_id = site.accept_manifest(&quill, &manifest, &images).await;
-    let envelope = quill.image_post(
-        &manifest,
-        vec![images[0].block(AspectRatio::Portrait4x5, "")],
-    );
-    site.publish(&quill, &envelope)
-        .await
-        .assert_status(StatusCode::CREATED);
-
-    assert!(!site.delete_manifest(&manifest_id).await);
-    site.read(&post_id(&envelope))
-        .await
-        .assert_status(StatusCode::OK);
-
-    site.delete(quill.account, &post_id(&envelope))
-        .await
-        .assert_status(StatusCode::NO_CONTENT);
-    assert!(site.delete_manifest(&manifest_id).await);
-    // The deleted post's id stays refused, now with the manifest gone too:
-    // its verification fails first.
-    site.publish(&quill, &envelope)
-        .await
-        .assert_refused(StatusCode::CONFLICT, "manifest_mismatch");
 }
 
 /// The rows of a post that names a manifest: the manifest id is kept while

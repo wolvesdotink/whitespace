@@ -35,10 +35,8 @@ describe("animateOnWeb", () => {
   });
 
   it.each([
-    ["the frame is missing", () => null, () => fakeElement().element],
     ["the ring is missing", () => fakeElement().element, () => null],
     ["the frame cannot animate", () => ({}), () => fakeElement().element],
-    ["the ring cannot animate", () => fakeElement().element, () => ({})],
   ])("reports done at once when %s", (_, surface, ring) => {
     const done = jest.fn();
     expect(() => animateOnWeb(surface(), ring(), plan, done)).not.toThrow();
@@ -61,21 +59,13 @@ describe("animateOnWeb", () => {
     expect(done).toHaveBeenCalledTimes(1);
   });
 
-  it("says nothing when a finish event arrives after its cleanup", () => {
-    const surface = fakeElement();
-    const done = jest.fn();
-    const stop = animateOnWeb(surface.element, fakeElement().element, plan, done);
-    stop();
-    surface.animations[0]?.onfinish?.();
-    expect(done).not.toHaveBeenCalled();
-  });
-
   it("does not report done when its own cleanup cancels the fade", () => {
     const surface = fakeElement();
     const ring = fakeElement();
     const done = jest.fn();
     const stop = animateOnWeb(surface.element, ring.element, plan, done);
     stop();
+    surface.animations[0]?.onfinish?.();
     expect(surface.animations[0]?.cancel).toHaveBeenCalled();
     expect(ring.animations[0]?.cancel).toHaveBeenCalled();
     expect(done).not.toHaveBeenCalled();

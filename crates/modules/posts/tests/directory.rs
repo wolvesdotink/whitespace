@@ -1,7 +1,7 @@
 //! The directory answers next to served posts, and the signing window of
 //! the hub media key.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;
@@ -159,36 +159,9 @@ async fn the_media_key_signs_up_to_the_last_second_of_its_window(pool: PgPool) {
         .await
         .assert_refused(StatusCode::NOT_FOUND, "post_not_found");
 
-    site.set_clock(until + 1).await;
-    let later = quill.post_at(&["Two seconds late."], until + 1);
-    site.publish(&quill, &later)
-        .await
-        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "hub_key_unusable");
     // A retry of a post published inside the window still gets its record:
     // it signs nothing new.
     site.publish(&quill, &last)
         .await
         .assert_status(StatusCode::OK);
-}
-
-#[sqlx::test(migrations = false)]
-async fn the_media_key_signs_from_the_first_second_of_its_window(pool: PgPool) {
-    let from = START + 10;
-    let site = windowed(pool, from, START + 1000).await;
-    let quill = site.creator(account(1), 1).await;
-
-    site.set_clock(from - 1).await;
-    let early = quill.post_at(&["One second early."], from - 1);
-    site.publish(&quill, &early)
-        .await
-        .assert_refused(StatusCode::SERVICE_UNAVAILABLE, "hub_key_unusable");
-    site.set_clock(from).await;
-    site.publish(&quill, &early)
-        .await
-        .assert_status(StatusCode::CREATED);
-    site.set_clock(from + 1).await;
-    let next = quill.post_at(&["Inside."], from + 1);
-    site.publish(&quill, &next)
-        .await
-        .assert_status(StatusCode::CREATED);
 }

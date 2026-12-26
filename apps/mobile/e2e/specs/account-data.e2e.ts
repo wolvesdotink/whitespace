@@ -54,7 +54,7 @@ async function check(page: Page, shoot: (page: Page, name: string) => Promise<vo
   await expectAccessible(page, name);
 }
 
-test("the export downloads one checked file and keeps nothing in the browser @desktop", async ({
+test("the export downloads one checked file and keeps nothing in the browser", async ({
   page,
   stack,
   shoot,
@@ -158,7 +158,7 @@ test("the export downloads one checked file and keeps nothing in the browser @de
   expect(lifetimes[0]).toBeLessThan(61_000);
 });
 
-test("the deletion asks for the handle, then signs out every tab and keeps the root key @desktop", async ({
+test("the deletion asks for the handle, then signs out every tab and keeps the root key", async ({
   page,
   shoot,
 }) => {

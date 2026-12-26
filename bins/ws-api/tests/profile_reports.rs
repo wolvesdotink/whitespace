@@ -1,7 +1,7 @@
 //! A reported profile with the real profiles, moderation, notifications,
 //! staff and identity modules.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::Reply;
@@ -23,12 +23,12 @@ impl Site {
         assert!(reply.status.is_success(), "{:?}", reply.body);
     }
 
-    async fn report(&self, by: &Device, account: &str) -> Reply {
+    async fn report_profile(&self, by: &Device, account: &str) -> Reply {
         self.report_of(by, json!({"account": account})).await
     }
 
     /// Reports the owner's profile. Returns the id of the newest open case.
-    async fn case(&self) -> String {
+    async fn profile_case(&self) -> String {
         let reported = json!({"account": id(&self.owner)});
         let content = json!({"kind": "profile", "author": id(&self.owner)});
         self.case_of(reported, content).await
@@ -43,7 +43,7 @@ impl Site {
 
     /// What the case serves its moderator: the state, the reported words
     /// and the words now.
-    async fn read(&self, case_id: &str) -> (Value, Value, Value) {
+    async fn read_profile_case(&self, case_id: &str) -> (Value, Value, Value) {
         let path = format!("/moderation/cases/{case_id}/profile");
         let read = self.staff("GET", &path, None).await;
         (
@@ -61,7 +61,7 @@ impl Site {
 
     /// The words that the three public reads show of the owner's profile
     /// with the handle of `words`, the search also by a word of the name.
-    async fn shown(&self, words: &Value) -> Vec<Value> {
+    async fn profile_shown(&self, words: &Value) -> Vec<Value> {
         let handle = text(&words["handle"]);
         let get = |path: String| self.setup.send(common::get(&path));
         let mut found = Vec::new();
@@ -98,22 +98,22 @@ async fn a_case_is_about_the_words_of_its_first_report(pool: PgPool) {
     let first = words("moss.eater", Some("Eats moss."));
     let second = words("moss.eater", Some("Eats ferns."));
     site.owner_says(&first).await;
-    let case_id = site.case().await;
+    let case_id = site.profile_case().await;
     assert_eq!(
-        site.read(&case_id).await,
+        site.read_profile_case(&case_id).await,
         (json!("shown"), first.clone(), first.clone())
     );
 
     // Other words are a case of their own, and the first words join theirs.
     site.owner_says(&second).await;
-    let changed = site.case().await;
+    let changed = site.profile_case().await;
     assert_ne!(changed, case_id);
     assert_eq!(
-        site.read(&case_id).await,
+        site.read_profile_case(&case_id).await,
         (json!("shown"), first.clone(), second.clone())
     );
     site.owner_says(&first).await;
-    let again = site.report(&site.reporter, &id(&site.owner)).await;
+    let again = site.report_profile(&site.reporter, &id(&site.owner)).await;
     assert_eq!(again.status, StatusCode::OK, "{:?}", again.body);
 
     // A removal of words the profile no longer has withholds nothing. Its
@@ -122,14 +122,14 @@ async fn a_case_is_about_the_words_of_its_first_report(pool: PgPool) {
         site.withholds(&changed, removed(&["bio"])).await,
         Value::Null
     );
-    assert_eq!(site.shown(&first).await, vec![first.clone(); 4]);
+    assert_eq!(site.profile_shown(&first).await, vec![first.clone(); 4]);
     let statements = site.own(&site.owner, "/moderation/statements").await;
     let statement = &statements["profile_statements"][0];
     assert_eq!(statement["case_id"], json!(changed));
     assert_eq!(statement["withheld_fields"], Value::Null);
     site.reverse(&site.owner, json!({"case_id": changed}), None)
         .await;
-    assert_eq!(site.shown(&first).await, vec![first.clone(); 4]);
+    assert_eq!(site.profile_shown(&first).await, vec![first.clone(); 4]);
     // The export holds it too, with nothing in what it withheld.
     let bundle = site.export(&site.owner).await;
     assert!(bundle.contains("removed_profile"), "{bundle}");
@@ -138,7 +138,7 @@ async fn a_case_is_about_the_words_of_its_first_report(pool: PgPool) {
     // It withholds what is still said, and each of two removals of one
     // handle stands on its own.
     site.owner_says(&second).await;
-    let again = site.case().await;
+    let again = site.profile_case().await;
     site.owner_says(&first).await;
     let both = removed(&["bio", "handle"]);
     assert_eq!(site.withholds(&again, both).await, json!(["handle"]));
@@ -146,10 +146,10 @@ async fn a_case_is_about_the_words_of_its_first_report(pool: PgPool) {
     assert_eq!(site.withholds(&case_id, handle).await, json!(["handle"]));
     site.reverse(&site.owner, json!({"case_id": again}), None)
         .await;
-    assert_eq!(site.shown(&first).await, Vec::<Value>::new());
+    assert_eq!(site.profile_shown(&first).await, Vec::<Value>::new());
     site.reverse(&site.owner, json!({"case_id": case_id}), None)
         .await;
-    assert_eq!(site.shown(&first).await, vec![first; 4]);
+    assert_eq!(site.profile_shown(&first).await, vec![first; 4]);
 }
 
 #[sqlx::test(migrations = false)]
@@ -161,8 +161,11 @@ async fn a_removed_profile_is_shown_to_its_owner_alone_until_they_take_another_h
     site.owner_says(&words("before", None)).await;
     let reported = words("moss.eater", Some("Eats moss."));
     site.owner_says(&reported).await;
-    assert_eq!(site.shown(&reported).await, vec![reported.clone(); 4]);
-    let case_id = site.case().await;
+    assert_eq!(
+        site.profile_shown(&reported).await,
+        vec![reported.clone(); 4]
+    );
+    let case_id = site.profile_case().await;
     let mut delisting = removed(&["handle"]);
     delisting["ground"] = json!("illegal");
     delisting["law"] = json!("Section 185 of the Criminal Code");
@@ -174,9 +177,9 @@ async fn a_removed_profile_is_shown_to_its_owner_alone_until_they_take_another_h
     let handle = removed(&["handle"]);
     assert_eq!(site.withholds(&case_id, handle).await, json!(["handle"]));
 
-    assert_eq!(site.shown(&reported).await, Vec::<Value>::new());
+    assert_eq!(site.profile_shown(&reported).await, Vec::<Value>::new());
     assert_eq!(
-        site.read(&case_id).await,
+        site.read_profile_case(&case_id).await,
         (json!("withheld"), reported.clone(), reported.clone())
     );
     assert_eq!(site.author_handle(&case_id).await, reported["handle"]);
@@ -209,7 +212,7 @@ async fn a_removed_profile_is_shown_to_its_owner_alone_until_they_take_another_h
     // The owner can save another field meanwhile, which tells no subscriber
     // of the handle.
     site.owner_says(&json!({"bio": "Eats ferns."})).await;
-    assert_eq!(site.shown(&reported).await, Vec::<Value>::new());
+    assert_eq!(site.profile_shown(&reported).await, Vec::<Value>::new());
     let told: Value = sqlx::query_scalar(
         "SELECT payload FROM ws_core.events WHERE topic = 'profiles.profile_updated'
          ORDER BY id DESC LIMIT 1",
@@ -236,14 +239,14 @@ async fn a_removed_profile_is_shown_to_its_owner_alone_until_they_take_another_h
         }
         site.owner_says(&other).await;
     }
-    assert_eq!(site.shown(&other).await, vec![other; 4]);
+    assert_eq!(site.profile_shown(&other).await, vec![other; 4]);
     let own = site.own(&site.owner, "/profiles/me").await;
     assert_eq!(own["removed_fields"], json!([]));
 
     // The case names the owner until they delete their account, before any
     // handler ran.
     assert_eq!(site.author_handle(&case_id).await, "fern.eater");
-    let open = site.case().await;
+    let open = site.profile_case().await;
     site.delete_account(&site.owner).await;
     assert_eq!(site.author_handle(&case_id).await, Value::Null);
     // Nobody could contest the decision, so the hub keeps nothing.
@@ -258,7 +261,7 @@ async fn a_reversal_shows_the_removed_words_only_while_the_owner_saved_no_others
     let site = Site::start(pool).await;
     let first = words("moss.eater", None);
     site.owner_says(&first).await;
-    let kept = site.case().await;
+    let kept = site.profile_case().await;
     let mut kept_with_fields = removed(&["handle"]);
     kept_with_fields["outcome"] = json!("no_action");
     kept_with_fields["ground"] = Value::Null;
@@ -287,7 +290,7 @@ async fn a_reversal_shows_the_removed_words_only_while_the_owner_saved_no_others
     let report = &reports["profile_reports"][0];
     assert_eq!(report["account"], json!(id(&site.owner)));
     let of = json!({"report_id": report["report_id"]});
-    let name = site.case().await;
+    let name = site.profile_case().await;
     site.decide(&name, removed(&["display_name"])).await;
     let path = site.contest(&site.reporter, of).await;
     let mut with = removal();
@@ -297,21 +300,21 @@ async fn a_reversal_shows_the_removed_words_only_while_the_owner_saved_no_others
     assert_eq!(refused["pointer"], "/removal/fields", "{refused}");
     with["fields"] = json!(["handle"]);
     let reversed = site.staff("POST", &path, Some(reversed(Some(with)))).await;
-    assert_eq!(site.shown(&first).await, Vec::<Value>::new());
+    assert_eq!(site.profile_shown(&first).await, Vec::<Value>::new());
     let of = json!({"case_id": reversed["removal_case_id"]});
     site.reverse(&site.owner, of, None).await;
     site.reverse(&site.owner, json!({"case_id": name}), None)
         .await;
-    assert_eq!(site.shown(&first).await, vec![first.clone(); 4]);
+    assert_eq!(site.profile_shown(&first).await, vec![first.clone(); 4]);
 
-    let case_id = site.case().await;
+    let case_id = site.profile_case().await;
     let handle = removed(&["handle"]);
     assert_eq!(site.withholds(&case_id, handle).await, json!(["handle"]));
     let other = words("fern.eater", None);
     site.owner_says(&other).await;
     site.reverse(&site.owner, json!({"case_id": case_id}), None)
         .await;
-    assert_eq!(site.shown(&other).await, vec![other.clone(); 4]);
+    assert_eq!(site.profile_shown(&other).await, vec![other.clone(); 4]);
     // The handle is the owner's to take back, as after a change.
     let own = site.own(&site.owner, "/profiles/me").await;
     assert_eq!(own["held_handles"][0]["handle"], "moss.eater");
@@ -325,12 +328,12 @@ async fn a_reversal_shows_the_removed_words_only_while_the_owner_saved_no_others
     // and no search finds it by the removed name.
     let reported = words("fern.eater", Some("Eats moss."));
     site.owner_says(&reported).await;
-    let case_id = site.case().await;
+    let case_id = site.profile_case().await;
     let both = removed(&["bio", "display_name", "bio"]);
     let withheld = json!(["display_name", "bio"]);
     assert_eq!(site.withholds(&case_id, both).await, withheld);
     let bare = json!({"handle": "fern.eater", "display_name": "fern.eater", "bio": null});
-    assert_eq!(site.shown(&other).await, vec![bare; 3]);
+    assert_eq!(site.profile_shown(&other).await, vec![bare; 3]);
     let log = site.staff("GET", "/staff/log", None).await;
     let entries = log["entries"].as_array().cloned().unwrap_or_default();
     let mut actions: Vec<String> = entries.iter().map(|e| text(&e["action"])).collect();
@@ -362,13 +365,13 @@ async fn a_reversal_shows_the_removed_words_only_while_the_owner_saved_no_others
     }
     site.owner_says(&json!({"bio": "Eats ferns."})).await;
     let half = json!({"handle": "fern.eater", "display_name": "fern.eater", "bio": "Eats ferns."});
-    assert_eq!(site.shown(&other).await, vec![half; 3]);
+    assert_eq!(site.profile_shown(&other).await, vec![half; 3]);
 
     // The reversal brings the name back, and keeps the owner's new bio.
     site.reverse(&site.owner, json!({"case_id": case_id}), None)
         .await;
     let back = words("fern.eater", Some("Eats ferns."));
-    assert_eq!(site.shown(&other).await, vec![back; 4]);
+    assert_eq!(site.profile_shown(&other).await, vec![back; 4]);
 }
 
 /// The payments module shows what these records say, and takes new words
@@ -402,16 +405,19 @@ async fn the_words_of_a_goal_are_removed_and_come_back_like_a_bio(pool: PgPool) 
     let bio = words("moss.eater", Some("Eats moss."));
     site.owner_says(&bio).await;
     assert_eq!(read().await, bed(false));
-    let hidden = site.case().await;
+    let hidden = site.profile_case().await;
     let same = (json!("shown"), bio.clone(), bio.clone());
-    assert_eq!(site.read(&hidden).await, same);
+    assert_eq!(site.read_profile_case(&hidden).await, same);
     assert_eq!(save(None, true).await, Ok(()));
     assert_eq!(read().await, bed(true));
 
     let goal = removed(&["goal"]);
-    let case_id = site.case().await;
+    let case_id = site.profile_case().await;
     assert_ne!(case_id, hidden);
-    assert_eq!(site.read(&case_id).await.1["goal"], "A moss bed.");
+    assert_eq!(
+        site.read_profile_case(&case_id).await.1["goal"],
+        "A moss bed."
+    );
     let withheld = site.withholds(&case_id, goal.clone()).await;
     assert_eq!(withheld, json!(["goal"]));
     assert_eq!(read().await, bed(false));
@@ -425,12 +431,18 @@ async fn the_words_of_a_goal_are_removed_and_come_back_like_a_bio(pool: PgPool) 
 
     // Staff read a hidden goal only while it says what was reported, and
     // then a removal catches it too. Other words are shown again.
-    let case_id = site.case().await;
+    let case_id = site.profile_case().await;
     assert_eq!(save(None, false).await, Ok(()));
-    assert_eq!(site.read(&case_id).await.2["goal"], "A moss bed.");
+    assert_eq!(
+        site.read_profile_case(&case_id).await.2["goal"],
+        "A moss bed."
+    );
     assert_eq!(site.withholds(&case_id, goal).await, json!(["goal"]));
     assert_eq!(save(Some("A fern bed."), false).await, Ok(()));
-    assert_eq!(site.read(&case_id).await.2["goal"], Value::Null);
+    assert_eq!(
+        site.read_profile_case(&case_id).await.2["goal"],
+        Value::Null
+    );
     assert_eq!(save(None, true).await, Ok(()));
     assert_eq!(read().await, Some(("A fern bed.".to_owned(), true)));
     let log = site.staff("GET", "/staff/log", None).await.to_string();
@@ -462,7 +474,7 @@ async fn the_links_the_title_and_the_legal_notice_of_a_profile_are_removed_and_c
         ["links", "title", "legal_notice"].map(|field| shown[field].clone())
     };
     site.owner_says(&words("moss.eater", None)).await;
-    let without = site.case().await;
+    let without = site.profile_case().await;
     let both = json!(["https://example.org/moss", "https://example.org/fern"]);
     let links = json!({"links": both});
     site.owner_says(&links).await;
@@ -475,10 +487,10 @@ async fn the_links_the_title_and_the_legal_notice_of_a_profile_are_removed_and_c
     let said = [both.clone(), json!("Moss taster"), notice.clone()];
     assert_eq!(shown().await, said);
 
-    let case_id = site.case().await;
+    let case_id = site.profile_case().await;
     assert_ne!(case_id, without);
     let lines = "https://example.org/moss\nhttps://example.org/fern";
-    let words = site.read(&case_id).await.1;
+    let words = site.read_profile_case(&case_id).await.1;
     assert_eq!(
         (&words["links"], &words["title"]),
         (&json!(lines), &said[1])
@@ -529,14 +541,14 @@ async fn the_links_the_title_and_the_legal_notice_of_a_profile_are_removed_and_c
 #[sqlx::test(migrations = false)]
 async fn a_report_answers_alike_for_every_account_that_shows_no_profile(pool: PgPool) {
     let site = Site::start(pool).await;
-    let expected = site.report(&site.reporter, &"0f".repeat(16)).await;
+    let expected = site.report_profile(&site.reporter, &"0f".repeat(16)).await;
     let expected = expected.assert_problem(StatusCode::NOT_FOUND);
     assert_eq!(expected["code"], "profile_not_found");
     let refused = |step: &'static str| {
         let expected = expected.clone();
         let site = &site;
         async move {
-            let reply = site.report(&site.reporter, &id(&site.owner)).await;
+            let reply = site.report_profile(&site.reporter, &id(&site.owner)).await;
             let problem = reply.assert_problem(StatusCode::NOT_FOUND);
             assert_eq!(problem, expected, "{step}");
         }
@@ -544,7 +556,7 @@ async fn a_report_answers_alike_for_every_account_that_shows_no_profile(pool: Pg
     refused("no profile").await;
     let reported = words("moss.eater", Some("Eats moss."));
     site.owner_says(&reported).await;
-    let case_id = site.case().await;
+    let case_id = site.profile_case().await;
     let all = removed(&["handle", "display_name", "bio"]);
     site.decide(&case_id, all).await;
     refused("withheld").await;
@@ -567,7 +579,11 @@ async fn a_report_answers_alike_for_every_account_that_shows_no_profile(pool: Pg
     site.delete_account(&site.owner).await;
     refused("deleted").await;
     let gone = (json!("gone"), Value::Null, Value::Null);
-    assert_eq!(site.read(&case_id).await, gone, "before any handler ran");
+    assert_eq!(
+        site.read_profile_case(&case_id).await,
+        gone,
+        "before any handler ran"
+    );
     site.run_outbox().await;
     let case: Value = sqlx::query_scalar("SELECT to_jsonb(c) FROM moderation.cases c")
         .fetch_one(site.setup.state.pool())

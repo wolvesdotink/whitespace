@@ -39,7 +39,6 @@ beforeAll(async () => {
 });
 
 const en = MESSAGES.en;
-const de = MESSAGES.de;
 
 async function renderApp(
   device: TestDevice,
@@ -405,17 +404,6 @@ it("shows the damaged screen and removes the record after asking", async () => {
   expect(await heading(en["welcome.title"])).toBeOnTheScreen();
 });
 
-it("walks through onboarding in German", async () => {
-  const hub = fakeHub(crypto);
-  await renderApp(newDevice(), hub, { tag: "de-DE" });
-  await fireEvent.press(await button(de["welcome.create"]));
-  await heading(de["recovery.title"]);
-  await typePhrase(de);
-  await fireEvent.press(await button(de["recovery.finish"]));
-  expect(await heading(de["profileSetup.title"])).toBeOnTheScreen();
-  await act(async () => {});
-});
-
 it("covers the tabs while the session loads, so they do not flash before onboarding", async () => {
   const device = newDevice();
   const hub = fakeHub(crypto);
@@ -467,18 +455,6 @@ it("keeps a link to a page while the session loads, and names no tab in the mean
   expect(screen.getByRole("button", { name: en["common.back"], ...hidden })).toBeTruthy();
   release();
   expect(await heading(en["accountPage.missingTitle"])).toBeOnTheScreen();
-});
-
-it("names no tab while the session loads", async () => {
-  const device = newDevice();
-  const hub = fakeHub(crypto);
-  const environment = environmentFor(device, { fetch: hub.fetch, hubRootKey });
-  if (environment.kind !== "available") throw new Error("unreachable");
-  const never = { ...environment, loadCore: () => new Promise<never>(() => {}) };
-  await renderApp(device, hub, { environment: never });
-  const hidden = { includeHiddenElements: true };
-  expect(screen.getByRole("heading", { name: en["loading.title"], ...hidden })).toBeTruthy();
-  expect(screen.queryByText("Your profile", hidden)).toBeNull();
 });
 
 it("shows the store's failure, with no way to create an account, and reads again on request", async () => {

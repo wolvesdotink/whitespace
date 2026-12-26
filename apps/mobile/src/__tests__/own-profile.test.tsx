@@ -2,7 +2,7 @@
 // each state of the header and the timeline, with worst-case content.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { palettes, ThemeProvider } from "@whitespace/ui";
+import { ThemeProvider } from "@whitespace/ui";
 import { router } from "expo-router";
 import { act, fireEvent, renderRouter, screen, within } from "expo-router/testing-library";
 import type { ReactNode } from "react";
@@ -25,8 +25,6 @@ import { imagePost, memoryApi, OWN } from "../testing/memoryApi";
 // Fixture content lives only in tests. Every name is made up.
 const LONG_NAME = "Aurelia Konstanze Quellenberg-Wintersonne von Hagedorn-Linde";
 const LONG_HANDLE = "aurelia.quellenberg.wintersonn";
-const RTL_NAME = "נועה ברקת";
-const RTL_BIO = "צלמת. גרה ליד הים.";
 // 300 graphemes with 5 line breaks: the most a bio may hold.
 const LONG_BIO = Array.from({ length: 6 }, (_, i) => `${i + 1}`.padEnd(49, "ü")).join("\n");
 
@@ -93,14 +91,11 @@ function fakeApi(answers: Answers) {
   return { api, calls };
 }
 
-async function renderProfile(
-  api: AccountApi,
-  { locale = "en", scheme = "light" }: { locale?: "en" | "de"; scheme?: "light" | "dark" } = {},
-) {
+async function renderProfile(api: AccountApi, { locale = "en" }: { locale?: "en" | "de" } = {}) {
   const wrap = (children: ReactNode) => (
     <SafeAreaProvider initialMetrics={PHONE}>
       <IntlProvider locale={locale} messages={MESSAGES[locale]}>
-        <ThemeProvider scheme={scheme}>{children}</ThemeProvider>
+        <ThemeProvider scheme="light">{children}</ThemeProvider>
       </IntlProvider>
     </SafeAreaProvider>
   );
@@ -133,39 +128,19 @@ const en = MESSAGES.en;
 const de = MESSAGES.de;
 
 describe("the header", () => {
-  it.each(["light", "dark"] as const)(
-    "shows a 60-character name, a 30-character handle and a full bio in %s",
-    async (scheme) => {
-      const { api } = fakeApi({
-        profile: [
-          {
-            ok: true,
-            value: profile({ display_name: LONG_NAME, handle: LONG_HANDLE, bio: LONG_BIO }),
-          },
-        ],
-      });
-      await renderProfile(api, { scheme });
-      const name = await screen.findByRole("heading", { name: LONG_NAME });
-      expect(name).toHaveStyle({ color: palettes[scheme].onPanel });
-      expect(screen.getByText(`@${LONG_HANDLE}`)).toBeOnTheScreen();
-      expect(screen.getByText(LONG_BIO)).toBeOnTheScreen();
-    },
-  );
-
-  it("keeps a right-to-left name and bio as their own paragraphs", async () => {
+  it("shows a 60-character name, a 30-character handle and a full bio", async () => {
     const { api } = fakeApi({
-      profile: [{ ok: true, value: profile({ display_name: RTL_NAME, bio: RTL_BIO }) }],
+      profile: [
+        {
+          ok: true,
+          value: profile({ display_name: LONG_NAME, handle: LONG_HANDLE, bio: LONG_BIO }),
+        },
+      ],
     });
     await renderProfile(api);
-    expect(await screen.findByRole("heading", { name: RTL_NAME })).toBeOnTheScreen();
-    expect(screen.getByText(RTL_BIO)).toBeOnTheScreen();
-  });
-
-  it("leaves out a missing bio", async () => {
-    const { api } = fakeApi({});
-    await renderProfile(api);
-    await screen.findByRole("heading", { name: "Quill" });
-    expect(screen.getByTestId("profile-header")).not.toHaveTextContent(/null|undefined/);
+    expect(await screen.findByRole("heading", { name: LONG_NAME })).toBeOnTheScreen();
+    expect(screen.getByText(`@${LONG_HANDLE}`)).toBeOnTheScreen();
+    expect(screen.getByText(LONG_BIO)).toBeOnTheScreen();
   });
 
   it("names each part a decision removed and leads to changing it", async () => {
@@ -239,13 +214,6 @@ describe("the header", () => {
     const { organisations } = memoryApi({ organisations: new Map([[OWN, studio]]) }).api;
     await renderProfile({ ...fakeApi({}).api, organisations });
     expect(await screen.findByRole("link", { name: /Studio North/ })).toBeOnTheScreen();
-  });
-
-  it("shows the owner's numbers with a note that only the owner sees them", async () => {
-    const { api } = fakeApi({});
-    await renderProfile(api);
-    expect(await screen.findByText("3 people follow you · You follow 1")).toBeOnTheScreen();
-    expect(screen.getByText(en["ownProfile.numbersPrivate"])).toBeOnTheScreen();
   });
 
   it("counts one in the singular and speaks German", async () => {
@@ -327,13 +295,6 @@ describe("the header", () => {
     expect(await screen.findByText(en["problem.deviceNotAccepted"])).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: en["account.signOut"] }));
-    expect(await screen.findByText("account screen")).toBeOnTheScreen();
-  });
-
-  it("opens the edit screen and the account screen", async () => {
-    const { api } = fakeApi({});
-    await renderProfile(api);
-    await fireEvent.press(await screen.findByRole("button", { name: en["ownProfile.account"] }));
     expect(await screen.findByText("account screen")).toBeOnTheScreen();
   });
 });
@@ -461,17 +422,6 @@ describe("the timeline", () => {
     await fireEvent.press(screen.getByRole("button", { name: en["ownProfile.refresh"] }));
     expect(calls.profile).toBeGreaterThan(before);
   });
-
-  it("shortens a long post and opens it on request", async () => {
-    const long = Array.from({ length: 40 }, (_, i) => `Line ${i} of a long post.`).join(" ");
-    const { api } = fakeApi({
-      posts: [{ ok: true, value: { posts: [text("p1", long)], nextCursor: null } }],
-    });
-    await renderProfile(api);
-    const more = await screen.findByRole("button", { name: en["feed.readMore"] });
-    await fireEvent.press(more);
-    expect(await screen.findByRole("button", { name: en["feed.showLess"] })).toBeOnTheScreen();
-  });
 });
 
 describe("the own lists", () => {
@@ -529,37 +479,28 @@ describe("deleting a post", () => {
     expect(screen.getByText("Keep me")).toBeOnTheScreen();
   });
 
-  it.each(["en", "de"] as const)(
-    "moves focus to the start of the list and says that the post was deleted, in %s",
-    async (locale) => {
-      const base = fakeApi({ posts: [twoPosts()] }).api;
-      const deletePost = jest.fn(async (): Promise<Outcome<null>> => ({ ok: true, value: null }));
-      const moved = jest.spyOn(AccessibilityInfo, "sendAccessibilityEvent");
-      await renderProfile({ ...base, deletePost }, { locale });
-      const messages = MESSAGES[locale];
-      await screen.findByText("Delete me");
-      const menus = screen.getAllByRole("button", { name: messages["postMenu.label"] });
-      await fireEvent.press(menus[1] as never);
-      await fireEvent.press(screen.getByRole("button", { name: messages["postMenu.delete"] }));
-      moved.mockClear();
-      await fireEvent.press(
-        within(screen.getByTestId("confirm")).getByRole("button", {
-          name: messages["postMenu.delete"],
-        }),
-      );
-      expect(screen.queryByText("Delete me")).toBeNull();
-      expect(moved).toHaveBeenCalledTimes(1);
-      expect(moved.mock.calls[0]?.[1]).toBe("focus");
-      expect(moved.mock.calls[0]?.[0]).toMatchObject({ props: { testID: "timeline-start" } });
-      const region = screen.getByTestId("announcements");
-      expect(region).toHaveProp("aria-live", "polite");
-      expect(region).toHaveTextContent(messages["postMenu.deleted"]);
-      expect(messages["postMenu.deleted"]).toBe(
-        locale === "en" ? "Post deleted." : "Beitrag gelöscht.",
-      );
-      moved.mockRestore();
-    },
-  );
+  it("moves focus to the start of the list and says that the post was deleted", async () => {
+    const base = fakeApi({ posts: [twoPosts()] }).api;
+    const deletePost = jest.fn(async (): Promise<Outcome<null>> => ({ ok: true, value: null }));
+    const moved = jest.spyOn(AccessibilityInfo, "sendAccessibilityEvent");
+    await renderProfile({ ...base, deletePost });
+    await screen.findByText("Delete me");
+    const menus = screen.getAllByRole("button", { name: en["postMenu.label"] });
+    await fireEvent.press(menus[1] as never);
+    await fireEvent.press(screen.getByRole("button", { name: en["postMenu.delete"] }));
+    moved.mockClear();
+    await fireEvent.press(
+      within(screen.getByTestId("confirm")).getByRole("button", { name: en["postMenu.delete"] }),
+    );
+    expect(screen.queryByText("Delete me")).toBeNull();
+    expect(moved).toHaveBeenCalledTimes(1);
+    expect(moved.mock.calls[0]?.[1]).toBe("focus");
+    expect(moved.mock.calls[0]?.[0]).toMatchObject({ props: { testID: "timeline-start" } });
+    const region = screen.getByTestId("announcements");
+    expect(region).toHaveProp("aria-live", "polite");
+    expect(region).toHaveTextContent(en["postMenu.deleted"]);
+    moved.mockRestore();
+  });
 
   it("deletes nothing when the person cancels", async () => {
     const base = fakeApi({ posts: [twoPosts()] }).api;

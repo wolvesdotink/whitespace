@@ -6,7 +6,7 @@ import { fireEvent, screen } from "@testing-library/react-native";
 import type { ReactElement } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Photo } from "../components/Photo";
-import { PHONE_METRICS, renderWithTheme, SETUPS } from "../test-utils";
+import { PHONE_METRICS, renderWithTheme } from "../test-utils";
 import { ThemeProvider } from "../theme/ThemeProvider";
 import { palettes, SURFACES } from "../tokens/colors";
 import { radius } from "../tokens/scale";
@@ -147,19 +147,17 @@ it("draws the blurhash over the dominant colour until the image is there, and ke
   expect(screen.getByTestId("p-bytes", hidden)).toBeTruthy();
 });
 
-describe.each(SETUPS)("in $scheme, $direction", (setup) => {
-  it.each([
-    ["no hints", undefined],
-    ["a malformed blurhash and colour", { blurhash: "not a hash", color: "red" }],
-  ])("fills the frame with a calm tone of its surface for %s", async (_, placeholder) => {
-    await renderWithTheme(
-      <Photo ratio={1} label="x" {...(placeholder !== undefined && { placeholder })} testID="p" />,
-      setup,
-    );
-    const hairline = palettes[setup.scheme][SURFACES.frame.hairline];
-    expect(screen.getByRole("img")).toHaveStyle({ backgroundColor: hairline });
-    expect(screen.queryByTestId("p-placeholder", hidden)).toBeNull();
-  });
+it.each([
+  ["no hints", undefined],
+  ["a malformed blurhash and colour", { blurhash: "not a hash", color: "red" }],
+])("fills the frame with a calm tone of its surface for %s", async (_, placeholder) => {
+  await renderWithTheme(
+    <Photo ratio={1} label="x" {...(placeholder !== undefined && { placeholder })} testID="p" />,
+    { scheme: "dark", direction: "rtl" },
+  );
+  const hairline = palettes.dark[SURFACES.frame.hairline];
+  expect(screen.getByRole("img")).toHaveStyle({ backgroundColor: hairline });
+  expect(screen.queryByTestId("p-placeholder", hidden)).toBeNull();
 });
 
 it("shows words and a way on in place of the image, with no hint or image behind them", async () => {

@@ -53,7 +53,7 @@ async function hold(page: Page): Promise<{ asked: string[]; release: () => void 
   return { asked, release };
 }
 
-test("a video story plays without sound, stops for a person, goes on to the next story, and is gone once deleted @desktop", async ({
+test("a video story plays without sound, stops for a person, goes on to the next story, and is gone once deleted", async ({
   page,
   stack,
   shoot,

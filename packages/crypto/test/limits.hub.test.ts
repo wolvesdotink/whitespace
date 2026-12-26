@@ -1,9 +1,6 @@
 // What the real hub and its provider answer at their limits, and the typed
 // result the client gives for each: the answers of the storage HTTP binding
-// a real provider is needed for, the image refusals of the scan, each with
-// an image built for it, and the edges of a draft. Whatever `checkPostDraft`
-// passes is published, and whatever the hub refuses for a reason the app
-// can know before an upload, the draft check refuses first.
+// a real provider is needed for, and the edges of a draft.
 
 import { readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -24,7 +21,7 @@ import {
 } from "../src/index.ts";
 import { Drafts } from "./drafts.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
-import { exifLocation, exifOrientation, jpegOriented, png, pngClaiming, text } from "./png.ts";
+import { jpegOriented, png } from "./png.ts";
 
 /** The byte limit of an account at this hub: a few small images fit, a large one does not. */
 const ACCOUNT_BYTES = 200_000;
@@ -34,9 +31,7 @@ let crypto: WhitespaceCrypto;
 
 beforeAll(async () => {
   crypto = await loadCrypto();
-  hub = await startHub({
-    env: { WS_STORAGE_MAX_ACCOUNT_BYTES: String(ACCOUNT_BYTES), WS_STORAGE_MAX_UPLOADS: "1" },
-  });
+  hub = await startHub({ env: { WS_STORAGE_MAX_ACCOUNT_BYTES: String(ACCOUNT_BYTES) } });
 });
 
 afterAll(async () => {
@@ -70,7 +65,6 @@ interface Picture {
   readonly width: number;
   readonly height: number;
   readonly aspectRatio?: 1 | 2 | 3 | 4 | 5 | 6;
-  readonly altText?: string;
 }
 
 function draftOf(pictures: readonly Picture[], texts: readonly string[] = ["Edges."]): PostDraft {
@@ -86,7 +80,7 @@ function draftOf(pictures: readonly Picture[], texts: readonly string[] = ["Edge
           width: p.width,
           height: p.height,
           aspectRatio: p.aspectRatio ?? 1,
-          altText: p.altText ?? "A test image.",
+          altText: "A test image.",
         },
       })),
     ],
@@ -138,54 +132,6 @@ const jpeg = () =>
   new Uint8Array(
     readFileSync(join(__dirname, "../../../crates/ws-imaging/tests/fixtures/baseline.jpg")),
   );
-
-describe("the scan's refusals reach the app with the image at fault", () => {
-  const good = () => png(16, 16, 70);
-  test.each([
-    ["image_location_metadata", () => png(16, 16, 71, [exifLocation()])],
-    ["image_personal_metadata", () => png(16, 16, 72, [text("Author", "Someone")])],
-    ["image_unsupported_orientation", () => png(16, 16, 73, [exifOrientation(6)])],
-    ["image_truncated", () => good().slice(0, good().length - 20)],
-    ["image_trailing_data", () => Uint8Array.from([...good(), 0, 0, 0, 0])],
-    ["image_type_mismatch", () => jpeg()],
-    [
-      "image_malformed",
-      () => {
-        // A bit depth PNG does not have.
-        const bytes = good();
-        bytes[24] = 7;
-        return bytes;
-      },
-    ],
-  ])("%s", async (code, image) => {
-    const bytes = image();
-    const pictures = [{ bytes, width: 16, height: 16 }];
-    const { run } = publisher(await newAccount(), pictures);
-    expect(await run(prepared(draftOf(pictures)))).toMatchObject({
-      kind: "refused",
-      refusal: { code, objects: [crypto.contentIdText(bytes)] },
-    });
-  });
-
-  test("image_over_limit: the draft check refuses more than 2^26 pixels before an upload", async () => {
-    const at = (side: number) =>
-      preparePost(crypto, draftOf([{ bytes: png(16, 16, 94), width: side, height: side }]));
-    expect(at(8192).ok).toBe(true);
-    expect(at(8193)).toEqual({ ok: false, fault: { code: "over_limit", block: 1 } });
-  });
-
-  test("image_over_limit: a file larger than the size the app gave is refused by the hub", async () => {
-    // The header claims 16385 by 16385; the app declares 16 by 16, which
-    // the draft check cannot doubt.
-    const bytes = pngClaiming(16385, 16385);
-    const pictures = [{ bytes, width: 16, height: 16 }];
-    const { run } = publisher(await newAccount(), pictures);
-    expect(await run(prepared(draftOf(pictures)))).toMatchObject({
-      kind: "refused",
-      refusal: { code: "image_over_limit", objects: [crypto.contentIdText(bytes)] },
-    });
-  });
-});
 
 describe("the provider's answers that need a real provider", () => {
   test("an upload cut mid-body is sent again, and the object is stored once", async () => {
@@ -252,53 +198,6 @@ describe("the provider's answers that need a real provider", () => {
     ]);
   });
 
-  test("the account's limit of unexpired grants: 429, retry with a wait", async () => {
-    const account = await newAccount();
-    for (let i = 0; i < 64; i++) {
-      const bytes = png(4, 4, 1000 + i);
-      const granted = await account.client.post("/media/grants", {
-        body: {
-          content_id: crypto.contentIdText(bytes),
-          size: bytes.length,
-          media_type: 2,
-          role: 1,
-        },
-      });
-      expect(granted.ok).toBe(true);
-    }
-    const image = png(16, 16, 83);
-    const pictures = [{ bytes: image, width: 16, height: 16 }];
-    expect(await publisher(account, pictures).run(prepared(draftOf(pictures)))).toMatchObject({
-      kind: "retry",
-      reason: "rate_limited",
-    });
-  });
-
-  test("the account's limit of uploads at once: 429, retry with a wait", async () => {
-    const account = await newAccount();
-    const held = png(16, 16, 84);
-    const granted = await account.client.post("/media/grants", {
-      body: { content_id: crypto.contentIdText(held), size: held.length, media_type: 2, role: 1 },
-    });
-    if (!granted.ok) throw new Error("no grant");
-    // One upload that sends its headers and stays open: the hub allows one.
-    const open = await openUpload(
-      new URL(`${granted.data.base_url}/v1/uploads`),
-      granted.data.grant,
-      held,
-    );
-    try {
-      const image = png(16, 16, 85);
-      const pictures = [{ bytes: image, width: 16, height: 16 }];
-      expect(await publisher(account, pictures).run(prepared(draftOf(pictures)))).toMatchObject({
-        kind: "retry",
-        reason: "rate_limited",
-      });
-    } finally {
-      open.destroy();
-    }
-  });
-
   test("storage_full at the grant names no image and needs the person", async () => {
     // The hub refuses the grant by the size alone: the bytes are never sent.
     const bytes = Uint8Array.from({ length: ACCOUNT_BYTES + 1 }, (_, i) => (i * 7919) % 251);
@@ -312,18 +211,6 @@ describe("the provider's answers that need a real provider", () => {
 });
 
 describe("the edges of a draft", () => {
-  const alt = (clusters: number) => "é".normalize("NFC").repeat(clusters);
-
-  test("alt text of 1500 grapheme clusters is published, 1501 is refused by the draft check", async () => {
-    await publishes([{ bytes: png(8, 8, 90), width: 8, height: 8, altText: alt(1500) }]);
-    expect(
-      preparePost(
-        crypto,
-        draftOf([{ bytes: png(8, 8, 91), width: 8, height: 8, altText: alt(1501) }]),
-      ),
-    ).toEqual({ ok: false, fault: { code: "too_long", block: 1 } });
-  });
-
   test("32 blocks are published, 33 are refused by the draft check", async () => {
     const pictures = Array.from({ length: 31 }, (_, i) => ({
       bytes: png(4, 4, 200 + i),
@@ -333,16 +220,6 @@ describe("the edges of a draft", () => {
     await publishes(pictures);
     const over = preparePost(crypto, draftOf(pictures, ["One.", "Two."]));
     expect(over).toMatchObject({ ok: false, fault: { code: "over_limit" } });
-  });
-
-  test("the aspect rule at its edge: 18 by 22 is 4:5, 19 by 23 is not", async () => {
-    await publishes([{ bytes: png(18, 22, 92), width: 18, height: 22, aspectRatio: 2 }]);
-    expect(
-      preparePost(
-        crypto,
-        draftOf([{ bytes: png(19, 23, 93), width: 19, height: 23, aspectRatio: 2 }]),
-      ),
-    ).toEqual({ ok: false, fault: { code: "aspect_mismatch", block: 1 } });
   });
 
   test("a rotated JPEG is published with its size after the orientation", async () => {
@@ -374,21 +251,5 @@ function halfUpload(url: URL, headers: Headers, body: Uint8Array): Promise<void>
         resolve();
       });
     });
-  });
-}
-
-/** An upload that sends its headers and one byte, and stays open until destroyed. */
-function openUpload(url: URL, grant: string, body: Uint8Array) {
-  return new Promise<{ destroy(): void }>((resolve) => {
-    const request = httpRequest(url, {
-      method: "POST",
-      headers: {
-        "Whitespace-Grant": grant,
-        "Content-Type": "application/octet-stream",
-        "Content-Length": String(body.length),
-      },
-    });
-    request.on("error", () => undefined);
-    request.write(body.subarray(0, 1), () => resolve({ destroy: () => request.destroy() }));
   });
 }

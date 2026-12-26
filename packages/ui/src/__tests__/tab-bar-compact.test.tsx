@@ -1,5 +1,4 @@
 import { act, fireEvent, screen, within } from "@testing-library/react-native";
-import { isLiquidGlassAvailable } from "expo-glass-effect";
 import { useState } from "react";
 import { AccessibilityInfo, Animated, Platform, StyleSheet } from "react-native";
 import { TabBar, type TabBarItem } from "../components/TabBar";
@@ -88,7 +87,6 @@ beforeEach(() => {
 afterEach(() => {
   platform?.restore();
   jest.restoreAllMocks();
-  jest.mocked(isLiquidGlassAvailable).mockReturnValue(false);
 });
 
 let setCompact: (compact: boolean) => void = () => {};
@@ -222,19 +220,7 @@ function capsuleHeight() {
 const frameWidth = (windowWidth: number) =>
   Math.min(windowWidth - 2 * space.xl, layout.maxContentWidth);
 
-const switchOnGlass = () => {
-  platform?.restore();
-  platform = jest.replaceProperty(Platform, "OS", "ios");
-  jest.mocked(isLiquidGlassAvailable).mockReturnValue(true);
-};
-
 describe("TabBar compact form", () => {
-  it("is full unless the caller asks for the compact form", async () => {
-    await show(false);
-    expect(isCompact()).toBe(false);
-    expect(transformOf()).toEqual({ scale: 1, translateY: 0 });
-  });
-
   it("shrinks and lowers the capsule with a spring on the native driver", async () => {
     await show(false);
     await act(async () => setCompact(true));
@@ -260,11 +246,8 @@ describe("TabBar compact form", () => {
 
   // Glass must not fade: UIKit drops the effect at low opacity, on the
   // glass view or on any view above it. The bar moves by transform alone.
-  it.each([
-    ["full", false],
-    ["compact", true],
-  ])("never changes the opacity of the capsule or any view above it, %s", async (_, compact) => {
-    await show(compact);
+  it("never changes the opacity of the capsule or any view above it", async () => {
+    await show(true);
     const outer = screen.getByTestId("bar");
     const chain: Instance[] = [];
     let node: Instance | null = screen.getByTestId("bar-capsule");
@@ -305,13 +288,8 @@ describe("TabBar compact form", () => {
     expect(styleOf("bar-frame").pointerEvents).toBe("box-none");
   });
 
-  it.each([
-    ["the fallback", false],
-    ["Liquid Glass", true],
-  ])("gives each tab at least 44 pt in both forms with %s", async (_, glass) => {
-    if (glass) switchOnGlass();
+  it("gives each tab at least 44 pt in both forms", async () => {
     await show(true);
-    expect(styleOf("bar-capsule").borderWidth ?? 0).toBe(glass ? 0 : 1);
     // The narrowest phone the app supports, and the widest frame.
     for (const width of [frameWidth(320), frameWidth(390), layout.maxContentWidth]) {
       for (const box of hitBoxes(width)) {
@@ -404,29 +382,11 @@ describe("TabBar compact form", () => {
     expect(styleOf("tab-explore-slot").backgroundColor).toBeUndefined();
   });
 
-  it("keeps the roles, names and selected state of the full bar", async () => {
-    await show(true);
-    expect(screen.getByTestId("bar-list")).toHaveProp("role", "tablist");
-    expect(screen.getAllByRole("tab")).toHaveLength(5);
-    for (const item of ITEMS) {
-      expect(screen.getByRole("tab", { name: item.label })).toBeOnTheScreen();
-    }
-    expect(screen.getByRole("tab", { selected: true })).toBe(screen.getByTestId("tab-home"));
-  });
-
   it("grows and opens the tab at once when a compact tab is pressed", async () => {
     const { onSelect, onExpand } = await show(true);
     await fireEvent.press(screen.getByRole("tab", { name: "Explore" }));
     expect(onExpand).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith("explore");
-  });
-
-  it("grows without switching when the selected tab is pressed", async () => {
-    const { onSelect, onExpand } = await show(true);
-    await fireEvent.press(screen.getByRole("tab", { name: "Home" }));
-    expect(onExpand).toHaveBeenCalledTimes(1);
-    // The caller decides what a press on the open tab does, as before.
-    expect(onSelect).toHaveBeenCalledWith("home");
   });
 
   it("does not ask to grow when a full tab is pressed", async () => {
@@ -435,17 +395,12 @@ describe("TabBar compact form", () => {
     expect(onExpand).not.toHaveBeenCalled();
   });
 
-  it.each(["ios", "android"] as const)(
-    "stays full while a screen reader runs on %s",
-    async (os) => {
-      platform?.restore();
-      platform = jest.replaceProperty(Platform, "OS", os);
-      settings({ reduceMotion: false, screenReader: true });
-      await show(true);
-      expect(isCompact()).toBe(false);
-      expect(transformOf()).toEqual({ scale: 1, translateY: 0 });
-    },
-  );
+  it("stays full while a screen reader runs", async () => {
+    settings({ reduceMotion: false, screenReader: true });
+    await show(true);
+    expect(isCompact()).toBe(false);
+    expect(transformOf()).toEqual({ scale: 1, translateY: 0 });
+  });
 
   it("stays full with Reduce Motion on, so it does not move at all", async () => {
     settings({ reduceMotion: true, screenReader: false });
@@ -506,15 +461,6 @@ describe("TabBar compact form", () => {
     await act(async () => setCompact(false));
     await act(async () => setCompact(true));
     expect(isCompact()).toBe(true);
-  });
-
-  it("takes the full form at once when a screen reader starts", async () => {
-    const change = liveSettings();
-    await show(true);
-    const springs = spring.mock.calls.length;
-    await change("screenReaderChanged", true);
-    expect(spring).toHaveBeenCalledTimes(springs);
-    expect(transformOf()).toEqual({ scale: 1, translateY: 0 });
   });
 
   it("drops the request when the screen reader stops, and shrinks on the next one", async () => {

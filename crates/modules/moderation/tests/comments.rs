@@ -1,6 +1,6 @@
 //! Reports, cases and complaints about comments.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{

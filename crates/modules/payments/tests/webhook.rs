@@ -1,6 +1,6 @@
 //! `POST /payments/webhook` against the provider double.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

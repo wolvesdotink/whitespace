@@ -1,6 +1,6 @@
 //! Reports without an account, and what their code reads.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{

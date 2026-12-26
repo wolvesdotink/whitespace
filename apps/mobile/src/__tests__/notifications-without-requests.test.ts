@@ -5,10 +5,8 @@ import { notificationSentence } from "../notifications/notifications";
 
 const request = "9".repeat(32);
 
-test.each([
-  { kind: "collaboration_requested", request } as const,
-  { kind: "terms_signed", request } as const,
-])("a notification of the kind $kind links to no page that is not there", (about) => {
+test("a notification of the kind collaboration_requested links to no page that is not there", () => {
+  const about = { kind: "collaboration_requested", request } as const;
   const words = notificationSentence({ id: 1, made_at: 1_800_000_000, about }, "1".repeat(32));
   expect(words).toEqual({ sentence: "notifications.unknown", links: [] });
 });

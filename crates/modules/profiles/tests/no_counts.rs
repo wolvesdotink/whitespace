@@ -14,7 +14,7 @@
 //! allowed where a comment says so, see [`INTERNAL_COUNT_MARKER`], and
 //! is listed in [`ALLOWED_INTERNAL_COUNTS`].
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

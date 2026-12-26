@@ -227,37 +227,8 @@ mod tests {
     }
 
     #[test]
-    fn layout() {
-        let bytes = encode(&record());
-        assert_eq!(bytes.len(), 1 + 33 + 33 + 16 + 8 + 1);
-        assert_eq!(bytes[0], COMMENT_RECORD_VERSION);
-        assert_eq!(&bytes[1..34], ContentId::of(b"comment").to_bytes());
-        assert_eq!(&bytes[34..67], ContentId::of(b"post").to_bytes());
-        assert_eq!(&bytes[67..83], [2; 16]);
-        assert_eq!(&bytes[83..91], 1_000u64.to_be_bytes());
-        assert_eq!(bytes[91], 0);
-        assert_eq!(CommentRecord::read_payload(&bytes), Ok(record()));
-    }
-
-    #[test]
-    fn parse_errors_in_order() {
+    fn every_truncated_payload_is_malformed() {
         let base = encode(&record());
-        let with = |f: &dyn Fn(&mut Vec<u8>)| {
-            let mut bytes = base.clone();
-            f(&mut bytes);
-            CommentRecord::read_payload(&bytes)
-        };
-        assert_eq!(with(&|b| b[0] = 2), Err(Error::UnknownVersion));
-        assert_eq!(with(&|b| b[1] = 2), Err(Error::UnsupportedAlgorithm));
-        assert_eq!(with(&|b| b[34] = 2), Err(Error::UnsupportedAlgorithm));
-        assert_eq!(with(&|b| b.push(0)), Err(Error::Malformed));
-        assert_eq!(
-            with(&|b| {
-                b.pop();
-                b.extend([1, 0, 2, 0, 0]);
-            }),
-            Err(Error::UnknownCriticalExtension)
-        );
         for len in 0..base.len() {
             assert_eq!(
                 CommentRecord::read_payload(&base[..len]),

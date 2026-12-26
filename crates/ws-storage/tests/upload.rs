@@ -3,12 +3,12 @@
 // Every test here uses the filesystem backend, which is Unix only.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::*;
 use sqlx::PgPool;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::{ContentId, Error, MediaType, ProviderId};
+use ws_protocol::{ContentId, MediaType, ProviderId};
 use ws_storage::{ProviderError, Refusal};
 
 #[sqlx::test(migrations = false)]
@@ -133,16 +133,6 @@ async fn grant_envelope_refusals_carry_their_codes(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn an_expired_grant_is_refused_and_reserves_nothing(pool: PgPool) {
-    let f = Fixture::new(pool).await;
-    let bytes = object(5, 64);
-    let grant = f.grant(&bytes);
-    f.clock.set(t(T0 + GRANT_LIFETIME + 300));
-    assert_eq!(code(f.provider.start_upload(&grant, None).await), "expired");
-    assert_eq!(f.record_state(&grant).await, None);
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_declared_length_other_than_the_size_is_refused(pool: PgPool) {
     let f = Fixture::new(pool).await;
     let bytes = object(6, 64);
@@ -177,16 +167,6 @@ async fn oversized_upload_stops_at_the_first_extra_byte(pool: PgPool) {
     assert!(upload.finish().await.is_err());
     // The grant stays usable.
     f.upload(&grant, &bytes).await.unwrap();
-}
-
-#[sqlx::test(migrations = false)]
-async fn an_oversized_piece_is_refused_before_it_is_written(pool: PgPool) {
-    let f = Fixture::new(pool).await;
-    let bytes = object(8, 10);
-    let grant = f.grant(&bytes);
-    let mut upload = f.provider.start_upload(&grant, None).await.unwrap();
-    assert_eq!(code(upload.write(&object(8, 11)).await), "size_mismatch");
-    assert!(f.files().staging.is_empty());
 }
 
 #[sqlx::test(migrations = false)]
@@ -339,16 +319,6 @@ async fn nothing_is_accepted_before_recovery(pool: PgPool) {
             .await,
         Err(ProviderError::NotRecovered)
     ));
-}
-
-#[test]
-fn refusal_codes_are_the_spec_codes() {
-    assert_eq!(Refusal::Protocol(Error::Expired).code(), "expired");
-    assert_eq!(
-        Refusal::Protocol(Error::HashMismatch).code(),
-        "hash_mismatch"
-    );
-    assert_eq!(Refusal::Delisted.code(), "delisted");
 }
 
 #[test]

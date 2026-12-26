@@ -1,7 +1,7 @@
 //! What a caller of the organisations routes sees of its organisations,
 //! and what an erased account leaves behind.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::StatusCode;

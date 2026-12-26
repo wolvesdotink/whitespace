@@ -2,7 +2,7 @@ import { expect, test } from "../fixtures";
 import { appReady, expectWelcome } from "../support/app";
 import { text } from "../support/messages";
 
-test("a first visit paints the shell, lifts the cover and shows the welcome screen @desktop", async ({
+test("a first visit paints the shell, lifts the cover and shows the welcome screen", async ({
   page,
   stack,
   requests,

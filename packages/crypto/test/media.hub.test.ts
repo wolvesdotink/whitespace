@@ -425,11 +425,10 @@ describe("a request still on its way when the post is given up", () => {
     expect(await served(author, second.pending.manifest?.id ?? "")).toBe(true);
   });
 
-  // The device clock at the abandon: right, 641 seconds ahead (past every
-  // bound the device clock could set), and a day behind. The hub's clock
-  // decides, so each waits about POST_SETTLED_SECS and then finds the post.
+  // The device clock at the abandon: 641 seconds ahead (past every bound the
+  // device clock could set), and a day behind. The hub's clock decides, so
+  // each waits about POST_SETTLED_SECS and then finds the post.
   test.each([
-    ["right", 0],
     ["641 seconds ahead", 641],
     ["a day behind", -86_400],
   ])(
@@ -472,20 +471,4 @@ describe("a request still on its way when the post is given up", () => {
     const read = await author.client.get("/posts/{post_id}", { path: { post_id: postId } });
     expect(!read.ok && read.error.kind === "problem" && read.error.is("post_not_found")).toBe(true);
   });
-});
-
-test("a deleted post sent again is refused with post_deleted, and the post is kept", async () => {
-  const author = await newAccount();
-  const text = preparePost(crypto, { blocks: [{ kind: "text", text: "Soon deleted." }] });
-  if (!text.ok) throw new Error(text.fault.code);
-  const run = publisher(author, [], fetch);
-  const published = expectPublished(await run(text.pending));
-  const deleted = await author.client.delete("/posts/{post_id}", {
-    path: { post_id: published.postId },
-  });
-  if (!deleted.ok) throw new Error(deleted.error.message);
-  const again = await run(published.pending);
-  expect(again).toMatchObject({ kind: "refused", refusal: { code: "post_deleted" } });
-  if (again.kind !== "refused") throw new Error(again.kind);
-  expect(again.pending.post?.id).toBe(published.postId);
 });

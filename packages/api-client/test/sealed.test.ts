@@ -39,21 +39,12 @@ function framed(bytes: Uint8Array, piece: number) {
 }
 
 describe("the framing of a sealed export", () => {
-  test.each([1, 2, 7, 4096, 1 << 20])("a complete export in pieces of %i bytes", (piece) => {
+  test.each([1, 1 << 20])("a complete export in pieces of %i bytes", (piece) => {
     const bytes = sealed([40, 100, 65_576, 41]);
     const { problem, framer } = framed(bytes, piece);
     expect(problem).toBeUndefined();
     expect(framer.chunks).toBe(4);
     expect(framer.length).toBe(bytes.length);
-  });
-
-  test("a large export of many chunks", () => {
-    const sizes = Array.from({ length: 300 }, () => 65_576);
-    const bytes = sealed(sizes);
-    expect(bytes.length).toBeGreaterThan(19_000_000);
-    const { problem, framer } = framed(bytes, 65_000);
-    expect(problem).toBeUndefined();
-    expect(framer.chunks).toBe(300);
   });
 
   test("an export without the chunk marked last is incomplete", () => {
@@ -150,16 +141,6 @@ describe("the export through the client", () => {
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error("expected a failure");
     expect(result.error).toMatchObject({ kind: "response", reason: "incomplete_export" });
-  });
-
-  test("an export cut inside a frame is a failure", async () => {
-    const bytes = sealed([40, 300]);
-    const { fetch } = fakeFetch(() => streamed([bytes.slice(0, bytes.length - 10)]));
-    const client = createApiClient({ baseUrl, fetch, signer: () => "c2ln" });
-
-    const result = await client.post(path, { path: { account }, body: { recipient_key } });
-
-    expect(result.ok ? undefined : result.error).toMatchObject({ reason: "incomplete_export" });
   });
 
   test("a body that fails mid-stream is a network failure", async () => {

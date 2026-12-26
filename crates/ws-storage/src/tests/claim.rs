@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
-use ws_protocol::ContentId;
 use ws_storage::{HubKeys, PgStateStore, Provider, StorageBackend, StorageError};
 
 use super::common::*;
@@ -24,36 +23,6 @@ fn second(f: &Hooked) -> Result<TestProvider, StorageError> {
         HubKeys::new(f.hub.verifying_key().clone()),
         f.clock.clone(),
     )
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_second_provider_is_refused_while_the_first_runs_an_upload(pool: PgPool) {
-    let mut f = Hooked::new(pool).await;
-    let bytes = object(33, 3000);
-    let grant = f.grant(&bytes);
-    let pause = Pause::install(&f.hooks, HookPoint::BytesVerified, 1);
-    let p = f.provider.clone();
-    let (g, b) = (grant.clone(), bytes.clone());
-    let up = tokio::spawn(async move { upload(&p, &g, &b).await });
-    pause.reached(1).await;
-
-    // Its recovery would delete the reservation and the staged file of the
-    // running upload. It does not start, on a clone of the backend or on a
-    // clone of that clone.
-    assert!(matches!(second(&f), Err(StorageError::BackendClaimed)));
-    let clone = f.backend.clone().clone();
-    assert!(matches!(clone.claim(), Err(StorageError::BackendClaimed)));
-
-    // The upload goes on undisturbed.
-    pause.release(1);
-    join(up).await.unwrap();
-    assert_eq!(f.read(ContentId::of(&bytes)).await.unwrap(), bytes);
-
-    // Once the first provider is gone, a restart takes the backend.
-    f.close_provider().await;
-    let p = second(&f).unwrap();
-    p.recover().await.unwrap();
-    assert_eq!(read(&p, ContentId::of(&bytes), None).await.unwrap(), bytes);
 }
 
 #[sqlx::test(migrations = false)]

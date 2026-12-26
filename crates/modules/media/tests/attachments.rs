@@ -1,7 +1,7 @@
 //! The sealed attachments of private messages, with a stand-in for the
 //! conversations and the hosted provider.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -212,10 +212,18 @@ async fn a_grant_has_limits(pool: PgPool) {
     let retry = world.ask(GROUP, object, MAX_ATTACHMENT_SIZE).await;
     retry.assert_status(StatusCode::OK);
     world.site.set_clock(START + 86_400).await;
-    for _ in 0..MAX_OPEN_GRANTS {
-        let reply = world.ask(GROUP, second, 100).await;
-        reply.assert_status(StatusCode::OK);
-    }
+    // All but one of the grants the account may hold open.
+    let open = "INSERT INTO media.grants (grant_id, account, device_key_id, provider_id,
+                    content_id, size, media_type, issued_at, expires_at)
+                SELECT substring(sha256(n::text::bytea) for 16), account, device_key_id,
+                    provider_id, content_id, size, media_type, $1, $1 + 9
+                FROM (SELECT * FROM media.grants LIMIT 1) g, generate_series(1, $2) AS n";
+    let open = sqlx::query(open)
+        .bind(i64::try_from(START + 86_400).expect("a time"))
+        .bind(MAX_OPEN_GRANTS - 1);
+    open.execute(&pool).await.expect("open grants");
+    let reply = world.ask(GROUP, second, 100).await;
+    reply.assert_status(StatusCode::OK);
     let refused = world.ask(GROUP, second, 100).await;
     refused.assert_refused(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
 }

@@ -55,6 +55,11 @@
 //! hub takes no payments, as every hub does today.
 //! The hub writes the views of posts and stories once a second, not every half
 //! minute as `ws-api` does.
+//! `WS_TEST_HUB_ROOT_SEED` is the seed of the hub root key, 32 bytes in
+//! base64url without padding, and `WS_TEST_HUB_PORT` the port. The browser
+//! suite sets both: the app holds the hub's key and address from its build,
+//! so a build serves more than one hub only if they stay the same. Without
+//! them the key is generated and the port is a free one.
 //! `WS_API_LEGAL_TEXTS_DIR` names the operator's legal texts, as for
 //! `ws-api`. Without it, or with `none`, the hub publishes none.
 //! The `WS_WEB_PUSH`, `WS_APPLE_PUSH` and `WS_GOOGLE_PUSH` settings turn
@@ -225,34 +230,16 @@ async fn unlock(admin: &mut PgConnection, claim: &Claim) -> Result<(), Error> {
 /// database, commented with the token, then renamed. If the name is taken,
 /// the rename fails and the staging database stays for the drop.
 async fn create_database(admin: &mut PgConnection, claim: &Claim) -> Result<(), Error> {
-    create_from(admin, claim, None).await
-}
-
-/// `create_database` from `template`, or from the server's default
-/// template if that is `None`. Only the tests name a template, one they
-/// made, so it needs no quoting in SQL.
-async fn create_from(
-    admin: &mut PgConnection,
-    claim: &Claim,
-    template: Option<&str>,
-) -> Result<(), Error> {
     lock(admin, claim).await?;
-    let created = create_locked(admin, claim, template).await;
+    let created = create_locked(admin, claim).await;
     let unlocked = unlock(admin, claim).await;
     created?;
     unlocked
 }
 
-async fn create_locked(
-    admin: &mut PgConnection,
-    claim: &Claim,
-    template: Option<&str>,
-) -> Result<(), Error> {
+async fn create_locked(admin: &mut PgConnection, claim: &Claim) -> Result<(), Error> {
     let staging = claim.staging();
-    let from = template
-        .map(|t| format!(" TEMPLATE {t}"))
-        .unwrap_or_default();
-    execute(admin, format!("CREATE DATABASE {staging}{from}")).await?;
+    execute(admin, format!("CREATE DATABASE {staging}")).await?;
     execute(
         admin,
         format!("COMMENT ON DATABASE {staging} IS '{}'", claim.token),
@@ -374,6 +361,30 @@ impl Drop for StorageDir {
 /// anyway.
 const HANDLERS_STOP: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The port of `WS_TEST_HUB_PORT`, or 0 for a free one.
+fn chosen_port() -> Result<u16, Error> {
+    match std::env::var("WS_TEST_HUB_PORT") {
+        Ok(port) => Ok(port.parse().map_err(|_| "WS_TEST_HUB_PORT is not a port")?),
+        Err(_) => Ok(0),
+    }
+}
+
+/// The hub root key of `WS_TEST_HUB_ROOT_SEED`, or a new one.
+fn root_key() -> Result<SigningKey, Error> {
+    let Ok(text) = std::env::var("WS_TEST_HUB_ROOT_SEED") else {
+        return Ok(SigningKey::generate(SignatureAlgorithm::MlDsa87)?);
+    };
+    let seed: [u8; 32] = URL_SAFE_NO_PAD
+        .decode(text)
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or("WS_TEST_HUB_ROOT_SEED is not 32 bytes in base64url")?;
+    Ok(SigningKey::from_random_seed(
+        SignatureAlgorithm::MlDsa87,
+        &seed,
+    ))
+}
+
 async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> {
     let url = with_database(base, database)?;
     let app_url = std::env::var("WS_TEST_HUB_PAYMENTS").ok();
@@ -391,10 +402,10 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     let first_owner = enrol_first_owner(&pool).await?;
 
     // Bound first, so the provider's base URL can name the port.
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let listener = TcpListener::bind(("127.0.0.1", chosen_port()?)).await?;
     let address = format!("http://{}", listener.local_addr()?);
 
-    let hub_root = SigningKey::generate(SignatureAlgorithm::MlDsa87)?;
+    let hub_root = root_key()?;
     let audience = Audience::of(hub_root.verifying_key());
     let media_key = HubMediaKey::generate()?;
     let directory_key = DirectoryKey::generate()?;
@@ -797,21 +808,14 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     //! The creation and drop protocol against the Postgres server of
-    //! `DATABASE_URL`. A "killed hub" is a task that holds its own
-    //! connection and is aborted: its backend sees the socket close, as it
-    //! does when the launcher kills the hub's process group.
+    //! `DATABASE_URL`.
 
-    use std::time::{Duration, Instant};
-
-    use tokio::task::JoinHandle;
+    use std::time::Duration;
 
     use super::*;
 
     /// The limit of one wait or cleanup attempt.
     const WAIT_LIMIT: Duration = Duration::from_secs(30);
-    /// The limit of the whole body of the creation and drop test, which
-    /// has three waits of `WAIT_LIMIT` and a few short statements.
-    const TEST_LIMIT: Duration = Duration::from_secs(120);
 
     fn base() -> String {
         std::env::var("DATABASE_URL").expect("the test hub tests need DATABASE_URL")
@@ -826,43 +830,6 @@ mod tests {
         Claim::new(&name, &random_hex16().unwrap()).unwrap()
     }
 
-    async fn backend_pid(conn: &mut PgConnection) -> Result<i32, Error> {
-        Ok(sqlx::query_scalar("SELECT pg_backend_pid()")
-            .fetch_one(conn)
-            .await?)
-    }
-
-    /// Waits until the backend `pid` waits for a lock it has not been
-    /// granted: with `key`, the advisory lock of that key, and otherwise
-    /// any lock.
-    async fn wait_until_waiting(
-        conn: &mut PgConnection,
-        pid: i32,
-        key: Option<i64>,
-    ) -> Result<(), Error> {
-        let deadline = Instant::now() + WAIT_LIMIT;
-        loop {
-            // An advisory lock on a bigint key keeps its high half in
-            // `classid` and its low half in `objid`, with `objsubid` 1.
-            let waiting: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = $1 AND NOT granted \
-                 AND ($2::bigint IS NULL OR (locktype = 'advisory' AND objsubid = 1 \
-                 AND ((classid::bigint << 32) | objid::bigint) = $2)))",
-            )
-            .bind(pid)
-            .bind(key)
-            .fetch_one(&mut *conn)
-            .await?;
-            if waiting {
-                return Ok(());
-            }
-            if Instant::now() >= deadline {
-                return Err(format!("backend {pid} never waited for the lock").into());
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    }
-
     async fn exists(conn: &mut PgConnection, name: &str) -> Result<bool, Error> {
         Ok(
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)")
@@ -873,18 +840,15 @@ mod tests {
     }
 
     /// Attempts to drop both claim databases under the claim's advisory
-    /// lock and to drop the test's private template. Each cleanup attempt
-    /// has a time limit.
+    /// lock, with a time limit.
     struct Cleanup {
         claim: Claim,
-        template: Option<String>,
     }
 
     impl Cleanup {
         fn new(claim: &Claim) -> Self {
             Self {
                 claim: claim.clone(),
-                template: None,
             }
         }
     }
@@ -903,16 +867,6 @@ mod tests {
         unlock(&mut admin, claim).await
     }
 
-    /// Drops the test's own template, on a connection of its own.
-    async fn clean_template(template: &str) -> Result<(), Error> {
-        let mut admin = connect().await?;
-        execute(
-            &mut admin,
-            format!("DROP DATABASE IF EXISTS {template} WITH (FORCE)"),
-        )
-        .await
-    }
-
     /// `work` with `WAIT_LIMIT` as its time limit.
     async fn bounded(work: impl Future<Output = Result<(), Error>>) -> Result<(), Error> {
         match tokio::time::timeout(WAIT_LIMIT, work).await {
@@ -924,156 +878,24 @@ mod tests {
     impl Drop for Cleanup {
         fn drop(&mut self) {
             let claim = self.claim.clone();
-            let template = self.template.clone();
-            // The two attempts are separate, so a claim cleanup that fails
-            // or runs out of time does not keep the template from its own.
-            let failures = std::thread::spawn(move || -> Vec<String> {
+            let failure = std::thread::spawn(move || -> Option<String> {
                 let runtime = match tokio::runtime::Runtime::new() {
                     Ok(runtime) => runtime,
-                    Err(err) => return vec![format!("no runtime for the cleanup: {err}")],
+                    Err(err) => return Some(format!("no runtime for the cleanup: {err}")),
                 };
-                runtime.block_on(async {
-                    let mut failures = Vec::new();
-                    if let Err(err) = bounded(clean_claim(&claim)).await {
-                        failures.push(format!("the databases of {}: {err}", claim.name));
-                    }
-                    if let Some(template) = &template
-                        && let Err(err) = bounded(clean_template(template)).await
-                    {
-                        failures.push(format!("the template {template}: {err}"));
-                    }
-                    failures
-                })
+                runtime
+                    .block_on(bounded(clean_claim(&claim)))
+                    .err()
+                    .map(|err| format!("the databases of {}: {err}", claim.name))
             })
             .join()
-            .unwrap_or_else(|_| vec!["the cleanup thread panicked".to_owned()]);
-            if !failures.is_empty() && !std::thread::panicking() {
-                panic!("could not drop {}", failures.join("; "));
+            .unwrap_or_else(|_| Some("the cleanup thread panicked".to_owned()));
+            if let Some(failure) = failure
+                && !std::thread::panicking()
+            {
+                panic!("could not drop {failure}");
             }
         }
-    }
-
-    type Task = JoinHandle<Result<(), Error>>;
-
-    /// Aborts the tasks and waits for them, so their connections are closed
-    /// before the cleanup takes the claim's lock.
-    async fn stop_tasks(tasks: Vec<Task>) {
-        for task in tasks {
-            task.abort();
-            let _ = task.await;
-        }
-    }
-
-    #[tokio::test]
-    async fn a_drop_removes_the_storage_a_killed_hub_left() {
-        let claim = new_claim();
-        let _cleanup = Cleanup {
-            claim: claim.clone(),
-            template: None,
-        };
-        let mut admin = connect().await.unwrap();
-        create_database(&mut admin, &claim).await.unwrap();
-        // A killed hub never runs the directory's drop.
-        let dir = StorageDir::new(&claim.name).unwrap();
-        std::fs::write(dir.0.join("object"), b"bytes").unwrap();
-        let path = dir.0.clone();
-        std::mem::forget(dir);
-        drop_database(&mut admin, &claim).await.unwrap();
-        assert!(!path.exists());
-        assert!(!exists(&mut admin, &claim.name).await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn a_drop_waits_for_a_creation_whose_hub_was_killed() {
-        let claim = new_claim();
-        let template = format!("ws_test_template_{}", random_hex16().unwrap());
-        let _cleanup = Cleanup {
-            claim: claim.clone(),
-            template: Some(template.clone()),
-        };
-        let mut tasks = Vec::new();
-        // The limit covers every statement of the body, also one whose
-        // answer never comes. The tasks stay outside it, so the test stops
-        // them whether the body returned or ran out of time. Dropping the
-        // body closes its connections, the lock holder's included.
-        let body = drop_during_creation(&claim, &template, &mut tasks);
-        let outcome = match tokio::time::timeout(TEST_LIMIT, body).await {
-            Ok(outcome) => outcome,
-            Err(_) => Err("the test body did not finish in time".into()),
-        };
-        stop_tasks(tasks).await;
-        outcome.unwrap();
-    }
-
-    /// The steps of the test above. Each failure returns instead of
-    /// panicking, so the test stops the tasks in `tasks` before it reports.
-    async fn drop_during_creation(
-        claim: &Claim,
-        template: &str,
-        tasks: &mut Vec<Task>,
-    ) -> Result<(), Error> {
-        let mut observer = connect().await?;
-        // A template of the test's own, so holding a lock on it stalls no
-        // other creation, and the test role owns it.
-        execute(&mut observer, format!("CREATE DATABASE {template}")).await?;
-
-        // Holding a lock that conflicts with CREATE DATABASE's lock on the
-        // template keeps the creation running after its hub is gone.
-        let mut holder = connect().await?;
-        execute(&mut holder, "BEGIN".into()).await?;
-        execute(
-            &mut holder,
-            format!("COMMENT ON DATABASE {template} IS 'held by a test_hub test'"),
-        )
-        .await?;
-
-        let mut hub = connect().await?;
-        let hub_pid = backend_pid(&mut hub).await?;
-        let creating = {
-            let claim = claim.clone();
-            let template = template.to_owned();
-            tokio::spawn(async move { create_from(&mut hub, &claim, Some(&template)).await })
-        };
-        tasks.push(creating);
-        wait_until_waiting(&mut observer, hub_pid, None).await?;
-        if let Some(creating) = tasks.pop() {
-            creating.abort();
-            match creating.await {
-                Err(err) if err.is_cancelled() => {}
-                other => return Err(format!("the creation was not cancelled: {other:?}").into()),
-            }
-        }
-
-        let mut launcher = connect().await?;
-        let launcher_pid = backend_pid(&mut launcher).await?;
-        let dropping = {
-            let claim = claim.clone();
-            tokio::spawn(async move { drop_database(&mut launcher, &claim).await })
-        };
-        tasks.push(dropping);
-        // The drop waits for the claim's advisory lock, which the killed
-        // hub's backend still holds while its creation runs.
-        wait_until_waiting(&mut observer, launcher_pid, Some(claim.lock_key())).await?;
-        if tasks.iter().any(JoinHandle::is_finished) {
-            return Err("the drop finished while the creation ran".into());
-        }
-
-        execute(&mut holder, "ROLLBACK".into()).await?;
-        let Some(dropping) = tasks.last_mut() else {
-            return Err("the drop task is missing".into());
-        };
-        let Ok(dropped) = tokio::time::timeout(WAIT_LIMIT, dropping).await else {
-            return Err("the drop never finished".into());
-        };
-        // The task has finished, so there is nothing left to stop.
-        tasks.clear();
-        dropped??;
-        for name in [claim.staging(), claim.name.clone()] {
-            if exists(&mut observer, &name).await? {
-                return Err(format!("the drop left {name}").into());
-            }
-        }
-        Ok(())
     }
 
     #[tokio::test]

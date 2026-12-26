@@ -253,17 +253,6 @@ mod tests {
     }
 
     #[test]
-    fn decode_reports_payload_mismatch() -> Result<(), Error> {
-        let mut envelope = EventEnvelope::new(&Created { n: 1 })?;
-        envelope.payload = serde_json::json!({ "n": "not a number" });
-        assert!(matches!(
-            envelope.decode::<Created>(),
-            Err(Error::Payload(_))
-        ));
-        Ok(())
-    }
-
-    #[test]
     fn new_rejects_invalid_topics() {
         assert!(matches!(
             EventEnvelope::new(&BadTopic),

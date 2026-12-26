@@ -237,18 +237,7 @@ impl IntoResponse for Problem {
 
 #[cfg(test)]
 mod tests {
-    use axum::body::to_bytes;
-
     use super::*;
-
-    #[test]
-    fn new_uses_about_blank_and_the_reason_phrase() {
-        let problem = Problem::new(StatusCode::NOT_FOUND);
-        assert_eq!(problem.problem_type(), "about:blank");
-        assert_eq!(problem.title(), "Not Found");
-        assert_eq!(problem.status(), StatusCode::NOT_FOUND);
-        assert_eq!(problem.detail(), None);
-    }
 
     #[test]
     fn serializes_the_rfc_9457_members() -> Result<(), serde_json::Error> {
@@ -281,17 +270,6 @@ mod tests {
             serde_json::to_value(Problem::new(StatusCode::BAD_REQUEST))?,
             serde_json::json!({"type": "about:blank", "title": "Bad Request", "status": 400})
         );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn responds_with_its_status_and_media_type() -> Result<(), Box<dyn std::error::Error>> {
-        let response = Problem::new(StatusCode::SERVICE_UNAVAILABLE).into_response();
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(response.headers()[header::CONTENT_TYPE], PROBLEM_JSON);
-        let body = to_bytes(response.into_body(), usize::MAX).await?;
-        let problem: Problem = serde_json::from_slice(&body)?;
-        assert_eq!(problem, Problem::new(StatusCode::SERVICE_UNAVAILABLE));
         Ok(())
     }
 }

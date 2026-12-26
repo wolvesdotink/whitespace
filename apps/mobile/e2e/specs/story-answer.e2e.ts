@@ -41,7 +41,7 @@ async function openAnswer(page: Page, handle: string, name: string): Promise<voi
   await expect(page.getByTestId("message-text")).toBeFocused();
 }
 
-test("a reader answers a story, its author reads which one, and no request names it @desktop", async ({
+test("a reader answers a story, its author reads which one, and no request names it", async ({
   page,
   newContext,
   shoot,
@@ -72,16 +72,27 @@ test("a reader answers a story, its author reads which one, and no request names
   await field.fill("Where was that?");
   await checkScreen(page, "answer to a story");
   await shoot(page, "answer to a story");
+  // At 200 percent zoom the field and its buttons can still be reached.
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 195, height: 390 });
+  await checkScreen(page, "answer to a story at 200 percent");
+  await button(page, text("messages.send")).scrollIntoViewIfNeeded();
+  await expect(button(page, text("messages.send"))).toBeInViewport({ ratio: 1 });
+  await shoot(page, "answer to a story at 200 percent");
+  if (size !== null) await page.setViewportSize(size);
   await button(page, text("messages.send")).click();
   await expect(page.getByTestId("not-reachable")).toBeVisible();
   await expect(field).toHaveValue("Where was that?");
   await openApp(ada.page, "/your-messages");
   await expect(ada.page.getByText(text("messages.emptyTitle"))).toBeVisible();
 
-  // The answer of the hub gets lost: the next look sends the same message.
-  let lost = 0;
+  // The hub's answers get lost until the page has said so: a look the app takes
+  // by itself may send the message before the look of the button does.
+  let tries = 0;
+  let losing = true;
   await page.route("**/messaging/groups/*/messages", async (route) => {
-    if (lost++ > 0) return route.continue();
+    tries += 1;
+    if (!losing) return route.continue();
     await route.fetch();
     await route.abort("connectionreset");
   });
@@ -90,11 +101,12 @@ test("a reader answers a story, its author reads which one, and no request names
   await expect(said).toBeFocused();
   await expect(said).toHaveText(text("stories.answerWaiting", { name: isolated("Ada Author") }));
   await shoot(page, "answer written down");
+  losing = false;
   await page.getByRole("link", { name: text("messages.title"), exact: true }).click();
   const message = page.getByTestId("message");
   await expect(message).toContainText("Sent.");
   await expect(message.getByTestId("answered-story")).toContainText(WORDS);
-  expect(lost).toBe(2);
+  expect(tries).toBeGreaterThan(1);
 
   // Ada reads it once, with her story, and no longer which one when it is gone.
   await openAccountPage(ada.page, vera.handle);
@@ -117,26 +129,4 @@ test("a reader answers a story, its author reads which one, and no request names
   await expect(answer).toContainText(text("messages.story"));
   await expect(answer.getByTestId("answered-story")).toHaveCount(0);
   expect(named).toEqual([]);
-});
-
-test("at 200 percent zoom the field to answer a story and its buttons can be reached", async ({
-  page,
-  newContext,
-  shoot,
-}) => {
-  await signedInAccount(page, newProfile("Vera Viewer"));
-  const ada = await secondAccount(newContext, newProfile("Ada Author"));
-  for (const one of [page, ada.page]) await one.emulateMedia({ reducedMotion: "reduce" });
-  await openProfile(ada.page);
-  await button(ada.page, text("ownProfile.newStory")).click();
-  await ada.page.getByTestId("story-text").fill(WORDS);
-  await button(ada.page, text("storyWriter.publish")).click();
-  await expect(ada.page.getByTestId("story")).toContainText(WORDS);
-  await openAnswer(page, ada.profile.handle, ada.profile.name);
-  await page.setViewportSize({ width: 195, height: 390 });
-  await page.getByTestId("message-text").fill("Where was that?");
-  await checkScreen(page, "answer to a story at 200 percent");
-  await button(page, text("messages.send")).scrollIntoViewIfNeeded();
-  await expect(button(page, text("messages.send"))).toBeInViewport({ ratio: 1 });
-  await shoot(page, "answer to a story at 200 percent");
 });

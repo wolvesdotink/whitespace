@@ -19,7 +19,7 @@ import { text } from "../support/messages";
 
 test.use({ pages: true });
 
-test("an author writes a post, puts it into a private project, after reading who sees it there, and takes it out @desktop", async ({
+test("an author writes a post, puts it into a private project, after reading who sees it there, and takes it out", async ({
   page,
   shoot,
 }) => {

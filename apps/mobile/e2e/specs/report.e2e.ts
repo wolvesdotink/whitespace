@@ -60,7 +60,12 @@ test("a person reports a post as illegal and reads the confirmation, which a sec
   const author = await secondAccount(newContext, newProfile("Ada Author"));
   await writePost(author.page, BODY);
   await signedInAccount(page);
+  // The last request of the page itself: the likes of its posts.
+  const likes = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/social/post-likes",
+  );
   await openAccountPage(page, author.profile.handle);
+  await likes;
 
   // The link names whose post it reports, and opening the form sends nothing.
   const sent = recordHubRequests(page);
@@ -172,7 +177,7 @@ test("a person reports a post as illegal and reads the confirmation, which a sec
   );
 });
 
-test("a person reports the story on screen, comes back to it, and reads its removal @desktop", async ({
+test("a person reports the story on screen, comes back to it, and reads its removal", async ({
   page,
   stack,
   ownerKey,

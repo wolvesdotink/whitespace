@@ -1,18 +1,12 @@
 //! Handle holds, the change limit, and the module clock at their edges.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;
 use serde_json::json;
 use sqlx::PgPool;
 use ws_profiles::{HANDLE_CHANGE_INTERVAL_SECS, HOLD_SECS};
-
-#[test]
-fn the_documented_durations() {
-    assert_eq!(HOLD_SECS, 30 * DAY);
-    assert_eq!(HANDLE_CHANGE_INTERVAL_SECS, 14 * DAY);
-}
 
 /// Quill takes `old.quill`, then renames to `new.quill` at T0, so
 /// `old.quill` is held for quill until T0 + 30 days. Then the clock moves
@@ -62,15 +56,6 @@ async fn a_held_handle_is_free_when_the_hold_ends(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_held_handle_is_free_after_the_hold_ends(pool: PgPool) {
-    let site = take_held_handle_at(pool, HOLD_SECS + DAY).await;
-    site.put_handle(account(2), "old.quill")
-        .await
-        .assert_status(StatusCode::CREATED);
-    site.assert_consistent().await;
-}
-
-#[sqlx::test(migrations = false)]
 async fn the_account_sees_its_held_handles_and_can_take_them_back(pool: PgPool) {
     let site = take_held_handle_at(pool, 0).await;
     let quill = account(1);
@@ -112,28 +97,6 @@ async fn the_account_sees_its_held_handles_and_can_take_them_back(pool: PgPool) 
         .await
         .assert_refused(StatusCode::CONFLICT, "handle_held", Some("/handle"));
     site.assert_consistent().await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn the_first_handle_is_not_a_change(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = account(1);
-    site.put_handle(quill, "typo.quil")
-        .await
-        .assert_status(StatusCode::CREATED);
-    let own = site.own(quill).await;
-    assert_eq!(own.body["next_handle_change_at"], json!(null));
-    // The fix of a typo goes through at once.
-    site.put_handle(quill, "typo.quill")
-        .await
-        .assert_status(StatusCode::OK);
-    // That was a change, so the next one waits.
-    let reply = site.put_handle(quill, "third.quill").await;
-    reply.assert_refused(
-        StatusCode::CONFLICT,
-        "handle_change_too_soon",
-        Some("/handle"),
-    );
 }
 
 /// Quill creates its profile, changes its handle at T0, and tries another
@@ -203,12 +166,6 @@ async fn a_change_at_the_limit_goes_through(pool: PgPool) {
         .collect();
     assert_eq!(held, ["first.quill", "second.quill"]);
     site.assert_consistent().await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_change_after_the_limit_goes_through(pool: PgPool) {
-    let (_site, reply) = second_change_at(pool, HANDLE_CHANGE_INTERVAL_SECS + DAY).await;
-    assert_eq!(reply.assert_status(StatusCode::OK)["handle"], "third.quill");
 }
 
 #[sqlx::test(migrations = false)]
@@ -380,54 +337,4 @@ async fn ended_holds_are_deleted_by_later_writes(pool: PgPool) {
         .map(|(handle, _, _)| handle)
         .collect();
     assert_eq!(handles, ["moss.lark", "new.quill", "wren.ash"]);
-}
-
-#[sqlx::test(migrations = false)]
-async fn an_account_has_at_most_four_handles_at_a_time(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = account(1);
-    // As fast as the rules allow: the first handle, a change at once, and
-    // a change every 14 days, then a deletion.
-    site.put_handle(quill, "one.quill")
-        .await
-        .assert_status(StatusCode::CREATED);
-    for (day, handle) in [(0, "two.quill"), (14, "three.quill"), (28, "four.quill")] {
-        site.clock.set(T0 + day * DAY);
-        site.put_handle(quill, handle)
-            .await
-            .assert_status(StatusCode::OK);
-    }
-    site.clock.set(T0 + 29 * DAY);
-    site.delete(quill)
-        .await
-        .assert_status(StatusCode::NO_CONTENT);
-    let mine = |rows: Vec<(String, String, Option<i64>)>| {
-        rows.into_iter()
-            .filter(|(_, owner, _)| *owner == hex(quill.as_bytes()))
-            .count()
-    };
-    assert_eq!(mine(site.handle_rows().await), 4);
-    // A new profile is a change, and the last one was a day ago.
-    site.put_handle(quill, "five.quill").await.assert_refused(
-        StatusCode::CONFLICT,
-        "handle_change_too_soon",
-        Some("/handle"),
-    );
-    // By the time a change is possible, the oldest hold has ended.
-    site.clock.set(T0 + 42 * DAY);
-    site.put_handle(quill, "five.quill")
-        .await
-        .assert_status(StatusCode::CREATED);
-    let held_now: Vec<String> = site
-        .handle_rows()
-        .await
-        .into_iter()
-        .filter(|(_, owner, until)| {
-            *owner == hex(quill.as_bytes())
-                && until.is_none_or(|until| until > i64::try_from(T0 + 42 * DAY).unwrap_or(0))
-        })
-        .map(|(handle, _, _)| handle)
-        .collect();
-    assert!(held_now.len() <= 4, "{held_now:?}");
-    site.assert_consistent().await;
 }

@@ -8,8 +8,8 @@
  *
  * Each surface has its own foreground colours, named `on` plus the surface.
  * Components learn which surface they sit on from `SurfaceProvider` and pick
- * the matching colours themselves. Both themes define the same names, and a
- * test checks that.
+ * the matching colours themselves. Both themes define the same names, and the
+ * `Colors` type checks that.
  */
 export type ColorScheme = "light" | "dark";
 

@@ -72,11 +72,6 @@ fn patch(mut bytes: Vec<u8>, offset: usize, value: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn encoder_writes_the_table_layout() {
-    assert_eq!(page().to_payload_bytes().unwrap(), hand_payload());
-}
-
-#[test]
 fn signed_page_verifies_and_reads_back() {
     let page = page()
         .with_extensions(vec![Extension::new(7, b"x").unwrap()])
@@ -317,11 +312,6 @@ fn envelope_checks_come_first() {
         now(),
     );
     assert_eq!(as_lease.map(|_| ()), Err(Error::WrongStructureType));
-    // An ML-DSA-87 key cannot sign a page.
-    assert_eq!(
-        self::page().sign(&key("creator-ml-dsa-87")).map(|_| ()),
-        Err(Error::UnsupportedAlgorithm)
-    );
 }
 
 /// Section 16 states the arithmetic: the largest page fits the payload

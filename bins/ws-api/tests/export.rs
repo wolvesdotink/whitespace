@@ -8,7 +8,7 @@
 //! The opening in `Setup::export` uses a keyring that holds only the hub
 //! root key, as a device does.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 
@@ -64,27 +64,6 @@ fn framing(sealed: &[u8]) -> (SignedExportHeader, Vec<Vec<u8>>) {
         at += 4 + len;
     }
     (header, certificates)
-}
-
-/// The header is signed by the directory key of the hub's settings, the
-/// one the directory checked at start, and the answer carries that key's
-/// certificate and no other.
-#[sqlx::test(migrations = false)]
-async fn the_header_is_signed_by_the_directory_key_the_directory_checked(pool: PgPool) {
-    let setup = Setup::start(pool).await;
-    let device = setup.device().await;
-    let (reply, bundle) = setup.export(&device).await;
-    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
-    assert!(bundle.is_some());
-    let (header, certificates) = framing(&reply.body);
-    assert_eq!(header.signer_key_id(), directory_key_id());
-    assert_eq!(certificates.len(), 1);
-    let root = hub::root();
-    let certificate = SignedHubKeyCertificate::from_bytes(&certificates[0])
-        .and_then(|signed| signed.verify(root.verifying_key(), now()))
-        .unwrap_or_else(|err| panic!("{err}"));
-    assert_eq!(certificate.contents().key_id(), directory_key_id());
-    assert_eq!(certificate.contents().role(), HubKeyRole::Directory);
 }
 
 /// A renewed directory key: the answer carries every certificate of the

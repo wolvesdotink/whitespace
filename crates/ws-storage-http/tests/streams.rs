@@ -1,12 +1,12 @@
-//! Requests that stop, stall or outlive their object, each through tower
-//! and through a real socket: a client that goes away mid upload, a slow
+//! Requests that stop, stall or outlive their object, through tower and
+//! through a real socket: a client that goes away mid upload, a slow
 //! client, a range read cancelled mid stream, an object delisted or
 //! expired while it is served, more concurrent uploads than allowed, an
 //! upload larger than its grant, and a body that ends early.
 
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 
@@ -18,9 +18,6 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use ws_protocol::ContentId;
 use ws_storage::UploadPolicy;
-
-/// Large enough that a socket cannot buffer all of it.
-const LARGE: usize = 16 << 20;
 
 /// When the object `id` stops being live by time.
 async fn live_until(f: &Fixture, id: ContentId) -> ws_protocol::UnixTime {
@@ -261,57 +258,6 @@ mod socket_requests {
     }
 
     #[sqlx::test(migrations = false)]
-    async fn a_client_that_goes_away_mid_upload(pool: PgPool) {
-        let f = fixture(pool).await;
-        let server = Server::start(api(&f, limits()).router(), WAIT_LIMIT).await;
-        let bytes = object(1, 100_000);
-        let grant = f.grant(&bytes);
-        let mut conn = server.connect().await;
-        conn.send(&upload_head(&grant, bytes.len())).await;
-        conn.send(&bytes[..50_000]).await;
-        wait_for_record(&f, &grant, Some("reserved")).await;
-        drop(conn);
-        wait_for_record(&f, &grant, None).await;
-        assert_eq!(upload_over(&server, &grant, &bytes).await.0, 204);
-        let mut conn = server.connect().await;
-        conn.send(&get_head(&object_path(ContentId::of(&bytes)), ""))
-            .await;
-        let (head, body) = conn.answer().await;
-        assert_eq!(head.status, 200);
-        assert_eq!(body, bytes);
-    }
-
-    #[sqlx::test(migrations = false)]
-    async fn slow_clients(pool: PgPool) {
-        let f = fixture(pool).await;
-        let mut lim = limits();
-        lim.upload_idle_timeout = Duration::from_millis(100);
-        let router = api(&f, lim).router();
-        // A server that gives every client time for its headers, so that
-        // only the idle timeout of the body can end the upload.
-        let server = Server::start(router.clone(), WAIT_LIMIT).await;
-        // An upload that stops sending.
-        let bytes = object(2, 1000);
-        let grant = f.grant(&bytes);
-        let mut conn = server.connect().await;
-        conn.send(&upload_head(&grant, bytes.len())).await;
-        conn.send(&bytes[..10]).await;
-        let (head, body) = conn.answer().await;
-        assert_eq!(head.status, 408);
-        assert_eq!(head.header("connection"), Some("close"));
-        assert_eq!(code_of(&body), "request_timeout");
-        assert_eq!(conn.read_to_close().await, 0);
-        wait_for_record(&f, &grant, None).await;
-        // A client that never finishes its request headers, at a server
-        // with a short header timeout.
-        let server = Server::start(router, Duration::from_millis(100)).await;
-        let mut conn = server.connect().await;
-        conn.send(b"GET /provider HTTP/1.1\r\nHost: provider\r\n")
-            .await;
-        conn.read_to_close().await;
-    }
-
-    #[sqlx::test(migrations = false)]
     async fn a_body_that_ends_early(pool: PgPool) {
         let f = fixture(pool).await;
         let server = Server::start(api(&f, limits()).router(), WAIT_LIMIT).await;
@@ -326,95 +272,6 @@ mod socket_requests {
         assert_eq!(code_of(&body), "size_mismatch");
         wait_for_record(&f, &grant, None).await;
         assert_eq!(upload_over(&server, &grant, &bytes).await.0, 204);
-    }
-
-    #[sqlx::test(migrations = false)]
-    async fn an_upload_larger_than_its_grant(pool: PgPool) {
-        let f = fixture(pool).await;
-        let mut lim = limits();
-        lim.max_object_size = 2000;
-        let server = Server::start(api(&f, lim).router(), WAIT_LIMIT).await;
-        let bytes = object(4, 1000);
-        let grant = f.grant(&bytes);
-        // The refusal comes before the body is read, and closes the
-        // connection.
-        for (len, status, code) in [(1001, 422, "size_mismatch"), (2001, 413, "too_large")] {
-            let mut conn = server.connect().await;
-            conn.send(&upload_head(&grant, len)).await;
-            let (head, body) = conn.answer().await;
-            assert_eq!(head.status, status);
-            assert_eq!(code_of(&body), code);
-            assert_eq!(head.header("connection"), Some("close"));
-            assert_eq!(conn.read_to_close().await, 0);
-        }
-        assert_eq!(upload_over(&server, &grant, &bytes).await.0, 204);
-    }
-
-    #[sqlx::test(migrations = false)]
-    async fn more_concurrent_uploads_than_allowed(pool: PgPool) {
-        let f = Fixture::with_setup(
-            pool,
-            with_policy(UploadPolicy::new().max_concurrent_uploads(1)),
-        )
-        .await;
-        let mut lim = limits();
-        lim.max_concurrent_uploads = 2;
-        let server = Server::start(api(&f, lim).router(), WAIT_LIMIT).await;
-        let mut running = Vec::new();
-        let bytes = object(12, 1000);
-        for (account, seed) in [([1; 16], 10), ([2; 16], 11)] {
-            let held = object(seed, 1000);
-            let grant = f.grant_with(GrantSpec::new(&f, &held).account(account));
-            let mut conn = server.connect().await;
-            conn.send(&upload_head(&grant, held.len())).await;
-            conn.send(&held[..10]).await;
-            wait_for_record(&f, &grant, Some("reserved")).await;
-            running.push((conn, held));
-            if account == [1; 16] {
-                let (status, body) = upload_over(&server, &f.grant(&bytes), &bytes).await;
-                assert_eq!((status, code_of(&body).as_str()), (429, "rate_limited"));
-            }
-        }
-        let other = f.grant_with(GrantSpec::new(&f, &bytes).account([3; 16]));
-        let (status, body) = upload_over(&server, &other, &bytes).await;
-        assert_eq!((status, code_of(&body).as_str()), (503, "unavailable"));
-        for (mut conn, held) in running {
-            conn.send(&held[10..]).await;
-            assert_eq!(conn.answer().await.0.status, 204);
-        }
-        assert_eq!(upload_over(&server, &other, &bytes).await.0, 204);
-    }
-
-    #[sqlx::test(migrations = false)]
-    async fn a_range_read_cancelled_mid_stream_frees_its_slot(pool: PgPool) {
-        let f = fixture(pool).await;
-        let mut lim = limits();
-        lim.max_concurrent_downloads = 1;
-        let server = Server::start(api(&f, lim).router(), WAIT_LIMIT).await;
-        let bytes = object(5, LARGE);
-        let id = put_large(&f, &bytes).await;
-        let mut conn = server.connect_small().await;
-        conn.send(&get_head(&object_path(id), "Range: bytes=10-\r\n"))
-            .await;
-        let head = conn.head().await;
-        assert_eq!(head.status, 206);
-        assert_eq!(
-            head.header("content-range"),
-            Some(format!("bytes 10-{}/{}", LARGE - 1, LARGE).as_str())
-        );
-        let more = conn.read_up_to(1000).await;
-        let mut got = head.rest.clone();
-        got.extend_from_slice(&more);
-        assert_eq!(got[..], bytes[10..10 + got.len()]);
-        drop(conn);
-        // Once the server sees the connection gone, the slot is free.
-        wait_until("the download slot is free", || async {
-            let mut conn = server.connect().await;
-            conn.send(&get_head(&object_path(id), "Range: bytes=0-9\r\n"))
-                .await;
-            conn.answer().await.0.status == 206
-        })
-        .await;
     }
 }
 

@@ -29,7 +29,7 @@ function codeFor(hub: string, account: string): string {
   return Buffer.concat([head, payload, signatureAndKey]).toString("base64url");
 }
 
-test("a person connects a computer for their photos, sees it on the footprint and disconnects it @desktop", async ({
+test("a person connects a computer for their photos, sees it on the footprint and disconnects it", async ({
   page,
   shoot,
 }) => {

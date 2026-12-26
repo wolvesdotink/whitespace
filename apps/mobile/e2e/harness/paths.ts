@@ -7,7 +7,7 @@ import { join } from "node:path";
 export const appDir = join(__dirname, "..", "..");
 /** Everything the suite writes. */
 export const outputDir = join(appDir, "e2e", "output");
-/** One exported web build per hub root key. */
+/** One exported web build for each hub address and what the app offers. */
 export const buildsDir = join(outputDir, "builds");
 /** The screenshots of every screen the specs reach. */
 export const screensDir = join(outputDir, "screens");

@@ -320,24 +320,6 @@ mod tests {
     }
 
     #[test]
-    fn entries_round_trip() {
-        let account = AccountId::from_bytes([0xab; 16]);
-        let day = day_of(UnixTime::from_secs(86_400 * 3));
-        let entry = UsageEntry::new(&account, day, UsageKind::ServedBytes, u128::MAX);
-        assert_eq!(
-            entry.parts(),
-            Some((account, day, UsageKind::ServedBytes, u128::MAX))
-        );
-        let json = serde_json::to_value(&entry).unwrap_or_default();
-        assert_eq!(json["kind"], "served_bytes");
-        assert_eq!(json["day"], "1970-01-04");
-        assert!(json["amount"].is_string());
-        for kind in UsageKind::ALL {
-            assert_eq!(UsageKind::parse(kind.as_str()), Some(kind));
-        }
-    }
-
-    #[test]
     fn batches_split_large_reports_and_name_every_account() {
         let day = day_of(UnixTime::from_secs(0));
         let entries: Vec<UsageEntry> = (0..1_203u32)

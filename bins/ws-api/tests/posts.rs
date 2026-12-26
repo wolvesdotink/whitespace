@@ -4,7 +4,7 @@
 //! answers, and the hub media key from `ws_api::state`. A read post is
 //! verified as a viewer does, from the hub root key and the answer alone.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use base64::Engine;

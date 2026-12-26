@@ -1,6 +1,6 @@
 //! Requests to work together, over HTTP.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{Site, TestBlockCheck, TestStanding, account, hex};

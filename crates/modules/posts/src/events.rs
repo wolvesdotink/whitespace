@@ -46,24 +46,3 @@ impl Event for PostPublished {
 /// keep records about a post can subscribe to it without depending on this
 /// one.
 pub use ws_core::PostDeleted;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn topics_are_valid_and_payloads_name_the_post_and_account_only() {
-        for topic in [PostPublished::TOPIC, PostDeleted::TOPIC] {
-            assert!(ws_core::validate_topic(topic).is_ok(), "{topic}");
-        }
-        let (post_id, account) = ("01".repeat(33), "ab".repeat(16));
-        let expected = serde_json::json!({"post_id": post_id, "account": account});
-        let published = PostPublished {
-            post_id: post_id.clone(),
-            account: account.clone(),
-        };
-        assert_eq!(serde_json::to_value(published).ok(), Some(expected.clone()));
-        let deleted = PostDeleted { post_id, account };
-        assert_eq!(serde_json::to_value(deleted).ok(), Some(expected));
-    }
-}

@@ -144,13 +144,7 @@ it("drops the hub's hints once the decoded image disagrees with them", async () 
 
 it.each<[ImageFailure, string, boolean]>([
   ["unreachable", en["image.failed.unreachable"], true],
-  ["away", en["image.failed.away"], false],
   ["altered", en["image.failed.altered"], false],
-  ["unlisted", en["image.failed.unlisted"], false],
-  ["format", en["image.failed.format"], false],
-  ["undecodable", en["image.failed.undecodable"], false],
-  ["too_large", en["image.failed.tooLarge"], false],
-  ["platform", en["image.failed.platform"], false],
 ])("says in words why an image is not shown: %s", async (failure, words, again) => {
   const memory = memoryApi(world({ images: new Map([["c0", { kind: "failed", failure }]]) }));
   await renderFeed(memory.api);

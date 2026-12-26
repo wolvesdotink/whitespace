@@ -72,7 +72,7 @@ A test costs time on every run and reading on every change, so a test that shows
 
 ## Prove it on the real thing
 
-Mocks agree with your assumptions. The integration tests run against a real Postgres, the client tests in `packages/crypto` run against a real hub process (`bins/ws-api/examples/test_hub.rs`, CI job `client-e2e`), the browser suite in `apps/mobile/e2e` runs the exported web build in Chromium against the same hub, and the WebAssembly module in `packages/crypto` is rebuilt from source in CI and compared byte for byte (`crypto-wasm-build`).
+Mocks agree with your assumptions. The integration tests run against a real Postgres, the client tests in `packages/crypto` run against a real hub process (`bins/ws-api/examples/test_hub.rs`, CI job `client-e2e`), the browser suite in `apps/mobile/e2e` runs the exported web build in Chromium against the same hub, and the WebAssembly module in `packages/crypto` is rebuilt from source in CI and compared byte for byte (`crypto-targets`).
 
 ## Explain a measured number
 

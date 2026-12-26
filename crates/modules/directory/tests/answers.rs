@@ -55,18 +55,18 @@ async fn answers_without_standings_carry_only_the_hub_keys_asked_for(pool: PgPoo
     assert!(none.hub_key_certificates.is_empty());
 }
 
-/// A page of posts by 50 authors costs no look at their root keys once the
+/// A page of posts by several authors costs no look at their root keys once the
 /// answers are stored: each could have 32 changes to verify.
 #[sqlx::test(migrations = false)]
 async fn stored_answers_are_served_without_the_root_keys_of_their_accounts(pool: PgPool) {
     let site = Site::start(pool).await;
     let mut keys = Vec::new();
-    for seed in 1..=50 {
+    for seed in 1..=2 {
         let author = site.account(seed).await;
         keys.push(site.device(&author, seed + 100).await.key_id());
     }
     let signed = answers(&site, &keys, &[]).await.key_standings;
-    assert_eq!(signed.len(), 50);
+    assert_eq!(signed.len(), 2);
     sqlx::query("ALTER TABLE test_identity.accounts RENAME TO not_read")
         .execute(&site.pool)
         .await

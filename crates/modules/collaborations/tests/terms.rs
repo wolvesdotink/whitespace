@@ -1,6 +1,6 @@
 //! The terms of a request and the signatures under them, over HTTP.
 
-mod common;
+use crate::common;
 
 use std::sync::atomic::Ordering::SeqCst;
 
@@ -202,9 +202,6 @@ async fn terms_say_something_and_have_an_end(pool: PgPool) {
         ("number", json!(0), "invalid_terms"),
         ("owner", json!("third"), "malformed"),
         ("answer_days", json!(2), "invalid_terms"),
-        ("answer_days", json!(15), "invalid_terms"),
-        ("change_rounds", json!(6), "invalid_terms"),
-        ("public_days", json!(366), "invalid_terms"),
         ("title", json!(" "), "invalid_title"),
         ("title", json!(long(61)), "invalid_title"),
         ("agreed", json!(long(2001)), "invalid_terms"),

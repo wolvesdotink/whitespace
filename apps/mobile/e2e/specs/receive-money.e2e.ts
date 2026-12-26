@@ -10,7 +10,7 @@ import { text } from "../support/messages";
 
 const PROVIDER = "https://provider.example/setup";
 
-test("a person goes to the payment provider's page and comes back signed in, to what the hub then says @desktop", async ({
+test("a person goes to the payment provider's page and comes back signed in, to what the hub then says", async ({
   page,
   shoot,
 }) => {

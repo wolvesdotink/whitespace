@@ -1,7 +1,7 @@
 //! Message and key package sizes with the pure post-quantum suite.
 //!
 //! Run with
-//! `cargo test -p ws-mls --release --test sizes -- --include-ignored --nocapture`
+//! `cargo test -p ws-mls --release --test ws_mls_tests sizes -- --include-ignored --nocapture`
 //! to print the table for 2, 10 and 100 members. The 100-member case is
 //! ignored by default because it takes over a minute in a debug build and
 //! about a second in a release build. The numbers are bytes on the wire as TLS-serialized
@@ -14,7 +14,7 @@
 //! to more nodes, so these commit sizes lean high. Only A and the newest
 //! member keep state, so the test stays fast for 100 members.
 
-mod support;
+use crate::support;
 
 use openmls::prelude::tls_codec::Serialize as _;
 use support::{CertifiedClient, account, serialize_key_package};

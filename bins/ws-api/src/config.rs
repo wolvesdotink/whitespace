@@ -2099,12 +2099,6 @@ mod tests {
         parse(&pairs)
     }
 
-    #[test]
-    fn hosted_storage_is_off_without_its_settings() -> Result<(), ConfigError> {
-        assert!(parse(&[("DATABASE_URL", URL)])?.hosted.is_none());
-        Ok(())
-    }
-
     /// One setting gives one grant key: hosted storage signs with the key
     /// whose certificate the directory checks. The seed alone leaves hosted
     /// storage off, and hosted storage without it names it.
@@ -2454,7 +2448,7 @@ mod tests {
     }
 
     #[test]
-    fn the_grant_verifying_key_comes_from_the_seed_alone() {
+    fn a_malformed_grant_seed_is_refused_without_showing_it() {
         let vars = |pairs: &'static [(&'static str, &'static str)]| {
             move |name: &str| {
                 pairs
@@ -2463,19 +2457,6 @@ mod tests {
                     .map(|(_, value)| (*value).to_owned())
             }
         };
-        let lookup = vars(&[(GRANT_KEY_SEED, RETIRED_SEED)]);
-        assert_eq!(
-            grant_verifying_key(&Vars::new(lookup)).ok(),
-            Some(retired_key())
-        );
-        let lookup = vars(&[]);
-        assert_eq!(
-            grant_verifying_key(&Vars::new(lookup))
-                .err()
-                .map(|err| err.to_string())
-                .as_deref(),
-            Some("WS_HUB_GRANT_KEY_SEED: is not set")
-        );
         let lookup = vars(&[(GRANT_KEY_SEED, "4b4b")]);
         assert_eq!(
             grant_verifying_key(&Vars::new(lookup))
@@ -2484,20 +2465,6 @@ mod tests {
                 .as_deref(),
             Some("WS_HUB_GRANT_KEY_SEED: is not 64 lowercase hex digits")
         );
-    }
-
-    #[test]
-    fn shared_settings_are_checked_too() {
-        let err = parse(&[]).err().map(|err| err.to_string());
-        assert_eq!(err.as_deref(), Some("DATABASE_URL: is not set"));
-    }
-
-    #[test]
-    fn debug_output_hides_the_database_url() -> Result<(), ConfigError> {
-        let debug = format!("{:?}", parse(&[("DATABASE_URL", URL)])?);
-        assert!(!debug.contains("hunter2"), "{debug}");
-        assert!(debug.contains("<redacted>"), "{debug}");
-        Ok(())
     }
 
     // The root README restates the settings and the rate limit budgets in

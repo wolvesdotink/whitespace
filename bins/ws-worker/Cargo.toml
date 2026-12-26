@@ -17,6 +17,7 @@ ws-reviewer-http.workspace = true
 ws-web-push.workspace = true
 
 [dev-dependencies]
+ws-core = { workspace = true, features = ["testing"] }
 sqlx = { workspace = true, features = ["macros", "migrate"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 serde_json.workspace = true

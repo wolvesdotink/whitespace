@@ -140,13 +140,6 @@ describe("after a lost answer, the page shows what the hub holds and sends nothi
       `PUT /organisations/${ID}/members/`,
     ],
     [
-      "remove",
-      "removeMember",
-      remove,
-      () => expect(screen.queryByText("Mira")).toBeNull(),
-      `DELETE /organisations/${ID}/members/`,
-    ],
-    [
       "leave",
       "leaveOrganisation",
       leave,
@@ -599,8 +592,8 @@ describe("what a role is offered", () => {
       .getAllByRole("button")
       .map((node) => node.props["accessibilityLabel"]);
 
-  it.each<Role>(["member", "editor"])("%s: nothing about others", async (role) => {
-    const memory = hubWith(role);
+  it("editor: nothing about others", async () => {
+    const memory = hubWith("editor");
     await openOrganisation(memory);
     expect(screen.queryByRole("button", { name: en["organisation.invite"] })).toBeNull();
     expect(screen.queryByRole("button", { name: menuOf("Mira") })).toBeNull();

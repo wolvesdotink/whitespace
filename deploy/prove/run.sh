@@ -434,6 +434,9 @@ for i in $(seq 100); do code -H "X-Forwarded-For: 198.51.100.$i" >/dev/null; don
 say "a made-up X-Forwarded-For does not escape the rate limit, and spends nobody else's"
 
 watch database
+# Caddy holds a request for 20 seconds before it gives up, which the restart
+# above needed. Four requests would wait that long here.
+on hub sh -c 'sed -i "s/lb_try_duration 20s/lb_try_duration 1s/" /etc/caddy/Caddyfile && grep -q "lb_try_duration 1s" /etc/caddy/Caddyfile && systemctl reload caddy'
 on hub systemctl stop ws@api
 [ "$(code)" = 502 ]
 seen database 'https://hub.example.org does not answer' 1

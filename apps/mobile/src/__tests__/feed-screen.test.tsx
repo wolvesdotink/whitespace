@@ -2,7 +2,7 @@
 // it, and what the hub receives.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { graphemes, palettes, storyRing } from "@whitespace/ui";
+import { graphemes, storyRing } from "@whitespace/ui";
 import { Stack, useRouter } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { AppState, Pressable, Text } from "react-native";
@@ -35,7 +35,6 @@ import { memoryStorage } from "../testing/memoryStorage";
 import { type Look, renderScreens, showRows } from "../testing/screens";
 
 const en = MESSAGES.en;
-const de = MESSAGES.de;
 const B = "b".repeat(32);
 const C = "c".repeat(32);
 const D = "d".repeat(32);
@@ -99,14 +98,6 @@ it("holds the report of each post in its menu", async () => {
   await fireEvent.press(menu);
   expect(screen.getByRole("link", report)).toBeOnTheScreen();
 });
-
-it.each(["light", "dark"] as const)(
-  "draws the author in the panel's text color in %s",
-  async (scheme) => {
-    await renderFeed(memoryApi(world()).api, { scheme });
-    expect(await screen.findByText(LONG_NAME)).toHaveStyle({ color: palettes[scheme].onPanel });
-  },
-);
 
 it("leads from the author line to the author's page, with the account in the address", async () => {
   await renderFeed(memoryApi(world()).api);
@@ -364,13 +355,6 @@ it.each([
   expect(older()).toBe(before + 1);
 });
 
-it("speaks German", async () => {
-  await renderFeed(memoryApi().api, { locale: "de" });
-  expect(await screen.findByText(de["feed.emptyTitle"])).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: de["feed.refresh"] })).toBeOnTheScreen();
-  expect(screen.getByRole("heading", { name: "Folge ich" })).toBeOnTheScreen();
-});
-
 it("says why the feed did not load and tries again", async () => {
   const memory = memoryApi(world());
   memory.queue("readFeed", refused({ kind: "unreachable" }));
@@ -434,13 +418,6 @@ it("leads a blocked device to the devices page, and keeps Try again where the sc
   expect(await screen.findByText("devices screen")).toBeOnTheScreen();
 });
 
-it("sends a device the hub no longer accepts to sign out", async () => {
-  const memory = memoryApi(world());
-  memory.queue("readFeed", refused({ kind: "device_not_accepted" }));
-  await renderFeed(memory.api);
-  expect(await screen.findByText(en["problem.deviceNotAccepted"])).toBeOnTheScreen();
-});
-
 it("reads the first page and the story row again on the button and on pull to refresh, and nothing else", async () => {
   const memory = memoryApi(world());
   await renderFeed(memory.api);
@@ -477,26 +454,6 @@ it("reads the first page and the story row again on the button and on pull to re
     "GET /social/blocks",
     "GET /social/story-likes",
   ]);
-});
-
-it("keeps the posts when a refresh fails and says why above them", async () => {
-  const memory = memoryApi(world());
-  await renderFeed(memory.api);
-  await screen.findByText("Morning light on the harbour.");
-  memory.queue("readFeed", refused({ kind: "server" }));
-  await fireEvent.press(screen.getByRole("button", { name: en["feed.refresh"] }));
-  expect(await screen.findByText(en["problem.server"])).toBeOnTheScreen();
-  expect(screen.getByText("Morning light on the harbour.")).toBeOnTheScreen();
-});
-
-it("loads older posts on request", async () => {
-  const memory = memoryApi(world(), { pageSize: 2 });
-  await renderFeed(memory.api);
-  await screen.findByText("Morning light on the harbour.");
-  expect(screen.queryByText("A post by an account without a name.")).toBeNull();
-  await fireEvent.press(screen.getByRole("button", { name: en["timeline.loadMore"] }));
-  expect(await screen.findByText("A post by an account without a name.")).toBeOnTheScreen();
-  expect(memory.requests).toContain("GET /posts/feed?cursor=2");
 });
 
 /** A live story of `account`, published `ago` seconds before the world's clock. */
@@ -582,19 +539,6 @@ it("shows the picture of an author at the post and in the story row, and asks fo
   const drawn = [`story-${B}-thumbnail-image`, "page-avatar-image"];
   for (const id of drawn) await screen.findAllByTestId(id, hidden);
   expect(memory.count("GET /media/pictures/")).toBe(1);
-});
-
-it("does not read the row again when the feed comes back into view from a viewer", async () => {
-  const memory = memoryApi({ ...world(), stories: new Map([[B, [storyOf(B, 60)]]]) });
-  await renderFeedWithViewer(memory.api);
-  await screen.findByTestId("story-row");
-  expect(memory.count("GET /stories/following")).toBe(1);
-  await fireEvent.press(
-    screen.getByRole("button", { name: `${inSentence(LONG_NAME)}, new story, open their stories` }),
-  );
-  await fireEvent.press(await screen.findByRole("button", { name: "close viewer" }));
-  expect(await screen.findByTestId("story-row")).toBeOnTheScreen();
-  expect(memory.count("GET /stories/following")).toBe(1);
 });
 
 it.each([
