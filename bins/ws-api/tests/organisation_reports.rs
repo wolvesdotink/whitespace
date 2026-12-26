@@ -40,7 +40,7 @@ impl Site {
     }
 
     /// Verifies `org` as a check of its website does.
-    async fn verify(&self, org: &str) {
+    async fn verify_organisation(&self, org: &str) {
         sqlx::query("INSERT INTO organisations.verified_websites VALUES ($1, $2)")
             .bind("https://example.org")
             .bind(parse_hex::<16>(org.as_bytes()))
@@ -49,12 +49,12 @@ impl Site {
             .unwrap_or_else(|err| panic!("{err}"));
     }
 
-    async fn report(&self, org: &str) -> Reply {
+    async fn report_organisation(&self, org: &str) -> Reply {
         self.report_of(&self.reporter, json!({"organisation_id": org}))
             .await
     }
 
-    async fn case(&self, org: &str) -> String {
+    async fn organisation_case(&self, org: &str) -> String {
         let content = json!({"kind": "organisation", "author": null, "organisation_id": org});
         self.case_of(json!({"organisation_id": org}), content).await
     }
@@ -74,7 +74,7 @@ impl Site {
 
     /// Whether somebody who is not a member reads the page. Without a page
     /// the answer is that for an unknown id.
-    async fn shown(&self, org: &str) -> bool {
+    async fn organisation_shown(&self, org: &str) -> bool {
         let page = |org: &str| format!("/organisations/{org}");
         let (path, unknown) = (page(org), page(&"0f".repeat(16)));
         let reply = self.setup.call(&self.reporter, "GET", &path).await;
@@ -109,7 +109,7 @@ impl Site {
     }
 
     /// The organisation as the case serves it to its moderator.
-    async fn read(&self, case_id: &str) -> Value {
+    async fn read_organisation_case(&self, case_id: &str) -> Value {
         let path = format!("/moderation/cases/{case_id}/organisation");
         self.staff("GET", &path, None).await
     }
@@ -126,18 +126,24 @@ fn page(contact: &str) -> Value {
 async fn a_case_is_about_the_page_of_its_first_report(pool: PgPool) {
     let site = Site::start(pool).await;
     let org = site.organisation().await;
-    site.verify(&org).await;
+    site.verify_organisation(&org).await;
     let (first, second) = ("office@example.org", "moss@example.org");
-    let case_id = site.case(&org).await;
+    let case_id = site.organisation_case(&org).await;
     let read = |state: &str, now: Value| json!({"organisation_id": org, "state": state, "reported": page(first), "now": now, "pictures": {"reported": null, "now": null, "removed": false}});
-    assert_eq!(site.read(&case_id).await, read("shown", page(first)));
+    assert_eq!(
+        site.read_organisation_case(&case_id).await,
+        read("shown", page(first))
+    );
 
     // Another page is a case of its own, and the first page joins its case.
     site.set_contact(&org, second).await;
-    assert_ne!(site.case(&org).await, case_id);
-    assert_eq!(site.read(&case_id).await, read("shown", page(second)));
+    assert_ne!(site.organisation_case(&org).await, case_id);
+    assert_eq!(
+        site.read_organisation_case(&case_id).await,
+        read("shown", page(second))
+    );
     site.set_contact(&org, first).await;
-    let again = site.report(&org).await;
+    let again = site.report_organisation(&org).await;
     assert_eq!(again.status, StatusCode::OK, "{:?}", again.body);
 
     let path = format!("/moderation/cases/{case_id}/decision");
@@ -165,16 +171,22 @@ async fn a_case_is_about_the_page_of_its_first_report(pool: PgPool) {
     site.set(&org, "/website", other).await;
     let mut now = page(first);
     now["website"] = json!("https://moss.example");
-    assert_eq!(site.read(&case_id).await, read("unverified", now));
+    assert_eq!(
+        site.read_organisation_case(&case_id).await,
+        read("unverified", now)
+    );
     site.delete_account(&site.owner).await;
     site.run_outbox().await;
-    assert_eq!(site.read(&case_id).await, read("gone", Value::Null));
+    assert_eq!(
+        site.read_organisation_case(&case_id).await,
+        read("gone", Value::Null)
+    );
 }
 
 #[sqlx::test(migrations = false)]
 async fn a_report_answers_alike_for_every_organisation_without_a_public_page(pool: PgPool) {
     let site = Site::start(pool).await;
-    let unknown = site.report(&"0f".repeat(16)).await;
+    let unknown = site.report_organisation(&"0f".repeat(16)).await;
     let unknown = unknown.assert_problem(StatusCode::NOT_FOUND);
     assert_eq!(unknown["code"], "organisation_not_found");
     let org = site.organisation().await;
@@ -187,7 +199,7 @@ async fn a_report_answers_alike_for_every_organisation_without_a_public_page(poo
         .await
         .unwrap();
     let limit = std::time::Duration::from_secs(10);
-    let reply = tokio::time::timeout(limit, site.report(&org)).await;
+    let reply = tokio::time::timeout(limit, site.report_organisation(&org)).await;
     let reply = reply.unwrap_or_else(|_| panic!("the report waited"));
     assert_eq!(reply.assert_problem(StatusCode::NOT_FOUND), unknown);
     changing.rollback().await.unwrap();
@@ -197,7 +209,7 @@ async fn a_report_answers_alike_for_every_organisation_without_a_public_page(poo
     let send = || request("POST", "/moderation/open-reports", open.to_string(), None);
     let refused = site.setup.send(send()).await;
     assert_eq!(refused.assert_problem(StatusCode::NOT_FOUND), unknown);
-    site.verify(&org).await;
+    site.verify_organisation(&org).await;
     // While the only owner's account is closed nobody reads the page, until
     // the closing is reversed.
     let close = "INSERT INTO identity.suspensions SELECT account, account, NULL
@@ -205,7 +217,7 @@ async fn a_report_answers_alike_for_every_organisation_without_a_public_page(poo
     for (sql, shown) in [(close, false), ("DELETE FROM identity.suspensions", true)] {
         let done = sqlx::query(sql).execute(site.setup.state.pool()).await;
         done.unwrap();
-        assert_eq!(site.shown(&org).await, shown);
+        assert_eq!(site.organisation_shown(&org).await, shown);
         if !shown {
             let mut changing = site.setup.state.pool().begin().await.unwrap();
             let lock = sqlx::query("SELECT 1 FROM organisations.organisations FOR UPDATE");
@@ -222,16 +234,16 @@ async fn a_report_answers_alike_for_every_organisation_without_a_public_page(poo
 async fn a_removed_page_is_its_members_alone_until_every_removal_is_reversed(pool: PgPool) {
     let site = Site::start(pool).await;
     let org = site.organisation().await;
-    site.verify(&org).await;
+    site.verify_organisation(&org).await;
     let (second, admin) = (site.member(&org, 3).await, site.member(&org, 2).await);
-    let first_case = site.case(&org).await;
+    let first_case = site.organisation_case(&org).await;
     // Other links make another page, too.
     let old = json!({"name": "Moss Works", "description": "Sells moss."});
     let mut linked = old.clone();
     linked["links"] = json!(["https://example.org/shop"]);
     linked["replaces"] = old;
     site.set(&org, "", linked).await;
-    let second_case = site.case(&org).await;
+    let second_case = site.organisation_case(&org).await;
 
     // A page suspends nobody, closes no account and has no media.
     for (member, value) in [
@@ -250,17 +262,17 @@ async fn a_removed_page_is_its_members_alone_until_every_removal_is_reversed(poo
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
         assert_eq!(refused["pointer"], format!("/{member}"));
     }
-    assert!(site.shown(&org).await);
+    assert!(site.organisation_shown(&org).await);
 
     // The first case is about words the page no longer has.
     assert_eq!(
         site.decide(&first_case, removed()).await["withheld"],
         json!(true)
     );
-    assert!(!site.shown(&org).await);
-    let read = site.read(&first_case).await;
+    assert!(!site.organisation_shown(&org).await);
+    let read = site.read_organisation_case(&first_case).await;
     assert_eq!(read["state"], "withheld");
-    let refused = site.report(&org).await;
+    let refused = site.report_organisation(&org).await;
     let refused = refused.assert_problem(StatusCode::NOT_FOUND);
     assert_eq!(refused["code"], "organisation_not_found");
     assert_eq!(
@@ -288,8 +300,8 @@ async fn a_removed_page_is_its_members_alone_until_every_removal_is_reversed(poo
     site.set(&org, "", words).await;
     let other = json!({"website": "https://moss.example"});
     site.set(&org, "/website", other).await;
-    site.verify(&org).await;
-    assert!(!site.shown(&org).await);
+    site.verify_organisation(&org).await;
+    assert!(!site.organisation_shown(&org).await);
     let own = site.own(&admin, &format!("/organisations/{org}")).await;
     assert_eq!(own["removed_by_cases"], json!([first_case, second_case]));
 
@@ -334,18 +346,18 @@ async fn a_removed_page_is_its_members_alone_until_every_removal_is_reversed(poo
     assert_eq!(refused["code"], "decision_not_found");
     site.reverse(&later, json!({"case_id": first_case}), None)
         .await;
-    assert!(!site.shown(&org).await);
+    assert!(!site.organisation_shown(&org).await);
     site.reverse(&second, json!({"case_id": second_case}), None)
         .await;
-    assert!(site.shown(&org).await);
+    assert!(site.organisation_shown(&org).await);
 }
 
 #[sqlx::test(migrations = false)]
 async fn a_reporters_complaint_removes_the_page_and_tells_its_owner(pool: PgPool) {
     let site = Site::start(pool).await;
     let org = site.organisation().await;
-    site.verify(&org).await;
-    let kept = site.case(&org).await;
+    site.verify_organisation(&org).await;
+    let kept = site.organisation_case(&org).await;
     let no_action = json!({"outcome": "no_action", "explanation": "A joke."});
     assert_eq!(
         site.decide(&kept, no_action).await["withheld"],
@@ -354,7 +366,7 @@ async fn a_reporters_complaint_removes_the_page_and_tells_its_owner(pool: PgPool
     let reports = site.own(&site.reporter, "/moderation/reports").await;
     let of = json!({"report_id": reports["organisation_reports"][0]["report_id"]});
     let reversed = site.reverse(&site.reporter, of, Some(removal())).await;
-    assert!(!site.shown(&org).await);
+    assert!(!site.organisation_shown(&org).await);
     site.run_outbox().await;
     let about = json!({"kind": "organisation_removed", "case_id": reversed["removal_case_id"]});
     assert_eq!(site.told(&site.owner).await, [about]);
@@ -367,7 +379,7 @@ async fn a_reporters_complaint_removes_the_page_and_tells_its_owner(pool: PgPool
         None,
     )
     .await;
-    let case_id = site.case(&org).await;
+    let case_id = site.organisation_case(&org).await;
     let path = format!("/organisations/{org}");
     let closed = site.setup.call(&site.owner, "DELETE", &path).await;
     assert_eq!(closed.status, StatusCode::NO_CONTENT, "{:?}", closed.body);

@@ -40,7 +40,7 @@ impl Site {
         read.json()["topic"].clone()
     }
 
-    async fn case(&self, post: &str) -> String {
+    async fn removal_case(&self, post: &str) -> String {
         let content = json!({"kind": "post", "author": id(&self.owner), "post_id": post});
         self.case_of(json!({"post_id": post}), content).await
     }
@@ -54,7 +54,7 @@ async fn a_wrong_topic_goes_and_the_post_stays_until_a_complaint_gives_it_back(p
     let site = Site::start(pool).await;
     let post = publish(&site.setup, &site.owner, "Moss.").await;
     assert_eq!(site.give(&post, json!("music")).await, TAKEN);
-    let case_id = site.case(&post).await;
+    let case_id = site.removal_case(&post).await;
     let read = format!("/moderation/cases/{case_id}/post");
     assert_eq!(site.staff("GET", &read, None).await["topic"], "music");
 
@@ -99,7 +99,7 @@ async fn a_wrong_topic_goes_and_the_post_stays_until_a_complaint_gives_it_back(p
 
     // It warns nobody.
     let other = publish(&site.setup, &site.owner, "Fern.").await;
-    let next = format!("/moderation/cases/{}", site.case(&other).await);
+    let next = format!("/moderation/cases/{}", site.removal_case(&other).await);
     let record = site.staff("GET", &next, None).await["author_record"].clone();
     assert_eq!(record["removals"], json!([]));
 
@@ -114,7 +114,7 @@ async fn a_reversal_leaves_the_topic_the_author_chose_since(pool: PgPool) {
     let site = Site::start(pool).await;
     let post = publish(&site.setup, &site.owner, "Moss.").await;
     assert_eq!(site.give(&post, json!("music")).await, TAKEN);
-    let case_id = site.case(&post).await;
+    let case_id = site.removal_case(&post).await;
     site.decide(&case_id, takes_off("music")).await;
     assert_eq!(site.give(&post, json!("nature")).await, TAKEN);
 

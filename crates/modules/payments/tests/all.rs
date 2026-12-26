@@ -3,6 +3,7 @@
 //! which `scripts/rules.mjs` checks (`test-listed`).
 
 mod common;
+#[expect(dead_code, reason = "these tests use part of the shared helpers")]
 #[path = "../../../ws-core/tests/support/site.rs"]
 mod site;
 

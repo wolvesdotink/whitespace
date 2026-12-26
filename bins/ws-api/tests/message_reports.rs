@@ -106,11 +106,11 @@ impl Site {
             .await
             .unwrap_or_else(|err| panic!("{err}"));
         for one in [&self.owner, &self.reporter, third] {
-            self.joins(one).await;
+            self.joins_messages(one).await;
         }
     }
 
-    async fn joins(&self, one: &Device) {
+    async fn joins_messages(&self, one: &Device) {
         sqlx::query(
             "INSERT INTO messaging.members (group_id, device_key_id, account)
              VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
@@ -125,7 +125,7 @@ impl Site {
 
     /// Uploads `photo` sealed for the chat, as an app does before it sends it.
     async fn attach(&self, by: &Device, photo: &[u8]) -> Attachment {
-        self.joins(by).await;
+        self.joins_messages(by).await;
         let (attachment, bytes) = sealed(photo, MediaType::Png);
         let object = attachment.object().to_text();
         let body = json!({"group_id": hex(&GROUP), "content_id": object, "size": bytes.len()});
@@ -170,7 +170,7 @@ impl Site {
         self.own(&self.owner, "/moderation/statements").await["message_statements"].take()
     }
 
-    async fn read(&self, case_id: &str) -> Value {
+    async fn read_message_case(&self, case_id: &str) -> Value {
         let path = format!("/moderation/cases/{case_id}/messages");
         self.staff("GET", &path, None).await
     }
@@ -227,7 +227,7 @@ async fn a_moderator_reads_what_the_tags_prove_and_the_hub_keeps_no_more(pool: P
     let all = vec![story, last, later, first.clone()];
     let case_id = site.messages_case(all.clone()).await;
     assert_eq!(
-        site.read(&case_id).await,
+        site.read_message_case(&case_id).await,
         json!({"account": id(&site.owner), "messages": [
             {"message_id": "01".repeat(16), "received_at": 1_767_225_000,
              "replies_to": null, "replies_to_other": false, "replies_to_story": false,
@@ -282,7 +282,7 @@ async fn a_case_from_a_group_names_the_reported_account_and_no_other_member(pool
     let case_id = site
         .messages_case(vec![kept(&site.owner, &answer, 1_767_225_060)])
         .await;
-    let read = site.read(&case_id).await;
+    let read = site.read_message_case(&case_id).await;
     assert_eq!(read["account"], json!(id(&site.owner)));
     assert_eq!(read["messages"][0]["replies_to_other"], json!(true));
 
@@ -489,7 +489,7 @@ async fn reported_messages_stay_as_long_as_a_decision_needs_them(pool: PgPool) {
     let decision = json!({"outcome": "no_action", "explanation": "It is a joke between friends."});
     site.decide(&case_id, decision).await;
     let held = async |case_id: &str| {
-        let read = site.read(case_id).await;
+        let read = site.read_message_case(case_id).await;
         read["messages"].as_array().map_or(0, Vec::len)
     };
     let mut complaint = String::new();
@@ -524,7 +524,7 @@ async fn reported_messages_stay_as_long_as_a_decision_needs_them(pool: PgPool) {
     assert_eq!(held(&open).await, 0);
     site.run_outbox().await;
     let gone = json!({"account": null, "messages": []});
-    assert_eq!(site.read(&open).await, gone);
+    assert_eq!(site.read_message_case(&open).await, gone);
     assert_eq!(site.refused(&open, warned(&[0])).await, "/messages");
     assert_eq!(site.messages_left().await, 0);
 }
@@ -729,7 +729,7 @@ async fn a_reported_photo_stays_for_moderators_alone_while_its_case_needs_it(poo
         kept(owner, &with_attachment(2, &foreign, "Look."), 1_767_225_001),
     ];
     let case_id = site.messages_case(report).await;
-    let read = site.read(&case_id).await;
+    let read = site.read_message_case(&case_id).await;
     let shown = |place: usize| {
         (
             &read["messages"][place]["text"],
