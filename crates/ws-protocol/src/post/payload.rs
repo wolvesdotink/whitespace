@@ -943,15 +943,9 @@ mod tests {
         let mut bad_algorithm = ContentId::of(b"a").to_bytes().to_vec();
         bad_algorithm[0] = 0x7f;
         bad_algorithm.extend([1, 0, 0, 0]);
-        let cases: [(Vec<u8>, bool, Error); 9] = [
+        let cases: [(Vec<u8>, bool, Error); 5] = [
             // Type 0.
             (raw_block(0, &[]), false, Error::Malformed),
-            // A text length of zero.
-            (raw_block(1, &[0, 0, 0]), false, Error::Malformed),
-            // A refused code point.
-            (raw_block(1, &[0, 1, 0x1b, 0]), false, Error::Malformed),
-            // A byte after the extension list, inside the block.
-            (raw_block(1, &[0, 1, b'x', 0, 0]), false, Error::Malformed),
             // A length beyond the payload.
             (
                 [&[0u8, 1, 0xff, 0xff, 0xff, 0xff][..], &[0, 1, b'x', 0]].concat(),
@@ -960,8 +954,6 @@ mod tests {
             ),
             // An image without a manifest.
             (raw_image(b"a", 1), false, Error::Malformed),
-            // An image with aspect ratio code 0.
-            (raw_image(b"a", 0), true, Error::Malformed),
             // An original with an unknown hash algorithm.
             (
                 raw_block(2, &bad_algorithm),

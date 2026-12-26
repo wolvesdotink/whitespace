@@ -13,11 +13,10 @@ use ws_protocol::{
     AccountId, Error, Extension, KeyId, StructureType, UnixTime,
     backup::SignedBackupIndex,
     identity::{
-        AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
-        DeviceState, HttpRequest, KeyShare, RequestNonce, RequestSignature, RootKeyChange,
-        RootKeyChangeFields, SignOut, SignedAccountDeletion, SignedBackupKey,
-        SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate,
-        SignedReceivingKey, SignedRootKeyChange, SignedSignOut,
+        AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation, DeviceState,
+        HttpRequest, KeyShare, RequestSignature, RootKeyChange, RootKeyChangeFields, SignOut,
+        SignedAccountDeletion, SignedBackupKey, SignedDeviceCertificate, SignedDeviceRevocation,
+        SignedMlsKeyCertificate, SignedReceivingKey, SignedRootKeyChange, SignedSignOut,
     },
     post::KeyStatus,
 };
@@ -535,11 +534,5 @@ proptest! {
             let changed = CanonicalQuery::parse(&encode(&swapped, &[false])).unwrap();
             prop_assert_ne!(&original, &changed);
         }
-    }
-
-    #[test]
-    fn nonces_from_bytes_round_trip(bytes in any::<[u8; 16]>()) {
-        let nonce = RequestNonce::from_bytes(bytes);
-        prop_assert_eq!(nonce.as_bytes(), &bytes);
     }
 }

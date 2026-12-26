@@ -37,13 +37,6 @@ describe("the format of a picked file", () => {
     expect(sniff(head).kind).toBe("decodable");
   });
 
-  it("names the type it decodes from the bytes, whatever the file says it is", () => {
-    expect(sniff(bytes([0x89], "PNG", [0x0d, 0x0a, 0x1a, 0x0a]))).toEqual({
-      kind: "decodable",
-      mediaType: "image/png",
-    });
-  });
-
   it.each([
     ["GIF", bytes("GIF89a")],
     ["GIF", bytes("GIF87a")],

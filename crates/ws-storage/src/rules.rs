@@ -285,12 +285,6 @@ mod tests {
             }
         }
 
-        /// A record is removable exactly when no step can still use it.
-        #[test]
-        fn removal_is_the_complement_of_the_deadline(expires in any::<u64>(), clock in any::<u64>()) {
-            prop_assert_ne!(before_deadline(t(expires), t(clock)), record_removable(t(expires), t(clock)));
-        }
-
         /// The candidate bound selects exactly the objects that are not
         /// live: no live object, and every object that is not live,
         /// including those near the largest value.

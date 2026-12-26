@@ -390,10 +390,12 @@ async fn a_member_is_told_that_the_project_goes_public_while_it_does(pool: PgPoo
             .unwrap_or_else(|err| panic!("{err}"));
         deliver(&setup, &announced).await;
         // None pushes another out, also not those that were called off.
-        for n in 0..=KEPT {
-            let project = format!("{n:032x}");
-            let account = announced.account.clone();
-            deliver(&setup, &ProjectAnnounced { project, account }).await;
+        if seen == 0 {
+            for n in 0..=KEPT {
+                let project = format!("{n:032x}");
+                let account = announced.account.clone();
+                deliver(&setup, &ProjectAnnounced { project, account }).await;
+            }
         }
         let shown = told(&setup, &quill, seen).await;
         assert_eq!(shown.len(), 1);

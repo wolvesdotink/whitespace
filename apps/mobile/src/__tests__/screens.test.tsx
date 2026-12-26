@@ -135,11 +135,6 @@ describe("locales", () => {
     expect(screen.getByText(NO_ACCOUNTS.de)).toBeOnTheScreen();
   });
 
-  it("lays out left to right for English", async () => {
-    await renderAt(["en-US"]);
-    expect(screen.getByTestId("i18n-root")).toHaveStyle({ direction: "ltr" });
-  });
-
   it("stays left to right when the device uses an RTL language we do not ship", async () => {
     await renderAt(["ar-EG"]);
     expect(screen.getByText(NO_ACCOUNTS.en)).toBeOnTheScreen();

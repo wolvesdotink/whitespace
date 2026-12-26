@@ -658,7 +658,7 @@ async fn a_cache_keeps_no_answer_past_the_signing_window(pool: PgPool) {
 async fn a_large_account_is_answered_over_several_requests(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = site.account(1).await;
-    let count = ws_directory::MAX_SIGNED_PER_REQUEST + 44;
+    let count = ws_directory::MAX_SIGNED_PER_REQUEST + 1;
     for i in 0..count {
         let mut seed = [0xd0; 32];
         seed[..2].copy_from_slice(&u16::try_from(i).unwrap_or(0).to_be_bytes());

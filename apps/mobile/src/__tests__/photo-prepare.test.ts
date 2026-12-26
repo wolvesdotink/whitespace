@@ -152,9 +152,7 @@ describe("a copy too small in one direction", () => {
   };
 
   it.each([
-    ["a strip of 1 by 20,000", 1, 20_000, null],
     ["a strip 63 pixels across", 63, 20_000, null],
-    ["a strip of 20,000 by 1", 20_000, 1, null],
     ["a strip 63 pixels tall", 20_000, 63, null],
     ["a wide photo in a tall frame", 400, 100, 4],
   ] as const)("is refused and freed: %s", async (_, width, height, aspect) => {

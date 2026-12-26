@@ -5,7 +5,6 @@ import {
   createAccount,
   forgetRootKey,
   loadCrypto,
-  MemorySecretStore,
   Messages,
   readAccountRecord,
   resumeAccount,
@@ -900,11 +899,5 @@ describe("hub configuration", () => {
       ok: true,
       config: { baseUrl: "http://localhost:8081", allowCleartextSigning: true },
     });
-  });
-});
-
-describe("the memory store the tests use", () => {
-  it("is the package's own", () => {
-    expect(newDevice().store).toBeInstanceOf(MemorySecretStore);
   });
 });

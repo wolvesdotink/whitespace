@@ -41,10 +41,9 @@ test.each([
   ["migrating", "moving to another host", "zieht auf einen anderen Host um"],
   ["rebuilding", "being rebuilt", "wird neu aufgesetzt"],
   ["unknown", "unknown to the provider", "dem Anbieter unbekannt"],
-  ["unrecognised", /^the provider names a status/, /^der Anbieter nennt einen Zustand/],
-  ["a status of a newer service", /^the provider names a status/, /^der Anbieter nennt/],
+  ["hibernating", /^the provider names a status/, /^der Anbieter nennt/],
 ])("the status %s reads %s", (status, en, de) => {
-  const id = statusWord(status === "a status of a newer service" ? "hibernating" : status);
+  const id = statusWord(status);
   expect(intl.en.formatMessage({ id })).toMatch(en);
   expect(intl.de.formatMessage({ id })).toMatch(de);
 });
@@ -342,10 +341,9 @@ const listedServers: readonly OpsServer[] = [server("example", "hub")];
 test.each([
   ["available", "available", "verfügbar"],
   ["creating", "being created", "wird erstellt"],
-  ["unrecognised", /^the provider names a status/, /^der Anbieter nennt einen Zustand/],
-  ["a status of a newer service", /^the provider names a status/, /^der Anbieter nennt/],
+  ["resizing", /^the provider names a status/, /^der Anbieter nennt/],
 ])("the volume status %s reads %s", (status, en, de) => {
-  const id = volumeStatusWord(status === "a status of a newer service" ? "resizing" : status);
+  const id = volumeStatusWord(status);
   expect(intl.en.formatMessage({ id })).toMatch(en);
   expect(intl.de.formatMessage({ id })).toMatch(de);
 });

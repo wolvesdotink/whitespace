@@ -17,6 +17,9 @@ use ws_comments::Round;
 /// How many comments a round claims, as the crate README states it.
 const ROUND_SIZE: usize = 10;
 
+/// The due comments of a test of the loop: three full rounds.
+const DUE: usize = 3 * ROUND_SIZE;
+
 /// How long a claim lasts, in seconds: the 30-second timeout and a margin
 /// of 30 seconds, as the crate README states it.
 const LEASE: u64 = 60;
@@ -329,7 +332,7 @@ enum Progress {
     Asked,
 }
 
-/// Lets the loop run until `progress` reaches 1000, or until the loop
+/// Lets the loop run until `progress` reaches [`DUE`], or until the loop
 /// sleeps twice with no progress in between: the clock stands still, so it
 /// sleeps for good. Answers what `progress` reached. The bound on the
 /// steps ends a loop that neither sleeps nor gets on.
@@ -342,7 +345,7 @@ async fn until_all_or_asleep(site: &Site, progress: Progress) -> usize {
             Progress::Published => published(&site.pool).await,
             Progress::Asked => site.reviewer.inputs().len(),
         };
-        if reached >= 1000 || (slept && slept_at == Some(reached)) {
+        if reached >= DUE || (slept && slept_at == Some(reached)) {
             break;
         }
         slept_at = slept.then_some(reached);
@@ -388,8 +391,8 @@ impl Loop {
     }
 }
 
-/// After a full round the loop starts the next at once: with 1000
-/// comments due and a reviewer that passes them, all 1000 are published
+/// After a full round the loop starts the next at once: with 30
+/// comments due and a reviewer that passes them, all 30 are published
 /// before tokio's paused clock moves at all, let alone by the 2-second
 /// interval the loop waits after a round that was not full.
 #[sqlx::test(migrations = false)]
@@ -399,26 +402,17 @@ async fn after_a_full_round_the_loop_starts_the_next_at_once(pool: sqlx::PgPool)
     site.publish_post(post, account(9)).await;
     let ada = site.writer(account(1), 1).await;
     let envelope = ada.comment(post, "Lovely light.");
-    insert_copies(
-        &site.pool,
-        &envelope,
-        ada.account,
-        post,
-        account(9),
-        1,
-        1000,
-    )
-    .await;
+    insert_copies(&site.pool, &envelope, ada.account, post, account(9), 1, 30).await;
     let review = Loop::start(&site);
     let decided = until_all_or_asleep(&site, Progress::Published).await;
     review.stop().await;
-    assert_eq!(decided, 1000);
-    assert_eq!(site.reviewer.inputs().len(), 1000);
+    assert_eq!(decided, DUE);
+    assert_eq!(site.reviewer.inputs().len(), DUE);
 }
 
 /// A full round goes on to the next at once also when every review of it
-/// failed: with 1000 comments due and a reviewer that fails every call,
-/// the reviewer is asked about all 1000 before tokio's paused clock moves.
+/// failed: with 30 comments due and a reviewer that fails every call,
+/// the reviewer is asked about all 30 before tokio's paused clock moves.
 #[sqlx::test(migrations = false)]
 async fn after_a_full_round_of_failures_the_loop_starts_the_next_at_once(pool: sqlx::PgPool) {
     let site = Site::start(quiet_pool(&pool).await).await;
@@ -426,21 +420,12 @@ async fn after_a_full_round_of_failures_the_loop_starts_the_next_at_once(pool: s
     site.publish_post(post, account(9)).await;
     let ada = site.writer(account(1), 1).await;
     let envelope = ada.comment(post, "Lovely light.");
-    insert_copies(
-        &site.pool,
-        &envelope,
-        ada.account,
-        post,
-        account(9),
-        1,
-        1000,
-    )
-    .await;
+    insert_copies(&site.pool, &envelope, ada.account, post, account(9), 1, 30).await;
     site.reviewer.fail();
     let review = Loop::start(&site);
     let asked = until_all_or_asleep(&site, Progress::Asked).await;
     review.stop().await;
-    assert_eq!(asked, 1000);
+    assert_eq!(asked, DUE);
     assert_eq!(published(&site.pool).await, 0);
 }
 

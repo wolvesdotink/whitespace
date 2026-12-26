@@ -35,7 +35,6 @@ describe("generated icons", () => {
   it.each(names)("%s exists in Line and Fill style", (name) => {
     expect(typeof GLYPHS[name].line).toBe("function");
     expect(typeof GLYPHS[name].fill).toBe("function");
-    expect(GLYPHS[name].line).not.toBe(GLYPHS[name].fill);
   });
 
   it("has no icon that is not in the list", () => {

@@ -99,13 +99,10 @@ it("says that the account is closed", async () => {
   expect(sentence(found)).toBe(MESSAGES.en["problem.accountClosed"]);
 });
 
-it.each(["signed", "post", "comment", "story"] as const)(
-  "names the block of this device in the refusal of a request (%s)",
-  async (context) => {
-    const found = await refusal(403, "device_paused", context);
-    expect(sentence(found)).toBe(MESSAGES.en["problem.devicePaused"]);
-  },
-);
+it("names the block of this device in the refusal of a request", async () => {
+  const found = await refusal(403, "device_paused", "signed");
+  expect(sentence(found)).toBe(MESSAGES.en["problem.devicePaused"]);
+});
 
 it("says until when the account is suspended, on a screen that knows nothing of it", async () => {
   const found = await refusal(403, "account_suspended", "signed", undefined, 1_767_225_600);

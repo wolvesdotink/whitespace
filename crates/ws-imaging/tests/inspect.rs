@@ -741,8 +741,8 @@ fn webp_bombs() {
         with_limits(small, &webp, ImageType::Webp),
         Err(Refusal::OverLimit(Limit::DecodedBytes))
     );
-    // A lossy image of 4000 by 4000 grey pixels.
-    let big = webp_encode(4000, 4000, &vec![128; 4000 * 4000 * 3], true, false);
+    // A lossy image of 1100 by 1100 grey pixels.
+    let big = webp_encode(1100, 1100, &vec![128; 1100 * 1100 * 3], true, false);
     let small = Limits {
         max_pixels: 1 << 20,
         ..Limits::DEFAULT

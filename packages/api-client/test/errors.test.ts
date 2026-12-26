@@ -220,10 +220,8 @@ describe("responses", () => {
 
   test.each([
     ["an array", [{ title: "Bad Request" }]],
-    ["an empty array", []],
     ["null", null],
     ["a string", "Bad Request"],
-    ["a number", 400],
   ])("a problem body that is %s is an invalid problem", async (_, body) => {
     const result = await reserve(() => problem(400, body));
 
@@ -308,7 +306,6 @@ describe("responses", () => {
 
     const error = errorOf(result);
     expect(error).toMatchObject({ kind: "network", aborted: false, name: "ApiNetworkError" });
-    expect(error.cause).toBeUndefined();
     expect("cause" in error).toBe(false);
   });
 

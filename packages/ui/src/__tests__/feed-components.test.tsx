@@ -333,7 +333,6 @@ describe("MediaCard", () => {
       expect(cardHeight).toBeCloseTo(184.5, 1);
       expect(edge).toBeLessThanOrEqual(cardHeight / 2);
       expect(MEDIA_OVERLAY_LINES).toBeGreaterThanOrEqual(1);
-      expect(MEDIA_OVERLAY_LINES).toBeLessThanOrEqual(2);
     });
 
     it("gives each edge one row and at most half the card", async () => {

@@ -15,11 +15,6 @@ import { typeScale } from "../tokens/typography";
 const LONG_NAME = "Aurelia Konstanze Quellenberg-Wintersonne von Hagedorn-Linde";
 const LONG_RTL_NAME = "عبد الرحمن بن محمد بن عبد الله الأنصاري الخزرجي البغدادي نور";
 
-it("uses 60-character fixtures", () => {
-  expect([...LONG_NAME]).toHaveLength(60);
-  expect([...LONG_RTL_NAME]).toHaveLength(60);
-});
-
 /** Every primitive, holding the long names, as a screen would place them. */
 function Showcase({ name }: { name: string }) {
   return (

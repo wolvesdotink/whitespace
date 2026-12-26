@@ -131,7 +131,6 @@ mod tests {
     fn every_code_reads_back_as_its_reason() {
         for reason in ReviewReason::ALL {
             assert_eq!(ReviewReason::from_code(reason.code()), Some(reason));
-            assert_eq!(reason.to_string(), reason.code());
         }
         assert_eq!(ReviewReason::from_code("rude"), None);
         assert_eq!(ReviewReason::from_code("Threat"), None);

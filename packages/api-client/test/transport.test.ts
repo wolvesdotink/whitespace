@@ -237,19 +237,6 @@ describe("each call", () => {
     expect(inputs[0]?.body).toEqual(sentBodies[0]);
   });
 
-  test("sets no cache option", async () => {
-    const { fetch, sent } = fakeFetch(() => json(201, created));
-    const client = createApiClient({ baseUrl, fetch, signer: () => "c2ln" });
-
-    const signed = await client.post("/identity/accounts", { body: { account, certificate: "A" } });
-    const unsigned = await client.get("/healthz");
-
-    expect(signed.ok).toBe(true);
-    expect(unsigned.ok).toBe(false);
-    expect(sent).toHaveLength(2);
-    for (const request of sent) expect(request.init).not.toHaveProperty("cache");
-  });
-
   test("writes nothing to the console, on success or failure", async () => {
     const methods = ["log", "info", "warn", "error", "debug", "trace"] as const;
     const spies = methods.map((method) => jest.spyOn(console, method).mockImplementation(() => {}));

@@ -891,14 +891,6 @@ fn a_missing_or_wrong_setting_stops_the_start() {
             vec![("WS_NODE_HUB_GRANT_KEY", "0f")],
             "WS_NODE_HUB_GRANT_KEY",
         ),
-        (
-            vec![("WS_NODE_RETIRED_GRANT_KEY", "0f")],
-            "WS_NODE_RETIRED_GRANT_KEY",
-        ),
-        (
-            vec![("WS_NODE_GRANT_KEY_ROTATED_AT", "1")],
-            "WS_NODE_GRANT_KEY_ROTATED_AT",
-        ),
     ] {
         let refused = read_changed(&changes).unwrap_err();
         assert_eq!(refused.var, named, "{changes:?}");

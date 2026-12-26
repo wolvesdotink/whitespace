@@ -311,10 +311,11 @@ async fn the_export_lists_every_day_and_kind(pool: PgPool) {
     let start = day("2025-01-01");
     for n in 0..260 {
         let on = ws_core::format_day(start + time::Duration::days(n));
-        site.publish(&usage(owner, &on, UsageKind::ServedBytes, 1))
-            .await;
-        site.publish(&usage(owner, &on, UsageKind::StoredByteSeconds, 2))
-            .await;
+        let mut event = usage(owner, &on, UsageKind::ServedBytes, 1);
+        let stored = usage(owner, &on, UsageKind::StoredByteSeconds, 2);
+        event.entries.extend(stored.entries);
+        event.platform.extend(stored.platform);
+        site.publish(&event).await;
     }
     site.publish(&usage(other, "2025-01-01", UsageKind::ServedBytes, 3))
         .await;

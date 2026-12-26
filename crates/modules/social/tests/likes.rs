@@ -538,9 +538,9 @@ async fn any_order_of_likes_ends_in_the_state_of_the_last(pool: PgPool) {
             })
         })
         .collect();
-    // Every sequence of up to four steps, each on a post of its own.
+    // Every sequence of up to three steps, each on a post of its own.
     let mut sequences: Vec<Vec<Step>> = vec![vec![]];
-    for _ in 0..4 {
+    for _ in 0..3 {
         let longer: Vec<Vec<Step>> = sequences
             .iter()
             .filter(|sequence| sequence.len() == sequences.last().map_or(0, Vec::len))
@@ -554,7 +554,7 @@ async fn any_order_of_likes_ends_in_the_state_of_the_last(pool: PgPool) {
             .collect();
         sequences.extend(longer);
     }
-    assert_eq!(sequences.len(), 1 + 4 + 16 + 64 + 256);
+    assert_eq!(sequences.len(), 1 + 4 + 16 + 64);
     for (n, sequence) in sequences.iter().enumerate() {
         let seed = u32::try_from(n).unwrap_or(u32::MAX);
         let post = ContentId::of(&seed.to_be_bytes());

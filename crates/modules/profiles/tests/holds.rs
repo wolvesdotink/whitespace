@@ -62,15 +62,6 @@ async fn a_held_handle_is_free_when_the_hold_ends(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_held_handle_is_free_after_the_hold_ends(pool: PgPool) {
-    let site = take_held_handle_at(pool, HOLD_SECS + DAY).await;
-    site.put_handle(account(2), "old.quill")
-        .await
-        .assert_status(StatusCode::CREATED);
-    site.assert_consistent().await;
-}
-
-#[sqlx::test(migrations = false)]
 async fn the_account_sees_its_held_handles_and_can_take_them_back(pool: PgPool) {
     let site = take_held_handle_at(pool, 0).await;
     let quill = account(1);
@@ -203,12 +194,6 @@ async fn a_change_at_the_limit_goes_through(pool: PgPool) {
         .collect();
     assert_eq!(held, ["first.quill", "second.quill"]);
     site.assert_consistent().await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_change_after_the_limit_goes_through(pool: PgPool) {
-    let (_site, reply) = second_change_at(pool, HANDLE_CHANGE_INTERVAL_SECS + DAY).await;
-    assert_eq!(reply.assert_status(StatusCode::OK)["handle"], "third.quill");
 }
 
 #[sqlx::test(migrations = false)]

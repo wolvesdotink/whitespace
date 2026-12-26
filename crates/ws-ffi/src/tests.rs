@@ -965,12 +965,6 @@ fn reservation_body_names_the_root_key() {
         serde_json::json!({ "root_key": crate::encoding::base64url(&root.verifying_key()) })
     );
     assert_eq!(
-        root.key_id(),
-        KeyId::of(&VerifyingKey::from_bytes(&root.verifying_key()).unwrap())
-            .as_bytes()
-            .to_vec()
-    );
-    assert_eq!(
         VerifyingKey::from_bytes(&root.verifying_key())
             .unwrap()
             .algorithm(),

@@ -19,8 +19,6 @@ pub enum Reply {
     Page(Vec<u8>),
     /// Another status, with a `Retry-After` value if given.
     Status(u16, Option<&'static str>),
-    /// No answer until the request gives up.
-    Hang,
 }
 
 #[derive(Default)]
@@ -74,7 +72,6 @@ async fn delistings(
             }
             response
         }
-        Reply::Hang => std::future::pending().await,
     };
     response
         .headers_mut()

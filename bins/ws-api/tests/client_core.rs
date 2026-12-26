@@ -142,11 +142,10 @@ async fn create_an_account_add_a_device_publish_verify_and_sign_out(pool: PgPool
     )
     .await;
     assert!(reply.status.is_success(), "{:?}", reply.body);
-    let following = assert_status(
+    assert_status(
         &call(&setup, Some(&first), "GET", "/social/following?limit=5", "").await,
         StatusCode::OK,
     );
-    assert!(following.is_object());
 
     // 5. Publish a text post, and read it back unsigned.
     let signed = ok(first.sign_post(

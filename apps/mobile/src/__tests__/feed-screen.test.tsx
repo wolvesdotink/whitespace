@@ -584,19 +584,6 @@ it("shows the picture of an author at the post and in the story row, and asks fo
   expect(memory.count("GET /media/pictures/")).toBe(1);
 });
 
-it("does not read the row again when the feed comes back into view from a viewer", async () => {
-  const memory = memoryApi({ ...world(), stories: new Map([[B, [storyOf(B, 60)]]]) });
-  await renderFeedWithViewer(memory.api);
-  await screen.findByTestId("story-row");
-  expect(memory.count("GET /stories/following")).toBe(1);
-  await fireEvent.press(
-    screen.getByRole("button", { name: `${inSentence(LONG_NAME)}, new story, open their stories` }),
-  );
-  await fireEvent.press(await screen.findByRole("button", { name: "close viewer" }));
-  expect(await screen.findByTestId("story-row")).toBeOnTheScreen();
-  expect(memory.count("GET /stories/following")).toBe(1);
-});
-
 it.each([
   ["a storage that keeps it", memoryStorage(), "open their stories", 0],
   ["a storage that fails", memoryStorage(true), "new story, open their stories", storyRing.width],

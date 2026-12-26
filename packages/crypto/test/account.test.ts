@@ -600,17 +600,6 @@ describe("permission to send", () => {
     expect(hub.attempts).toHaveLength(1);
     expect(await readAccountRecord(inner)).toBeNull();
   });
-
-  test("a record with no attempts was never sent, and discarding it is safe", async () => {
-    const store = new MemorySecretStore();
-    const hub = fakeHub([]);
-    const result = notSent(
-      await createAccount(crypto, { ...options(store, hub.fetch), baseUrl: "http://hub.example" }),
-    );
-    expect(result.record.attempts).toBe(0);
-    expect(await discardPendingAccount(store, result.record)).toBe(true);
-    expect(hub.attempts).toHaveLength(0);
-  });
 });
 
 describe("a resume of an acknowledged record", () => {

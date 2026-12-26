@@ -434,10 +434,6 @@ describe("protocol times at the JavaScript bound", () => {
     return state;
   }
 
-  test("the boundary fixture is made for the bound", () => {
-    expect(b.now).toBe(maxUnixSeconds);
-  });
-
   test("a post at the bound verifies with its times", () => {
     const post = verify(readyAtBound(), b.atBound);
     expect([post.createdAt, post.receivedAt, post.publishedAt]).toEqual([

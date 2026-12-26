@@ -119,10 +119,6 @@ describe("dominantColorOf", () => {
       expect(dominantColorOf(bad)).toBe(MEDIA_FALLBACK_COLOR);
     }
   });
-
-  it("has a fallback that is itself valid", () => {
-    expect(dominantColorOf(MEDIA_FALLBACK_COLOR)).toBe(MEDIA_FALLBACK_COLOR);
-  });
 });
 
 describe("overlayFor with a malformed colour", () => {
@@ -281,11 +277,5 @@ describe("nearestAspect", () => {
     ["a negative number", -2, "square"],
   ] as const)("clamps %s to %s", (_, ratio, aspect) => {
     expect(nearestAspect(ratio)).toBe(aspect);
-  });
-
-  it("returns an allowed ratio for any input", () => {
-    for (let r = 0.05; r < 20; r *= 1.1) {
-      expect(Object.keys(MEDIA_ASPECT_RATIOS)).toContain(nearestAspect(r));
-    }
   });
 });

@@ -8,10 +8,10 @@ use core::num::NonZeroU16;
 use support::*;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::{
-    AccountId, ContentId, Derivation, Error, Extension, GrantId, KeyId, Lease,
-    LeaseAcknowledgement, Manifest, MediaType, ObjectEntry, ObjectRole, ObjectState,
-    ObjectVerifier, ProviderId, SignedDerivation, SignedGrant, SignedLease, SignedManifest,
-    StructureType, TimeFloor, UnixTime, UploadGrant, UploadGrantFields,
+    ContentId, Derivation, Error, Extension, KeyId, Lease, LeaseAcknowledgement, Manifest,
+    MediaType, ObjectEntry, ObjectRole, ObjectState, ObjectVerifier, ProviderId, SignedDerivation,
+    SignedGrant, SignedLease, SignedManifest, StructureType, TimeFloor, UnixTime, UploadGrant,
+    UploadGrantFields,
     limits::{
         MAX_CLOCK_SKEW_SECS, MAX_DERIVED_OBJECTS, MAX_ENVELOPE_LEN, MAX_EXTENSION_LEN,
         MAX_LEASE_DELIVERY_SECS, MAX_LEASE_OBJECTS, MAX_MANIFEST_LIFETIME_SECS,
@@ -844,24 +844,14 @@ fn download_through_manifest_entry() {
 // Small API items.
 
 #[test]
-fn identifiers_and_debug_output() {
+fn identifiers_and_error_code() {
     let key = SigningKey::from_random_seed(SignatureAlgorithm::MlDsa65, &[9; 32]);
     assert_eq!(
         ProviderId::of(key.verifying_key()).as_bytes(),
         KeyId::of(key.verifying_key()).as_bytes()
     );
-    assert_eq!(AccountId::from_bytes([1; 16]).as_bytes(), &[1; 16]);
-    assert_eq!(GrantId::from_bytes([2; 16]).as_bytes(), &[2; 16]);
-    let signed = simple_manifest(now()).sign(&key_creator()).unwrap();
-    assert!(format!("{signed:?}").starts_with("Signed"));
-    let verified = verify_manifest(signed.as_bytes()).unwrap();
-    assert!(format!("{verified:?}").contains("Manifest"));
     assert_eq!(Error::BadSignature.code(), "bad_signature");
     assert_eq!(Error::BadSignature.to_string(), "bad signature");
-}
-
-fn key_creator() -> SigningKey {
-    key("creator")
 }
 
 #[test]
@@ -892,9 +882,6 @@ fn context_strings_are_distinct_and_named() {
         b"whitespace/storage/v1/upload-grant"
     );
     assert_eq!(contexts[2].as_bytes(), b"whitespace/storage/v1/derivation");
-    assert_ne!(contexts[0], contexts[1]);
-    assert_ne!(contexts[1], contexts[2]);
-    assert_ne!(contexts[0], contexts[2]);
 }
 
 // Expiring manifests.

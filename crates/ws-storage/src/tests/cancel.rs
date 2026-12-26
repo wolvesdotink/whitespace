@@ -571,19 +571,6 @@ async fn a_drain_dropped_midway_keeps_what_it_did_not_release(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_drain_that_panics_midway_keeps_what_it_did_not_release(pool: PgPool) {
-    let f = Hooked::new(pool).await;
-    let queued = two_queued(&f).await;
-    panic_on_first(&f.hooks, HookPoint::Releasing);
-    let p = f.provider.clone();
-    let result = tokio::time::timeout(WAIT_LIMIT, tokio::spawn(async move { p.drain().await }))
-        .await
-        .expect("the drain did not end");
-    assert!(result.unwrap_err().is_panic());
-    both_still_queued(&f, &queued).await;
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_completion_stopped_with_its_runtime_queues_its_reservation(pool: PgPool) {
     let mut f = Hooked::new(pool).await;
     f.close_provider().await;

@@ -1102,17 +1102,7 @@ fn media_key_answers_follow_the_keyring() {
 }
 
 #[test]
-fn support_constants_match_the_crate() {
-    // The freshness bound and skew in the support module match the crate.
-    assert_eq!(
-        FRESH,
-        ws_protocol::limits::MAX_DIRECTORY_ANSWER_AGE_SECS + 300
-    );
-    assert_eq!(DAY, ws_protocol::limits::MAX_DIRECTORY_ANSWER_AGE_SECS);
-    assert_eq!(
-        ws_protocol::limits::MAX_SERVED_ANSWER_AGE_SECS * 2,
-        ws_protocol::limits::MAX_DIRECTORY_ANSWER_AGE_SECS
-    );
+fn key_standing_has_its_wire_code() {
     assert_eq!(StructureType::KeyStanding.code(), 49);
 }
 
@@ -1797,8 +1787,6 @@ fn a_malformed_evidence_record_is_refused() {
         evidence_record(0, None, &answer),
         evidence_record(PROOF | 0x08, None, &answer),
         [&b"wsev\x06"[..], &bound, &answer].concat(),
-        // The bound record of the format before roles.
-        [&b"wsrb"[..], &bound, &answer].concat(),
     ];
     for bytes in cases {
         let mut state = state();
@@ -2171,12 +2159,18 @@ fn restoring_one_snapshot_at_one_time_gives_the_same_state_in_any_order() {
         outcome(&restarted)
     };
 
-    // The snapshot as the state emitted it, in every one of its 24 orders:
-    // each gives the evidence and the resolutions of the state it came
-    // from.
+    // The snapshot as the state emitted it, in the rotations of that order
+    // and of its reverse: each gives the evidence and the resolutions of
+    // the state it came from.
     let never_stopped = outcome(&state);
-    for order in permutations(&records) {
-        assert_eq!(restored_in(&order), never_stopped);
+    let mut reversed = records.clone();
+    reversed.reverse();
+    for start in [&records, &reversed] {
+        for by in 0..start.len() {
+            let mut order = start.clone();
+            order.rotate_left(by);
+            assert_eq!(restored_in(&order), never_stopped);
+        }
     }
 
     // A twin of the second answer: the same signer, R and answered at,

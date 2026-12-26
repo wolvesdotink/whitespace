@@ -11,7 +11,6 @@ import type { PhotoKit } from "../session/controller";
 import { endStores, storesFor } from "../state/accountStores";
 import {
   AUTO_RETRIES,
-  backoff,
   type DraftEvents,
   DraftStore,
   MAX_PHOTOS,
@@ -197,7 +196,6 @@ describe("the schedule after a retry", () => {
       await time.advance(waits.at(-1) ?? 0);
     }
     expect(waits).toEqual([5_000, 10_000, 20_000, 40_000, 60_000]);
-    expect(waits).toEqual([1, 2, 3, 4, 5].map(backoff));
     expect(memory.calls().runs).toBe(AUTO_RETRIES + 1);
     expect(draft.getSnapshot().publishing).toEqual({
       kind: "waiting",

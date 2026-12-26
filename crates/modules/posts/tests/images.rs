@@ -486,7 +486,7 @@ async fn the_media_checks_come_at_their_place_in_the_order(pool: PgPool) {
 async fn the_aspect_ratio_holds_to_one_rounded_pixel(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = site.creator(account(1), 1).await;
-    let cases: [(AspectRatio, u32, u32, bool); 14] = [
+    let cases: [(AspectRatio, u32, u32, bool); 13] = [
         // Square: only equal sides.
         (AspectRatio::Square, 1000, 1000, true),
         (AspectRatio::Square, 1001, 1000, false),
@@ -496,6 +496,9 @@ async fn the_aspect_ratio_holds_to_one_rounded_pixel(pool: PgPool) {
         (AspectRatio::Portrait4x5, 801, 1000, false),
         // 3:4 and 4:3 tell portrait from landscape.
         (AspectRatio::Portrait3x4, 3000, 4000, true),
+        // A photo the camera stored as 4000 by 3000 and turned a quarter by
+        // its EXIF orientation shows as 3000 by 4000: the hub checks the
+        // size as shown, which the scan derives after the orientation.
         (AspectRatio::Landscape4x3, 3000, 4000, false),
         (AspectRatio::Landscape4x3, 4000, 3000, true),
         // 9:16: one side rounded to whole pixels, either way.
@@ -505,10 +508,6 @@ async fn the_aspect_ratio_holds_to_one_rounded_pixel(pool: PgPool) {
         // 16:9: |9w − 16h| at most 8.
         (AspectRatio::Landscape16x9, 1920, 1080, true),
         (AspectRatio::Landscape16x9, 1921, 1080, false),
-        // A photo the camera stored as 4000 by 3000 and turned a quarter by
-        // its EXIF orientation shows as 3000 by 4000: the hub checks the
-        // size as shown, which the scan derives after the orientation.
-        (AspectRatio::Landscape4x3, 3000, 4000, false),
     ];
     for (seed, (ratio, width, height, matches)) in (1u8..).zip(cases) {
         let images = [Image::new(seed, width, height)];

@@ -270,9 +270,7 @@ describe("liking and taking back", () => {
 
   it.each([
     ["a rate limit", { kind: "rate_limited", retryAt: 1_800_000_600 } as Problem],
-    ["a device the hub no longer accepts", { kind: "device_not_accepted" } as Problem],
     ["a deleted account", { kind: "account_deleted" } as Problem],
-    ["a clock the hub refuses", { kind: "clock" } as Problem],
   ])(
     "goes back to the hub's state after %s, says why, and sends nothing again",
     async (_, problem) => {

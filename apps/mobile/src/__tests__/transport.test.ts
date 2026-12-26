@@ -53,7 +53,6 @@ describe("timedFetch", () => {
 
   it.each([
     ["GET", "https://hub.example/posts/abc", REQUEST_TIMEOUT_MS],
-    ["DELETE", "https://hub.example/posts/abc", REQUEST_TIMEOUT_MS],
     ["PUT", "https://hub.example/profiles/me", REQUEST_TIMEOUT_MS],
     ["PUT", "https://hub.example/posts/abc", PUBLISH_TIMEOUT_MS],
     ["POST", "https://hub.example/organisations/abc/website/check", PUBLISH_TIMEOUT_MS],

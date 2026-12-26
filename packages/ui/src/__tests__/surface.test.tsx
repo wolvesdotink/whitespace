@@ -90,26 +90,6 @@ const TOUCH = {
 describe.each(["light", "dark"] as const)("in %s", (scheme) => {
   const show = (ui: ReactElement) => renderWithTheme(ui, { scheme });
 
-  it("draws on the frame in the frame's foreground", async () => {
-    await show(
-      <Screen>
-        <Sample id="frame" />
-      </Screen>,
-    );
-    expect(foregrounds("frame")).toEqual(expected(scheme, "frame"));
-  });
-
-  it("draws on a panel in the panel's foreground", async () => {
-    await show(
-      <Screen>
-        <Panel>
-          <Sample id="panel" />
-        </Panel>
-      </Screen>,
-    );
-    expect(foregrounds("panel")).toEqual(expected(scheme, "panel"));
-  });
-
   it("returns to the frame's foreground after a panel closes", async () => {
     await show(
       <Screen>

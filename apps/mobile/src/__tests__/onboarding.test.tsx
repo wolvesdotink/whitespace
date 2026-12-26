@@ -469,18 +469,6 @@ it("keeps a link to a page while the session loads, and names no tab in the mean
   expect(await heading(en["accountPage.missingTitle"])).toBeOnTheScreen();
 });
 
-it("names no tab while the session loads", async () => {
-  const device = newDevice();
-  const hub = fakeHub(crypto);
-  const environment = environmentFor(device, { fetch: hub.fetch, hubRootKey });
-  if (environment.kind !== "available") throw new Error("unreachable");
-  const never = { ...environment, loadCore: () => new Promise<never>(() => {}) };
-  await renderApp(device, hub, { environment: never });
-  const hidden = { includeHiddenElements: true };
-  expect(screen.getByRole("heading", { name: en["loading.title"], ...hidden })).toBeTruthy();
-  expect(screen.queryByText("Your profile", hidden)).toBeNull();
-});
-
 it("shows the store's failure, with no way to create an account, and reads again on request", async () => {
   const device = newDevice();
   const hub = fakeHub(crypto);

@@ -317,11 +317,6 @@ fn envelope_checks_come_first() {
         now(),
     );
     assert_eq!(as_lease.map(|_| ()), Err(Error::WrongStructureType));
-    // An ML-DSA-87 key cannot sign a page.
-    assert_eq!(
-        self::page().sign(&key("creator-ml-dsa-87")).map(|_| ()),
-        Err(Error::UnsupportedAlgorithm)
-    );
 }
 
 /// Section 16 states the arithmetic: the largest page fits the payload

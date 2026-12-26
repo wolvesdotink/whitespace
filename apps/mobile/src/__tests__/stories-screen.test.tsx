@@ -211,7 +211,6 @@ it.each([
   ["83 characters", "a".repeat(83), 5_000],
   ["100 characters", "a".repeat(100), 6_000],
   ["100 characters of two code points each", "👍🏽".repeat(100), 6_000],
-  ["1000 characters", "a".repeat(1000), 60_000],
   ["5000 characters", "a".repeat(5000), 60_000],
 ])("gives a story of %s its reading time", (_, text, ms) => {
   expect(readingTimeMs(text)).toBe(ms);

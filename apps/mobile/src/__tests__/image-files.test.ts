@@ -21,6 +21,9 @@ it.each([
 ])("takes the smallest version for a frame: %s", (_, width, expected) => {
   const image = { ...photo("c", 1), versions: [version(1440, 1440), version(720, 720)] };
   expect(filesFor(image, width)[0]?.original).toBe(expected);
+});
+
+it("keeps the original for a panorama version that is too low for the frame", () => {
   // The frame shows a panorama whole in width and cut in height.
   const flat = { ...photo("c", 1), versions: [version(1440, 480)] };
   expect(filesFor(flat, 720)[0]?.original).toBe("c");

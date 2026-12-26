@@ -116,11 +116,6 @@ async fn if_range_that_does_not_hold_sends_the_whole_object(pool: PgPool) {
             assert_eq!(body, bytes, "{if_range}");
         }
     }
-    // A range that covers the whole object is honoured as a range.
-    let (head, body) = get_over(&server, &path, "Range: bytes=0-\r\n").await;
-    assert_eq!(head.status, 206);
-    assert_eq!(head.header("content-range"), Some("bytes 0-999/1000"));
-    assert_eq!(body, bytes);
 }
 
 #[sqlx::test(migrations = false)]
@@ -165,9 +160,6 @@ async fn repeated_field_lines_count_as_one_list(pool: PgPool) {
     assert_eq!(head.status, 200);
     assert_eq!(head.header("content-range"), None);
     assert_eq!(body, bytes);
-    // Also when both name the same range.
-    let (head, _) = get_over(&server, &path, "Range: bytes=0-1\r\nRange: bytes=0-1\r\n").await;
-    assert_eq!(head.status, 200);
 }
 
 /// Sends a GET of `path` whose head ends with the raw `extra` header

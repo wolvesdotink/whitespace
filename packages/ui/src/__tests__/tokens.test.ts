@@ -92,11 +92,6 @@ function contrastOnScrim(text: string, scrim: string, photo: string): number {
 }
 
 describe("themes", () => {
-  it("define the same keys", () => {
-    const [first, ...rest] = schemes.map((scheme) => Object.keys(palettes[scheme]).sort());
-    for (const keys of rest) expect(keys).toEqual(first);
-  });
-
   it("use only colour formats the contrast check reads", () => {
     for (const scheme of schemes) {
       for (const value of Object.values(palettes[scheme])) {

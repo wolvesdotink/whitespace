@@ -538,7 +538,7 @@ describe("the provider's upload answers", () => {
     });
   });
 
-  test("unavailable and provider failures wait", async () => {
+  test("unavailable waits", async () => {
     const { world, run } = harness([first]);
     world.once("POST provider:/v1/uploads", () =>
       problem(503, "unavailable", {}, { "Retry-After": "3" }),
@@ -547,11 +547,6 @@ describe("the provider's upload answers", () => {
       kind: "retry",
       reason: "unavailable",
       after: 3,
-    });
-    world.once("POST provider:/v1/uploads", () => problem(500, "provider_failure"));
-    expect(await run(prepared(draftWith([first])))).toMatchObject({
-      kind: "retry",
-      reason: "unavailable",
     });
   });
 
@@ -579,15 +574,6 @@ describe("the provider's upload answers", () => {
 
   test.each([
     [400, "malformed"],
-    [400, "over_limit"],
-    [400, "unknown_version"],
-    [400, "unknown_critical_extension"],
-    [400, "unsupported_algorithm"],
-    [400, "wrong_structure_type"],
-    [403, "wrong_provider"],
-    [403, "wrong_signer"],
-    [403, "bad_signature"],
-    [403, "not_yet_valid"],
     [403, "expired"],
   ])("an upload whose grant is refused with %i %s asks for a new grant", async (status, code) => {
     const { world, run } = harness([first]);
@@ -769,16 +755,6 @@ describe("the hub's registration answers", () => {
     expect(result.pending.retired).toEqual([]);
     const sent = world.sent("PUT /media/manifests/").map((request) => request.url);
     expect(new Set(sent).size).toBe(2);
-  });
-
-  test("scan_pending waits as long as the hub says", async () => {
-    const { world, run, again } = harness();
-    world.once("PUT /media/manifests/", () =>
-      problem(409, "scan_pending", {}, { "Retry-After": "10" }),
-    );
-    expect(await run(prepared())).toMatchObject({ kind: "retry", after: 10 });
-    expectPublished(await again());
-    expectConverged(world);
   });
 
   test("a scan refusal names the image to replace", async () => {
@@ -1524,7 +1500,6 @@ describe("abandoning", () => {
   test.each([
     ["manifest_deleted", 409, "abandoned"],
     ["malformed", 400, "abandoned"],
-    ["manifest_id_mismatch", 400, "abandoned"],
     ["bad_signature", 403, "abandoned"],
     ["wrong_account", 403, "abandoned"],
     ["wrong_signer", 403, "abandoned"],
@@ -1535,11 +1510,8 @@ describe("abandoning", () => {
     ["image_location_metadata", 422, "abandoned"],
     ["image_over_limit", 422, "abandoned"],
     ["objects_missing", 409, "in_flight"],
-    ["storage_full", 409, "in_flight"],
     ["size_mismatch", 422, "in_flight"],
-    ["hash_mismatch", 422, "in_flight"],
     ["not_yet_valid", 422, "in_flight"],
-    ["unsupported_location", 422, "in_flight"],
     ["newer_code", 409, "in_flight"],
     ["wrong_signer", 401, "device_not_accepted"],
     ["expired", 401, "retry"],

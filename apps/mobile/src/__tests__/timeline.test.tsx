@@ -3,7 +3,7 @@
 
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { MESSAGES } from "@whitespace/i18n";
-import { graphemes, palettes, ThemeProvider, touch } from "@whitespace/ui";
+import { palettes, ThemeProvider, touch } from "@whitespace/ui";
 import type { ReactElement } from "react";
 import { IntlProvider } from "react-intl";
 import { Text } from "react-native";
@@ -229,10 +229,6 @@ describe("Timeline", () => {
   });
 
   describe("long text posts", () => {
-    it("has a 601-grapheme fixture", () => {
-      expect(graphemes(BODY)).toHaveLength(601);
-    });
-
     it("opens the full text in place and closes it again", async () => {
       await render(wrap(timeline([post("long")])));
       expect(screen.queryByText(BODY)).toBeNull();

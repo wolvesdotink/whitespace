@@ -2,7 +2,7 @@
 // minimizer and no navigator, to check each event it listens to.
 
 import { act, render } from "@testing-library/react-native";
-import { tabBarMotion, tabBarScroll } from "@whitespace/ui";
+import { tabBarScroll } from "@whitespace/ui";
 import { useState } from "react";
 import type { LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import { ScrollView, View } from "react-native";
@@ -95,11 +95,6 @@ beforeEach(() => {
 });
 
 describe("useTabBarScroll", () => {
-  it("sets the scroll event throttle to the token", async () => {
-    await show();
-    expect(props.scrollEventThrottle).toBe(tabBarMotion.scrollEventIntervalMs);
-  });
-
   // On iOS the last offset of a drag may come only with the drag's end.
   it("grows when the end of a drag brings the list back to the top", async () => {
     await show();

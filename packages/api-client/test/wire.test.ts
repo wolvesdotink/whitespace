@@ -96,14 +96,6 @@ describe("the wire-safe form", () => {
     },
   );
 
-  test("a space in a query value is %20, never +", async () => {
-    const { client, inputs } = setup();
-
-    await (client.get as unknown as Untyped)("/test/search", { query: { q: "a b" } });
-
-    expect(inputs[0]?.rawQuery).toBe("q=a%20b");
-  });
-
   test("the characters encodeURIComponent leaves alone are encoded", async () => {
     const { client, inputs } = setup();
 

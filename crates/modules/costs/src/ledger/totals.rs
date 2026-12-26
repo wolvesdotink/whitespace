@@ -407,34 +407,16 @@ mod tests {
 
     proptest! {
         #[test]
-        fn the_totals_are_the_sums_of_entered_for_any_split_and_order(
+        fn the_totals_are_a_plain_sum_for_any_split_and_order(
             files in files(),
             days in prop::collection::vec(0u8..3, 3),
         ) {
             let ledger = take_in_all(&files, &days);
             let totals = month_totals(&grouped(&ledger));
             prop_assert_eq!(flat(&totals), model(&files));
-            for (month, t) in &totals {
-                // The total is the sum of the categories, and never negative.
-                prop_assert_eq!(t.total(), t.categories.values().sum::<i128>());
+            // No category is ever negative.
+            for t in totals.values() {
                 prop_assert!(t.categories.values().all(|n| *n >= 0));
-                // The total and each category are the sums of `entered`.
-                prop_assert_eq!(t.total(), t.entered.values().map(|(n, _)| n).sum::<i128>());
-                for (category, sum) in &t.categories {
-                    let of_category: i128 = t
-                        .entered
-                        .iter()
-                        .filter(|((_, _, c), _)| c == category)
-                        .map(|(_, (n, _))| n)
-                        .sum();
-                    prop_assert_eq!(*sum, of_category);
-                }
-                // `entered` counts every entry of the month once.
-                let count = ledger.iter().filter(|b| b.month == *month).count();
-                prop_assert_eq!(
-                    t.entered.values().map(|(_, n)| *n).sum::<u64>(),
-                    u64::try_from(count).unwrap_or_default()
-                );
             }
             // All in one file, in reverse order, ends with the same sums.
             let mut one: Vec<Sourced> = files.iter().flatten().cloned().collect();

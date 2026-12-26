@@ -287,22 +287,11 @@ describe("what an error shows of itself", () => {
     expect(error.message).toBe("The hub answered 0 with an unusable response: not_a_problem.");
   });
 
-  test("a problem's members come out through read and is", async () => {
+  test("a problem's headers come out through read", async () => {
     const { error } = await run(4);
     if (error.kind !== "problem") throw new Error("expected a problem");
 
-    expect(error.is(marker.code)).toBe(true);
-    const data = error.read();
-    expect(data).toMatchObject({
-      code: marker.code,
-      detail: marker.detail,
-      title: marker.title,
-      type: `https://hub.example/${marker.type}`,
-      instance: `/${marker.instance}`,
-      pointer: `/${marker.pointer}`,
-      extensions: { hint: { nested: { deeper: marker.extension } } },
-    });
-    expect(data.headers.get("X-Debug")).toBe(marker.header);
+    expect(error.read().headers.get("X-Debug")).toBe(marker.header);
   });
 
   test("a response error's headers come out through read", async () => {

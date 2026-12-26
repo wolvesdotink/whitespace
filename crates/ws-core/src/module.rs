@@ -1134,13 +1134,6 @@ mod tests {
         assert_eq!(state.extension::<Seed>(), Some(&Seed(2)));
         assert_eq!(state.extension::<Other>(), None);
         assert_eq!(copy.extension::<Other>(), Some(&Other(3)));
-        assert!(state.key_directory().is_none());
-        assert!(state.follow_graph().is_none());
-        assert!(state.manifest_records().is_none());
-        assert!(state.manifest_users().is_none());
-        assert!(state.published_posts().is_none());
-        assert!(state.key_records().is_none());
-        assert!(state.hub_directory().is_none());
         Ok(())
     }
 

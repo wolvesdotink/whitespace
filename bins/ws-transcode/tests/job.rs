@@ -169,7 +169,7 @@ fn a_job_that_goes_wrong_ends_with_its_reason_and_leaves_nothing() {
         let video = with_a_process(&place, then);
         let mut service = place.service();
         if label == "no end" {
-            service.limit = Duration::from_secs(2);
+            service.limit = Duration::from_millis(500);
         }
         let mut answer = Vec::new();
         let ended = service.run(Cursor::new(request(&video)), &mut answer);
@@ -202,8 +202,8 @@ fn a_job_ends_with_its_connection() {
     assert_eq!(ended, Err(End::Gone));
     assert_eq!(place.note("process"), None);
 
-    // It takes the `200` and what says for two seconds that the job goes on.
-    let mut connection = [0; YES.len() + 40 * Frame::HEAD_BYTES];
+    // It takes the `200` and what says for half a second that the job goes on.
+    let mut connection = [0; YES.len() + 10 * Frame::HEAD_BYTES];
     let ended = place.service().run(Cursor::new(whole), &mut connection[..]);
     assert_eq!(ended, Err(End::Gone));
     assert!(place.is_empty());

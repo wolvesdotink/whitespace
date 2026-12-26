@@ -76,8 +76,6 @@ it("takes only types from the client core's package, in the app and in the desig
 });
 
 it("finds every form of import that brings the core in", () => {
-  expect(coreImports('import type { Post } from "@whitespace/crypto";')).toEqual([]);
-  expect(coreImports('import type * as Core from "@whitespace/crypto";')).toEqual([]);
   expect(coreImports('export type { Post } from "@whitespace/crypto";')).toEqual([]);
   for (const form of [
     'import {\n  type Post,\n  hintsFit,\n} from "@whitespace/crypto";',

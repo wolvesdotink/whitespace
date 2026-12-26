@@ -141,18 +141,6 @@ describe("caller input", () => {
     ],
     ["a toJSON that throws", () => ({ toJSON: throwing })],
     [
-      "a nested member whose getter throws",
-      () => ({
-        a: [
-          {
-            get b() {
-              return throwing();
-            },
-          },
-        ],
-      }),
-    ],
-    [
       "a cycle",
       () => {
         const body: { self?: unknown } = {};

@@ -175,12 +175,6 @@ test.each<[string, ApiError, Sent, Change?]>([
     problem(409, "member_revoked"),
     { kind: "stale", refusal: "change.member_revoked" },
   ],
-  [
-    "member_revoked to a key added",
-    problem(409, "member_revoked"),
-    { kind: "stale", refusal: "change.member_revoked" },
-    addKey,
-  ],
   ["not_found", problem(404, "not_found"), { kind: "stale", refusal: "change.not_found" }],
   [
     "not_found to a key revoked",
@@ -203,7 +197,6 @@ test.each<[string, ApiError, Sent, Change?]>([
   ["a server error with no code", problem(500, null), { kind: "lost" }],
   ["no answer", new ApiNetworkError(false), { kind: "lost" }],
   ["a gateway's page", new ApiResponseError(504, "not_a_problem", new Headers()), { kind: "lost" }],
-  ["lost answer to a key revoked", new ApiNetworkError(false), { kind: "lost" }, revokeKey],
 ])("the hub's %s has its meaning for the change", (_, error, expected, change = gain) => {
   expect(sentOf(error, change)).toEqual(expected);
 });

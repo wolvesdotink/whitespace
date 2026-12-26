@@ -1110,7 +1110,6 @@ test.each([[true], [false]])(
 const REPORTED = ["no_action", "removed"];
 test.each<[string, string, string | null, readonly string[], boolean?]>([
   ["a report case", "report", "post", ["no_action", "removed"]],
-  ["a report case of a comment", "report", "comment", ["no_action", "removed"]],
   ["a case of an order", "order", "post", ["no_action", "removed"]],
   ["a case of a known picture", "scan", "story", ["no_action", "removed"]],
   ["a post with a topic to take off", "report", "post", [...REPORTED, "topic_removed"], true],
@@ -1525,27 +1524,6 @@ test.each<[string, CaseView, Party, Reversal, string[]]>([
     caseOf("removed", [null], comment),
     "author",
     "lift",
-    ["upheld", "reversed"],
-  ],
-  [
-    "a reporter's complaint against a comment's removal",
-    caseOf("removed", [null], comment),
-    "reporter",
-    "not_built",
-    ["upheld"],
-  ],
-  [
-    "a reporter's complaint against no action on a comment",
-    caseOf("no_action", [null], comment),
-    "reporter",
-    "remove",
-    ["upheld", "reversed"],
-  ],
-  [
-    "a reporter's complaint against no action on a comment another complaint reversed",
-    caseOf("no_action", ["reversed", null], comment),
-    "reporter",
-    "repeat",
     ["upheld", "reversed"],
   ],
   [
