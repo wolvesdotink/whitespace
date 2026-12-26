@@ -467,16 +467,13 @@ jobs:
       - name: Fetch the crates of every platform
         run: cargo fetch --locked
       # Our crates build in 135 s so, and in 216 s at opt-level 3. Nothing here
-      # measures their speed. The dependencies keep level 3. A release for a
-      # server is built by deploy/release.sh without this.
+      # measures their speed. Each is named, so that the dependencies stay as
+      # they are in the cache. A release for a server is built by
+      # deploy/release.sh without this.
       - name: Optimise our own crates less in this job
         run: |
-          cat >>"$HOME/.cargo/config.toml" <<'EOF'
-          [profile.release]
-          opt-level = 1
-          [profile.release.package."*"]
-          opt-level = 3
-          EOF
+          cargo metadata --no-deps --format-version 1 |
+            jq -r '.packages[].name | "[profile.release.package.\(.)]\nopt-level = 1"' >>"$HOME/.cargo/config.toml"
       - name: Make the keys and pack the release
         env:
           WS_ROOTKEY: target/release/ws-rootkey
