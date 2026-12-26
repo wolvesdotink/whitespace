@@ -25,12 +25,11 @@ export interface Violation {
 }
 
 /** The serious and critical violations of WCAG 2.2 A and AA that axe finds on the page. */
-export async function seriousViolations(page: Page, include?: string): Promise<Violation[]> {
-  let builder = new AxeBuilder({ page })
+async function seriousViolations(page: Page): Promise<Violation[]> {
+  const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-    .disableRules(AXE_EXCLUSIONS.map(({ rule }) => rule));
-  if (include !== undefined) builder = builder.include(include);
-  const results = await builder.analyze();
+    .disableRules(AXE_EXCLUSIONS.map(({ rule }) => rule))
+    .analyze();
   return results.violations
     .filter((violation) => violation.impact === "serious" || violation.impact === "critical")
     .map((violation) => ({

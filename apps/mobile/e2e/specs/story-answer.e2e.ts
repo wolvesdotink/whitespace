@@ -72,6 +72,14 @@ test("a reader answers a story, its author reads which one, and no request names
   await field.fill("Where was that?");
   await checkScreen(page, "answer to a story");
   await shoot(page, "answer to a story");
+  // At 200 percent zoom the field and its buttons can still be reached.
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 195, height: 390 });
+  await checkScreen(page, "answer to a story at 200 percent");
+  await button(page, text("messages.send")).scrollIntoViewIfNeeded();
+  await expect(button(page, text("messages.send"))).toBeInViewport({ ratio: 1 });
+  await shoot(page, "answer to a story at 200 percent");
+  if (size !== null) await page.setViewportSize(size);
   await button(page, text("messages.send")).click();
   await expect(page.getByTestId("not-reachable")).toBeVisible();
   await expect(field).toHaveValue("Where was that?");
@@ -117,26 +125,4 @@ test("a reader answers a story, its author reads which one, and no request names
   await expect(answer).toContainText(text("messages.story"));
   await expect(answer.getByTestId("answered-story")).toHaveCount(0);
   expect(named).toEqual([]);
-});
-
-test("at 200 percent zoom the field to answer a story and its buttons can be reached", async ({
-  page,
-  newContext,
-  shoot,
-}) => {
-  await signedInAccount(page, newProfile("Vera Viewer"));
-  const ada = await secondAccount(newContext, newProfile("Ada Author"));
-  for (const one of [page, ada.page]) await one.emulateMedia({ reducedMotion: "reduce" });
-  await openProfile(ada.page);
-  await button(ada.page, text("ownProfile.newStory")).click();
-  await ada.page.getByTestId("story-text").fill(WORDS);
-  await button(ada.page, text("storyWriter.publish")).click();
-  await expect(ada.page.getByTestId("story")).toContainText(WORDS);
-  await openAnswer(page, ada.profile.handle, ada.profile.name);
-  await page.setViewportSize({ width: 195, height: 390 });
-  await page.getByTestId("message-text").fill("Where was that?");
-  await checkScreen(page, "answer to a story at 200 percent");
-  await button(page, text("messages.send")).scrollIntoViewIfNeeded();
-  await expect(button(page, text("messages.send"))).toBeInViewport({ ratio: 1 });
-  await shoot(page, "answer to a story at 200 percent");
 });

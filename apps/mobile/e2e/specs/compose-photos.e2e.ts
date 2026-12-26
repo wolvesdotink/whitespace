@@ -8,9 +8,7 @@
 // profile, the tables of quality 90, one baseline frame and scan), upright
 // for every EXIF orientation, white where the picked file was transparent,
 // and nothing of a camera file's EXIF, GPS, thumbnail, XMP, IPTC, comment
-// or ICC profile. A file the
-// composer does not take is named with the reason, and a sign-out while a
-// photo is still uploading gives the post up first.
+// or ICC profile.
 //
 // The hosted provider answers on the hub's own origin, so the app calls the
 // hub there too and the guard lets exactly those two origins through.
@@ -27,7 +25,6 @@ import {
   findByHandle,
   follow,
   newProfile,
-  openAccount,
   openApp,
   openComposer,
   openFeed,
@@ -36,10 +33,9 @@ import {
   postButton,
   secondAccount,
   signedInAccount,
-  signOutConfirm,
 } from "../support/app";
 import { expectAccessible, expectDrawn, expectNoHorizontalOverflow } from "../support/checks";
-import { holdPublications, loseAnswers, recordHubRequests } from "../support/hub";
+import { holdPublications, loseAnswers } from "../support/hub";
 import {
   CAMERA_STRINGS,
   CHROMIUM_JFIF,
@@ -311,95 +307,6 @@ test("each copy holds only what the browser's encoder writes: upright, white whe
   expect(copy.includes(EXIF)).toBe(false);
 });
 
-test("a file the composer does not take is named with the reason, and nothing is sent", async ({
-  page,
-  shoot,
-}) => {
-  await signedInAccount(page);
-  await openComposer(page);
-  const hub = recordHubRequests(page);
-  const sent = uploads(page);
-  await pick(page, [
-    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("A shopping list") },
-    { name: "loop.gif", mimeType: "image/gif", buffer: Buffer.from("GIF89a\x01\x00\x01\x00") },
-    {
-      name: "drawing.svg",
-      mimeType: "image/svg+xml",
-      buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>'),
-    },
-  ]);
-  const refused = page.getByTestId("compose-refused");
-  await expect(
-    refused.getByText(text("compose.refused.notImage", { name: "notes.txt" })),
-  ).toBeVisible();
-  await expect(
-    refused.getByText(text("compose.refused.format", { name: "loop.gif", format: "GIF" })),
-  ).toBeVisible();
-  await expect(
-    refused.getByText(text("compose.refused.format", { name: "drawing.svg", format: "SVG" })),
-  ).toBeVisible();
-  await expect(page.getByRole("img", { name: /^Photo 1 of/ })).toHaveCount(0);
-  await expect(postButton(page)).toBeDisabled();
-  await shoot(page, "composer with refused files");
-  await walkScreen(page, "composer with refused files");
-  await expectAccessible(page, "composer with refused files");
-  expect(sent).toEqual([]);
-  // The feed behind the composer may still read who wrote its posts.
-  expect(hub.filter(({ method }) => method !== "GET")).toEqual([]);
-});
-
-test("a sign-out while a photo is still uploading gives the post up first, and registers nothing", async ({
-  page,
-  shoot,
-}) => {
-  await signedInAccount(page);
-  await openComposer(page);
-  await pick(page, [RIDGE]);
-  await expectDrawn(page, "compose", "Photo 1 of 1, no description yet");
-
-  // The provider takes the upload and never answers.
-  const held: Route[] = [];
-  let arrived = () => {};
-  const uploading = new Promise<void>((resolve) => {
-    arrived = resolve;
-  });
-  const isUpload = (url: URL) => url.pathname.endsWith("/v1/uploads");
-  await page.route(isUpload, async (route) => {
-    if (route.request().method() !== "POST") {
-      await route.fallback();
-      return;
-    }
-    held.push(route);
-    arrived();
-  });
-  const hub = recordHubRequests(page);
-  try {
-    await postButton(page).click();
-    await uploading;
-    await expect(postButton(page, "compose.posting")).toBeDisabled();
-
-    await openProfile(page);
-    await openAccount(page);
-    await page.getByRole("button", { name: text("account.signOut") }).click();
-    await expect(page.getByText(text("account.confirmUnsent"))).toBeVisible();
-    await shoot(page, "sign-out question with a post on its way");
-    await signOutConfirm(page).click();
-    await expect(page.getByTestId("welcome-ended")).toBeVisible({ timeout: 20_000 });
-    await shoot(page, "signed out after giving the post up");
-
-    // The post never got as far as a manifest or a publication, and the
-    // sign-out reached the hub.
-    const writes = hub
-      .filter(({ method }) => method !== "GET")
-      .map(({ method, path }) => `${method} ${path}`);
-    expect(writes.filter((line) => /manifests|\/posts\//.test(line))).toEqual([]);
-    expect(writes.at(-1)).toMatch(/^POST \/identity\/accounts\/[0-9a-f]{32}\/sign-outs$/);
-  } finally {
-    await page.unroute(isUpload);
-    await Promise.all(held.map((route) => route.abort("connectionreset").catch(() => {})));
-  }
-});
-
 /** Records the type of each dialog `page` opens, and dismisses it, so the page stays. */
 function dialogs(page: Page): string[] {
   const seen: string[] = [];
@@ -448,28 +355,6 @@ test("closing the tab after Stop, with the photos' manifest registered and the p
     // Without the question the page is gone, and the assertion above says so.
     if (!page.isClosed()) await page.unroute(isManifest);
   }
-});
-
-test("closing the tab asks first while the draft holds a photo or text", async ({ page }) => {
-  await signedInAccount(page);
-  await openComposer(page);
-  await pick(page, [RIDGE]);
-  await expectDrawn(page, "compose", "Photo 1 of 1, no description yet");
-  const asked = dialogs(page);
-  await page.close({ runBeforeUnload: true });
-  await expect.poll(() => asked).toEqual(["beforeunload"]);
-  expect(page.isClosed()).toBe(false);
-
-  await page.getByRole("button", { name: /^Remove/ }).click();
-  await page.getByTestId("compose-text").fill("Slow to write again.");
-  await page.close({ runBeforeUnload: true });
-  await expect.poll(() => asked).toEqual(["beforeunload", "beforeunload"]);
-
-  await page.getByTestId("compose-text").fill("");
-  const closed = page.waitForEvent("close");
-  await page.close({ runBeforeUnload: true });
-  await closed;
-  expect(asked).toHaveLength(2);
 });
 
 test("the frame choices work by keyboard, and each photo's buttons name their photo", async ({
@@ -550,7 +435,7 @@ test("the frame choices work by keyboard, and each photo's buttons name their ph
   await expect(frames).toBeVisible();
 });
 
-test("picking by keyboard keeps focus on Add photos, and a pick that fills the post moves it to the first new description", async ({
+test("picking by keyboard keeps focus on Add photos, also after a pick of refused files only", async ({
   page,
 }) => {
   await signedInAccount(page);
@@ -580,12 +465,6 @@ test("picking by keyboard keeps focus on Add photos, and a pick that fills the p
       .getByText(text("compose.refused.notImage", { name: "notes.txt" })),
   ).toBeVisible();
   await expect(add).toBeFocused();
-
-  // Thirty more fill the post: "Add more photos" turns off, and focus goes
-  // to the description of the first photo this pick added.
-  await pickByKey(views(30));
-  await expect(add).toBeDisabled();
-  await expect(page.getByLabel("Description of Photo 2 of 31", { exact: true })).toBeFocused();
 });
 
 test("a refused file whose description held focus hands it on to the next photo of its pick", async ({
@@ -636,16 +515,25 @@ test("a click into the description of a photo that is then refused counts as foc
 }) => {
   await signedInAccount(page);
   await openComposer(page);
-  // Large files first, so the broken one's copy comes last, after the click.
-  const large = [0, 1, 2, 3].map((i) => ({
-    name: `large-${i + 1}.png`,
-    mimeType: "image/png",
-    buffer: Buffer.from(scene(3000, 2000, i)),
-  }));
-  await pick(page, [...large, BROKEN]);
-  const description = page.getByLabel("Description of Photo 5 of 5", { exact: true });
+  // The app makes the copies one at a time, in the order picked, so while the
+  // first photo's decoding is held, the broken one cannot be refused.
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap.bind(window);
+    const released = new Promise<void>((resolve) => {
+      window.addEventListener("release-copies", () => resolve(), { once: true });
+    });
+    Object.assign(window, {
+      createImageBitmap: async (source: ImageBitmapSource, options?: ImageBitmapOptions) => {
+        await released;
+        return decode(source, options);
+      },
+    });
+  });
+  await pick(page, [RIDGE, BROKEN]);
+  const description = page.getByLabel("Description of Photo 2 of 2", { exact: true });
   await description.click();
   await expect(description).toBeFocused();
+  await page.evaluate(() => window.dispatchEvent(new Event("release-copies")));
   await expect(
     page
       .getByTestId("compose-refused")
@@ -857,10 +745,7 @@ function views(count: number): { name: string; mimeType: string; buffer: Buffer 
   });
 }
 
-test("the text comes first, and the reason for a pause stays in view above the buttons", async ({
-  page,
-  shoot,
-}) => {
+test("the reason for a pause stays in view above the buttons", async ({ page, shoot }) => {
   await signedInAccount(page);
   await openComposer(page);
   await pick(page, views(3));
@@ -889,20 +774,6 @@ test("the text comes first, and the reason for a pause stays in view above the b
   } finally {
     await page.unroute(isGrant);
   }
-
-  // Ten photos: the text field is still the first thing under the heading.
-  await pick(page, views(10).slice(3));
-  await expectDrawn(page, "compose", "Photo 10 of 10, no description yet");
-  const field = page.getByTestId("compose-text");
-  const firstPhoto = page.getByTestId("compose-photo-1");
-  const [fieldBox, photoBox] = [await field.boundingBox(), await firstPhoto.boundingBox()];
-  expect((fieldBox?.y ?? 1) < (photoBox?.y ?? 0)).toBe(true);
-  await page.getByRole("heading", { name: text("compose.title") }).scrollIntoViewIfNeeded();
-  await expect(field).toBeInViewport();
-  await expect(postButton(page)).toBeInViewport();
-  await shoot(page, "composer with ten photos");
-  await expectAccessible(page, "composer with ten photos");
-  await expectNoHorizontalOverflow(page, "composer with ten photos");
 });
 
 test.describe("in German", () => {

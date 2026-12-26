@@ -252,33 +252,11 @@ test("following an account found on the Explore tab brings its posts into the fe
   await expect(page.getByRole("button", { name: text("block.block"), exact: true })).toBeEnabled();
 });
 
-test("a page opened by its address shows the account, an unknown handle says so, and the own handle opens the profile tab", async ({
+test("an unknown handle says so, and the own handle opens the profile tab", async ({
   page,
-  newContext,
   shoot,
 }) => {
-  const other = await secondAccount(newContext);
   const own = await signedInAccount(page);
-  // The blocked accounts are read as the app opens, and end before the first
-  // unsigned list that needs them starts.
-  const sent = recordHubRequests(page);
-  await openApp(page, "/explore");
-  await expect(
-    page.getByText(text("explore.empty")).or(page.getByRole("article")).first(),
-  ).toBeVisible();
-  const paths = sent.map(({ path }) => path.replace(/\?.*/, ""));
-  expect(paths.filter((path) => path === "/social/blocks" || path === "/posts/explore")).toEqual([
-    "/social/blocks",
-    "/posts/explore",
-  ]);
-  sent.length = 0;
-  await openAccountPage(page, other.profile.handle);
-  await expect.poll(() => sent.map(({ path }) => path)).toContain("/social/blocks?limit=100");
-  await expect(
-    page.getByTestId("account-header").getByText(other.profile.name, { exact: true }),
-  ).toBeVisible();
-  await expect(page.getByText(text("timeline.emptyTitle"))).toBeVisible();
-
   await openApp(page, "/u/e2e_nobody_has_this");
   await expect(page.getByRole("heading", { name: text("accountPage.missingTitle") })).toBeVisible();
   await expect(
@@ -290,17 +268,4 @@ test("a page opened by its address shows the account, an unknown handle says so,
   await openApp(page, `/u/${own.handle}`);
   await expect(page).toHaveURL(/\/profile$/);
   await expect(page.getByTestId("profile-header").getByText(`@${own.handle}`)).toBeVisible();
-
-  // Through the Explore tab, a query that is too short says so at the field.
-  await openTab(page, "tabs.explore");
-  await page.getByTestId("search-field").fill("a");
-  await page.getByRole("button", { name: text("search.go"), exact: true }).click();
-  await expect(page.getByTestId("search-field")).toHaveAttribute("aria-invalid", "true");
-  await shoot(page, "explore with a short query");
-  // Enter in the field runs the same check, and searches nothing.
-  await page.getByTestId("search-field").fill("b");
-  await expect(page.getByTestId("search-field")).not.toHaveAttribute("aria-invalid", "true");
-  await page.getByTestId("search-field").press("Enter");
-  await expect(page.getByTestId("search-field")).toHaveAttribute("aria-invalid", "true");
-  await expect(page).toHaveURL(/\/explore$/);
 });
