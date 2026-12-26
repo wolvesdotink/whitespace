@@ -395,15 +395,19 @@ jobs:
           else
             pnpm exec playwright install --with-deps chromium-headless-shell
           fi
-      - name: Run a third of the browser suite
+      # Playwright shares the suite out by the number of its tests. The weights
+      # even out the time, with what else each machine runs: see "Test speed in
+      # CI" in CONTRIBUTING.md. Without the variable the shares are equal.
+      - name: Run a share of the browser suite
         timeout-minutes: 20
         run: pnpm --filter @whitespace/mobile test:e2e --shard=${{ matrix.part }}/3
         env:
+          PWTEST_SHARD_WEIGHTS: "20:44:36"
           # Expo CLI sends anonymous usage data unless this is set.
           EXPO_NO_TELEMETRY: "1"
       # The admin app's tests, through the same harness. Their screenshots
       # land with the suite's, under apps/mobile/e2e/output/screens/setup.
-      # On the first machine, whose third of the suite is the fastest one.
+      # On the first machine, whose share of the suite is the smallest.
       - name: Run the admin app's browser test
         if: ${{ matrix.part == 1 }}
         timeout-minutes: 14
