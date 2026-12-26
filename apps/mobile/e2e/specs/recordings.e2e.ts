@@ -41,7 +41,9 @@ const RESET = "net::ERR_CONNECTION_RESET";
 // A player that still fetches as its page closes sends the next request past
 // the routes of the test, and the guard reports it as foreign. Leaving the
 // page ends the player first.
-test.afterEach(({ page }) => page.goto("about:blank").then(() => undefined));
+test.afterEach(async ({ page }) => {
+  if (!page.isClosed()) await page.goto("about:blank");
+});
 
 /** The places in the fixture of what the long video plays: 9 is before the segments of 6 seconds. */
 const segmentAt = (seconds: number) => 10 + Math.floor(seconds / 6);
