@@ -9,13 +9,7 @@ import type { MessageId } from "@whitespace/i18n";
 import type { PhotoPrep } from "../photos/prepare";
 import type { PhotoKit } from "../session/controller";
 import { endStores, storesFor } from "../state/accountStores";
-import {
-  AUTO_RETRIES,
-  type DraftEvents,
-  DraftStore,
-  MAX_PHOTOS,
-  unfinished,
-} from "../state/draft";
+import { AUTO_RETRIES, type DraftEvents, DraftStore, MAX_PHOTOS, unfinished } from "../state/draft";
 import { flush, manualClock } from "../testing/manualClock";
 import { type AbandonStep, memoryApi, OWN, type PublishStep } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
