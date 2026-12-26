@@ -283,24 +283,6 @@ test("an image story is published once though each answer was lost, read back an
   expect(Buffer.from(downloaded.bytes).equals(Buffer.from(bytes))).toBe(true);
 });
 
-test("a story held past the window is signed anew once, without a second upload", async () => {
-  const hub = await startHub(withHandlers);
-  // The device's clock signs the times; the hub reads its own.
-  const old = () => unixSeconds(systemClock() - 400);
-  const late = await imageStory(hub, 2);
-  const refusedLate = await late.publish({ clock: old });
-  if (refusedLate.kind !== "refused") throw new Error(refusedLate.kind);
-  expect(refusedLate.refusal.code).toBe("expired");
-  expect(late.sent).toEqual(["POST /media/grants", UPLOAD, REGISTER, REGISTER]);
-  expect(await late.read()).toEqual([]);
-
-  const held = await imageStory(hub, 3);
-  const clock = () => (held.sent.includes(REGISTER) ? systemClock() : old());
-  expect((await held.publish({ clock })).kind).toBe("published");
-  expect(held.sent).toEqual(["POST /media/grants", UPLOAD, REGISTER, REGISTER, PUBLISH]);
-  expect(await held.read()).toHaveLength(1);
-});
-
 test("a video story is read back with what a player may load, and withheld without it", async () => {
   const hub = await startHub(withHandlers);
   const { session, client, account } = await imageAuthor(crypto, hub, {

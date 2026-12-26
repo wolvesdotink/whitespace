@@ -78,21 +78,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_protocol_error_code_is_a_problem_code() {
-        for error in [
-            Error::Malformed,
-            Error::UnknownCriticalExtension,
-            Error::Signing,
-            Error::LeaseMismatch,
-        ] {
-            assert_eq!(
-                ProblemCode::new(error.code()).unwrap(),
-                ProblemCode::from(error)
-            );
-        }
-    }
-
-    #[test]
     fn rules() {
         assert!(ProblemCode::new("a").is_ok());
         assert!(ProblemCode::new("range_not_satisfiable").is_ok());

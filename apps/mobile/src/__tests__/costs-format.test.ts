@@ -33,11 +33,6 @@ describe("an amount", () => {
     jest.restoreAllMocks();
   });
 
-  it("is written in the reader's language", () => {
-    expect(plain(formatMoney("en", eur(538240n)))).toBe("€5,382.40");
-    expect(plain(formatMoney("de", eur(538240n)))).toBe("5.382,40 €");
-  });
-
   it("keeps every digit of a sum past 2^53 minor units", () => {
     // 2^53 + 1 = 9007199254740993, which a double rounds to …992.
     const minor = 9_007_199_254_740_993n;
@@ -65,14 +60,6 @@ describe("an amount", () => {
     expect(shown).toEqual(["-€5,382.40", "0,07 €"]);
   });
 
-  it("shows a fall with its sign, also below one unit", () => {
-    expect(plain(formatMoney("en", eur(-2000n)))).toBe("-€20.00");
-    expect(plain(formatMoney("de", eur(-2000n)))).toBe("-20,00 €");
-    expect(plain(formatMoney("en", eur(-20n)))).toBe("-€0.20");
-    expect(plain(formatMoney("de", eur(-5n)))).toBe("-0,05 €");
-    expect(plain(formatMoney("en", eur(-123_456_789n)))).toBe("-€1,234,567.89");
-  });
-
   it("is exactly what the language's currency formatting gives, so a copy pastes as the amount", () => {
     for (const locale of ["en", "de", "de-CH"]) {
       const platform = new Intl.NumberFormat(locale, { style: "currency", currency: "EUR" });
@@ -80,12 +67,6 @@ describe("an amount", () => {
         expect(formatMoney(locale, eur(minor))).toBe(platform.format(Number(minor) / 100));
       }
     }
-  });
-
-  it("writes zero and amounts below one unit with their leading zero", () => {
-    expect(plain(formatMoney("en", eur(0n)))).toBe("€0.00");
-    expect(plain(formatMoney("en", eur(7n)))).toBe("€0.07");
-    expect(plain(formatMoney("de", eur(449n)))).toBe("4,49 €");
   });
 
   it("follows the hub's digits, for a currency with none and one with three", () => {

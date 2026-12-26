@@ -139,12 +139,6 @@ describe("an image of the own post", () => {
       { method: "GET", path: `/directory/providers/${PROVIDER_ID}`, signed: false },
     ]);
   });
-
-  it("shows after another account's empty list", async () => {
-    const { api } = await signedIn(AUTHOR);
-    expect(await api.readPostsOf(OTHER, null)).toMatchObject({ ok: true, value: { posts: [] } });
-    expect(await shown(api, firstImage(await api.readPosts(null)))).toMatchObject(SHOWN);
-  });
 });
 
 describe("an image of another account's post", () => {

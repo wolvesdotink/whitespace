@@ -1,6 +1,6 @@
 //! Reports, the queue and the case read.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{

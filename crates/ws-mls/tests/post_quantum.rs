@@ -3,7 +3,7 @@
 //! member's advertised capabilities bring in a classical or hybrid
 //! algorithm.
 
-mod support;
+use crate::support;
 
 use openmls::prelude::*;
 use support::{CertifiedClient, account};

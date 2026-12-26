@@ -2,7 +2,7 @@
 //! module: each unsigned read of an account's content refuses it or leaves
 //! it out without a reading pass, and returns it with one.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

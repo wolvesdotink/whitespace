@@ -110,7 +110,7 @@ async function removeAsOwner(
   return { caseId, owner, signer };
 }
 
-test("the author reads why a moderator removed their post, with the redress and the post @desktop", async ({
+test("the author reads why a moderator removed their post, with the redress and the post", async ({
   page,
   newContext,
   stack,
@@ -286,7 +286,7 @@ test("the author reads why a moderator removed their post, with the redress and 
   await expect(other.page.getByTestId("statements-empty")).toHaveText(text("statements.empty"));
 });
 
-test("the account page marks a notification of a removal until the author opened the notifications @desktop", async ({
+test("the account page marks a notification of a removal until the author opened the notifications", async ({
   page,
   stack,
   ownerKey,
@@ -347,7 +347,7 @@ test("the account page marks a notification of a removal until the author opened
   await expect(link("notifications.link")).toBeVisible();
 });
 
-test("the writer of a removed comment reads the statement with the comment and complains, and the reporter reads the removal @desktop", async ({
+test("the writer of a removed comment reads the statement with the comment and complains, and the reporter reads the removal", async ({
   page,
   newContext,
   stack,
@@ -472,7 +472,7 @@ test("the writer of a removed comment reads the statement with the comment and c
   await expect(entry.getByText(text("statements.incomplete"))).toHaveCount(0);
 });
 
-test("the author of a removed story follows the notification to the whole decision @desktop", async ({
+test("the author of a removed story follows the notification to the whole decision", async ({
   page,
   stack,
   ownerKey,

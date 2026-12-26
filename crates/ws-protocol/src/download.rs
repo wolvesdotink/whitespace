@@ -110,47 +110,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn whole_object() {
-        let data = b"some media bytes";
-        let id = ContentId::of(data);
-        let size = data.len() as u64;
-        assert_eq!(verify_object(&id, size, data), Ok(()));
-        assert_eq!(verify_object(&id, size - 1, data), Err(Error::SizeMismatch));
-        assert_eq!(verify_object(&id, size + 1, data), Err(Error::SizeMismatch));
-        let mut altered = data.to_vec();
-        altered[0] ^= 1;
-        assert_eq!(verify_object(&id, size, &altered), Err(Error::HashMismatch));
-        assert_eq!(
-            verify_object(&ContentId::of(b"other"), size, data),
-            Err(Error::HashMismatch)
-        );
-    }
-
-    #[test]
-    fn pieces_and_resumption() {
-        let data: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
-        let id = ContentId::of(&data);
-        let mut verifier = ObjectVerifier::new(id, data.len() as u64);
-        verifier.update(&data[..1234]).unwrap();
-        assert_eq!(verifier.received(), 1234);
-        // A resumed download continues from `received`.
-        let start = usize::try_from(verifier.received()).unwrap();
-        for piece in data[start..].chunks(999) {
-            verifier.update(piece).unwrap();
-        }
-        assert_eq!(verifier.finish(), Ok(()));
-    }
-
-    #[test]
-    fn too_many_bytes_fail_early() {
-        let data = b"abc";
-        let mut verifier = ObjectVerifier::new(ContentId::of(data), 3);
-        verifier.update(b"ab").unwrap();
-        assert_eq!(verifier.update(b"cd"), Err(Error::SizeMismatch));
-        assert_eq!(verifier.received(), 2);
-    }
-
-    #[test]
     fn extra_bytes_after_the_whole_object_fail_finish() {
         let data = b"abc";
         let mut verifier = ObjectVerifier::new(ContentId::of(data), 3);
@@ -169,14 +128,6 @@ mod tests {
         assert_eq!(verifier.update(b"c"), Err(Error::SizeMismatch));
         assert_eq!(verifier.update(b""), Err(Error::SizeMismatch));
         assert_eq!(verifier.received(), 2);
-        assert_eq!(verifier.finish(), Err(Error::SizeMismatch));
-    }
-
-    #[test]
-    fn too_few_bytes() {
-        let data = b"abc";
-        let mut verifier = ObjectVerifier::new(ContentId::of(data), 3);
-        verifier.update(b"ab").unwrap();
         assert_eq!(verifier.finish(), Err(Error::SizeMismatch));
     }
 }

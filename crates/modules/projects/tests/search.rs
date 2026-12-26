@@ -1,6 +1,6 @@
 //! Which projects a search by name finds, and how it reads on.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

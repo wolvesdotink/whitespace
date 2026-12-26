@@ -62,8 +62,8 @@ export default defineConfig({
       },
     },
     {
-      // The flows that lay out differently on a wide window. Tag a test
-      // `@desktop` to run it here too.
+      // The tests that measure the layout, which a wide window changes. Tag
+      // a test `@desktop` to run it here too.
       name: "desktop",
       grep: /@desktop/,
       use: { viewport: { width: 1280, height: 800 } },

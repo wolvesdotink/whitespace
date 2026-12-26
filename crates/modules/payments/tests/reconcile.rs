@@ -1,6 +1,6 @@
 //! The reconciliation against the provider double, with no webhook at all.
 
-mod common;
+use crate::common;
 
 use common::{Paid, Site, act, eur};
 use sqlx::PgPool;

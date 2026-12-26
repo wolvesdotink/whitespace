@@ -12,7 +12,7 @@ import { text } from "../support/messages";
 
 const PROVIDER = "https://provider.example/pay";
 
-test("a person gives money, closes the page, and learns later what became of it, while the browser keeps no more than the payment's id @desktop", async ({
+test("a person gives money, closes the page, and learns later what became of it, while the browser keeps no more than the payment's id", async ({
   page,
   newContext,
   shoot,

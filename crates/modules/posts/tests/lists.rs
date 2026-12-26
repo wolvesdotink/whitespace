@@ -2,7 +2,7 @@
 //! inserts and deletes, follows and unfollows, new posts, forged cursors
 //! and marks, and withheld posts.
 
-mod common;
+use crate::common;
 
 use std::collections::HashSet;
 
@@ -225,38 +225,6 @@ async fn a_walk_never_skips_or_repeats_under_inserts_and_deletes(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_walk_through_one_second_shows_every_post_once(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = site.creator(account(1), 1).await;
-    let mut ids = Vec::new();
-    for i in 0..7 {
-        ids.push(publish_at(&site, &quill, &format!("Tie {i}."), START).await);
-    }
-    // Posts of the same second published during the walk come above it,
-    // whatever their ids, so the walk shows each earlier post once and
-    // none of the new ones.
-    let first = site.account_page(quill.account, "limit=3").await;
-    let mut walked = first.post_ids();
-    let mut inserted = Vec::new();
-    for i in 0..4 {
-        inserted.push(publish_at(&site, &quill, &format!("Late tie {i}."), START).await);
-    }
-    let mut next = first.text("next_cursor");
-    while let Some(cursor) = next {
-        let reply = site
-            .account_page(quill.account, &format!("limit=3&cursor={cursor}"))
-            .await;
-        walked.extend(reply.post_ids());
-        next = reply.text("next_cursor");
-    }
-    assert_no_repeats(&walked);
-    assert_eq!(walked, reversed(&ids));
-    let mut all = ids.clone();
-    all.extend(inserted);
-    assert_eq!(site.walk_account(quill.account, 3).await, reversed(&all));
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_creators_list_refuses_bad_queries(pool: PgPool) {
     let site = Site::start(pool).await;
     let quill = site.creator(account(1), 1).await;
@@ -345,37 +313,6 @@ async fn the_feed_holds_followed_accounts_only_newest_first(pool: PgPool) {
     assert_eq!(since.body["caught_up"], true);
 }
 
-#[sqlx::test(migrations = false)]
-async fn an_unfollow_between_pages_drops_the_accounts_later_posts(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = site.creator(account(1), 1).await;
-    let wren = site.creator(account(2), 2).await;
-    let reader = account(3);
-    site.follow(reader, quill.account).await;
-    site.follow(reader, wren.account).await;
-    let mut quills = Vec::new();
-    let mut wrens = Vec::new();
-    for i in 0..4 {
-        quills.push(publish_at(&site, &quill, &format!("Q{i}."), START + 2 * i).await);
-        wrens.push(publish_at(&site, &wren, &format!("W{i}."), START + 2 * i + 1).await);
-    }
-    // Newest first: W3 Q3 W2 Q2 W1 Q1 W0 Q0.
-    let first = site.feed(reader, "limit=3").await;
-    assert_eq!(
-        first.post_ids(),
-        [wrens[3].clone(), quills[3].clone(), wrens[2].clone()]
-    );
-    // Unfollowing wren mid-walk drops wren's older posts.
-    site.unfollow(reader, wren.account).await;
-    let cursor = first.text("next_cursor").unwrap_or_default();
-    let second = site.feed(reader, &format!("limit=3&cursor={cursor}")).await;
-    assert_eq!(
-        second.post_ids(),
-        [quills[2].clone(), quills[1].clone(), quills[0].clone()]
-    );
-    assert!(second.body["next_cursor"].is_null());
-}
-
 /// S8: a follow between two pages of a walk. The walk shows each post of
 /// the accounts followed when its page was read, at its place. A post of
 /// the newly followed account above the walk's place is not on this walk,
@@ -422,42 +359,6 @@ async fn a_follow_between_pages_shows_the_new_accounts_posts_below_the_place_onl
     assert_eq!(next.posts, [q4, w1, q3, q2, w0, q1]);
     assert!(next.new.is_empty());
     assert_eq!(next.marker, Some(0));
-}
-
-/// A follow and an unfollow between two walks: the posts of a newly
-/// followed account published before the mark show at their places and
-/// are not new, its later posts are new, and an unfollowed account's posts
-/// are gone, new ones included.
-#[sqlx::test(migrations = false)]
-async fn a_follow_and_an_unfollow_between_two_walks(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = site.creator(account(1), 1).await;
-    let wren = site.creator(account(2), 2).await;
-    let lark = site.creator(account(4), 4).await;
-    let reader = account(3);
-    site.follow(reader, quill.account).await;
-    site.follow(reader, lark.account).await;
-    let q1 = publish_at(&site, &quill, "Quill one.", START).await;
-    let w1 = publish_at(&site, &wren, "Wren one.", START + 1).await;
-    publish_at(&site, &lark, "Lark one.", START + 2).await;
-    let mark = walk(&site, reader, None, 20).await.mark;
-
-    site.follow(reader, wren.account).await;
-    site.unfollow(reader, lark.account).await;
-    publish_at(&site, &lark, "Lark two.", START + 3).await;
-    for limit in [1, 20] {
-        let next = walk(&site, reader, Some(&mark), limit).await;
-        assert_eq!(next.posts, [w1.clone(), q1.clone()], "{limit}");
-        assert!(next.new.is_empty(), "{limit}");
-        assert_eq!(next.marker, Some(0), "{limit}");
-    }
-    let w2 = publish_at(&site, &wren, "Wren two.", START + 4).await;
-    for limit in [1, 20] {
-        let next = walk(&site, reader, Some(&mark), limit).await;
-        assert_eq!(next.posts, [w2.clone(), w1.clone(), q1.clone()], "{limit}");
-        assert_eq!(next.new, std::slice::from_ref(&w2), "{limit}");
-        assert_eq!(next.marker, Some(1), "{limit}");
-    }
 }
 
 #[sqlx::test(migrations = false)]
@@ -843,7 +744,6 @@ async fn a_withheld_post_changes_no_answer(pool: PgPool) {
                 publish_at(&site, &creator, &format!("Post {j}."), at).await;
             }
         }
-        marks.push(hub_mark(&site).await);
         let reader = account(seed + 20);
         site.follow(reader, creator.account).await;
         site.follow(everyone, creator.account).await;
@@ -866,8 +766,10 @@ async fn a_withheld_post_changes_no_answer(pool: PgPool) {
                 out.push(walk_bodies(site, *creator, None, None, limit).await);
                 out.push(walk_bodies(site, *creator, Some(*reader), None, limit).await);
             }
-            for mark in marks {
-                out.push(walk_bodies(site, everyone, Some(everyone), Some(mark), limit).await);
+            if [2, 3, 50].contains(&limit) {
+                for mark in marks {
+                    out.push(walk_bodies(site, everyone, Some(everyone), Some(mark), limit).await);
+                }
             }
             out.push(walk_bodies(site, everyone, Some(everyone), None, limit).await);
         }

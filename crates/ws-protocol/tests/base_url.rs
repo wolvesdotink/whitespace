@@ -40,7 +40,6 @@ fn accepted_addresses() {
     }
     assert_eq!(check_base_url(&longest), Ok(()));
     assert_eq!(check_base_url(longest_label.as_bytes()), Ok(()));
-    assert_eq!(longest_name.len() - "https://".len(), 253);
     assert_eq!(check_base_url(longest_name.as_bytes()), Ok(()));
 }
 

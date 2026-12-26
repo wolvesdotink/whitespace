@@ -3,7 +3,7 @@
 //! the pictures, and write what the list says of them into the database: no
 //! list is asked.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::comments::publish;

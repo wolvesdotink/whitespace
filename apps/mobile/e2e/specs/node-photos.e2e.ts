@@ -44,7 +44,7 @@ async function answersInLowWindow(page: Page, below: string) {
   if (size !== null) await page.setViewportSize(size);
 }
 
-test("the app asks before the first request to a person's own computer @desktop", async ({
+test("the app asks before the first request to a person's own computer", async ({
   page,
   stack,
   shoot,

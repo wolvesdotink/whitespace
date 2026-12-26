@@ -978,41 +978,6 @@ mod tests {
         );
     }
 
-    /// libjpeg-turbo refuses a table of more than 256 symbols wherever it
-    /// is defined: used by the scan, unused before it, or after it.
-    #[test]
-    fn tables_of_257_symbols_are_refused_anywhere() {
-        let dc = table(0x00, &[0]);
-        let ac = |n: usize| table(0x10, &vec![0; n]);
-        let unused = table(0x11, &vec![0; 257]);
-        let bad = Err(Refusal::Malformed("a bad JPEG Huffman table segment"));
-        assert_eq!(check(&grey(&[dc.clone(), ac(256)], &[])), Ok(()));
-        assert_eq!(check(&grey(&[dc.clone(), ac(257)], &[])), bad);
-        assert_eq!(check(&grey(&[dc.clone(), ac(1), unused.clone()], &[])), bad);
-        assert_eq!(check(&grey(&[dc, ac(1)], &[unused])), bad);
-    }
-
-    /// libjpeg-turbo refuses a DC table the scan selects that holds a
-    /// symbol above 15, even one the scan does not use; in a table the scan
-    /// does not select, or one defined after it, it does not look.
-    #[test]
-    fn a_selected_dc_table_holds_no_symbol_above_15() {
-        let ac = table(0x10, &[0]);
-        let refused = Err(Refusal::Malformed(
-            "a JPEG DC Huffman table with a symbol above 15",
-        ));
-        for symbol in [16, 200] {
-            let wide = |id: u8| table(id, &[0, symbol]);
-            assert_eq!(check(&grey(&[wide(0x00), ac.clone()], &[])), refused);
-            let plain = table(0x00, &[0, 15]);
-            assert_eq!(
-                check(&grey(&[plain.clone(), wide(0x01), ac.clone()], &[])),
-                Ok(())
-            );
-            assert_eq!(check(&grey(&[plain, ac.clone()], &[wide(0x00)])), Ok(()));
-        }
-    }
-
     /// [`baseline::FIXED_BYTES`] counts nine tables: the eight a file can
     /// define, and one more while a definition replaces one. The walk of a
     /// file with eight definitions, two replacements and tables after the

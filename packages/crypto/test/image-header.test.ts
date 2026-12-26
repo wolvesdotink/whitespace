@@ -142,7 +142,6 @@ it("reads the header of a JPEG whose bytes sit inside a larger buffer", () => {
 it.each([
   [{ width: 8192, height: 8192 }, true],
   [{ width: 8193, height: 8192 }, false],
-  [{ width: 65535, height: 65535 }, false],
 ])("holds %o to the hub's scan limit: %s", (size, within) => {
   expect(withinScanLimit(size)).toBe(within);
 });

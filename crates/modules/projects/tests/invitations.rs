@@ -1,7 +1,7 @@
 //! What the owner, a member, an invited person and a stranger see of a
 //! project's invitations and members, and what an erased account leaves.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{Site, TestBlockCheck, TestStanding, account, hex, member};

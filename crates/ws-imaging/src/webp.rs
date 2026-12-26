@@ -685,31 +685,3 @@ pub(crate) fn decode(
         },
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A WebP with a 16 by 16 canvas and a `VP8 ` frame header that says
-    /// 16383 by 16383, 72 bytes in all: the walk alone refuses it, so the
-    /// decoder never allocates for the frame.
-    #[test]
-    fn the_walk_refuses_a_lossy_frame_larger_than_its_canvas() {
-        let mut bytes = b"RIFF\x40\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0\x0f\0\0\x0f\0\0".to_vec();
-        bytes.extend_from_slice(b"VP8 \x22\0\0\0");
-        // A key frame shown, with a first partition of 24 bytes.
-        bytes.extend_from_slice(&[0x10, 0x03, 0x00, 0x9d, 0x01, 0x2a, 0xff, 0x3f, 0xff, 0x3f]);
-        bytes.extend_from_slice(&[0; 24]);
-        assert_eq!(bytes.len(), 72);
-        assert_eq!(
-            walk(&bytes, &Limits::DEFAULT).err(),
-            Some(Refusal::Malformed(
-                "a WebP bitstream whose size differs from its image"
-            ))
-        );
-        // With the header set to the canvas size, the walk passes it.
-        bytes[44..48].copy_from_slice(&[0x10, 0, 0x10, 0]);
-        let walk = walk(&bytes, &Limits::DEFAULT).unwrap();
-        assert_eq!((walk.width, walk.height), (16, 16));
-    }
-}

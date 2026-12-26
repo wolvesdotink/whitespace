@@ -42,7 +42,7 @@ const BODY = "A post to answer.";
 /** A word longer than a phone is wide, and an address that must stay text. */
 const COMMENT = `Seen from https://example.org: ${"Donaudampfschifffahrt".repeat(4)}.`;
 
-test("a reader opens a post's comments from the post, reads the comment that verified, and reports it, which the author hides and shows again @desktop", async ({
+test("a reader opens a post's comments from the post, reads the comment that verified, and reports it, which the author hides and shows again", async ({
   page,
   stack,
   shoot,
@@ -244,7 +244,7 @@ test("a reader opens a post's comments from the post, reads the comment that ver
   await expectAccessible(page, "reports with a report of a comment");
 });
 
-test("a writer sends a comment, sees it wait or published, reads it in the list and deletes it @desktop", async ({
+test("a writer sends a comment, sees it wait or published, reads it in the list and deletes it", async ({
   page,
   stack,
   shoot,

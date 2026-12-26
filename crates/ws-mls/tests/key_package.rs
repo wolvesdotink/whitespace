@@ -1,6 +1,6 @@
 //! What the hub accepts as a key package (messaging section 6.1).
 
-mod support;
+use crate::support;
 
 use openmls::prelude::{
     Capabilities, CredentialType, ExtensionType, KeyPackage, Lifetime, ProposalType,

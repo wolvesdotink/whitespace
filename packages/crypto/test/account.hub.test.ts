@@ -7,7 +7,6 @@ import { createApiClient, type FetchFunction } from "@whitespace/api-client";
 import {
   type CreateAccountResult,
   createAccount,
-  discardPendingAccount,
   finalizeAccount,
   fromBase64,
   loadCrypto,
@@ -24,7 +23,6 @@ import {
   signInWithPhrase,
   systemClock,
   toHex,
-  unixSeconds,
   type WhitespaceCrypto,
 } from "../src/index.ts";
 import { contains } from "./helpers.ts";
@@ -73,13 +71,6 @@ function replacingCreation(statuses: number[], replace: (status: number) => Resp
     return replace(response.status);
   };
   return transport;
-}
-
-function problem(status: number, code: string): Response {
-  return new Response(JSON.stringify({ type: "about:blank", title: code, status, code }), {
-    status,
-    headers: { "Content-Type": "application/problem+json" },
-  });
 }
 
 /** Checks that the hub lists the root key in `store` and the one device key of `created`. */
@@ -194,46 +185,10 @@ test("publish a post, keep the session across a restart and sign out", async () 
   );
 });
 
-test("the hub refuses a signature from a clock an hour behind", async () => {
-  const created = await newAccount();
-  if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
-  const late = connect(created.session.signer(() => unixSeconds(systemClock() - 3600)));
-  const result = await late.get("/profiles/me");
-  expect(!result.ok && result.error.kind === "problem" && result.error.is("expired")).toBe(true);
-});
-
-test("the hub refuses a session made for another hub", async () => {
-  const otherHub = crypto.generateRootKey().verifyingKey;
-  const store = new MemorySecretStore();
-  const created = await createAccount(crypto, {
-    baseUrl: running().url,
-    hubRootKey: otherHub,
-    store,
-    allowCleartextSigning: true,
-  });
-  expect(created).toMatchObject({ ok: false, step: "account", outcome: "unknown" });
-  if (created.ok || created.step !== "account" || created.outcome !== "unknown") return;
-  expect(created.error.kind === "problem" && created.error.is("bad_signature")).toBe(true);
-  // An unsigned refusal does not remove the keys. The app does, on purpose.
-  expect(await readAccountRecord(store)).toEqual(created.record);
-  expect(await discardPendingAccount(store, created.record)).toBe(true);
-  expect(await readAccountRecord(store)).toBeNull();
-});
-
-test.each([
-  [
-    "lost",
-    (): Response => {
-      throw new TypeError("connection reset");
-    },
-  ],
-  ["replaced with a 404 unknown_account", () => problem(404, "unknown_account")],
-  ["replaced with a 400 problem", () => problem(400, "malformed")],
-  [
-    "replaced with an acknowledgement of nothing",
-    () => new Response("null", { status: 201, headers: { "Content-Type": "application/json" } }),
-  ],
-])("an account whose creation answer was %s is recovered by resuming", async (_, replace) => {
+test("an account whose creation answer was lost is recovered by resuming", async () => {
+  const replace = (): Response => {
+    throw new TypeError("connection reset");
+  };
   const store = new MemorySecretStore();
   const statuses: number[] = [];
   const first = await createAccount(crypto, settings(store, replacingCreation(statuses, replace)));

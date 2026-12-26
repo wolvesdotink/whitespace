@@ -2,7 +2,7 @@
 //! device keys inside its own transaction, and how that read orders
 //! against the recording of a revocation.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

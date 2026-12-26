@@ -3,7 +3,7 @@
 //! the second one makes a project in the projects module. And what each of the
 //! two learns of the other in their notifications.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

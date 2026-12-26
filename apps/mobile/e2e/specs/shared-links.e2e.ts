@@ -18,7 +18,7 @@ import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 import { stored } from "../support/storage";
 
-test("a shared page and a shared post open without an account @desktop", async ({
+test("a shared page and a shared post open without an account", async ({
   page,
   context,
   newContext,

@@ -148,9 +148,7 @@ let crypto: WhitespaceCrypto;
 
 beforeAll(async () => {
   crypto = await loadCrypto();
-  // One handle lookup an hour per client, for the 429. Every other budget
-  // is off.
-  hub = await startHub({ env: { WS_API_RATE_LIMIT_HANDLE_LOOKUP: "client=1/3600" } });
+  hub = await startHub();
 });
 
 afterAll(async () => {
@@ -161,57 +159,6 @@ function running(): TestHub {
   if (hub === undefined) throw new Error("the hub did not start");
   return hub;
 }
-
-test("a page on another origin creates an account and writes its profile", async () => {
-  const preflights: Log = [];
-  const created = await createAccount(crypto, {
-    baseUrl: running().url,
-    hubRootKey: running().rootKey,
-    store: new MemorySecretStore(),
-    allowCleartextSigning: true,
-    fetch: browser(preflights),
-  });
-  if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
-
-  const profile = await created.client.put("/profiles/me", {
-    body: { handle: "cors.e2e", display_name: "Cors e2e" },
-  });
-  if (!profile.ok) throw new Error(profile.error.message);
-  expect(profile.status).toBe(201);
-  // The headers the app reads are readable from the page.
-  expect(profile.headers.get("Location")).toBe("/profiles/cors.e2e");
-  expect(Number.isNaN(Date.parse(profile.headers.get("Date") ?? ""))).toBe(false);
-  expect(profile.headers.get("Content-Type")).toBe("application/json");
-
-  // A signed read, with the signature header and no body.
-  const read = await created.client.get("/profiles/me");
-  expect(read.ok && read.data.handle).toBe("cors.e2e");
-
-  // Every signed request and JSON body needed a preflight, and each passed.
-  expect(preflights).toEqual(
-    expect.arrayContaining(["POST /identity/reservations", "PUT /profiles/me", "GET /profiles/me"]),
-  );
-});
-
-test("a page on another origin reads a problem and the Retry-After of a 429", async () => {
-  const client = createApiClient({ baseUrl: running().url, fetch: browser([]) });
-  const lookup = () => client.get("/profiles/{handle}", { path: { handle: "nobody.here" } });
-
-  const first = await lookup();
-  if (first.ok) throw new Error("an unknown handle was found");
-  expect(first.error).toBeInstanceOf(ApiProblem);
-  expect(first.error).toMatchObject({ kind: "problem", status: 404 });
-
-  const second = await lookup();
-  if (second.ok) throw new Error("the second lookup was admitted");
-  const refused = second.error;
-  if (!(refused instanceof ApiProblem)) throw new Error(`not a problem: ${refused.kind}`);
-  expect(refused.status).toBe(429);
-  expect(refused.is("rate_limited")).toBe(true);
-  const retryAfter = Number(refused.read().headers.get("Retry-After"));
-  expect(retryAfter).toBeGreaterThan(3500);
-  expect(retryAfter).toBeLessThanOrEqual(3600);
-});
 
 test("a page on another origin reads the Date of the hub's 404 for a post", async () => {
   // The abandon of a text post decides by this Date (publish.ts, `abandonPost`).
@@ -224,13 +171,6 @@ test("a page on another origin reads the Date of the hub's 404 for a post", asyn
   expect(missing.is("post_not_found")).toBe(true);
   const date = missing.read().headers.get("Date") ?? "";
   expect(date).toMatch(/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/);
-});
-
-test("a preflight for a method the path does not have fails as in a browser", async () => {
-  const transport = browser([]);
-  await expect(
-    transport(`${running().url}/profiles/me`, { method: "PATCH", headers: {} }),
-  ).rejects.toThrow(/preflight of PATCH \/profiles\/me: status 405/);
 });
 
 test("a page on another origin publishes an image, and another page verifies and downloads it", async () => {

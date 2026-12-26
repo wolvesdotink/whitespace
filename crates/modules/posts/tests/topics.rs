@@ -1,6 +1,6 @@
 //! The topic of a post: who says it, who finds the post by it.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::StatusCode;

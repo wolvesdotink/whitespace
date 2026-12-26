@@ -150,23 +150,6 @@ fn known_answer_for_a_grey_jpeg() {
 }
 
 #[test]
-fn luminance_of_primaries() {
-    for (pixel, expected) in [
-        ([255, 255, 255], 1000),
-        ([0, 0, 0], 0),
-        ([255, 0, 0], 213),
-        ([0, 255, 0], 715),
-        ([0, 0, 255], 72),
-    ] {
-        let hints = derive(&png_rgb(2, 2, &solid(2, 2, &pixel)), ImageType::Png).hints;
-        assert_eq!(hints.luminance, expected, "{pixel:?}");
-        assert_eq!(hints.dominant_colour, pixel);
-    }
-    let hints = derive(&png_rgb(1, 1, &[0x12, 0xab, 0x0f]), ImageType::Png).hints;
-    assert_eq!(hints.dominant_colour_hex(), "#12ab0f");
-}
-
-#[test]
 fn hints_follow_the_orientation() {
     // The fixture is 16 by 12, so turned a quarter it shows as 12 by 16.
     let jpeg = jpeg_with_exif(&fixture("baseline.jpg"), &exif_orientation(6));

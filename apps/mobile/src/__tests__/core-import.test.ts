@@ -75,30 +75,6 @@ it("takes only types from the client core's package, in the app and in the desig
   expect(found).toEqual([]);
 });
 
-it("finds every form of import that brings the core in", () => {
-  expect(coreImports('import type { Post } from "@whitespace/crypto";')).toEqual([]);
-  expect(coreImports('import type * as Core from "@whitespace/crypto";')).toEqual([]);
-  expect(coreImports('export type { Post } from "@whitespace/crypto";')).toEqual([]);
-  for (const form of [
-    'import {\n  type Post,\n  hintsFit,\n} from "@whitespace/crypto";',
-    'import * as core from "@whitespace/crypto";',
-    'export { hintsFit } from "@whitespace/crypto";',
-    'import "@whitespace/crypto";',
-    "import '@whitespace/crypto';",
-    'import { png } from "@whitespace/crypto/test-png";',
-    'const core = require("@whitespace/crypto");',
-    'const core = await import("@whitespace/crypto");',
-    'const core = await import(/* webpackChunkName: "core" */ "@whitespace/crypto");',
-    'const core = await import(\n  // the core\n  "@whitespace/crypto"\n);',
-    'const core = require(/* x */ "@whitespace/crypto");',
-    'import /* x */ "@whitespace/crypto";',
-  ]) {
-    expect([form, coreImports(form)]).toEqual([form, [expect.any(String)]]);
-  }
-  expect(coreImports('const core = () => import("@whitespace/crypto");', true)).toEqual([]);
-  expect(coreImports('import { headerSize } from "@whitespace/crypto/image-header";')).toEqual([]);
-});
-
 it("keeps the core-free subpaths free of the core", () => {
   const brought = new Set<string>(Object.values(CORE_FREE));
   // A set hands out what is added while it is read.

@@ -1,7 +1,7 @@
 //! The question to a list of known pictures. The list is a double in memory,
 //! and the pictures are bytes that a test scanner accepts.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

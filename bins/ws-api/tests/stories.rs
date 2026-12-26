@@ -5,7 +5,7 @@
 //! learns which accounts it follows have a live story, by the same rule, and
 //! the likes of a story go with it.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -412,31 +412,63 @@ async fn the_row_holds_the_followed_accounts_with_a_live_story_by_the_newest(poo
 
 #[sqlx::test(migrations = false)]
 async fn the_row_holds_at_most_its_cap_of_accounts(pool: PgPool) {
-    let (setup, clock) = start(pool).await;
+    let (setup, clock) = start(pool.clone()).await;
     let reader = setup.device().await;
     let at = setup.now().as_secs();
-    let mut newest = Vec::new();
-    let mut last = None;
-    for n in 0..=ws_stories::MAX_FOLLOWED_WITH_STORIES as u64 {
-        let device = setup.device().await;
-        clock.set(at + n);
-        let envelope = text(&device, at + n, "Hello.");
-        assert_eq!(
-            put(&setup, &device, &envelope).await.status,
-            StatusCode::CREATED
-        );
-        follow(&setup, &reader, "PUT", &device).await;
-        newest.push((hex(device.account.as_bytes()), id(&envelope)));
-        last = Some(device);
-    }
-    newest.reverse();
     let cap = ws_stories::MAX_FOLLOWED_WITH_STORIES;
+    // The newest author publishes and is followed through the API.
+    let author = setup.device().await;
+    clock.set(at + cap as u64);
+    let envelope = text(&author, at + cap as u64, "Hello.");
+    let published = put(&setup, &author, &envelope).await;
+    assert_eq!(published.status, StatusCode::CREATED);
+    follow(&setup, &reader, "PUT", &author).await;
+    // `cap` older authors are written as rows, each with a copy of that story:
+    // the row reads only its columns. Author n publishes n seconds after `at`.
+    let crowd = format!(
+        r"CREATE TABLE crowd AS SELECT n, substr(sha256(n::text::bytea), 1, 16) AS account,
+              sha256(n::text::bytea) AS key, '\x01'::bytea || sha256(n::text::bytea) AS story_id
+          FROM generate_series(0, {}) n",
+        cap - 1
+    );
+    let stories = format!(
+        "INSERT INTO stories.stories
+             (story_id, account, published_at, envelope, signer_key_id, record)
+         SELECT c.story_id, c.account, {at} + c.n, s.envelope, c.key, s.record
+         FROM crowd c, stories.stories s"
+    );
+    for sql in [
+        "ALTER TABLE identity.accounts DROP CONSTRAINT accounts_creation_key_id_fkey",
+        &crowd,
+        "INSERT INTO identity.account_ids SELECT account, 0 FROM crowd",
+        "INSERT INTO identity.accounts (account, root_key, recorded_at, creation_key_id)
+         SELECT account, account, 0, key FROM crowd",
+        "INSERT INTO identity.device_keys (key_id, account, device_key, certificate, recorded_at)
+         SELECT key, account, '', '', 0 FROM crowd",
+        &stories,
+        "INSERT INTO social.accounts (account, follower_count, follower_issued)
+         SELECT account, 1, 1 FROM crowd",
+        // After the one follow that is there, which holds position 1.
+        "INSERT INTO social.follows (follower, followee, following_position, follower_position)
+         SELECT one.follower, crowd.account, crowd.n + 2, 1 FROM crowd, social.follows AS one",
+    ] {
+        let done = sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool).await;
+        done.unwrap_or_else(|err| panic!("{err}: {sql}"));
+    }
+    let older: Vec<(Vec<u8>, Vec<u8>)> =
+        sqlx::query_as("SELECT account, story_id FROM crowd ORDER BY n DESC")
+            .fetch_all(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    let mut newest = vec![(hex(author.account.as_bytes()), id(&envelope))];
+    newest.extend(older.iter().map(|(account, story)| {
+        let story = ContentId::from_bytes(story).unwrap_or_else(|err| panic!("{err}"));
+        (hex(account), story.to_text())
+    }));
     assert_eq!(row(&setup, &reader).await, newest[..cap]);
     // The newest account's story is withheld: the account the cap left
     // out takes its place.
-    setup
-        .revoke(&last.unwrap_or_else(|| panic!("no account")))
-        .await;
+    setup.revoke(&author).await;
     assert_eq!(row(&setup, &reader).await, newest[1..]);
 }
 

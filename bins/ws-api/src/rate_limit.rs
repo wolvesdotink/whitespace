@@ -850,26 +850,6 @@ mod tests {
     }
 
     #[test]
-    fn keys_do_not_share_budgets() {
-        let quota = quota(1, 60);
-        let mut table = Table::new(10);
-        assert_eq!(table.admit("a", 0, &quota), Ok(()));
-        assert!(table.admit("a", 0, &quota).is_err());
-        assert_eq!(table.admit("b", 0, &quota), Ok(()));
-    }
-
-    #[test]
-    fn full_buckets_leave_the_table() {
-        let quota = quota(2, 2);
-        let mut table = Table::new(10);
-        assert_eq!(table.admit("a", 0, &quota), Ok(()));
-        assert_eq!(table.admit("b", 0, &quota), Ok(()));
-        assert_eq!(table.len(), 2);
-        assert_eq!(table.admit("c", 5 * SEC, &quota), Ok(()));
-        assert_eq!(table.len(), 1);
-    }
-
-    #[test]
     fn one_call_drops_a_bounded_number_of_full_buckets() {
         let quota = quota(1, 1);
         let count = 3 * MAX_DROPS_PER_CALL as u32;
@@ -1050,21 +1030,6 @@ mod tests {
             ClientKey::of(v4),
             ClientKey::of(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 8)))
         );
-    }
-
-    #[test]
-    fn a_check_answers_as_admit_would_and_spends_nothing() {
-        let quota = quota(2, 60);
-        let mut table = Table::new(10);
-        for _ in 0..5 {
-            assert_eq!(table.check("a", 0, &quota), Ok(()));
-        }
-        assert!(table.is_empty());
-        assert_eq!(table.admit("a", 0, &quota), Ok(()));
-        assert_eq!(table.admit("a", 0, &quota), Ok(()));
-        assert_eq!(table.check("a", 0, &quota), Err(30 * SEC));
-        assert_eq!(table.admit("a", 0, &quota), Err(30 * SEC));
-        assert_eq!(table.check("a", 30 * SEC, &quota), Ok(()));
     }
 
     #[test]

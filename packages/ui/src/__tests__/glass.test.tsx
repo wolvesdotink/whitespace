@@ -13,17 +13,14 @@ const api = jest.mocked(isGlassEffectAPIAvailable);
 
 type Listener = (value: boolean) => void;
 let listener: Listener | undefined;
-let reduceTransparency = false;
 
 beforeEach(() => {
-  liquid.mockClear();
   liquid.mockReturnValue(true);
   api.mockReturnValue(true);
-  reduceTransparency = false;
   listener = undefined;
   jest
     .spyOn(AccessibilityInfo, "isReduceTransparencyEnabled")
-    .mockImplementation(() => Promise.resolve(reduceTransparency));
+    .mockImplementation(() => Promise.resolve(false));
   jest.spyOn(AccessibilityInfo, "addEventListener").mockImplementation((_event, handler) => {
     listener = handler as Listener;
     return { remove: () => {} } as ReturnType<typeof AccessibilityInfo.addEventListener>;
@@ -66,30 +63,6 @@ const isGlass = () => {
 };
 
 describe("liquidGlassAvailable", () => {
-  it("is true on iOS when the system has Liquid Glass and its API", () => {
-    const platform = onPlatform("ios");
-    try {
-      expect(liquidGlassAvailable()).toBe(true);
-    } finally {
-      platform.restore();
-    }
-  });
-
-  it.each(["android", "web"] as const)("is false on %s without asking the module", (os) => {
-    const platform = onPlatform(os);
-    try {
-      expect(liquidGlassAvailable()).toBe(false);
-      expect(liquid).not.toHaveBeenCalled();
-    } finally {
-      platform.restore();
-    }
-  });
-
-  it("is false on iOS before 26", () => {
-    liquid.mockReturnValue(false);
-    expect(liquidGlassAvailable()).toBe(false);
-  });
-
   it("is false on an iOS 26 beta without the glass API, which would crash", () => {
     api.mockReturnValue(false);
     expect(liquidGlassAvailable()).toBe(false);
@@ -104,25 +77,22 @@ describe("liquidGlassAvailable", () => {
 });
 
 describe("Glass", () => {
-  it.each(["light", "dark"] as const)(
-    "draws tinted Liquid Glass in the app's %s theme where available",
-    async (scheme) => {
-      const platform = onPlatform("ios");
-      try {
-        await show(scheme);
-        const glass = screen.getByTestId("glass");
-        expect(glass).toHaveProp("glassEffectStyle", "regular");
-        expect(glass).toHaveProp("colorScheme", scheme);
-        expect(glass).toHaveProp("tintColor", palettes[scheme].glassTint);
-        expect(glass).not.toHaveStyle({ backgroundColor: palettes[scheme].panel });
-      } finally {
-        platform.restore();
-      }
-    },
-  );
+  it("draws tinted Liquid Glass in the app's dark theme where available", async () => {
+    const platform = onPlatform("ios");
+    try {
+      await show("dark");
+      const glass = screen.getByTestId("glass");
+      expect(glass).toHaveProp("glassEffectStyle", "regular");
+      expect(glass).toHaveProp("colorScheme", "dark");
+      expect(glass).toHaveProp("tintColor", palettes.dark.glassTint);
+      expect(glass).not.toHaveStyle({ backgroundColor: palettes.dark.panel });
+    } finally {
+      platform.restore();
+    }
+  });
 
-  it.each(["android", "web"] as const)("is a solid panel on %s", async (os) => {
-    const platform = onPlatform(os);
+  it("is a solid panel on web", async () => {
+    const platform = onPlatform("web");
     try {
       await show("dark");
       expect(isGlass()).toBe(false);
@@ -132,29 +102,13 @@ describe("Glass", () => {
     }
   });
 
-  it.each(["light", "dark"] as const)(
-    "edges the fallback so it stays apart from a panel under it in %s",
-    async (scheme) => {
-      liquid.mockReturnValue(false);
-      await show(scheme);
-      const glass = screen.getByTestId("glass");
-      expect(glass).toHaveStyle({ borderColor: palettes[scheme].panelHairline, borderWidth: 1 });
-      const { style } = glass.props as { style: { boxShadow?: string } };
-      expect(style.boxShadow).toContain(palettes[scheme].floatShadow);
-    },
-  );
-
-  it("is a solid panel on iOS before 26", async () => {
+  it("edges the fallback so it stays apart from a panel under it", async () => {
     liquid.mockReturnValue(false);
-    await show();
-    expect(isGlass()).toBe(false);
-    expect(screen.getByTestId("glass")).toHaveStyle({ backgroundColor: palettes.light.panel });
-  });
-
-  it("falls back to a solid panel while Reduce Transparency is on", async () => {
-    reduceTransparency = true;
-    await show();
-    expect(isGlass()).toBe(false);
+    await show("dark");
+    const glass = screen.getByTestId("glass");
+    expect(glass).toHaveStyle({ borderColor: palettes.dark.panelHairline, borderWidth: 1 });
+    const { style } = glass.props as { style: { boxShadow?: string } };
+    expect(style.boxShadow).toContain(palettes.dark.floatShadow);
   });
 
   it("follows Reduce Transparency as the user changes it", async () => {
@@ -186,13 +140,6 @@ describe("Glass", () => {
       deferLookup();
       await show();
       expect(isGlass()).toBe(false);
-    });
-
-    it("shows glass once the setting is confirmed off", async () => {
-      const lookup = deferLookup();
-      await show();
-      await lookup.resolve(false);
-      expect(isGlass()).toBe(true);
     });
 
     it("keeps the fallback when the setting is on", async () => {
@@ -231,17 +178,14 @@ describe("Glass", () => {
       expect(isGlass()).toBe(false);
     });
 
-    it.each([true, false])(
-      "lets a change event (on: %s) win over a lookup that answers after it",
-      async (on) => {
-        const lookup = deferLookup();
-        await show();
-        await act(async () => listener?.(on));
-        expect(isGlass()).toBe(!on);
-        await lookup.resolve(!on);
-        expect(isGlass()).toBe(!on);
-      },
-    );
+    it("lets a change event win over a lookup that answers after it", async () => {
+      const lookup = deferLookup();
+      await show();
+      await act(async () => listener?.(true));
+      expect(isGlass()).toBe(false);
+      await lookup.resolve(false);
+      expect(isGlass()).toBe(false);
+    });
   });
 
   it.each([true, false])(

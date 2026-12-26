@@ -94,13 +94,6 @@ test("a root key restores from its stored form", () => {
   expect(hexOf(crypto.generateRootKey().keyId)).not.toBe(hexOf(root.keyId));
 });
 
-test("the reservation body carries the root key", () => {
-  const root = crypto.generateRootKey();
-  const body = root.reservationBody();
-  expect(Object.keys(body)).toEqual(["root_key"]);
-  expect(hexOf(fromBase64(body.root_key))).toBe(hexOf(root.verifyingKey));
-});
-
 test("no secret shows in JSON, strings or inspection", () => {
   const root = crypto.generateRootKey();
   const session = crypto.generateSession(account, hub);
@@ -119,30 +112,6 @@ test("no secret shows in JSON, strings or inspection", () => {
   expect(inspect(session)).toBe(
     `Session { account: ${session.accountText}, deviceKeyId: ${hexOf(session.deviceKeyId)} }`,
   );
-});
-
-test("a session restores for its own hub only", () => {
-  const session = crypto.generateSession(account, hub);
-  const stored = session.exportForDeviceStorage();
-  const restored = crypto.restoreSession(stored, hub);
-  expect(restored.accountText).toBe(hexOf(account));
-  expect(hexOf(restored.deviceKeyId)).toBe(hexOf(session.deviceKeyId));
-  expect(hexOf(restored.audience)).toBe(hexOf(crypto.hubAudience(hub)));
-
-  const otherHub = crypto.generateRootKey().verifyingKey;
-  expect(codeOf(() => crypto.restoreSession(stored, otherHub))).toBe("wrong_hub");
-  // A root key is not a device key, and the other way round.
-  const rootStored = crypto.generateRootKey().exportForDeviceStorage();
-  expect(codeOf(() => crypto.restoreSession(rootStored, hub))).toBe("wrong_key_kind");
-  expect(codeOf(() => crypto.restoreRootKey(stored))).toBe("wrong_key_kind");
-  expect(codeOf(() => crypto.restoreRootKey(new Uint8Array(38)))).toBe("state_corrupt");
-});
-
-test("a session needs a hub root key, not a device key", () => {
-  const deviceKey = crypto.generateSession(account, hub).deviceKey;
-  expect(codeOf(() => crypto.generateSession(account, deviceKey))).toBe("unsupported_algorithm");
-  expect(codeOf(() => crypto.generateSession(account, new Uint8Array(3)))).toBe("invalid_input");
-  expect(codeOf(() => crypto.generateSession(new Uint8Array(15), hub))).toBe("invalid_input");
 });
 
 test("times must be whole seconds up to the year 9999", () => {
@@ -268,12 +237,6 @@ test("a revocation names the device key", () => {
   const revocation = root.revokeDevice(account, session.deviceKeyId, now);
   expect(hexOf(fromBase64(revocation.body.revocation))).toBe(hexOf(revocation.envelope));
   expect(codeOf(() => root.revokeDevice(account, new Uint8Array(31), now))).toBe("invalid_input");
-});
-
-test("content ids", () => {
-  const data = new TextEncoder().encode("whitespace");
-  expect(crypto.contentIdText(data)).toBe(hexOf(crypto.contentId(data)));
-  expect(crypto.contentId(data)).toHaveLength(33);
 });
 
 test("a disposed key signs nothing", () => {

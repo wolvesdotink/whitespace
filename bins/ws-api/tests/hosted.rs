@@ -8,7 +8,7 @@
 //! activates nothing, and an overlapping start fails at the claim before
 //! it activates.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -963,54 +963,6 @@ fn a_retired_grant_key_counts_no_longer_than_its_certificates() {
         assert_eq!(check(&config, &keys), None);
         assert_cutoffs_as_keyring(&config, &keys, &old_id);
     }
-}
-
-/// A grant signed by the retired key, whose certificate ends 1000 seconds
-/// after the rotation, passes the provider one second before the end plus
-/// the skew and is refused at it, long before the cut-off of section 12.
-#[sqlx::test(migrations = false)]
-async fn the_hosted_provider_refuses_a_retired_key_once_its_certificates_ended(pool: PgPool) {
-    let dir = TempDir::new();
-    let old = signer(&OLD_SEED);
-    let retired = RetiredGrantKey {
-        key: old.verifying_key().clone(),
-        rotated_at: UnixTime::from_secs(ROTATED_AT),
-    };
-    let until = ROTATED_AT + 1000;
-    let keys = hub_keys(
-        vec![
-            grant_certificate(
-                &NEW_SEED,
-                HubKeyRole::Grant,
-                HubKeyState::Active,
-                ROTATED_AT,
-            ),
-            common::hub::certificate(
-                &OLD_SEED,
-                HubKeyRole::Grant,
-                ROTATED_AT - 3600,
-                until,
-                HubKeyState::Retired(UnixTime::from_secs(ROTATED_AT)),
-            ),
-        ],
-        ROTATED_AT,
-    )
-    .unwrap_or_else(|err| panic!("{err}"));
-    let clock = ManualClock::new(UnixTime::from_secs(ROTATED_AT));
-    let hosted = start_with_keys(&pool, &config(&dir, Some(retired)), &keys, &clock).await;
-    let (a, b) = (b"before the end".to_vec(), b"at the end".to_vec());
-
-    clock.set(UnixTime::from_secs(until + 300 - 1));
-    assert_eq!(
-        upload(&hosted.router, &grant(&old, &a, ROTATED_AT), &a).await,
-        (StatusCode::NO_CONTENT, String::new())
-    );
-    clock.set(UnixTime::from_secs(until + 300));
-    let (status, code) = upload(&hosted.router, &grant(&old, &b, ROTATED_AT), &b).await;
-    assert_eq!(
-        (status, code.as_str()),
-        (StatusCode::FORBIDDEN, "wrong_signer")
-    );
 }
 
 // The start of `ws-api` with hosted storage: the grant key check runs

@@ -51,7 +51,7 @@ export const MAX_AUTO_WAIT_MS = 15 * 60_000;
  * a minute. The five runs of `AUTO_RETRIES` take 5 + 10 + 20 + 40 + 60
  * seconds, a little over two minutes, before the store stops by itself.
  */
-export function backoff(streak: number): number {
+function backoff(streak: number): number {
   return Math.min(60_000, 5_000 * 2 ** Math.max(0, streak - 1));
 }
 

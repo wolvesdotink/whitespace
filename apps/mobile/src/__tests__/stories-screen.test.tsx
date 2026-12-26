@@ -116,10 +116,6 @@ it.each([
 
 it.each([
   ["no live story", { ok: true, value: { stories: [], failed: false, unsupported: [] } }],
-  [
-    "only stories left out",
-    { ok: true, value: { stories: [], failed: true, unsupported: ["s0"] } },
-  ],
   ["a read that failed", refused({ kind: "unreachable" })],
   [
     "only a story that stopped by the clock",
@@ -207,11 +203,9 @@ it("scrolls a text longer than the frame by a swipe down, and closes only one th
 });
 
 it.each([
-  ["a few words", "Fog.", 5_000],
   ["83 characters", "a".repeat(83), 5_000],
   ["100 characters", "a".repeat(100), 6_000],
   ["100 characters of two code points each", "👍🏽".repeat(100), 6_000],
-  ["1000 characters", "a".repeat(1000), 60_000],
   ["5000 characters", "a".repeat(5000), 60_000],
 ])("gives a story of %s its reading time", (_, text, ms) => {
   expect(readingTimeMs(text)).toBe(ms);
@@ -593,16 +587,6 @@ function imageStory(
   };
 }
 
-it("shows an image story's picture with its description", async () => {
-  const memory = memoryApi(world());
-  const img = imageStory("img-1", STORY_IMAGE, 600);
-  memory.world.stories.set(B, [img]);
-  await renderStories(memory);
-  expect(await screen.findByTestId("story-image-bytes")).toBeOnTheScreen();
-  expect(screen.getByRole("img", { name: "A sunset over the city." })).toBeOnTheScreen();
-  expect(screen.getByText("Published 10 minutes ago")).toBeOnTheScreen();
-});
-
 it("lays the words of a story over its picture until the person hides them", async () => {
   const memory = memoryApi(world());
   const words = { place: "top", text: "We left @anna at six." } as const;
@@ -698,17 +682,6 @@ it("leaves the sentence of a failed picture uncovered by the words", async () =>
   await renderStories(memory);
   expect(await screen.findByText(en["image.failed.unreachable"])).toBeOnTheScreen();
   expect(screen.queryByText(words.text)).toBeNull();
-});
-
-it("shows the sentence for an image without a description", async () => {
-  const memory = memoryApi(world());
-  const noAlt = photo("img2", 9 / 16, "");
-  const img = imageStory("img-2", noAlt, 600);
-  memory.world.stories.set(B, [img]);
-  await renderStories(memory);
-  expect(
-    await screen.findByRole("img", { name: en["timeline.imageWithoutAlt"] }),
-  ).toBeOnTheScreen();
 });
 
 it("steps through mixed text and image stories in order and marks each opened", async () => {

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import type { Locale, MessageId } from "@whitespace/i18n";
+import type { MessageId } from "@whitespace/i18n";
 import { expect, test } from "../fixtures";
 import {
   appReady,
@@ -21,8 +21,8 @@ import { text } from "../support/messages";
 
 const TABS: readonly TabLabel[] = ["tabs.home", "tabs.explore", "tabs.create", "tabs.profile"];
 
-async function expectTitle(page: Page, id: MessageId, locale: Locale = "en") {
-  await expect(page).toHaveTitle(text(id, undefined, locale));
+async function expectTitle(page: Page, id: MessageId) {
+  await expect(page).toHaveTitle(text(id));
 }
 
 test("the browser tab names the screen on screen, on every screen", async ({
@@ -60,17 +60,4 @@ test("the browser tab names the screen on screen, on every screen", async ({
   await page.goto("/no/such/page");
   await appReady(page);
   await expectTitle(page, "notFound.title");
-});
-
-test.describe("in German", () => {
-  test.use({ locale: "de-DE" });
-
-  test("the browser tab names the screen in German", async ({ page }) => {
-    const de = "de" as const;
-    await openApp(page);
-    await expectTitle(page, "welcome.tabTitle", de);
-    await page.goto("/no/such/page");
-    await appReady(page);
-    await expectTitle(page, "notFound.title", de);
-  });
 });

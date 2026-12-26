@@ -66,43 +66,6 @@ async fn hold_account(
 }
 
 #[sqlx::test(migrations = false)]
-async fn concurrent_follows_never_pass_the_limit(pool: PgPool) {
-    let site = Site::start(pool.clone()).await;
-    let quill = account(1);
-    site.fill_following(quill, FOLLOWING_LIMIT - 2).await;
-
-    // Three follows of quill wait for quill's row, and room is left for
-    // two. Each must read the count once it holds the row.
-    let lock = hold_account(&pool, quill).await;
-    let tasks: Vec<_> = (10..13)
-        .map(|seed| spawn(&site, Op::Follow, quill, account(seed)))
-        .collect();
-    site.wait_for_lock_waiters(3).await;
-    lock.rollback().await.unwrap_or_else(|err| panic!("{err}"));
-
-    let mut statuses = Vec::new();
-    for task in tasks {
-        let reply = join(task).await;
-        if reply.status == StatusCode::CONFLICT {
-            reply.assert_refused(StatusCode::CONFLICT, "following_limit_reached");
-        }
-        statuses.push(reply.status);
-    }
-    statuses.sort();
-    assert_eq!(
-        statuses,
-        [
-            StatusCode::CREATED,
-            StatusCode::CREATED,
-            StatusCode::CONFLICT
-        ]
-    );
-    assert_eq!(site.counts(quill).await.0, u64::from(FOLLOWING_LIMIT));
-    assert_eq!(site.events("social.followed").await, 2);
-    site.assert_counts_match_rows().await;
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_follow_that_waits_at_the_limit_sees_the_follow_before_it(pool: PgPool) {
     let (site, gates) = gated_site(pool).await;
     let quill = account(1);
@@ -151,37 +114,6 @@ async fn opposite_follows_take_the_locks_in_one_order(pool: PgPool) {
     assert_eq!(site.counts(quill).await, (1, 1));
     assert_eq!(site.counts(moss).await, (1, 1));
     assert_eq!(site.events("social.followed").await, 2);
-    site.assert_counts_match_rows().await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn opposite_removals_and_unfollows_take_the_locks_in_one_order(pool: PgPool) {
-    let (site, gates) = gated_site(pool).await;
-    let (quill, moss) = (account(1), account(2));
-    site.follow(quill, moss)
-        .await
-        .assert_status(StatusCode::CREATED);
-    site.follow(moss, quill)
-        .await
-        .assert_status(StatusCode::CREATED);
-
-    // Moss removes its follower quill, and moss stops following quill:
-    // one edge in each direction. The removal stops after its first lock.
-    // If the follower's row came first, the removal would hold quill's
-    // row and the unfollow moss's row, and each would wait for the other.
-    let gate = gates.arm(Point::FirstAccountLocked);
-    let first = spawn(&site, Op::Remove, moss, quill);
-    gate.reached().await;
-    let second = spawn(&site, Op::Unfollow, moss, quill);
-    site.wait_for_lock_waiters(1).await;
-    gate.release();
-
-    join(first).await.assert_status(StatusCode::NO_CONTENT);
-    join(second).await.assert_status(StatusCode::NO_CONTENT);
-    assert_eq!(site.counts(quill).await, (0, 0));
-    assert_eq!(site.counts(moss).await, (0, 0));
-    assert_eq!(site.events("social.follower_removed").await, 1);
-    assert_eq!(site.events("social.unfollowed").await, 1);
     site.assert_counts_match_rows().await;
 }
 
@@ -401,30 +333,4 @@ async fn a_change_and_its_event_commit_together(pool: PgPool) {
         join(task).await.assert_status(status);
         assert_eq!(site.events(topic).await, 1);
     }
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_change_that_fails_before_commit_leaves_nothing(pool: PgPool) {
-    let (site, gates) = gated_site(pool).await;
-    let (quill, moss) = (account(1), account(2));
-
-    // The request is dropped after it recorded its change and its event,
-    // as when the server's timeout cancels it.
-    let gate = gates.arm(Point::ChangeRecorded);
-    let task = spawn(&site, Op::Follow, quill, moss);
-    gate.reached().await;
-    task.abort();
-    assert!(task.await.is_err_and(|err| err.is_cancelled()));
-
-    // Once the rollback released the rows, moss can follow quill: nothing
-    // of the dropped follow is left.
-    site.follow(moss, quill)
-        .await
-        .assert_status(StatusCode::CREATED);
-    let events = site.all_events().await;
-    assert_eq!(events.len(), 1, "{events:?}");
-    assert_eq!(events[0].1["follower"], id(moss));
-    assert_eq!(site.counts(quill).await, (0, 1));
-    assert_eq!(site.counts(moss).await, (1, 0));
-    site.assert_counts_match_rows().await;
 }

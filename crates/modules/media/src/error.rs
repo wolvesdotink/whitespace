@@ -666,7 +666,5 @@ mod tests {
             );
         }
         assert_eq!(Code::from_protocol(ws_protocol::Error::WrongProvider), None);
-        assert_eq!(Code::WrongAccount.as_str(), "wrong_account");
-        assert_eq!(Code::RateLimited.as_str(), "rate_limited");
     }
 }

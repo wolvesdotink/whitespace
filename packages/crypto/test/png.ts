@@ -212,16 +212,6 @@ function tiffShort(tag: number, value: number): Uint8Array {
   return block;
 }
 
-/** An `eXIf` chunk with an EXIF orientation, as `exif_orientation` in the ws-imaging tests. */
-export function exifOrientation(value: number): Uint8Array {
-  return chunk("eXIf", tiffShort(0x0112, value));
-}
-
-/** A PNG `tEXt` chunk. An `Author` names a person: personal metadata the hub refuses. */
-export function text(keyword: string, value: string): Uint8Array {
-  return chunk("tEXt", new TextEncoder().encode(`${keyword}\0${value}`));
-}
-
 /**
  * `jpeg` with an APP1 segment holding an EXIF orientation right after its
  * start-of-image marker, as `jpeg_with_exif` in the ws-imaging tests.

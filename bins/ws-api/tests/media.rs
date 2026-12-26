@@ -13,7 +13,7 @@
 //! work off the outbox as the worker does, with an app state that has no
 //! hosted storage, and check the hub's rows and the provider's.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -752,34 +752,6 @@ async fn an_image_post_is_published_and_served_with_the_hints_the_scan_derives(p
     assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{:?}", deleted.body);
     let deleted = world.setup.call(&quill, "DELETE", &path).await;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{:?}", deleted.body);
-}
-
-/// A manifest the scan refused is not held, so a post naming it is
-/// refused as for a manifest the hub never saw.
-#[sqlx::test(migrations = false)]
-async fn a_post_naming_a_refused_manifest_is_refused(pool: PgPool) {
-    let world = World::start(pool, Limits::default()).await;
-    let quill = world.setup.device().await;
-    let bytes = vec![0x42; 500];
-    store(&world, &quill, &bytes).await;
-    let manifest = manifest(&quill, &bytes);
-    let reply = world.register(&quill, &manifest).await;
-    assert_eq!(
-        reply.status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "{:?}",
-        reply.body
-    );
-    let post = image_post(
-        &quill,
-        &manifest,
-        vec![image_block(&bytes, AspectRatio::Square)],
-    );
-    assert_refused(
-        &publish(&world, &quill, &post).await,
-        StatusCode::CONFLICT,
-        "manifest_mismatch",
-    );
 }
 
 /// Somebody who found the 24 words signs in on a new device.

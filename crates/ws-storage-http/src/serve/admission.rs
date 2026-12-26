@@ -754,21 +754,4 @@ mod tests {
         println!("two downloads: {states} states, {schedules} schedules of up to {DEPTH} inputs");
         assert_eq!(states, 4609);
     }
-
-    /// The schedule of S28 on the machine alone: a write is admitted, the
-    /// signal makes its request during the call, the write returns, and
-    /// the next write is refused before the setter got the gate.
-    #[test]
-    fn a_request_during_a_call_refuses_the_next_call() {
-        let mut world = World::new(1);
-        for input in [
-            Input::Watch(0),
-            Input::Admit(Call::Write),
-            Input::Request(0),
-            Input::Return { drained: false },
-        ] {
-            world.apply(input);
-        }
-        assert_eq!(world.machine.admit().0, Admit::Aborted);
-    }
 }

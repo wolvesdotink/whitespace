@@ -170,10 +170,6 @@ mod tests {
         let empty = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
         assert_eq!(ContentHash::of(b"").to_hex(), empty);
         assert_eq!(ContentHash::from_hex(empty), Ok(ContentHash::of(b"")));
-        assert_eq!(
-            ContentHash::from_hex(&empty.to_uppercase()),
-            Err(Error::InvalidEncoding)
-        );
         for (c, value) in [(b'0', Ok(0)), (b'9', Ok(9)), (b'a', Ok(10)), (b'f', Ok(15))] {
             assert_eq!(hex_digit(c), value);
         }

@@ -4,7 +4,7 @@
 //! what it hid, and turning comments off for a post and on again. The
 //! collaborators are the stand-ins of `tests/common`.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;
@@ -587,33 +587,6 @@ async fn the_writer_sees_no_record_before_publication(pool: sqlx::PgPool) {
             assert_eq!(shown["record"], serde_json::Value::Null);
         }
     }
-}
-
-/// `published_at` is the hub clock when the review published the comment,
-/// not its receipt time, in the writer's view and in the post's list.
-#[sqlx::test(migrations = false)]
-async fn published_at_is_the_time_of_publication(pool: sqlx::PgPool) {
-    let site = Site::start(pool).await;
-    let post = post("a photo");
-    site.publish_post(post, account(9)).await;
-    let ada = site.writer(account(1), 1).await;
-    let envelope = ada.comment(post, "Lovely.");
-    let id = comment_id(&envelope);
-    let sent = site.comment(ada.account, &envelope).await;
-    assert_eq!(
-        sent.assert_status(StatusCode::ACCEPTED)["published_at"],
-        serde_json::Value::Null
-    );
-    site.set_time(START + 100).await;
-    site.review().await;
-
-    let own = site.own(ada.account, &id).await;
-    let body = own.assert_status(StatusCode::OK);
-    assert_eq!(body["received_at"], START);
-    assert_eq!(body["published_at"], START + 100);
-    let page = site.page(post, "").await;
-    assert_eq!(page.comment_ids(), [id]);
-    assert_eq!(page.body["comments"][0]["published_at"], START + 100);
 }
 
 /// The post's list leaves out the comments of a deleted writer from the

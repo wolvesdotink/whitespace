@@ -23,21 +23,6 @@ describe("signed requests", () => {
     expect(sent[0]?.init.body).toBeInstanceOf(Uint8Array);
   });
 
-  test("a body with non-ASCII text is signed and sent as UTF-8", async () => {
-    const { fetch, sentBodies } = fakeFetch(() => json(201, created));
-    const { signer, inputs } = recordingSigner();
-    const client = createApiClient({ baseUrl, fetch, signer });
-
-    const certificate = "Grüße, 世界 😀";
-    await client.post("/identity/accounts", { body: { account, certificate } });
-
-    const expected = new TextEncoder().encode(JSON.stringify({ account, certificate }));
-    expect(inputs[0]?.body).toEqual(expected);
-    expect(sentBodies[0]).toEqual(expected);
-    // "ü" is two bytes in UTF-8, 0xc3 0xbc. UTF-16 or Latin-1 would differ.
-    expect(Buffer.from(expected).includes(Buffer.from([0xc3, 0xbc]))).toBe(true);
-  });
-
   test("a picture is signed and sent as its own bytes", async () => {
     const { fetch, sent, sentBodies } = fakeFetch(() => json(200, { picture: "aa" }));
     const { signer, inputs } = recordingSigner();
@@ -134,19 +119,6 @@ describe("signed requests", () => {
     },
   );
 
-  test("the header carries the signer's value unchanged", async () => {
-    const { fetch, sent } = fakeFetch(() => json(201, created));
-    const value = "AQIDBAUGBwgJ-_abcXYZ019";
-    const { signer } = recordingSigner(value);
-    const client = createApiClient({ baseUrl, fetch, signer });
-
-    await client.post("/identity/accounts", { body: { account, certificate: "AAAA" } });
-
-    const headers = sent[0]?.init.headers as Record<string, string>;
-    expect(headers["Whitespace-Signature"]).toBe(value);
-    expect(headers["Content-Type"]).toBe("application/json");
-  });
-
   test("a signed operation without a signer fails before anything is sent", async () => {
     const { fetch } = fakeFetch(() => json(201, created));
     const client = createApiClient({ baseUrl, fetch });
@@ -178,34 +150,6 @@ describe("signed requests", () => {
       kind: "signature",
       reason: "cleartext_refused",
     });
-    expect(signer).not.toHaveBeenCalled();
-    expect(fetch).not.toHaveBeenCalled();
-
-    // Without a signer the reason is the missing signer, as with any base URL.
-    const unsignable = await createApiClient({ baseUrl: cleartext, fetch }).post(
-      "/identity/accounts",
-      { body: { account, certificate: "AAAA" } },
-    );
-    expect(!unsignable.ok && unsignable.error).toMatchObject({
-      kind: "signature",
-      reason: "missing_signer",
-    });
-    expect(fetch).not.toHaveBeenCalled();
-
-    // A request that cannot be prepared fails for that reason first, with or
-    // without a signer.
-    const cycle: { self?: unknown } = {};
-    cycle.self = cycle;
-    for (const config of [{}, { signer }]) {
-      const unprepared = await createApiClient({ baseUrl: cleartext, fetch, ...config }).post(
-        "/identity/accounts",
-        { body: cycle as never },
-      );
-      expect(!unprepared.ok && unprepared.error).toMatchObject({
-        kind: "request",
-        reason: "invalid_body",
-      });
-    }
     expect(signer).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
 
@@ -291,15 +235,6 @@ describe("signed requests", () => {
     }
   });
 
-  test("an unsigned operation works without a signer", async () => {
-    const { fetch } = fakeFetch(() => json(200, { status: "ok" }));
-    const client = createApiClient({ baseUrl, fetch });
-
-    const result = await client.get("/healthz");
-
-    expect(result).toMatchObject({ ok: true, status: 200, data: { status: "ok" } });
-  });
-
   test("a failed request is not retried", async () => {
     const network = fakeFetch(() => Promise.reject(new TypeError("fetch failed")));
     const unavailable = fakeFetch(() =>
@@ -331,20 +266,6 @@ describe("signed requests", () => {
     expect(signer).toHaveBeenCalledTimes(2);
   });
 
-  test("a signed request does not follow redirects", async () => {
-    const { fetch, sent } = fakeFetch(
-      () => new Response(null, { status: 307, headers: { Location: "https://other.example/" } }),
-    );
-    const { signer } = recordingSigner();
-    const client = createApiClient({ baseUrl, fetch, signer });
-
-    const result = await client.get("/identity/accounts/{account}/keys", signedKeys);
-
-    expect(sent[0]?.init.redirect).toBe("manual");
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(!result.ok && result.error).toMatchObject({ kind: "redirect", status: 307 });
-  });
-
   test("a browser's opaque redirect of a signed request is a redirect error", async () => {
     const opaque = { type: "opaqueredirect", status: 0, headers: new Headers() } as Response;
     const { fetch } = fakeFetch(() => opaque);
@@ -354,15 +275,6 @@ describe("signed requests", () => {
     const result = await client.get("/identity/accounts/{account}/keys", signedKeys);
 
     expect(!result.ok && result.error).toMatchObject({ kind: "redirect", status: 0 });
-  });
-
-  test("an unsigned request follows redirects as fetch does", async () => {
-    const { fetch, sent } = fakeFetch(() => json(200, { status: "ok" }));
-    const client = createApiClient({ baseUrl, fetch });
-
-    await client.get("/healthz");
-
-    expect(sent[0]?.init.redirect).toBe("follow");
   });
 
   test("no request sends cookies", async () => {

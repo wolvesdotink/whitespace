@@ -732,7 +732,25 @@ async fn an_event_for_a_gone_account_or_that_does_not_parse_ends_without_one(poo
 async fn the_list_keeps_the_newest_in_pages_and_gives_what_is_newer(pool: PgPool) {
     let site = Site::start(pool).await;
     let made = u32::try_from(ws_notifications::KEPT).unwrap_or_default() + 1;
-    site.deliver((1..=made).map(|n| removal(1, n))).await;
+    // All but one of the rows the list keeps, written directly.
+    let before = i64::from(made - 2);
+    sqlx::query(
+        "INSERT INTO notifications.notifications (account, seq, kind, subject, made_at)
+         SELECT $1, n, 'post_removed', decode(lpad(to_hex(n), 32, '0'), 'hex'), 0
+         FROM generate_series(1, $2) AS n",
+    )
+    .bind(&account(1).as_bytes()[..])
+    .bind(before)
+    .execute(&site.pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    sqlx::query("INSERT INTO notifications.last_ids VALUES ($1, $2)")
+        .bind(&account(1).as_bytes()[..])
+        .bind(before)
+        .execute(&site.pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    site.deliver([removal(1, made - 1), removal(1, made)]).await;
     let newest = i64::from(made);
     let kept: Vec<i64> = (2..=newest).rev().collect();
     assert_eq!(site.ids(1, 0).await, kept);

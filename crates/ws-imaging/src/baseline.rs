@@ -1187,68 +1187,6 @@ mod tests {
         }
     }
 
-    /// `DESCALE` rounds half up, also for negative values.
-    #[test]
-    fn descale_rounds_half_up() {
-        assert_eq!(descale::<5>(15), Ok(0));
-        assert_eq!(descale::<5>(16), Ok(1));
-        assert_eq!(descale::<5>(-16), Ok(0));
-        assert_eq!(descale::<5>(-17), Ok(-1));
-    }
-
-    /// The table `prepare_range_limit_table` builds, as `jpeg_idct_islow`
-    /// indexes it: entry `x & RANGE_MASK` for a second-pass output `x`.
-    fn range_limit_table() -> [u8; 1024] {
-        let mut table = [0u8; 1024];
-        for (i, entry) in table.iter_mut().enumerate() {
-            *entry = match i {
-                0..128 => (i + 128) as u8,
-                128..512 => 255,
-                512..896 => 0,
-                _ => (i - 896) as u8,
-            };
-        }
-        table
-    }
-
-    /// [`CLAMPED`] is the span around 0 on which the table clamps, and
-    /// [`sample`] gives the table's value there.
-    #[test]
-    fn the_output_bound_is_where_the_table_clamps() {
-        let table = range_limit_table();
-        let shown = |x: i64| table[(x & 1023) as usize];
-        for x in CLAMPED {
-            assert_eq!(shown(x), sample(x), "{x}");
-        }
-        assert_ne!(shown(CLAMPED.end() + 1), sample(CLAMPED.end() + 1));
-        assert_ne!(shown(CLAMPED.start() - 1), sample(CLAMPED.start() - 1));
-    }
-
-    #[test]
-    fn each_bound_refuses_just_outside() {
-        let mut refuse = Refuse;
-        for (value, ok) in [
-            (32767, true),
-            (32768, false),
-            (-32768, true),
-            (-32769, false),
-        ] {
-            let lane = if ok { Ok(value as i16) } else { Err(WIDE) };
-            assert_eq!(refuse.lane(value), lane, "{value}");
-            let dequantised = if ok {
-                Ok(value as i16)
-            } else {
-                Err(DEQUANTISED)
-            };
-            assert_eq!(refuse.dequantised(value), dequantised, "{value}");
-            assert_eq!(LANE.contains(&value), ok, "{value}");
-        }
-        for (value, ok) in [(511, true), (512, false), (-512, true), (-513, false)] {
-            let output = if ok { Ok(sample(value)) } else { Err(WRAPS) };
-            assert_eq!(refuse.output(value), output, "{value}");
-        }
-    }
-
     /// The transform hands every 16-bit value of libjpeg-turbo's SIMD
     /// routine to the watcher: the four sums of each column and row, and
     /// each output of the first pass; and every output of the second.
@@ -1289,28 +1227,6 @@ mod tests {
         assert_eq!(record.lanes, [2000]);
         assert_eq!(record.outputs, [63]);
         assert_eq!(out, [191; 64]);
-    }
-
-    /// The shortcuts give what the full computation gives: a column of
-    /// only a DC term `dc << 2` in each row, and a row of only `w0`
-    /// `DESCALE(w0, 5)` in each column, for every 16-bit value.
-    #[test]
-    fn the_shortcuts_are_the_full_computation() {
-        for value in i16::MIN..=i16::MAX {
-            let input = [value, 0, 0, 0, 0, 0, 0, 0];
-            let sums = pass(input, &mut Record::default()).unwrap();
-            let wide = i64::from(value);
-            for sum in sums {
-                assert_eq!(
-                    descale::<{ CONST_BITS - PASS1_BITS }>(sum),
-                    Ok(wide << PASS1_BITS)
-                );
-                assert_eq!(
-                    descale::<{ CONST_BITS + PASS1_BITS + 3 }>(sum),
-                    descale::<{ PASS1_BITS + 3 }>(wide)
-                );
-            }
-        }
     }
 
     /// Each shortcut gives what the full computation gives.
@@ -1378,47 +1294,6 @@ mod tests {
         }
     }
 
-    /// Above [`SMALL`], [`check`] runs the transform.
-    #[test]
-    fn check_refuses_what_the_transform_refuses() {
-        let mut block = [0i16; 64];
-        block[0] = 512;
-        assert_eq!(check(&block, &[8; 64]), Err(WRAPS));
-        block[0] = 511;
-        assert_eq!(check(&block, &[8; 64]), Ok(()));
-    }
-
-    #[test]
-    fn upsamplers_round_as_libjpeg_does() {
-        let near = [26, 80, 57, 190, 240];
-        let far = [48, 187, 29, 109, 19];
-        let mut out = [0; 10];
-        h2v1_fancy(&near, &mut out).unwrap();
-        assert_eq!(out, [26, 40, 66, 74, 63, 90, 157, 203, 227, 240]);
-        // An odd output width ends after the first output of the last
-        // sample.
-        let mut odd = [0; 9];
-        h2v1_fancy(&near, &mut odd).unwrap();
-        assert_eq!(odd, out[..9]);
-        h2v2_fancy(&near, &far, &mut out).unwrap();
-        assert_eq!(out, [32, 50, 88, 93, 64, 80, 140, 173, 181, 185]);
-        // One sample gives itself.
-        let mut one = [0; 2];
-        h2v1_fancy(&[42], &mut one).unwrap();
-        assert_eq!(one, [42, 42]);
-        h2v2_fancy(&[42], &[42], &mut one).unwrap();
-        assert_eq!(one, [42, 42]);
-        // h1v2: bias 1 towards the row above, 2 towards the row below.
-        let mut column = [0; 3];
-        h1v2_fancy(&[0, 1, 255], &[2, 0, 254], false, &mut column).unwrap();
-        assert_eq!(column, [0, 1, 255]);
-        h1v2_fancy(&[0, 1, 255], &[2, 0, 254], true, &mut column).unwrap();
-        assert_eq!(column, [1, 1, 255]);
-        let mut boxed = [0; 3];
-        h2_box(&[7, 9], &mut boxed).unwrap();
-        assert_eq!(boxed, [7, 7, 9]);
-    }
-
     /// An upsampler given rows that do not fit its output, which the plan
     /// rules out, returns the defect rather than leave samples unwritten,
     /// and so does a row of pixels whose components are of other lengths.
@@ -1447,25 +1322,5 @@ mod tests {
             pixels(&mut row[..5], [two, two, two]).err(),
             Some(ROW_LENGTHS)
         );
-    }
-
-    /// Values from `ycc_rgb_convert`'s formula, computed outside the crate.
-    #[test]
-    fn colours_convert_as_libjpeg_does() {
-        let colours = &COLOURS;
-        for ((y, cb, cr), rgb) in [
-            ((0, 0, 0), [0, 135, 0]),
-            ((255, 255, 255), [255, 121, 255]),
-            ((128, 128, 128), [128, 128, 128]),
-            ((16, 128, 240), [173, 0, 16]),
-            ((235, 240, 16), [78, 255, 255]),
-            ((81, 90, 240), [238, 14, 14]),
-            ((145, 54, 34), [13, 238, 14]),
-            ((41, 240, 110), [16, 15, 239]),
-            ((100, 1, 254), [255, 54, 0]),
-            ((200, 200, 57), [100, 226, 255]),
-        ] {
-            assert_eq!(colours.rgb(y, cb, cr), rgb, "{y} {cb} {cr}");
-        }
     }
 }

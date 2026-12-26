@@ -633,44 +633,6 @@ mod tests {
         );
     }
 
-    /// A DC coefficient from -1024 to 1023 passes, and one past either
-    /// end is refused for its range.
-    #[test]
-    fn the_dc_range_is_refused_just_outside() {
-        let outside = Err(Refusal::Malformed(
-            "a JPEG DC coefficient outside the range of 8-bit samples",
-        ));
-        // The DC size code `0` for 11 bits, then 11 one bits, 2047, then
-        // the end-of-block code `0`.
-        let ones = [0x7F, 0xF0, 0x00, 0x00, 0xFF, 0xD9];
-        // The DC size code `0`, then 11 zero bits, -2047, then the end of
-        // the block.
-        let zeros = [0x00, 0x00, 0x00, 0x00, 0xFF, 0xD9];
-        let (dc, ac) = (one_code(11), one_code(0));
-        let component = ScanComponent {
-            h: NonZeroU8::MIN,
-            v: NonZeroU8::MIN,
-            dc: &dc,
-            ac: &ac,
-        };
-        for (data, prediction, result) in [
-            (&ones, -1024, Ok(1023)),
-            (&ones, -1023, outside.clone()),
-            (&zeros, 1023, Ok(-1024)),
-            (&zeros, 1022, outside.clone()),
-        ] {
-            let mut predicted = prediction;
-            let mut coefficients = [0; 64];
-            let got = block(
-                &mut bits(data),
-                &component,
-                &mut predicted,
-                &mut coefficients,
-            );
-            assert_eq!(got.map(|()| coefficients[0]), result, "{prediction}");
-        }
-    }
-
     /// Symbols that no baseline encoder writes: a DC difference of more
     /// than 11 bits, an AC value of more than 10 bits, and a run past the
     /// last coefficient. Each code is one bit, so zeros read as the symbol.

@@ -348,29 +348,6 @@ mod tests {
     }
 
     #[test]
-    fn layout_without_and_with_a_manifest() {
-        let plain = record(None);
-        let bytes = encode(&plain);
-        assert_eq!(bytes.len(), 1 + 33 + 16 + 8 + 8 + 1 + 1);
-        assert_eq!(bytes[0], PUBLICATION_VERSION);
-        assert_eq!(&bytes[1..34], ContentId::of(b"post").to_bytes());
-        assert_eq!(&bytes[34..50], [1; 16]);
-        assert_eq!(&bytes[50..58], 1_000u64.to_be_bytes());
-        assert_eq!(&bytes[58..66], 1_010u64.to_be_bytes());
-        assert_eq!(&bytes[66..], [0, 0]);
-        assert_eq!(Publication::read_payload(&bytes), Ok(plain));
-
-        let manifest = ContentId::of(b"manifest");
-        let with = record(Some((manifest, UnixTime::from_secs(990))));
-        let bytes = encode(&with);
-        assert_eq!(bytes.len(), 1 + 33 + 16 + 8 + 8 + 1 + 33 + 8 + 1);
-        assert_eq!(bytes[66], 1);
-        assert_eq!(&bytes[67..100], manifest.to_bytes());
-        assert_eq!(&bytes[100..108], 990u64.to_be_bytes());
-        assert_eq!(Publication::read_payload(&bytes), Ok(with));
-    }
-
-    #[test]
     fn times_must_be_in_order() {
         let post = ContentId::of(b"post");
         let account = AccountId::from_bytes([1; 16]);

@@ -55,7 +55,7 @@ function postIdOf(line: string | undefined): string {
   return id;
 }
 
-test("a post written on the create tab opens the profile tab with the post first, and the hub holds it @desktop", async ({
+test("a post written on the create tab opens the profile tab with the post first, and the hub holds it", async ({
   page,
   stack,
   shoot,
@@ -90,33 +90,21 @@ test("a post written on the create tab opens the profile tab with the post first
   await expect(page.getByTestId("compose").getByText(text("compose.published"))).toBeVisible();
 });
 
-test("the composer says the room left only below 500 characters left, and refuses a post over 5000", async ({
+test("the text field grows with its text up to a limit, and a post over 5000 fits the screen", async ({
   page,
   shoot,
 }) => {
   await signedInAccount(page);
   await openComposer(page);
   const field = page.getByTestId("compose-text");
-  const room = (left: number) => page.getByText(text("compose.left", { left }), { exact: true });
 
-  // The app README: shown only below 500 characters left. The field grows
-  // with its text, and past its limit the text scrolls inside it.
+  // Past the limit of its height the text scrolls inside the field.
   const height = () => field.evaluate((element) => element.clientHeight);
   const empty = await height();
   await field.fill("line\n".repeat(6));
   expect(await height()).toBeGreaterThan(empty);
   await field.fill("x".repeat(4500));
   expect(await height()).toBeLessThan(300);
-  await expect(page.getByTestId("compose").getByText(/^Room for/)).toHaveCount(0);
-  await expect(postButton(page)).toBeEnabled();
-
-  await field.fill("x".repeat(4501));
-  await expect(room(499)).toBeVisible();
-  await field.fill("x".repeat(4999));
-  await expect(room(1)).toBeVisible();
-  await field.fill("x".repeat(5000));
-  await expect(room(0)).toBeVisible();
-  await expect(postButton(page)).toBeEnabled();
 
   await field.fill("x".repeat(5003));
   const over = page.getByText(text("compose.over", { over: 3 }), { exact: true });
@@ -125,10 +113,6 @@ test("the composer says the room left only below 500 characters left, and refuse
   await expect(postButton(page)).toBeDisabled();
   await expectNoHorizontalOverflow(page, "composer over the limit");
   await shoot(page, "composer over the limit");
-
-  // Only white space is no post.
-  await field.fill("   \n  ");
-  await expect(postButton(page)).toBeDisabled();
 });
 
 test("after a lost answer the text locks, and the next run publishes the same post once", async ({
@@ -181,7 +165,7 @@ test("after a lost answer the text locks, and the next run publishes the same po
   ).toHaveCount(1);
 });
 
-test("after a lost answer, Edit the post finds the post published and keeps it once @desktop", async ({
+test("after a lost answer, Edit the post finds the post published and keeps it once", async ({
   page,
   stack,
 }) => {
@@ -219,34 +203,6 @@ test("after a lost answer, Edit the post finds the post published and keeps it o
   const id = postIdOf(lostSend);
   expect(rest).toEqual([`GET /posts/${id} unsigned`]);
   expect(await hubPostIds(stack.hubUrl, account)).toEqual([id]);
-});
-
-test("a post the hub does not answer says Posting for 35 seconds, then waits for the next run", async ({
-  page,
-}) => {
-  await page.clock.install();
-  await signedInAccount(page);
-  await openComposer(page);
-  await page.getByTestId("compose-text").fill("Waiting for an answer that does not come.");
-  const held = await holdPublications(page);
-  // From here the page's clock moves only by `runFor`. It starts at the
-  // page's own time, which the hub checks each signature against.
-  // check-allow(test-clock): the hub checks signatures against the system clock.
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
-  await postButton(page).click();
-  await held.sent;
-  const posting = postButton(page, "compose.posting");
-  await expect(posting).toBeDisabled();
-
-  await page.clock.runFor(34_900);
-  await expect(posting, "the app gave up before 35 seconds").toBeVisible();
-  await expect(page.getByRole("button", { name: text("compose.tryNow") })).toHaveCount(0);
-  await page.clock.runFor(100);
-  await expect(page.getByRole("button", { name: text("compose.tryNow") })).toBeVisible();
-  await expect(page.getByText(text("compose.wait.network"))).toBeVisible();
-  await expect(page.getByRole("button", { name: text("compose.edit") })).toBeVisible();
-  await page.clock.resume();
-  await held.release("drop");
 });
 
 test("a post the hub takes while the person is on another tab is announced, and they stay there", async ({

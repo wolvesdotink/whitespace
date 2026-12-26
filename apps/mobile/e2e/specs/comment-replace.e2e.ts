@@ -37,7 +37,7 @@ async function holdOwnComments(page: Page): Promise<() => void> {
   return release;
 }
 
-test("a writer replaces a comment the reviewer sent back @desktop", async ({ page, stack }) => {
+test("a writer replaces a comment the reviewer sent back", async ({ page, stack }) => {
   const crypto = await loadCrypto();
   const hub = { url: stack.hubUrl, rootKey: Buffer.from(stack.hubRootKey, "base64url") };
   const author = await imageAuthor(crypto, hub, newProfile("Ada Author"));

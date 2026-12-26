@@ -19,7 +19,7 @@ import { tabTo, walkScreen } from "../support/keyboard";
 import { expectAnnounced } from "../support/live";
 import { text } from "../support/messages";
 
-test("the lists of followers and of followed accounts lead to each page, remove a follower after a question, and drop an unfollowed account at once @desktop", async ({
+test("the lists of followers and of followed accounts lead to each page, remove a follower after a question, and drop an unfollowed account at once", async ({
   page,
   newContext,
   shoot,

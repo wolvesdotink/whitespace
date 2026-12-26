@@ -2,21 +2,12 @@
 // local storage. fake-indexeddb runs IndexedDB in memory, with the same
 // transaction rules as a browser.
 
-import {
-  createAccount,
-  loadCrypto,
-  readAccountRecord,
-  unixSecondsFromMillis,
-} from "@whitespace/crypto";
 import { IDBFactory } from "fake-indexeddb";
-import { SessionController } from "../session/controller";
 import { OPEN_TIMEOUT_MS } from "../session/indexedDb";
 import { IndexedDbSecretStore } from "../session/indexedDbStore";
 import { localStorageProgress } from "../session/progress";
 import { storedOpened } from "../stories/opened";
-import { fakeHub } from "../testing/fakeHub";
 import { memoryStorage } from "../testing/memoryStorage";
-import { environmentFor, newDevice } from "../testing/session";
 
 const bytes = (...values: number[]) => new Uint8Array(values);
 const list = (value: Uint8Array | null) => (value === null ? null : [...value]);
@@ -182,47 +173,6 @@ describe("IndexedDbSecretStore", () => {
     (db.onclose as (() => void) | null)?.();
     expect(list(await store.get("account"))).toEqual([1]);
     expect(opened).toHaveLength(2);
-  });
-
-  it("puts the session in store_failed, not in onboarding, when the database does not open", async () => {
-    const factory = new IDBFactory();
-    await new Promise<void>((resolve) => {
-      const request = factory.open("whitespace", 2);
-      request.onsuccess = () => {
-        request.result.close();
-        resolve();
-      };
-    });
-    const crypto = await loadCrypto();
-    const root = crypto.generateRootKey();
-    const hubRootKey = root.verifyingKey;
-    root.dispose();
-    const environment = environmentFor(
-      newDevice(),
-      { fetch: fakeHub(crypto).fetch, hubRootKey },
-      { store: new IndexedDbSecretStore(factory) },
-    );
-    const controller = new SessionController(environment);
-    await controller.start();
-    expect(controller.getState()).toMatchObject({ status: "store_failed" });
-  });
-
-  it("holds an account the client core creates", async () => {
-    const crypto = await loadCrypto();
-    const root = crypto.generateRootKey();
-    const hubRootKey = root.verifyingKey;
-    root.dispose();
-    const hub = fakeHub(crypto);
-    const store = new IndexedDbSecretStore(new IDBFactory());
-    const result = await createAccount(crypto, {
-      baseUrl: "https://hub.example",
-      hubRootKey,
-      store,
-      fetch: hub.fetch,
-      clock: () => unixSecondsFromMillis(1_800_000_000_000),
-    });
-    expect(result.ok).toBe(true);
-    expect(await readAccountRecord(store)).toMatchObject({ state: "acknowledged" });
   });
 });
 

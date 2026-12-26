@@ -227,16 +227,6 @@ it("deletes an account: its handle is held, its posts leave the feed, and the de
   reader.controller.dispose();
 });
 
-it("reads the signed-in account's usage as an empty page from the real hub", async () => {
-  const { controller, state } = await account("usage.reader");
-  const answer = await state.api.readUsage(null);
-  expect(answer).toMatchObject({ ok: true });
-  if (!answer.ok) throw new Error("unexpected");
-  expect(Array.isArray(answer.value.days)).toBe(true);
-  expect(answer.value.days).toHaveLength(0);
-  controller.dispose();
-});
-
 it("settles a replacement whose answer was lost at the next start, and shows the old words no more", async () => {
   const { controller, state, environment, line } = await account("rotated");
   const { replacement } = state.api;

@@ -12,7 +12,7 @@ import { text } from "../support/messages";
 
 const NOON = 1_800_014_400;
 
-test("a person reads what they got, and keeps a receipt of what they gave @desktop", async ({
+test("a person reads what they got, and keeps a receipt of what they gave", async ({
   page,
   newContext,
   stack,

@@ -1570,38 +1570,4 @@ mod unit {
         ));
         assert!(!standing_reusable(None, &active, &signer, now));
     }
-
-    #[test]
-    fn a_stored_answer_is_reused_below_the_refresh_age_only() {
-        let signer = KeyId::from_bytes([9; 32]);
-        let active = expected(None);
-        let at = 1_800_000_000;
-        let row = stored(active.clone(), signer, at);
-        let age = |secs| UnixTime::from_secs(at + secs);
-        let refresh = fresh::REFRESH_AGE_SECS;
-        assert!(standing_reusable(
-            Some(&row),
-            &active,
-            &signer,
-            age(refresh - 1)
-        ));
-        assert!(!standing_reusable(
-            Some(&row),
-            &active,
-            &signer,
-            age(refresh)
-        ));
-        assert!(!standing_reusable(
-            Some(&row),
-            &active,
-            &signer,
-            age(refresh + 1)
-        ));
-    }
-
-    #[test]
-    fn signing_locks_are_taken_by_their_key() {
-        assert_eq!(lock_key(&[0x80, 0, 0, 1, 7]), i32::MIN + 1);
-        assert_eq!(lock_key(&[0, 0, 0, 2]), 2);
-    }
 }

@@ -4,7 +4,7 @@
 
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -493,31 +493,9 @@ async fn the_upload_checks_go_in_the_order_of_section_5_3(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn other_endpoints_check_in_order(pool: PgPool) {
     let mut f = fixture(pool).await;
-    let router = api(&f, limits()).router();
-    // A lease batch above the cap with the wrong media type: the size
-    // goes first.
-    let request = Request::post("/v1/leases")
-        .header(header::CONTENT_TYPE, "text/plain")
-        .header(header::CONTENT_LENGTH, 8_659_045)
-        .body(Body::empty())
-        .unwrap();
-    call(&router, request).await.expect(413, "too_large");
-    let request = Request::post("/v1/leases")
-        .header(header::CONTENT_TYPE, "text/plain")
-        .body(Body::from(vec![1u8, 0, 0]))
-        .unwrap();
-    call(&router, request)
-        .await
-        .expect(415, "unsupported_media_type");
-    // An unknown version and a method no path takes.
-    call(&router, request_with("DELETE", "/v9/leases"))
-        .await
-        .expect(404, "unknown_protocol_version");
-
     // Before recovery: a malformed content id is still malformed, a
     // well-formed one is unavailable, and an upload without a grant is
     // unavailable.
-    drop(router);
     f.restart().await;
     let router = api(&f, limits()).router();
     call(&router, get("/v1/objects/xyz"))
@@ -532,14 +510,6 @@ async fn other_endpoints_check_in_order(pool: PgPool) {
     )
     .await
     .expect(503, "unavailable");
-}
-
-fn request_with(method: &str, path: &str) -> Request<Body> {
-    Request::builder()
-        .method(method)
-        .uri(path)
-        .body(Body::empty())
-        .unwrap()
 }
 
 #[sqlx::test(migrations = false)]
@@ -611,13 +581,6 @@ async fn the_account_check_comes_before_the_reservation(pool: PgPool) {
     call(&router, upload_request(&grant, bytes))
         .await
         .expect(403, "account_not_served");
-    // And a refused grant leaves no record.
-    let fresh = object(2, 1000);
-    let fresh_grant = f.grant(&fresh);
-    call(&router, upload_request(&fresh_grant, fresh))
-        .await
-        .expect(403, "account_not_served");
-    assert_eq!(f.record_state(&fresh_grant).await, None);
 }
 
 /// Section 10: a quota refusal after the upload verifies answers

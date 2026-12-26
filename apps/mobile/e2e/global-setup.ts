@@ -4,11 +4,12 @@
 
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import type { FullConfig } from "@playwright/test";
 import { holdUntilExit } from "./harness/lock";
 import { buildsDir, outputDir, runLock, screensDir } from "./harness/paths";
-import { startStack } from "./harness/stack";
+import { freePorts, startStack } from "./harness/stack";
 
-export default async function globalSetup(): Promise<() => Promise<void>> {
+export default async function globalSetup({ workers }: FullConfig): Promise<() => Promise<void>> {
   mkdirSync(outputDir, { recursive: true });
   holdUntilExit(runLock);
   rmSync(screensDir, { recursive: true, force: true });
@@ -17,6 +18,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     hubEnv: { WS_API_LEGAL_TEXTS_DIR: join(__dirname, "support", "legal-texts") },
   });
   Object.assign(process.env, {
+    WS_E2E_HUB_PORTS: `${await freePorts(workers)}`,
     WS_E2E_APP_URL: stack.url,
     WS_E2E_HUB_URL: stack.hubUrl,
     WS_E2E_CORE_CHUNK: stack.coreChunk,

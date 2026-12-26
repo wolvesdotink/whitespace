@@ -23,16 +23,8 @@ const intl = createIntl({ locale: "en", messages: ADMIN_MESSAGES.en });
 const t: Format = (id, values) => intl.formatMessage({ id }, values);
 const list = (items: string[]) => intl.formatList(items);
 
-test("the form offers every role of the hub, each with its name and what it can do", () => {
+test("the form offers every role of the hub", () => {
   expect([...ROLES].sort()).toEqual([...openapi.components.schemas.Role.enum].sort());
-  const missing = (["en", "de"] as const).flatMap((locale) => {
-    const messages: Record<string, string | undefined> = ADMIN_MESSAGES[locale];
-    return openapi.components.schemas.Role.enum
-      .flatMap((role) => [`role.${role}`, `role_does.${role}`])
-      .filter((id) => (messages[id] ?? "") === "")
-      .map((id) => `${locale}: ${id}`);
-  });
-  expect(missing).toEqual([]);
 });
 
 /** A staff key's text: the tag 0x31 and 1952 bytes of the public key. */

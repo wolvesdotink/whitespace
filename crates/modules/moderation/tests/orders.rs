@@ -1,6 +1,6 @@
 //! Orders of authorities: entering them and their place in the queue.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 

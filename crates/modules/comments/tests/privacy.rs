@@ -33,7 +33,7 @@
 //! many wait or were sent back. The worlds therefore keep the published
 //! history the same.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 

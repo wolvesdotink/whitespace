@@ -1,7 +1,7 @@
 //! The monthly payout of the platform's share, against the provider double.
 //! The clock starts on 15 January 2027.
 
-mod common;
+use crate::common;
 
 use common::{Paid, Site, act, eur};
 use sqlx::PgPool;

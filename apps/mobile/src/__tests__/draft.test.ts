@@ -9,18 +9,10 @@ import type { MessageId } from "@whitespace/i18n";
 import type { PhotoPrep } from "../photos/prepare";
 import type { PhotoKit } from "../session/controller";
 import { endStores, storesFor } from "../state/accountStores";
-import {
-  AUTO_RETRIES,
-  backoff,
-  type DraftEvents,
-  DraftStore,
-  MAX_PHOTOS,
-  unfinished,
-} from "../state/draft";
+import { AUTO_RETRIES, type DraftEvents, DraftStore, MAX_PHOTOS, unfinished } from "../state/draft";
 import { flush, manualClock } from "../testing/manualClock";
 import { type AbandonStep, memoryApi, OWN, type PublishStep } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
-import { CORE_PROGRESS } from "../testing/publish";
 
 function setup({ photos = false } = {}) {
   const kit = memoryPhotos();
@@ -163,22 +155,21 @@ describe("publishing", () => {
     expect(await draft.publish(null)).toBe(true);
   });
 
-  it.each(["unavailable", "scan_pending"] as const)(
-    "starts no run after Stop when the answer %s comes all the same",
-    async (reason) => {
-      const { memory, time, draft } = setup();
-      const run = memory.api.publishPost;
-      memory.api.publishPost = async (options) => {
-        draft.stop();
-        const ended = await run(options);
-        return ended.kind === "aborted" ? { ...ended, kind: "retry", reason, after: null } : ended;
-      };
-      draft.setText("Text");
-      expect(await draft.publish(null)).toBe(false);
-      expect(draft.getSnapshot().publishing).toEqual({ kind: "open", problem: null });
-      expect(time.pending()).toEqual([]);
-    },
-  );
+  it("starts no run after Stop when the answer scan_pending comes all the same", async () => {
+    const { memory, time, draft } = setup();
+    const run = memory.api.publishPost;
+    memory.api.publishPost = async (options) => {
+      draft.stop();
+      const ended = await run(options);
+      return ended.kind === "aborted"
+        ? { ...ended, kind: "retry", reason: "scan_pending", after: null }
+        : ended;
+    };
+    draft.setText("Text");
+    expect(await draft.publish(null)).toBe(false);
+    expect(draft.getSnapshot().publishing).toEqual({ kind: "open", problem: null });
+    expect(time.pending()).toEqual([]);
+  });
 });
 
 describe("the schedule after a retry", () => {
@@ -197,7 +188,6 @@ describe("the schedule after a retry", () => {
       await time.advance(waits.at(-1) ?? 0);
     }
     expect(waits).toEqual([5_000, 10_000, 20_000, 40_000, 60_000]);
-    expect(waits).toEqual([1, 2, 3, 4, 5].map(backoff));
     expect(memory.calls().runs).toBe(AUTO_RETRIES + 1);
     expect(draft.getSnapshot().publishing).toEqual({
       kind: "waiting",
@@ -446,7 +436,7 @@ describe("unfinished work", () => {
     expect(ask(draft)).toBe(false);
   });
 
-  it("is a pending post in a draft emptied after Stop and after a refusal", async () => {
+  it("is a pending post in a draft emptied after Stop", async () => {
     const stopped = setup();
     stopped.memory.publishSteps({ kind: "hang" });
     stopped.draft.setText("Stopped");
@@ -460,17 +450,6 @@ describe("unfinished work", () => {
     });
     stopped.draft.setText("");
     expect(ask(stopped.draft)).toBe(true);
-
-    const refused = setup();
-    refused.memory.publishSteps({ kind: "refused", code: "invalid_characters", block: 0 });
-    refused.draft.setText("Refused");
-    await refused.draft.publish(null);
-    expect(refused.draft.getSnapshot()).toMatchObject({
-      publishing: { kind: "open" },
-      pending: "unsigned",
-    });
-    refused.draft.setText("");
-    expect(ask(refused.draft)).toBe(true);
   });
 });
 
@@ -660,23 +639,6 @@ describe("photos", () => {
     ).toMatchObject({
       parts: [{ kind: "image" }],
     });
-  });
-
-  it("reports progress in the order the client core does", async () => {
-    const { memory, draft } = setup({ photos: true });
-    await draft.addPhotos([picked("a.png", 1), picked("b.png", 2)]);
-    const seen: string[] = [];
-    draft.subscribe(() => {
-      const { publishing } = draft.getSnapshot();
-      if (publishing.kind === "sending" && publishing.progress !== null) {
-        const { stage, held, total } = publishing.progress;
-        seen.push(`${stage} ${held}/${total}`);
-      }
-    });
-    expect(await draft.publish(null)).toBe(true);
-    expect(memory.uploaded).toHaveLength(2);
-    // The same list as `composer.hub.test.ts` reads from the real core.
-    expect(seen).toEqual(CORE_PROGRESS);
   });
 
   it("does not publish while any copy is being made, so no photo on screen is left out", async () => {

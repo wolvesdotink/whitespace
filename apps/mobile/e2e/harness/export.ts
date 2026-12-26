@@ -1,6 +1,6 @@
-// Builds the exported web build for one hub. The build reads the hub's
-// address and root key when it bundles, and every test hub makes a new root
-// key, so each hub gets its own build.
+// Builds the exported web build for a hub. The build reads the hub's address
+// and root key when it bundles. The hubs of the suite have one root key and
+// few addresses (`stack.ts`), so most stacks find their build made.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";

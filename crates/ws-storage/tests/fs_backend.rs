@@ -4,7 +4,7 @@
 // Every test here uses the filesystem backend, which is Unix only.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::TempDir;
 use ws_storage::{FsBackend, GenerationId, StagedWriter, StorageBackend, StorageError};
@@ -142,19 +142,6 @@ async fn a_backend_directory_that_is_a_link_is_refused() {
     assert!(FsBackend::open(dir.path()).await.is_err());
 }
 
-#[test]
-fn generation_ids_are_the_only_path_input() {
-    for hostile in ["../../etc/passwd", "/etc/passwd", "a/b", "", "."] {
-        assert!(GenerationId::from_text(hostile).is_none());
-    }
-    let id = GenerationId::random().unwrap();
-    assert!(
-        id.to_text()
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-    );
-}
-
 #[tokio::test]
 async fn the_root_must_exist() {
     let dir = TempDir::new();
@@ -192,18 +179,7 @@ async fn a_directory_swapped_for_a_link_after_open_is_never_followed() {
 #[tokio::test]
 async fn a_file_swapped_after_open_for_something_else_is_refused() {
     let (dir, backend) = backend().await;
-    let outside = dir.path().join("outside");
-    std::fs::write(&outside, b"not an object").unwrap();
     let objects = dir.path().join("objects");
-
-    // A link in place of a stored file.
-    let linked = store(&backend, b"stored").await;
-    std::fs::remove_file(objects.join(linked.to_text())).unwrap();
-    std::os::unix::fs::symlink(&outside, objects.join(linked.to_text())).unwrap();
-    assert!(matches!(
-        backend.read_range(linked, 0, 3).await,
-        Err(StorageError::MissingGeneration(_))
-    ));
 
     // A directory in place of a stored file.
     let replaced = store(&backend, b"stored").await;

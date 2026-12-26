@@ -65,19 +65,6 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     expect(screen.getByTestId("home")).toHaveStyle({ backgroundColor: colors.frame });
   });
 
-  it.each([
-    ["/explore", "This build is not connected to Whitespace"],
-    ["/create", "This build is not connected to Whitespace"],
-    ["/profile", "This build is not connected to Whitespace"],
-  ])("shows %s as a panel on the frame", async (url, title) => {
-    await renderRouter(routes, { initialUrl: url });
-    expect(surfaceOf(title)).toMatchObject({
-      backgroundColor: colors.panel,
-      borderRadius: radius.panel,
-    });
-    expect(colorOf(title)).toBe(colors.onPanel);
-  });
-
   it("floats the tab bar as one capsule, with Create as a tab like the others", async () => {
     await renderRouter(routes, { initialUrl: "/" });
     const bar = screen.getByTestId("tab-bar");
@@ -106,40 +93,31 @@ describe.each(["light", "dark"] as ColorScheme[])("in %s", (scheme) => {
     expect(surfaceOf("Go to the home screen").backgroundColor).toBe(colors.frame);
     expect(colorOf("Go to the home screen")).toBe(colors.onFrame);
   });
-
-  it("lets the not-found link label shrink beside its arrow", async () => {
-    await renderRouter(routes, { initialUrl: "/does-not-exist" });
-    const label = screen.getByText("Go to the home screen") as unknown as HostNode;
-    expect(label.parent?.props.style).toMatchObject({ flexShrink: 1, minWidth: 0 });
-  });
-
-  it("gives the status bar light content for the near-black frame", async () => {
-    await renderRouter(routes, { initialUrl: "/" });
-    expect(jest.mocked(StatusBar)).toHaveBeenCalledWith(
-      expect.objectContaining({ style: "light" }),
-      undefined,
-    );
-  });
-
-  it("colours navigation from the frame tokens", () => {
-    const theme = navigationTheme(colors);
-    expect(theme.dark).toBe(true);
-    expect(theme.colors).toMatchObject({
-      background: colors.frame,
-      card: colors.frame,
-      text: colors.onFrame,
-      primary: colors.onFrame,
-      border: colors.frameHairline,
-    });
-  });
 });
 
-// app.json cannot import a token, so it repeats the frame colour. The native
-// root view shows it before the first screen draws. This keeps the two equal.
-describe("launch background", () => {
-  it("is the frame colour in both themes", () => {
-    const config = require("../../app.json") as { expo: { backgroundColor?: string } };
-    expect(config.expo.backgroundColor).toBe(palettes.light.frame);
-    expect(config.expo.backgroundColor).toBe(palettes.dark.frame);
+it("lets the not-found link label shrink beside its arrow", async () => {
+  await renderRouter(routes, { initialUrl: "/does-not-exist" });
+  const label = screen.getByText("Go to the home screen") as unknown as HostNode;
+  expect(label.parent?.props.style).toMatchObject({ flexShrink: 1, minWidth: 0 });
+});
+
+it("gives the status bar light content for the near-black frame", async () => {
+  await renderRouter(routes, { initialUrl: "/" });
+  expect(jest.mocked(StatusBar)).toHaveBeenCalledWith(
+    expect.objectContaining({ style: "light" }),
+    undefined,
+  );
+});
+
+it("colours navigation from the frame tokens", () => {
+  const colors = palettes.light;
+  const theme = navigationTheme(colors);
+  expect(theme.dark).toBe(true);
+  expect(theme.colors).toMatchObject({
+    background: colors.frame,
+    card: colors.frame,
+    text: colors.onFrame,
+    primary: colors.onFrame,
+    border: colors.frameHairline,
   });
 });

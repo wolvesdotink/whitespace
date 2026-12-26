@@ -80,7 +80,7 @@ tofu -chdir=infra validate
 tofu -chdir=infra test
 ```
 
-`validate` does not evaluate the values of variables, so it cannot show that a validation refuses a value. `test` does: it plans against a mock of the provider, without a token. The CI job `infra` runs all four.
+`validate` does not evaluate the values of variables, so it cannot show that a validation refuses a value. `test` does: it plans against a mock of the provider, without a token. The CI job `checks` runs all four.
 
 Before the first `tofu apply`, check in the console or with the API (`server_types`: `locations`, `available`) that `hel1` and the other locations offer the server types named in `variables.tf`. Hetzner's documents do not say it for each location.
 

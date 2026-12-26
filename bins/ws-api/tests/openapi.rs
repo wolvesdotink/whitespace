@@ -1,6 +1,6 @@
 //! Tests of the generated OpenAPI document. None of them need a database.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 

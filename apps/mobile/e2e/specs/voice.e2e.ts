@@ -18,7 +18,7 @@ const ada = isolated("Ada Author");
 const button = (page: Page | Locator, name: string) =>
   page.getByRole("button", { name, exact: true });
 
-test("an owner lets an editor in after both compared the code, and renews the right to post @desktop", async ({
+test("an owner lets an editor in after both compared the code, and renews the right to post", async ({
   page,
   newContext,
   shoot,

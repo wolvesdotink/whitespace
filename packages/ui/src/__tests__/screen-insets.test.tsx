@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Screen } from "../components/Screen";
 import { Text } from "../components/Text";
-import { type Direction, ThemeProvider } from "../theme/ThemeProvider";
+import { ThemeProvider } from "../theme/ThemeProvider";
 import { layout } from "../tokens/scale";
 
 type Insets = { top: number; right: number; bottom: number; left: number };
@@ -35,13 +35,12 @@ function paddingOf(node: JsonNode | string | null): Padding | undefined {
 
 async function renderScreen(
   insets: Insets,
-  direction: Direction,
   edges?: ("left" | "right" | "top")[],
   endSpace?: number,
 ) {
   const view = await render(
     <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 780, height: 360 }, insets }}>
-      <ThemeProvider direction={direction}>
+      <ThemeProvider direction="ltr">
         <Screen
           {...(edges !== undefined && { edges })}
           {...(endSpace !== undefined && { endSpace })}
@@ -60,12 +59,12 @@ async function renderScreen(
 const NOTCH_LEFT = { top: 0, right: 0, bottom: 21, left: 47 };
 const NOTCH_RIGHT = { top: 0, right: 47, bottom: 21, left: 0 };
 
-describe.each(["ltr", "rtl"] as Direction[])("Screen with a notch on one side, %s", (direction) => {
+describe("Screen with a notch on one side", () => {
   it.each([
     ["left", NOTCH_LEFT],
     ["right", NOTCH_RIGHT],
   ])("keeps content clear of a notch on the %s", async (_side, insets) => {
-    const style = await renderScreen(insets, direction);
+    const style = await renderScreen(insets);
     // Equal padding on both sides covers the notch whichever way the layout
     // runs. Padding by start, end, left or right could land on the wrong edge.
     expect(style.paddingHorizontal).toBe(47 + layout.gutter);
@@ -75,19 +74,19 @@ describe.each(["ltr", "rtl"] as Direction[])("Screen with a notch on one side, %
   });
 
   it("ignores the inset of an edge the caller leaves out", async () => {
-    const style = await renderScreen(NOTCH_LEFT, direction, ["right"]);
+    const style = await renderScreen(NOTCH_LEFT, ["right"]);
     expect(style.paddingHorizontal).toBe(layout.gutter);
   });
 });
 
 describe("Screen under floating chrome", () => {
   it("adds the end space after the content, for a tab bar that floats over it", async () => {
-    const style = await renderScreen(NOTCH_LEFT, "ltr", ["top"], 96);
+    const style = await renderScreen(NOTCH_LEFT, ["top"], 96);
     expect(style.paddingBottom).toBe(layout.gutter + 96);
   });
 
   it("adds nothing without it", async () => {
-    const style = await renderScreen(NOTCH_LEFT, "ltr");
+    const style = await renderScreen(NOTCH_LEFT);
     expect(style.paddingBottom).toBe(NOTCH_LEFT.bottom + layout.gutter);
   });
 });

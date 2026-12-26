@@ -58,7 +58,7 @@ it("offers videos and sound in a post only in a build that asks for it", () => {
   (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
   mockSettings = { url: "/", rootKey: hubRootKey };
   expect(jest.requireActual("../recordings/offered").RECORDINGS_OFFERED).toBe(false);
-  expect(defaultEnvironment()).not.toHaveProperty("environment.recordings");
+  expect(defaultEnvironment()).not.toHaveProperty("recordings");
   mockOffered = true;
   expect(defaultEnvironment()).toHaveProperty("recordings");
   mockOffered = false;

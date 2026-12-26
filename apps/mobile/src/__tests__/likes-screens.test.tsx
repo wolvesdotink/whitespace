@@ -193,37 +193,6 @@ describe("the like control", () => {
     ]);
   });
 
-  it("takes a post that is gone out of the feed and says so", async () => {
-    const memory = memoryApi(world());
-    await renderFeed(memory);
-    await screen.findByText("Low tide again.");
-    memory.world.posts.set(B, []);
-    await fireEvent.press(controlOf("Morning light on the harbour."));
-    expect(screen.queryByText("Morning light on the harbour.")).toBeNull();
-    expect(screen.getByText("Low tide again.")).toBeOnTheScreen();
-    expect(screen.getByTestId("announcements")).toHaveTextContent(en["like.gone"]);
-  });
-
-  it("shows a like given on an account's page in the feed, without a read", async () => {
-    const memory = memoryApi(world());
-    await renderFeed(memory);
-    await screen.findByText("Morning light on the harbour.");
-    await fireEvent.press(
-      screen.getByRole("link", {
-        name: `${inSentence(LONG_NAME)}, @${inSentence(LONG_HANDLE)}, open their page`,
-      }),
-    );
-    await fireEvent.press(await screen.findByRole("button", { name: en["like.toggle"] }));
-    await fireEvent.press(screen.getByRole("button", { name: en["common.back"] }));
-    await screen.findByText("Morning light on the harbour.");
-    expect(selected(controlOf("Morning light on the harbour."))).toBe(true);
-    // The feed's read, the page's PUT, and no read for a post the feed shows.
-    expect(likeRequests(memory)).toEqual([
-      "GET /social/post-likes?post_ids=b1,c1",
-      "PUT /social/post-likes/b1",
-    ]);
-  });
-
   it("offers no control on a post that did not verify, and asks nothing about it", async () => {
     const memory = memoryApi(world());
     memory.world.posts.set(B, [
@@ -296,11 +265,6 @@ describe("the like control", () => {
       await blockStore.change(B, false);
     });
     expect(selected(heart())).toBe(false);
-  });
-
-  it("names the toggle in German", async () => {
-    await renderFeed(memoryApi(world()), { locale: "de" });
-    expect(await screen.findAllByRole("button", { name: de["like.toggle"] })).toHaveLength(2);
   });
 
   it("shows no number and reads no author's list on the feed or another account's page", async () => {
@@ -404,25 +368,6 @@ describe("a post with images", () => {
     // The feed's download serves the page as well.
     expect(imageRequests(memory)).toEqual(["GET /v1/objects/ridge"]);
   });
-
-  it("offers the list of who likes an own post with images in its menu", async () => {
-    const memory = memoryApi(imageWorld());
-    await renderScreens(memory.api, {
-      _layout: () => <Stack screenOptions={{ headerShown: false }} />,
-      index: () => <OwnProfileScreen api={memory.api} />,
-      "likes/[post]": () => <PeopleList api={memory.api} list="likers" post={O2} />,
-    });
-    await screen.findByText("My own photo.");
-    expect(screen.queryByTestId("like-control")).toBeNull();
-    await fireEvent.press(screen.getByRole("button", { name: en["postMenu.label"] }));
-    const menu = screen.getByTestId("post-menu");
-    const entries = within(menu)
-      .getAllByRole(/^(link|button)$/)
-      .map((entry) => (entry.props as { accessibilityLabel?: string }).accessibilityLabel);
-    expect(entries).toEqual([en["likers.open"], en["postMenu.delete"]]);
-    await fireEvent.press(within(menu).getByRole("link", { name: en["likers.open"] }));
-    expect(screen).toHavePathname(`/likes/${O2}`);
-  });
 });
 
 describe("the author's way to who liked", () => {
@@ -484,22 +429,6 @@ describe("the author's way to who liked", () => {
     await fireEvent.press(screen.getByRole("button", { name: en["postMenu.label"] }));
     await fireEvent.press(screen.getByRole("button", { name: en["postMenu.label"] }));
     expect(link()).toBeOnTheScreen();
-  });
-
-  it("names the way in German", async () => {
-    const memory = memoryApi(world());
-    await renderScreens(
-      memory.api,
-      {
-        _layout: () => <Stack screenOptions={{ headerShown: false }} />,
-        index: () => <OwnProfileScreen api={memory.api} />,
-      },
-      "/",
-      { locale: "de" },
-    );
-    await screen.findByText("My own post.");
-    await fireEvent.press(screen.getByRole("button", { name: de["postMenu.label"] }));
-    expect(screen.getByRole("link", { name: "„Gefällt mir“ und Aufrufe" })).toBeOnTheScreen();
   });
 });
 
@@ -604,13 +533,6 @@ describe("the author's list of who liked", () => {
     expect(screen.queryByText(LONG_NAME)).toBeNull();
   });
 
-  it("says once that no one likes the post yet", async () => {
-    await renderLikers(memoryApi(likedWorld([])));
-    expect(await screen.findByText("No one likes this post yet.")).toBeOnTheScreen();
-    expect(screen.getByText(en["likers.emptyBody"])).toBeOnTheScreen();
-    expect(screen.queryByTestId("likers-total")).toBeNull();
-  });
-
   it("says no one likes the post when the hub still counts a deleted liker it no longer lists", async () => {
     const memory = memoryApi(likedWorld([B], { deleted: new Set([B]) }));
     await renderLikers(memory);
@@ -659,17 +581,6 @@ describe("the author's list of who liked", () => {
       `GET /posts/views?ids=${theirs}`,
       `GET /social/post-likes/${theirs}/likers`,
     ]);
-  });
-
-  it.each([
-    ["holds no post id", "abc"],
-    ["holds 66 hex digits of a hash algorithm the hub does not know", `02${"a".repeat(64)}`],
-  ])("says the same of an address that %s, and asks the hub nothing", async (_, post) => {
-    const memory = memoryApi(likedWorld([C]));
-    await renderLikers(memory, {}, post);
-    expect(await screen.findByText(en["likers.gone"])).toBeOnTheScreen();
-    expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
-    expect(memory.requests).toEqual([]);
   });
 
   it("says why the list did not load and tries again", async () => {

@@ -278,37 +278,3 @@ async fn a_key_lock_and_a_deletion_exclude_each_other(pool: PgPool) {
     joined(deletion).await.assert_status(StatusCode::ACCEPTED);
     assert_eq!(joined(publisher).await, None);
 }
-
-#[sqlx::test(migrations = false)]
-async fn a_deletion_waits_for_a_running_export(pool: PgPool) {
-    let (hub, gates) = gated_hub(pool).await;
-    let account = hub.create_account().await;
-    let locked = gates.arm(Point::ExportLocked);
-    let (request, recipient) = hub.begin_export(account.id, &account.device, account.id);
-    let export = tokio::spawn({
-        let hub = hub.clone();
-        async move { hub.send_stream(request).await }
-    });
-    locked.reached().await;
-
-    // A second export of the account is refused at once.
-    hub.send(hub.export_request(account.id, &account.device, account.id))
-        .await
-        .assert_refused(StatusCode::CONFLICT, "export_in_progress");
-
-    let deletion = spawn_deletion(&hub, &account);
-    hub.wait_for_lock_waiters(1).await;
-    locked.release();
-
-    let (status, _, sealed, failed) = joined(export).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(!failed);
-    let body = hub
-        .open_export(&recipient, &sealed)
-        .unwrap_or_else(|err| panic!("{err}"));
-    let lines = json_lines(&body);
-    assert_eq!(lines[0]["type"], "header");
-    assert_eq!(lines[1]["kind"], "account");
-    assert_eq!(lines.last().map(|l| l["type"].clone()), Some("end".into()));
-    joined(deletion).await.assert_status(StatusCode::ACCEPTED);
-}

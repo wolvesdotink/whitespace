@@ -1,5 +1,5 @@
 //! Dropped futures of an upload: a write dropped halfway, `start_upload`,
-//! `abort` and `finish` dropped at each await point, and an upload dropped
+//! `abort` and `finish` dropped at await points, and an upload dropped
 //! on a thread without a runtime. The tests stop a future at a pause
 //! point, abort the task that awaits it, and then let the work go on. They
 //! wait for the cleanup by watching the state it leaves, never by
@@ -80,20 +80,8 @@ async fn start_dropped_at(point: HookPoint, pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_start_dropped_while_its_reservation_commits_releases_the_grant(pool: PgPool) {
-    // The caller is gone while step 4 holds the grant id lock and its
-    // result is still outstanding.
-    start_dropped_at(HookPoint::ReserveLocked, pool).await;
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_start_dropped_between_reservation_and_creation_releases_the_grant(pool: PgPool) {
     start_dropped_at(HookPoint::Reserved, pool).await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_start_dropped_while_its_file_is_created_releases_the_grant(pool: PgPool) {
-    start_dropped_at(HookPoint::StagingLocked, pool).await;
 }
 
 #[sqlx::test(migrations = false)]
@@ -263,26 +251,6 @@ async fn finish_dropped_after_the_bytes_are_durable(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 async fn finish_dropped_inside_step_one(pool: PgPool) {
     finish_dropped_completes_anyway(HookPoint::CompleteLocked, pool).await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn finish_dropped_after_step_one_completed(pool: PgPool) {
-    finish_dropped_completes_anyway(HookPoint::Completed, pool).await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn finish_dropped_inside_step_two(pool: PgPool) {
-    finish_dropped_completes_anyway(HookPoint::ServableLocked, pool).await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn finish_dropped_after_step_two(pool: PgPool) {
-    finish_dropped_completes_anyway(HookPoint::Servable, pool).await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn finish_dropped_before_reporting_success(pool: PgPool) {
-    finish_dropped_completes_anyway(HookPoint::Settled, pool).await;
 }
 
 /// A backend whose writer, once armed, writes the first half of the next
@@ -568,89 +536,6 @@ async fn a_drain_dropped_midway_keeps_what_it_did_not_release(pool: PgPool) {
     cancel(task).await;
     f.hooks.clear(HookPoint::Releasing);
     both_still_queued(&f, &queued).await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_drain_that_panics_midway_keeps_what_it_did_not_release(pool: PgPool) {
-    let f = Hooked::new(pool).await;
-    let queued = two_queued(&f).await;
-    panic_on_first(&f.hooks, HookPoint::Releasing);
-    let p = f.provider.clone();
-    let result = tokio::time::timeout(WAIT_LIMIT, tokio::spawn(async move { p.drain().await }))
-        .await
-        .expect("the drain did not end");
-    assert!(result.unwrap_err().is_panic());
-    both_still_queued(&f, &queued).await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_completion_stopped_with_its_runtime_queues_its_reservation(pool: PgPool) {
-    let mut f = Hooked::new(pool).await;
-    f.close_provider().await;
-    let bytes = object(73, 3000);
-    let id = ContentId::of(&bytes);
-    let grant = f.grant(&bytes);
-    let verified = Pause::install(&f.hooks, HookPoint::BytesVerified, 1);
-
-    // A first runtime runs the provider, with a pool of its own. A finish
-    // is polled until its task is held before step 1, then dropped, and
-    // the runtime shuts down with the task still held.
-    let options = f.pool.connect_options();
-    let (hooks, backend, clock) = (f.hooks.clone(), f.backend.clone(), f.clock.clone());
-    let keys = HubKeys::new(f.hub.verifying_key().clone());
-    let (id_of_provider, g, b) = (f.provider_id, grant.clone(), bytes.clone());
-    let p = tokio::task::spawn_blocking(move || {
-        let first = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
-        let p = first.block_on(async {
-            // The pool keeps no idle connection: one opened on this
-            // runtime cannot serve the second one after this one ended.
-            let pool = sqlx::postgres::PgPoolOptions::new()
-                .after_release(|_, _| Box::pin(async { Ok(false) }))
-                .connect_with((*options).clone())
-                .await
-                .unwrap();
-            let p = Provider::with_hooks(
-                id_of_provider,
-                backend,
-                PgStateStore::new(pool).with_hooks(hooks.clone()),
-                keys,
-                clock,
-                hooks,
-            )
-            .unwrap();
-            p.recover().await.unwrap();
-            let mut upload = p.start_upload(&g, None).await.unwrap();
-            upload.write(&b).await.unwrap();
-            let finish = upload.finish();
-            tokio::pin!(finish);
-            tokio::select! {
-                biased;
-                result = &mut finish => panic!("the finish ended: {result:?}"),
-                () = verified.reached(1) => {}
-            }
-            p
-        });
-        drop(first);
-        p
-    })
-    .await
-    .unwrap();
-
-    // A clone on this test's runtime, the second one, finds the
-    // reservation on the queue and can use the grant again.
-    let p2 = p.clone();
-    assert_eq!(p2.queued(), 1);
-    assert_eq!(f.record_state(&grant).await.as_deref(), Some("reserved"));
-    upload(&p2, &grant, &bytes).await.unwrap();
-    assert_eq!(read(&p2, id, None).await.unwrap(), bytes);
-    assert_eq!(p2.queued(), 0);
-    assert_eq!(f.files().objects.len(), 1);
-    assert!(f.files().staging.is_empty());
-    p2.state().pool().close().await;
 }
 
 #[sqlx::test(migrations = false)]

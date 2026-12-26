@@ -16,7 +16,9 @@ export default defineConfig({
   globalTimeout: ci ? 12 * 60_000 : 0,
   forbidOnly: ci,
   retries: 0,
-  workers: 1,
+  // Each worker has a hub, a service and an export of its own, and no test needs another.
+  fullyParallel: true,
+  workers: 2,
   // The longest test walks each of its steps in two schemes and took 72 s on a loaded machine.
   timeout: 240_000,
   expect: { timeout: 10_000 },

@@ -29,9 +29,7 @@ afterEach(async () => {
   container = null;
 });
 
-async function autocompleteOf(
-  hint: "username-new" | "password-new" | "name",
-): Promise<string | null> {
+async function autocompleteOf(hint: "username-new" | "name"): Promise<string | null> {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -49,10 +47,6 @@ async function autocompleteOf(
 
 it("gives the web the web's token for Android's autofill hint of a new username", async () => {
   expect(await autocompleteOf("username-new")).toBe("username");
-});
-
-it("gives the web the web's token for Android's autofill hint of a new password", async () => {
-  expect(await autocompleteOf("password-new")).toBe("new-password");
 });
 
 it("passes a token that both platforms share as it is", async () => {

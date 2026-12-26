@@ -3,7 +3,7 @@
 // The filesystem backend is Unix only.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::TempDir;
 use ws_s3::testing::Double;

@@ -452,27 +452,16 @@ fn a_post_takes_only_the_manifest_of_its_own_originals() {
         )),
         ErrorCode::InvalidInput
     );
-    // Another device's manifest, of this account or another.
+    // Another device's manifest.
     let other = session([0xac; 16]);
     assert_eq!(
         code(other.sign_post(&first, Some(&manifest.envelope), NOW)),
-        ErrorCode::WrongSigner
-    );
-    let stranger = session([0xbd; 16]);
-    assert_eq!(
-        code(stranger.sign_post(&first, Some(&manifest.envelope), NOW)),
         ErrorCode::WrongSigner
     );
     // Not a manifest at all.
     assert_eq!(
         code(device.sign_post(&first, Some(b"not an envelope"), NOW)),
         ErrorCode::Malformed
-    );
-    // A text post is signed with the same function.
-    assert!(
-        device
-            .sign_post(&PostDraft::text("Words.", None), None, NOW)
-            .is_ok()
     );
 }
 

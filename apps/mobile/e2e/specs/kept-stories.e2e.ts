@@ -9,7 +9,7 @@ import { showScheme } from "../support/scheme";
 
 const WORDS = "First light over the harbour.";
 
-test("a person has this browser keep their stories, finds one after a reload, and deletes all of them @desktop", async ({
+test("a person has this browser keep their stories, finds one after a reload, and deletes all of them", async ({
   page,
   shoot,
 }) => {

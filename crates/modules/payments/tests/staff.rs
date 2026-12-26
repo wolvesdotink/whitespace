@@ -1,7 +1,7 @@
 //! What staff do about a payment, against the provider double: what leaves
 //! the hub is what the worker sends after each action.
 
-mod common;
+use crate::common;
 
 use common::{Paid, Site, act, ask, eur};
 use serde_json::{Value, json};

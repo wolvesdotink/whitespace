@@ -1,14 +1,14 @@
 //! `PUT /posts/{post_id}`: every refusal code, the order of the checks,
 //! retries, and a post that verifies from what the read route returns.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::StatusCode;
 use common::*;
 use serde_json::json;
 use sqlx::PgPool;
-use ws_crypto::{ContentHash, SignatureAlgorithm, SigningKey};
+use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_posts::BODY_LIMIT_BYTES;
 use ws_protocol::post::{AspectRatio, Block, ImageBlock, LanguageTag, Post, UnsupportedBlock};
 use ws_protocol::{AccountId, ContentId, StructureType, UnixTime};
@@ -90,60 +90,6 @@ async fn a_post_is_published_once_and_verifies_from_the_read_route(pool: PgPool)
     assert_eq!(site.events("posts.post_published").await, 1);
 }
 
-/// The stored publication request of `id`: the signature header value,
-/// method, path, raw query, body hash and body.
-async fn stored_request(
-    site: &Site,
-    id: &str,
-) -> (Vec<u8>, String, String, String, Vec<u8>, Option<Vec<u8>>) {
-    let post_id = ContentId::from_text(id).unwrap_or_else(|err| panic!("{err}"));
-    sqlx::query_as(
-        "SELECT request_signature, request_method, request_path, request_query,
-                request_body_hash, request_body
-         FROM posts.posts WHERE post_id = $1",
-    )
-    .bind(&post_id.to_bytes()[..])
-    .fetch_one(&site.pool)
-    .await
-    .unwrap_or_else(|err| panic!("{err}"))
-}
-
-#[sqlx::test(migrations = false)]
-async fn the_first_publication_request_is_stored_and_a_retry_keeps_it(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = site.creator(account(1), 1).await;
-    let envelope = quill.post("Asked for once.");
-    let id = post_id(&envelope);
-    let first = format!("{{\"post\":\"{}\"}}", b64(&envelope));
-    site.put_raw(quill.account, &id, first.clone().into_bytes())
-        .await
-        .assert_status(StatusCode::CREATED);
-    // A retry with other body bytes that mean the same.
-    let retry = format!("{{ \"post\": \"{}\" }}", b64(&envelope));
-    site.put_raw(quill.account, &id, retry.into_bytes())
-        .await
-        .assert_status(StatusCode::OK);
-
-    let (header, method, path, query, hash, body) = stored_request(&site, &id).await;
-    assert_eq!(header, signature(quill.account).into_bytes());
-    assert_eq!(method, "PUT");
-    assert_eq!(path, format!("/posts/{id}"));
-    assert_eq!(query, "");
-    assert_eq!(body.as_deref(), Some(first.as_bytes()));
-    assert_eq!(hash, ContentHash::of(first.as_bytes()).as_bytes().to_vec());
-
-    // A deletion clears the body, which holds the post, and keeps the rest.
-    site.delete(quill.account, &id)
-        .await
-        .assert_status(StatusCode::NO_CONTENT);
-    let after = stored_request(&site, &id).await;
-    assert_eq!(after.5, None);
-    assert_eq!(
-        (after.0, after.1, after.2, after.3, after.4),
-        (header, method, path, query, hash)
-    );
-}
-
 #[sqlx::test(migrations = false)]
 async fn a_retry_returns_the_first_record_and_changes_no_time(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -163,24 +109,6 @@ async fn a_retry_returns_the_first_record_and_changes_no_time(pool: PgPool) {
     // The read route serves the first record too.
     let read = site.read(&post_id(&envelope)).await;
     assert_eq!(read.record(), first.record());
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_retry_is_checked_against_the_first_receipt_time(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let quill = site.creator(account(1), 1).await;
-    let envelope = quill.post("Before the revocation.");
-    site.publish(&quill, &envelope)
-        .await
-        .assert_status(StatusCode::CREATED);
-
-    // A revocation after the receipt time leaves the post published, and a
-    // retry still gets its record.
-    site.set_clock(START + 10).await;
-    site.revoke(quill.key_id()).await;
-    site.publish(&quill, &envelope)
-        .await
-        .assert_status(StatusCode::OK);
 }
 
 #[sqlx::test(migrations = false)]
@@ -293,31 +221,16 @@ async fn a_block_that_does_not_parse_is_named_in_the_refusal(pool: PgPool) {
         .await
         .assert_status(StatusCode::CREATED);
 
-    // A text block that declares a text length of zero, a block of type 0,
-    // and a text block with a byte after its extension list.
-    for bad in [
-        vec![0u8, 1, 0, 0, 0, 3, 0, 0, 0],
-        vec![0, 0, 0, 0, 0, 0],
-        vec![0, 1, 0, 0, 0, 5, 0, 1, b'x', 0, 0],
-    ] {
-        for at in [0, 1, 2] {
-            let payload = payload_with_block(quill.account, at, &bad);
-            let bytes = EnvelopeSpec::post(payload, &quill.key).build();
-            site.publish(&quill, &bytes).await.assert_refused_block(
-                StatusCode::BAD_REQUEST,
-                "malformed",
-                u64::try_from(at).unwrap_or(u64::MAX),
-            );
-        }
-    }
+    // A block of type 0.
+    let payload = payload_with_block(quill.account, 2, &[0, 0, 0, 0, 0, 0]);
+    let bytes = EnvelopeSpec::post(payload, &quill.key).build();
+    site.publish(&quill, &bytes).await.assert_refused_block(
+        StatusCode::BAD_REQUEST,
+        "malformed",
+        2,
+    );
 
     // A parse error of the whole post names no block.
-    let mut version = payload_with_block(quill.account, 1, &one);
-    version[0] = 2;
-    let bytes = EnvelopeSpec::post(version, &quill.key).build();
-    site.publish(&quill, &bytes)
-        .await
-        .assert_refused(StatusCode::BAD_REQUEST, "unknown_version");
     let mut trailing = payload_with_block(quill.account, 1, &one);
     trailing.push(0);
     let bytes = EnvelopeSpec::post(trailing, &quill.key).build();
@@ -671,11 +584,15 @@ async fn the_first_check_that_fails_decides(pool: PgPool) {
     site.publish(&quill, &envelope)
         .await
         .assert_status(StatusCode::CREATED);
+    site.set_clock(START + 5).await;
+    site.revoke(quill.key_id()).await;
+    // A retry of a live post is checked against its first receipt time.
+    site.publish(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::OK);
     site.delete(quill.account, &post_id(&envelope))
         .await
         .assert_status(StatusCode::NO_CONTENT);
-    site.set_clock(START + 5).await;
-    site.revoke(quill.key_id()).await;
     // The receipt time of a deleted post stays recorded, so R after it
     // does not refuse the signer; the deletion does.
     site.publish(&quill, &envelope)

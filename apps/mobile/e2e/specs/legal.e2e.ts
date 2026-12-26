@@ -9,7 +9,7 @@ import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 import { showScheme } from "../support/scheme";
 
-test("a stranger reads the terms, then signs up past the words about age and terms @desktop", async ({
+test("a stranger reads the terms, then signs up past the words about age and terms", async ({
   page,
   shoot,
 }) => {
@@ -64,7 +64,7 @@ test("a stranger reads the licences, which load only with their page", async ({ 
   await shoot(page, "free software");
 });
 
-test("an invitation link fills in its code, also after a reload, and no request before the account names it @desktop", async ({
+test("an invitation link fills in its code, also after a reload, and no request before the account names it", async ({
   page,
   shoot,
 }) => {

@@ -177,29 +177,23 @@ it("sets an organisation up, and goes on with a set-up that broke off", async ()
   expect(await screen.findByText(words("voice.can"))).toBeOnTheScreen();
 });
 
-it.each([
-  ["done", holding(["voice", "root"]), "voice.can"],
-  ["other_owner", holding([]), "voice.otherOwner"],
-] as const)(
-  "shows what a set-up led to that was sent again and answered %s",
-  async (made, voice, said) => {
-    const { world, calls } = await open("owner", holding([], { exists: false }));
-    calls.setUp.mockImplementationOnce(async () => {
-      world.voice = holding([], { exists: false, unfinished: true });
-      return LOST;
-    });
-    await press(en["voice.setUp"]);
-    expect(await screen.findByText(words("voice.unfinished"))).toBeOnTheScreen();
-    calls.setUp.mockImplementationOnce(async () => {
-      world.voice = voice;
-      return { ok: true, value: made };
-    });
-    // The one of the notice.
-    await press(en["common.tryAgain"]);
-    expect(await screen.findByText(words(said))).toBeOnTheScreen();
-    expect(screen.queryByText(words("voice.unfinished"))).toBeNull();
-  },
-);
+it("shows what a set-up led to that was sent again and answered other_owner", async () => {
+  const { world, calls } = await open("owner", holding([], { exists: false }));
+  calls.setUp.mockImplementationOnce(async () => {
+    world.voice = holding([], { exists: false, unfinished: true });
+    return LOST;
+  });
+  await press(en["voice.setUp"]);
+  expect(await screen.findByText(words("voice.unfinished"))).toBeOnTheScreen();
+  calls.setUp.mockImplementationOnce(async () => {
+    world.voice = holding([]);
+    return { ok: true, value: "other_owner" };
+  });
+  // The one of the notice.
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByText(words("voice.otherOwner"))).toBeOnTheScreen();
+  expect(screen.queryByText(words("voice.unfinished"))).toBeNull();
+});
 
 it("warns while no other device can shut devices out", async () => {
   const own = mira({ account: OWN, owner: true, confirmed: "root" });
@@ -432,15 +426,11 @@ it("lists the devices that can post, with their days, and says what to do about 
 
 it.each([
   ["admin", "block.listLink", "block.voiceEmpty"],
-  ["editor", "block.listLink", null],
   ["editor", "voicePosts.title", "voicePosts.none"],
   ["admin", "projects.voice.title", "projects.voice.empty"],
-  ["editor", "projects.voice.title", null],
   ["admin", "footprint.voice.title", "footprint.voice.intro"],
-  ["editor", "footprint.voice.title", null],
   ["admin", "exportData.voice.title", null],
   ["admin", "computer.voice.title", "computer.voice.about"],
-  ["editor", "computer.voice.title", null],
 ] as const)("offers an %s what the role allows: %s", async (role, name, there) => {
   mockOpen = true;
   await open(role, holding(VOICE));
@@ -450,6 +440,20 @@ it.each([
   if (link === null) throw new Error("no way there");
   await fireEvent.press(link);
   expect(await screen.findByText(en[there])).toBeOnTheScreen();
+});
+
+it("offers an editor no way to what takes managing the organisation", async () => {
+  mockOpen = true;
+  await open("editor", holding(VOICE));
+  await screen.findByText(en["voice.can"].replace("{name}", NORTH));
+  for (const name of [
+    "block.listLink",
+    "projects.voice.title",
+    "footprint.voice.title",
+    "computer.voice.title",
+  ] as const) {
+    expect(screen.queryByRole("link", { name: en[name] })).toBeNull();
+  }
 });
 
 it("saves the export of the organisation for an owner, and says what it leaves out", async () => {

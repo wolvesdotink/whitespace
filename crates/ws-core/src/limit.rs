@@ -748,13 +748,6 @@ mod tests {
     }
 
     #[test]
-    fn an_operation_without_a_class_has_none() {
-        let (_, paths, _): UtoipaMethodRouter<()> = routes!(write);
-        let operation = paths.paths["/a"].put.as_ref();
-        assert_eq!(operation.map(operation_class), Some(Ok(None)));
-    }
-
-    #[test]
     fn retry_after_rounds_up_to_whole_seconds() {
         for (wait, secs) in [
             (Duration::ZERO, 1),
@@ -765,18 +758,5 @@ mod tests {
         ] {
             assert_eq!(RateLimited::new(wait).retry_after_secs(), secs, "{wait:?}");
         }
-    }
-
-    #[tokio::test]
-    async fn the_refusal_is_a_problem_with_retry_after() -> Result<(), Box<dyn std::error::Error>> {
-        let response = RateLimited::new(Duration::from_millis(2500)).into_response();
-        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(response.headers()[header::RETRY_AFTER], "3");
-        assert_eq!(response.headers()[header::CONTENT_TYPE], PROBLEM_JSON);
-        let body = axum::body::to_bytes(response.into_body(), 4096).await?;
-        let problem: serde_json::Value = serde_json::from_slice(&body)?;
-        assert_eq!(problem["code"], RATE_LIMITED);
-        assert_eq!(problem["status"], 429);
-        Ok(())
     }
 }

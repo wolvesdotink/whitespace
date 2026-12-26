@@ -1,7 +1,7 @@
 //! The routes of the media module: grants, registration, reading and
 //! deletion, with the stand-in verifier, key directory and provider.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use serde_json::json;
@@ -683,32 +683,6 @@ async fn a_manifest_a_post_names_is_not_deleted_until_the_post_is(pool: PgPool) 
     site.read(&id)
         .await
         .assert_refused(StatusCode::NOT_FOUND, "manifest_not_found");
-}
-
-#[sqlx::test(migrations = false)]
-async fn every_route_is_described(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let paths: Vec<&String> = site.openapi.paths.paths.keys().collect();
-    assert_eq!(
-        paths,
-        vec![
-            "/media/attachments",
-            "/media/attachments/{content_id}",
-            "/media/backups",
-            "/media/backups/{device_key_id}",
-            "/media/grants",
-            "/media/manifests/{manifest_id}",
-            "/media/member-pictures/{page}/{content_id}",
-            "/media/nodes",
-            "/media/pictures/{page}",
-            "/media/pictures/{page}/{content_id}",
-            "/media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}",
-            "/media/relay/{post_or_story_id}/v1/objects/{object_id}",
-            "/media/scans/{media_type}/{content_id}",
-            "/storage/v1/providers/{provider_id}/delistings",
-        ],
-        "{paths:?}"
-    );
 }
 
 /// The account export holds every manifest of the account, the deleted

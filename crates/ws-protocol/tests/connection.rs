@@ -130,16 +130,6 @@ fn cross_type_refusal() {
 }
 
 #[test]
-fn connect_code_round_trip() {
-    let pk = provider_key();
-    let stmt = statement(BASE_URL, now()).unwrap().sign(&pk).unwrap();
-    let code = encode_connect_code(&stmt, pk.verifying_key()).unwrap();
-    let (decoded_stmt, decoded_key) = decode_connect_code(&code).unwrap();
-    assert_eq!(decoded_stmt.as_bytes(), stmt.as_bytes());
-    assert_eq!(decoded_key.as_bytes(), pk.verifying_key().as_bytes());
-}
-
-#[test]
 fn connect_code_at_the_bound() {
     let pk = provider_key();
     let mut url = b"http://a:1/".to_vec();

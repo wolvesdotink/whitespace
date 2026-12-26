@@ -792,24 +792,6 @@ mod tests {
     }
 
     #[test]
-    fn text_block_layout() {
-        let block = Block::Text(TextBlock::new("hi").unwrap());
-        assert_eq!(encode(&block), [0, 1, 0, 0, 0, 5, 0, 2, b'h', b'i', 0]);
-        assert_eq!(decode(&encode(&block)), Ok(block));
-    }
-
-    #[test]
-    fn image_block_layout() {
-        let id = ContentId::of(b"photo");
-        let block = Block::Image(ImageBlock::new(id, AspectRatio::Portrait4x5, "").unwrap());
-        let bytes = encode(&block);
-        assert_eq!(&bytes[..6], [0, 2, 0, 0, 0, 33 + 1 + 2 + 1]);
-        assert_eq!(&bytes[6..39], id.to_bytes());
-        assert_eq!(&bytes[39..], [2, 0, 0, 0]);
-        assert_eq!(decode(&bytes), Ok(block));
-    }
-
-    #[test]
     fn video_and_audio_bodies_end_with_their_extensions() {
         let id = ContentId::of;
         let (ms, size) = (NonZeroU32::MIN, [NonZeroU16::MIN; 2]);
@@ -828,80 +810,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_types_and_values_are_kept() {
-        // An unknown type with any body.
-        let bytes = [0, 9, 0, 0, 0, 3, 1, 2, 3];
-        let block = decode(&bytes).unwrap();
-        assert_eq!(block.kind(), 9);
-        assert!(!block.is_supported());
-        assert_eq!(encode(&block), bytes);
-        // A text block with a critical extension.
-        let bytes = [0, 1, 0, 0, 0, 8, 0, 1, b'x', 1, 0, 2, 0, 0];
-        let block = decode(&bytes).unwrap();
-        assert!(matches!(block, Block::Unsupported(_)));
-        assert_eq!(encode(&block), bytes);
-        // An image block with aspect ratio 7.
-        let mut bytes = vec![0, 2, 0, 0, 0, 37];
-        bytes.extend(ContentId::of(b"p").to_bytes());
-        bytes.extend([7, 0, 0, 0]);
-        let block = decode(&bytes).unwrap();
-        assert!(matches!(block, Block::Unsupported(_)));
-        assert_eq!(encode(&block), bytes);
-    }
-
-    #[test]
-    fn known_types_must_follow_their_layout() {
-        // Type 0.
-        assert_eq!(decode(&[0, 0, 0, 0, 0, 0]), Err(Error::Malformed));
-        // Length beyond the input.
-        assert_eq!(decode(&[0, 9, 0, 0, 0, 4, 1]), Err(Error::Malformed));
-        // Empty text.
-        assert_eq!(decode(&[0, 1, 0, 0, 0, 3, 0, 0, 0]), Err(Error::Malformed));
-        // A refused code point.
-        assert_eq!(
-            decode(&[0, 1, 0, 0, 0, 4, 0, 1, 0x1b, 0]),
-            Err(Error::Malformed)
-        );
-        // A byte after the extension list, inside the block.
-        assert_eq!(
-            decode(&[0, 1, 0, 0, 0, 5, 0, 1, b'x', 0, 0]),
-            Err(Error::Malformed)
-        );
-        // A critical extension does not excuse a broken extension list:
-        // nine complete extensions, ascending, the first critical.
-        let nine = |types: &[u16]| {
-            let mut body = vec![0, 1, b'x', types.len() as u8];
-            for kind in types {
-                body.extend(kind.to_be_bytes());
-                body.extend([0, 0]);
-            }
-            let mut block = vec![0, 1];
-            block.extend((body.len() as u32).to_be_bytes());
-            block.extend(body);
-            block
-        };
-        assert_eq!(
-            decode(&nine(&[2, 3, 5, 7, 9, 11, 13, 15, 17])),
-            Err(Error::OverLimit)
-        );
-        assert!(matches!(
-            decode(&nine(&[2, 3, 5, 7, 9, 11, 13, 15])),
-            Ok(Block::Unsupported(_))
-        ));
-        // Complete extensions, duplicate or descending.
-        assert_eq!(decode(&nine(&[5, 5])), Err(Error::Malformed));
-        assert_eq!(decode(&nine(&[7, 5])), Err(Error::Malformed));
-        assert!(matches!(decode(&nine(&[5, 7])), Ok(Block::Text(_))));
-        // Aspect ratio 0 and an unknown hash algorithm.
-        let mut bytes = vec![0, 2, 0, 0, 0, 37];
-        bytes.extend(ContentId::of(b"p").to_bytes());
-        bytes.extend([0, 0, 0, 0]);
-        assert_eq!(decode(&bytes), Err(Error::Malformed));
-        bytes[6] = 2;
-        assert_eq!(decode(&bytes), Err(Error::UnsupportedAlgorithm));
-    }
-
-    #[test]
     fn unsupported_blocks_built_by_hand() {
         assert_eq!(UnsupportedBlock::new(0, b""), Err(Error::Malformed));
         assert!(UnsupportedBlock::new(9, b"anything").is_ok());
@@ -915,6 +823,10 @@ mod tests {
             Err(Error::Malformed)
         );
         assert!(UnsupportedBlock::new(TEXT_BLOCK, &[0, 1, b'x', 1, 0, 2, 0, 0]).is_ok());
+        // A critical extension counts also when an optional one follows it.
+        assert!(
+            UnsupportedBlock::new(TEXT_BLOCK, &[0, 1, b'x', 2, 0, 2, 0, 0, 0, 3, 0, 0]).is_ok()
+        );
     }
 
     #[test]

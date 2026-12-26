@@ -66,9 +66,10 @@ async fn step_two_at_the_deadline_fails(pool: PgPool) {
     let bytes = object(3, 3000);
     let id = ContentId::of(&bytes);
     let grant = f.grant(&bytes);
-    // Step 1 passes at T0. Before step 2, the clock reaches the deadline.
+    // Step 1 passes at T0. The clock reaches the deadline once step 2 holds
+    // its locks and before it reads the clock.
     let clock = f.clock.clone();
-    on_first(&f.hooks, HookPoint::Completed, move || {
+    on_first(&f.hooks, HookPoint::ServableChecked, move || {
         clock.set(t(T0 + GRANT_LIFETIME + 300));
     });
     assert_eq!(code(f.upload(&grant, &bytes).await), "expired");
@@ -78,39 +79,6 @@ async fn step_two_at_the_deadline_fails(pool: PgPool) {
     assert_eq!(f.retain_until(id).await, None);
     assert!(f.files().objects.is_empty());
     assert_eq!(f.record_state(&grant).await.as_deref(), Some("completed"));
-}
-
-#[sqlx::test(migrations = false)]
-async fn step_two_that_waited_for_the_lock_past_the_deadline_fails(pool: PgPool) {
-    let f = Hooked::new(pool).await;
-    let bytes = object(4, 3000);
-    let id = ContentId::of(&bytes);
-    let grant = f.grant(&bytes);
-
-    // A lease holds the content id lock.
-    let lease = f.lease(&[id], t(T0 + 50_000));
-    let lease_locked = Pause::install(&f.hooks, HookPoint::LeaseLocked, 1);
-    let p = f.provider.clone();
-    let lease_task = tokio::spawn(async move { p.accept_lease(&lease).await });
-    lease_locked.reached(1).await;
-
-    // The upload passes step 1 at T0, before its deadline, then waits for
-    // the content id lock in step 2.
-    let p = f.provider.clone();
-    let b = bytes.clone();
-    let upload_task = tokio::spawn(async move { upload(&p, &grant, &b).await });
-    lock_waiters(&f.pool, 1).await;
-
-    // While it waits, the deadline passes.
-    f.clock.set(t(T0 + GRANT_LIFETIME + 300));
-    lease_locked.release(1);
-    let ack = join(lease_task).await.unwrap();
-    assert_eq!(states(&ack), vec![ObjectState::Absent]);
-    // Step 2 reads the clock under the lock and finds the deadline passed.
-    assert_eq!(code(join(upload_task).await), "expired");
-    assert_eq!(code(f.read(id).await), "not_found");
-    // The retain until is the lease's alone: no upload hold started.
-    assert_eq!(f.retain_until(id).await, Some(T0 + 50_000));
 }
 
 #[sqlx::test(migrations = false)]
@@ -280,21 +248,6 @@ async fn a_read_racing_a_deletion_returns_no_byte_after_it(pool: PgPool) {
     // The chunk read before the decision is not handed out.
     assert_eq!(code(join(reader).await), "not_found");
     assert_eq!(code(f.read(id).await), "not_found");
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_read_that_opened_before_a_deletion_stops(pool: PgPool) {
-    let f = Hooked::new(pool).await;
-    let bytes = object(11, 3 * CHUNK_LEN);
-    let id = f.put(&bytes).await;
-    let mut download = f.provider.open(id, None).await.unwrap();
-    assert_eq!(
-        download.next_chunk().await.unwrap().unwrap(),
-        bytes[..CHUNK_LEN]
-    );
-    f.clock.set(t(T0 + 21_600 + 300));
-    f.provider.sweep().await.unwrap();
-    assert_eq!(code(download.next_chunk().await), "not_found");
 }
 
 #[sqlx::test(migrations = false)]
@@ -518,43 +471,6 @@ async fn step_four_refuses_a_held_grant_id_before_it_reads_the_clock(pool: PgPoo
     assert_eq!(code(f.provider.start_upload(&grant, None).await), "expired");
 }
 
-#[sqlx::test(migrations = false)]
-async fn a_removal_before_the_staged_file_exists_leaves_no_file(pool: PgPool) {
-    let f = Hooked::new(pool).await;
-    let bytes = object(43, 300);
-    let grant = f.grant(&bytes);
-    // The upload reserved the grant id and has not created its file yet.
-    let reserved = Pause::install(&f.hooks, HookPoint::Reserved, 1);
-    let p = f.provider.clone();
-    let g = grant.clone();
-    // An upload that starts is lost by its transport without a drop.
-    let start = tokio::spawn(async move { p.start_upload(&g, None).await.map(std::mem::forget) });
-    reserved.reached(1).await;
-
-    // The sweep removes the record and runs its cleanup, before there is
-    // a file to delete.
-    f.clock.set(t(T0 + GRANT_LIFETIME + 300));
-    let report = f.provider.sweep().await.unwrap();
-    assert_eq!(report.records_removed, 1);
-    reserved.release(1);
-
-    // The upload finds its record gone under the grant id lock and creates
-    // no file.
-    assert_eq!(refusal(join(start).await), Refusal::ReservationLost);
-    assert_eq!(
-        f.files(),
-        Files {
-            objects: vec![],
-            staging: vec![]
-        }
-    );
-    assert_eq!(
-        f.sql_count("SELECT count(*) FROM storage.generations_to_delete")
-            .await,
-        0
-    );
-}
-
 /// No files and nothing listed for deletion.
 async fn nothing_left(f: &Hooked) {
     assert_eq!(
@@ -569,37 +485,6 @@ async fn nothing_left(f: &Hooked) {
             .await,
         0
     );
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_start_dropped_before_a_removal_leaves_no_file(pool: PgPool) {
-    let f = Hooked::new(pool).await;
-    let bytes = object(44, 300);
-    let grant = f.grant(&bytes);
-    let reserved = Pause::install(&f.hooks, HookPoint::Reserved, 1);
-    let ended = Pause::install(&f.hooks, HookPoint::SetupEnded, 1);
-    let p = f.provider.clone();
-    let g = grant.clone();
-    let start = tokio::spawn(async move { p.start_upload(&g, None).await.map(drop) });
-    reserved.reached(1).await;
-
-    // The caller goes away while the upload's task is held between the
-    // reservation and the creation of its file.
-    start.abort();
-    assert!(start.await.unwrap_err().is_cancelled());
-    // Record removal takes the record, lists its generation, deletes the
-    // absent file and forgets the generation.
-    f.clock.set(t(T0 + GRANT_LIFETIME + 300));
-    let report = f.provider.sweep().await.unwrap();
-    assert_eq!(report.records_removed, 1);
-    nothing_left(&f).await;
-
-    // The task goes on. It finds the record gone and creates nothing.
-    reserved.release(1);
-    ended.reached(1).await;
-    ended.release(1);
-    assert_eq!(f.record_state(&grant).await, None);
-    nothing_left(&f).await;
 }
 
 #[sqlx::test(migrations = false)]

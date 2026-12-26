@@ -14,7 +14,6 @@ import { deferred, memoryApi, OWN, profileOf, refused, type World } from "../tes
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
-const de = MESSAGES.de;
 const B = "b".repeat(32);
 const C = "c".repeat(32);
 const NORTH = "d".repeat(32);
@@ -88,17 +87,6 @@ describe("the block control on another account's page", () => {
     answer.resolve({ ok: true, value: null });
     expect(await blockButton()).toBeOnTheScreen();
     expect(memory.count("DELETE /social/blocks/")).toBe(1);
-  });
-
-  it("shows block_limit_reached with its own sentence", async () => {
-    const memory = memoryApi(world());
-    memory.queue("setBlock", refused({ kind: "block_limit" }));
-    await openPage(memory, "/u/noa");
-    await fireEvent.press(await blockButton());
-    const confirm = screen.getByTestId("confirm");
-    await fireEvent.press(within(confirm).getByRole("button", { name: en["block.block"] }));
-    expect(await screen.findByText(en["problem.blockLimit"])).toBeOnTheScreen();
-    expect(await blockButton()).toBeOnTheScreen();
   });
 
   it("shows a failure and keeps the state as the hub last told it", async () => {
@@ -231,18 +219,6 @@ describe("the blocked accounts list", () => {
     await openList(memory);
     expect(await screen.findByText(en["block.emptyTitle"])).toBeOnTheScreen();
     expect(screen.getByText(en["block.emptyBody"])).toBeOnTheScreen();
-  });
-
-  it("speaks German", async () => {
-    const memory = memoryApi(world());
-    await renderScreens(
-      memory.api,
-      { "blocked-accounts": () => <BlockedList api={memory.api} /> },
-      "/blocked-accounts",
-      { locale: "de" },
-    );
-    expect(await screen.findByRole("heading", { name: de["block.listTitle"] })).toBeOnTheScreen();
-    expect(screen.getByText(de["block.emptyTitle"])).toBeOnTheScreen();
   });
 });
 

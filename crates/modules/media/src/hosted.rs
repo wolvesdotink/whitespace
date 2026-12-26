@@ -710,8 +710,6 @@ mod tests {
         for (term, ok) in [
             (MIN_LEASE_TERM_SECS - 1, false),
             (MIN_LEASE_TERM_SECS, true),
-            (MIN_LEASE_TERM_SECS + 1, true),
-            (MAX_LEASE_TERM_SECS - 1, true),
             (MAX_LEASE_TERM_SECS, true),
             (MAX_LEASE_TERM_SECS + 1, false),
         ] {

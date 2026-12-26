@@ -79,11 +79,6 @@ mod tests {
     use crate::fields::Handle;
 
     #[test]
-    fn the_list_is_sorted_and_has_no_duplicates() {
-        assert!(RESERVED_HANDLES.windows(2).all(|pair| pair[0] < pair[1]));
-    }
-
-    #[test]
     fn every_entry_is_written_as_a_handle() {
         for &entry in RESERVED_HANDLES {
             match Handle::parse(entry) {

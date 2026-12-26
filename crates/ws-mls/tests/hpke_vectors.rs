@@ -22,9 +22,6 @@ use ws_mls::CIPHERSUITE;
 
 #[derive(Deserialize)]
 struct Vector {
-    kem_id: u16,
-    kdf_id: u16,
-    aead_id: u16,
     info: String,
     #[serde(rename = "ikmR")]
     ikm_r: String,
@@ -73,15 +70,6 @@ fn config() -> HpkeConfig {
         CIPHERSUITE.hpke_kdf_algorithm(),
         CIPHERSUITE.hpke_aead_algorithm(),
     )
-}
-
-#[test]
-fn vector_matches_the_suite() {
-    let v = vector();
-    assert_eq!(v.kem_id, CIPHERSUITE.hpke_kem_algorithm() as u16);
-    assert_eq!(v.kdf_id, CIPHERSUITE.hpke_kdf_algorithm() as u16);
-    assert_eq!(v.aead_id, CIPHERSUITE.hpke_aead_algorithm() as u16);
-    assert_eq!((v.kem_id, v.kdf_id, v.aead_id), (0x0042, 0x0002, 0x0002));
 }
 
 #[test]

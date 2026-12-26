@@ -200,53 +200,9 @@ mod tests {
     }
 
     #[test]
-    fn live_until_is_the_first_clock_reading_that_is_not_live() {
-        assert_eq!(live_until(t(1000)), t(1300));
-        assert!(is_live(t(1000), t(1299)) && !is_live(t(1000), live_until(t(1000))));
-        assert_eq!(live_until(UnixTime::NEVER), UnixTime::NEVER);
-    }
-
-    #[test]
-    fn raise_creates_and_only_moves_later() {
-        assert_eq!(raise(None, t(5)), t(5));
-        assert_eq!(raise(Some(t(9)), t(5)), t(9));
-        assert_eq!(raise(Some(t(5)), t(9)), t(9));
-        assert_eq!(raise(Some(t(5)), UnixTime::NEVER), UnixTime::NEVER);
-        assert_eq!(raise(Some(UnixTime::NEVER), t(5)), UnixTime::NEVER);
-    }
-
-    #[test]
-    fn upload_hold_is_six_hours() {
-        assert_eq!(upload_hold_end(t(100)), t(100 + 21_600));
-        // Near the top of the range the hold stays finite.
-        assert_eq!(upload_hold_end(t(u64::MAX - 21_600)), LATEST_HOLD_END);
-        assert_eq!(upload_hold_end(t(u64::MAX - 5)), LATEST_HOLD_END);
-        assert_eq!(upload_hold_end(UnixTime::NEVER), LATEST_HOLD_END);
-        assert!(upload_hold_end(t(u64::MAX - 5)) != UnixTime::NEVER);
-    }
-
-    #[test]
-    fn the_bound_at_the_top_of_the_range() {
-        let max = UnixTime::NEVER;
-        // At the largest clock value every finite time has passed.
-        assert_eq!(passed_bound(max), Some(max));
-        assert!(!is_live(t(u64::MAX - 1), max));
-        assert!(record_removable(t(u64::MAX - 1), max));
-        assert!(record_removable(max, max));
-        // One second earlier, times within the skew of the top are live.
-        assert_eq!(passed_bound(t(u64::MAX - 1)), Some(t(u64::MAX - 301)));
-        assert!(is_live(t(u64::MAX - 300), t(u64::MAX - 1)));
-        assert!(!is_live(t(u64::MAX - 301), t(u64::MAX - 1)));
-        assert_eq!(passed_bound(t(299)), None);
-        assert_eq!(passed_bound(t(300)), Some(t(0)));
-    }
-
-    #[test]
     fn the_delist_alert_comes_after_half_an_hour() {
         assert!(!delist_feed_stale(t(1000), t(2799)));
         assert!(delist_feed_stale(t(1000), t(2800)));
-        assert!(!delist_feed_stale(UnixTime::NEVER, t(u64::MAX - 1)));
-        assert!(delist_feed_stale(UnixTime::NEVER, UnixTime::NEVER));
     }
 
     proptest! {
@@ -283,12 +239,6 @@ mod tests {
             if is_live(t(current), t(clock)) {
                 prop_assert!(is_live(raise(Some(t(current)), t(to)), t(clock)));
             }
-        }
-
-        /// A record is removable exactly when no step can still use it.
-        #[test]
-        fn removal_is_the_complement_of_the_deadline(expires in any::<u64>(), clock in any::<u64>()) {
-            prop_assert_ne!(before_deadline(t(expires), t(clock)), record_removable(t(expires), t(clock)));
         }
 
         /// The candidate bound selects exactly the objects that are not

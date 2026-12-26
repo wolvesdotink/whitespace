@@ -1,6 +1,6 @@
 //! Complaints against decisions, and their decisions.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{

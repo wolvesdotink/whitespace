@@ -13,7 +13,7 @@
 
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
@@ -43,6 +43,8 @@ import { startHub, withHandlers } from "@whitespace/crypto/test-hub";
 import { test as base, guardFor } from "../../mobile/e2e/fixtures";
 import { buildExport as buildPeopleExport } from "../../mobile/e2e/harness/export";
 import { openGate } from "../../mobile/e2e/harness/gate";
+import { lock } from "../../mobile/e2e/harness/lock";
+import { buildsDir } from "../../mobile/e2e/harness/paths";
 import { serveApp } from "../../mobile/e2e/harness/server";
 import type { Stack } from "../../mobile/e2e/harness/stack";
 import { createOrganisation } from "../../mobile/e2e/support/hub";
@@ -257,25 +259,35 @@ async function startOps(hubDatabase: string, rootKey: string, adminOrigin: strin
   return { url, stop };
 }
 
-/** Exports the admin app for the hub at `hubUrl` and the service at `opsUrl`, and fills in its policy. */
+/**
+ * Exports the admin app for the hub at `hubUrl` and the service at `opsUrl`,
+ * and fills in its policy. Exports run one at a time across the workers and
+ * with those of the people's app, since they share Metro's cache.
+ */
 async function buildExport(hubUrl: string, rootKey: string, opsUrl: string): Promise<string> {
   const dir = buildDir;
-  rmSync(dir, { recursive: true, force: true });
-  await promisify(execFile)(
-    join(appDir, "node_modules", ".bin", "expo"),
-    ["export", "--platform", "web", "--output-dir", dir],
-    {
-      cwd: appDir,
-      env: {
-        ...process.env,
-        EXPO_PUBLIC_HUB_URL: hubUrl,
-        EXPO_PUBLIC_HUB_ROOT_KEY: rootKey,
-        EXPO_PUBLIC_OPS_URL: opsUrl,
-        EXPO_NO_TELEMETRY: "1",
-        CI: "1",
+  mkdirSync(buildsDir, { recursive: true });
+  const release = await lock(join(buildsDir, ".lock"));
+  try {
+    rmSync(dir, { recursive: true, force: true });
+    await promisify(execFile)(
+      join(appDir, "node_modules", ".bin", "expo"),
+      ["export", "--platform", "web", "--output-dir", dir],
+      {
+        cwd: appDir,
+        env: {
+          ...process.env,
+          EXPO_PUBLIC_HUB_URL: hubUrl,
+          EXPO_PUBLIC_HUB_ROOT_KEY: rootKey,
+          EXPO_PUBLIC_OPS_URL: opsUrl,
+          EXPO_NO_TELEMETRY: "1",
+          CI: "1",
+        },
       },
-    },
-  );
+    );
+  } finally {
+    release();
+  }
   const scripts = join(dir, "_expo", "static", "js", "web");
   const texts = readdirSync(scripts).map((name) => readFileSync(join(scripts, name), "utf8"));
   if (!texts.some((text) => text.includes(rootKey))) {

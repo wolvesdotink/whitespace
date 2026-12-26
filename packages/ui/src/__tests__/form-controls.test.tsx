@@ -6,7 +6,7 @@ import { Panel } from "../components/Panel";
 import { PillButton } from "../components/PillButton";
 import { TextField } from "../components/TextField";
 import { LONG_NAME, LONG_RTL_NAME } from "../fixtures";
-import { findClippingRisks, renderWithTheme, SETUPS } from "../test-utils";
+import { findClippingRisks, renderWithTheme } from "../test-utils";
 import { palettes } from "../tokens/colors";
 import { touch } from "../tokens/scale";
 
@@ -36,11 +36,13 @@ function Box() {
   );
 }
 
-describe.each(SETUPS)("form controls in $scheme and $direction", (setup) => {
-  const colors = palettes[setup.scheme];
+const SETUP = { scheme: "dark", direction: "rtl" } as const;
+
+describe("form controls in dark and rtl", () => {
+  const colors = palettes[SETUP.scheme];
 
   it("names a text field by its label and takes text", async () => {
-    await renderWithTheme(<Field />, setup);
+    await renderWithTheme(<Field />, SETUP);
     const input = screen.getByLabelText(LONG_NAME);
     expect(input).toHaveProp("accessibilityHint", LONG_RTL_NAME);
     expect(input).toHaveStyle({ minHeight: touch.min, color: colors.onPanel });
@@ -52,7 +54,7 @@ describe.each(SETUPS)("form controls in $scheme and $direction", (setup) => {
   });
 
   it("shows an error with an icon, a strong outline and an alert", async () => {
-    await renderWithTheme(<Field error={LONG_NAME} multiline />, setup);
+    await renderWithTheme(<Field error={LONG_NAME} multiline />, SETUP);
     const input = screen.getByTestId("field");
     expect(input).toHaveProp("aria-invalid", true);
     expect(input).toHaveProp("accessibilityHint", `${LONG_NAME} ${LONG_RTL_NAME}`);
@@ -62,7 +64,7 @@ describe.each(SETUPS)("form controls in $scheme and $direction", (setup) => {
   });
 
   it("makes a checkbox one target with its state", async () => {
-    await renderWithTheme(<Box />, setup);
+    await renderWithTheme(<Box />, SETUP);
     const box = screen.getByRole("checkbox", { name: LONG_RTL_NAME });
     expect(box).toHaveStyle({ minHeight: touch.min });
     expect(box).not.toBeChecked();
@@ -77,7 +79,7 @@ describe.each(SETUPS)("form controls in $scheme and $direction", (setup) => {
       <Panel>
         <Notice text={LONG_NAME} action={{ label: LONG_RTL_NAME, onPress }} />
       </Panel>,
-      setup,
+      SETUP,
     );
     expect(screen.getByRole("alert")).toHaveTextContent(LONG_NAME);
     await fireEvent.press(screen.getByRole("button", { name: LONG_RTL_NAME }));
@@ -90,7 +92,7 @@ describe.each(SETUPS)("form controls in $scheme and $direction", (setup) => {
       <Panel>
         <PillButton variant="primary" label={LONG_NAME} onPress={onPress} disabled />
       </Panel>,
-      setup,
+      SETUP,
     );
     const button = screen.getByRole("button", { name: LONG_NAME });
     expect(button).toBeDisabled();

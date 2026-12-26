@@ -37,7 +37,7 @@ async function newProject(page: Page) {
   return { project, members };
 }
 
-test("a stranger reads the page of a public project, sees who is in it, and follows it @desktop", async ({
+test("a stranger reads the page of a public project, sees who is in it, and follows it", async ({
   page,
   newContext,
   shoot,

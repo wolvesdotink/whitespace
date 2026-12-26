@@ -1647,6 +1647,34 @@ impl Site {
         records.iter().map(|record| signed_time(record)).collect()
     }
 
+    /// Writes a copy of the row of the post `of` as the post `id`, with the
+    /// number `seq`, received and published at `at`, and moves the
+    /// publication counter to it. For lists too long to publish through
+    /// the route. Only the stored columns are copied: the copy's envelope
+    /// is that of `of`.
+    pub async fn copy_post(&self, of: ContentId, id: ContentId, seq: i64, at: u64) {
+        let copy = "INSERT INTO posts.posts
+            SELECT copy.* FROM posts.posts AS p,
+                LATERAL jsonb_populate_record(p, jsonb_build_object(
+                    'post_id', $2::bytea, 'seq', $3::bigint,
+                    'received_at', $4::bigint, 'published_at', $4::bigint)) AS copy
+            WHERE p.post_id = $1";
+        let copied = sqlx::query(copy)
+            .bind(&of.to_bytes()[..])
+            .bind(&id.to_bytes()[..])
+            .bind(seq)
+            .bind(i64::try_from(at).unwrap_or(i64::MAX))
+            .execute(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(copied.rows_affected(), 1);
+        sqlx::query("UPDATE posts.publication_counter SET value = greatest(value, $1)")
+            .bind(seq)
+            .execute(&self.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    }
+
     /// The number of rows in `posts.posts`.
     pub async fn rows(&self) -> i64 {
         sqlx::query_scalar("SELECT count(*) FROM posts.posts")

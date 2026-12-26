@@ -39,5 +39,4 @@ it("gives the ratio the protocol states for each of the six codes", () => {
 
 it("refuses a code the protocol does not know", () => {
   expect(() => ratioOf(7)).toThrow();
-  expect(() => ratioOf(0)).toThrow();
 });

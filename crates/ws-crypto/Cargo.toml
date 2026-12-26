@@ -18,7 +18,7 @@ publish.workspace = true
 # The crate's tests name ML-KEM-768 and need it, except `tests/api.rs`,
 # which also runs without it and then checks that its keys and
 # ciphertexts are refused: `cargo test -p ws-crypto --no-default-features
-# --test api`, as CI's `crypto-wasm` job runs it.
+# --test api`, as CI's `crypto-targets` job runs it.
 default = ["ml-kem-768"]
 ml-kem-768 = ["libcrux-ml-kem/mlkem768"]
 # Adds SigningKey::sign_deterministic, for reproducible test vectors only.

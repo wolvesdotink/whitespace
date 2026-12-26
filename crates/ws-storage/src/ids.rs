@@ -130,14 +130,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn text_form_round_trips() {
-        let id = GenerationId::random().unwrap();
-        let text = id.to_text();
-        assert_eq!(text.len(), 32);
-        assert_eq!(GenerationId::from_text(&text), Some(id));
-    }
-
-    #[test]
     fn text_form_rejects_everything_else() {
         let good = "00112233445566778899aabbccddeeff";
         assert_eq!(

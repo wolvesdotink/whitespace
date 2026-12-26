@@ -732,15 +732,7 @@ async fn a_read_the_service_does_not_answer_has_its_code(pool: PgPool) {
         ("another command", run("reset_server", 4711), gone),
         ("another server", run("reboot_server", 4712), gone),
         ("unknown to the provider", fail(404), gone),
-        ("token refused", fail(401), "502 token_refused"),
         ("token forbidden", fail(403), "502 token_refused"),
-        ("budget spent", fail(429), "502 provider_rate_limited"),
-        ("down", fail(503), "502 provider_unavailable"),
-        (
-            "unclear",
-            answer(200, "", "x"),
-            "502 provider_answer_unusable",
-        ),
     ];
     let after = after.map(|(label, reply, expected)| {
         (

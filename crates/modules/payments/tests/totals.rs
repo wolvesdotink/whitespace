@@ -1,7 +1,7 @@
 //! What the public cost page may know of the ledger, against the provider
 //! double. The first payments are of January 2027.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

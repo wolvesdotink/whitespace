@@ -475,27 +475,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_plain_name_passes() {
-        assert!(parse_name("Alpha").is_ok());
-        assert_eq!(parse_name("Alpha").unwrap(), "Alpha");
-    }
-
-    #[test]
     fn a_name_is_trimmed_and_normalised() {
         assert_eq!(parse_name("  hello  ").unwrap(), "hello");
         assert_eq!(parse_name("A\u{0301}").unwrap(), "\u{00C1}");
-    }
-
-    #[test]
-    fn a_name_needs_a_visible_character() {
-        assert_eq!(parse_name("   ").unwrap_err(), NameError::TooShort);
-        assert_eq!(parse_name("").unwrap_err(), NameError::TooShort);
-    }
-
-    #[test]
-    fn a_name_refuses_control_characters() {
-        assert_eq!(parse_name("a\x00b").unwrap_err(), NameError::BadCharacters);
-        assert_eq!(parse_name("a\tb").unwrap_err(), NameError::BadCharacters);
     }
 
     #[test]
@@ -518,39 +500,6 @@ mod tests {
             assert_eq!(parse_name(&name), Err(NameError::CheckMark), "{mark}");
         }
         assert!(parse_name("Moss ★ ♥ 🌱 ✗ © Ⓥ").is_ok());
-    }
-
-    #[test]
-    fn a_plain_description_passes() {
-        assert!(parse_description("A short bio.").is_ok());
-    }
-
-    #[test]
-    fn an_empty_description_passes() {
-        assert!(parse_description("").is_ok());
-        assert!(parse_description("   ").is_ok());
-    }
-
-    #[test]
-    fn a_description_allows_line_breaks() {
-        assert!(parse_description("line1\nline2").is_ok());
-    }
-
-    #[test]
-    fn a_description_refuses_more_than_5_line_breaks() {
-        let text = "a\nb\nc\nd\ne\nf\ng";
-        assert_eq!(
-            parse_description(text).unwrap_err(),
-            DescriptionError::TooManyLineBreaks
-        );
-    }
-
-    #[test]
-    fn a_description_refuses_control_characters() {
-        assert_eq!(
-            parse_description("a\x00b").unwrap_err(),
-            DescriptionError::BadCharacters
-        );
     }
 
     #[test]

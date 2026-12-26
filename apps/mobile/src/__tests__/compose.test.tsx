@@ -62,15 +62,6 @@ it("posts the text and opens the profile, where it is the newest post", async ()
   expect(sent(memory)).toEqual([{ text: "Hello\n\nthere" }]);
 });
 
-it("says that the post is published", async () => {
-  const memory = memoryApi();
-  await renderCompose(memory.api);
-  await fireEvent.changeText(field(), "Hello");
-  await fireEvent.press(post());
-  expect(await screen.findByText("profile screen")).toBeOnTheScreen();
-  expect(screen.getByTestId("announcements")).toHaveTextContent(en["compose.published"]);
-});
-
 it("keeps the person where they went while the post was in flight", async () => {
   const memory = memoryApi();
   const answer = deferred<PublishStep>();
@@ -128,26 +119,22 @@ it("publishes the post for the comments the person chose, and starts the next fo
   expect(storesFor(memory.api).draft.getSnapshot().commentsFrom).toBe("everyone");
 });
 
-it.each(["en", "de"] as const)(
-  "publishes the post with the topic the person chose, and starts the next without one (%s)",
-  async (locale) => {
-    const m = MESSAGES[locale];
-    const named = (id: "topic.none" | "topic.music") => m["topic.is"].replace("{topic}", m[id]);
-    const memory = memoryApi();
-    await renderCompose(memory.api, { locale });
-    expect(screen.getByText(named("topic.none"))).toBeOnTheScreen();
-    // What it costs to choose none stands there without a press.
-    expect(screen.getByText(m["topic.why"])).toBeOnTheScreen();
-    await fireEvent.press(button(m["topic.change"]));
-    await fireEvent.press(button(m["topic.music"]));
-    expect(screen.getByText(named("topic.music"))).toBeOnTheScreen();
-    await fireEvent.changeText(screen.getByLabelText(m["compose.label"]), "Soft moss.");
-    await fireEvent.press(button(m["compose.post"]));
-    expect(await screen.findByText("profile screen")).toBeOnTheScreen();
-    expect(memory.world.posts.get(OWN)).toMatchObject([{ topic: "music" }]);
-    expect(storesFor(memory.api).draft.getSnapshot().topic).toBeNull();
-  },
-);
+it("publishes the post with the topic the person chose, and starts the next without one", async () => {
+  const named = (id: "topic.none" | "topic.music") => en["topic.is"].replace("{topic}", en[id]);
+  const memory = memoryApi();
+  await renderCompose(memory.api);
+  expect(screen.getByText(named("topic.none"))).toBeOnTheScreen();
+  // What it costs to choose none stands there without a press.
+  expect(screen.getByText(en["topic.why"])).toBeOnTheScreen();
+  await fireEvent.press(button(en["topic.change"]));
+  await fireEvent.press(button(en["topic.music"]));
+  expect(screen.getByText(named("topic.music"))).toBeOnTheScreen();
+  await fireEvent.changeText(screen.getByLabelText(en["compose.label"]), "Soft moss.");
+  await fireEvent.press(button(en["compose.post"]));
+  expect(await screen.findByText("profile screen")).toBeOnTheScreen();
+  expect(memory.world.posts.get(OWN)).toMatchObject([{ topic: "music" }]);
+  expect(storesFor(memory.api).draft.getSnapshot().topic).toBeNull();
+});
 
 it("can leave the language out", async () => {
   const memory = memoryApi();

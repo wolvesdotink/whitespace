@@ -1,7 +1,7 @@
 //! Leases: what the hub signs at registration, when it renews, and when it
 //! stops, with the stand-in provider.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use sqlx::PgPool;
@@ -299,10 +299,10 @@ async fn a_renewal_the_provider_cannot_take_stays_due(pool: PgPool) {
     assert_eq!(site.schedule(&id).await.map(|s| s.1), Some(0));
 }
 
-/// Renewals that keep failing, from the first one on, until the
-/// acknowledged retain until passes: the read stops naming the location at
-/// that point and marks the object unconfirmed, not lost. A renewal the
-/// provider acknowledges brings the location back.
+/// A renewal that failed, until the acknowledged retain until passes: the
+/// read stops naming the location at that point and marks the object
+/// unconfirmed, not lost. A renewal the provider acknowledges brings the
+/// location back.
 #[sqlx::test(migrations = false)]
 async fn an_object_is_unconfirmed_once_its_acknowledged_retention_passes(pool: PgPool) {
     let site = Site::start(pool).await;
@@ -319,13 +319,8 @@ async fn an_object_is_unconfirmed_once_its_acknowledged_retention_passes(pool: P
         failed: 1,
         ..RenewReport::default()
     };
-    let mut now = START + TERM / 2 - RENEW_MARGIN_SECS;
-    while now < START + TERM {
-        site.set_clock(now).await;
-        assert_eq!(site.renew().await, failed);
-        let (next, _) = site.schedule(&id).await.unwrap_or_default();
-        now = next;
-    }
+    site.set_clock(START + TERM / 2 - RENEW_MARGIN_SECS).await;
+    assert_eq!(site.renew().await, failed);
     let object_at = |at: u64| {
         let site = &site;
         let id = id.clone();

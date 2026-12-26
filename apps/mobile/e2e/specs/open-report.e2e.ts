@@ -10,7 +10,7 @@ import { text } from "../support/messages";
 import { showScheme } from "../support/scheme";
 import { stored } from "../support/storage";
 
-test("a stranger reports a post by its address and reads its state with the code @desktop", async ({
+test("a stranger reports a post by its address and reads its state with the code", async ({
   page,
   newContext,
   stack,

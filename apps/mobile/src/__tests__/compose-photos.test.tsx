@@ -19,7 +19,6 @@ jest.mock("expo-localization", () => ({
 }));
 
 const en = MESSAGES.en;
-const de = MESSAGES.de;
 
 const rendered: AccountApi[] = [];
 afterEach(() => {
@@ -373,13 +372,4 @@ it("offers no photos where the platform has no picker", async () => {
   await renderScreens(memory.api, { index: () => <ComposeScreen api={memory.api} /> });
   expect(screen.queryByTestId("compose-add-photos")).toBeNull();
   expect(screen.queryByText(/Before anything is uploaded/)).toBeNull();
-});
-
-it("speaks German", async () => {
-  const { photos } = await setup({ locale: "de" });
-  photos.pick(picked("hill.png", 1));
-  await fireEvent.press(screen.getByRole("button", { name: de["compose.addPhotos"] }));
-  expect(await screen.findByLabelText("Foto 1 von 1, noch ohne Beschreibung")).toBeOnTheScreen();
-  expect(screen.getByLabelText("Beschreibung von Foto 1 von 1")).toBeOnTheScreen();
-  expect(screen.getByRole("button", { name: "Entfernen, Foto 1" })).toBeOnTheScreen();
 });

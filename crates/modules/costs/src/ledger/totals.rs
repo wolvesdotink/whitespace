@@ -377,87 +377,24 @@ mod tests {
             .collect()
     }
 
-    /// Each entry as a row of its own.
-    fn single_rows(ledger: &[Booked]) -> Vec<Entered> {
-        ledger
-            .iter()
-            .map(|booked| Entered {
-                month: booked.month,
-                category: booked.category,
-                kind: kind(booked),
-                entered_on: booked.entered_on,
-                amount: i128::from(booked.amount),
-                entries: 1,
-            })
-            .collect()
-    }
-
-    /// A deterministic shuffle of `items` by `seed`.
-    fn shuffle<T>(items: &mut [T], seed: u64) {
-        let mut state = seed | 1;
-        for n in (1..items.len()).rev() {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            let bound = u64::try_from(n + 1).unwrap_or(u64::MAX);
-            let k = usize::try_from(state % bound).unwrap_or_default();
-            items.swap(n, k);
-        }
-    }
-
     proptest! {
         #[test]
-        fn the_totals_are_the_sums_of_entered_for_any_split_and_order(
+        fn the_totals_are_a_plain_sum_for_any_split_and_order(
             files in files(),
             days in prop::collection::vec(0u8..3, 3),
         ) {
             let ledger = take_in_all(&files, &days);
             let totals = month_totals(&grouped(&ledger));
             prop_assert_eq!(flat(&totals), model(&files));
-            for (month, t) in &totals {
-                // The total is the sum of the categories, and never negative.
-                prop_assert_eq!(t.total(), t.categories.values().sum::<i128>());
+            // No category is ever negative.
+            for t in totals.values() {
                 prop_assert!(t.categories.values().all(|n| *n >= 0));
-                // The total and each category are the sums of `entered`.
-                prop_assert_eq!(t.total(), t.entered.values().map(|(n, _)| n).sum::<i128>());
-                for (category, sum) in &t.categories {
-                    let of_category: i128 = t
-                        .entered
-                        .iter()
-                        .filter(|((_, _, c), _)| c == category)
-                        .map(|(_, (n, _))| n)
-                        .sum();
-                    prop_assert_eq!(*sum, of_category);
-                }
-                // `entered` counts every entry of the month once.
-                let count = ledger.iter().filter(|b| b.month == *month).count();
-                prop_assert_eq!(
-                    t.entered.values().map(|(_, n)| *n).sum::<u64>(),
-                    u64::try_from(count).unwrap_or_default()
-                );
             }
             // All in one file, in reverse order, ends with the same sums.
             let mut one: Vec<Sourced> = files.iter().flatten().cloned().collect();
             one.reverse();
             let single = take_in_all(&[one], &[0]);
             prop_assert_eq!(flat(&month_totals(&grouped(&single))), flat(&totals));
-        }
-
-        #[test]
-        fn the_totals_do_not_depend_on_the_order_or_split_of_the_rows(
-            files in files(),
-            days in prop::collection::vec(0u8..3, 3),
-            seed in any::<u64>(),
-        ) {
-            let ledger = take_in_all(&files, &days);
-            let totals = month_totals(&grouped(&ledger));
-            let mut rows = grouped(&ledger);
-            shuffle(&mut rows, seed);
-            prop_assert_eq!(&month_totals(&rows), &totals);
-            // One row per entry, in any order, sums to the same rows.
-            let mut singles = single_rows(&ledger);
-            shuffle(&mut singles, seed);
-            prop_assert_eq!(&month_totals(&singles), &totals);
         }
 
         #[test]

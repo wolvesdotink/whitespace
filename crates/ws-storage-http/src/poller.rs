@@ -348,8 +348,6 @@ where
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use ws_protocol::UnixTime;
-
     use super::*;
 
     /// A status read that tells the test it started and never ends, as a
@@ -391,16 +389,5 @@ mod tests {
         // The one status read had started and was still held when the
         // deadline ended the fetch.
         assert_eq!(reads.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn until_stale_counts_from_fresh_since() {
-        let status = DelistStatus {
-            cursor: 0,
-            fresh_since: UnixTime::from_secs(1000),
-            clock: UnixTime::from_secs(1000 + DELIST_ALERT_SECS - 5),
-            stale: false,
-        };
-        assert_eq!(until_stale(&status), Duration::from_secs(5));
     }
 }

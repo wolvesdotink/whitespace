@@ -1,7 +1,7 @@
 //! A reported story with the real stories, moderation, staff and identity
 //! modules, on a hub clock the tests set.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

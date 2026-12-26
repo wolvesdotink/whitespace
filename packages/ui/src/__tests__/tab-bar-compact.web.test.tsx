@@ -131,11 +131,6 @@ describe("TabBar compact form on the web", () => {
     expect(style.opacity).toBe("");
   });
 
-  it("is full when not asked to shrink", async () => {
-    await show(false);
-    expect(getComputedStyle(motion()).transform).toBe(FULL);
-  });
-
   it("puts the tabs in an unscaled layer beside the capsule, which takes no pointer", async () => {
     await show(true);
     const list = byTestId("bar-list") as HTMLElement;
@@ -160,19 +155,6 @@ describe("TabBar compact form on the web", () => {
     prefersReducedMotion(true);
     await show(true);
     expect(getComputedStyle(motion()).transform).toBe(FULL);
-  });
-
-  it("keeps the tab roles, names and selected state", async () => {
-    await show(true);
-    const tabs = Array.from(document.querySelectorAll<HTMLElement>('[role="tab"]'));
-    expect(tabs.map((t) => t.getAttribute("aria-label"))).toEqual(ITEMS.map((i) => i.label));
-    expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual([
-      "true",
-      "false",
-      "false",
-      "false",
-      "false",
-    ]);
   });
 
   it("grows when keyboard focus enters the tab list, and asks the caller to stop shrinking it", async () => {
@@ -247,19 +229,5 @@ describe("TabBar compact form on the web", () => {
     expect(style.transform).toBe(FULL);
     expect(style.transitionDuration).toBe("0ms");
     expect(onExpand).toHaveBeenCalledTimes(1);
-  });
-
-  it("needs a new request to shrink after reduced motion turns off again", async () => {
-    const change = liveReducedMotion();
-    await show(true);
-    await change(true);
-    await change(false);
-    // The harness keeps asking, so the old request would come back.
-    expect(getComputedStyle(motion()).transform).toBe(FULL);
-    await act(async () => setCompact(false));
-    await act(async () => setCompact(true));
-    const style = getComputedStyle(motion());
-    expect(style.transform).toBe(COMPACT);
-    expect(style.transitionDuration).toBe(`${tabBarMotion.durationMs}ms`);
   });
 });

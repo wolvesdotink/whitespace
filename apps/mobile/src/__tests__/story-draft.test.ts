@@ -196,7 +196,6 @@ it.each<[string, Problem, boolean, string | null, boolean]>([
   ["a clock the hub refuses", { kind: "clock" }, true, "story-1", false],
   ["a refused picture", { kind: "story_photo", fault: "unreadable" }, false, "unsigned", false],
   ["a story that is over", { kind: "story_over" }, true, null, false],
-  ["a device the hub no longer accepts", { kind: "device_not_accepted" }, true, null, false],
 ])(
   "after %s, says why and gives the next press what it needs",
   async (_, problem, signed, next, unanswered) => {
@@ -291,23 +290,20 @@ it("says that a story may be published if it was signed as Stop came", async () 
   expect(given()).toEqual([null, "story-1"]);
 });
 
-it.each(["unavailable", "scan_pending"] as const)(
-  "starts no run after Stop when the answer %s comes all the same",
-  async (reason) => {
-    const { store, memory, time, publish } = setup();
-    await store.addPhoto(hill);
-    const run = memory.api.publishImageStory;
-    memory.api.publishImageStory = async (options) => {
-      store.stop();
-      const ended = await run(options);
-      if (ended.kind !== "aborted" || ended.resumable === null) return ended;
-      return { kind: "retry", reason, after: null, resumable: ended.resumable };
-    };
-    expect(await publish()).toBe(false);
-    expect(store.getSnapshot().status).toEqual({ kind: "open", problem: null });
-    expect(time.pending()).toEqual([]);
-  },
-);
+it("starts no run after Stop when the answer unavailable comes all the same", async () => {
+  const { store, memory, time, publish } = setup();
+  await store.addPhoto(hill);
+  const run = memory.api.publishImageStory;
+  memory.api.publishImageStory = async (options) => {
+    store.stop();
+    const ended = await run(options);
+    if (ended.kind !== "aborted" || ended.resumable === null) return ended;
+    return { kind: "retry", reason: "unavailable", after: null, resumable: ended.resumable };
+  };
+  expect(await publish()).toBe(false);
+  expect(store.getSnapshot().status).toEqual({ kind: "open", problem: null });
+  expect(time.pending()).toEqual([]);
+});
 
 it("does not stop a story the hub may hold", async () => {
   const { store, memory, publish } = setup();

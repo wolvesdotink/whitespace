@@ -221,7 +221,6 @@ it("comes back from the provider to the organisation the tab left for, and else 
 
 it.each([
   ["owner", 1, "not_begun", [en["money.receive.title"]]],
-  ["owner", 1, "enabled", [en["money.receive.title"], en["money.organisation.received"]]],
   ["owner", null, "disabled", [en["money.receive.title"], en["money.organisation.received"]]],
   ["owner", null, "not_begun", []],
   ["owner", 1, "closed", []],

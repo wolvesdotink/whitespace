@@ -109,11 +109,6 @@ pub(crate) mod model {
                 *total = total.saturating_add(*amount);
             }
         }
-
-        /// Removes every row of `account`, as the erasure does.
-        pub(crate) fn erase(&mut self, account: &AccountId) {
-            self.accounts.retain(|key, _| key.0 != *account);
-        }
     }
 }
 
@@ -222,26 +217,6 @@ mod tests {
             prop_assert_eq!(&ledger.accounts, &accounts);
             prop_assert_eq!(&ledger.platform, &platform);
             prop_assert_eq!(ledger.applied.len(), events.len());
-        }
-
-        /// A deleted account gets nothing, whenever its usage arrives, and
-        /// the platform totals do not change with it.
-        #[test]
-        fn a_deleted_account_gets_nothing((events, order) in deliveries()) {
-            let ids = ids(events.len());
-            let gone = ws_protocol::AccountId::from_bytes([1; 16]);
-            let deleted = BTreeSet::from([gone]);
-            let mut with = Ledger::default();
-            let mut without = Ledger::default();
-            for &i in &order {
-                let batch = Batch::of(&events[i]).map_err(TestCaseError::fail)?;
-                with.apply(ids[i], &batch, &deleted);
-                without.apply(ids[i], &batch, &BTreeSet::new());
-            }
-            prop_assert!(with.accounts.keys().all(|key| key.0 != gone));
-            prop_assert_eq!(&with.platform, &without.platform);
-            without.erase(&gone);
-            prop_assert_eq!(with.accounts, without.accounts);
         }
     }
 

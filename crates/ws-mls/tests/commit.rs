@@ -1,6 +1,6 @@
 //! What a member accepts in a commit before it merges it.
 
-mod support;
+use crate::support;
 
 use openmls::prelude::{tls_codec::Deserialize as _, *};
 use support::{

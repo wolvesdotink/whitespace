@@ -1,7 +1,7 @@
 //! Reported posts and comments that go before the decision, with the real
 //! posts, comments, moderation, staff and identity modules.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::comments::{comment, comment_id, publish, review, send};

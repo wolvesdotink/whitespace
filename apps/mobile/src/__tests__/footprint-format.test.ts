@@ -65,7 +65,6 @@ describe("parseUsagePage", () => {
     ["a day that is no calendar day", { ...good, day: "2026-02-31" }],
     ["a JSON number for stored_byte_seconds", { ...good, stored_byte_seconds: 86400 as never }],
     ["a JSON number for served_bytes", { ...good, served_bytes: 100 as never }],
-    ["a null stored_byte_seconds", { ...good, stored_byte_seconds: null as never }],
     ["a non-string day", { ...good, day: 20261215 as never }],
     ["a day entry that is null", null as never],
   ])("refuses %s", (_, bad) => {

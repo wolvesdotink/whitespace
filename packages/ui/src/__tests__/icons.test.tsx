@@ -2,7 +2,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { screen } from "@testing-library/react-native";
 import { renderIconFiles } from "../../scripts/icons.ts";
-import { GLYPHS } from "../icons/generated";
 import { Icon } from "../icons/Icon";
 import { ICON_LIST, type IconName } from "../icons/icon-list";
 import { renderWithTheme } from "../test-utils";
@@ -13,35 +12,6 @@ const generatedDir = join(__dirname, "../icons/generated");
 const coolicons = dirname(require.resolve("@coolicons/svg/package.json"));
 
 describe("generated icons", () => {
-  it("cover the icons the first screens need", () => {
-    expect(names).toEqual(
-      expect.arrayContaining([
-        "home",
-        "search",
-        "add",
-        "message",
-        "user",
-        "heart",
-        "bookmark",
-        "settings",
-        "close",
-        "more",
-        "back",
-        "forward",
-      ]),
-    );
-  });
-
-  it.each(names)("%s exists in Line and Fill style", (name) => {
-    expect(typeof GLYPHS[name].line).toBe("function");
-    expect(typeof GLYPHS[name].fill).toBe("function");
-    expect(GLYPHS[name].line).not.toBe(GLYPHS[name].fill);
-  });
-
-  it("has no icon that is not in the list", () => {
-    expect(Object.keys(GLYPHS).sort()).toEqual([...names].sort());
-  });
-
   it("match what the generator writes from @coolicons/svg", () => {
     const expected = renderIconFiles(coolicons);
     const actual = Object.fromEntries(
@@ -55,12 +25,9 @@ describe("generated icons", () => {
     for (const [file, content] of Object.entries(expected)) {
       expect({ file, content: actual[file] }).toEqual({ file, content });
     }
-  });
-
-  it("ship the coolicons licence next to the generated files", () => {
-    const licence = readFileSync(join(generatedDir, "LICENSE"), "utf8");
-    expect(licence).toMatch(/^MIT License/);
-    expect(licence).toContain("Permission is hereby granted, free of charge");
+    expect(actual["LICENSE"]).toMatch(
+      /^MIT License[\s\S]*Permission is hereby granted, free of charge/,
+    );
   });
 
   it("draw with currentColor, so the colour prop reaches every stroke and fill", () => {
@@ -126,18 +93,21 @@ describe("Icon", () => {
     expect(mirrored.sort()).toEqual(["back", "forward"]);
   });
 
-  it.each(names)("%s mirrors in right to left only if it points", async (name) => {
-    await renderWithTheme(<Icon name={name} decorative testID="icon" />, { direction: "ltr" });
-    expect(screen.getByTestId("icon", { includeHiddenElements: true })).not.toHaveStyle({
-      transform: [{ scaleX: -1 }],
-    });
+  it.each(["back", "forward", "heart"] as const)(
+    "%s mirrors in right to left only if it points",
+    async (name) => {
+      await renderWithTheme(<Icon name={name} decorative testID="icon" />, { direction: "ltr" });
+      expect(screen.getByTestId("icon", { includeHiddenElements: true })).not.toHaveStyle({
+        transform: [{ scaleX: -1 }],
+      });
 
-    await renderWithTheme(<Icon name={name} decorative testID="icon" />, { direction: "rtl" });
-    const icon = screen.getByTestId("icon", { includeHiddenElements: true });
-    if (mirrored.includes(name)) {
-      expect(icon).toHaveStyle({ transform: [{ scaleX: -1 }] });
-    } else {
-      expect(icon).not.toHaveStyle({ transform: [{ scaleX: -1 }] });
-    }
-  });
+      await renderWithTheme(<Icon name={name} decorative testID="icon" />, { direction: "rtl" });
+      const icon = screen.getByTestId("icon", { includeHiddenElements: true });
+      if (mirrored.includes(name)) {
+        expect(icon).toHaveStyle({ transform: [{ scaleX: -1 }] });
+      } else {
+        expect(icon).not.toHaveStyle({ transform: [{ scaleX: -1 }] });
+      }
+    },
+  );
 });

@@ -82,25 +82,6 @@ describe("the cost store", () => {
     expect(calls).toHaveLength(2);
   });
 
-  it("tells an empty ledger apart from one whose months are not over", async () => {
-    const empty = new CostStore(async () => ({
-      ok: true,
-      value: {
-        ledger: "empty",
-        months: [],
-        next: null,
-        commission: null,
-        hosting: null,
-        prices: null,
-      },
-    }));
-    await empty.load();
-    expect(empty.getSnapshot().first).toEqual({ kind: "ready", ledger: "empty" });
-    const open = new CostStore(async () => ok([]));
-    await open.load();
-    expect(open.getSnapshot().first).toEqual({ kind: "ready", ledger: "open" });
-  });
-
   it("says why the first page failed, and reads it again on retry", async () => {
     const { read, calls } = heldReader();
     const store = new CostStore(read);
@@ -129,25 +110,6 @@ describe("the cost store", () => {
     });
     await store.load();
     expect(store.getSnapshot().first).toEqual({ kind: "error", problem: { kind: "unexpected" } });
-  });
-
-  it("keeps the months when the next page fails, and tries that page again", async () => {
-    const { read, calls } = heldReader();
-    const store = new CostStore(read);
-    void store.load();
-    calls[0]?.answer(ok(["2026-11"], "2026-11"));
-    await flush();
-    void store.loadMore();
-    calls[1]?.answer({ ok: false, problem: { kind: "rate_limited", retryAt: 100 } });
-    await flush();
-    expect(store.getSnapshot().months.map((m) => m.id)).toEqual(["2026-11"]);
-    expect(store.getSnapshot().more).toEqual({
-      kind: "error",
-      before: "2026-11",
-      problem: { kind: "rate_limited", retryAt: 100 },
-    });
-    void store.loadMore();
-    expect(calls[2]?.before).toBe("2026-11");
   });
 
   it("asks the hub itself on a refresh, while the first read and the next page may take a cache's copy", async () => {

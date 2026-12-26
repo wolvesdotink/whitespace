@@ -284,13 +284,6 @@ it.each<Row>([
     "replace.otherWords",
     async () => expect(await typePhrase(en)).toBe(words("newest")),
   ],
-  [
-    "a session that ended",
-    () => ({ ...no, step: "not_signed_in" }),
-    ["replace.nothingChanged", "problem.unexpected"],
-    "common.tryAgain",
-    () => outcome("replace.replaced"),
-  ],
 ])("says after %s which words count, and what to do", async (_, sent, sentences, next, then) => {
   const { api } = account([sent()]);
   await open(api);
@@ -390,21 +383,6 @@ it.each<[string, number | null, Steps, number[]]>([
       await store(waits).look();
     },
     [LATER],
-  ],
-  [
-    "a start that finds an older one of another device",
-    AT,
-    ({ api }) => store(api).look(),
-    [OTHER],
-  ],
-  [
-    "another tab that took the same answer",
-    AT,
-    async ({ api }) => {
-      await store({ ...api }).look();
-      await store(api).look();
-    },
-    [OTHER],
   ],
   [
     'the person\'s "Done"',

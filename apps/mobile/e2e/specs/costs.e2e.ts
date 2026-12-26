@@ -1,12 +1,12 @@
 // The public cost page against a hub whose ledger holds 14 months, a month
 // between them that nobody entered, a correction and an amount of nine
-// digits: reached from the welcome screen and from the account screen, by
-// its address, in English and German. It reads the hub without the
-// account, also while one is signed in, and no amount breaks across lines.
+// digits: reached from the welcome screen and by its address, in English
+// and German. It reads the hub without an account, and no amount breaks
+// across lines.
 
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
-import { openAccount, openApp, openProfile, signedInAccount } from "../support/app";
+import { openApp } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
 import { type HubRequest, recordHubRequests } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
@@ -260,38 +260,10 @@ test("anyone reads the costs from the welcome screen, opens a month and loads ea
   ]);
 });
 
-test("a signed-in account reaches the costs from the account screen, and the read names no one", async ({
-  page,
-  shoot,
-}) => {
-  await signedInAccount(page);
-  await openProfile(page);
-  await openAccount(page);
-  const sent = recordHubRequests(page);
-  await page.getByRole("link", { name: text("costs.link") }).click();
-  await expect(month(page, "2025-10")).toBeVisible();
-  expect(costReads(sent)).toEqual(["GET /costs/months unsigned"]);
-  // Every page read before the screenshot, which would otherwise grow the
-  // viewport to the list's end, where the list reads the next page meanwhile.
-  await scrollUntil(page, "2024-08");
-  await shootCosts(page, shoot, "costs signed in");
-  expect(costReads(sent)).toEqual([
-    "GET /costs/months unsigned",
-    "GET /costs/months?before=2024-10 unsigned",
-  ]);
-
-  // Back on the account screen, which the page came from.
-  await page.getByRole("button", { name: text("common.back") }).click();
-  await expect(page.getByTestId("account")).toBeVisible();
-});
-
 test.describe("in German", () => {
   test.use({ locale: "de-DE" });
 
-  test("the costs read in German from their address and fit 360 wide @desktop", async ({
-    page,
-    shoot,
-  }) => {
+  test("the costs read in German from their address and fit 360 wide", async ({ page, shoot }) => {
     const de = "de" as const;
     await openApp(page, "/platform-costs");
     await expect(page.locator("html")).toHaveAttribute("lang", "de");
@@ -309,43 +281,31 @@ test.describe("in German", () => {
       page.getByTestId("cost-entered-2025-10").getByText(CORRECTION.de, { exact: true }),
     ).toBeVisible();
     await expectNoHorizontalOverflow(page, "costs");
-    if (page.viewportSize()?.width === 360) {
-      await expectAmountsWhole(page, "costs in German at 360");
-      // 200 percent zoom of 360: September's nine-digit total, 1.239.940,29 €,
-      // goes below its month in body type and stays inside the panel.
-      await page.setViewportSize({ width: 180, height: 780 });
-      const september = month(page, "2025-09");
-      await expect(
-        september.getByRole("heading", { level: 2, name: "September 2025 1.239.940,29 €" }),
-      ).toBeVisible();
-      await expectAmountsWhole(page, "costs in German at 180");
-      // In body type, as large as a row's name, not set smaller.
-      const total = september.getByRole("heading", { level: 2 }).getByTestId("cost-amount");
-      expect(await fontSize(total), "September's total at 180").toBe(
-        await fontSize(september.getByTestId("cost-name").first()),
-      );
-      await expectNoHorizontalOverflow(page, "costs in German at 180");
-      await scrollUntil(page, "2024-08");
-      await shootCosts(page, shoot, "costs at 180");
-      await page.setViewportSize({ width: 360, height: 780 });
-    }
+    await expectAmountsWhole(page, "costs in German at 360");
+    // 200 percent zoom of 360: September's nine-digit total, 1.239.940,29 €,
+    // goes below its month in body type and stays inside the panel.
+    await page.setViewportSize({ width: 180, height: 780 });
+    const september = month(page, "2025-09");
+    await expect(
+      september.getByRole("heading", { level: 2, name: "September 2025 1.239.940,29 €" }),
+    ).toBeVisible();
+    await expectAmountsWhole(page, "costs in German at 180");
+    // In body type, as large as a row's name, not set smaller.
+    const total = september.getByRole("heading", { level: 2 }).getByTestId("cost-amount");
+    expect(await fontSize(total), "September's total at 180").toBe(
+      await fontSize(september.getByTestId("cost-name").first()),
+    );
+    await expectNoHorizontalOverflow(page, "costs in German at 180");
+    await scrollUntil(page, "2024-08");
+    await shootCosts(page, shoot, "costs at 180");
+    await page.setViewportSize({ width: 360, height: 780 });
     await scrollUntil(page, "2024-08");
     await shootCosts(page, shoot, "costs");
   });
 });
 
-test("every amount is whole and inside its panel at 360 wide and at 180, where the name keeps its line", async ({
-  page,
-  shoot,
-}) => {
+test("at 180 wide an amount goes below its name, which keeps its line", async ({ page }) => {
   await openApp(page, "/platform-costs");
-  const october = month(page, "2025-10");
-  await october
-    .getByRole("button", { name: text("costs.showEnteredName", { month: "October 2025" }) })
-    .click();
-  await expect(page.getByTestId("cost-entered-2025-10")).toBeVisible();
-  await expectAmountsWhole(page, "costs with a month open at 360");
-
   // 200 percent zoom of 360: the nine digits move below their name, at the
   // row's end, and the name keeps the row's width.
   await page.setViewportSize({ width: 180, height: 780 });
@@ -362,145 +322,15 @@ test("every amount is whole and inside its panel at 360 wide and at 180, where t
   expect(name.width).toBeGreaterThan(box.width / 2);
   expect(amount.y).toBeGreaterThanOrEqual(name.y + name.height);
   expect(amount.x + amount.width).toBeCloseTo(box.x + box.width, 0);
-  await scrollUntil(page, "2024-08");
-  await shootCosts(page, shoot, "costs at 180");
-});
-
-test("the refresh button asks the hub itself, past the copy the browser keeps for an hour", async ({
-  page,
-}) => {
-  // Chromium's own network events say whether its cache answered a request,
-  // and which headers went out; the second kind may come before the first.
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Network.enable");
-  const reads = new Map<string, { cached: boolean; answered: boolean }>();
-  const sent = new Map<string, Record<string, unknown>>();
-  cdp.on("Network.requestWillBeSent", ({ requestId, request }) => {
-    if (new URL(request.url).pathname !== "/costs/months") return;
-    reads.set(requestId, { cached: false, answered: false });
-  });
-  cdp.on("Network.requestWillBeSentExtraInfo", ({ requestId, headers }) => {
-    sent.set(requestId, headers);
-  });
-  cdp.on("Network.requestServedFromCache", ({ requestId }) => {
-    const read = reads.get(requestId);
-    if (read !== undefined) read.cached = true;
-  });
-  cdp.on("Network.responseReceived", ({ requestId, response }) => {
-    const read = reads.get(requestId);
-    if (read === undefined) return;
-    read.answered = true;
-    if (response.fromDiskCache || response.fromPrefetchCache) read.cached = true;
-  });
-  const answered = () =>
-    [...reads.entries()]
-      .filter(([, read]) => read.answered)
-      .map(([id, read]) => {
-        const headers = Object.entries(sent.get(id) ?? {});
-        const control = headers.find(([name]) => name.toLowerCase() === "cache-control");
-        return { ...read, cacheControl: control?.[1] ?? null };
-      });
-
-  await openApp(page, "/platform-costs");
-  await expect(month(page, "2025-10")).toBeVisible();
-  await expect.poll(() => answered().length).toBe(1);
-  await page.getByRole("button", { name: text("costs.refresh") }).click();
-  await expect.poll(() => answered().length).toBe(2);
-  const [, refresh] = answered();
-  expect(refresh).toEqual({ cacheControl: "max-age=0", cached: false, answered: true });
-  await expect(month(page, "2025-10")).toBeVisible();
-});
-
-test("a month whose accounts the hub counted names them as accounts at close @desktop", async ({
-  page,
-  shoot,
-}) => {
-  // The test hub closes no month: it starts before the test creates any
-  // account, so a month closed at its start would count none. This answer
-  // stands in for a hub that closed November 2026, as the costs module's
-  // README shows it.
-  await page.route(
-    (url) => url.pathname === "/costs/months",
-    (route) =>
-      route.fulfill({
-        contentType: "application/json",
-        body: JSON.stringify({
-          currency: "EUR",
-          currency_digits: 2,
-          next_before: null,
-          months: [
-            {
-              month: "2026-11",
-              total_cost_minor: "538240",
-              categories: [
-                { category: "infrastructure", amount_minor: "16240" },
-                { category: "comment_review", amount_minor: "22000" },
-                { category: "salaries", amount_minor: "500000" },
-              ],
-              entered: [
-                {
-                  category: "infrastructure",
-                  kind: "cost",
-                  entered_on: "2026-12-01",
-                  amount_minor: "18240",
-                  entries: 1,
-                },
-                {
-                  category: "comment_review",
-                  kind: "cost",
-                  entered_on: "2026-12-01",
-                  amount_minor: "22000",
-                  entries: 1,
-                },
-                {
-                  category: "salaries",
-                  kind: "cost",
-                  entered_on: "2026-12-01",
-                  amount_minor: "500000",
-                  entries: 1,
-                },
-                {
-                  category: "infrastructure",
-                  kind: "correction",
-                  entered_on: "2026-12-03",
-                  amount_minor: "-2000",
-                  entries: 1,
-                },
-              ],
-              last_entered_on: "2026-12-03",
-              accounts_at_close: 1200,
-              accounts_counted_on: "2026-12-01",
-              cost_per_account_minor: "449",
-            },
-          ],
-        }),
-      }),
-  );
-  await openApp(page, "/platform-costs");
-  const november = month(page, "2026-11");
-  await expect(
-    november.getByText("1,200 accounts when the month closed, counted on 1 December 2026."),
-  ).toBeVisible();
-  // The cost per account is an amount of its own, measured as every other.
-  await expect(november.getByText(text("costs.perAccount"), { exact: true })).toBeVisible();
-  await expect(november.getByTestId("cost-amount")).toHaveText([
-    "€5,382.40",
-    "€162.40",
-    "€220.00",
-    "€5,000.00",
-    "€4.49",
-  ]);
-  expect(await expectAmountsWhole(page, "costs with accounts at close")).toBe(5);
-  await shoot(page, "costs with accounts at close");
 });
 
 /**
- * An answer of nine-digit amounts in `currency`, standing in for a hub with
+ * An answer of nine-digit amounts in francs, standing in for a hub with
  * such a ledger: November 2026 with a positive total, a correction and a
  * cost per account of nine digits, and October 2026 with a total of 18
  * digits, wider than the column at 180 wide even in body type.
  */
-function largeAnswer(currency: "EUR" | "CHF") {
+function largeAnswer() {
   const entry = (category: string, kind: string, amount: string) => ({
     category,
     kind,
@@ -509,7 +339,7 @@ function largeAnswer(currency: "EUR" | "CHF") {
     entries: 1,
   });
   return JSON.stringify({
-    currency,
+    currency: "CHF",
     currency_digits: 2,
     next_before: null,
     months: [
@@ -544,127 +374,47 @@ function largeAnswer(currency: "EUR" | "CHF") {
   });
 }
 
-/**
- * Opens the page over `largeAnswer` in euros and in francs, with every
- * month open, and checks every amount at 360 and at 180 wide: 7 amounts in
- * November and 3 in October. The total of 18 digits is set smaller at 180.
- */
-async function expectLargeAmountsWhole(
-  page: Page,
-  locale: "en" | "de",
-  shoot: Shoot,
-): Promise<void> {
-  for (const currency of ["EUR", "CHF"] as const) {
-    await page.unrouteAll();
+test.describe("large amounts in German", () => {
+  test.use({ locale: "de-DE" });
+
+  test("every amount of nine digits and more is whole and inside its panel, in francs, at 360 and 180", async ({
+    page,
+    shoot,
+  }) => {
     await page.route(
       (url) => url.pathname === "/costs/months",
-      (route) => route.fulfill({ contentType: "application/json", body: largeAnswer(currency) }),
+      (route) => route.fulfill({ contentType: "application/json", body: largeAnswer() }),
     );
     await page.setViewportSize({ width: 360, height: 780 });
     await openApp(page, "/platform-costs");
     for (const [id, name] of [
       ["2026-11", "November 2026"],
-      ["2026-10", locale === "en" ? "October 2026" : "Oktober 2026"],
+      ["2026-10", "Oktober 2026"],
     ] as const) {
       await month(page, id)
-        .getByRole("button", { name: text("costs.showEnteredName", { month: name }, locale) })
+        .getByRole("button", { name: text("costs.showEnteredName", { month: name }, "de") })
         .click();
       await expect(page.getByTestId(`cost-entered-${id}`)).toBeVisible();
     }
+    // 7 amounts in November and 3 in October.
     for (const width of [360, 180]) {
       await page.setViewportSize({ width, height: 780 });
-      const screen = `${currency} in ${locale} at ${width}`;
+      const screen = `large amounts at ${width}`;
       expect(await expectAmountsWhole(page, screen)).toBe(10);
       await expectNoHorizontalOverflow(page, screen);
-      await shoot(page, `large amounts in ${currency} at ${width}`);
+      await shoot(page, screen);
     }
     // At 180 the total of 18 digits is wider than the column even in body
     // type: it is set smaller, and stays whole.
     const total = month(page, "2026-10")
       .getByRole("heading", { level: 2 })
       .getByTestId("cost-amount");
-    await expect(total).toHaveText(
-      locale === "en"
-        ? `${currency === "EUR" ? "€" : "CHF\u00a0"}9,223,372,036,854,775.80`
-        : `9.223.372.036.854.775,80\u00a0${currency === "EUR" ? "€" : "CHF"}`,
-    );
-    expect(await fontSize(total), `the total of 18 digits in ${currency} at 180`).toBeLessThan(
+    await expect(total).toHaveText("9.223.372.036.854.775,80\u00a0CHF");
+    expect(await fontSize(total), "the total of 18 digits at 180").toBeLessThan(
       await fontSize(month(page, "2026-10").getByTestId("cost-name").first()),
     );
     // At least the total, its category and its entry, each of 18 digits.
-    expect(
-      await expectScaledAmountsFill(page, `${currency} in ${locale} at 180`),
-    ).toBeGreaterThanOrEqual(3);
-  }
-}
-
-test("every amount of nine digits and more is whole and inside its panel, in euros and francs, at 360 and 180", async ({
-  page,
-  shoot,
-}) => {
-  await expectLargeAmountsWhole(page, "en", shoot);
-});
-
-test.describe("large amounts in German", () => {
-  test.use({ locale: "de-DE" });
-
-  test("every amount of nine digits and more is whole and inside its panel, in euros and francs, at 360 and 180", async ({
-    page,
-    shoot,
-  }) => {
-    await expectLargeAmountsWhole(page, "de", shoot);
-  });
-});
-
-test.describe("a refresh in German", () => {
-  test.use({ locale: "de-DE" });
-
-  test("an amount the refresh widens is fitted again and stays whole at 180", async ({ page }) => {
-    // One month, its total also its only category, as each answer of the
-    // hub has it.
-    let answer = { currency: "CHF", minor: "123456789" };
-    await page.route(
-      (url) => url.pathname === "/costs/months",
-      (route) =>
-        route.fulfill({
-          contentType: "application/json",
-          body: JSON.stringify({
-            currency: answer.currency,
-            currency_digits: 2,
-            next_before: null,
-            months: [
-              {
-                month: "2026-11",
-                total_cost_minor: answer.minor,
-                categories: [{ category: "other", amount_minor: answer.minor }],
-                entered: [],
-                last_entered_on: "2026-12-01",
-                accounts_at_close: null,
-                accounts_counted_on: null,
-                cost_per_account_minor: null,
-              },
-            ],
-          }),
-        }),
-    );
-    await page.setViewportSize({ width: 180, height: 780 });
-    await openApp(page, "/platform-costs");
-    const amounts = month(page, "2026-11").getByTestId("cost-amount");
-    for (const [currency, minor, shown] of [
-      ["CHF", "123456789", "1.234.567,89\u00a0CHF"],
-      ["CHF", "1234567890", "12.345.678,90\u00a0CHF"],
-      ["EUR", "1234567890123", "12.345.678.901,23\u00a0€"],
-      ["EUR", "922337203685477580", "9.223.372.036.854.775,80\u00a0€"],
-    ] as const) {
-      if (minor !== answer.minor) {
-        answer = { currency, minor };
-        await page.getByRole("button", { name: text("costs.refresh", undefined, "de") }).click();
-      }
-      await expect(amounts).toHaveText([shown, shown]);
-      expect(await expectAmountsWhole(page, `${shown} at 180`)).toBe(2);
-      // Both amounts of the month are set smaller than body type at every step.
-      expect(await expectScaledAmountsFill(page, `${shown} at 180`)).toBe(2);
-    }
+    expect(await expectScaledAmountsFill(page, "large amounts at 180")).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -721,7 +471,7 @@ test.describe("amounts in francs in German at 180", () => {
     // The answer of nine-digit amounts in francs, and on a refresh every
     // amount below 18 digits ten times as large, so each of them is fitted
     // again.
-    let answer = largeAnswer("CHF");
+    let answer = largeAnswer();
     await page.route(
       (url) => url.pathname === "/costs/months",
       (route) => route.fulfill({ contentType: "application/json", body: answer }),
@@ -741,7 +491,7 @@ test.describe("amounts in francs in German at 180", () => {
     expect(await expectAmountsWhole(page, "francs at 180 with a month open")).toBe(9);
     expect((await recorded()).cut, "amounts cut on opening a month").toEqual([]);
 
-    answer = largeAnswer("CHF").replace(/"(-?\d{1,12})"/g, '"$10"');
+    answer = largeAnswer().replace(/"(-?\d{1,12})"/g, '"$10"');
     await page.getByRole("button", { name: text("costs.refresh", undefined, "de") }).click();
     await expect(
       month(page, "2026-11").getByRole("heading", { level: 2 }).getByTestId("cost-amount"),

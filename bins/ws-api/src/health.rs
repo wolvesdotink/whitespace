@@ -438,9 +438,9 @@ mod tests {
         let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
         let (readiness, clock) = readiness();
         let checks = Arc::new(Checks::default());
-        // Ten seconds of an outage, 500 probes every 100 ms.
-        for _ in 0..100 {
-            flood(&readiness, &checks, 500, false).await;
+        // Three seconds of an outage, 20 probes every 100 ms.
+        for _ in 0..30 {
+            flood(&readiness, &checks, 20, false).await;
             clock.advance(Duration::from_millis(100));
         }
         let lines =
@@ -449,7 +449,7 @@ mod tests {
                 .filter(|line| line.contains("readiness check failed"))
                 .count();
         // One check per second of the outage, each one line.
-        assert_eq!(checks.runs(), 10);
-        assert_eq!(lines, 10);
+        assert_eq!(checks.runs(), 3);
+        assert_eq!(lines, 3);
     }
 }

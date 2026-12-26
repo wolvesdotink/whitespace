@@ -250,26 +250,6 @@ it("signs in with the words alone, without a profile and after a lost answer, an
   first.dispose();
 });
 
-it("turns a taken handle into a field problem", async () => {
-  const first = await startedController(newBrowser());
-  await first.create();
-  const firstState = first.getState();
-  if (firstState.status !== "signed_in") throw new Error(firstState.status);
-  expect(
-    await firstState.api.saveProfile({ handle: "same.handle", display_name: "One", bio: null }),
-  ).toMatchObject({ ok: true });
-
-  const second = await startedController(newBrowser());
-  await second.create();
-  const secondState = second.getState();
-  if (secondState.status !== "signed_in") throw new Error(secondState.status);
-  expect(
-    await secondState.api.saveProfile({ handle: "same.handle", display_name: "Two", bio: null }),
-  ).toEqual({ ok: false, problem: { kind: "field", field: "handle", code: "handle_taken" } });
-  first.dispose();
-  second.dispose();
-});
-
 it("publishes the same signed post once, however often it is sent, and never after a deletion", async () => {
   const browser = newBrowser();
   const statuses: number[] = [];

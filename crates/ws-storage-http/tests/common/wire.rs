@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use axum::Router;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
 use super::WAIT_LIMIT;
@@ -45,14 +45,6 @@ impl Server {
 
     pub async fn connect(&self) -> Conn {
         Conn::over(TcpStream::connect(self.addr).await.unwrap())
-    }
-
-    /// A connection with a small receive buffer, for a client that reads
-    /// slowly.
-    pub async fn connect_small(&self) -> Conn {
-        let socket = TcpSocket::new_v4().unwrap();
-        socket.set_recv_buffer_size(4096).unwrap();
-        Conn::over(socket.connect(self.addr).await.unwrap())
     }
 }
 

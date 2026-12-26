@@ -2,7 +2,7 @@
 //! account ends with it. `bins/ws-api/tests/organisation_accounts.rs` has the
 //! real accounts.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{Reply, Site, TestStanding, account, hex};

@@ -215,8 +215,7 @@ async fn an_earlier_removal_of_a_profile_names_the_handle_it_took(pool: PgPool) 
     .execute(&pool)
     .await
     .unwrap_or_else(|err| panic!("{err}"));
-    registry
-        .migrate(&pool)
+    ws_core::migrate(&pool, module, migrations)
         .await
         .unwrap_or_else(|err| panic!("{err}"));
 

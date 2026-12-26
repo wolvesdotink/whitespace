@@ -120,7 +120,12 @@ test("a person reports messages, and who sent them reads the warning and not who
   await expect(form.getByText(text("report.messagesGuess", { name }))).toBeVisible();
   await speak(page, "de-DE");
   await expect(form.getByText(text("report.messagesWhat", undefined, "de"))).toBeVisible();
-  await checkScreen(page, "report messages in German", shoot);
+  // The longer German words at 200 percent zoom.
+  const size = page.viewportSize() ?? { width: 390, height: 844 };
+  await page.setViewportSize({ width: 195, height: size.height });
+  await expectNoHorizontalOverflow(page, "report messages in German at 195");
+  await shoot(page, "report messages in German at 195");
+  await page.setViewportSize(size);
   await speak(page, "en-GB");
   await expect(boxes).toHaveCount(2);
   await tabTo(page, /I know where you live\./);

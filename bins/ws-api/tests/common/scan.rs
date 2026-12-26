@@ -85,23 +85,35 @@ pub async fn scan(
         }
     }
     let mut found = BTreeMap::new();
-    for (name, table, column) in columns {
+    // One query for each table: the columns of a table are next to each other.
+    for of_table in columns.chunk_by(|a, b| a.1 == b.1) {
+        let Some((name, table, _)) = of_table.first() else {
+            continue;
+        };
+        let values_of_row: Vec<String> = of_table
+            .iter()
+            .map(|(_, _, column)| {
+                let label = column.trim_matches('"').replace('\'', "''");
+                format!("('{label}', t.{column}::text)")
+            })
+            .collect();
         let sql = format!(
-            "SELECT coalesce(array_agg(DISTINCT n.name ORDER BY n.name), '{{}}')
-             FROM unnest($1::text[], $2::text[]) AS n (name, value)
-             WHERE EXISTS (SELECT 1 FROM {table} WHERE position(n.value IN {column}::text) > 0)"
+            "SELECT c.label, array_agg(DISTINCT n.name ORDER BY n.name)
+             FROM {table} AS t
+             CROSS JOIN LATERAL (VALUES {}) AS c (label, held)
+             JOIN unnest($1::text[], $2::text[]) AS n (name, value)
+               ON position(n.value IN c.held) > 0
+             GROUP BY c.label",
+            values_of_row.join(", ")
         );
-        let hits: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        let hits: Vec<(String, Vec<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
             .bind(&names)
             .bind(&values)
-            .fetch_one(pool)
+            .fetch_all(pool)
             .await
-            .unwrap_or_else(|err| panic!("{name}.{column}: {err}"));
-        if !hits.is_empty() {
-            found.insert(
-                format!("{name}.{}", column.trim_matches('"')),
-                hits.into_iter().collect(),
-            );
+            .unwrap_or_else(|err| panic!("{name}: {err}"));
+        for (column, needles) in hits {
+            found.insert(format!("{name}.{column}"), needles.into_iter().collect());
         }
     }
     found

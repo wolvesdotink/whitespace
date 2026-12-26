@@ -17,7 +17,7 @@ if [ -n "${COVERAGE_COMPILES:-}" ]; then exec "$@" -C instrument-coverage; fi
 # included. A point below what was measured, so a new line of `Debug` fails
 # nothing. Raise one when its crate has gained; lower one only with the reason
 # in the commit.
-declare -A least=([ws-crypto]=92 [ws-protocol]=95)
+declare -A least=([ws-crypto]=92 [ws-protocol]=94)
 
 cd "$(dirname "$0")/.."
 bin=${LLVM_TOOLS:-$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin}

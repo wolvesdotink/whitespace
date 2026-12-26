@@ -20,7 +20,7 @@ const NOTICE = {
 };
 const VERIFIED_AT = 1_800_000_000;
 
-test("an owner sets the notice, names the website and has it checked, and a stranger reads the page @desktop", async ({
+test("an owner sets the notice, names the website and has it checked, and a stranger reads the page", async ({
   page,
   context,
   newContext,

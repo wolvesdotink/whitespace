@@ -246,7 +246,7 @@ test("another account's posts show their images on its page and in the feed, eac
   );
 });
 
-test("a new account that follows nobody sees the image of its own post, and its menu @desktop", async ({
+test("a new account that follows nobody sees the image of its own post, and its menu", async ({
   page,
   stack,
   shoot,

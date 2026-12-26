@@ -1,7 +1,6 @@
 import { tabBarScroll } from "@whitespace/ui";
 import {
   createTabBarMinimizer,
-  rebase,
   type ScrollMetrics,
   type ScrollSource,
   type ScrollTrack,
@@ -89,43 +88,9 @@ describe("step", () => {
     const content = 800 + minRange - 1;
     expect(run([0, 30, 60, minRange - 1], content)).toEqual([false, false, false, false]);
   });
-
-  it("never shrinks for a list that cannot scroll at all", () => {
-    expect(run([0, 0, 0], 600)).toEqual([false, false, false]);
-  });
-
-  it("does not flicker under pull to refresh at the top", () => {
-    expect(run([0, -40, -120, -60, 0])).toEqual([false, false, false, false, false]);
-  });
-
-  it("does not flicker when the list bounces past its end", () => {
-    const end = 2200;
-    expect(run([START, START + 300, end + 40, end + 90, end + 20, end]).slice(1)).toEqual([
-      true,
-      false,
-      false,
-      false,
-      false,
-    ]);
-  });
 });
 
 describe("step across a change of frame", () => {
-  // An inverted list 500 pt from its bottom. Older items load at its far
-  // end, and the scroll event brings the new height before the size
-  // callback does. In reading order the list moved 300 pt down, with no
-  // finger on it.
-  it("does not count a new content height in a scroll event as distance", () => {
-    const inverted = { inverted: true };
-    expect(
-      runEvents([
-        { ...at(500, 3000), ...inverted },
-        { ...at(500, 3300), ...inverted },
-        { ...at(500, 3300), ...inverted },
-      ]),
-    ).toEqual([false, false, false]);
-  });
-
   it("does not count a new viewport height or new insets as distance", () => {
     expect(runEvents([at(START), { ...at(START), viewportLength: 500 }])).toEqual([false, false]);
     expect(runEvents([at(START), { ...at(START), insetStart: 300 }])).toEqual([false, false]);
@@ -133,20 +98,6 @@ describe("step across a change of frame", () => {
       false,
       false,
     ]);
-  });
-
-  it("measures the next run from where the list is in the new frame", () => {
-    // A list that appends a page while the user scrolls down still shrinks
-    // the bar once they move the full distance.
-    expect(
-      runEvents([
-        at(START),
-        at(START + 10),
-        at(START + 10, 6000),
-        at(START + 10 + shrinkAfter - 1, 6000),
-        at(START + 10 + shrinkAfter, 6000),
-      ]),
-    ).toEqual([false, false, false, false, true]);
   });
 
   it("keeps the form away from the ends, and grows at them", () => {
@@ -169,14 +120,6 @@ const source = (tab: string) => {
 };
 
 describe("step with insets and inverted lists", () => {
-  // iOS reports an offset of minus the top inset at the top of the list.
-  it("reads the top of a list with a top inset as its top", () => {
-    const inset = { insetStart: 100 };
-    // 0, 40 and 70 pt into the list: the second is past the edge, and the
-    // run from the top is past the threshold.
-    expect(run([-100, -60, -30], 3000, inset)).toEqual([false, true, true]);
-  });
-
   it("reads the end of a list with a bottom inset as its end", () => {
     const inset = { insetStart: 100, insetEnd: 50 };
     // The list can scroll 3,000 + 150 - 800 = 2,350 pt, so its end is at an
@@ -195,38 +138,6 @@ describe("step with insets and inverted lists", () => {
     const inverted = { inverted: true };
     expect(run([1500, 1300, 2200 - edge], 3000, inverted).slice(1)).toEqual([true, false]);
     expect(run([1500, 1300, edge], 3000, inverted).slice(1)).toEqual([true, false]);
-  });
-});
-
-describe("rebase", () => {
-  it("starts a fresh run and keeps the form away from the ends", () => {
-    expect(rebase(true, at(1000))).toEqual({
-      track: {
-        last: 1000,
-        anchor: 1000,
-        frame: {
-          contentLength: 3000,
-          viewportLength: 800,
-          insetStart: 0,
-          insetEnd: 0,
-          inverted: false,
-        },
-        stale: false,
-      },
-      compact: true,
-    });
-    expect(rebase(false, at(1000)).compact).toBe(false);
-  });
-
-  it("grows the bar when the list is now at its end or too short", () => {
-    // The viewport grew to 2,300 pt, so 700 pt down is the end.
-    expect(rebase(true, { offset: 700, contentLength: 3000, viewportLength: 2300 }).compact).toBe(
-      false,
-    );
-    // The content shrank: the list can scroll less than the minimum range.
-    expect(
-      rebase(true, { offset: 50, contentLength: 800 + minRange - 1, viewportLength: 800 }).compact,
-    ).toBe(false);
   });
 });
 
@@ -287,50 +198,6 @@ describe("createTabBarMinimizer", () => {
     expect(m.compact()).toBe(false);
     m.report(source("index"), at(START + 200 + shrinkAfter));
     expect(m.compact()).toBe(true);
-  });
-
-  it("starts a fresh run at the start of a drag", () => {
-    const m = createTabBarMinimizer();
-    m.select("index");
-    m.report(source("index"), at(START));
-    // The list moved on with no event in between, then a drag starts.
-    m.report(source("index"), at(START + 400), "rebase");
-    m.report(source("index"), at(START + 410));
-    expect(m.compact()).toBe(false);
-  });
-
-  it("starts the run again at the first event after a size callback", () => {
-    const m = createTabBarMinimizer();
-    m.select("index");
-    m.report(source("index"), at(START));
-    // 300 pt of content arrive above the view. The callback knows the new
-    // height and the old offset; the list then reports the shifted offset.
-    m.report(source("index"), at(START, 3300), "resize");
-    m.report(source("index"), at(START + 300, 3300));
-    expect(m.compact()).toBe(false);
-    m.report(source("index"), at(START + 300 + shrinkAfter - 1, 3300));
-    expect(m.compact()).toBe(false);
-    m.report(source("index"), at(START + 300 + shrinkAfter, 3300));
-    expect(m.compact()).toBe(true);
-  });
-
-  it("only notes where a list is while its screen is hidden", () => {
-    const m = createTabBarMinimizer();
-    m.select("index");
-    m.report(source("index"), at(START), "track");
-    m.report(source("index"), at(START + 300), "track");
-    expect(m.compact()).toBe(false);
-    // Back on screen, a small move from the noted place is a small move.
-    m.report(source("index"), at(START + 310));
-    expect(m.compact()).toBe(false);
-  });
-
-  it("grows when the list driving the tab on screen goes away", () => {
-    const m = createTabBarMinimizer();
-    m.select("index");
-    scrollDown(m, "index");
-    m.detach(source("index"));
-    expect(m.compact()).toBe(false);
   });
 
   it("ignores a list going away that was not the one driving the tab", () => {

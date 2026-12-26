@@ -9,7 +9,7 @@ import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 import { showScheme } from "../support/scheme";
 
-test("an empty ledger reads as no costs entered yet @desktop", async ({ page, shoot }) => {
+test("an empty ledger reads as no costs entered yet", async ({ page, shoot }) => {
   const sent = recordHubRequests(page);
   await openApp(page, "/platform-costs");
   await expect(page.getByRole("heading", { name: text("costs.title"), level: 1 })).toBeVisible();

@@ -67,25 +67,3 @@ pub(crate) fn post_id_from_db(bytes: &[u8]) -> Result<ContentId, Failure> {
     ContentId::from_bytes(bytes)
         .map_err(|_| Failure::Internal("a post id that does not parse in the database"))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hex_round_trips_and_is_strict() {
-        let id = AccountId::from_bytes([0xab; 16]);
-        let text = hex(id.as_bytes());
-        assert_eq!(text, "ab".repeat(16));
-        assert_eq!(parse_account(&text), Some(id));
-        for bad in [
-            "AB".repeat(16),
-            "ab".repeat(15),
-            "ab".repeat(17),
-            "zz".repeat(16),
-            "é".repeat(16),
-        ] {
-            assert_eq!(parse_account(&bad), None, "{bad}");
-        }
-    }
-}

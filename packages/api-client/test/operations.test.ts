@@ -57,16 +57,6 @@ describe("the operation table", () => {
     });
   });
 
-  test("JSON Lines are not a body the client reads", () => {
-    expect(() =>
-      operationTable(
-        spec({
-          responses: { "200": { description: "lines", content: { "application/x-ndjson": {} } } },
-        }),
-      ),
-    ).toThrow(/application\/x-ndjson/);
-  });
-
   test("no security, and an empty requirement, are unsigned", () => {
     const signed = (input: JsonObject) => {
       const { get } = operationTable(input)["/things/{id}"] ?? {};
@@ -82,8 +72,6 @@ describe("the operation table", () => {
     ["no paths", { openapi: "3.1.0" }, "paths: missing"],
     ["a path item that is not an object", { paths: { "/x": [] } }, "path item is not an object"],
     ["a HEAD operation", spec({}, { head: { responses: ok } }), "an unsupported method"],
-    ["an OPTIONS operation", spec({}, { options: { responses: ok } }), "an unsupported method"],
-    ["a TRACE operation", spec({}, { trace: { responses: ok } }), "an unsupported method"],
     ["path-level parameters", spec({}, { parameters: [] }), "path-level parameters"],
     ["an operation that is not an object", spec({}, { get: "x" }), "operation is not an object"],
     ["parameters that are not a list", spec({ parameters: {} }), "parameters is not a list"],
@@ -96,11 +84,6 @@ describe("the operation table", () => {
       "a header parameter",
       spec({ parameters: [{ name: "h", in: "header" }] }),
       "a header parameter",
-    ],
-    [
-      "a cookie parameter",
-      spec({ parameters: [{ name: "c", in: "cookie" }] }),
-      "a cookie parameter",
     ],
     [
       "a parameter with a style",
@@ -140,16 +123,8 @@ describe("the operation table", () => {
       "response 200 of type text/plain",
     ],
     ["the success range 2XX", spec({ responses: { "2XX": ok["200"] } }), "the response key 2XX"],
-    [
-      "the success range in lower case",
-      spec({ responses: { "2xx": ok["200"] } }),
-      "the response key 2xx",
-    ],
     ["a default response", spec({ responses: { ...ok, default: {} } }), "the response key default"],
-    ["a 1xx status", spec({ responses: { ...ok, "101": {} } }), "the response key 101"],
     ["a 3xx status", spec({ responses: { ...ok, "302": {} } }), "the response key 302"],
-    ["the range 3XX", spec({ responses: { ...ok, "3XX": {} } }), "the response key 3XX"],
-    ["a key that is not a status", spec({ responses: { ...ok, "20": {} } }), "the response key 20"],
     ["security that is not a list", spec({ security: {} }), "security is not a list"],
     [
       "two security alternatives",

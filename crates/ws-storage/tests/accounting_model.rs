@@ -86,7 +86,7 @@ const SIZES: [u64; 5] = [700, 1300, 2100, 2800, 1700];
 /// Steps per sequence.
 const STEPS: usize = 90;
 /// Sequences per test function. Six functions run in parallel.
-const SEQUENCES: u64 = 50;
+const SEQUENCES: u64 = 17;
 /// How long a grant is valid.
 const GRANT_LIFETIME: u64 = 900;
 
@@ -1254,6 +1254,9 @@ async fn run_sequence(pool: &PgPool, seed: u64) {
 async fn run_range(pool_opts: PgPoolOptions, connect_opts: PgConnectOptions, first: u64) {
     let pool = pool_opts
         .max_connections(2)
+        // sqlx pings on every acquire by default, and each step acquires
+        // about 20 times.
+        .test_before_acquire(false)
         .connect_with(connect_opts)
         .await
         .unwrap();

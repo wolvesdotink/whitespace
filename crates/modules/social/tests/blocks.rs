@@ -1,7 +1,7 @@
 //! Tests for the block routes: blocking, the effect on the graph, the
 //! list, lifting, convergence, deletion and export.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;
@@ -34,13 +34,6 @@ async fn a_block_ends_both_follows_and_moves_the_counts(pool: PgPool) {
     assert!(site.walk(moss, false, 50).await.is_empty());
     assert!(site.walk(moss, true, 50).await.is_empty());
     site.assert_counts_match_rows().await;
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_person_can_block_an_organisation(pool: PgPool) {
-    let site = Site::start(pool).await;
-    let blocked = site.block(account(1), ORGANISATION).await;
-    blocked.assert_status(StatusCode::CREATED);
 }
 
 #[sqlx::test(migrations = false)]

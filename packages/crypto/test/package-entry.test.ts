@@ -10,14 +10,14 @@ const packageDir = join(__dirname, "..");
 
 const script = `
 import { loadCrypto } from "@whitespace/crypto";
-const crypto = await loadCrypto();
+const [crypto, other] = await Promise.all([loadCrypto(), loadCrypto()]);
 const root = crypto.generateRootKey();
 const session = crypto.generateSession(new Uint8Array(16), root.verifyingKey);
 const header = session.signRequest(
   { method: "GET", path: "/profiles/me", rawQuery: "", body: new Uint8Array() },
   1800000000,
 );
-process.stdout.write(JSON.stringify({ length: header.length, same: (await loadCrypto()) === crypto }));
+process.stdout.write(JSON.stringify({ length: header.length, same: other === crypto && (await loadCrypto()) === crypto }));
 `;
 
 test("plain Node imports the package entry and signs", () => {

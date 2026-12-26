@@ -2,7 +2,7 @@
 //! an account follows, the band of its followers, and who stands behind a
 //! block.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

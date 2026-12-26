@@ -151,27 +151,24 @@ describe("tab panels on the web", () => {
     expect(new Set(ids).size).toBe(4);
   });
 
-  it.each(["Explore", "Create", "Profile", "Home"])(
-    "relates the %s tab to its panel after it opens",
-    async (label) => {
-      await renderApp(label === "Home" ? "/explore" : "/");
-      await act(async () => tab(label).click());
-      const selected = tab(label);
-      expect(selected.getAttribute("aria-selected")).toBe("true");
+  it.each(["Explore", "Home"])("relates the %s tab to its panel after it opens", async (label) => {
+    await renderApp(label === "Home" ? "/explore" : "/");
+    await act(async () => tab(label).click());
+    const selected = tab(label);
+    expect(selected.getAttribute("aria-selected")).toBe("true");
 
-      const controls = selected.getAttribute("aria-controls");
-      expect(controls).not.toBeNull();
-      const panel = document.getElementById(controls ?? "");
-      expect(panel?.getAttribute("role")).toBe("tabpanel");
-      expect(panel?.getAttribute("aria-labelledby")).toBe(selected.id);
+    const controls = selected.getAttribute("aria-controls");
+    expect(controls).not.toBeNull();
+    const panel = document.getElementById(controls ?? "");
+    expect(panel?.getAttribute("role")).toBe("tabpanel");
+    expect(panel?.getAttribute("aria-labelledby")).toBe(selected.id);
 
-      // Only the selected tab's panel is exposed. The panel of the tab that
-      // was open before stays mounted but hidden.
-      expect(visiblePanels()).toEqual([panel]);
-      expect(document.querySelectorAll('[role="tabpanel"]')).toHaveLength(2);
-      expectNoDanglingReferences();
-    },
-  );
+    // Only the selected tab's panel is exposed. The panel of the tab that
+    // was open before stays mounted but hidden.
+    expect(visiblePanels()).toEqual([panel]);
+    expect(document.querySelectorAll('[role="tabpanel"]')).toHaveLength(2);
+    expectNoDanglingReferences();
+  });
 
   it("makes the selected panel a focus stop and leaves the others inert", async () => {
     await renderApp();

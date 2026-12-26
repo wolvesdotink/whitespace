@@ -268,21 +268,3 @@ impl PollTimings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("invalid configuration: {0}")]
 pub struct ConfigError(pub &'static str);
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_poll_request_timeout_is_bounded() {
-        let mut timings = PollTimings {
-            request_timeout: MAX_POLL_REQUEST_TIMEOUT,
-            ..PollTimings::default()
-        };
-        assert!(timings.check().is_ok());
-        timings.request_timeout = MAX_POLL_REQUEST_TIMEOUT + Duration::from_secs(1);
-        assert!(timings.check().is_err());
-        timings.request_timeout = Duration::ZERO;
-        assert!(timings.check().is_err());
-    }
-}

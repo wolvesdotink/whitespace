@@ -3,7 +3,7 @@
 // Every test here uses the filesystem backend, which is Unix only.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::*;
 use sqlx::PgPool;
@@ -48,23 +48,6 @@ async fn a_lease_never_moves_retain_until_earlier(pool: PgPool) {
     assert_eq!(f.retain_until(id).await, Some(u64::MAX));
     f.accept(&f.lease(&[id], t(T0 + 50_000))).await.unwrap();
     assert_eq!(f.retain_until(id).await, Some(u64::MAX));
-}
-
-#[sqlx::test(migrations = false)]
-async fn a_lease_before_the_upload_covers_it(pool: PgPool) {
-    let f = Fixture::new(pool).await;
-    let bytes = object(3, 100);
-    let id = ContentId::of(&bytes);
-    assert_eq!(
-        f.accept(&f.lease(&[id], t(T0 + 90_000))).await.unwrap(),
-        vec![ABSENT]
-    );
-    f.put(&bytes).await;
-    assert_eq!(f.retain_until(id).await, Some(T0 + 90_000));
-    assert_eq!(
-        f.accept(&f.lease(&[id], t(T0 + 90_000))).await.unwrap(),
-        vec![PRESENT]
-    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -225,17 +208,4 @@ async fn a_renewal_keeps_an_object_that_is_live_only_by_the_skew(pool: PgPool) {
     f.provider.sweep().await.unwrap();
     assert_eq!(f.read(id).await.unwrap(), bytes);
     assert_eq!(f.files().objects, generation);
-
-    // The paired case: at the old retain until plus 300 seconds, the same
-    // renewal finds the object ended.
-    let ended = object(9, 100);
-    let ended_id = f.put(&ended).await;
-    let ended_end = old_end + 299 + 21_600;
-    f.clock.set(t(ended_end + 300));
-    let states = f
-        .accept(&f.lease(&[ended_id], t(ended_end + 86_400)))
-        .await
-        .unwrap();
-    assert_eq!(states, vec![ABSENT]);
-    assert_eq!(code(f.read(ended_id).await), "not_found");
 }

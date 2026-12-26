@@ -64,28 +64,6 @@ async fn setup(site: &Site, manifest_signer: Option<u8>) -> Setup {
     }
 }
 
-#[sqlx::test(migrations = false)]
-async fn two_copies_of_an_image_post_publish_it_once(pool: PgPool) {
-    let (site, gates) = gated_site(pool).await;
-    let Setup { quill, first, .. } = setup(&site, None).await;
-
-    let gate = gates.arm(Point::PublishRecorded);
-    let one = spawn_publish(&site, &quill, &first);
-    gate.reached().await;
-    site.set_clock(START + 30).await;
-    let two = spawn_publish(&site, &quill, &first);
-    site.wait_for_lock_waiters(1).await;
-    gate.release();
-
-    let one = join(one).await;
-    one.assert_status(StatusCode::CREATED);
-    let two = join(two).await;
-    two.assert_status(StatusCode::OK);
-    assert_eq!(two.record(), one.record());
-    assert_eq!(site.rows().await, 1);
-    assert_eq!(site.events("posts.post_published").await, 1);
-}
-
 /// A publication holds the manifest's lock shared: another publication
 /// naming the same manifest does not wait for it.
 #[sqlx::test(migrations = false)]

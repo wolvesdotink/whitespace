@@ -1,6 +1,7 @@
 // A test hub, the web build made for it, and the server that serves it:
 // with the hub's routes on the app's origin, or with the hub on its own.
 
+import { createServer } from "node:net";
 import { startHub, type TestHub, withHandlers } from "@whitespace/crypto/test-hub";
 import { buildExport } from "./export";
 import { serveApp } from "./server";
@@ -55,7 +56,47 @@ export interface StackOptions {
 }
 
 /**
- * Starts a hub, builds the export for its root key and serves it. Stopping
+ * The seed of the root key of every hub of the suite, an obvious test value.
+ * The app holds the key from its build, so with one key the hubs share the
+ * exports: with a new key each, `expo export` ran for every worker of every
+ * file with a hub of its own, one at a time, beside the running tests.
+ */
+const ROOT_SEED = Buffer.alloc(32, "whitespace browser suite").toString("base64url");
+
+/** Below the ports that systems hand out by themselves, which start at 32768 on Linux. */
+const PORTS = { from: 20_000, to: 32_000 };
+
+/** The first of `count` ports in a row that are free now, for `chosenPort`. */
+export async function freePorts(count: number): Promise<number> {
+  const start = PORTS.from + (process.pid % (PORTS.to - PORTS.from));
+  let free = 0;
+  for (let port = start; port < PORTS.to + count; port++) {
+    free = (await isFree(port)) ? free + 1 : 0;
+    if (free === count) return port - count + 1;
+  }
+  throw new Error(`Found no ${count} free ports in a row from ${start}.`);
+}
+
+function isFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = createServer();
+    server.once("error", () => resolve(false));
+    server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
+  });
+}
+
+/**
+ * The port of a hub that the page calls at its own address, which the build
+ * holds: one for each worker that runs at a time. Global setup chose them.
+ */
+function chosenPort(): string {
+  const { WS_E2E_HUB_PORTS: first, TEST_PARALLEL_INDEX: worker } = process.env;
+  return first === undefined ? "0" : `${Number(first) + Number(worker ?? 0)}`;
+}
+
+/**
+ * Starts a hub, takes the export for its root key and address, which is
+ * built if no stack before had the same, and serves it. Stopping
  * closes the server, then stops the hub and drops its database. If a step
  * fails, what already started stops before the error is thrown.
  */
@@ -68,8 +109,13 @@ export async function startStack(options: StackOptions = {}): Promise<Stack> {
         "README says under Build and test.",
     );
   }
+  const ownAddress = options.hubOrigin === "other" || options.hubOrigin === "named";
   const hub: TestHub = await startHub({
-    env: options.hubEnv ?? {},
+    env: {
+      WS_TEST_HUB_ROOT_SEED: ROOT_SEED,
+      ...(ownAddress && { WS_TEST_HUB_PORT: chosenPort() }),
+      ...options.hubEnv,
+    },
     ...(options.handlers === true && withHandlers),
   });
   try {

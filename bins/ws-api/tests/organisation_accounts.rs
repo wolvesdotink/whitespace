@@ -3,7 +3,7 @@
 //! and contests what a moderator decides about it. Then its money and that of a
 //! project: who sets it up, who reads it, and what a decision or a handover changes.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};

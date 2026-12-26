@@ -51,7 +51,7 @@ CI runs the whole `ws-crypto` test suite, vectors and property tests, in these b
 | `x86_64-unknown-linux-gnu` | `ubuntu-latest` | portable, `LIBCRUX_DISABLE_SIMD256=1` | `rust`, portable step |
 | `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm`, native | NEON | `crypto-aarch64` |
 | `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm`, native | portable, `LIBCRUX_DISABLE_SIMD128=1` | `crypto-aarch64` |
-| `wasm32-wasip1` | `ubuntu-latest`, in wasmtime | portable, the only one on wasm | `crypto-wasm` |
+| `wasm32-wasip1` | `ubuntu-latest`, in wasmtime | portable, the only one on wasm | `crypto-targets` |
 
 The known answers alone, without the property tests, also run for the targets of the phone apps, in the workflows that build those apps:
 

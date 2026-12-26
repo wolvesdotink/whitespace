@@ -1,7 +1,7 @@
 //! Suspensions with the real moderation, identity, posts, notifications and
 //! staff modules, behind the hub's middleware.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -41,11 +41,12 @@ impl Site {
         let start = now().as_secs();
         let clock = Arc::new(ManualClock::new(start));
         let keys = settings(certificates(start));
+        // Every module's schema, before the start migrates only some.
+        let registry = ok(ws_app::registry());
+        ok(common::template::migrate(&registry, &pool).await);
         let mut setup = ok(Setup::start_manual(pool.clone(), clock.clone(), keys).await);
         // Every module's routes: only the identity module's own read the
         // real time, which the clock shows until a test sets it.
-        let registry = ok(ws_app::registry());
-        ok(registry.migrate(&pool).await);
         setup.app = ok(ws_api::app(
             &registry,
             setup.state.clone(),

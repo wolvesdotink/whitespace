@@ -1,7 +1,7 @@
 //! What an admin, a member and an invited person see of an organisation's
 //! invitations and members, and what an erased account leaves.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{Site, TestBlockCheck, TestStanding, account, hex};

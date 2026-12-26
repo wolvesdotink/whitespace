@@ -2,7 +2,7 @@
 //! every module and hosted storage: what holds for a photo holds for the file
 //! and for everything the hub derived from it.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::devices::{hex, now, request};

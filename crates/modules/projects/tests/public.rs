@@ -1,6 +1,6 @@
 //! How a project goes public, who then reads it, and who may post in one.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

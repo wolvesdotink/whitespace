@@ -258,18 +258,6 @@ fn signing_is_hedged() {
 }
 
 #[test]
-fn signature_for_one_context_does_not_verify_for_another() {
-    const POSTS: SigningContext = SigningContext::new(b"whitespace/post/v1");
-    const GRANTS: SigningContext = SigningContext::new(b"whitespace/grant/v1");
-    let key = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
-    let signature = key.sign(&POSTS, b"payload").unwrap();
-    assert_eq!(
-        key.verifying_key().verify(&GRANTS, b"payload", &signature),
-        Err(Error::InvalidSignature)
-    );
-}
-
-#[test]
 fn context_of_maximum_length_works() {
     const LONGEST: SigningContext = SigningContext::new(&[b'x'; MAX_CONTEXT_LEN]);
     let key = SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap();

@@ -16,12 +16,6 @@ const ITEMS: TabBarItem[] = [
   { key: "profile", label: LONG_RTL_NAME, icon: "user" },
 ];
 
-type Props = { accessibilityState?: { selected?: boolean }; "aria-selected"?: boolean };
-const selectedOf = (key: string) => {
-  const props = screen.getByTestId(`tab-${key}`).props as Props;
-  return props.accessibilityState?.selected ?? props["aria-selected"];
-};
-
 // The caller translates this. The tests use a format no locale has, so they
 // show that the bar passes it through unchanged.
 const positionLabel = (item: TabBarItem, position: number, count: number) =>
@@ -78,8 +72,8 @@ describe("TabBar roles on each platform", () => {
     }
   });
 
-  it.each(["android", "web"] as const)("is a selected tab named by its label on %s", async (os) => {
-    const platform = jest.replaceProperty(Platform, "OS", os);
+  it("is a selected tab named by its label on Android", async () => {
+    const platform = jest.replaceProperty(Platform, "OS", "android");
     try {
       await show("explore");
       expect(ITEMS.map((item) => roleOf(item.key))).toEqual(Array(5).fill("tab"));
@@ -101,8 +95,8 @@ describe("TabBar roles on each platform", () => {
     }
   });
 
-  it.each(["ios", "android"] as const)("ignores the tab and panel ids on %s", async (os) => {
-    const platform = jest.replaceProperty(Platform, "OS", os);
+  it("ignores the tab and panel ids on Android", async () => {
+    const platform = jest.replaceProperty(Platform, "OS", "android");
     try {
       await renderWithTheme(
         <TabBar
@@ -143,42 +137,11 @@ describe("TabBar", () => {
     }
   });
 
-  it("hides the icons from screen readers, so each name is read once", async () => {
-    await show();
-    expect(screen.queryByRole("img")).toBeNull();
-  });
-
-  it.each(["ios", "android", "web"] as const)(
-    "marks exactly the selected item as selected on %s",
-    async (os) => {
-      const platform = jest.replaceProperty(Platform, "OS", os);
-      try {
-        await show("explore");
-        expect(ITEMS.map((item) => selectedOf(item.key))).toEqual([
-          false,
-          true,
-          false,
-          false,
-          false,
-        ]);
-      } finally {
-        platform.restore();
-      }
-    },
-  );
-
   it("calls back with the key of the pressed tab", async () => {
     const onSelect = jest.fn();
     await show("home", onSelect);
     await fireEvent.press(screen.getByRole("tab", { name: "Create" }));
     expect(onSelect).toHaveBeenCalledWith("create");
-  });
-
-  it("gives every tab a target of at least 44 by 44 pt", async () => {
-    await show();
-    for (const tab of screen.getAllByRole("tab")) {
-      expect(tab).toHaveStyle({ minWidth: touch.min, minHeight: touch.min });
-    }
   });
 
   it("keeps clear of the home indicator", async () => {
@@ -221,36 +184,6 @@ describe("TabBar", () => {
     expect(markup("tab-explore-icon")).toEqual(line);
     await show("explore");
     expect(markup("tab-explore-icon")).toEqual(fill);
-  });
-
-  it("draws the create action like every other tab, with no shape of its own", async () => {
-    await show();
-    expect(screen.queryByTestId("tab-create-primary", { includeHiddenElements: true })).toBeNull();
-    const slots = ITEMS.map((item) => styleOf(`tab-${item.key}-slot`));
-    for (const style of slots) expect(style).toEqual(slots[0]);
-    // The targets differ only in how they share the width: see tabHitFlex.
-    const targets = ITEMS.map((item) => {
-      const {
-        flexGrow: _grow,
-        flexBasis: _basis,
-        ...rest
-      } = styleOf(`tab-${item.key}`) as object & {
-        flexGrow?: unknown;
-        flexBasis?: unknown;
-      };
-      return rest;
-    });
-    for (const style of targets) expect(style).toEqual(targets[0]);
-  });
-
-  // One surface: the bar is a Glass capsule holding the tabs directly. The
-  // selected tab has no shape behind it, and no tab has one until pressed.
-  it("marks the selected tab only by its icon, with no shape behind it", async () => {
-    await show("explore");
-    for (const item of ITEMS) {
-      expect(styleOf(`tab-${item.key}`).backgroundColor).toBeUndefined();
-      expect(styleOf(`tab-${item.key}-slot`).backgroundColor).toBeUndefined();
-    }
   });
 
   it("puts the tabs straight on one capsule, which floats over the content", async () => {

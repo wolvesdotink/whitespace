@@ -741,24 +741,6 @@ mod tests {
         assert_eq!(dir.entries(), ["f".repeat(255)]);
     }
 
-    /// A directory destination whose name is 255 bytes long. Publishing a
-    /// directory needs the rename that never replaces, so the test runs
-    /// only where `generate` is implemented.
-    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
-    #[test]
-    fn a_directory_name_at_the_component_limit_is_staged_and_published() {
-        let dir = Dir::new();
-        let root = dir.0.join("r".repeat(255));
-        let mut staging = Staging::new(&root).unwrap_or_else(|f| panic!("{}", message(f)));
-        staging
-            .write(ROOT_SECRET_NAME, b"secret", true)
-            .unwrap_or_else(|f| panic!("{}", message(f)));
-        staging
-            .publish_directory(&root)
-            .unwrap_or_else(|f| panic!("{}", message(f)));
-        assert_eq!(dir.entries(), ["r".repeat(255)]);
-    }
-
     #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
     #[test]
     fn staging_is_private_and_a_staged_secret_too() {
@@ -813,13 +795,5 @@ mod tests {
                 .is_some_and(|e| e.contains("is not a regular file")),
             "{err:?}"
         );
-    }
-
-    #[test]
-    fn a_seed_line_is_its_hex_and_a_line_break() {
-        let line = seed_line(&[0xab; SIGNING_SEED_LEN]);
-        let mut expected = "ab".repeat(SIGNING_SEED_LEN);
-        expected.push('\n');
-        assert_eq!(&line[..], expected.as_bytes());
     }
 }

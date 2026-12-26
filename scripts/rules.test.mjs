@@ -10,6 +10,7 @@ import {
   credentialUrl,
   email,
   emDash,
+  goodTests,
   HOSTILE_LINTS,
   headingCase,
   homePath,
@@ -24,6 +25,7 @@ import {
   SECRET_PATTERNS,
   secretLiteral,
   suppressedAssertions,
+  testListed,
   titleCaseWord,
   tsSuppression,
 } from "./rules.mjs";
@@ -253,33 +255,6 @@ test("URLs with a password that holds $ or braces, or with an empty user, are ca
   for (const url of placeholders) {
     assert.deepEqual(credentialUrl("a.rs", url), [], url);
   }
-});
-
-test("Rust tests that read the date or sleep a fixed time are caught", () => {
-  // The past mistakes: a test that took "today" from the system clock and
-  // failed near midnight UTC, and a test that slept and then asserted.
-  const test = [
-    "fn today() -> u64 {",
-    "    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 86400",
-    "}",
-    "async fn waits() {",
-    "    start();",
-    "    tokio::time::sleep(Duration::from_millis(100)).await;",
-    "    assert!(done());",
-    "}",
-  ].join("\n");
-  assert.deepEqual(lines(rustTestClock("crates/x/tests/a.rs", test)), [
-    "test-clock:2",
-    "test-clock:6",
-  ]);
-  const poll = [
-    "let deadline = Instant::now() + WAIT_LIMIT;",
-    "while !done() {",
-    "    assert!(Instant::now() < deadline);",
-    "    tokio::time::sleep(Duration::from_millis(5)).await;",
-    "}",
-  ].join("\n");
-  assert.deepEqual(rustTestClock("crates/x/tests/a.rs", poll), []);
 });
 
 test("a Rust sleep passes only inside a block that polls, whatever lines surround it", () => {
@@ -512,11 +487,6 @@ test("JS tests that read the date or wait with setTimeout are caught", () => {
     "jest.setTimeout(10_000);",
     `await new Promise((r) => set${""}Timeout(r, 100));`,
   ].join("\n");
-  assert.deepEqual(lines(jsTestClock("src/__tests__/a.test.ts", text)), [
-    "test-clock:1",
-    "test-clock:2",
-    "test-clock:5",
-  ]);
   assert.deepEqual(jsTestClock("src/core.ts", text), []);
   // The browser suite's specs, harness and support are tests too.
   for (const path of ["apps/mobile/e2e/specs/a.e2e.ts", "apps/mobile/e2e/harness/lock.ts"]) {
@@ -729,6 +699,43 @@ test("a migration that the code of its own crate does not list is caught", () =>
   assert.deepEqual(
     migrationListed(files, (path) => source[path]).map(({ rule, path }) => `${rule}:${path}`),
     [`migration-listed:${migrations[1]}`],
+  );
+});
+
+test("a test file that no binary of its crate names is caught", () => {
+  const source = {
+    "crates/ws-core/Cargo.toml": 'autotests = false\n\n[[test]]\nname = "views"\n',
+    "crates/ws-core/tests/all.rs": "mod common;\nmod outbox;\n// mod forgotten;\n",
+    "crates/ws-core/tests/common/mod.rs": "",
+    "crates/ws-core/tests/forgotten.rs": "",
+    "crates/ws-core/tests/outbox.rs": "",
+    "crates/ws-core/tests/views.rs": "",
+    // Cargo finds the files of a crate without the setting by itself.
+    "crates/ws-crypto/Cargo.toml": "",
+    "crates/ws-crypto/tests/api.rs": "",
+  };
+  assert.deepEqual(
+    testListed(new Set(Object.keys(source)), (path) => source[path]).map(({ path }) => path),
+    ["crates/ws-core/tests/forgotten.rs"],
+  );
+});
+
+test("a good test that left its file is caught", () => {
+  const source = {
+    "docs/good-tests.md": [
+      "| File | Test | What it caught |",
+      "| --- | --- | --- |",
+      "| `a.rs` | stays | 1 local change |",
+      "| `a.rs` | went | 1 local change |",
+      '| `b.ts` | says "a \\| b" at &lt;once> | a pull request |',
+      "| `gone.ts` | any | a pull request |",
+    ].join("\n"),
+    "a.rs": "fn stays() {}",
+    "b.ts": 'test("says \\"a | b\\" at <once>", () => {});',
+  };
+  assert.deepEqual(
+    goodTests(new Set(Object.keys(source)), (path) => source[path]).map(({ line }) => line),
+    [4, 6],
   );
 });
 

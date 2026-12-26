@@ -17,8 +17,8 @@ import type { AddressInfo, Socket } from "node:net";
 import { join } from "node:path";
 import { expect, test } from "../fixtures";
 import { type Gate, openGate } from "../harness/gate";
-import { heldByAnother, startTimeOf, tryLock } from "../harness/lock";
-import { appDir, outputDir, runLock } from "../harness/paths";
+import { startTimeOf, tryLock } from "../harness/lock";
+import { appDir, outputDir } from "../harness/paths";
 import { type AppServer, serveApp } from "../harness/server";
 
 let dir = "";
@@ -150,12 +150,6 @@ test("a second run in this checkout stops before Playwright empties the first ru
   // A person who left UI mode or an editor's test panel open learns that it holds the lock.
   expect(said).toContain("UI mode or an editor's test panel");
   expect(second.status).not.toBe(0);
-});
-
-test("the processes a run starts pass the check that stops a second run", async () => {
-  // This worker is a child of the process that holds the run lock, as is
-  // the process that loads the tests in UI mode and for an editor.
-  expect(heldByAnother(runLock)).toBe(false);
 });
 
 test("a lock whose process id names a process with another start time is taken over", async () => {

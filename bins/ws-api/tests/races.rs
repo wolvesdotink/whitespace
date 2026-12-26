@@ -9,7 +9,7 @@
 //! its locks while an account deletion of the same account waits for
 //! them.
 
-mod common;
+use crate::common;
 
 use std::future::Future;
 use std::pin::Pin;

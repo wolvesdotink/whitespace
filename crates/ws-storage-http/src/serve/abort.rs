@@ -376,15 +376,6 @@ pub(crate) struct DownloadTicket {
     tail: Option<Tail>,
 }
 
-#[cfg(test)]
-impl DownloadTicket {
-    /// Ends the download as its end signal would. Returns whether that
-    /// closed the connection.
-    fn abort(&self) -> bool {
-        self.link.end_download(&self.cell)
-    }
-}
-
 impl Drop for DownloadTicket {
     fn drop(&mut self) {
         let Some(tail) = self.tail.take() else {

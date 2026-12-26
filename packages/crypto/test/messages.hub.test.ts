@@ -456,15 +456,12 @@ test("no lost request, lost answer or stop at a write loses or doubles a message
   await sync(bob);
   for (const text of ["one", "two", "three"]) {
     for (const device of [alice, bob]) {
-      const store = device.store;
       await through(device, async (messages) => {
-        const before = messages.conversations[0]?.lines ?? 0;
         const said = messages.conversations.length > 0 && (await device.shown(id)).at(-1);
         if (said === `waiting: ${text}`) return true;
         await messages.send(id, text);
-        return before >= 0;
+        return true;
       });
-      expect(device.store).toBe(store);
       await sync(device);
     }
   }

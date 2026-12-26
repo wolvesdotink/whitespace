@@ -308,25 +308,6 @@ mod tests {
         assert_eq!(fit(256, 5, 128), Some((128, 3)));
     }
 
-    #[test]
-    fn orientation_maps_are_bijections() {
-        let (w, h) = (5u32, 3u32);
-        for value in 1..=8 {
-            let o = Orientation::from_exif(value).unwrap();
-            let (sw, sh) = if o.swaps_axes() { (h, w) } else { (w, h) };
-            let mut seen = vec![false; (w * h) as usize];
-            for y in 0..h {
-                for x in 0..w {
-                    let (dx, dy) = o.display_position(x, y, w, h).unwrap();
-                    assert!(dx < sw && dy < sh, "{value}");
-                    let i = (dy * sw + dx) as usize;
-                    assert!(!seen[i], "{value}");
-                    seen[i] = true;
-                }
-            }
-        }
-    }
-
     /// A position outside the stored image has no place in the shown one:
     /// none of the orientations maps it to an edge.
     #[test]
@@ -340,19 +321,6 @@ mod tests {
             assert!(o.display_position(w - 1, h - 1, w, h).is_some(), "{value}");
             assert_eq!(o.display_position(0, 0, 0, 0), None, "{value}");
         }
-    }
-
-    #[test]
-    fn rotation_moves_the_corner() {
-        // A 2 by 1 image: red at the left, blue at the right.
-        let pixels = [255, 0, 0, 0, 0, 255];
-        let frame = Frame::new(2, 1, Layout::Rgb, &pixels).unwrap();
-        let out = downscale(&frame, Orientation::Rotate90, 128).unwrap();
-        // Turned clockwise, the image is 1 by 2 with red at the top.
-        assert_eq!((out.width, out.height), (1, 2));
-        assert_eq!(out.pixels, vec![[255, 0, 0, 255], [0, 0, 255, 255]]);
-        let out = downscale(&frame, Orientation::Rotate270, 128).unwrap();
-        assert_eq!(out.pixels, vec![[0, 0, 255, 255], [255, 0, 0, 255]]);
     }
 
     #[test]

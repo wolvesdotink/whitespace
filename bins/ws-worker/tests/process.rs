@@ -10,6 +10,18 @@ use std::time::{Duration, Instant};
 
 use sqlx::PgPool;
 
+#[path = "../../ws-api/tests/common/template.rs"]
+mod template;
+
+/// Gives the test's database the hub's schema, so that a test waits for no
+/// migration of the worker.
+async fn migrate(pool: &PgPool) {
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    template::migrate(&registry, pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+}
+
 /// Upper bound for any wait. Tests that pass never wait this long.
 const WAIT_LIMIT: Duration = Duration::from_secs(30);
 
@@ -181,6 +193,7 @@ async fn runs_until_sigterm_then_exits_cleanly(pool: PgPool) {
 /// lost, and the worker still stops when asked.
 #[sqlx::test(migrations = false)]
 async fn sigterm_after_the_reader_of_its_output_is_gone_exits_cleanly(pool: PgPool) {
+    migrate(&pool).await;
     let (reader, writer) = std::io::pipe().unwrap_or_else(|err| panic!("{err}"));
     let stdout = writer.try_clone().unwrap_or_else(|err| panic!("{err}"));
     let child = Command::new(env!("CARGO_BIN_EXE_ws-worker"))
@@ -262,6 +275,7 @@ fn assert_stopped_at_the_deadline(worker: &mut Worker) {
 
 #[sqlx::test(migrations = false)]
 async fn sigterm_while_the_database_stalls_a_round_still_exits(pool: PgPool) {
+    migrate(&pool).await;
     let mut worker = Worker::start_with(&database_url(&pool), &[SHORT_GRACE]);
     worker.wait_for_log("dispatcher started");
 
@@ -283,6 +297,7 @@ async fn sigterm_while_the_database_stalls_a_round_still_exits(pool: PgPool) {
 /// worker with a status other than 0 and a log line that names the task.
 #[sqlx::test(migrations = false)]
 async fn a_task_that_panics_or_returns_stops_the_worker_with_a_failure(pool: PgPool) {
+    migrate(&pool).await;
     for fault in ["panic", "return"] {
         let mut worker =
             Worker::start_with(&database_url(&pool), &[("WS_WORKER_TEST_FAULT", fault)]);
@@ -306,6 +321,7 @@ async fn a_task_that_panics_or_returns_stops_the_worker_with_a_failure(pool: PgP
 /// worker from exiting within its bound.
 #[sqlx::test(migrations = false)]
 async fn sigterm_with_a_task_that_never_returns_still_exits(pool: PgPool) {
+    migrate(&pool).await;
     let mut worker = Worker::start_with(
         &database_url(&pool),
         &[("WS_WORKER_TEST_FAULT", "hang"), SHORT_GRACE],

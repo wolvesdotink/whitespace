@@ -1,6 +1,6 @@
 //! Which public pages a reader with a pass is told of, by a search and by an id.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

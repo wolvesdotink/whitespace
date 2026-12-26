@@ -1,7 +1,7 @@
 //! The backups of messages, with a stand-in for the hosted provider. The index
 //! is one that no phrase opens: the hub reads its open part alone.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};

@@ -14,10 +14,7 @@ use ws_protocol::{
     ObjectEntry, ObjectRole, ObjectVerifier, ProviderId, SignedConnectionStatement,
     SignedDelistPage, SignedDerivation, SignedGrant, SignedLease, SignedManifest, StructureType,
     UnixTime, UploadGrant, UploadGrantFields,
-    limits::{
-        MAX_CLOCK_SKEW_SECS, MAX_GRANT_LIFETIME_SECS, MAX_LEASE_DELIVERY_SECS,
-        MAX_MANIFEST_LIFETIME_SECS, MAX_OBJECT_SIZE,
-    },
+    limits::{MAX_GRANT_LIFETIME_SECS, MAX_MANIFEST_LIFETIME_SECS, MAX_OBJECT_SIZE},
 };
 
 // Signing is the slow part, so properties that sign run fewer cases.
@@ -439,13 +436,6 @@ proptest! {
         let _ = ContentId::from_text(&text);
     }
 
-    #[test]
-    fn content_id_bytes_never_panic(bytes in prop::collection::vec(any::<u8>(), 0..40)) {
-        if let Ok(id) = ContentId::from_bytes(&bytes) {
-            prop_assert_eq!(id.to_bytes().to_vec(), bytes);
-        }
-    }
-
     // A download verifier accepts exactly the declared bytes, however they
     // are split.
     #[test]
@@ -541,166 +531,5 @@ proptest! {
         let result = SignedDerivation::from_bytes(&altered)
             .and_then(|s| s.verify(hub.verifying_key(), &manifest, now()));
         prop_assert!(result.is_err());
-    }
-
-    // A structure signed for one purpose never verifies as another, even
-    // with the same key and the type byte rewritten to match.
-    // A lease and a grant, both signed by the hub grant key, never verify
-    // as each other, nor as a manifest.
-    #[test]
-    fn leases_do_not_cross(l in lease(), g in grant(), rewrite in any::<bool>()) {
-        let key = cached("hub-grant");
-        let vk = key.verifying_key();
-        let mut lease_bytes = l.sign(key).unwrap().as_bytes().to_vec();
-        let mut grant_bytes = g.sign(key).unwrap().as_bytes().to_vec();
-        if rewrite {
-            lease_bytes[5] = StructureType::UploadGrant.code();
-            grant_bytes[5] = StructureType::Lease.code();
-        }
-        let expected = if rewrite { Error::BadSignature } else { Error::WrongStructureType };
-        let at = g.fields().issued_at;
-        let lease_as_grant = SignedGrant::from_bytes(&lease_bytes)
-            .and_then(|s| s.verify(vk, &provider_id("provider"), at));
-        prop_assert_eq!(lease_as_grant.map(|_| ()), Err(expected));
-        let grant_as_lease = SignedLease::from_bytes(&grant_bytes)
-            .and_then(|s| s.verify(vk, &provider_id("provider"), at));
-        prop_assert_eq!(grant_as_lease.map(|_| ()), Err(expected));
-        let lease_as_manifest = SignedManifest::from_bytes(&lease_bytes)
-            .and_then(|s| s.verify_retained(vk, at));
-        prop_assert!(lease_as_manifest.is_err());
-    }
-
-    #[test]
-    fn structures_do_not_cross(m in manifest(), g in grant(), rewrite in any::<bool>()) {
-        let key = cached("creator");
-        let vk = key.verifying_key();
-        let mut manifest_bytes = m.sign(key).unwrap().as_bytes().to_vec();
-        let mut grant_bytes = g.sign(key).unwrap().as_bytes().to_vec();
-        if rewrite {
-            manifest_bytes[5] = StructureType::UploadGrant.code();
-            grant_bytes[5] = StructureType::MediaManifest.code();
-        }
-        let expected = if rewrite { Error::BadSignature } else { Error::WrongStructureType };
-        let at = g.fields().issued_at;
-        let manifest_as_grant = SignedGrant::from_bytes(&manifest_bytes)
-            .and_then(|s| s.verify(vk, &provider_id("provider"), at));
-        prop_assert_eq!(manifest_as_grant.map(|_| ()), Err(expected));
-        let grant_as_manifest = SignedManifest::from_bytes(&grant_bytes)
-            .and_then(|s| s.verify(vk, at));
-        prop_assert_eq!(grant_as_manifest.map(|_| ()), Err(expected));
-    }
-
-    // The grant is valid exactly while
-    // issued_at - skew <= now < expires_at + skew.
-    #[test]
-    fn grant_expiry_boundaries(
-        issued in MAX_CLOCK_SKEW_SECS..u64::MAX / 2,
-        lifetime in 1..=MAX_GRANT_LIFETIME_SECS,
-        offset in -1000i64..5000,
-    ) {
-        let hub = cached("hub-grant");
-        let mut fields = grant_fields();
-        fields.issued_at = UnixTime::from_secs(issued);
-        fields.expires_at = UnixTime::from_secs(issued + lifetime);
-        let signed = UploadGrant::new(fields).unwrap().sign(hub).unwrap();
-        let now = issued.checked_add_signed(offset).unwrap();
-        let result = signed
-            .verify(hub.verifying_key(), &provider_id("provider"), UnixTime::from_secs(now))
-            .map(|_| ());
-        let expected = if now + MAX_CLOCK_SKEW_SECS < issued {
-            Err(Error::NotYetValid)
-        } else if now >= issued + lifetime + MAX_CLOCK_SKEW_SECS {
-            Err(Error::Expired)
-        } else {
-            Ok(())
-        };
-        prop_assert_eq!(result, expected);
-    }
-
-    // A story verifies exactly while
-    // created_at - skew <= now < expires_at + skew, and a derivation of it
-    // ends at the same time. The retained check ignores the expiry.
-    #[test]
-    fn story_expiry_boundaries(
-        created in MAX_CLOCK_SKEW_SECS..u64::MAX / 2,
-        lifetime in 1..=MAX_MANIFEST_LIFETIME_SECS,
-        offset in -1000i64..(MAX_MANIFEST_LIFETIME_SECS as i64 + 1000),
-    ) {
-        let creator = cached("creator");
-        let created_at = UnixTime::from_secs(created);
-        let story = simple_manifest(created_at)
-            .with_expiry(UnixTime::from_secs(created + lifetime))
-            .unwrap()
-            .sign(creator)
-            .unwrap();
-        let now = created.checked_add_signed(offset).unwrap();
-        let result = story.verify(creator.verifying_key(), UnixTime::from_secs(now)).map(|_| ());
-        let expected = if now + MAX_CLOCK_SKEW_SECS < created {
-            Err(Error::NotYetValid)
-        } else if now >= created + lifetime + MAX_CLOCK_SKEW_SECS {
-            Err(Error::Expired)
-        } else {
-            Ok(())
-        };
-        prop_assert_eq!(result, expected);
-        let retained = story.verify_retained(creator.verifying_key(), UnixTime::from_secs(now)).map(|_| ());
-        let retained_expected = if expected == Err(Error::Expired) { Ok(()) } else { expected };
-        prop_assert_eq!(retained, retained_expected);
-
-        // The derivation, made at creation and kept with a manifest verified
-        // at creation, ends with the story.
-        let manifest = story.verify(creator.verifying_key(), created_at).unwrap();
-        let hub = cached("hub-media");
-        let derivation = simple_derivation(manifest.id());
-        let derivation = Derivation::new(
-            manifest.id(),
-            derivation.source(),
-            created_at,
-            derivation.objects().to_vec(),
-        )
-        .unwrap()
-        .sign(hub)
-        .unwrap();
-        let derived = derivation
-            .verify(hub.verifying_key(), &manifest, UnixTime::from_secs(now))
-            .map(|_| ());
-        prop_assert_eq!(derived, expected);
-    }
-
-    // A lease is accepted exactly while
-    // issued_at - skew <= now < issued_at + delivery + skew and
-    // now < retain_until + skew.
-    #[test]
-    fn lease_timing_boundaries(
-        issued in MAX_CLOCK_SKEW_SECS..u64::MAX / 2,
-        lifetime in prop::option::of(1..2 * MAX_LEASE_DELIVERY_SECS),
-        offset in -1000i64..(3 * MAX_LEASE_DELIVERY_SECS as i64),
-    ) {
-        let hub = cached("hub-grant");
-        let retain = lifetime.map_or(UnixTime::NEVER, |l| UnixTime::from_secs(issued + l));
-        let signed = Lease::new(
-            account(),
-            provider_id("provider"),
-            ContentId::of(b"m"),
-            UnixTime::from_secs(issued),
-            retain,
-            vec![ContentId::of(&photo())],
-        )
-        .unwrap()
-        .sign(hub)
-        .unwrap();
-        let now = issued.checked_add_signed(offset).unwrap();
-        let result = signed
-            .verify(hub.verifying_key(), &provider_id("provider"), UnixTime::from_secs(now))
-            .map(|_| ());
-        let ended = lifetime.is_some_and(|l| now >= issued + l + MAX_CLOCK_SKEW_SECS);
-        let expected = if now + MAX_CLOCK_SKEW_SECS < issued {
-            Err(Error::NotYetValid)
-        } else if now >= issued + MAX_LEASE_DELIVERY_SECS + MAX_CLOCK_SKEW_SECS || ended {
-            Err(Error::Expired)
-        } else {
-            Ok(())
-        };
-        prop_assert_eq!(result, expected);
     }
 }

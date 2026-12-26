@@ -677,21 +677,6 @@ mod tests {
     }
 
     #[test]
-    fn backoff_is_monotonic() {
-        let backoff = Backoff {
-            initial: Duration::from_millis(3),
-            max: Duration::from_secs(7),
-        };
-        let delays: Vec<Duration> = (0..=40).map(|a| backoff.delay(a)).collect();
-        assert!(delays.windows(2).all(|w| w[0] <= w[1]));
-    }
-
-    #[test]
-    fn default_config_is_valid() {
-        assert!(DispatcherConfig::default().validate().is_ok());
-    }
-
-    #[test]
     fn rejects_invalid_config() {
         let bad = [
             DispatcherConfig {

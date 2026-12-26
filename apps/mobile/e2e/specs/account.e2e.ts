@@ -17,7 +17,7 @@ import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 import { stored } from "../support/storage";
 
-test("creating an account leads through recovery and the profile step to the tabs, and survives a reload @desktop", async ({
+test("creating an account leads through recovery and the profile step to the tabs, and survives a reload", async ({
   page,
   shoot,
 }) => {

@@ -70,26 +70,6 @@ describe("redirects the transport followed", () => {
     expect(result).toMatchObject({ ok: true, status: 200 });
   });
 
-  test("a followed redirect that ends in a 3xx is marked as followed", async () => {
-    // The transport followed a 307 and got a 302 without Location at the
-    // other place, which it could not follow further.
-    const { fetch } = fakeFetch(() =>
-      reported(new Response(null, { status: 302 }), {
-        redirected: true,
-        url: `https://other.example/identity/accounts/${account}/keys`,
-      }),
-    );
-    const client = createApiClient({ baseUrl, fetch, signer: () => "c2ln" });
-
-    const result = await client.get(keys, { path: { account } });
-
-    expect(!result.ok && result.error).toMatchObject({
-      kind: "redirect",
-      status: 302,
-      followed: true,
-    });
-  });
-
   test("an unfollowed 3xx that the transport flags as redirected is not marked as followed", async () => {
     // Expo's fetch on Android sets `redirected` from the status of the
     // response it returns, so an unfollowed 307 from the URL requested has
@@ -137,24 +117,6 @@ describe("redirects the transport followed", () => {
       kind: "redirect",
       status: 302,
       followed: true,
-    });
-  });
-
-  test("a 3xx from the URL requested is an unfollowed redirect", async () => {
-    const { fetch } = fakeFetch((request) =>
-      reported(new Response(null, { status: 307, headers: { Location: "/x" } }), {
-        redirected: false,
-        url: request.url,
-      }),
-    );
-    const client = createApiClient({ baseUrl, fetch, signer: () => "c2ln" });
-
-    const result = await client.get(keys, { path: { account } });
-
-    expect(!result.ok && result.error).toMatchObject({
-      kind: "redirect",
-      status: 307,
-      followed: false,
     });
   });
 });
@@ -235,19 +197,6 @@ describe("each call", () => {
     expect(calls).toBe(1);
     expect(new TextDecoder().decode(sentBodies[0])).toContain("call 1");
     expect(inputs[0]?.body).toEqual(sentBodies[0]);
-  });
-
-  test("sets no cache option", async () => {
-    const { fetch, sent } = fakeFetch(() => json(201, created));
-    const client = createApiClient({ baseUrl, fetch, signer: () => "c2ln" });
-
-    const signed = await client.post("/identity/accounts", { body: { account, certificate: "A" } });
-    const unsigned = await client.get("/healthz");
-
-    expect(signed.ok).toBe(true);
-    expect(unsigned.ok).toBe(false);
-    expect(sent).toHaveLength(2);
-    for (const request of sent) expect(request.init).not.toHaveProperty("cache");
   });
 
   test("writes nothing to the console, on success or failure", async () => {

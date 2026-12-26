@@ -2,9 +2,8 @@
 
 #![allow(dead_code, reason = "these tests use part of the shared helpers")]
 
-mod common;
-#[path = "../../../ws-core/tests/support/site.rs"]
-mod site;
+use crate::common;
+use crate::site;
 
 use std::sync::Arc;
 

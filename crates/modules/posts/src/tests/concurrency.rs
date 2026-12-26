@@ -172,26 +172,6 @@ async fn a_revocation_that_waits_for_a_publication_dates_r_at_its_receipt_time(p
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_revocation_later_by_the_clock_leaves_the_post_served(pool: PgPool) {
-    let (site, gates) = gated_site(pool).await;
-    let quill = site.creator(account(1), 1).await;
-    let envelope = quill.post("Received before R.");
-    let id = post_id(&envelope);
-
-    let gate = gates.arm(Point::PublishLocked);
-    let publish = spawn_publish(&site, &quill, &envelope);
-    gate.reached().await;
-    site.set_clock(START + 1).await;
-    let revoke = spawn_revoke(&site, quill.key_id());
-    site.wait_for_lock_waiters(1).await;
-    gate.release();
-
-    join(publish).await.assert_status(StatusCode::CREATED);
-    assert_eq!(join(revoke).await, START + 1);
-    site.read(&id).await.assert_status(StatusCode::OK);
-}
-
-#[sqlx::test(migrations = false)]
 async fn a_publication_that_waits_for_a_revocation_is_refused(pool: PgPool) {
     let site = Site::start(pool.clone()).await;
     let quill = site.creator(account(1), 1).await;

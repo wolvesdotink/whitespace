@@ -233,12 +233,12 @@ The likes an account's posts received are in its export. The author can read the
 - `tests/privacy.rs`: the two-world test of every route, and that reads store nothing.
 - `tests/registration.rs`: how the module registers routes and passes the router to the app.
 - `tests/outbox.rs`: one event per change, none for a request that changes nothing or is refused.
-- `tests/deletion.rs`: what a deleted account looks like before and after its handler, the handler across several batches, and the export with its page edge.
+- `tests/deletion.rs`: what a deleted account looks like before and after its handler, and the export with its page edge.
 - `src/tests/deletion.rs`: a follow in flight at the deletion, writes that wait for the deletion, two erasures at once, and a handler stopped between batches.
 - `tests/blocks.rs`: what a block does to the follows and the counts, the blocker's list, lifting, both twice, the deletion of an account that blocks and is blocked, the export and the events.
 - `tests/pages.rs`: follows of organisations and projects while their pages are public and while they are not, and who reads how many follow one.
 - `tests/graph.rs`: the traits other modules ask, `FollowGraph` and `BlockCheck`.
-- `src/tests/concurrency.rs`: the limit under concurrent follows, opposite follows and removals without deadlock, counts equal to rows after a concurrent mix, an event that commits with its change or not at all, and a follow in flight at a block that never stands beside it.
+- `src/tests/concurrency.rs`: the limit under concurrent follows, opposite follows without deadlock, counts equal to rows after a concurrent mix, an event that commits with its change or not at all, and a follow in flight at a block that never stands beside it.
 - `bins/ws-api/tests/social.rs`: the routes with real signatures, including the signed query and a path that is not UTF-8, which gets `malformed` only after the signature check.
 - `tests/likes.rs`: liking and taking back twice, every refusal, a page of posts in one request, the author's walk with likes that come and go, a stranger and a liker who is not the author, a deleted post with more likes than one batch, a deleted liker and a deleted author, the export of both kinds across their pages, and every order of up to four like and unlike calls of two accounts, each ending in the state of each account's last call.
 - `src/tests/likes.rs`: two likes at once, a like against an unlike in both orders, a like in flight when its post, its author or its liker is deleted, a like that waits for its post's deletion, and the removal of a post's likes committing each batch.

@@ -1,7 +1,7 @@
 //! Account deletion and the account export through the routes: section
 //! 9.5 of the identity protocol and the identity section of the bundle.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

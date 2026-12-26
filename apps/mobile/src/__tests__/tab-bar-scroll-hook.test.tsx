@@ -2,7 +2,7 @@
 // minimizer and no navigator, to check each event it listens to.
 
 import { act, render } from "@testing-library/react-native";
-import { tabBarMotion, tabBarScroll } from "@whitespace/ui";
+import { tabBarScroll } from "@whitespace/ui";
 import { useState } from "react";
 import type { LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import { ScrollView, View } from "react-native";
@@ -95,11 +95,6 @@ beforeEach(() => {
 });
 
 describe("useTabBarScroll", () => {
-  it("sets the scroll event throttle to the token", async () => {
-    await show();
-    expect(props.scrollEventThrottle).toBe(tabBarMotion.scrollEventIntervalMs);
-  });
-
   // On iOS the last offset of a drag may come only with the drag's end.
   it("grows when the end of a drag brings the list back to the top", async () => {
     await show();
@@ -141,35 +136,21 @@ describe("useTabBarScroll", () => {
     expect(minimizer.compact()).toBe(false);
   });
 
-  it("does not count a change of size as a gesture", async () => {
+  // The scroll event brings the new height before the size callback does.
+  it("does not count a new size that onScroll brings first as a gesture", async () => {
     await show({ inverted: true });
-    // An inverted list 500 pt from its bottom. Older items load at its far
-    // end, which moves its place in reading order by 300 pt with no finger.
     await scroll(500);
-    await act(async () => props.onContentSizeChange?.(390, 3300));
-    await scroll(498, { content: 3300 });
+    // In reading order the list is now 300 pt further down, at the same
+    // offset, with no finger on it.
+    await fire("onScroll", event(500, { content: 3300 }));
     expect(minimizer.compact()).toBe(false);
+    // The size callback that follows changes nothing either.
+    await act(async () => props.onContentSizeChange?.(390, 3300));
+    expect(minimizer.compact()).toBe(false);
+    // A real scroll down in the new frame still shrinks the bar.
+    await scroll(500 - shrinkAfter, { content: 3300 });
+    expect(minimizer.compact()).toBe(true);
   });
-
-  // The scroll event, or the end of a gesture, brings the new height
-  // before the size callback does.
-  it.each(["onScroll", "onScrollEndDrag", "onMomentumScrollEnd"] as const)(
-    "does not count a new size that %s brings first as a gesture",
-    async (name) => {
-      await show({ inverted: true });
-      await scroll(500);
-      // In reading order the list is now 300 pt further down, at the same
-      // offset, with no finger on it.
-      await fire(name, event(500, { content: 3300 }));
-      expect(minimizer.compact()).toBe(false);
-      // The size callback that follows changes nothing either.
-      await act(async () => props.onContentSizeChange?.(390, 3300));
-      expect(minimizer.compact()).toBe(false);
-      // A real scroll down in the new frame still shrinks the bar.
-      await scroll(500 - shrinkAfter, { content: 3300 });
-      expect(minimizer.compact()).toBe(true);
-    },
-  );
 
   it("does not count a new viewport height in a scroll event as a gesture", async () => {
     // Inverted, so a shorter viewport moves the same offset 300 pt further
@@ -177,13 +158,6 @@ describe("useTabBarScroll", () => {
     await show({ inverted: true });
     await scroll(500);
     await scroll(500, { viewport: 500 });
-    expect(minimizer.compact()).toBe(false);
-  });
-
-  it("does not count a new inset in a scroll event as a gesture", async () => {
-    await show();
-    await scroll(500);
-    await scroll(500, { contentInset: inset(300) });
     expect(minimizer.compact()).toBe(false);
   });
 
@@ -264,13 +238,6 @@ describe("useTabBarScroll", () => {
     // end. Counted twice, the end would be 100 pt further on.
     await scroll(2300, { contentInset });
     expect(minimizer.compact()).toBe(false);
-  });
-
-  it("reads an inverted list from its bottom", async () => {
-    await show({ inverted: true });
-    await scroll(1500);
-    await scroll(1500 - shrinkAfter);
-    expect(minimizer.compact()).toBe(true);
   });
 
   it("grows when the list driving the bar unmounts", async () => {

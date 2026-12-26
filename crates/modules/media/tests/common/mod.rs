@@ -41,7 +41,6 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt;
-use utoipa::openapi::OpenApi;
 use ws_core::{
     AppState, Caller, DeviceKeyRecord, KeyDirectory, LookupError, LookupFuture, ManifestUse,
     ModuleRegistry, Problem, RequestVerifier, UnverifiedRequest, VerifyFuture,
@@ -879,9 +878,6 @@ pub struct Site {
     pub pool: PgPool,
     pub state: AppState,
     pub storage: Arc<FakeStorage>,
-    /// The API description of the module's routes, as the registry builds
-    /// it: the paths start with `/media`.
-    pub openapi: OpenApi,
 }
 
 impl Site {
@@ -977,13 +973,12 @@ impl Site {
         if let Some(hosted) = hosted {
             state = state.with_extension(hosted);
         }
-        let (router, openapi) = registry.router().split_for_parts();
+        let (router, _) = registry.router().split_for_parts();
         Self {
             router: router.with_state(state.clone()),
             pool,
             state,
             storage,
-            openapi,
         }
     }
 

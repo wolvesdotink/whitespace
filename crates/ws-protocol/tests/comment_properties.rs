@@ -10,9 +10,7 @@ use proptest::prelude::*;
 use proptest::sample::Index;
 use support::*;
 use ws_crypto::SigningKey;
-use ws_protocol::comment::{
-    Comment, CommentRecord, PublishedComment, SignedComment, SignedCommentRecord,
-};
+use ws_protocol::comment::{Comment, CommentRecord, SignedComment, SignedCommentRecord};
 use ws_protocol::post::{DirectoryAnswers, KeyStatus, LanguageTag, is_refused_code_point};
 use ws_protocol::{AccountId, ContentId, Error, Extension, StructureType, UnixTime};
 
@@ -88,15 +86,6 @@ fn check(bytes: &[u8], account: &AccountId, now: UnixTime) -> Result<Comment, Er
         .map(|v| v.contents().clone())
 }
 
-/// A record of the signed comment `bytes`, received at now.
-fn record_of(bytes: &[u8], c: &Comment) -> Vec<u8> {
-    CommentRecord::new(ContentId::of(bytes), c.post(), c.account(), now())
-        .sign(hub_media())
-        .unwrap()
-        .as_bytes()
-        .to_vec()
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(SIGNING_CASES))]
 
@@ -110,26 +99,6 @@ proptest! {
         let i = index.index(flipped.len());
         flipped[i] ^= 1 << bit;
         prop_assert!(check(&flipped, &c.account(), now()).is_err());
-    }
-
-    #[test]
-    fn a_published_comment_verifies_only_under_its_own_post(
-        c in comment(), other in any::<[u8; 8]>(),
-    ) {
-        let signed = c.sign(creator()).unwrap();
-        let record = record_of(signed.as_bytes(), &c);
-        let directory = directory_for(c.account());
-        let shown = PublishedComment::verify_bytes(
-            &record, signed.as_bytes(), &directory, Some(&c.post()), now(),
-        ).unwrap();
-        prop_assert_eq!(shown.comment().contents(), &c);
-        let other = ContentId::of(&other);
-        prop_assume!(other != c.post());
-        prop_assert_eq!(
-            PublishedComment::verify_bytes(&record, signed.as_bytes(), &directory, Some(&other), now())
-                .unwrap_err(),
-            Error::PublicationMismatch
-        );
     }
 
     #[test]

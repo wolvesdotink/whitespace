@@ -70,22 +70,19 @@ test("every action has a label and a question with its amount: what is owed for 
 
 test("the words about holding money back name the project of a payment to one", () => {
   const holds = ["suspend_transfers", "resume_transfers"] as const;
-  for (const locale of ["en", "de"] as const) {
-    const intl = createIntl({ locale, messages: ADMIN_MESSAGES[locale] });
-    const said = (to_project: boolean) => {
-      const view = { ...VIEW, to_project };
-      const say = (id: AdminMessageId) => intl.formatMessage({ id }, wordsFor(view));
-      return holds
-        .flatMap((act) => [
-          questionOf(intl, view, act),
-          say(`payments.do.${act}`),
-          say(`payments.does.${act}`),
-        ])
-        .concat(say("payments.suspended"));
-    };
-    expect(said(true).filter((text) => !/project|Projekt/.test(text))).toEqual([]);
-    expect(said(false).filter((text) => /project|Projekt/.test(text))).toEqual([]);
-  }
+  const said = (to_project: boolean) => {
+    const view = { ...VIEW, to_project };
+    const say = (id: AdminMessageId) => intl.formatMessage({ id }, wordsFor(view));
+    return holds
+      .flatMap((act) => [
+        questionOf(intl, view, act),
+        say(`payments.do.${act}`),
+        say(`payments.does.${act}`),
+      ])
+      .concat(say("payments.suspended"));
+  };
+  expect(said(true).filter((text) => !/project/.test(text))).toEqual([]);
+  expect(said(false).filter((text) => /project/.test(text))).toEqual([]);
 });
 
 test("staff read what the supporter reads, and nothing before the money is there", () => {

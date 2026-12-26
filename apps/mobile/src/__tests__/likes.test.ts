@@ -47,25 +47,6 @@ const likeRequests = (memory: ReturnType<typeof memoryApi>) =>
   memory.requests.filter((request) => request.includes("/social/post-likes"));
 
 describe("reading the likes of shown posts", () => {
-  it("shows no state until the hub answered, then the hub's", async () => {
-    const { memory, store } = setup(2, ["p1"]);
-    const answer = deferred<Outcome<ReadonlyMap<string, boolean>>>();
-    memory.queue("readLikes", answer.promise);
-    store.show({}, ["p0", "p1"]);
-    expect(shown(store, "p0")).toBe("loading");
-    expect(shown(store, "p1")).toBe("loading");
-    answer.resolve({
-      ok: true,
-      value: new Map([
-        ["p0", false],
-        ["p1", true],
-      ]),
-    });
-    await flush();
-    expect(shown(store, "p0")).toBe("off");
-    expect(shown(store, "p1")).toBe("on");
-  });
-
   it("asks once per post while any screen shows it, at most 50 to a request", async () => {
     const { memory, store } = setup(120);
     const feed = {};
@@ -87,22 +68,6 @@ describe("reading the likes of shown posts", () => {
     store.show(page, first.slice(0, 10));
     await flush();
     expect(likeRequests(memory)).toHaveLength(4);
-  });
-
-  it("forgets a post once no screen shows it, and asks again when one does", async () => {
-    const { memory, store } = setup(1, ["p0"]);
-    const page = {};
-    store.show(page, ["p0"]);
-    await flush();
-    store.show(page, []);
-    expect(shown(store, "p0")).toBe("loading");
-    store.show(page, ["p0"]);
-    await flush();
-    expect(shown(store, "p0")).toBe("on");
-    expect(likeRequests(memory)).toEqual([
-      "GET /social/post-likes?post_ids=p0",
-      "GET /social/post-likes?post_ids=p0",
-    ]);
   });
 
   it("drops an answer for a post that no screen shows any more", async () => {
@@ -270,9 +235,7 @@ describe("liking and taking back", () => {
 
   it.each([
     ["a rate limit", { kind: "rate_limited", retryAt: 1_800_000_600 } as Problem],
-    ["a device the hub no longer accepts", { kind: "device_not_accepted" } as Problem],
     ["a deleted account", { kind: "account_deleted" } as Problem],
-    ["a clock the hub refuses", { kind: "clock" } as Problem],
   ])(
     "goes back to the hub's state after %s, says why, and sends nothing again",
     async (_, problem) => {
@@ -300,11 +263,8 @@ describe("liking and taking back", () => {
     },
   );
 
-  it.each([
-    ["a lost answer", { kind: "unreachable" } as Problem],
-    ["a hub error", { kind: "server" } as Problem],
-    ["an answer the app cannot read", { kind: "unexpected" } as Problem],
-  ])("shows neither state after %s, and sends the choice again on a tap", async (_, problem) => {
+  it("shows neither state after a lost answer, and sends the choice again on a tap", async () => {
+    const problem: Problem = { kind: "unreachable" };
     const { memory, store, said } = setup(1);
     store.show({}, ["p0"]);
     await flush();

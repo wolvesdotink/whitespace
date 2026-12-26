@@ -1,7 +1,7 @@
 //! The sealed state of a device: groups that outlive the process, writes
 //! that happen entirely or not at all, and secrets that go.
 
-mod support;
+use crate::support;
 
 use std::cell::RefCell;
 use std::rc::Rc;

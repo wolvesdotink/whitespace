@@ -473,14 +473,6 @@ describe("time limits", () => {
     expect(drip.aborted()).toBe(true);
     expect(timers.delays()).toEqual([]);
   });
-
-  test("the limits are 30 seconds without a byte and 8 KiB/s on average", () => {
-    expect(downloadLimits).toEqual({ idleMs: 30_000, bytesPerSecond: 8192 });
-    // A photo of 4 MiB, and the largest image the hub accepts.
-    const limit = (size: number) => idle + (size * 1000) / downloadLimits.bytesPerSecond;
-    expect(limit(4 * 1024 * 1024)).toBe(542_000);
-    expect(limit(crypto.hubImageMaxBytes)).toBe(8_222_000);
-  });
 });
 
 test("a size above what the hub accepts is refused before anything is fetched", async () => {

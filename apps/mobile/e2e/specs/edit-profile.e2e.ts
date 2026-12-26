@@ -8,7 +8,7 @@ import {
 } from "../support/app";
 import { text } from "../support/messages";
 
-test("editing the profile shows the hub's refusal of a taken handle at the field, then saves @desktop", async ({
+test("editing the profile shows the hub's refusal of a taken handle at the field, then saves", async ({
   page,
   newContext,
   shoot,

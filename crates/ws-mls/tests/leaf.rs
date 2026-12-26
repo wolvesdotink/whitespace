@@ -1,6 +1,6 @@
 //! Which leaves a verifier accepts (messaging section 5.3).
 
-mod support;
+use crate::support;
 
 use openmls::prelude::*;
 use support::{CertifiedClient, NOW, account, lookup_for};

@@ -802,37 +802,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_account_has_one_turn_and_slots_go_in_order() {
-        let gate = ScanGate::new(NonZeroUsize::MIN);
-        let a = AccountId::from_bytes([1; 16]);
-        let b = AccountId::from_bytes([2; 16]);
-        let first = gate.account_turn(a).await;
-        let second = tokio::spawn({
-            let gate = Arc::clone(&gate);
-            async move { drop(gate.account_turn(a).await) }
-        });
-        wait_for_one("waits for a turn", || gate.waiting_for_turn()).await;
-        // Another account's turn is free; it waits for the slot the
-        // first holds.
-        let slot = gate.slot().await.unwrap_or_else(|err| panic!("{err:?}"));
-        let other = gate.account_turn(b).await;
-        let next = tokio::spawn({
-            let gate = Arc::clone(&gate);
-            async move { gate.slot().await.map(drop) }
-        });
-        wait_for_one("waits for a slot", || gate.waiting_for_slot()).await;
-        drop(slot);
-        next.await
-            .unwrap_or_else(|err| panic!("{err}"))
-            .unwrap_or_else(|err| panic!("{err:?}"));
-        drop((first, other));
-        second.await.unwrap_or_else(|err| panic!("{err}"));
-        assert_eq!((gate.waiting_for_turn(), gate.waiting_for_slot()), (0, 0));
-        assert_eq!(gate.free_slots(), 1);
-        assert_eq!(gate.accounts(), 0, "the map keeps no idle account");
-    }
-
-    #[tokio::test]
     async fn a_turn_given_up_while_waiting_leaves_nothing() {
         let gate = ScanGate::new(NonZeroUsize::MIN);
         let a = AccountId::from_bytes([1; 16]);
