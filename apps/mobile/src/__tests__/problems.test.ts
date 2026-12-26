@@ -89,6 +89,11 @@ it("reads a refusal of an invitation only from a 403", async () => {
   expect(await refusal(409, "invitation_over")).toEqual({ kind: "refused" });
 });
 
+it("says that an account shows what it publishes only to people who are signed in", async () => {
+  const found = await refusal(401, "sign_in_required");
+  expect(sentence(found)).toBe(MESSAGES.en["problem.signInRequired"]);
+});
+
 it("says that the account is closed", async () => {
   const found = await refusal(403, "account_closed", "signed");
   expect(sentence(found)).toBe(MESSAGES.en["problem.accountClosed"]);
@@ -151,12 +156,17 @@ describe("commenting", () => {
   ])("reads the hub's %i %s to a comment", async (status, code, expected) => {
     const found = await refusal(status, code, "comment");
     expect(found).toEqual(expected);
+    expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
   });
 });
 
 describe("publishing a story", () => {
   it.each<[number, string, Problem]>([
-    [422, "too_long", { kind: "story_text", code: "too_long" }],
+    ...POST_TEXT_CODES.map((code): [number, string, Problem] => [
+      422,
+      code,
+      { kind: "story_text", code },
+    ]),
     [422, "expired", { kind: "story_stale" }],
     [422, "not_yet_valid", { kind: "story_stale" }],
     [401, "expired", { kind: "clock" }],
@@ -172,6 +182,7 @@ describe("publishing a story", () => {
   ])("reads the hub's %i %s to a story", async (status, code, expected) => {
     const found = await refusal(status, code, "story");
     expect(found).toEqual(expected);
+    expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
   });
 });
 
@@ -235,6 +246,7 @@ describe("complaining", () => {
     async (status, code, pointer, expected) => {
       const found = await refusal(status, code, "complaint", pointer);
       expect(found).toEqual(expected);
+      expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
     },
   );
 
@@ -266,6 +278,7 @@ describe("reporting", () => {
   ])("reads the hub's %i %s (pointer %s) to a report", async (status, code, pointer, expected) => {
     const found = await refusal(status, code, "report", pointer);
     expect(found).toEqual(expected);
+    expect(MESSAGES.de[messageOf(found).id]).not.toBe(sentence(found));
   });
 });
 

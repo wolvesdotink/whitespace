@@ -1073,6 +1073,25 @@ mod tests {
                 (ClientKey::V6Net48(0x2001_0db8_0001), V6_48_FACTOR),
             ]
         );
+        // Every key of the group has the /48 as its widest.
+        for (group, _) in groups {
+            assert_eq!(group.widest(), ClientKey::V6Net48(0x2001_0db8_0001));
+        }
+        // Another /56 of the same /48 shares only the /48.
+        let other: Vec<_> = ClientKey::of(ip("2001:db8:1:3ff::1"))
+            .with_groups()
+            .collect();
+        assert_ne!(other[1], (ClientKey::V6Net56(0x20_010d_b800_0102), 4));
+        assert_eq!(other[2], (ClientKey::V6Net48(0x2001_0db8_0001), 16));
+        // IPv4 and the shared keys count alone.
+        for key in [
+            ClientKey::of(ip("192.0.2.1")),
+            ClientKey::Unparsed,
+            ClientKey::Unknown,
+        ] {
+            assert_eq!(key.with_groups().collect::<Vec<_>>(), [(key, 1)]);
+            assert_eq!(key.widest(), key);
+        }
     }
 
     fn limiter(limits: RateLimits) -> (RateLimiter, ManualClock) {

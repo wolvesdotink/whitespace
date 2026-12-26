@@ -395,6 +395,12 @@ mod tests {
     }
 
     #[test]
+    fn a_text_over_the_byte_limit_is_not_read() {
+        let long = vec![b'a'; MAX_TEXT_LEN + 1];
+        assert_eq!(read_text(&long), Err(Error::OverLimit));
+    }
+
+    #[test]
     fn publish_rule_accepts_ordinary_text_and_counts_clusters() {
         for (text, clusters) in [
             ("Morning light on the lake.", 26),

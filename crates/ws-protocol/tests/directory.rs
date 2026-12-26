@@ -1371,6 +1371,8 @@ fn a_malformed_evidence_record_is_refused() {
         evidence_record(0, None, &answer),
         evidence_record(PROOF | 0x08, None, &answer),
         [&b"wsev\x06"[..], &bound, &answer].concat(),
+        // The bound record of the format before roles.
+        [&b"wsrb"[..], &bound, &answer].concat(),
     ];
     for bytes in cases {
         let mut state = state();
