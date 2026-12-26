@@ -1018,6 +1018,30 @@ export function testListed(files, read) {
   return findings;
 }
 
+/**
+ * docs/good-tests.md names the tests that caught a mistake. A row whose file
+ * no longer holds the test means that one was deleted or renamed unseen.
+ */
+export function goodTests(files, read) {
+  const path = "docs/good-tests.md";
+  const findings = [];
+  for (const [i, line] of (read(path) ?? "").split("\n").entries()) {
+    const row = /^\| `([^`]+)` \| (.+) \| [^|]+ \|$/.exec(line);
+    if (row === null) continue;
+    const name = row[2].replaceAll("\\|", "|").replaceAll("&lt;", "<");
+    const text = files.has(row[1]) ? read(row[1]) : "";
+    // A title in a string literal has its quotes escaped.
+    if (text.includes(name) || text.includes(JSON.stringify(name).slice(1, -1))) continue;
+    findings.push({
+      rule: "good-test",
+      path,
+      line: i + 1,
+      message: `${row[1]} no longer holds "${name}", which caught a mistake: bring it back, or change this row and say why in the pull request`,
+    });
+  }
+  return findings;
+}
+
 /** The rules that look at one file at a time. */
 export const FILE_RULES = [
   emDash,

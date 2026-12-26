@@ -10,6 +10,7 @@ import {
   credentialUrl,
   email,
   emDash,
+  goodTests,
   HOSTILE_LINTS,
   headingCase,
   homePath,
@@ -716,6 +717,25 @@ test("a test file that no binary of its crate names is caught", () => {
   assert.deepEqual(
     testListed(new Set(Object.keys(source)), (path) => source[path]).map(({ path }) => path),
     ["crates/ws-core/tests/forgotten.rs"],
+  );
+});
+
+test("a good test that left its file is caught", () => {
+  const source = {
+    "docs/good-tests.md": [
+      "| File | Test | What it caught |",
+      "| --- | --- | --- |",
+      "| `a.rs` | stays | 1 local change |",
+      "| `a.rs` | went | 1 local change |",
+      '| `b.ts` | says "a \\| b" at &lt;once> | a pull request |',
+      "| `gone.ts` | any | a pull request |",
+    ].join("\n"),
+    "a.rs": "fn stays() {}",
+    "b.ts": 'test("says \\"a | b\\" at <once>", () => {});',
+  };
+  assert.deepEqual(
+    goodTests(new Set(Object.keys(source)), (path) => source[path]).map(({ line }) => line),
+    [4, 6],
   );
 });
 
