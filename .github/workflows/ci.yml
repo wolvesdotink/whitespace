@@ -178,15 +178,24 @@ jobs:
           rustup component add llvm-tools
           scripts/coverage.sh
 
-  # ws-crypto, ws-protocol, ws-mls and ws-ffi run in the iOS, Android and
-  # web apps.
-  # Checking them for those targets proves they build there without a C
-  # cross-compiler.
+  # What the iOS, Android and web apps run of our Rust: ws-crypto,
+  # ws-protocol, ws-mls and ws-ffi. One job for three questions, because each
+  # took a runner of its own for about a minute and waited longer for it.
+  # See "Test speed in CI" in CONTRIBUTING.md.
   crypto-targets:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    env:
+      WASMTIME_VERSION: 48.0.11
+      WASMTIME_SHA256: 662d75719d9619feb70f4b365592c195dc9f62adf9707d4c7f10b0feac938192
+      # Keep in step with the wasm-bindgen crate in Cargo.lock and with
+      # packages/crypto/scripts/build-wasm.sh. The digest is the SHA-256 of
+      # the crate archive on crates.io, the `cksum` of its registry index
+      # entry.
+      WASM_BINDGEN_VERSION: 0.2.130
+      WASM_BINDGEN_CLI_SHA256: c37f6904387d19a319525c74af274c73912f3871c35555aa49f3ea64ebb2fc7a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -194,11 +203,13 @@ jobs:
       - name: Install toolchain from rust-toolchain.toml and the app targets
         run: |
           rustup toolchain install
-          rustup target add wasm32-unknown-unknown aarch64-linux-android aarch64-apple-ios
+          rustup target add wasm32-unknown-unknown wasm32-wasip1 aarch64-linux-android aarch64-apple-ios
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # See "Test speed in CI" in CONTRIBUTING.md.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Checking the crates for the apps' targets proves they build there
+      # without a C cross-compiler.
       - run: cargo check -p ws-crypto --locked --target wasm32-unknown-unknown
       - run: cargo check -p ws-protocol --locked --target wasm32-unknown-unknown
       - run: cargo check -p ws-crypto --locked --target aarch64-linux-android
@@ -213,6 +224,57 @@ jobs:
       - run: cargo check -p ws-ffi --features messenger --locked --target aarch64-apple-ios
       - run: cargo clippy -p ws-ffi --locked --target wasm32-unknown-unknown -- -D warnings
       - run: cargo clippy -p ws-ffi --features messenger --locked --target wasm32-unknown-unknown -- -D warnings
+      # The web app runs ws-crypto as wasm32-unknown-unknown. Tests there need
+      # a JavaScript host, so we run them on wasm32-wasip1 in wasmtime instead.
+      # Both targets compile the same portable libcrux code. See
+      # crates/ws-crypto/tests/vectors/README.md for what this does not cover.
+      - name: Install wasmtime
+        if: ${{ !cancelled() }}
+        run: |
+          name="wasmtime-v${WASMTIME_VERSION}-x86_64-linux"
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 -sSfLO \
+            "https://github.com/bytecodealliance/wasmtime/releases/download/v${WASMTIME_VERSION}/${name}.tar.xz"
+          echo "${WASMTIME_SHA256}  ${name}.tar.xz" | sha256sum --check --strict
+          tar -xJf "${name}.tar.xz"
+          echo "CARGO_TARGET_WASM32_WASIP1_RUNNER=$RUNNER_TEMP/${name}/wasmtime" >> "$GITHUB_ENV"
+      - name: Test ws-crypto on wasm32-wasip1
+        if: ${{ !cancelled() }}
+        run: cargo test -p ws-crypto --locked --target wasm32-wasip1
+      # The client core leaves ML-KEM-768 out (crates/ws-crypto/Cargo.toml),
+      # and so do the tests of ws-ffi below, which do not select ws-crypto.
+      - name: Test ws-crypto without ML-KEM-768 on wasm32-wasip1
+        if: ${{ !cancelled() }}
+        run: cargo test -p ws-crypto --no-default-features --test api --locked --target wasm32-wasip1
+      - name: Test ws-ffi on wasm32-wasip1
+        if: ${{ !cancelled() }}
+        run: cargo test -p ws-ffi --locked --target wasm32-wasip1
+      # packages/crypto commits the WebAssembly module of ws-ffi. This rebuilds
+      # it and fails if the result differs from what is committed, so the
+      # module is what the sources and the pinned tools give.
+      - name: Cache wasm-bindgen-cli
+        id: wasm-bindgen
+        if: ${{ !cancelled() }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/wasm-bindgen
+          key: wasm-bindgen-${{ runner.os }}-${{ env.WASM_BINDGEN_CLI_SHA256 }}-${{ hashFiles('rust-toolchain.toml') }}
+      - name: Install wasm-bindgen-cli from its checked crate archive
+        if: ${{ !cancelled() && steps.wasm-bindgen.outputs.cache-hit != 'true' }}
+        run: |
+          name="wasm-bindgen-cli-${WASM_BINDGEN_VERSION}"
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/${name}.crate" \
+            "https://static.crates.io/crates/wasm-bindgen-cli/${name}.crate"
+          echo "${WASM_BINDGEN_CLI_SHA256}  $RUNNER_TEMP/${name}.crate" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/${name}.crate" -C "$RUNNER_TEMP"
+          # From the repository, so the toolchain of rust-toolchain.toml
+          # builds it, with the lock file the archive ships.
+          cargo install --locked --root ~/wasm-bindgen --path "$RUNNER_TEMP/${name}"
+      - name: Rebuild the module and compare it with the committed one
+        if: ${{ !cancelled() }}
+        run: |
+          PATH="$HOME/wasm-bindgen/bin:$PATH" packages/crypto/scripts/build-wasm.sh
+          git diff --exit-code -- packages/crypto/src/generated
 
   # Phones run libcrux's NEON code on aarch64. The proofs do not cover it,
   # so the known-answer and property tests run on a native arm64 runner,
@@ -238,90 +300,6 @@ jobs:
         run: cargo test -p ws-crypto --locked
         env:
           LIBCRUX_DISABLE_SIMD128: 1
-
-  # The web app runs ws-crypto as wasm32-unknown-unknown. Tests there need a
-  # JavaScript host, so we run them on wasm32-wasip1 in wasmtime instead.
-  # Both targets compile the same portable libcrux code. See
-  # crates/ws-crypto/tests/vectors/README.md for what this does not cover.
-  crypto-wasm:
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      WASMTIME_VERSION: 48.0.11
-      WASMTIME_SHA256: 662d75719d9619feb70f4b365592c195dc9f62adf9707d4c7f10b0feac938192
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install toolchain from rust-toolchain.toml and wasm32-wasip1
-        run: |
-          rustup toolchain install
-          rustup target add wasm32-wasip1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # See "Test speed in CI" in CONTRIBUTING.md.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install wasmtime
-        run: |
-          name="wasmtime-v${WASMTIME_VERSION}-x86_64-linux"
-          cd "$RUNNER_TEMP"
-          curl --proto '=https' --tlsv1.2 -sSfLO \
-            "https://github.com/bytecodealliance/wasmtime/releases/download/v${WASMTIME_VERSION}/${name}.tar.xz"
-          echo "${WASMTIME_SHA256}  ${name}.tar.xz" | sha256sum --check --strict
-          tar -xJf "${name}.tar.xz"
-          echo "CARGO_TARGET_WASM32_WASIP1_RUNNER=$RUNNER_TEMP/${name}/wasmtime" >> "$GITHUB_ENV"
-      - name: Test ws-crypto on wasm32-wasip1
-        run: cargo test -p ws-crypto --locked --target wasm32-wasip1
-      # The client core leaves ML-KEM-768 out (crates/ws-crypto/Cargo.toml),
-      # and so do the tests of ws-ffi below, which do not select ws-crypto.
-      - name: Test ws-crypto without ML-KEM-768 on wasm32-wasip1
-        run: cargo test -p ws-crypto --no-default-features --test api --locked --target wasm32-wasip1
-      - name: Test ws-ffi on wasm32-wasip1
-        run: cargo test -p ws-ffi --locked --target wasm32-wasip1
-
-  # packages/crypto commits the WebAssembly module of ws-ffi. This rebuilds
-  # it and fails if the result differs from what is committed, so the
-  # module is what the sources and the pinned tools give.
-  crypto-wasm-build:
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      # Keep in step with the wasm-bindgen crate in Cargo.lock and with
-      # packages/crypto/scripts/build-wasm.sh. The digest is the SHA-256 of
-      # the crate archive on crates.io, the `cksum` of its registry index
-      # entry.
-      WASM_BINDGEN_VERSION: 0.2.130
-      WASM_BINDGEN_CLI_SHA256: c37f6904387d19a319525c74af274c73912f3871c35555aa49f3ea64ebb2fc7a
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install toolchain from rust-toolchain.toml and wasm32-unknown-unknown
-        run: |
-          rustup toolchain install
-          rustup target add wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          # See "Test speed in CI" in CONTRIBUTING.md.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install wasm-bindgen-cli from its checked crate archive
-        run: |
-          name="wasm-bindgen-cli-${WASM_BINDGEN_VERSION}"
-          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/${name}.crate" \
-            "https://static.crates.io/crates/wasm-bindgen-cli/${name}.crate"
-          echo "${WASM_BINDGEN_CLI_SHA256}  $RUNNER_TEMP/${name}.crate" | sha256sum --check --strict
-          tar -xzf "$RUNNER_TEMP/${name}.crate" -C "$RUNNER_TEMP"
-          # From the repository, so the toolchain of rust-toolchain.toml
-          # builds it, with the lock file the archive ships.
-          cargo install --locked --path "$RUNNER_TEMP/${name}"
-      - name: Rebuild the module
-        run: packages/crypto/scripts/build-wasm.sh
-      - name: Compare with the committed module
-        run: git diff --exit-code -- packages/crypto/src/generated
 
   # The hub tests of packages/crypto and the app: the package, the typed
   # client and the app's screens against a hub the tests start from
@@ -528,20 +506,6 @@ jobs:
           WS_ROOTKEY: ${{ github.workspace }}/target/release/ws-rootkey
         run: deploy/prove/run.sh "$RUNNER_TEMP"/release/*.tar.gz "$RUNNER_TEMP/keys"
 
-  deny:
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
-        with:
-          command: check
-          command-arguments: advisories bans licenses sources
-
   js:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -570,13 +534,12 @@ jobs:
       - name: Export the apps and check the licence notices of what ships
         run: node scripts/notices.mjs --check
 
-  # The servers declared in infra/: formatted, valid, and the validations
-  # of the pools' limits and the locations refuse what they should. No
-  # account and no token: `tofu test` plans against a mock of the provider.
-  # `tofu init` checks the provider against the hashes in the lock file.
-  infra:
+  # The checks that take seconds, in one job, because each used to take a
+  # runner of its own and waited minutes for it. Every one runs, also after
+  # another has failed.
+  checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       # Keep in step with required_version in infra/versions.tf. The digest
       # is the SHA-256 of the release archive, as the release's
@@ -586,8 +549,34 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The secret scan reads the whole history.
+          fetch-depth: 0
           persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The rules of scripts/rules.mjs and Biome: writing rules, literals the
+      # secret scan rejects, clocks in tests, escape hatches. This is the only
+      # job that runs Biome. The `rust` job runs rustfmt and clippy, so this
+      # runs the same command without them.
+      - run: pnpm check --no-cargo
+      - name: Look for secrets in the history
+        if: ${{ !cancelled() }}
+        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
+        with:
+          # Pins the scanner image by tag and digest instead of "latest".
+          version: 3.100.1@sha256:9c7a8325d43a4af2960d3f21d61a08981d8a1bf0542e007efa2e47097e386452
+      - name: Check licences, advisories and sources of dependencies
+        if: ${{ !cancelled() }}
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check
+          command-arguments: advisories bans licenses sources
       - name: Install OpenTofu from its checked release archive
+        if: ${{ !cancelled() }}
         run: |
           name="tofu_${TOFU_VERSION}_linux_amd64"
           mkdir -p "$RUNNER_TEMP/tofu"
@@ -597,39 +586,14 @@ jobs:
           echo "${TOFU_SHA256}  ${name}.tar.gz" | sha256sum --check --strict
           tar -xzf "${name}.tar.gz" tofu
           echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
-      - run: tofu fmt -check -recursive infra
-      - run: tofu -chdir=infra init -backend=false -input=false -lockfile=readonly
-      - run: tofu -chdir=infra validate
-      - run: tofu -chdir=infra test
-
-  # The rules of scripts/rules.mjs and Biome: writing rules, literals the
-  # secret scan rejects, clocks in tests, escape hatches. This is the only job
-  # that runs Biome. The `rust` job runs rustfmt and clippy, so this runs the
-  # same command without them.
-  checks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check --no-cargo
-
-  secrets:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
-        with:
-          # Pins the scanner image by tag and digest instead of "latest".
-          version: 3.100.1@sha256:9c7a8325d43a4af2960d3f21d61a08981d8a1bf0542e007efa2e47097e386452
+      # The servers declared in infra/: formatted, valid, and the validations
+      # of the pools' limits and the locations refuse what they should. No
+      # account and no token: `tofu test` plans against a mock of the provider.
+      # `tofu init` checks the provider against the hashes in the lock file.
+      - name: Check the declared servers
+        if: ${{ !cancelled() }}
+        run: |
+          tofu fmt -check -recursive infra
+          tofu -chdir=infra init -backend=false -input=false -lockfile=readonly
+          tofu -chdir=infra validate
+          tofu -chdir=infra test
