@@ -41,7 +41,7 @@ async function openAnswer(page: Page, handle: string, name: string): Promise<voi
   await expect(page.getByTestId("message-text")).toBeFocused();
 }
 
-test("a reader answers a story, its author reads which one, and no request names it @desktop", async ({
+test("a reader answers a story, its author reads which one, and no request names it", async ({
   page,
   newContext,
   shoot,

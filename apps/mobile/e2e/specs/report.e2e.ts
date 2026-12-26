@@ -177,7 +177,7 @@ test("a person reports a post as illegal and reads the confirmation, which a sec
   );
 });
 
-test("a person reports the story on screen, comes back to it, and reads its removal @desktop", async ({
+test("a person reports the story on screen, comes back to it, and reads its removal", async ({
   page,
   stack,
   ownerKey,

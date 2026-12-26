@@ -98,7 +98,7 @@ async function pick(
   await (await chooser).setFiles([...files]);
 }
 
-test("picked photos show as the post will, and reach the profile and a follower's feed without their location @desktop", async ({
+test("picked photos show as the post will, and reach the profile and a follower's feed without their location", async ({
   page,
   newContext,
   shoot,
@@ -857,7 +857,7 @@ function views(count: number): { name: string; mimeType: string; buffer: Buffer 
   });
 }
 
-test("the text comes first, and the reason for a pause stays in view above the buttons @desktop", async ({
+test("the text comes first, and the reason for a pause stays in view above the buttons", async ({
   page,
   shoot,
 }) => {

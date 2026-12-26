@@ -21,7 +21,7 @@ import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 import { stored } from "../support/storage";
 
-test("the words written down in one browser open the same account in another @desktop", async ({
+test("the words written down in one browser open the same account in another", async ({
   page,
   newContext,
   shoot,

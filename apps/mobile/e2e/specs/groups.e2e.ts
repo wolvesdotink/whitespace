@@ -80,7 +80,7 @@ async function add(page: Page, profile: Profile): Promise<void> {
   await button(page, text("messages.group.addName", { name })).click();
 }
 
-test("three people write in a group, each reads who wrote, and a block hides what one of them writes @desktop", async ({
+test("three people write in a group, each reads who wrote, and a block hides what one of them writes", async ({
   page,
   newContext,
   stack,
@@ -187,7 +187,7 @@ test("three people write in a group, each reads who wrote, and a block hides wha
   await zoomed(ben.page, "group", shoot);
 });
 
-test("whoever started a group takes somebody out and brings them back, and nobody does who left @desktop", async ({
+test("whoever started a group takes somebody out and brings them back, and nobody does who left", async ({
   page,
   newContext,
   shoot,

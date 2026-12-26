@@ -33,7 +33,7 @@ test.use({
   },
 });
 
-test("anyone reads what came in, what waits and how the rate follows @desktop", async ({
+test("anyone reads what came in, what waits and how the rate follows", async ({
   page,
   shoot,
 }) => {

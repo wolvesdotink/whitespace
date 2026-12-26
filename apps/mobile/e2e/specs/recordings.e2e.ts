@@ -64,7 +64,7 @@ test.afterEach(async ({ page }) => {
   if (!page.isClosed()) await page.goto("about:blank");
 });
 
-test("nothing loads from somebody's own computer before a yes, which counts for all there, nor while it fails @desktop", async ({
+test("nothing loads from somebody's own computer before a yes, which counts for all there, nor while it fails", async ({
   page,
   stack,
   guard,
@@ -138,7 +138,7 @@ test("they play to the end by keyboard, one at a time @desktop", async ({ page, 
   expect((await media(long)).paused).toBe(true);
 });
 
-test("a sound shows its peaks behind its slider, and a video a plain bar @desktop", async ({
+test("a sound shows its peaks behind its slider, and a video a plain bar", async ({
   page,
   stack,
   shoot,

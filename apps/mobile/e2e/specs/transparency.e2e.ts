@@ -29,7 +29,7 @@ const NUMBERS = {
 };
 const YEARS = [2028, 2027].map((year) => ({ year, published_at: 1_862_640_000, numbers: NUMBERS }));
 
-test("a stranger reads what was reported and decided in a year @desktop", async ({
+test("a stranger reads what was reported and decided in a year", async ({
   page,
   shoot,
 }) => {

@@ -97,7 +97,7 @@ async function followToLikers(
   );
 }
 
-test("a reader likes and takes back a post in the feed, and only its author sees who and how many @desktop", async ({
+test("a reader likes and takes back a post in the feed, and only its author sees who and how many", async ({
   page,
   newContext,
   stack,

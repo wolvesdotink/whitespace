@@ -57,7 +57,7 @@ const WORDS = "First light over the harbour.";
 const HILLS = "Hills under a pale sun, seen from the valley.";
 const OVER = "Up here since six this morning.";
 
-test("a person writes a text story, publishes it from the own profile, and deletes it after the question @desktop", async ({
+test("a person writes a text story, publishes it from the own profile, and deletes it after the question", async ({
   page,
   stack,
   newContext,
@@ -170,7 +170,7 @@ test("a person writes a text story, publishes it from the own profile, and delet
   ).toHaveCount(0);
 });
 
-test("a person publishes a photo as a story that mentions somebody, who sees it and takes their name out @desktop", async ({
+test("a person publishes a photo as a story that mentions somebody, who sees it and takes their name out", async ({
   page,
   stack,
   newContext,

@@ -81,7 +81,7 @@ async function checkScreen(page: Page, name: string): Promise<void> {
   await showScheme(page, null);
 }
 
-test("two people write to each other, in two tabs too, until one ends it, and a sign-out leaves nothing @desktop", async ({
+test("two people write to each other, in two tabs too, until one ends it, and a sign-out leaves nothing", async ({
   page,
   context,
   newContext,

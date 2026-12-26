@@ -23,7 +23,7 @@ import { walkScreen } from "../support/keyboard";
 import { expectAnnounced } from "../support/live";
 import { text } from "../support/messages";
 
-test("following an account found on the Explore tab brings its posts into the feed, and unfollowing takes them out @desktop", async ({
+test("following an account found on the Explore tab brings its posts into the feed, and unfollowing takes them out", async ({
   page,
   stack,
   newContext,

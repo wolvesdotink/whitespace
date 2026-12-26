@@ -10,7 +10,7 @@ import { walkScreen } from "../support/keyboard";
 import { expectAnnounced } from "../support/live";
 import { text } from "../support/messages";
 
-test("a post is deleted only after its question, from the timeline and the hub @desktop", async ({
+test("a post is deleted only after its question, from the timeline and the hub", async ({
   page,
   stack,
   shoot,

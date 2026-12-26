@@ -55,7 +55,7 @@ function postIdOf(line: string | undefined): string {
   return id;
 }
 
-test("a post written on the create tab opens the profile tab with the post first, and the hub holds it @desktop", async ({
+test("a post written on the create tab opens the profile tab with the post first, and the hub holds it", async ({
   page,
   stack,
   shoot,
@@ -181,7 +181,7 @@ test("after a lost answer the text locks, and the next run publishes the same po
   ).toHaveCount(1);
 });
 
-test("after a lost answer, Edit the post finds the post published and keeps it once @desktop", async ({
+test("after a lost answer, Edit the post finds the post published and keeps it once", async ({
   page,
   stack,
 }) => {

@@ -24,7 +24,7 @@ import { text } from "../support/messages";
 /** How many posts the hub serves on one page of the feed, by default. */
 const PAGE = 20;
 
-test("the feed shows two accounts' posts newest first, the next page on request, and a refresh @desktop", async ({
+test("the feed shows two accounts' posts newest first, the next page on request, and a refresh", async ({
   page,
   newContext,
   shoot,

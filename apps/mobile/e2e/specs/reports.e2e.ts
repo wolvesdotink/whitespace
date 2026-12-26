@@ -57,7 +57,7 @@ function onDay(id: MessageId, seconds: number, content = "post"): string {
   return intl.formatMessage({ id }, { date: new Date(seconds * 1000), content });
 }
 
-test("a reporter reads what became of their report, with the redress, complains from the page, and reads the removal in its place @desktop", async ({
+test("a reporter reads what became of their report, with the redress, complains from the page, and reads the removal in its place", async ({
   page,
   stack,
   ownerKey,

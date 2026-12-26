@@ -49,7 +49,7 @@ const card = (page: Page) => page.getByTestId("compose-recording");
 const words = (page: Page) => page.getByTestId("compose-recording-words");
 const poster = (page: Page) => card(page).getByRole("img").locator("img").first();
 
-test("a picked video gets a picture and a description, and is published once the hub has checked it @desktop", async ({
+test("a picked video gets a picture and a description, and is published once the hub has checked it", async ({
   page,
   shoot,
 }) => {

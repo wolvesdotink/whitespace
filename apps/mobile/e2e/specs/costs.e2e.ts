@@ -288,7 +288,7 @@ test("a signed-in account reaches the costs from the account screen, and the rea
 test.describe("in German", () => {
   test.use({ locale: "de-DE" });
 
-  test("the costs read in German from their address and fit 360 wide @desktop", async ({
+  test("the costs read in German from their address and fit 360 wide", async ({
     page,
     shoot,
   }) => {
@@ -411,7 +411,7 @@ test("the refresh button asks the hub itself, past the copy the browser keeps fo
   await expect(month(page, "2025-10")).toBeVisible();
 });
 
-test("a month whose accounts the hub counted names them as accounts at close @desktop", async ({
+test("a month whose accounts the hub counted names them as accounts at close", async ({
   page,
   shoot,
 }) => {
