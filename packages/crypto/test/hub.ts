@@ -285,6 +285,7 @@ export function startHub(overrides: Partial<HubLaunch> = {}): Promise<TestHub> {
 
   return new Promise<TestHub>((resolve, reject) => {
     let settled = false;
+    // check-allow(test-clock): the deadline of the start, not a wait of a test
     const deadline = setTimeout(
       () => fail(new Error(`test_hub did not start within ${startupDeadline} ms`)),
       startupDeadline,

@@ -102,7 +102,7 @@ fn an_image_story_and_its_manifest_pass_the_reference_verifier() {
     assert_eq!(story.story_id_text, crate::content_id_text(&story.envelope));
     // The hub publishes it, and the reference verifier passes it.
     let hub_media_key = ws_crypto::SigningKey::from_random_seed(
-        SignatureAlgorithm::MlDsa65,
+        ws_crypto::SignatureAlgorithm::MlDsa65,
         &seed(&v, "hub-media"),
     );
     let account_id = AccountId::from_bytes(account_bytes.try_into().unwrap());

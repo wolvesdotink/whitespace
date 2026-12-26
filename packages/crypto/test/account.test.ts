@@ -1393,9 +1393,9 @@ describe("damaged-record removal", () => {
     const { store, inner } = failingStore((c) => c.expected && !c.next, false);
     const damaged = new TextEncoder().encode("not a record");
     await inner.set("account", damaged);
-    await expect(
-      discardDamagedAccountRecord(crypto, store, f.hubRootKey, damaged),
-    ).rejects.toThrow("storage failed");
+    await expect(discardDamagedAccountRecord(crypto, store, f.hubRootKey, damaged)).rejects.toThrow(
+      "storage failed",
+    );
     expect(await inner.get("account")).toEqual(damaged);
     expect(await discardDamagedAccountRecord(crypto, inner, f.hubRootKey, damaged)).toBe(true);
     // A stale call leaves a replacement untouched.

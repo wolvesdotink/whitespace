@@ -15,7 +15,7 @@ import {
   textPost,
   type World,
 } from "../testing/memoryApi";
-import { renderScreens } from "../testing/screens";
+import { type Look, renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
 const B = "b".repeat(32);
@@ -42,8 +42,8 @@ function world(): Partial<World> {
   };
 }
 
-async function openPage(memory: ReturnType<typeof memoryApi>, path: string) {
-  await renderScreens(memory.api, {}, path);
+async function openPage(memory: ReturnType<typeof memoryApi>, path: string, look: Look = {}) {
+  await renderScreens(memory.api, {}, path, look);
 }
 
 const followButton = () => screen.findByRole("button", { name: en["follow.follow"] });

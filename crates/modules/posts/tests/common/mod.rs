@@ -1647,7 +1647,6 @@ impl Site {
         records.iter().map(|record| signed_time(record)).collect()
     }
 
-    /// The number of rows in `posts.posts`.
     /// Writes a copy of the row of the post `of` as the post `id`, with the
     /// number `seq`, received and published at `at`, and moves the
     /// publication counter to it. For lists too long to publish through
@@ -1676,6 +1675,7 @@ impl Site {
             .unwrap_or_else(|err| panic!("{err}"));
     }
 
+    /// The number of rows in `posts.posts`.
     pub async fn rows(&self) -> i64 {
         sqlx::query_scalar("SELECT count(*) FROM posts.posts")
             .fetch_one(&self.pool)

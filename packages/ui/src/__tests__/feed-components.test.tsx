@@ -9,14 +9,7 @@ import { StoryRing } from "../components/StoryRing";
 import { StoryRow, type StoryRowItem } from "../components/StoryRow";
 import { Text } from "../components/Text";
 import { TextCard, textPostLayout } from "../components/TextCard";
-import {
-  EMOJI_NAME,
-  LONG_NAME,
-  LONG_RTL_NAME,
-  PANORAMA,
-  VERY_DARK,
-  VERY_LIGHT,
-} from "../fixtures";
+import { EMOJI_NAME, LONG_NAME, LONG_RTL_NAME, PANORAMA, VERY_DARK, VERY_LIGHT } from "../fixtures";
 import { overlayFor } from "../overlay";
 import { findClippingRisks, renderWithTheme, SETUPS } from "../test-utils";
 import { palettes } from "../tokens/colors";
