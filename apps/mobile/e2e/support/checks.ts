@@ -70,16 +70,17 @@ export async function expectAccessible(page: Page, screen: string): Promise<void
 export async function expectDrawn(page: Page, scope: string, name: string): Promise<void> {
   const photo = page.getByTestId(scope).getByRole("img", { name, exact: true });
   await expect(photo).toBeVisible({ timeout: 20_000 });
-  // The browser loads an image only near the viewport.
-  await photo.scrollIntoViewIfNeeded();
   await expect
-    .poll(() =>
-      photo.evaluate((element) =>
+    .poll(async () => {
+      // The browser loads an image only near the viewport, and photos above
+      // that appear later push this one out of it again.
+      await photo.scrollIntoViewIfNeeded();
+      return photo.evaluate((element) =>
         [...element.querySelectorAll("img")].some(
           (img) => img.complete && img.naturalWidth > 0 && img.src.startsWith("blob:"),
         ),
-      ),
-    )
+      );
+    })
     .toBe(true);
 }
 
