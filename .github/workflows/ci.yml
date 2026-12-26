@@ -462,6 +462,18 @@ jobs:
       # for Linux downloads only its own, so without a cache some are missing.
       - name: Fetch the crates of every platform
         run: cargo fetch --locked
+      # Our crates took four of this job's eleven minutes at opt-level 3, and
+      # nothing here measures their speed. The dependencies keep it, as
+      # ws-crypto spends its time in them. A release for a server is built
+      # by deploy/release.sh without this.
+      - name: Optimise our own crates less in this job
+        run: |
+          cat >>"$HOME/.cargo/config.toml" <<'EOF'
+          [profile.release]
+          opt-level = 1
+          [profile.release.package."*"]
+          opt-level = 3
+          EOF
       - name: Make the keys and pack the release
         env:
           WS_ROOTKEY: target/release/ws-rootkey
