@@ -2,7 +2,7 @@
 // hub.
 
 import type { Page } from "@playwright/test";
-import { expect, test } from "../fixtures";
+import { expect as expectSoon, test } from "../fixtures";
 import {
   chooseProfile,
   confirmRecovery,
@@ -31,6 +31,11 @@ import { stored } from "../support/storage";
 test.use({ messages: true, hubOrigin: "other" });
 // Two accounts, each made through onboarding.
 test.setTimeout(120_000);
+
+// The app looks for messages every 5 seconds, but every 30 after a look that
+// failed or two quiet minutes (`SLOW_MS` in src/messages/store.ts). What one
+// person sends may take that long to show at the other's.
+const expect = expectSoon.configure({ timeout: 40_000 });
 
 const SCHEMES: readonly Scheme[] = ["light", "dark"];
 
