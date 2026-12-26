@@ -20,7 +20,7 @@ const READ = [
   "docs/comment-guideline.md",
   "docs/data-export-and-deletion.md",
   "docs/protocol/storage.md",
-  // The job `crypto-wasm-build` builds this module and compares it.
+  // The job `crypto-targets` builds this module and compares it.
   "packages/crypto/scripts/",
   "packages/crypto/src/generated/",
   "packages/crypto/test/fixtures/",

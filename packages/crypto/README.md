@@ -794,7 +794,7 @@ CI compares the generated files byte for byte using the pinned Rust toolchain an
 - The script selects the Rust toolchain from `rust-toolchain.toml` and checks that toolchain's `rustc` version and the version reported by `wasm-bindgen` on `PATH`. Local Cargo configuration can still override the compiler, wrappers and other build settings.
 - It uses bash, POSIX tools and `sha256sum` or `shasum`, so it runs with GNU and BSD tools alike.
 
-The `crypto-wasm-build` job in CI runs the script and fails if `src/generated` differs from what is committed. It builds `wasm-bindgen-cli` from the crate archive on crates.io after checking the archive's SHA-256 against the digest pinned in the workflow, with the lock file the archive ships. To check by hand, build from a copy of the repository at another path and compare the output.
+The `crypto-targets` job in CI runs the script and fails if `src/generated` differs from what is committed. It builds `wasm-bindgen-cli` from the crate archive on crates.io after checking the archive's SHA-256 against the digest pinned in the workflow, with the lock file the archive ships. To check by hand, build from a copy of the repository at another path and compare the output.
 
 After changing `ws-ffi`, run the script and commit `src/generated`. It needs rustup, the pinned toolchain with the WebAssembly target, and the CLI:
 
