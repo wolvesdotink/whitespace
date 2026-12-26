@@ -1,6 +1,6 @@
 //! What the hub accepts for a group, with the real messages of its members.
 
-mod support;
+use crate::support;
 
 use openmls::prelude::{
     tls_codec::{Deserialize as _, Serialize as _, VLBytes},

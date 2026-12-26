@@ -1,7 +1,7 @@
 //! The routes one by one: statuses, bodies, refusals, idempotence, the
 //! follow limit and the page walks.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::StatusCode;

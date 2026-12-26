@@ -1,7 +1,7 @@
 //! Every route: success, each refusal, unsigned access, other accounts,
 //! methods, body limits and cache headers.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};

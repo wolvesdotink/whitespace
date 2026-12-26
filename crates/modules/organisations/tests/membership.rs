@@ -1,6 +1,6 @@
 //! Tests for changing roles, removing members and leaving.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{Site, TestStanding, account, hex, member};

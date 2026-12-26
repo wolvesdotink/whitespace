@@ -1,7 +1,7 @@
 //! `PUT /posts/{post_id}`: every refusal code, the order of the checks,
 //! retries, and a post that verifies from what the read route returns.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::StatusCode;

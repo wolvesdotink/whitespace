@@ -1,7 +1,7 @@
 //! What a removal as terrorist content keeps, for whom and for how long, with
 //! the real modules and hosted storage.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::comments::{comment, comment_id, publish, review, send};

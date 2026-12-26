@@ -3,7 +3,7 @@
 //! manifest, and refused for each media check of docs/protocol/stories.md, section 10, at
 //! its exact edge.
 
-mod common;
+use crate::common;
 
 use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::Arc;

@@ -1,6 +1,6 @@
 //! The operator's legal texts over HTTP.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{LEGAL_TEXTS, get, send};

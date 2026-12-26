@@ -2,7 +2,7 @@
 //! module requires a signature through `ws_core::SignedRequest`, and the
 //! identity module's verifier, wired in by `ws_api::state`, checks it.
 
-mod common;
+use crate::common;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

@@ -5,7 +5,7 @@
 //! learns which accounts it follows have a live story, by the same rule, and
 //! the likes of a story go with it.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

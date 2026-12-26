@@ -1,6 +1,6 @@
 //! The transparency numbers of a year, and the step that publishes them.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{

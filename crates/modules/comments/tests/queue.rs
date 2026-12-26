@@ -8,7 +8,7 @@
 //! due comments, in the stated order; and the health rule, its window and
 //! the hour hold at their bounds.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

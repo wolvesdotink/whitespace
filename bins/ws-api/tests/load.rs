@@ -1,7 +1,7 @@
 //! `ws-load` against a real hub: a change of a table or of a request that
 //! the tool does not follow fails here, not on the day of a measurement.
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

@@ -1,7 +1,7 @@
 //! A moderator takes a wrong topic off a post, with the real posts, moderation,
 //! notifications, staff and identity modules.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::comments::publish;

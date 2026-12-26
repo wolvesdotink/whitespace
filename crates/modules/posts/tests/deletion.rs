@@ -2,7 +2,7 @@
 //! the routes and the outbox. The account standing and the key directory
 //! are the stand-ins of `tests/common`.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

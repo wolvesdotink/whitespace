@@ -1,7 +1,7 @@
 //! Suspensions with the real moderation, identity, posts, notifications and
 //! staff modules, behind the hub's middleware.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

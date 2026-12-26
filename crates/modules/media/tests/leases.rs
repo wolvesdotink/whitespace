@@ -1,7 +1,7 @@
 //! Leases: what the hub signs at registration, when it renews, and when it
 //! stops, with the stand-in provider.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use sqlx::PgPool;

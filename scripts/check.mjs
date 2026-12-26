@@ -17,6 +17,7 @@ import {
   ratchet,
   routeTables,
   suppressedAssertions,
+  testListed,
 } from "./rules.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -57,6 +58,7 @@ for (const path of files) {
 const hostile = hostileLints(files, read);
 findings.push(...hostile.findings);
 findings.push(...migrationListed(files, read));
+findings.push(...testListed(files, read));
 
 // Route tables restate the API; api/openapi.json is generated from the code
 // and a test keeps it current.
@@ -114,7 +116,7 @@ for (const { rule, path, line, message } of findings) {
 }
 if (findings.length > 0) {
   console.error(
-    `\n${findings.length} finding(s). To keep a finding of a per-line rule on purpose, add \`check-allow(<rule>): <reason>\`, with a reason of at least three words, in a comment after the code on its line or alone on the line above. type-assertion, hostile-lints and migration-listed take no marker: see docs/engineering.md.`,
+    `\n${findings.length} finding(s). To keep a finding of a per-line rule on purpose, add \`check-allow(<rule>): <reason>\`, with a reason of at least three words, in a comment after the code on its line or alone on the line above. type-assertion, hostile-lints, migration-listed and test-listed take no marker: see docs/engineering.md.`,
   );
   process.exit(1);
 }

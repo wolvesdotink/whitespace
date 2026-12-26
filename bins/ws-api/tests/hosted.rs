@@ -8,7 +8,7 @@
 //! activates nothing, and an overlapping start fails at the claim before
 //! it activates.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

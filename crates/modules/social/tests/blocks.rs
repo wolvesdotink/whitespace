@@ -1,7 +1,7 @@
 //! Tests for the block routes: blocking, the effect on the graph, the
 //! list, lifting, convergence, deletion and export.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

@@ -1,7 +1,7 @@
 //! The directory answers next to served posts, and the signing window of
 //! the hub media key.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

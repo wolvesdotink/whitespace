@@ -1,7 +1,7 @@
 //! Search: what matches, what does not, both orders, pagination, deleted
 //! accounts and the shape of the answer.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

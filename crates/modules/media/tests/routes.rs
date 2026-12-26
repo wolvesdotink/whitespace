@@ -1,7 +1,7 @@
 //! The routes of the media module: grants, registration, reading and
 //! deletion, with the stand-in verifier, key directory and provider.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use serde_json::json;

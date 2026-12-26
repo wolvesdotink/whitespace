@@ -1,7 +1,7 @@
 //! Reported messages with the real messaging, moderation, staff and identity
 //! modules, and the check of the hub's tag that the hub binary holds.
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 

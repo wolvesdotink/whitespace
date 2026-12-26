@@ -5,7 +5,7 @@
 //! `DirectoryState::verify_published_comment`. The routes' own tests are
 //! in `crates/modules/comments/tests`.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use base64::Engine;

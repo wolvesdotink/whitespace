@@ -1,7 +1,7 @@
 //! Who changes a role, removes a member, hands a project over, leaves it or
 //! archives it.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{Site, TestStanding, account, member};

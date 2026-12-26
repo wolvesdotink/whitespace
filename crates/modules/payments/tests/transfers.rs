@@ -3,7 +3,7 @@
 //! The provider's fee is so high that a charge has room for a second
 //! transfer: the double's own refusal hides no mistake of the worker.
 
-mod common;
+use crate::common;
 
 use std::pin::pin;
 use std::time::{Duration, Instant};

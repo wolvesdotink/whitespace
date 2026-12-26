@@ -5,7 +5,7 @@
 //! stand-in reviewer of `tests/common` passes every text except those that
 //! start with "rephrase", "hold", "hang", "fail" or "panic".
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

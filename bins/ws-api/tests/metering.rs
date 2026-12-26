@@ -7,7 +7,7 @@
 //! every column of every table for the reader's account id, device key id
 //! and address: metering must not have stored any of them anywhere.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;

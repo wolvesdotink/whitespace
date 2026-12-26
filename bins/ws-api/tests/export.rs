@@ -8,7 +8,7 @@
 //! The opening in `Setup::export` uses a keyring that holds only the hub
 //! root key, as a device does.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

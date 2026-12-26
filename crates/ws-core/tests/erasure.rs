@@ -3,7 +3,7 @@
 //! happen, and a failed delivery waits an hour for its retry until the
 //! test makes it due.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

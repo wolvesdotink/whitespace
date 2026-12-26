@@ -1,7 +1,7 @@
 //! Router-level tests: the full application, one request at a time, with a
 //! real database from `sqlx::test`.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

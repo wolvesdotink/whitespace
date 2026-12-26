@@ -2,7 +2,7 @@
 //! `/media/nodes`, the daily check, deletion and export. `ws-fetch` tests
 //! what the check asks a node.
 
-mod common;
+use crate::common;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

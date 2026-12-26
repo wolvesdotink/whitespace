@@ -1,6 +1,6 @@
 //! The terms of a request and the signatures under them, over HTTP.
 
-mod common;
+use crate::common;
 
 use std::sync::atomic::Ordering::SeqCst;
 

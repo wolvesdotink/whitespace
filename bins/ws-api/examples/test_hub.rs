@@ -55,6 +55,11 @@
 //! hub takes no payments, as every hub does today.
 //! The hub writes the views of posts and stories once a second, not every half
 //! minute as `ws-api` does.
+//! `WS_TEST_HUB_ROOT_SEED` is the seed of the hub root key, 32 bytes in
+//! base64url without padding, and `WS_TEST_HUB_PORT` the port. The browser
+//! suite sets both: the app holds the hub's key and address from its build,
+//! so a build serves more than one hub only if they stay the same. Without
+//! them the key is generated and the port is a free one.
 //! `WS_API_LEGAL_TEXTS_DIR` names the operator's legal texts, as for
 //! `ws-api`. Without it, or with `none`, the hub publishes none.
 //! The `WS_WEB_PUSH`, `WS_APPLE_PUSH` and `WS_GOOGLE_PUSH` settings turn
@@ -374,6 +379,32 @@ impl Drop for StorageDir {
 /// anyway.
 const HANDLERS_STOP: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The port of `WS_TEST_HUB_PORT`, or 0 for a free one.
+fn chosen_port() -> Result<u16, Error> {
+    match std::env::var("WS_TEST_HUB_PORT") {
+        Ok(port) => Ok(port
+            .parse()
+            .map_err(|_| "WS_TEST_HUB_PORT is not a port")?),
+        Err(_) => Ok(0),
+    }
+}
+
+/// The hub root key of `WS_TEST_HUB_ROOT_SEED`, or a new one.
+fn root_key() -> Result<SigningKey, Error> {
+    let Ok(text) = std::env::var("WS_TEST_HUB_ROOT_SEED") else {
+        return Ok(SigningKey::generate(SignatureAlgorithm::MlDsa87)?);
+    };
+    let seed: [u8; 32] = URL_SAFE_NO_PAD
+        .decode(text)
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or("WS_TEST_HUB_ROOT_SEED is not 32 bytes in base64url")?;
+    Ok(SigningKey::from_random_seed(
+        SignatureAlgorithm::MlDsa87,
+        &seed,
+    ))
+}
+
 async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> {
     let url = with_database(base, database)?;
     let app_url = std::env::var("WS_TEST_HUB_PAYMENTS").ok();
@@ -391,10 +422,10 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
     let first_owner = enrol_first_owner(&pool).await?;
 
     // Bound first, so the provider's base URL can name the port.
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let listener = TcpListener::bind(("127.0.0.1", chosen_port()?)).await?;
     let address = format!("http://{}", listener.local_addr()?);
 
-    let hub_root = SigningKey::generate(SignatureAlgorithm::MlDsa87)?;
+    let hub_root = root_key()?;
     let audience = Audience::of(hub_root.verifying_key());
     let media_key = HubMediaKey::generate()?;
     let directory_key = DirectoryKey::generate()?;

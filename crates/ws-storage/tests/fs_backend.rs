@@ -4,7 +4,7 @@
 // Every test here uses the filesystem backend, which is Unix only.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::TempDir;
 use ws_storage::{FsBackend, GenerationId, StagedWriter, StorageBackend, StorageError};

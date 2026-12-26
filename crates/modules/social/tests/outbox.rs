@@ -3,7 +3,7 @@
 //! tests that a failed change writes none, and that the event commits
 //! with the change, need the test hooks and live in `src/tests`.
 
-mod common;
+use crate::common;
 
 use axum::body::Body;
 use axum::http::StatusCode;

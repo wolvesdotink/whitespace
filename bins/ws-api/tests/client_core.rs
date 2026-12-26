@@ -8,7 +8,7 @@
 //! statement of the account, and the post with its publication record and
 //! key standings.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use base64::Engine;

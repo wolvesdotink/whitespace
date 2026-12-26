@@ -2,7 +2,7 @@
 //! hub media key, the outbox, the API description, and the rule that no
 //! answer holds a count.
 
-mod common;
+use crate::common;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

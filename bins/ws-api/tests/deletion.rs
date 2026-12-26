@@ -11,7 +11,7 @@
 //! runs with hosted storage on, so it searches the provider's state in
 //! the schema `storage` too.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;

@@ -14,7 +14,7 @@
 //! to more nodes, so these commit sizes lean high. Only A and the newest
 //! member keep state, so the test stays fast for 100 members.
 
-mod support;
+use crate::support;
 
 use openmls::prelude::tls_codec::Serialize as _;
 use support::{CertifiedClient, account, serialize_key_package};

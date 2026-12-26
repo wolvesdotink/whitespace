@@ -1,7 +1,7 @@
 //! The sealed attachments of private messages, with a stand-in for the
 //! conversations and the hosted provider.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};

@@ -1,7 +1,7 @@
 //! What an author and a reporter read of their own, the export and account
 //! deletion.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::site::lock_waiters;

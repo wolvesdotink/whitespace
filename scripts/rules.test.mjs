@@ -24,6 +24,7 @@ import {
   SECRET_PATTERNS,
   secretLiteral,
   suppressedAssertions,
+  testListed,
   titleCaseWord,
   tsSuppression,
 } from "./rules.mjs";
@@ -729,6 +730,24 @@ test("a migration that the code of its own crate does not list is caught", () =>
   assert.deepEqual(
     migrationListed(files, (path) => source[path]).map(({ rule, path }) => `${rule}:${path}`),
     [`migration-listed:${migrations[1]}`],
+  );
+});
+
+test("a test file that no binary of its crate names is caught", () => {
+  const source = {
+    "crates/ws-core/Cargo.toml": 'autotests = false\n\n[[test]]\nname = "views"\n',
+    "crates/ws-core/tests/all.rs": "mod common;\nmod outbox;\n// mod forgotten;\n",
+    "crates/ws-core/tests/common/mod.rs": "",
+    "crates/ws-core/tests/forgotten.rs": "",
+    "crates/ws-core/tests/outbox.rs": "",
+    "crates/ws-core/tests/views.rs": "",
+    // Cargo finds the files of a crate without the setting by itself.
+    "crates/ws-crypto/Cargo.toml": "",
+    "crates/ws-crypto/tests/api.rs": "",
+  };
+  assert.deepEqual(
+    testListed(new Set(Object.keys(source)), (path) => source[path]).map(({ path }) => path),
+    ["crates/ws-core/tests/forgotten.rs"],
   );
 });
 

@@ -13,7 +13,7 @@
 //! work off the outbox as the worker does, with an app state that has no
 //! hosted storage, and check the hub's rows and the provider's.
 
-mod common;
+use crate::common;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

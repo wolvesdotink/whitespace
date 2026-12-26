@@ -1,7 +1,7 @@
 //! The transparency numbers in the complete application: they stay when the
 //! accounts go, and each role reads and publishes what the plan gives it.
 
-mod common;
+use crate::common;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;

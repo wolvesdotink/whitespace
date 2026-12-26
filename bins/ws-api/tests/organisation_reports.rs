@@ -1,7 +1,7 @@
 //! A reported organisation with the real organisations, moderation,
 //! notifications, staff and identity modules.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::Reply;

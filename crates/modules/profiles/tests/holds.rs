@@ -1,6 +1,6 @@
 //! Handle holds, the change limit, and the module clock at their edges.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

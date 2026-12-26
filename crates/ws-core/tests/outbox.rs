@@ -4,7 +4,7 @@
 //! No test sleeps to assert anything. Tests wait for a database state with
 //! `eventually` and then check what the handlers saw.
 
-mod common;
+use crate::common;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};

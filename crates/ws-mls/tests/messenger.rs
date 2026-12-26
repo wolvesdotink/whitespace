@@ -1,7 +1,7 @@
 //! Devices that talk through the checks of the hub, each with its own disk.
 //! After every write the process of the device ends and starts again.
 
-mod support;
+use crate::support;
 
 use std::collections::VecDeque;
 use std::slice::from_ref;

@@ -7,7 +7,7 @@
 //! to the provider, a registration, a deletion, which ends its serving, and
 //! the provider's sweep.
 
-mod common;
+use crate::common;
 #[path = "provider/photos.rs"]
 mod photos;
 #[path = "provider/renditions.rs"]

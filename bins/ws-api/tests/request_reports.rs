@@ -2,7 +2,7 @@
 //! with the real collaborations, moderation, notifications, staff and identity
 //! modules.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::devices::Device;

@@ -21,7 +21,7 @@
 //! - `Access-Control-Allow-Credentials` (3.2.3) matters only for requests
 //!   with credentials, and the hub never sends it.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};

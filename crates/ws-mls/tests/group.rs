@@ -4,7 +4,7 @@
 //! sends a message that everyone else decrypts. A removes C. C cannot read
 //! what follows, and A and B still can.
 
-mod support;
+use crate::support;
 
 use support::{CertifiedClient, NOW, account, lookup_for};
 use ws_mls::{CIPHERSUITE, ensure_post_quantum, verify_all_leaves};

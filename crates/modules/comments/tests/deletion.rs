@@ -3,7 +3,7 @@
 //! published to other modules. A deletion commits first and publishes its
 //! event; the module's handler removes the rows when the outbox runs.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

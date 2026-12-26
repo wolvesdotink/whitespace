@@ -2,7 +2,7 @@
 //! registry and the identity module's verifier: real signatures, the
 //! middleware and the limits.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::Reply;

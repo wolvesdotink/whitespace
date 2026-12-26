@@ -1,7 +1,7 @@
 //! Migration runner tests against a real Postgres. Each test gets its own
 //! database from `sqlx::test`.
 
-mod common;
+use crate::common;
 
 use common::{Ping, TestModule, count, counting, registry};
 use sqlx::PgPool;

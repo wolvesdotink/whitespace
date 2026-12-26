@@ -1,6 +1,6 @@
 //! Decisions of cases, and what races them.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::site::lock_waiters;

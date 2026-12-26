@@ -1,7 +1,7 @@
 //! Each route of the identity module: the happy path and every refusal
 //! the identity protocol names, with the exact error code.
 
-mod common;
+use crate::common;
 
 use std::num::NonZeroU16;
 

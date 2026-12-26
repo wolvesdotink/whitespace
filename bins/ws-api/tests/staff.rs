@@ -8,7 +8,7 @@
 //! that deletion. The staff, moderation, posts and media modules' own tests cover
 //! the rest.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use base64::Engine;

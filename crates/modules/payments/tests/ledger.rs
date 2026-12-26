@@ -1,7 +1,7 @@
 //! The ledger on Postgres, against the provider double: one payment's
 //! events in many orders, and what the document says of the plain ones.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

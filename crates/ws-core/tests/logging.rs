@@ -7,7 +7,7 @@
 //! The log lines are captured by a subscriber of this test, which stops the
 //! dispatcher once the line it waits for was logged.
 
-mod common;
+use crate::common;
 
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};

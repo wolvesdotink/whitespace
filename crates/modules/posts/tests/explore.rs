@@ -1,6 +1,6 @@
 //! The explore sample: the stored sample, its draw and its pages.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

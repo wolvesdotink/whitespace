@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+autotests = false
 
 [dependencies]
 axum = { workspace = true, features = ["tokio"] }
@@ -37,3 +38,7 @@ ws-crypto.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "ws_storage_http_tests"
+path = "tests/all.rs"

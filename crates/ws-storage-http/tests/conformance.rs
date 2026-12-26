@@ -6,7 +6,7 @@
 
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::wire::{Head, Server, code_of, get_head};
 use common::*;

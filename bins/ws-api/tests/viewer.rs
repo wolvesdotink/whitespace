@@ -11,7 +11,7 @@
 //! skew of that hub clock. The test checks at the end that the system clock
 //! did not catch up with the hub clock while it ran.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use base64::Engine;

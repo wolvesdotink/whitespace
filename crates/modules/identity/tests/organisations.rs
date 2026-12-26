@@ -1,7 +1,7 @@
 //! The accounts of organisations: what gives one a voice key, what the hub
 //! refuses to one, and how one ends.
 
-mod common;
+use crate::common;
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};

@@ -8,7 +8,7 @@
 //! in `bins/ws-api` publish posts over real images through the real media
 //! module.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

@@ -7,7 +7,7 @@
 //! `TestStories` in `tests/common`; `bins/ws-api/tests/likes.rs` and
 //! `bins/ws-api/tests/stories.rs` run the same routes against the real modules.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

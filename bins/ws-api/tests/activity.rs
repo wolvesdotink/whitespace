@@ -1,7 +1,7 @@
 //! What other accounts did, in the notifications of the account it was done
 //! to, with the real comments, social, organisations and projects modules and outbox.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

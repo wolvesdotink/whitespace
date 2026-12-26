@@ -991,6 +991,33 @@ export function migrationListed(files, read) {
     }));
 }
 
+/**
+ * A crate with `autotests = false` builds the test files that something names:
+ * `tests/all.rs` with a `mod`, or its `Cargo.toml` with a `[[test]]`. A file
+ * that neither names never runs, and nothing says so.
+ */
+export function testListed(files, read) {
+  const findings = [];
+  for (const path of files) {
+    const at = /^(.+)\/tests\/([^/]+)\.rs$/.exec(path);
+    if (at === null || at[2] === "all" || !files.has(`${at[1]}/Cargo.toml`)) continue;
+    const manifest = read(`${at[1]}/Cargo.toml`);
+    if (!/^autotests = false$/m.test(manifest)) continue;
+    const all = files.has(`${at[1]}/tests/all.rs`) ? rustCode(read(`${at[1]}/tests/all.rs`)) : "";
+    const named =
+      new RegExp(`^mod ${at[2]};$`, "m").test(all) ||
+      new RegExp(`^\\[\\[test\\]\\]\\nname = "${at[2]}"$`, "m").test(manifest);
+    if (named) continue;
+    findings.push({
+      rule: "test-listed",
+      path,
+      line: 1,
+      message: `no test binary holds this file, so its tests never run: add \`mod ${at[2]};\` to tests/all.rs`,
+    });
+  }
+  return findings;
+}
+
 /** The rules that look at one file at a time. */
 export const FILE_RULES = [
   emDash,

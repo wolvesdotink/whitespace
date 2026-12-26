@@ -1,7 +1,7 @@
 //! The rate limit layer in the complete application: the production
 //! registry, real signatures and a clock the tests move.
 
-mod common;
+use crate::common;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;

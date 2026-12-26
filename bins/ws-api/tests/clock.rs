@@ -13,7 +13,7 @@
 //! Each hub runs on a test clock, set by the test, with its start, the
 //! identity module, its verifier and its key directory all reading it.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

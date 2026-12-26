@@ -2,7 +2,7 @@
 //! inserts and deletes, follows and unfollows, new posts, forged cursors
 //! and marks, and withheld posts.
 
-mod common;
+use crate::common;
 
 use std::collections::HashSet;
 
