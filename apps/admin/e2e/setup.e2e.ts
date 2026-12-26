@@ -2233,10 +2233,21 @@ test("a moderator plays the video of a reported story, whose pieces come through
   await expect(page.getByText(altText, { exact: true })).toBeVisible();
   await expect(page.getByTestId("unseen")).toContainText("You have not seen the video");
   expect(pieces()).toEqual([]);
+  // The picture arrives under the pointer of a moderator who is about to press play.
+  const arrives = Promise.withResolvers<void>();
+  await page.route("**/images/**", async (route) => {
+    await arrives.promise;
+    await route.fallback();
+  });
   await button("case.recording_show").click();
-  // The page moves as the picture arrives, and a press at that moment misses the button.
+  await expect(page.getByText(words("case.recording_picture_loading"))).toBeVisible();
+  const play = button("player.start").last();
+  await play.hover();
+  const before = await play.boundingBox();
+  arrives.resolve();
   await expect(page.getByTestId("recording-1").locator("img")).toBeVisible();
-  await button("player.start").last().click();
+  expect(await play.boundingBox()).toEqual(before);
+  await play.click();
   await expect(page.locator("video")).toHaveJSProperty("ended", true);
   await expect(page.getByTestId("unseen")).toHaveCount(0);
   await checkStep(page, "reported video story, played", shoot);

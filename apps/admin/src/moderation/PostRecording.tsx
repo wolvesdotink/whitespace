@@ -93,13 +93,15 @@ export function PostRecording({
       />
     </Blurred>
   );
+  const loading = t("case.recording_picture_loading", at);
   const pictureStatus = () => {
     if (pictureDelisted && !delisted) return t(FAILURES.delisted);
     if (!shown) return null;
     if (frame?.kind === "failed") return t(FAILURES[frame.failure]);
     if (blurred) return t("case.recording_known");
-    return frame === null ? t("case.recording_picture_loading", at) : null;
+    return frame === null ? loading : null;
   };
+  const status = pictureStatus();
   const pictured = video || block.imageOriginal !== null;
   return (
     <View style={{ gap: theme.space.xs }} testID={`recording-${position}`}>
@@ -154,7 +156,17 @@ export function PostRecording({
           }}
         />
       )}
-      {block.imageOriginal !== null && <Text aria-live="polite">{pictureStatus()}</Text>}
+      {block.imageOriginal !== null && (
+        <View>
+          <Text aria-live="polite">{status}</Text>
+          {/* Holds the place of the words that said it loads, or the page moves under a press on play. */}
+          {shown && status === null && (
+            <View aria-hidden style={{ opacity: 0 }}>
+              <Text>{loading}</Text>
+            </View>
+          )}
+        </View>
+      )}
       {pictured && <AltText text={block.altText} />}
       {!delisted && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
