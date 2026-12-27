@@ -550,6 +550,7 @@ fn terms_read_and_sign_as_the_vectors_say() {
             .map(|p| {
                 serde_json::json!({
                     "kind": p.kind, "by": p.by, "last_day": p.last_day, "shows": p.shows,
+                    "price": p.price,
                 })
             })
             .collect();
@@ -565,6 +566,9 @@ fn terms_read_and_sign_as_the_vectors_say() {
             "title": read.title,
             "agreed": read.agreed,
             "parts": parts,
+            "payment": read.payer.zip(read.commission_rate).map(|(payer, rate)| {
+                serde_json::json!({ "payer": payer, "commission_rate": rate })
+            }),
             "extensions": fields["extensions"],
         });
         assert_eq!(&shown, fields, "{name}");

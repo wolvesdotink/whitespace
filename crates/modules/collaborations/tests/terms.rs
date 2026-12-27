@@ -42,7 +42,9 @@ async fn a_version_holds_the_words_of_its_writer_for_both_sides(pool: PgPool) {
             by: Side::First,
             last_day: TODAY,
             shows: "The door.".to_owned(),
+            price: None,
         }],
+        payment: None,
         extensions: Vec::new(),
     };
     assert_eq!(terms_of(body, 1).fields(), &expected);

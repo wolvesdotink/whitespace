@@ -4,7 +4,7 @@ Status: draft, 2026-12-23. The reference implementation is the `terms` module of
 
 This document defines what two sides sign when they agree on a collaboration: the terms, how they are encoded, the signature of a side under them, and how the other side verifies it. It also defines how the two sides verify a draft of a part. It is written so that anyone can build an app or a hub from this text alone, under any licence, without our code.
 
-It does not cover requests, how a draft is approved, the project or money. [Decision 0011](../decisions/0011-collaborations.md) describes how these work together. This document reuses the envelope of the storage protocol, `docs/protocol/storage.md`, and the text rules and error codes of the posts protocol, `docs/protocol/posts.md`, and refers to their sections as "storage section N" and "posts section N".
+It does not cover requests, how a draft is approved, the project or how money moves. [Decision 0011](../decisions/0011-collaborations.md) describes how these work together. This document reuses the envelope of the storage protocol, `docs/protocol/storage.md`, and the text rules and error codes of the posts protocol, `docs/protocol/posts.md`, and refers to their sections as "storage section N" and "posts section N".
 
 ## Contents
 
@@ -107,11 +107,31 @@ Two versions with the same words would otherwise have the same id, and a signatu
 
 So a signature belongs to one collaboration. Two sides that agree on the same words twice sign twice.
 
-### 5.4 Decision: version 1 has no price
+### 5.4 Prices
 
-Whether and how paid work opens is not decided (section 12 of decision 0011), so version 1 holds no price. Extension type 2 of the terms is reserved for the prices of the parts, the commission and the side that pays. It is critical (even), so an app that does not know it refuses such terms with `unknown_critical_extension` instead of showing paid work as unpaid.
+Terms with a paid part have the extension type 2. Terms without one do not have it. Its value:
 
-Rejected alternative: a price field now, always empty. It would settle the currency, the limits and one payer for all parts before anybody decided them.
+| Field | Type | Rule |
+|---|---|---|
+| payer | `u8` | the side that pays for all paid parts: 1 first, 2 second |
+| commission | `u16` | what the platform keeps of each price, in hundredths of a percent, at most 10,000 |
+| prices | one `u32` for each part | in the order of the parts, in euro cents, 0 for a part without a price |
+
+Any other payer, a commission above 10,000, prices that are all 0, a price for a part that the payer delivers, a short read and trailing bytes are `malformed`. The whole extension list is read before this value, so beside an unknown critical extension the answer is `unknown_critical_extension`.
+
+The commission on a price is rounded down to a whole cent. The side that delivers gets the rest, less the fee of the payment provider. The terms cannot name that fee, because it depends on how the payment is made.
+
+Before a person signs, an app MUST show who pays, each price, the commission, and what is left of each price after it. It MUST say that the provider's fee comes off that, and that the project becomes public when the first paid part goes live.
+
+### 5.5 Decision: prices are a critical extension
+
+The type is even, so an app that does not know it refuses such terms with `unknown_critical_extension`, and never shows paid work as unpaid.
+
+Rejected alternative: version 2 of the terms. Every app would refuse it too, but each reader would then keep two formats for the same words.
+
+### 5.6 Decision: the commission stands beside the prices
+
+Both sides sign what the platform keeps. Rejected alternative: only the prices, and the commission from the hub on the day of the payment. The side that delivers would agree to work without knowing what arrives, and nothing it holds would show a change.
 
 ## 6. What the sides may agree on
 
@@ -122,7 +142,8 @@ The hub checks these rules before it stores a version, and the app before it sig
 | days to answer | 3 to 14 | `out_of_range` |
 | rounds of changes | 0 to 5 | `out_of_range` |
 | days public | 0 to 365 | `out_of_range` |
-| extensions | none, until this document names one | `out_of_range` |
+| price of a paid part | 1,000 to 200,000 cents | `out_of_range` |
+| extensions | none but that of section 5.4 | `out_of_range` |
 | title | 60 grapheme clusters, no line break | `too_long`, `invalid_format` |
 | agreed | 2000 grapheme clusters | `too_long` |
 | what a part shows | 500 grapheme clusters | `too_long` |
@@ -193,9 +214,15 @@ The verifier knows the post id it asked for and the account of the side that del
 1. Refuses a post envelope whose content id is not the post id it asked for: `publication_mismatch`.
 2. Runs steps 4 to 11 of posts section 11, with the account of the side for the record's account, and the two times of the hub for the record's receipt times. Each signer key is looked up as in section 8.
 
+The draft of a part that is a story is a signed story (stories section 7). With a photo or a video it names a manifest without an expiry time. So its media outlive the days the other side has to answer, and no hub publishes these bytes, since a published story names a manifest that expires. A text story names no manifest, so nothing in its bytes says that it is a draft: the hub that holds it knows. The verifier runs steps 5 to 12 of stories section 9 in place of step 2 above, with the receipt time for the publication time, and refuses a manifest that expires with `expiring_manifest`. If the draft mentions somebody, the hub gives the opening beside it (stories section 7.6).
+
+When the part runs, the author signs a new story with a manifest that expires. The hub publishes it as the part only if it shows what the other side approved: the same account, block, words with their place, language and label, and a mention of the same account or none. The block names its original by the content id, so the files are the same bytes. The two may differ in optional extensions that the hub does not know: it cannot say what those show, and a viewer that does not know them either ignores them.
+
+Rejected alternative for a story: that the other side approves the story that runs. A story has to reach the hub within 300 seconds of its signing, and its media end after a day.
+
 An app MUST show a draft as one, and never as a post that is public. What verifies as a draft proves nothing about a publication, and a viewer of a published post still needs its record (posts section 11).
 
-The hub names the times, and no signature covers them. A hub that lies about them, together with the thief of a revoked key, can make a draft count that was signed after the revocation, as in section 4. Whoever approves a draft approves its id, so what goes live is what they read, whoever signed it.
+The hub names the times, and no signature covers them. A hub that lies about them, together with the thief of a revoked key, can make a draft count that was signed after the revocation, as in section 4. Whoever approves a draft approves its id, so the post that goes live is what they read, whoever signed it, and a story shows the same.
 
 Rejected alternative: a record that the hub signs for each draft. It would prove when a draft came. The hub alone would hold the key, and the two sides already take its word for the days to answer.
 

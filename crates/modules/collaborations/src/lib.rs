@@ -39,6 +39,7 @@ mod moderation;
 mod parts;
 mod routes;
 mod store;
+mod submitted;
 mod terms;
 mod terms_routes;
 mod thread;
@@ -54,9 +55,8 @@ pub use directory::{DirectoryWords, DirectoryWork};
 pub use directory_routes::{DirectoryPage, DirectoryPerson, OwnDirectoryEntry};
 pub use drafts::{DraftManifests, DraftRecords};
 pub use drafts_routes::{
-    CollaborationAnswer, CollaborationChangesInput, CollaborationDraft,
-    CollaborationDraftDirectory, CollaborationDraftInput, CollaborationDraftPost,
-    CollaborationPart, CollaborationParts,
+    CollaborationAnswer, CollaborationChangesInput, CollaborationDraft, CollaborationDraftContent,
+    CollaborationDraftDirectory, CollaborationDraftInput, CollaborationPart, CollaborationParts,
 };
 pub use error::Code;
 pub use figures::{PostFigures, RequestFigures, RequestFiguresInput};
@@ -156,6 +156,16 @@ impl Module for Collaborations {
                 13,
                 "the people of a thread",
                 include_str!("../migrations/0013_thread_people.sql"),
+            ),
+            Migration::new(
+                14,
+                "stories",
+                include_str!("../migrations/0014_stories.sql"),
+            ),
+            Migration::new(
+                15,
+                "kept stories",
+                include_str!("../migrations/0015_kept_stories.sql"),
             ),
         ]
     }

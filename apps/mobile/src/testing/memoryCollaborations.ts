@@ -182,7 +182,12 @@ function memorySide(
           sharesFigures: input.shares_figures,
           title,
           agreed,
-          parts: input.parts.map(({ last_day: lastDay, ...part }) => ({ ...part, lastDay })),
+          parts: input.parts.map(({ last_day: lastDay, ...part }) => ({
+            ...part,
+            lastDay,
+            price: null,
+          })),
+          payment: null,
         };
         const version = {
           number,

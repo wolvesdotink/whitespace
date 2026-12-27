@@ -1037,6 +1037,12 @@ pub(crate) async fn erase(
         tx.commit().await?;
     }
     thread::forget(pool, account).await?;
+    sqlx::query(
+        "UPDATE collaborations.drafts SET mention = NULL WHERE substr(mention, 1, 16) = $1",
+    )
+    .bind(id(account))
+    .execute(pool)
+    .await?;
     sqlx::query("DELETE FROM collaborations.sides WHERE account = $1")
         .bind(id(account))
         .execute(pool)

@@ -293,7 +293,7 @@ A live part pays out although the account of whoever delivers was deleted, becau
 
 **It is no support:** it counts for no goal, no total raised and no list, and nobody is told that support arrived. `GET /payments/received/years` has it as `work`. On the cost page it counts with the other charges, because it pays the same commission.
 
-**Locks.** Everybody takes them in this order: the accounts, the rows of the organisations, the post, the request, the project, the rows of `payments.payees` in the order of the accounts, the payment.
+**Locks.** Everybody takes them in this order: the post, the accounts, the rows of the organisations, the project, the request, the rows of `payments.payees` in the order of the accounts, the payment.
 
 ## The transfer worker
 

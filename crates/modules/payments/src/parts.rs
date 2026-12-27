@@ -19,6 +19,7 @@ use ws_core::{
     Problem, SignedRequest, Standing, begin_acting_on, begin_read_as, hex, limited, one_more,
     organisation_page_query, organisation_query, parse_hex,
 };
+use ws_protocol::limits::{MAX_TERMS_PRICE, MIN_TERMS_PRICE};
 use ws_protocol::{AccountId, UnixTime};
 
 use crate::PaymentService;
@@ -34,7 +35,7 @@ use crate::words::{Kind, PartStage, SupportState};
 
 /// The smallest and the largest price of a part in cents: section 4 of the
 /// decision.
-const PRICES: std::ops::RangeInclusive<u32> = 1000..=200_000;
+const PRICES: std::ops::RangeInclusive<u32> = MIN_TERMS_PRICE..=MAX_TERMS_PRICE;
 
 /// How many cents one payer can have in parts whose money the hub holds, with
 /// the pages that are open. A charge that goes back costs the platform the

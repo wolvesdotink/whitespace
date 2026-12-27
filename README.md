@@ -903,7 +903,7 @@ The collaborations module in `crates/modules/collaborations` keeps requests to a
 | `GET /collaborations/directory` | yes | The people who are open to work together, by topic, language, kind of work and band, in an order that changes each day, in pages |
 | `GET /collaborations/requests/{id}/parts` | yes | The parts of the terms that hold, with their drafts, for its two sides |
 | `GET /collaborations/requests/{id}/drafts/{draft}` | yes | One draft with what verifies it, for its two sides |
-| `POST /collaborations/requests/{id}/drafts` | yes | The side that delivers a part submits a signed post as a draft |
+| `POST /collaborations/requests/{id}/drafts` | yes | The side that delivers a part submits a signed post or story as a draft |
 | `POST /collaborations/requests/{id}/drafts/{draft}/approval` | yes | The other side approves this draft |
 | `POST /collaborations/requests/{id}/drafts/{draft}/changes` | yes | The other side asks for changes to it |
 | `GET /collaborations/directory/entry` | yes | What the caller says in the directory of people who are open to work together, and the band of their followers that others read there |

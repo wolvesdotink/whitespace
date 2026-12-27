@@ -1,9 +1,11 @@
-//! Drafts: signed posts that two sides look at before anybody publishes them.
+//! Drafts: signed posts and stories that two sides look at before anybody
+//! publishes them.
 
 use std::any::Any;
 
 use sqlx::PgConnection;
 use ws_protocol::post::SignedPost;
+use ws_protocol::story::{MentionOpening, SignedStory};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use crate::{AppState, LookupFuture, Problem, SignedRequest};
@@ -12,8 +14,9 @@ use crate::{AppState, LookupFuture, Problem, SignedRequest};
 /// posts module implements it, so a draft meets the rules a post meets.
 pub trait PostDrafts: Any + Send + Sync + 'static {
     /// Whether the hub would publish `post` for the caller of `asked` now, or
-    /// for the organisation it names: the refusal of the publication, `false`
-    /// if the hub published it before, or `true`. It publishes nothing and
+    /// for the organisation it names: the refusal of the publication, `None`
+    /// if the hub published it before, or the reading of the hub clock at which
+    /// the post passed, the time it was received. It publishes nothing and
     /// signs nothing, and it promises nothing about later: a key can be
     /// revoked, and a manifest deleted.
     ///
@@ -25,7 +28,22 @@ pub trait PostDrafts: Any + Send + Sync + 'static {
         state: &'a AppState,
         asked: &'a SignedRequest,
         post: &'a SignedPost,
-    ) -> LookupFuture<'a, Result<bool, Box<Problem>>>;
+    ) -> LookupFuture<'a, Result<Option<UnixTime>, Box<Problem>>>;
+}
+
+/// As [`PostDrafts`] for a part that is a story. The stories module implements
+/// it. The story names a manifest that lasts, so its author signs another one to
+/// publish it.
+pub trait StoryDrafts: Any + Send + Sync + 'static {
+    /// As [`PostDrafts::check_draft`], with the opening `mention` of whom
+    /// `story` mentions.
+    fn check_draft<'a>(
+        &'a self,
+        state: &'a AppState,
+        asked: &'a SignedRequest,
+        story: &'a SignedStory,
+        mention: Option<&'a MentionOpening>,
+    ) -> LookupFuture<'a, Result<Option<UnixTime>, Box<Problem>>>;
 }
 
 /// What a post is to the collaborations when somebody publishes it.
@@ -64,8 +82,20 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
         content: &'a ContentId,
     ) -> LookupFuture<'a, DraftStanding>;
 
+    /// Whether the author of `story`, which mentions `mentioned`, may publish it
+    /// now. With `draft`, as the part whose newest draft that is: if the other
+    /// side approved it and the story shows what it shows. Without, if the story
+    /// is no draft itself. Otherwise as [`lock_draft`](Self::lock_draft).
+    fn lock_story<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story: &'a SignedStory,
+        mentioned: Option<&'a AccountId>,
+        draft: Option<&'a ContentId>,
+    ) -> LookupFuture<'a, bool>;
+
     /// Notes that the approved draft `content` is public since `at`, in the
-    /// transaction that publishes it.
+    /// transaction that publishes it, or the story that shows the same.
     fn draft_went_live<'a>(
         &'a self,
         conn: &'a mut PgConnection,

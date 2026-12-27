@@ -21,6 +21,9 @@ use super::{
 use crate::VideoStories;
 use crate::error::{Code, Failure};
 
+/// The longest video of a story.
+const MAX_DURATION_MS: u32 = ws_video::STORY_MAX_DURATION_SECS * 1000;
+
 /// What [`publish`] did.
 #[derive(Debug)]
 pub(crate) enum Outcome {
@@ -29,6 +32,9 @@ pub(crate) enum Outcome {
     /// The hub had published the story before. This is the record it
     /// signed then.
     Existing(Vec<u8>),
+    /// Without a signer of records: the hub would publish this draft at this
+    /// reading of its clock. It wrote nothing of it.
+    Draft(UnixTime),
 }
 
 /// The row of an earlier publication: whether the story was deleted, as
@@ -41,9 +47,21 @@ type Earlier = (bool, i64, Option<Vec<u8>>);
 pub(crate) struct Hub<'a> {
     pub(crate) keys: &'a dyn KeyDirectory,
     pub(crate) directory: &'a dyn HubDirectory,
-    pub(crate) media_key: &'a dyn HubRecordSigner,
+    /// None to check a draft, see [`publish`].
+    pub(crate) media_key: Option<&'a dyn HubRecordSigner>,
     pub(crate) manifests: &'a dyn ManifestRecords,
     pub(crate) videos: VideoStories,
+}
+
+/// What stands beside a story to publish.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Beside<'a> {
+    /// The project to show it in.
+    pub(crate) project: Option<AccountId>,
+    /// The opening of whom it mentions.
+    pub(crate) mention: Option<&'a MentionOpening>,
+    /// The approved draft of a collaboration that it shows.
+    pub(crate) draft: Option<&'a ContentId>,
 }
 
 /// Publishes a story for the account of the signed request `asked`, or for
@@ -63,20 +81,22 @@ pub(crate) struct Hub<'a> {
 /// from the row. A deleted story id is refused with `story_deleted`, a
 /// live one answered with its record, an ended one with `expired`. Every
 /// refusal commits the transaction so the hub clock reading is stored.
+///
+/// Without a media key the story is a draft: it passes the same checks, with a
+/// manifest that lasts, and the hub publishes nothing.
 pub(crate) async fn publish(
     state: &AppState,
     hub: Hub<'_>,
     asked: &SignedRequest,
     signed: &SignedStory,
-    project: Option<AccountId>,
-    mention: Option<&MentionOpening>,
+    beside: Beside<'_>,
 ) -> Result<Outcome, Failure> {
     let mut tx = begin(state.pool()).await?;
     lock_story(&mut tx, &signed.content_id()).await?;
     hub.directory.check_configuration(&mut tx).await?;
-    let outcome = decide(&mut tx, state, hub, asked, signed, project, mention).await;
+    let outcome = decide(&mut tx, state, hub, asked, signed, beside).await;
     if matches!(outcome, Ok(Outcome::Published(_))) {
-        if mention.is_some() {
+        if beside.mention.is_some() {
             mention_changed(&mut tx, &signed.content_id()).await?;
         }
         hold_matched(&mut tx, state, hub, signed).await?;
@@ -128,8 +148,11 @@ async fn decide(
     hub: Hub<'_>,
     asked: &SignedRequest,
     signed: &SignedStory,
-    project: Option<AccountId>,
-    mention: Option<&MentionOpening>,
+    Beside {
+        project,
+        mention,
+        draft,
+    }: Beside<'_>,
 ) -> Result<Outcome, Failure> {
     let story_id = signed.content_id();
     // A payload that does not parse names none, and verification below
@@ -201,6 +224,20 @@ async fn decide(
         }
         _ => false,
     };
+    // One that does not parse is refused by the verification below, with its code.
+    let drafts = state
+        .collaboration_drafts()
+        .filter(|_| hub.media_key.is_some() && earlier.is_none() && claimed.is_some());
+    if let Some(drafts) = drafts {
+        let mentioned = mention.map(MentionOpening::account);
+        let may_run = drafts.lock_story(conn, signed, mentioned.as_ref(), draft);
+        if !may_run.await? {
+            return Err(Failure::refuse(
+                Code::DraftNotApproved,
+                "The other side of the collaboration has not approved what this story shows.",
+            ));
+        }
+    }
     let signer = signed.signer_key_id();
     let asking = voice.map(|_| caller);
     let keys = lock_signers(conn, hub, &account, signer, receipt.as_ref(), asking).await?;
@@ -216,14 +253,13 @@ async fn decide(
     for (key, key_account, status) in &keys {
         answers = answers.with_device_key(key, *key_account, *status);
     }
-    let verified = signed.verify_for_publication(
-        &answers,
-        account,
-        Receipts::new(published_at, manifest_id.map(|id| (id, received))),
-        published_at,
-        receipt.as_ref().and_then(|r| r.envelope.as_deref()),
-        now,
-    );
+    let receipts = Receipts::new(published_at, manifest_id.map(|id| (id, received)));
+    let listed = receipt.as_ref().and_then(|r| r.envelope.as_deref());
+    let verified = if hub.media_key.is_some() {
+        signed.verify_for_publication(&answers, account, receipts, published_at, listed, now)
+    } else {
+        signed.verify_draft(&answers, account, receipts, listed, now)
+    };
     if let Some((deleted, _, record)) = earlier {
         // Verification without the manifest of a story with media ends with
         // this error, after every check of the story itself.
@@ -263,6 +299,11 @@ async fn decide(
             StoryContent::Text(_) => Vec::new(),
             StoryContent::Image { image, .. } => check_image(image.original(), &hints)?,
             StoryContent::Video { video, .. } => {
+                // The media module says so for a manifest that expires.
+                if hub.media_key.is_none() && video.duration_ms().get() > MAX_DURATION_MS {
+                    let detail = "A story plays for 60 seconds at most.";
+                    return Err(Failure::refuse(Code::VideoTooLong, detail));
+                }
                 let scans = hub.manifests.recordings(conn, &id).await?;
                 check_video(video, &scans, &hints)?
             }
@@ -298,8 +339,11 @@ async fn decide(
         }
     }
 
+    let Some(media_key) = hub.media_key else {
+        return Ok(Outcome::Draft(now));
+    };
     let named = manifest_id.map(|id| (id, received));
-    let record = sign(hub.media_key, story_id, account, named, now)?;
+    let record = sign(media_key, story_id, account, named, now)?;
     sqlx::query(
         "INSERT INTO stories.stories
              (story_id, account, published_at, envelope, signer_key_id, record, manifest_id,
@@ -319,6 +363,9 @@ async fn decide(
     .bind(mention.map(|opening| opening.to_bytes().to_vec()))
     .execute(&mut *conn)
     .await?;
+    if let Some((drafts, draft)) = drafts.zip(draft) {
+        drafts.draft_went_live(conn, draft, now).await?;
+    }
     sqlx::query("INSERT INTO stories.views (story_id) VALUES ($1)")
         .bind(&story_id.to_bytes()[..])
         .execute(&mut *conn)

@@ -255,6 +255,7 @@ fn fields(input: CollaborationTermsInput, request: [u8; 16]) -> Result<TermsFiel
             by: part.by.into(),
             last_day: part.last_day,
             shows: text(&part.shows, SHOWS_MAX)?,
+            price: None,
         })
     };
     Ok(TermsFields {
@@ -273,6 +274,7 @@ fn fields(input: CollaborationTermsInput, request: [u8; 16]) -> Result<TermsFiel
             .into_iter()
             .map(part)
             .collect::<Result<_, Failure>>()?,
+        payment: None,
         extensions: Vec::new(),
     })
 }

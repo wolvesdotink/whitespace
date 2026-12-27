@@ -94,6 +94,7 @@ export {
   StaffKey,
   StaffSigner,
   type StoryDraft,
+  type StoryDraftToVerify,
   type StoryToVerify,
   type StoryWords,
   systemClock,

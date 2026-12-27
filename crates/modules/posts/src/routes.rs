@@ -35,7 +35,7 @@ use ws_core::{
 use ws_protocol::identity::CanonicalQuery;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::post::SignedPost;
-use ws_protocol::{AccountId, ContentId, KeyId};
+use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 use crate::env::Env;
 use crate::error::{Code, Failure};
@@ -1071,7 +1071,7 @@ async fn put_post(
                 .into_response()
         }
         Outcome::Existing(record) => (StatusCode::OK, Json(view(&record))).into_response(),
-        Outcome::Draft => return Err(Failure::Internal("a publication was a check alone")),
+        Outcome::Draft(_) => return Err(Failure::Internal("a publication was a check alone")),
     })
 }
 
@@ -1080,13 +1080,16 @@ pub(crate) async fn check_draft(
     state: &AppState,
     asked: &SignedRequest,
     post: &SignedPost,
-) -> Result<bool, Failure> {
+) -> Result<Option<UnixTime>, Failure> {
     let (directory, hub, records) = (directory(state)?, hub(state)?, records(state)?);
     let env = Env::default();
     let outcome = store::publish(
         state, directory, hub, records, None, asked, post, None, None, None, &env,
     );
-    Ok(outcome.await? == Outcome::Draft)
+    Ok(match outcome.await? {
+        Outcome::Draft(passed_at) => Some(passed_at),
+        Outcome::Published(_) | Outcome::Existing(_) => None,
+    })
 }
 
 /// Read a post.

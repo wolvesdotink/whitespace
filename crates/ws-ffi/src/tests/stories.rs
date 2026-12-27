@@ -183,6 +183,18 @@ fn image_story_signing_refuses_wrong_drafts() {
         ErrorCode::LastingManifest,
         "lasting manifest"
     );
+    // The draft of a part names one, and no other.
+    let approval = StoryDraft {
+        for_approval: true,
+        ..StoryDraft::default()
+    };
+    device
+        .sign_image_story(&image, &lasting_manifest.envelope, &approval, created_at)
+        .unwrap();
+    assert_eq!(
+        code(device.sign_image_story(&image, &manifest.envelope, &approval, created_at)),
+        ErrorCode::ExpiringManifest
+    );
     // Manifest of another original.
     let other = DraftImage {
         content_id: crate::content_id(b"other-image-bytes"),

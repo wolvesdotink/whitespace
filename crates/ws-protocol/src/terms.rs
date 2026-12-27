@@ -15,7 +15,9 @@
 //! ```
 //! use ws_crypto::{SignatureAlgorithm, SigningKey};
 //! use ws_protocol::post::{DirectoryAnswers, KeyStatus};
-//! use ws_protocol::terms::{Part, PartKind, Side, SignedTerms, Terms, TermsFields, TermsSignature};
+//! use ws_protocol::terms::{
+//!     Part, PartKind, Payment, Side, SignedTerms, Terms, TermsFields, TermsSignature,
+//! };
 //! use ws_protocol::{AccountId, UnixTime};
 //!
 //! let studio = AccountId::from_bytes([1; 16]);
@@ -37,7 +39,9 @@
 //!         by: Side::Second,
 //!         last_day: 20_900,
 //!         shows: "Ten photos of the harbour.".to_owned(),
+//!         price: Some(50_000),
 //!     }],
+//!     payment: Some(Payment { payer: Side::First, commission_rate: 500 }),
 //!     extensions: Vec::new(),
 //! })?;
 //!
@@ -88,10 +92,12 @@ use crate::{
     ids::check_not_future,
     limits::{
         MAX_PAYLOAD_LEN, MAX_TERMS_AGREED_CLUSTERS, MAX_TERMS_ANSWER_DAYS, MAX_TERMS_CHANGE_ROUNDS,
-        MAX_TERMS_PART_CLUSTERS, MAX_TERMS_PARTS, MAX_TERMS_PUBLIC_DAYS, MAX_TERMS_TITLE_CLUSTERS,
-        MIN_TERMS_ANSWER_DAYS,
+        MAX_TERMS_PART_CLUSTERS, MAX_TERMS_PARTS, MAX_TERMS_PRICE, MAX_TERMS_PUBLIC_DAYS,
+        MAX_TERMS_TITLE_CLUSTERS, MIN_TERMS_ANSWER_DAYS, MIN_TERMS_PRICE,
     },
-    object::{Extension, normalize_extensions, read_extensions, write_extensions},
+    object::{
+        Extension, normalize_extensions, read_extensions, read_extensions_beside, write_extensions,
+    },
     post::{
         DirectoryAnswers, PublishCode,
         text::{check_format, check_publishable, read_text},
@@ -104,12 +110,13 @@ pub const TERMS_VERSION: u8 = 1;
 /// The version of the signature payload this crate reads and writes.
 pub const TERMS_SIGNATURE_VERSION: u8 = 1;
 
-/// The extension type of the terms reserved for prices and who pays them
-/// (section 5.4 of the specification). It is even, so critical: a reader of
-/// version 1 refuses such terms with [`Error::UnknownCriticalExtension`]
-/// rather than show paid work as work without a price. No code of this
-/// crate writes it.
-pub const PRICE_EXTENSION: u16 = 2;
+/// The extension type that holds the [`Payment`] and the prices (section 5.4
+/// of the specification). It is even, so critical: a reader that does not know
+/// it refuses the terms rather than show paid work as work without a price.
+const PRICES: u16 = 2;
+
+/// The whole of a price, in the unit of [`Payment::commission_rate`].
+const WHOLE: u16 = 10_000;
 
 /// One of the two sides of the terms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -187,6 +194,19 @@ pub struct Part {
     pub last_day: u32,
     /// What it shows.
     pub shows: String,
+    /// What the payer pays for it, in euro cents, or `None` for a part without
+    /// a price.
+    pub price: Option<u32>,
+}
+
+/// Who pays for the parts with a price, and what the platform keeps of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Payment {
+    /// The side that pays. It delivers no part with a price.
+    pub payer: Side,
+    /// The platform's commission in hundredths of a percent of each price, at
+    /// most 10,000. Of one price it is rounded down to a whole cent.
+    pub commission_rate: u16,
 }
 
 /// The fields of [`Terms`], before [`Terms::new`] checks them. Section 5 of
@@ -216,7 +236,9 @@ pub struct TermsFields {
     pub agreed: String,
     /// The parts, in the order the sides gave them.
     pub parts: Vec<Part>,
-    /// The extensions.
+    /// There if a part has a price.
+    pub payment: Option<Payment>,
+    /// The extensions that this version does not know.
     pub extensions: Vec<Extension>,
 }
 
@@ -235,7 +257,8 @@ impl Terms {
     ///
     /// [`Error::Malformed`] for a version number 0, two sides that are the
     /// same account, no part, an empty title or text of a part, a text that
-    /// breaks the format rule, or an extension type given twice.
+    /// breaks the format rule, prices that break a rule of section 5.4, or an
+    /// extension type given twice.
     /// [`Error::OverLimit`] for more than [`MAX_TERMS_PARTS`] parts, a text
     /// longer than its length field holds, or terms longer than a payload.
     pub fn new(mut fields: TermsFields) -> Result<Self, Error> {
@@ -247,6 +270,7 @@ impl Terms {
         if fields.parts.len() > MAX_TERMS_PARTS {
             return Err(Error::OverLimit);
         }
+        check_prices(&fields)?;
         let shown = fields.parts.iter().map(|part| &part.shows);
         for text in shown.chain([&fields.title]) {
             if text.is_empty() {
@@ -304,10 +328,14 @@ impl Terms {
                 by: Side::from_code(r.u8()?)?,
                 last_day: r.u32()?,
                 shows: read_string(&mut r)?,
+                price: None,
             });
         }
-        let extensions = read_extensions(&mut r)?;
+        let extensions = read_extensions_beside(&mut r, &[PRICES])?;
         r.finish()?;
+        let (prices, extensions): (Vec<_>, _) =
+            extensions.into_iter().partition(|e| e.kind() == PRICES);
+        let payment = prices.first().map(|e| read_prices(e.value(), &mut parts));
         Self::new(TermsFields {
             request,
             number,
@@ -320,6 +348,7 @@ impl Terms {
             title,
             agreed,
             parts,
+            payment: payment.transpose()?,
             extensions,
         })
     }
@@ -355,16 +384,18 @@ impl Terms {
     ///
     /// # Errors
     ///
-    /// The first rule that fails: [`PublishCode::OutOfRange`] for a number, or
-    /// for an extension, which no app of version 1 can show;
+    /// The first rule that fails: [`PublishCode::OutOfRange`] for a number or a
+    /// price, or for an extension, which no app of version 1 can show;
     /// [`PublishCode::InvalidFormat`] for a line break in the title; then, for
     /// the title, what else is agreed and each part, the publish rule of the
     /// text of posts and [`PublishCode::TooLong`].
     pub fn check_agreeable(&self) -> Result<(), PublishCode> {
         let fields = &self.fields;
+        let mut prices = fields.parts.iter().filter_map(|part| part.price);
         if !(MIN_TERMS_ANSWER_DAYS..=MAX_TERMS_ANSWER_DAYS).contains(&fields.answer_days)
             || fields.change_rounds > MAX_TERMS_CHANGE_ROUNDS
             || fields.public_days > MAX_TERMS_PUBLIC_DAYS
+            || prices.any(|price| !(MIN_TERMS_PRICE..=MAX_TERMS_PRICE).contains(&price))
             || !fields.extensions.is_empty()
         {
             return Err(PublishCode::OutOfRange);
@@ -420,7 +451,50 @@ fn write_terms(fields: &TermsFields, w: &mut Writer) -> Result<(), Error> {
         w.u32(part.last_day);
         write_string(&part.shows, w)?;
     }
-    write_extensions(&fields.extensions, w)
+    let mut extensions = fields.extensions.clone();
+    if let Some(payment) = fields.payment {
+        extensions.push(write_prices(payment, &fields.parts));
+    }
+    write_extensions(&normalize_extensions(extensions)?, w)
+}
+
+/// The rules of section 5.4 of the specification, so that the same words have
+/// one encoding, and nobody pays themselves.
+fn check_prices(fields: &TermsFields) -> Result<(), Error> {
+    let mut paid = fields.parts.iter().filter(|part| part.price.is_some());
+    let hold = match fields.payment {
+        None => paid.next().is_none(),
+        Some(payment) => {
+            payment.commission_rate <= WHOLE
+                && paid.clone().next().is_some()
+                && paid.all(|part| part.price != Some(0) && part.by != payment.payer)
+        }
+    };
+    if hold { Ok(()) } else { Err(Error::Malformed) }
+}
+
+/// Reads the extension [`PRICES`], and gives each of `parts` its price.
+fn read_prices(value: &[u8], parts: &mut [Part]) -> Result<Payment, Error> {
+    let mut r = Reader::new(value);
+    let payment = Payment {
+        payer: Side::from_code(r.u8()?)?,
+        commission_rate: r.u16()?,
+    };
+    for part in parts {
+        part.price = Some(r.u32()?).filter(|price| *price != 0);
+    }
+    r.finish()?;
+    Ok(payment)
+}
+
+fn write_prices(payment: Payment, parts: &[Part]) -> Extension {
+    let mut w = Writer::new();
+    w.u8(payment.payer.code());
+    w.u16(payment.commission_rate);
+    for part in parts {
+        w.u32(part.price.unwrap_or(0));
+    }
+    Extension::of_known_type(PRICES, &w.into_vec())
 }
 
 /// A side's signature under one version of the terms, made with a device key

@@ -10,11 +10,11 @@ use sqlx::PgConnection;
 use ws_core::{
     ActingRole, AppState, CollaborationChange, CollaborationDrafts, DraftStanding, LookupError,
     LookupFuture, ManifestReleased, ManifestUse, ManifestUsers, ShowsImage, SignedAnswers,
-    SignedRequest, begin_write, hex, publish,
+    SignedRequest, Standing, begin_write, hex, publish,
 };
 use ws_crypto::ContentHash;
-use ws_protocol::post::SignedPost;
-use ws_protocol::terms::{Part, PartKind, Side, Terms};
+use ws_protocol::story::SignedStory;
+use ws_protocol::terms::{Part, Side, Terms};
 use ws_protocol::{AccountId, ContentId, Error, KeyId, UnixTime};
 
 use crate::answers::Answer;
@@ -22,6 +22,7 @@ use crate::error::{Code, Failure, unverified};
 use crate::moderation::lookup;
 use crate::parts;
 use crate::store::{Others, id, published, reading};
+use crate::submitted::Submitted;
 use crate::terms::{Party, changed, last_day_passed, read_side, stored, versions};
 
 /// The seconds of a day of the hub clock.
@@ -55,14 +56,14 @@ pub(crate) fn keys(terms: &Terms) -> Vec<PartKey> {
 fn part_not_found() -> Failure {
     Failure::refuse(
         Code::PartNotFound,
-        "The terms that hold have no such post for the caller to deliver.",
+        "The terms that hold have no such part for the caller to deliver.",
     )
 }
 
 fn used() -> Failure {
     Failure::refuse(
         Code::DraftUsed,
-        "This post is public already, or the draft of another part.",
+        "This is public already, or the draft of another part.",
     )
 }
 
@@ -70,28 +71,21 @@ pub(crate) fn stamp(at: UnixTime) -> Result<i64, Failure> {
     i64::try_from(at.as_secs()).map_err(|_| Failure::Internal("the hub clock is out of range"))
 }
 
-/// The side of the caller submits `post` for the part `part` of the version
+/// The side of the caller submits `content` for the part `part` of the version
 /// `number`, which holds. Returns whether the draft is new: a repeat finds it.
 pub(crate) async fn submit(
     state: &AppState,
     signed: &SignedRequest,
     request: &[u8; 16],
     (number, part): (u32, usize),
-    post: &SignedPost,
+    content: &Submitted,
 ) -> Result<bool, Failure> {
-    // Whoever is no side learns nothing of the checks, and costs none.
-    read(state, signed, request).await?;
-    let checks = state
-        .post_drafts()
-        .ok_or(Failure::Internal("the app checks no drafts"))?;
-    let unpublished = checks
-        .check_draft(state, signed, post)
-        .await?
-        .map_err(Failure::Answered)?;
-    let parsed = (post.unverified_manifest(), post.unverified_account());
-    let (Ok(manifest), Ok(account)) = parsed else {
-        return Err(Failure::Internal("a checked draft does not parse"));
-    };
+    // First, since a retry can come when a story is too old to pass again.
+    if submitted_before(state, signed, request, &content.id()).await? {
+        return Ok(false);
+    }
+    let passed_at = content.check(state, signed).await?;
+    let (account, manifest) = content.names()?;
     let mut tx = begin_write(state.pool()).await?;
     // Before the accounts, as a publication locks it. From here to the commit
     // nobody deletes the manifest, and after it the draft names it.
@@ -105,32 +99,39 @@ pub(crate) async fn submit(
             return Err(Failure::Busy);
         }
     }
+    // So that what follows a deletion of the mentioned account finds the draft.
+    if let Some(opening) = content.mention() {
+        let standing = Others::of(state)?.standing;
+        let account = [opening.account()];
+        let mentioned = standing.lock_standing(&mut tx, &account).await?;
+        if mentioned.contains(&Standing::Deleted) {
+            return Err(Failure::Busy);
+        }
+    }
     let mut party = Party::on(tx, state, signed, request).await?;
-    let content_id = post.content_id().to_bytes();
+    let content_id = content.id().to_bytes();
     let earlier: Option<([u8; 16], i16)> =
         sqlx::query_as("SELECT request, side FROM collaborations.drafts WHERE content_id = $1")
             .bind(&content_id[..])
             .fetch_optional(&mut *party.tx)
             .await?;
     let side = i16::from(party.side.code());
-    match earlier {
-        Some(earlier) if earlier == (*request, side) => return Ok(false),
-        Some(_) => return Err(used()),
-        None if unpublished => {}
-        None => return Err(used()),
-    }
+    let now = match (earlier, passed_at) {
+        (Some(earlier), _) if earlier == (*request, side) => return Ok(false),
+        (None, Some(passed_at)) => passed_at,
+        _ => return Err(used()),
+    };
     let (held, terms) = party.held().await?.ok_or_else(changed)?;
     if held != number {
         return Err(changed());
     }
     let key = keys(&terms).get(part).copied();
     let agreed = terms.fields().parts.get(part);
-    let agreed = agreed.filter(|part| part.kind == PartKind::Post && part.by == party.side);
+    let agreed = agreed.filter(|part| part.kind == content.kind() && part.by == party.side);
     let (key, agreed) = key.zip(agreed).ok_or_else(part_not_found)?;
     if account != party.account() {
         return Err(unverified(Error::WrongAccount));
     }
-    let now = party.directory.peek_hub_clock(&mut party.tx).await?;
     if u64::from(agreed.last_day) < now.as_secs() / DAY {
         return Err(last_day_passed());
     }
@@ -157,8 +158,8 @@ pub(crate) async fn submit(
     let stored = sqlx::query(
         "INSERT INTO collaborations.drafts
              (content_id, request, part, nth, number, side, last_day, envelope, manifest_id,
-              submitted_at, answer_by, due_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11 - $12)
+              submitted_at, answer_by, due_at, kind, mention)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11 - $12, $13, $14)
          ON CONFLICT (content_id) DO NOTHING",
     )
     .bind(&content_id[..])
@@ -168,11 +169,13 @@ pub(crate) async fn submit(
     .bind(newest.map_or(0, |(number, ..)| number).saturating_add(1))
     .bind(side)
     .bind(i64::from(agreed.last_day))
-    .bind(post.as_bytes())
+    .bind(content.as_bytes())
     .bind(manifest.map(|id| id.to_bytes().to_vec()))
     .bind(stamp(now)?)
     .bind(stamp(answer_by)?)
     .bind(DAY_STAMP)
+    .bind(i16::from(content.kind().code()))
+    .bind(content.mention().map(|opening| opening.to_bytes().to_vec()))
     .execute(&mut *party.tx)
     .await?;
     if stored.rows_affected() == 0 {
@@ -196,6 +199,29 @@ pub(crate) async fn submit(
     Ok(true)
 }
 
+/// Whether the side that `signed` acts for submitted the draft `content` for
+/// `request`. Whoever is no side learns nothing.
+async fn submitted_before(
+    state: &AppState,
+    signed: &SignedRequest,
+    request: &[u8; 16],
+    content: &ContentId,
+) -> Result<bool, Failure> {
+    let standing = Others::of(state)?.standing;
+    let (mut tx, account) = reading(state, signed).await?;
+    let versions = versions(&mut tx, standing, &account, request, false).await?;
+    let found: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM collaborations.drafts
+                        WHERE content_id = $1 AND request = $2 AND side = $3)",
+    )
+    .bind(&content.to_bytes()[..])
+    .bind(&request[..])
+    .bind(i16::from(versions.side.code()))
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(found)
+}
+
 /// Forgets the posts of the drafts of a part before `newest`, which takes their
 /// place. Returns the manifests they named.
 async fn release_earlier(
@@ -205,7 +231,7 @@ async fn release_earlier(
     newest: &[u8],
 ) -> Result<Vec<ContentId>, Failure> {
     let manifests: Vec<Option<Vec<u8>>> = sqlx::query_scalar(
-        "UPDATE collaborations.drafts d SET envelope = NULL, manifest_id = NULL
+        "UPDATE collaborations.drafts d SET envelope = NULL, manifest_id = NULL, mention = NULL
          FROM (SELECT content_id, manifest_id FROM collaborations.drafts
                WHERE request = $1 AND part = $2 AND nth = $3 AND content_id <> $4
                  AND envelope IS NOT NULL) before
@@ -349,14 +375,15 @@ pub(crate) struct DraftManifest {
 
 /// A draft with what a viewer verifies it with.
 pub(crate) struct Whole {
-    pub(crate) envelope: Vec<u8>,
+    pub(crate) content: Submitted,
     pub(crate) submitted_at: i64,
     pub(crate) manifest: Option<DraftManifest>,
     pub(crate) directory: SignedAnswers,
 }
 
-/// The side, the post, the time and the manifest of a [`Whole`].
-type WholeRow = (i16, Vec<u8>, i64, Option<Vec<u8>>);
+/// The side, the kind, the envelope, the mention, the time and the manifest of a
+/// [`Whole`].
+type WholeRow = (i16, i16, Vec<u8>, Option<Vec<u8>>, i64, Option<Vec<u8>>);
 
 fn draft_not_found() -> Failure {
     Failure::refuse(
@@ -378,7 +405,7 @@ pub(crate) async fn read_one(
     let versions = versions(&mut tx, standing, &account, request, false).await?;
     let only = versions.other_gone.then(|| i16::from(versions.side.code()));
     let row: Option<WholeRow> = sqlx::query_as(
-        "SELECT side, envelope, submitted_at, manifest_id FROM collaborations.drafts
+        "SELECT side, kind, envelope, mention, submitted_at, manifest_id FROM collaborations.drafts
          WHERE content_id = $1 AND request = $2 AND envelope IS NOT NULL
            AND ($3::smallint IS NULL OR side = $3)",
     )
@@ -388,10 +415,10 @@ pub(crate) async fn read_one(
     .fetch_optional(&mut *tx)
     .await?;
     let row = row.filter(|_| !versions.removed);
-    let (side, envelope, submitted_at, manifest) = row.ok_or_else(draft_not_found)?;
-    let post = SignedPost::from_bytes(&envelope);
-    let post = post.map_err(|_| Failure::Internal("a stored draft does not parse"))?;
-    let mut signers = vec![post.signer_key_id()];
+    let row = row.ok_or_else(draft_not_found)?;
+    let (side, kind, envelope, mention, submitted_at, manifest) = row;
+    let content = Submitted::stored(kind, &envelope, mention.as_deref())?;
+    let mut signers = vec![content.signer()];
     let mut found = None;
     if let Some(id) = manifest {
         let id = read_id(&id)?;
@@ -405,7 +432,7 @@ pub(crate) async fn read_one(
         .hub_directory()
         .ok_or(Failure::Internal("the app has no hub directory"))?;
     Ok(Whole {
-        envelope,
+        content,
         submitted_at,
         manifest: found,
         directory: hub.answers(state, &signers, &[]).await?,
@@ -455,6 +482,19 @@ impl CollaborationDrafts for DraftRecords {
         content: &'a ContentId,
     ) -> LookupFuture<'a, DraftStanding> {
         Box::pin(async move { parts::lock_draft(conn, content).await.map_err(lookup) })
+    }
+
+    fn lock_story<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story: &'a SignedStory,
+        mentioned: Option<&'a AccountId>,
+        draft: Option<&'a ContentId>,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let may = parts::lock_story(conn, story, mentioned, draft);
+            may.await.map_err(lookup)
+        })
     }
 
     fn draft_went_live<'a>(
@@ -521,8 +561,10 @@ pub(crate) struct Exported {
     pub(crate) by: Side,
     pub(crate) last_day: i32,
     pub(crate) draft: Draft,
-    /// The signed post, if the account submitted it.
+    /// The signed post or story, if the account submitted it.
     pub(crate) envelope: Option<Vec<u8>>,
+    /// The opening of whom that story mentions.
+    pub(crate) mention: Option<Vec<u8>>,
 }
 
 /// The columns of an [`Exported`].
@@ -537,6 +579,7 @@ type ExportedRow = (
     Option<i64>,
     Option<String>,
     Option<i64>,
+    Option<Vec<u8>>,
 );
 
 /// The drafts of `request` for the export of `account`, the oldest first: all
@@ -551,7 +594,8 @@ pub(crate) async fn exported(
     let rows: Vec<ExportedRow> = sqlx::query_as(
         "SELECT d.side, d.last_day, CASE WHEN own.side = d.side THEN d.envelope END,
                 d.content_id, d.submitted_at, d.answer_by, d.answer, d.answered_at,
-                CASE WHEN own.side <> d.side OR r.removed_by = '{}' THEN d.note END, d.live_at
+                CASE WHEN own.side <> d.side OR r.removed_by = '{}' THEN d.note END, d.live_at,
+                CASE WHEN own.side = d.side THEN d.mention END
          FROM collaborations.requests r
          CROSS JOIN LATERAL (SELECT CASE WHEN r.sender = $2 THEN 1 ELSE 2 END AS side) own
          JOIN collaborations.drafts d ON d.request = r.id
@@ -563,12 +607,25 @@ pub(crate) async fn exported(
     .fetch_all(conn)
     .await?;
     let read = |row: ExportedRow| {
-        let (side, last_day, envelope, id, submitted_at, answer_by, answer, at, note, live) = row;
+        let (
+            side,
+            last_day,
+            envelope,
+            id,
+            submitted_at,
+            answer_by,
+            answer,
+            at,
+            note,
+            live,
+            mention,
+        ) = row;
         Ok(Exported {
             by: read_side(side)?,
             last_day,
             draft: Draft::from_row((id, submitted_at, answer_by, answer, at, note, live))?,
             envelope,
+            mention,
         })
     };
     rows.into_iter().map(read).collect()

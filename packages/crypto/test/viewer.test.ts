@@ -169,7 +169,10 @@ test("terms are shown, signed and verified from the same bytes", () => {
     sharesFigures: true,
     title: "The harbour",
     agreed: "",
-    parts: [{ kind: "story", by: "first", lastDay: 20_900, shows: "A walk at night." }],
+    parts: [
+      { kind: "story", by: "first", lastDay: 20_900, shows: "A walk at night.", price: 50_000 },
+    ],
+    payment: { payer: "second", commissionRate: 500 },
   });
   // A session signs the bytes the fixture's device signed, up to the key.
   const session = crypto.generateSession(f.account, f.hubRootKey);

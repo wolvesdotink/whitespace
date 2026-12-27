@@ -23,6 +23,11 @@ pub struct StoryDraft {
     pub words: Option<StoryWords>,
     /// The id of the account it mentions, 16 bytes.
     pub mention: Option<Vec<u8>>,
+    /// Whether it is the draft of a part of a collaboration, which the other
+    /// side approves (collaborations protocol, section 10). Then its manifest
+    /// is one of [`Session::sign_manifest`], which lasts, and no hub publishes
+    /// the story.
+    pub for_approval: bool,
 }
 
 /// Why no story can carry `words`, or `None` if one can: what
@@ -133,7 +138,9 @@ impl Session {
     /// [`ManifestMismatch`](ErrorCode::ManifestMismatch) for a manifest
     /// that does not list the image's original,
     /// [`LastingManifest`](ErrorCode::LastingManifest) for a manifest
-    /// without an expiry time,
+    /// without an expiry time, or
+    /// [`ExpiringManifest`](ErrorCode::ExpiringManifest) for one with it if
+    /// `draft` is for approval,
     /// [`Expired`](ErrorCode::Expired) for a manifest too old at
     /// `created_at`,
     /// [`Malformed`](ErrorCode::Malformed) for an aspect ratio other than
@@ -211,8 +218,10 @@ impl Session {
     ) -> Result<SignedStory> {
         let created_at = UnixTime::from_secs(created_at);
         let verified = self.own_manifest(manifest, created_at)?;
-        if verified.contents().expires_at().is_none() {
-            return Err(ErrorCode::LastingManifest.into());
+        match (verified.contents().expires_at(), draft.for_approval) {
+            (None, false) => return Err(ErrorCode::LastingManifest.into()),
+            (Some(_), true) => return Err(ErrorCode::ExpiringManifest.into()),
+            _ => {}
         }
         if !media::lists_exactly(verified.contents(), originals) {
             return Err(ErrorCode::ManifestMismatch.into());
