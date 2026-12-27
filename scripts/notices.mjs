@@ -15,7 +15,7 @@
 // scripts/phone-notices.mjs does the same for the libraries that Gradle and
 // CocoaPods bring into the phone builds.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
@@ -108,19 +108,47 @@ function checkPhoneLists(builds) {
   }
 }
 
+/** Runs a command asynchronously and rejects on a non-zero exit. */
+function runAsync(command, args, options) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd: root, ...options });
+    child.once("error", reject);
+    child.once("exit", (code, signal) => {
+      if (code === 0) resolve();
+      else reject(new Error(`${command} ${args.join(" ")} exited with ${code ?? signal}`));
+    });
+  });
+}
+
 /** The packages with modules in the bundles of the apps. */
-function bundled() {
+async function bundled() {
   const out = fs.mkdtempSync(join(tmpdir(), "notices-"));
   try {
-    for (const [app, platforms] of Object.entries(APPS)) {
-      const only = platforms.flatMap((platform) => ["--platform", platform]);
-      const args = ["exec", "expo", "export", "--source-maps", "--no-bytecode", ...only];
-      run("pnpm", [...args, "--output-dir", join(out, app)], {
-        cwd: join(root, "apps", app),
-        env: { ...process.env, CI: "1", EXPO_NO_TELEMETRY: "1", EXPO_OFFLINE: "1" },
-        stdio: ["ignore", "ignore", "inherit"],
-      });
-    }
+    // Export each app and platform concurrently with an isolated TMPDIR so
+    // Metro caches do not collide across parallel workers.
+    const jobs = Object.entries(APPS).flatMap(([app, platforms]) =>
+      platforms.map((platform) => {
+        const tmp = join(out, `tmp-${app}-${platform}`);
+        fs.mkdirSync(tmp, { recursive: true });
+        const args = [
+          "exec",
+          "expo",
+          "export",
+          "--source-maps",
+          "--no-bytecode",
+          "--platform",
+          platform,
+          "--output-dir",
+          join(out, `${app}-${platform}`),
+        ];
+        return runAsync("pnpm", args, {
+          cwd: join(root, "apps", app),
+          env: { ...process.env, CI: "1", EXPO_NO_TELEMETRY: "1", EXPO_OFFLINE: "1", TMPDIR: tmp },
+          stdio: ["ignore", "ignore", "inherit"],
+        });
+      }),
+    );
+    await Promise.all(jobs);
     const builds = fs.globSync("**/*.map", { cwd: out }).map((map) => ({
       platform: basename(dirname(map)),
       sources: JSON.parse(read(join(out, map))).sections.flatMap(({ map }) => map.sources),
@@ -277,7 +305,7 @@ export function grouped(packages, textOf = read) {
     .sort((a, b) => (a.packages + a.text < b.packages + b.text ? -1 : 1));
 }
 
-function main([mode, dir]) {
+async function main([mode, dir]) {
   const crates = lockedCrates();
   const hub = () => grouped([...linked(crates, HUB, HUB_TARGET), ...standardLibrary(HUB_TARGET)]);
   if (mode === "--hub") {
@@ -290,7 +318,12 @@ function main([mode, dir]) {
   const licence = read(join(root, "LICENSE")).trim();
   const { repository: source } = [...crates.values()].find(({ name }) => name === "ws-ffi");
   // The library for the web holds every crate that the ones for the phones hold.
-  const notices = grouped([...bundled(), ...autolinked(), ...client, ...standardLibrary(WEB)]);
+  const notices = grouped([
+    ...(await bundled()),
+    ...autolinked(),
+    ...client,
+    ...standardLibrary(WEB),
+  ]);
   const wanted = `${JSON.stringify({ source, licence, notices }, null, 1)}\n`;
   if (mode !== "--check") return fs.writeFileSync(APP_NOTICES, wanted);
   hub();
@@ -299,4 +332,9 @@ function main([mode, dir]) {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
