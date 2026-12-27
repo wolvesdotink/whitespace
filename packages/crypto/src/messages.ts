@@ -148,6 +148,12 @@ export interface Group {
    */
   readonly founder: string | null;
   readonly name: string | null;
+  /**
+   * The request to work together whose thread it carries (protocol section
+   * 7.9). It has no founder: the hub says who belongs to it, and the device of
+   * any member brings in who is missing.
+   */
+  readonly thread?: string | undefined;
   /** A device of a member did not come in, because the group holds as many as it can. */
   readonly full: boolean;
 }
@@ -201,6 +207,12 @@ type Tried = Readonly<
     { readonly devices: readonly string[]; readonly again: number; readonly wait: number }
   >
 >;
+
+/** The key packages that the hub handed out, and whom not to ask for again yet. */
+interface Packages {
+  readonly got: readonly Package[];
+  readonly tried: Tried;
+}
 
 interface Index {
   /** Each keeps its place, which names its lines. */
@@ -277,6 +289,8 @@ export type StartResult =
  *   have more devices than come in at once, which is 32.
  * - `no_device`: the account lost its last device, and can be taken out once it
  *   is back with another.
+ * - `thread_exists`: a thread has its group, and a device in it has to bring
+ *   this one in. `thread_closed`: nobody writes in it at the moment.
  * - `over`: the conversation is over.
  * - `busy`: other changes kept coming first.
  */
@@ -286,6 +300,8 @@ export type GroupRefusal =
   | "group_full"
   | "too_many_added"
   | "no_device"
+  | "thread_exists"
+  | "thread_closed"
   | "over"
   | "busy";
 
@@ -320,7 +336,14 @@ const EMPTY = { lines: 0, at: null, unread: false, waiting: [] } as const;
 const LIVE: readonly ConversationState[] = ["new", "open"];
 /** How many devices one commit adds (protocol section 7.5). */
 const MOST_ADDED = 32;
-const REFUSALS = ["not_reachable", "account_left", "group_full", "too_many_added"] as const;
+const REFUSALS = [
+  "not_reachable",
+  "account_left",
+  "group_full",
+  "too_many_added",
+  "thread_exists",
+  "thread_closed",
+] as const;
 
 /** Ends a call that starts or changes a group. */
 class Refusal extends Error {
@@ -332,6 +355,14 @@ class Refusal extends Error {
     this.reason = reason;
     this.accounts = accounts;
   }
+}
+
+/** As many of `got` as one commit adds. Whose package is left out is asked for again next time. */
+function forOneCommit({ got, tried }: Packages): Packages {
+  const left = got.slice(MOST_ADDED).map(({ account }) => account);
+  if (left.length === 0) return { got, tried };
+  const asked = Object.entries(tried).filter(([account]) => !left.includes(account));
+  return { got: got.slice(0, MOST_ADDED), tried: Object.fromEntries(asked) };
 }
 
 /** What a message answers as the client core takes it: a story has no account. */
@@ -479,9 +510,48 @@ export class Messages {
     });
   }
 
+  /**
+   * Opens the thread of `request`, which was accepted: gives the group that this
+   * device is in, or starts it if there is none. Whom nobody reaches yet comes
+   * in with a later `sync` of any device in it, as does whoever belongs to it
+   * from then on. For a group that is there, call it once the list of its
+   * people changed.
+   */
+  openThread(request: string): Promise<GroupResult> {
+    return this.#answer(async () => {
+      // The welcome can wait in the queue.
+      await this.#deliver();
+      const { conversations } = this.#index;
+      const there = conversations.find(
+        ({ group, state }) => group?.thread === request && LIVE.includes(state),
+      );
+      if (there !== undefined) {
+        this.#due.add(there.id);
+        return this.#started(there.id);
+      }
+      const path = { id: request };
+      const thread = need(
+        await this.#options.client.get("/collaborations/requests/{id}/thread", { path }),
+      );
+      if (thread.group !== null) {
+        const left = thread.people.some((one) => one.account === this.#own && one.left);
+        throw new Refusal(left ? "account_left" : "thread_exists");
+      }
+      if (!thread.open) throw new Refusal("thread_closed");
+      this.#messenger.forget(false);
+      const others = thread.people.map((one) => one.account).filter((one) => one !== this.#own);
+      const listed = await this.#listed([...others, this.#own]);
+      const all = forOneCommit(await this.#packages(listed, {}));
+      const reached = others.filter((one) => all.got.some(({ account }) => account === one));
+      if (reached.length === 0) throw new Refusal("not_reachable", others);
+      const group = { founder: null, name: null, thread: request, full: false };
+      return this.#started(await this.#create(reached, group, all));
+    });
+  }
+
   /** Brings `accounts` into a group that this account founded. They read nothing from before. */
   invite(id: string, accounts: readonly string[]): Promise<GroupResult> {
-    let got: Package[] | null = null;
+    let got: readonly Package[] | null = null;
     const missing = () => {
       const there = this.members(id);
       return accounts.filter((account) => !there.includes(account));
@@ -849,14 +919,18 @@ export class Messages {
   }
 
   /** Makes a conversation with `accounts`, and gives its id. The hub does not know it yet. */
-  async #create(accounts: readonly string[], group: Group | null): Promise<string> {
-    this.#messenger.forget(false);
-    const { got, tried } = await this.#reachable([...accounts, this.#own]);
+  async #create(
+    accounts: readonly string[],
+    group: Group | null,
+    packages?: Packages,
+  ): Promise<string> {
+    if (packages === undefined) this.#messenger.forget(false);
+    const { got, tried } = packages ?? (await this.#reachable([...accounts, this.#own]));
     const [account = ""] = accounts;
     const made = await this.#operate<string>(
       (messenger, now) => {
-        const packages = got.map(({ data }) => data);
-        return messenger.create([...accounts], packages, now);
+        const data = got.map((one) => one.data);
+        return messenger.create([...accounts], group !== null, data, now);
       },
       (id) => {
         const who = group === null ? { with: account, group } : { with: null, group };
@@ -908,7 +982,7 @@ export class Messages {
   }
 
   /** Key packages of the devices of `accounts`. Refuses, and names whom the hub gives none of. */
-  async #reachable(accounts: readonly string[]): Promise<{ got: Package[]; tried: Tried }> {
+  async #reachable(accounts: readonly string[]): Promise<Packages> {
     const all = await this.#packages(await this.#listed(accounts), {});
     const without = accounts.filter(
       (account) => account !== this.#own && all.got.every((one) => one.account !== account),
@@ -1079,17 +1153,20 @@ export class Messages {
         const there = this.#index.conversations.find((c) => c.id === id);
         if (outcome.kind === "joined") {
           const founder = entry.group?.founder ?? there?.group?.founder ?? null;
+          // Of a group that it knows, the device does not take the hub's word for this.
+          const heard = there === undefined || there.state === "restored";
+          const thread = (heard ? entry.group?.thread : undefined) ?? there?.group?.thread;
           const who =
             outcome.with === null
-              ? { with: null, group: { founder, name: null, full: false } }
+              ? { with: null, group: { founder, name: null, thread, full: false } }
               : { with: outcome.with, group: null };
           // Somebody brought it to a person it blocks (protocol section 7.2).
           const met = entry.group?.invited === true && this.#meets(id, blocked);
           const state = met ? "left" : "open";
           // Of one that was over: who is in there now is not who was when the person wrote.
           const waiting = there !== undefined && LIVE.includes(there.state) ? there.waiting : [];
-          // A backup does not say who founded a group.
-          const known = there?.group && { ...there, group: { ...there.group, founder } };
+          // A backup says neither who founded a group nor whose thread it is.
+          const known = there?.group && { ...there, group: { ...there.group, founder, thread } };
           const before = known ?? there ?? { ...EMPTY, ...who, id };
           return { index: this.#with({ ...before, state, met, waiting }) };
         }
@@ -1121,7 +1198,13 @@ export class Messages {
             const { group } = there;
             // Who comes has no key of the message that brought the name.
             const names = group?.founder === this.#own && group.name !== null && added.length > 0;
-            const now = names ? { ...there, nameDue: true } : there;
+            // Whoever comes back is asked for at once.
+            const tried = Object.entries(there.tried ?? {}).filter(([one]) => !went.includes(one));
+            const now = {
+              ...there,
+              tried: Object.fromEntries(tried),
+              ...(names && { nameDue: true }),
+            };
             return this.#append(now, { kind: "devices", at, added, removed, came, went });
           }
           case "ended":
@@ -1152,17 +1235,19 @@ export class Messages {
     const { client } = this.#options;
     // The state now: another tab may have moved it on since the call began.
     const { state, group } = this.#find(id).entry;
-    if (state === "open" && group !== null && this.members(id).length === 0) {
+    // A thread waits for whoever comes next: the hub knows no other group for it.
+    const ends = group !== null && group.thread === undefined;
+    if (state === "open" && ends && this.members(id).length === 0) {
       this.#due.add(id);
       await this.#move(id, "gone");
       return true;
     }
-    const ends = state === "left" || state === "gone";
-    if (!ends && !LIVE.includes(state)) return false;
+    const over = state === "left" || state === "gone";
+    if (!over && !LIVE.includes(state)) return false;
     let request = this.#request(id);
     if (request === null && state === "new") await this.#move(id, "refused");
     if (request === null && state !== "new" && this.#due.has(id)) {
-      if (ends) await this.#settle(id, [], state === "left");
+      if (over) await this.#settle(id, [], state === "left");
       else await this.#compare(id);
       request = this.#request(id);
     }
@@ -1170,7 +1255,9 @@ export class Messages {
     const path = { group: id };
     const answer =
       "create" in request
-        ? await client.post("/messaging/groups", { body: request.create })
+        ? await client.post("/messaging/groups", {
+            body: { ...request.create, thread: group?.thread ?? null },
+          })
         : "commit" in request
           ? await client.post("/messaging/groups/{group}/commits", { path, body: request.commit })
           : await client.post("/messaging/groups/{group}/leave", { path, body: request.leave });
@@ -1195,18 +1282,27 @@ export class Messages {
    * account that are missing are asked for once a day. An answer without any
    * package, as during a block, used up none: the next hourly comparison asks
    * for that account again, and after each such answer it takes twice as long,
-   * up to a day, as the hub counts the requests.
+   * up to a day, as the hub counts the requests. Those who belong to a thread
+   * and are not in it come the same way. If the hub does not say who they are,
+   * the others still go.
    */
   async #compare(id: string): Promise<void> {
     const { entry } = this.#find(id);
     const there = call(() => this.#messenger.devices(id));
-    const listed = await this.#listed([...call(() => this.#messenger.accounts(id)), this.#own]);
+    const members = call(() => this.#messenger.accounts(id));
+    const listed = await this.#listed([...members, this.#own]);
+    try {
+      const guests = (await this.#belong(entry)).filter((one) => !members.includes(one));
+      listed.push(...(await this.#listed(guests)));
+    } catch (error) {
+      this.#note(error);
+    }
     const missing = listed.filter(({ device }) => !there.includes(device));
     const before = entry.tried ?? {};
-    let packages: string[] = [];
+    let packages: readonly Package[] = [];
     try {
-      const { got, tried } = await this.#packages(missing, before);
-      packages = got.slice(0, MOST_ADDED).map(({ data }) => data);
+      const { got, tried } = forOneCommit(await this.#packages(missing, before));
+      packages = got;
       if (tried !== before) {
         await this.#update(id, (now) => ({ index: this.#with({ ...now, tried }) }));
       }
@@ -1231,12 +1327,27 @@ export class Messages {
     );
   }
 
+  /** The other accounts that the hub names for the thread of a group and that did not leave. */
+  async #belong({ group }: Entry): Promise<string[]> {
+    if (group?.thread === undefined) return [];
+    const path = { id: group.thread };
+    const answer = await this.#options.client.get("/collaborations/requests/{id}/thread", { path });
+    // Not found: this account belongs to it no more, and a notice will say so.
+    const people = need(answer, "request_not_found")?.people ?? [];
+    return people.flatMap(({ account, left }) => (left || account === this.#own ? [] : account));
+  }
+
   /** Makes the request that a conversation needs, if any. Says whether it could. */
-  async #settle(id: string, packages: string[], leaves = false): Promise<boolean> {
-    // The core does not know yet that this account leaves if it joined beside a blocked one.
-    const done = await this.#operate((m, now) =>
-      leaves ? m.leave(id, now) : m.refresh(id, packages, now),
-    );
+  async #settle(id: string, packages: readonly Package[], leaves = false): Promise<boolean> {
+    const data = packages.map((one) => one.data);
+    const accounts = new Set(packages.map(({ account }) => account));
+    accounts.delete(this.#own);
+    const brings = [...accounts].some((account) => !this.#others(id).includes(account));
+    const done = await this.#operate((m, now) => {
+      // The core does not know yet that this account leaves if it joined beside a blocked one.
+      if (leaves) return m.leave(id, now);
+      return brings ? m.invite(id, [...accounts], data, now) : m.refresh(id, data, now);
+    });
     this.#due.delete(id);
     return done !== null;
   }
@@ -1305,6 +1416,7 @@ export class Messages {
   ): Promise<"sent" | "refused" | boolean> {
     const made = await this.#operate<null, string>(encrypt);
     if (made === null) {
+      if (this.members(id).length === 0) return false;
       // A device has to go first, or no other account has one left.
       const fresh = !this.#due.has(id);
       this.#due.add(id);
@@ -1320,7 +1432,7 @@ export class Messages {
     if (code === "stale_epoch" || code === "future_epoch" || code === "fell_behind") return true;
     // The queue will say that the account is no longer in there.
     if (code === "not_a_member") return false;
-    if (code !== "not_reachable") throw new Halt(refused);
+    if (code !== "not_reachable" && code !== "thread_closed") throw new Halt(refused);
     return "refused";
   }
 
@@ -1339,10 +1451,7 @@ export class Messages {
    * Key packages of `missing`, as far as the hub hands them out, from each
    * account that `before` does not say to wait for, and what that is now.
    */
-  async #packages(
-    missing: readonly MessageDevice[],
-    before: Tried,
-  ): Promise<{ got: Package[]; tried: Tried }> {
+  async #packages(missing: readonly MessageDevice[], before: Tried): Promise<Packages> {
     const all: Package[] = [];
     let tried = before;
     for (const account of new Set(missing.map((device) => device.account))) {

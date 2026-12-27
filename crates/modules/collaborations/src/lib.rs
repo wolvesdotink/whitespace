@@ -1,6 +1,7 @@
 //! The collaborations module: requests to a person or an organisation to work
 //! together, the terms that both sides of an accepted one sign, the project it
-//! then has, and the directory of people who are open to work together.
+//! then has, who belongs to its message thread, and the directory of people who
+//! are open to work together.
 //!
 //! The crate's README holds the routes, the rules and the decisions.
 
@@ -40,6 +41,8 @@ mod routes;
 mod store;
 mod terms;
 mod terms_routes;
+mod thread;
+mod thread_routes;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,6 +70,7 @@ pub use terms_routes::{
     CollaborationPartInput, CollaborationPartKind, CollaborationSide, CollaborationSignature,
     CollaborationSignatureInput, CollaborationTerms, CollaborationTermsInput, CollaborationVersion,
 };
+pub use thread_routes::{CollaborationThread, CollaborationThreadPerson};
 
 /// How often the worker looks for requests that are kept no longer.
 const REMOVAL_INTERVAL: Duration = Duration::from_secs(3600);
@@ -148,6 +152,11 @@ impl Module for Collaborations {
                 "live drafts",
                 include_str!("../migrations/0012_live_drafts.sql"),
             ),
+            Migration::new(
+                13,
+                "the people of a thread",
+                include_str!("../migrations/0013_thread_people.sql"),
+            ),
         ]
     }
 
@@ -156,7 +165,7 @@ impl Module for Collaborations {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![export::erase_on_deletion()]
+        vec![export::erase_on_deletion(), thread::forget_former_members()]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {

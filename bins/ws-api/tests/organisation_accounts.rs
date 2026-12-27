@@ -3517,8 +3517,10 @@ async fn refused_to(
     let doc = site.own(others[0], "/openapi.json").await;
     let mut asked = 0;
     for (route, operations) in doc["paths"].as_object().unwrap() {
-        // Its body holds a signature, so the test of the terms asks it.
-        if !route.starts_with(module) || route.ends_with("/signatures") {
+        // A signature is in the body, so the test of the terms asks that one. A
+        // thread is read by each of its people for themselves.
+        let own = route.ends_with("/signatures") || route.ends_with("/thread");
+        if !route.starts_with(module) || own {
             continue;
         }
         let fill = |at: String, (name, value): &(&str, &str)| at.replace(name, value);
@@ -3693,7 +3695,7 @@ async fn an_organisation_and_a_person_ask_each_other_to_work_together(pool: PgPo
     ];
     let below = ("/collaborations", &filled[..]);
     let asked = refused_to(&site, &org, [&editor, person], below, &words(person)).await;
-    assert_eq!(asked, 21);
+    assert_eq!(asked, 23);
 
     // Whoever chose nothing takes requests from an organisation while its page
     // is public, and none from its admin.
@@ -3775,6 +3777,280 @@ async fn an_organisation_and_a_person_ask_each_other_to_work_together(pool: PgPo
     let read_by_owner = read(owner, &for_org).await;
     assert_eq!(read_by_owner[0]["collaboration_request_id"], sent);
     assert_eq!(read(&admin, reports).await, json!([]));
+}
+
+/// An accepted request of `person` to `org`, whose `admin` accepted it.
+async fn working_together(setup: &Setup, person: &Device, org: &Device, admin: &Device) -> String {
+    let setting = as_org("/collaborations/requests-from", org);
+    let everyone = json!({"requests_from": "everyone"});
+    worked(&tell(setup, admin, "PUT", &setting, &everyone).await);
+    let words = json!({"account": id(org), "title": "A walk", "brief": "Ten photos.",
+                       "creation_key": "0a".repeat(16)});
+    let sent = tell(setup, person, "POST", "/collaborations/requests", &words).await;
+    worked(&sent);
+    let request = sent.json()["id"].as_str().unwrap().to_owned();
+    let accept = as_org(&format!("/collaborations/requests/{request}/accept"), org);
+    worked(&setup.call(admin, "POST", &accept).await);
+    request
+}
+
+/// Puts each of `people` with one device into a group that carries the thread of
+/// `request`, as the messaging module does when a device creates it.
+async fn gather(setup: &Setup, request: &str, people: &[&Device]) {
+    let pool = setup.state.pool();
+    let request: [u8; 16] = parse_hex(request.as_bytes()).unwrap();
+    sqlx::query(
+        "INSERT INTO messaging.groups (group_id, epoch, thread, state)
+         VALUES (decode(repeat('77', 32), 'hex'), 1, $1, '') ON CONFLICT DO NOTHING",
+    )
+    .bind(&request[..])
+    .execute(pool)
+    .await
+    .unwrap();
+    for one in people {
+        sqlx::query(
+            "INSERT INTO messaging.members (group_id, device_key_id, account)
+             VALUES (decode(repeat('77', 32), 'hex'), $1, $2) ON CONFLICT DO NOTHING",
+        )
+        .bind(&key_id(one).as_bytes()[..])
+        .bind(&one.account.as_bytes()[..])
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+/// Whether each of `people` has a device in the group of [`gather`], once every
+/// event was handled.
+async fn gathered(site: &Site, people: &[&Device]) -> Vec<bool> {
+    site.run_outbox().await;
+    let there: Vec<Vec<u8>> = sqlx::query_scalar("SELECT account FROM messaging.members")
+        .fetch_all(site.setup.state.pool())
+        .await
+        .unwrap();
+    let there = |one: &&Device| there.iter().any(|id| id[..] == one.account.as_bytes()[..]);
+    people.iter().map(there).collect()
+}
+
+/// The accounts of a thread, as `by` reads it, and whether it is open.
+async fn thread(setup: &Setup, by: &Device, request: &str) -> (Vec<String>, Value) {
+    let path = format!("/collaborations/requests/{request}/thread");
+    let read = setup.call(by, "GET", &path).await;
+    worked(&read);
+    let thread = read.json();
+    let people = thread["people"].as_array().unwrap().iter();
+    let mut people: Vec<_> = people
+        .map(|one| one["account"].as_str().unwrap().to_owned())
+        .collect();
+    people.sort();
+    (people, thread["open"].clone())
+}
+
+fn ids(people: &[&Device]) -> Vec<String> {
+    let mut ids: Vec<_> = people.iter().map(|one| id(one)).collect();
+    ids.sort();
+    ids
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_thread_is_for_the_admins_and_for_whom_they_name_until_that_ends(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, person) = (&site.setup, &site.owner, &site.reporter);
+    let (admin, editor) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    let as_admin = join(setup, owner, &admin, &path(&org), "admin").await;
+    let as_editor = join(setup, owner, &editor, &path(&org), "editor").await;
+    let request = working_together(setup, person, &org, &admin).await;
+    let at = format!("/collaborations/requests/{request}/thread");
+    let all = [person, owner, &admin, &editor];
+    assert_eq!(
+        thread(setup, person, &request).await,
+        (ids(&all[..3]), json!(true))
+    );
+    refused(
+        &setup.call(&editor, "GET", &at).await,
+        404,
+        "request_not_found",
+    );
+
+    let name = |who: &Device| as_org(&format!("{at}/people/{}", id(who)), &org);
+    for _ in 0..2 {
+        worked(&setup.call(&admin, "PUT", &name(&editor)).await);
+    }
+    let stranger = setup.call(&admin, "PUT", &name(person)).await;
+    refused(&stranger, 422, "not_a_member");
+    let own = format!("{at}/people/{}", id(&editor));
+    refused(&setup.call(person, "PUT", &own).await, 422, "not_a_member");
+    gather(setup, &request, &all).await;
+    // The other side reads who is there, and not who was named.
+    let named = async |by: &Device| {
+        let thread = setup.call(by, "GET", &at).await.json();
+        assert_eq!(thread["group"], "77".repeat(32));
+        let mut people = thread["people"].as_array().unwrap().iter();
+        let editor = people.find(|one| one["account"] == id(&editor)).unwrap();
+        (editor["side"].clone(), editor["named"].clone())
+    };
+    assert_eq!(named(&admin).await, (json!("second"), json!(true)));
+    assert_eq!(named(person).await, (json!("second"), Value::Null));
+
+    // Each of these ends it, and the group hears of it.
+    worked(&setup.call(&admin, "DELETE", &name(&editor)).await);
+    assert_eq!(gathered(&site, &all).await, [true, true, true, false]);
+    let lower = json!({"role": "editor"});
+    worked(&tell(setup, owner, "PUT", &as_admin, &lower).await);
+    assert_eq!(gathered(&site, &all).await, [true, true, false, false]);
+
+    // Whoever leaves and comes back is not in it again by an old name.
+    worked(&setup.call(owner, "PUT", &name(&editor)).await);
+    let export = setup.export_for(&editor, None).await.1.unwrap();
+    let record = json!({"request": request, "organisation": id(&org), "account": id(&editor),
+                        "named": true, "agreed": false});
+    assert!(
+        String::from_utf8(export)
+            .unwrap()
+            .contains(&record.to_string())
+    );
+    gather(setup, &request, &all[3..]).await;
+    worked(&setup.call(owner, "DELETE", &as_editor).await);
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    // Before the event of the removal was handled, and after it.
+    assert_eq!(
+        thread(setup, person, &request).await,
+        (ids(&all[..2]), json!(true))
+    );
+    assert_eq!(gathered(&site, &all).await, [true, true, false, false]);
+
+    // Without the organisation there is nobody to work with.
+    worked(&setup.call(owner, "DELETE", &path(&org)).await);
+    assert_eq!(gathered(&site, &all).await, [false; 4]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_block_or_a_removal_closes_a_thread_and_takes_nobody_out(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, person) = (&site.setup, &site.owner, &site.reporter);
+    let admin = setup.device().await;
+    let org = with_account(&site).await;
+    join(setup, owner, &admin, &path(&org), "admin").await;
+    let request = working_together(setup, person, &org, &admin).await;
+    let all = [person, owner, &admin];
+    gather(setup, &request, &all).await;
+    let block = |who: &Device| format!("/social/blocks/{}", id(who));
+    let whole = ids(&all);
+
+    // One between two people of the thread changes nothing in it, so nobody
+    // learns of it here.
+    worked(&setup.call(&admin, "PUT", &block(person)).await);
+    let now = thread(setup, person, &request).await;
+    assert_eq!(now, (whole.clone(), json!(true)));
+
+    let blocked = as_org(&block(person), &org);
+    for (method, open) in [("PUT", false), ("DELETE", true)] {
+        worked(&setup.call(&admin, method, &blocked).await);
+        let now = thread(setup, person, &request).await;
+        assert_eq!(now, (whole.clone(), json!(open)));
+        assert_eq!(gathered(&site, &all).await, [true; 3]);
+    }
+    let report = as_org("/moderation/reports", &org);
+    let words = json!({"collaboration_request_id": request, "category": "harassment",
+                       "ground": "guideline", "explanation": "The brief insults us."});
+    worked(&tell(setup, &admin, "POST", &report, &words).await);
+    let cases = site.staff("GET", "/moderation/cases", None).await["cases"].clone();
+    site.decide(cases[0]["case_id"].as_str().unwrap(), removed())
+        .await;
+    assert_eq!(thread(setup, person, &request).await, (whole, json!(false)));
+    assert_eq!(gathered(&site, &all).await, [true; 3]);
+}
+
+/// The accounts that `by` reads in the thread at `at`: who belongs to it, who
+/// would without hiding, and whether it is open.
+async fn takes_part(setup: &Setup, by: &Device, at: &str) -> Value {
+    let read = setup.call(by, "GET", at).await;
+    worked(&read);
+    let thread = read.json();
+    let people = thread["people"].as_array().unwrap().iter();
+    let people: Vec<_> = people.map(|one| one["account"].clone()).collect();
+    json!([people, thread["waiting"], thread["open"]])
+}
+
+#[sqlx::test(migrations = false)]
+async fn whoever_hides_the_membership_is_in_a_thread_by_their_own_word_alone(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, person) = (&site.setup, &site.owner, &site.reporter);
+    let (editor, stranger) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    let hide = async |who: &Device, hidden: bool| {
+        let path = format!("{}/membership", path(&org));
+        worked(&tell(setup, who, "PUT", &path, &json!({"hidden": hidden})).await);
+    };
+    for one in [&editor, &stranger] {
+        join(setup, owner, one, &path(&org), "editor").await;
+        hide(one, true).await;
+    }
+    hide(owner, true).await;
+    let request = working_together(setup, person, &org, owner).await;
+    let at = format!("/collaborations/requests/{request}/thread");
+    let name = |who: &Device| as_org(&format!("{at}/people/{}", id(who)), &org);
+    let two = |one: &Device, other: &Device| json!(ids(&[one, other]));
+
+    // Nobody is visible, and the other side is told of nobody.
+    let alone = json!([[id(person)], [], false]);
+    assert_eq!(takes_part(setup, person, &at).await, alone);
+    let own = json!([[id(person)], [id(owner)], false]);
+    assert_eq!(takes_part(setup, owner, &at).await, own);
+
+    // An owner adds the editor, who is not in it by that. Nobody brings
+    // themselves in whom no owner or admin added.
+    worked(&setup.call(owner, "PUT", &name(&editor)).await);
+    assert_eq!(takes_part(setup, person, &at).await, alone);
+    let own = json!([[id(person)], two(owner, &editor), false]);
+    assert_eq!(takes_part(setup, owner, &at).await, own);
+    let only = json!([[id(person)], [id(&editor)], false]);
+    assert_eq!(takes_part(setup, &editor, &at).await, only);
+    for method in ["GET", "PUT"] {
+        let path = if method == "GET" {
+            at.clone()
+        } else {
+            name(&stranger)
+        };
+        let answer = setup.call(&stranger, method, &path).await;
+        refused(&answer, 404, "request_not_found");
+    }
+
+    worked(&setup.call(&editor, "PUT", &name(&editor)).await);
+    let both = json!([two(person, &editor), [], true]);
+    assert_eq!(takes_part(setup, person, &at).await, both);
+
+    // Whoever begins to hide goes, unless they said it themselves.
+    hide(owner, false).await;
+    let shown = [person, owner, &editor];
+    gather(setup, &request, &shown).await;
+    assert_eq!(gathered(&site, &shown).await, [true; 3]);
+    hide(owner, true).await;
+    hide(&editor, false).await;
+    hide(&editor, true).await;
+    assert_eq!(gathered(&site, &shown).await, [true, false, true]);
+
+    // A suspended one takes back their own word, and nothing else.
+    suspend(setup, &editor).await;
+    suspend(setup, owner).await;
+    for (who, method) in [(owner, "DELETE"), (&editor, "PUT")] {
+        let answer = setup.call(who, method, &name(&editor)).await;
+        refused(&answer, 403, "account_suspended");
+    }
+    worked(&setup.call(&editor, "DELETE", &name(&editor)).await);
+    assert_eq!(takes_part(setup, person, &at).await, alone);
+    run(setup.state.pool(), "DELETE FROM identity.suspensions").await;
+    worked(&setup.call(&editor, "PUT", &name(&editor)).await);
+    assert_eq!(takes_part(setup, person, &at).await, both);
+
+    // Taken out and added again, they say it again.
+    worked(&setup.call(owner, "DELETE", &name(&editor)).await);
+    worked(&setup.call(owner, "PUT", &name(&editor)).await);
+    assert_eq!(takes_part(setup, person, &at).await, alone);
+    worked(&setup.call(owner, "PUT", &name(owner)).await);
+    worked(&setup.call(owner, "DELETE", &name(owner)).await);
+    assert_eq!(takes_part(setup, person, &at).await, alone);
 }
 
 #[sqlx::test(migrations = false)]

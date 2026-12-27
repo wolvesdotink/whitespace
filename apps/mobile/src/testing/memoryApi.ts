@@ -692,6 +692,7 @@ export function memoryApi(
         page,
       }),
     collaborations: memoryCollaborations(state.collaborations, state.terms, {
+      own: OWN,
       requests,
       queued,
       page,

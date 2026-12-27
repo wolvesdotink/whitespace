@@ -75,13 +75,15 @@ Rejected: hiding only the words, because a person could still accept what they c
 
 ## 3. The thread
 
-The plan asks for an encrypted thread, an MLS group. The hub tells the people of both sides who belongs to it: each person, and for an organisation its owners, its admins and the members they name. The device of whoever accepts creates the group and tells the hub its id.
+The plan asks for an encrypted thread, an MLS group. The hub tells the people of both sides who belongs to it: each person, and for an organisation its owners, its admins and the members they add. Whoever hides being a member belongs to it only after saying so, because the other side then learns who they are. The device of whoever opens it first after the acceptance creates the group and names the request in the creation, so of two at once one wins. Every device in the group brings in who is on the list and missing.
 
 **Somebody who stops belonging to it**, such as an admin who leaves, is treated as the messaging module treats a deleted account [code]: the hub ends the queues of their devices for this group at once and sends the others a notice, and the next device that is online removes them. Rejected: leaving it to the members to notice.
 
 **The hub reads nothing in it.** Staff who decide about money see it only as far as a side reports messages, by the tag the hub put on each.
 
-**Two parts of messaging are missing** [code]: groups of three or more, and the reporting of messages (steps 8 and 12 of [the messaging protocol](../protocol/messaging.md)). Without them no thread exists for an organisation. So negotiating does not depend on it: every version of the terms can carry a note of up to 500 characters that both sides read. The thread is added when messaging has both.
+**Nothing depends on it.** Every version of the terms can carry a note of up to 500 characters that both sides read, so two sides can negotiate without a device that takes messages.
+
+**How it is built** stands in section 7.9 of [the messaging protocol](../protocol/messaging.md) and in the README of the [collaborations module](../../crates/modules/collaborations/README.md#the-message-thread): who counts, what ends a membership, and why a block between the two sides or a removal of the request silences the thread and ends nothing.
 
 ## 4. Terms
 
@@ -255,7 +257,7 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | | **Work without a price is complete and can open** | step 16 of 0007 | |
 | 11 | The directory in the hub: joining it with the monthly band, then the list that others read. Built | 1 | 900 |
 | 12 | The directory in the app. Built | 3, 11 | 400 |
-| 13 | The thread | 2, steps 8 and 12 of messaging | 700 |
+| 13 | The thread, in the hub and in the app, behind the switches of the build for messages and for working together. Built | 2, steps 8 and 12 of messaging | 2,150 |
 | 14 | Payments, in three parts: a charge that waits for its part (800), and its release and its return (300), which are built, in the [payments module](../../crates/modules/payments/README.md). The part in the collaborations module and the project that goes public (400), which alone needs step 7 | 7 | 1,500 |
 | 15 | App: paying a part, who paid beside the label, and the yearly line for this work | 8, 14 | 400 |
 | 16 | Objections: both texts, the case for `Finance`, the days | 14 | 900 |

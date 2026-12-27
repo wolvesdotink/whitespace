@@ -9,7 +9,8 @@ use ws_protocol::AccountId;
 
 /// Writes each group that has a device of the account, or had one and keeps
 /// it out or lets it back, in the order of the ids: the account's devices in
-/// it, whether the account started it, and the other accounts, without those
+/// it, whether the account started it, the request to work together whose thread
+/// it carries, or null, and the other accounts, without those
 /// the hub deleted. It names none in a group that no device of the account
 /// follows any more, because the person cannot see who joined since. The
 /// README says what the export leaves out.
@@ -18,7 +19,7 @@ pub(crate) struct MessagingExport;
 /// Groups read at once.
 const PAGE: i64 = 100;
 
-type Row = (Vec<u8>, Vec<Vec<u8>>, Vec<Vec<u8>>, bool);
+type Row = (Vec<u8>, Vec<Vec<u8>>, Vec<Vec<u8>>, bool, Option<Vec<u8>>);
 
 async fn write(
     conn: &mut PgConnection,
@@ -37,7 +38,8 @@ async fn write(
                          SELECT group_id FROM messaging.members \
                          WHERE account = $1 AND NOT fell_behind AND NOT revoked)), '{}'), \
                  EXISTS (SELECT 1 FROM messaging.groups g \
-                     WHERE g.group_id = devices.group_id AND g.founder = $1) \
+                     WHERE g.group_id = devices.group_id AND g.founder = $1), \
+                 (SELECT thread FROM messaging.groups g WHERE g.group_id = devices.group_id) \
              FROM (SELECT group_id, device_key_id, account FROM messaging.members \
                  UNION ALL SELECT group_id, NULL, account FROM messaging.former \
                      WHERE account = $1) devices \
@@ -56,7 +58,7 @@ async fn write(
             return Ok(());
         };
         after.clone_from(last);
-        for (group, devices, others, founder) in page {
+        for (group, devices, others, founder, thread) in page {
             let others = others.iter().map(|id| <[u8; 16]>::try_from(&id[..]));
             let mut others: Vec<_> = others
                 .map(|id| id.map(AccountId::from_bytes))
@@ -70,6 +72,7 @@ async fn write(
                 "group_id": hex(&group),
                 "device_key_ids": devices,
                 "founder": founder,
+                "thread": thread.as_deref().map(hex),
                 "other_accounts": others,
             });
             sink.record("group", &data).await?;

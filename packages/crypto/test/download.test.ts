@@ -106,6 +106,28 @@ test("wrong, short and missing bytes hand out nothing and the next address is tr
   });
 });
 
+test("no other address is asked for what fails because the browser leaves the page", async () => {
+  const page = new EventTarget();
+  Object.assign(globalThis, { addEventListener: page.addEventListener.bind(page) });
+  jest.resetModules();
+  const { downloadImage: download } = await import("../src/download.ts");
+  Reflect.deleteProperty(globalThis, "addEventListener");
+  const { fetch, seen } = providers({
+    "https://one.test": () => {
+      page.dispatchEvent(new Event("pagehide"));
+      throw new TypeError("Failed to fetch");
+    },
+    "https://two.test": () => new Response(bytes),
+  });
+  const image = imageOf();
+  expect(await download({ crypto, image, addresses, fetch })).toMatchObject({ ok: false });
+  expect(seen).toHaveLength(1);
+  // The way back shows the same page again.
+  page.dispatchEvent(new Event("pageshow"));
+  const second = async () => ["https://two.test"];
+  expect(await download({ crypto, image, addresses: second, fetch })).toMatchObject({ ok: true });
+});
+
 test("an answer longer than the signed size is cut off at once", async () => {
   let pulled = 0;
   const endless = () =>

@@ -6,6 +6,7 @@ use std::pin::Pin;
 
 use axum::http::StatusCode;
 use sqlx::{PgConnection, Postgres, Transaction};
+use time::OffsetDateTime;
 use tracing::error;
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
@@ -28,6 +29,20 @@ pub enum ActingRole {
     Admin,
     /// Also decides which voice key counts, and ends the organisation.
     Owner,
+}
+
+/// Somebody who belongs to an organisation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OrganisationMember {
+    /// Their account.
+    pub account: AccountId,
+    /// Their role.
+    pub role: ActingRole,
+    /// When this membership began. Somebody who leaves and joins has a new one.
+    pub joined_at: OffsetDateTime,
+    /// Whether they hide it: then only they, the owners and the admins may
+    /// learn of it.
+    pub hidden: bool,
 }
 
 /// Who may act for an organisation.
@@ -66,6 +81,13 @@ pub trait ActsFor: Any + Send + Sync + 'static {
         organisation: &'a AccountId,
         role: ActingRole,
     ) -> LookupFuture<'a, Vec<AccountId>>;
+
+    /// Everybody who belongs to `organisation`, in one snapshot. Takes no lock.
+    fn members<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<OrganisationMember>>;
 }
 
 /// Whose data a route that answers "my" data serves: the caller's own, or with
@@ -110,10 +132,15 @@ pub async fn acting_account_on(
     others: &[AccountId],
 ) -> Result<AccountId, Problem> {
     let account = acting(state, conn, signed, role, others).await?;
-    if account != signed.caller().account() {
-        signed.caller().refuse_suspended()?;
-    }
+    refuse_suspended_for(signed, &account)?;
     Ok(account)
+}
+
+fn refuse_suspended_for(signed: &SignedRequest, account: &AccountId) -> Result<(), Problem> {
+    if *account == signed.caller().account() {
+        return Ok(());
+    }
+    Ok(signed.caller().refuse_suspended()?)
 }
 
 /// As [`acting_account`], also for a suspended person: an organisation
@@ -215,8 +242,25 @@ pub async fn begin_acting_on<C: RefusalCode>(
     role: ActingRole,
     other: &AccountId,
 ) -> Result<(Transaction<'static, Postgres>, AccountId, Standing), Failure<C>> {
+    let (tx, account, standing) = begin_taking_back_on(state, signed, role, other).await?;
+    refuse_suspended_for(signed, &account)?;
+    Ok((tx, account, standing))
+}
+
+/// As [`begin_acting_on`], also for a suspended person: for an act by which
+/// they take back what they said themselves, and for no other.
+///
+/// # Errors
+///
+/// Those of [`begin_acting_on`] but the 403.
+pub async fn begin_taking_back_on<C: RefusalCode>(
+    state: &AppState,
+    signed: &SignedRequest,
+    role: ActingRole,
+    other: &AccountId,
+) -> Result<(Transaction<'static, Postgres>, AccountId, Standing), Failure<C>> {
     let mut tx = begin_write(state.pool()).await?;
-    let account = acting_account_on(state, &mut tx, signed, role, &[*other]).await?;
+    let account = acting(state, &mut tx, signed, role, &[*other]).await?;
     let Some(standing) = state.account_standing() else {
         return Err(Failure::Internal("the app has no account standing"));
     };

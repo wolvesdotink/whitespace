@@ -574,6 +574,12 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "collaborations.ask.open" }) }}
         />
       </Stack.Protected>
+      <Stack.Protected guard={!onboarding && COLLABORATIONS_OFFERED && MESSAGES_OFFERED}>
+        <Stack.Screen
+          name="request-messages/[request]"
+          options={{ title: intl.formatMessage({ id: "collaborations.thread.title" }) }}
+        />
+      </Stack.Protected>
       {/* What people share: a device without an account reads these too. */}
       <Stack.Protected guard={!onboarding || visitor} redirectTo="welcome">
         <Stack.Screen

@@ -2064,8 +2064,17 @@ pub trait ContentCases: Any + Send + Sync + 'static {
     }
 }
 
+/// The group that carries the thread of a request to work together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadGroup {
+    /// Its id.
+    pub group_id: [u8; 32],
+    /// The accounts that left it by themselves. Nobody brings them back.
+    pub left: Vec<AccountId>,
+}
+
 /// Who is in a conversation, for a report of its messages and for its
-/// attachments.
+/// attachments, and which one is the thread of a request.
 ///
 /// The messaging module implements it. It runs on the caller's connection.
 pub trait Conversations: Send + Sync + 'static {
@@ -2095,6 +2104,14 @@ pub trait Conversations: Send + Sync + 'static {
         conn: &'a mut PgConnection,
         group_id: &'a [u8; 32],
     ) -> LookupFuture<'a, bool>;
+
+    /// The group that carries the thread of `request`, once a device created
+    /// it. Locks nothing.
+    fn thread<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<ThreadGroup>>;
 }
 
 /// The sealed attachments of private messages that the hub's own storage

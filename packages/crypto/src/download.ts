@@ -375,6 +375,20 @@ export interface DownloadOptions {
 }
 
 /**
+ * Whether the browser leaves the page. Its scripts run on for a moment and
+ * see their requests fail, which says nothing about a provider: a request to
+ * the next one would only tell a stranger's computer of the reader.
+ */
+let isLeft = false;
+globalThis.addEventListener?.("pagehide", () => {
+  isLeft = true;
+});
+// A page that the way back shows again goes on.
+globalThis.addEventListener?.("pageshow", () => {
+  isLeft = false;
+});
+
+/**
  * Downloads the original of `image`, trying each location the signed
  * manifest names, and each address of it, in order. The request carries
  * no account, signature, cookie, referrer or header of its own: only
@@ -386,7 +400,8 @@ export interface DownloadOptions {
  * `too_large` before anything is fetched. On a platform without response
  * streams it fetches nothing and answers `unsupported_platform`. The
  * caller's `signal` ends it at once with `aborted`, whatever it waits for:
- * a provider's addresses, an answer or a part of the body.
+ * a provider's addresses, an answer or a part of the body. Nothing is asked
+ * any more once the browser leaves the page.
  */
 export async function downloadImage(options: DownloadOptions): Promise<DownloadResult> {
   const { crypto, image, signal } = options;
@@ -444,6 +459,7 @@ export async function downloadImage(options: DownloadOptions): Promise<DownloadR
           // Granted after an abort the wait did not see: nothing is asked.
           if (aborted()) return end();
         }
+        if (isLeft) return end();
         const attempt = await fetchChecked(
           crypto,
           fetchImpl,

@@ -448,7 +448,7 @@ const DEFINITIONS = {
       hasRustCallStatus: true,
     },
     "uniffi_ws_ffi_fn_method_messenger_create": {
-      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.RustBuffer, FfiType.UInt64],
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.Int8, FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
@@ -1683,7 +1683,7 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_messenger_changes(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_check(uniffiSelf: bigint, text: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_method_messenger_check_name(uniffiSelf: bigint, name: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
-    uniffi_ws_ffi_fn_method_messenger_create(uniffiSelf: bigint, accounts: Uint8Array, packages: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_messenger_create(uniffiSelf: bigint, accounts: Uint8Array, group: number, packages: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_devices(uniffiSelf: bigint, conversation: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_enclose(uniffiSelf: bigint, mediaType: Uint8Array, photo: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_encrypt(uniffiSelf: bigint, conversation: Uint8Array, message: Uint8Array, text: Uint8Array, replyTo: Uint8Array, replyAccount: Uint8Array, now: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;

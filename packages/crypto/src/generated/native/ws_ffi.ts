@@ -3790,16 +3790,17 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
- * Starts a direct chat with the one of `accounts`, or a group with
- * several. Outcome: its id.
+ * Starts a direct chat with the one of `accounts`, or a `group` with
+ * them. Outcome: its id.
  */
-    create(accounts: Array<string>, packages: Array<string>, now: bigint): string /*throws*/ {
+    create(accounts: Array<string>, group: boolean, packages: Array<string>, now: bigint): string /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
             /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
             /*caller:*/ (callStatus) => {
                 return nativeModule().uniffi_ws_ffi_fn_method_messenger_create(
                 uniffiTypeMessengerObjectFactory.clonePointer(this),
         FfiConverterSequenceString.lower(accounts, nativeModule().rustbuffer_alloc),
+        FfiConverterBool.lower(group, nativeModule().rustbuffer_alloc),
         FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
         FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
                 callStatus);
@@ -7557,7 +7558,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_check_name() !== 2005) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_check_name");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_create() !== 12962) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_create() !== 34303) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_create");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_devices() !== 5134) {

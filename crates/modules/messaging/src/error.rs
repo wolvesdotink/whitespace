@@ -35,6 +35,10 @@ pub enum Code {
     NotFounder,
     /// The commit brings back an account that left the group.
     AccountLeft,
+    /// Another group carries the thread of this request already.
+    ThreadExists,
+    /// Nobody writes in this thread now.
+    ThreadClosed,
 }
 
 impl Code {
@@ -53,6 +57,8 @@ impl Code {
             Self::WelcomeNotFound => "welcome_not_found",
             Self::NotFounder => "not_founder",
             Self::AccountLeft => "account_left",
+            Self::ThreadExists => "thread_exists",
+            Self::ThreadClosed => "thread_closed",
         }
     }
 
@@ -62,12 +68,13 @@ impl Code {
             Self::Malformed | Self::BatchTooLarge => StatusCode::BAD_REQUEST,
             Self::AccountDeleted => StatusCode::GONE,
             Self::InvalidKeyPackage => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::NotReachable | Self::NotFounder => StatusCode::FORBIDDEN,
+            Self::NotReachable | Self::NotFounder | Self::ThreadClosed => StatusCode::FORBIDDEN,
             Self::WelcomeNotFound => StatusCode::NOT_FOUND,
             Self::DevicePackageLimitReached
             | Self::TooManyDevices
             | Self::DirectChatFull
             | Self::AccountLeft
+            | Self::ThreadExists
             | Self::FellBehind => StatusCode::CONFLICT,
         }
     }
