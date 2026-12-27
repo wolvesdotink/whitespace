@@ -81,6 +81,11 @@ pub enum Code {
     /// `page_not_public`: the organisation the caller acts for has no public
     /// page, so it sends no request, and owns and joins no project.
     PageNotPublic,
+    /// `not_a_member`: the caller names somebody for the thread who is no
+    /// member of the organisation it acts for, or acts for none.
+    NotAMember,
+    /// `thread_people_limit_reached`: the organisation named 20 members.
+    ThreadPeopleLimitReached,
     /// The code of section 8 of `docs/protocol/collaborations.md` for a
     /// signature that does not verify.
     Unverified(Error),
@@ -123,6 +128,8 @@ impl RefusalCode for Code {
             Self::PartLive => "part_live",
             Self::DraftUsed => "draft_used",
             Self::PageNotPublic => "page_not_public",
+            Self::NotAMember => "not_a_member",
+            Self::ThreadPeopleLimitReached => "thread_people_limit_reached",
             Self::Unverified(error) => error.code(),
         }
     }
@@ -149,13 +156,16 @@ impl RefusalCode for Code {
             | Self::NoRoundsLeft
             | Self::PartLive
             | Self::DraftUsed
+            | Self::ThreadPeopleLimitReached
             | Self::PageNotPublic => StatusCode::CONFLICT,
             Self::RequestNotFound
             | Self::PartNotFound
             | Self::DraftNotFound
             | Self::PostNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
-            Self::NotReachable | Self::LastDayPassed => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::NotReachable | Self::LastDayPassed | Self::NotAMember => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             // As in the comments module: bytes that do not parse are 400, a
             // signer or a signature that does not hold up is 403.
             Self::Unverified(error) => match error {

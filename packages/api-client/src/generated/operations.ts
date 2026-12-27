@@ -178,6 +178,28 @@ export const operationTable = {
       }
     }
   },
+  "/collaborations/requests/{id}/thread": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/thread/people/{account}": {
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/comments/by-post/{post_id}": {
     "get": {
       "signed": false,

@@ -11,7 +11,7 @@ use common::*;
 use sqlx::{PgPool, Postgres, Transaction};
 use ws_core::{
     AccountCount, AccountStanding, AccountSuspension, ActingRole, ActsFor, Caller, KeyDirectory,
-    KeyRecords, LookupFuture, OrganisationAccounts, Problem, Standing,
+    KeyRecords, LookupFuture, OrganisationAccounts, OrganisationMember, Problem, Standing,
 };
 use ws_crypto::SigningKey;
 use ws_identity::{IdentityDirectory, operator};
@@ -55,6 +55,14 @@ impl ActsFor for Owners {
     ) -> LookupFuture<'a, Vec<AccountId>> {
         let owners = self.0.lock().unwrap().iter().copied().collect();
         Box::pin(async move { Ok(owners) })
+    }
+
+    fn members<'a>(
+        &'a self,
+        _: &'a mut sqlx::PgConnection,
+        _: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<OrganisationMember>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 

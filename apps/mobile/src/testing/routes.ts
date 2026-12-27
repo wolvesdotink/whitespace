@@ -69,6 +69,7 @@ import ReportRequestScreen from "../app/report/request/[request]";
 import ReportStoryScreen from "../app/report/story/[story]";
 import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
+import ThreadScreen from "../app/request-messages/[request]";
 import TermsScreen from "../app/request-terms/[request]";
 import SignInScreen from "../app/sign-in-with-phrase";
 import StoryLikersScreen from "../app/story-likes/[story]";
@@ -142,6 +143,7 @@ export const ROUTES = {
   "open-to-work-entry": DirectoryEntryRoute,
   "ask/[handle]": AskScreen,
   "ask-organisation/[organisation]": AskOrganisationScreen,
+  "request-messages/[request]": ThreadScreen,
   "request-terms/[request]": TermsScreen,
   "new-project": NewProjectScreen,
   "project/[project]": ProjectScreen,

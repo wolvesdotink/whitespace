@@ -65,10 +65,10 @@ export class Messenger {
      */
     check(text: string): void;
     /**
-     * Starts a direct chat with the one of `accounts`, or a group with
-     * several. Outcome: its id.
+     * Starts a direct chat with the one of `accounts`, or a `group` with
+     * them. Outcome: its id.
      */
-    create(accounts: string[], packages: string[], now: bigint): string;
+    create(accounts: string[], group: boolean, packages: string[], now: bigint): string;
     /**
      * The ids of the device keys in a conversation.
      */
@@ -271,7 +271,7 @@ export interface InitOutput {
     readonly messenger_changes: (a: number) => [number, number];
     readonly messenger_check: (a: number, b: number, c: number) => [number, number];
     readonly messenger_checkName: (a: number, b: number, c: number) => [number, number];
-    readonly messenger_create: (a: number, b: number, c: number, d: number, e: number, f: bigint) => [number, number, number, number];
+    readonly messenger_create: (a: number, b: number, c: number, d: number, e: number, f: number, g: bigint) => [number, number, number, number];
     readonly messenger_devices: (a: number, b: number, c: number) => [number, number, number, number];
     readonly messenger_enclose: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly messenger_encrypt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: bigint) => [number, number, number, number];

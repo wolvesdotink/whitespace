@@ -13,14 +13,15 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 use ws_core::{
     AccountStanding, ActingRole, AppState, BlockCheck, CollaborationChange, CollaborationChanged,
-    FollowGraph, Page, Position, RequestPlace, SignedRequest, Standing, begin_acting_on,
-    begin_reading, begin_write, hex, one_more, public_organisations, publish,
+    Event, FollowGraph, Page, Position, RequestPlace, SignedRequest, Standing, ThreadPeopleChanged,
+    begin_acting_on, begin_reading, begin_write, hex, one_more, public_organisations, publish,
 };
 use ws_protocol::AccountId;
 
 use crate::directory;
 use crate::error::{Code, Failure};
 use crate::figures::{self, Chosen, RequestFigures};
+use crate::thread;
 
 /// How long a request waits for an answer.
 const OPEN_DAYS: i32 = 30;
@@ -460,7 +461,15 @@ pub(crate) async fn tell(
         account: hex(account.as_bytes()),
         change,
     };
-    published(publish(tx, &event).await)
+    announce(tx, &event).await
+}
+
+/// Publishes `event`, once `tx` commits.
+pub(crate) async fn announce(
+    tx: &mut Transaction<'_, Postgres>,
+    event: &impl Event,
+) -> Result<(), Failure> {
+    published(publish(tx, event).await)
 }
 
 /// The result of publishing an event.
@@ -943,9 +952,10 @@ pub(crate) async fn erase(
     let mut after = Vec::new();
     loop {
         let mut tx = begin_write(pool).await?;
-        let rows: Vec<([u8; 16], [u8; 16], bool)> = sqlx::query_as(
+        let rows: Vec<([u8; 16], [u8; 16], bool, bool)> = sqlx::query_as(
             "SELECT id, CASE WHEN sender = $1 THEN recipient ELSE sender END,
-                    EXISTS (SELECT 1 FROM collaborations.agreed a WHERE a.request = requests.id)
+                    EXISTS (SELECT 1 FROM collaborations.agreed a WHERE a.request = requests.id),
+                    state = $4
              FROM collaborations.requests
              WHERE (sender = $1 OR recipient = $1) AND id > $2
              ORDER BY id LIMIT $3 FOR UPDATE",
@@ -953,6 +963,7 @@ pub(crate) async fn erase(
         .bind(id(account))
         .bind(&after)
         .bind(REMOVE_BATCH)
+        .bind(ACCEPTED)
         .fetch_all(&mut *tx)
         .await?;
         let Some((last, ..)) = rows.last() else {
@@ -961,11 +972,11 @@ pub(crate) async fn erase(
         after = last.to_vec();
         let others: Vec<_> = rows.iter().map(|r| AccountId::from_bytes(r.1)).collect();
         let gone = standing.deleted(&mut tx, &others).await?;
-        let (kept, ended): (Vec<_>, Vec<_>) = rows.iter().partition(|(_, other, agreed)| {
+        let (kept, ended): (Vec<_>, Vec<_>) = rows.iter().partition(|(_, other, agreed, _)| {
             *agreed && !gone.contains(&AccountId::from_bytes(*other))
         });
         let ids =
-            |rows: Vec<&([u8; 16], _, _)>| rows.iter().map(|r| r.0.to_vec()).collect::<Vec<_>>();
+            |rows: Vec<&([u8; 16], _, _, _)>| rows.iter().map(|r| r.0.to_vec()).collect::<Vec<_>>();
         let kept = ids(kept);
         sqlx::query("DELETE FROM collaborations.requests WHERE id = ANY($1)")
             .bind(ids(ended))
@@ -1010,8 +1021,22 @@ pub(crate) async fn erase(
         .bind(id(account))
         .execute(&mut *tx)
         .await?;
+        sqlx::query(
+            "DELETE FROM collaborations.thread_people p USING collaborations.requests r
+             WHERE r.id = p.request AND r.id = ANY($1)
+               AND p.side = CASE WHEN r.sender = $2 THEN 1 ELSE 2 END",
+        )
+        .bind(&kept)
+        .bind(id(account))
+        .execute(&mut *tx)
+        .await?;
+        for (request, ..) in rows.iter().filter(|(.., accepted)| *accepted) {
+            let request = hex(request);
+            announce(&mut tx, &ThreadPeopleChanged { request }).await?;
+        }
         tx.commit().await?;
     }
+    thread::forget(pool, account).await?;
     sqlx::query("DELETE FROM collaborations.sides WHERE account = $1")
         .bind(id(account))
         .execute(pool)

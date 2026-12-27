@@ -1,16 +1,16 @@
 //! Who may bring an account into a group and take one out (messaging sections
-//! 7.4, 7.6 and 7.8).
+//! 7.4, 7.6, 7.8 and 7.9).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::PgConnection;
 use ws_core::{AppState, hex};
-use ws_mls::{CommitChange, GroupDevice};
+use ws_mls::{CommitChange, GroupDevice, HubError};
 use ws_protocol::{AccountId, KeyId};
 
 use crate::error::{Code, Failure};
-use crate::groups::GroupId;
-use crate::store;
+use crate::groups::{GroupId, not_reachable};
+use crate::{store, threads};
 
 /// What a group is since its creation.
 pub struct Origin {
@@ -18,12 +18,19 @@ pub struct Origin {
     pub direct: Option<Vec<Vec<u8>>>,
     /// Who created a group of more than two.
     pub founder: Option<Vec<u8>>,
+    /// The request whose thread the group carries. Such a group has neither of
+    /// the others: the hub names its people.
+    pub thread: Option<Vec<u8>>,
 }
 
 /// Refuses a commit of `caller` that only the founder may send, and one that
 /// brings back an account that left. Else it keeps why each account went that
 /// is not in `after`, and gives the accounts that come for the first time. The
 /// caller holds the row of the group.
+///
+/// In a thread every member is as a founder for whom the hub names, and for
+/// nobody else. So nobody comes there for the first time, and no block between
+/// two of its people makes a device leave.
 pub async fn apply(
     state: &AppState,
     conn: &mut PgConnection,
@@ -56,18 +63,35 @@ pub async fn apply(
     let first = new.filter(|account| !former.contains_key(&account.as_bytes()[..]));
     let first: BTreeSet<_> = first.collect();
     let active = active(state, conn, &change.removed).await?;
+    let list = match &origin.thread {
+        Some(thread) => Some(threads::people(state, conn, thread).await?.accounts),
+        None => None,
+    };
+    if let Some(list) = &list {
+        if !list.contains(&caller) {
+            return Err(HubError::NotAMember.into());
+        }
+        let mut added = change.added.iter();
+        if let Some(device) = added.find(|device| !list.contains(&device.account)) {
+            return Err(not_reachable(&device.account));
+        }
+    }
     if origin.founder.as_deref() != Some(&caller.as_bytes()[..]) {
+        let stay = match &list {
+            Some(list) => &threads::held(conn, group, list, &active).await?,
+            None => &active,
+        };
         // The rules of a direct chat bound who joins it.
-        let invites = origin.direct.is_none() && !first.is_empty();
+        let invites = origin.direct.is_none() && list.is_none() && !first.is_empty();
         let returns = |key: &KeyId| change.added.iter().any(|device| device.key_id == *key);
         let expelled = |device: &GroupDevice| {
             let key = &device.key_id;
-            device.account != caller && active.contains(key) && !returns(key)
+            device.account != caller && stay.contains(key) && !returns(key)
         };
         if invites || change.removed.iter().any(expelled) {
             return Err(Failure::refuse(
                 Code::NotFounder,
-                "Only the account that started the group brings people in and takes them out.",
+                "Only the account that started the group brings people in and takes them out, and in the thread of a collaboration nobody takes out who belongs to it.",
             ));
         }
     }
@@ -102,7 +126,11 @@ pub async fn apply(
     .bind(&by_itself)
     .execute(conn)
     .await?;
-    Ok(first)
+    Ok(if list.is_some() {
+        BTreeSet::new()
+    } else {
+        first
+    })
 }
 
 /// The devices in `removed` that could stay: neither leaving nor revoked, of

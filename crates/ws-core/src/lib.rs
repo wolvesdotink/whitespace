@@ -200,10 +200,10 @@ mod views;
 pub use activity::{
     AccountInvited, CollaborationChange, CollaborationChanged, CollaborationRequests,
     CommentDecided, CommentPublished, Followed, FormerOwnerLogin, HeldRequest, KeyShared,
-    MonthlyChange, MonthlySupportChanged, OpenInvitations, OwnerLeft, PayoutFailed,
+    MemberChanged, MonthlyChange, MonthlySupportChanged, OpenInvitations, OwnerLeft, PayoutFailed,
     ProjectAnnounced, ProjectPlace, ProjectPlaceOffered, ProjectPlaces, ReportedRequest,
-    RequestPlace, RequestTermsWords, RequestWords, SupportReceived, SupportWentBack,
-    WebsiteUnproven,
+    RequestPlace, RequestTermsWords, RequestWords, SupportReceived, SupportWentBack, ThreadPeople,
+    ThreadPeopleChanged, WebsiteUnproven,
 };
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME,
@@ -244,9 +244,9 @@ pub use moderation::{
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use organisations::{
-    ActingRole, ActsFor, OrganisationAccounts, OrganisationFuture, VoicesOpen, acting_account,
-    acting_account_on, begin_acting_on, begin_reading, contesting_account, may_act,
-    public_organisations, reading_account, reading_member,
+    ActingRole, ActsFor, OrganisationAccounts, OrganisationFuture, OrganisationMember, VoicesOpen,
+    acting_account, acting_account_on, begin_acting_on, begin_reading, begin_taking_back_on,
+    contesting_account, may_act, public_organisations, reading_account, reading_member,
 };
 pub use page::{
     DEFAULT_PAGE_LIMIT, FilteredPage, MAX_PAGE_LIMIT, Page, Position, SearchOrder,
@@ -277,7 +277,7 @@ pub use records::{
     ProfileField, ProfileWords, PublishedComments, PublishedPages, PublishedPosts,
     PublishedProfiles, PublishedStories, RecordedDevice, RecordedRevocation, RecordedRootKey,
     Recording, ReviewCounts, ReviewDecision, ReviewDecisions, ReviewVerdict, SignedAnswers,
-    Standing, StoryMention, StoryStanding, plays_as_signed, without_blocked,
+    Standing, StoryMention, StoryStanding, ThreadGroup, plays_as_signed, without_blocked,
 };
 pub use request::{PathId, PathIds, created, no_query, organisation_query, path_id, path_ids};
 pub use review::{

@@ -21,6 +21,7 @@ export const noMessages: Awaited<ReturnType<AccountApi["openMessages"]>> = {
   end: async () => {},
   members: () => [],
   startGroup: async () => ({ ok: false, error: "not_reachable", accounts: [] }),
+  openThread: async () => ({ ok: false, error: "not_reachable", accounts: [] }),
   invite: async () => ({ ok: false, error: "over", accounts: [] }),
   expel: async () => ({ ok: false, error: "over", accounts: [] }),
   rename: async () => false,

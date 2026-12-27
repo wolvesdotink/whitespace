@@ -73,11 +73,16 @@ export function groupTitle(
 ): string {
   if (group.name !== null) return shownName(group.name);
   const names = listed(members.slice(0, NAMED), nameOf);
-  const id = members.length > NAMED ? "messages.group.withMore" : "messages.group.with";
-  return intl.formatMessage(
-    { id: members.length === 0 ? "messages.group.unnamed" : id },
-    { names },
-  );
+  const [none, some, more] =
+    group.thread === undefined
+      ? (["messages.group.unnamed", "messages.group.with", "messages.group.withMore"] as const)
+      : ([
+          "messages.group.threadAlone",
+          "messages.group.thread",
+          "messages.group.threadMore",
+        ] as const);
+  const id = members.length === 0 ? none : members.length > NAMED ? more : some;
+  return intl.formatMessage({ id }, { names });
 }
 
 /** Whether the title of a group names everybody in it already. */
@@ -143,6 +148,10 @@ export function whyNotChanged(
       return intl.formatMessage({ id: "messages.group.error.left" }, { name });
     case "no_device":
       return intl.formatMessage({ id: "messages.group.error.noDevice" }, { name });
+    case "thread_exists":
+      return intl.formatMessage({ id: "collaborations.thread.waits" });
+    case "thread_closed":
+      return intl.formatMessage({ id: "collaborations.thread.closed" });
     case "busy":
       return intl.formatMessage({ id: "messages.group.error.busy" });
     case "waiting":

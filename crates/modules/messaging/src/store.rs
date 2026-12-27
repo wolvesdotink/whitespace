@@ -79,6 +79,12 @@ pub async fn begin(
     Ok((tx, standings))
 }
 
+/// The ids of `accounts`, as an array for a statement.
+pub fn ids(accounts: &[AccountId]) -> Vec<Vec<u8>> {
+    let ids = accounts.iter().map(|account| account.as_bytes().to_vec());
+    ids.collect()
+}
+
 /// The app's account standing.
 pub fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
     state

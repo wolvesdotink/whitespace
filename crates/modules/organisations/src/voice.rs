@@ -3,9 +3,10 @@
 //! the account and its keys, and this module says who the owners are.
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, ActingRole, ActsFor, Caller, LookupFuture, OrganisationAccounts, begin_write,
-    lock_caller,
+    AccountStanding, ActingRole, ActsFor, Caller, LookupFuture, OrganisationAccounts,
+    OrganisationMember, begin_write, lock_caller,
 };
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
@@ -92,6 +93,29 @@ impl ActsFor for Roles {
             .fetch_all(conn)
             .await?;
             Ok(rows.into_iter().map(AccountId::from_bytes).collect())
+        })
+    }
+
+    fn members<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        organisation: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<OrganisationMember>> {
+        Box::pin(async move {
+            let rows: Vec<([u8; 16], i16, OffsetDateTime, bool)> = sqlx::query_as(
+                "SELECT account, role, joined_at, hidden FROM organisations.members
+                 WHERE organisation = $1",
+            )
+            .bind(id(organisation))
+            .fetch_all(conn)
+            .await?;
+            let member = |(account, role, joined_at, hidden)| OrganisationMember {
+                account: AccountId::from_bytes(account),
+                role: acting_role(role),
+                joined_at,
+                hidden,
+            };
+            Ok(rows.into_iter().map(member).collect())
         })
     }
 }
