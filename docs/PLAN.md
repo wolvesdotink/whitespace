@@ -207,9 +207,9 @@ The uploader confirms that they hold the rights to what they upload. How we hand
 
 ### Counts
 
-Likes, follower counts and view counts are visible to the account they belong to and to nobody else. Money from support is the one exception, and only by the choice of its recipient or, for a project's split, the project's owner, see "Support".
+Likes, follower counts and view counts are visible to the account they belong to and to nobody else. Money from support is one exception, and only by the choice of its recipient or, for a project's split, the project's owner, see "Support". The other is what a sender attaches to a request to work together, below.
 
-- The API returns counts only to the owner. The exceptions are a raised total or goal bar that its recipient made public, a project's split and the record of its fund when the split is public, and the band of followers of a person who joined the collaboration directory, which is no number (see below). A test calls every endpoint as a stranger and fails if any other count or amount appears.
+- The API returns counts only to the owner. The exceptions are the figures in a request, for its two sides, a raised total or goal bar that its recipient made public, a project's split and the record of its fund when the split is public, and the band of followers of a person who joined the collaboration directory, which is no number (see below). A test calls every endpoint as a stranger and fails if any other count or amount appears.
 - A page that is not one account has its members as owner. The follower count of an organisation and the likes of posts in its voice are visible to its members, and the views of its posts and stories to its editors, admins and owners. The follower count of a project is visible to its members. The counts of a post stay with the post's author.
 - View counts are a plain counter per post or story. They count views, not distinct viewers, because telling viewers apart would mean remembering them.
 - The request that reports a view is signed like every other request, so the server sees which device sent it while it handles it. It adds one to the counter and stores nothing else. A short-lived in-memory limit per device stops one device from inflating a count, and it is never written to disk.

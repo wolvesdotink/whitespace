@@ -53,6 +53,7 @@ function hub(
 async function open(memory: ReturnType<typeof hub>) {
   await renderScreens(memory.api, {
     index: () => <RequestsScreen api={memory.api} />,
+    "post-comments/[post]": () => null,
     "report/request/[request]": () => (
       <ReportScreen api={memory.api} subject={{ kind: "request", request: "4".repeat(32) }} />
     ),
@@ -76,6 +77,21 @@ it("shows who asked for what, and who was asked, each with the end of its time",
   expect(received).toHaveTextContent(/What Night Shift is about.*It ends on February 14, 2027/);
   expect(sent).toHaveTextContent(/Slow Radio.*January 15, 2027 to.*Noa/);
   expect(within(sent).queryByRole("button", { name: /Accept|Decline/ })).toBeNull();
+});
+
+it("shows the numbers that came with a request as those Whitespace counted when it was sent", async () => {
+  const post_id = `1220${"a".repeat(62)}`;
+  const figures = { followers: 1200, posts: [{ post_id, likes: 1, views: 340 }] };
+  await open(hub([{ ...request("1", MIRA, "Night Shift"), figures }]));
+  const [received, sent] = await screen.findAllByTestId("request");
+  if (received === undefined || sent === undefined) throw new Error("a request is missing");
+  expect(within(received).getByTestId("request-figures")).toHaveTextContent(
+    /^Counted by Whitespace on January 15, 2027.*1,200 followers.*Post 1: 1 like, 340 views/,
+  );
+  const post = `Open the post: number 1 from the request ${inSentence("Night Shift")}`;
+  expect(within(sent).queryByTestId("request-figures")).toBeNull();
+  await fireEvent.press(within(received).getByRole("link", { name: post }));
+  expect(screen).toHavePathname(`/post-comments/${post_id}`);
 });
 
 it("accepts a request at once, and says so in its place", async () => {
@@ -240,7 +256,8 @@ it.each([
         };
         if (new URL(String(url)).pathname === "/collaborations/requests") {
           sent.push(await new Response(init?.body).json());
-          const { status, body } = problem(422, "not_reachable");
+          const { status, body } =
+            sent.length === 1 ? problem(422, "not_reachable") : problem(404, "post_not_found");
           return new Response(JSON.stringify(body), {
             status,
             headers: { "Content-Type": "application/problem+json" },
@@ -271,10 +288,18 @@ it.each([
   expect(await api.setRequestsFrom("nobody")).toEqual({ ok: true, value: "nobody" });
   expect(await api.readMayAsk(MIRA)).toEqual({ ok: true, value: true });
   const words = { title: "Night Shift", brief: "The harbour." };
-  expect(await api.sendRequest({ account: MIRA, ...words, creationKey: "k" })).toMatchObject({
-    problem: { code: "cannot_ask" },
-  });
-  expect(sent).toEqual([{ account: MIRA, ...words, creation_key: "k" }]);
+  const asks = { account: MIRA, ...words, creationKey: "k" };
+  const none = { followers: false, postIds: [] };
+  const some = { followers: false, postIds: ["1220"] };
+  for (const [figures, code] of [
+    [none, "cannot_ask"],
+    [some, "post_not_found"],
+  ] as const)
+    expect(await api.sendRequest({ ...asks, figures })).toMatchObject({
+      problem: { kind: "collaboration", code },
+    });
+  const body = { account: MIRA, ...words, creation_key: "k" };
+  expect(sent).toEqual([body, { ...body, figures: { followers: false, post_ids: ["1220"] } }]);
   await api.answerRequest("1", "accept");
   await api.answerRequest("1", "decline");
   await api.takeBackRequest("1");
@@ -303,6 +328,7 @@ it.each([
     at("GET /collaborations/requests-from"),
     at("PUT /collaborations/requests-from"),
     at(`GET /collaborations/reach/${MIRA}`),
+    at("POST /collaborations/requests"),
     at("POST /collaborations/requests"),
     at("POST /collaborations/requests/1/accept"),
     at("POST /collaborations/requests/1/decline"),

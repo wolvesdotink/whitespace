@@ -248,9 +248,9 @@ pub use organisations::{
     public_organisations, reading_account, reading_member,
 };
 pub use page::{
-    DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, Page, Position, SearchOrder, one_more,
-    ordered_search_query, organisation_page_query, page_query, search_page_query,
-    unsigned_page_query,
+    DEFAULT_PAGE_LIMIT, FilteredPage, MAX_PAGE_LIMIT, Page, Position, SearchOrder,
+    filtered_page_query, one_more, ordered_search_query, organisation_page_query, page_query,
+    search_page_query, unsigned_page_query,
 };
 pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen, read_as_member};
 pub use pictures::{HeldPicture, PagePictures, shown_pictures};

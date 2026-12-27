@@ -273,6 +273,7 @@ const COLLABORATION_MESSAGES = {
   invalid_note: "collaborations.error.text",
   not_reachable: "collaborations.error.notReachable",
   invalid_brief: "collaborations.error.text",
+  post_not_found: "collaborations.error.postGone",
   request_open: "collaborations.error.requestOpen",
   asked_recently: "collaborations.error.askedRecently",
   open_request_limit_reached: "collaborations.error.openLimit",

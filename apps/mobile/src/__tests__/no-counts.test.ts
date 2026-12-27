@@ -52,6 +52,11 @@
 // `total_cost_minor`, pass only in the files of PLATFORM_TOTALS, each with
 // its reason; any other file that names them fails, so no other screen can
 // pick the number up unseen.
+//
+// The band of followers of a person who joined the directory of people open to
+// work together is the one thing the app shows about somebody else's
+// followers (docs/decisions/0011-collaborations.md, section 10). Its words,
+// `BAND_NAMES`, pass only in the files of DIRECTORY_BANDS.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -208,6 +213,27 @@ const OWNER_SLOTS = new Set([
  * they belong to.
  */
 const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
+  {
+    file: "apps/mobile/src/collaborations/api.ts",
+    name: "followers",
+    reason: "Whether the sender attaches how many follow them, a yes or no that they choose.",
+  },
+  {
+    file: "apps/mobile/src/collaborations/Figures.tsx",
+    name: "followers",
+    reason:
+      "The same yes or no, and the number that the sender attached, for the two sides of the request.",
+  },
+  {
+    file: "apps/mobile/src/collaborations/Figures.tsx",
+    name: "likes",
+    reason: "The likes of a post that its author attached to a request, for its two sides.",
+  },
+  {
+    file: "apps/mobile/src/collaborations/Figures.tsx",
+    name: "views",
+    reason: "The views of a post that its author attached to a request, for its two sides.",
+  },
   {
     file: "apps/mobile/src/compose/ComposeScreen.tsx",
     name: "totalBytes",
@@ -745,10 +771,29 @@ const ELEMENT_NAMES = ["play", "playsInline", "onPlay"];
 function ownerOnly({ name, where }: Found): boolean {
   const file = where.replace(/:\d+$/, "");
   if (PLAYERS.includes(file) && ELEMENT_NAMES.includes(name)) return true;
-  return [...OWNER_ONLY, ...PLATFORM_TOTALS].some(
+  return [...OWNER_ONLY, ...PLATFORM_TOTALS, ...DIRECTORY_BANDS].some(
     (entry) => entry.file === file && entry.name === name,
   );
 }
+
+/** Where the band of somebody in the directory is named, each with its reason. */
+const DIRECTORY_BANDS: readonly { file: string; name: string; reason: string }[] = [
+  {
+    file: "apps/mobile/src/collaborations/directory.ts",
+    name: "BAND_NAMES",
+    reason: "The words of the five bands.",
+  },
+  {
+    file: "apps/mobile/src/collaborations/DirectoryScreen.tsx",
+    name: "BAND_NAMES",
+    reason: "The directory, whose people chose to show their band.",
+  },
+  {
+    file: "apps/mobile/src/collaborations/DirectoryEntryScreen.tsx",
+    name: "BAND_NAMES",
+    reason: "The own band, before the person joins and after.",
+  },
+];
 
 function countNamesIn(found: Found[]): string[] {
   const flagged = found
@@ -758,6 +803,7 @@ function countNamesIn(found: Found[]): string[] {
       ({ name, slotOnly }) =>
         OWNER_SLOTS.has(name) ||
         PLATFORM_SLOTS.has(name) ||
+        name === "BAND_NAMES" ||
         (slotOnly !== true && wordsOf(name).some((word) => COUNT_WORDS.has(word))),
     )
     .map(({ name, where }) => `${where}: ${name}`);

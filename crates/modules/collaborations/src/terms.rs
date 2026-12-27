@@ -176,20 +176,11 @@ impl<'a> Party<'a> {
 
     /// The version that holds, with its number.
     pub(crate) async fn held(&mut self) -> Result<Option<(u32, Terms)>, Failure> {
-        let held: Option<(i32, Vec<u8>)> = sqlx::query_as(
-            "SELECT number, terms
-             FROM collaborations.terms JOIN collaborations.agreed USING (request, number)
-             WHERE request = $1 ORDER BY number DESC LIMIT 1",
-        )
-        .bind(&self.request[..])
-        .fetch_optional(&mut *self.tx)
-        .await?;
-        let read = |(number, bytes): (i32, Vec<u8>)| Ok((read_number(number)?, stored(&bytes)?));
-        held.map(read).transpose()
+        held(&mut self.tx, &self.request).await
     }
 
     /// Tells the other side what this one did, and commits both.
-    async fn commit(mut self, change: CollaborationChange) -> Result<(), Failure> {
+    pub(crate) async fn commit(mut self, change: CollaborationChange) -> Result<(), Failure> {
         let other = other_side(&self.sides, self.side);
         tell(&mut self.tx, &self.request, &other, change).await?;
         self.tx.commit().await?;
@@ -285,6 +276,23 @@ impl<'a> Party<'a> {
             Some(_) => Err(page_not_public()),
         }
     }
+}
+
+/// The version of the terms of `request` that holds, with its number.
+pub(crate) async fn held(
+    conn: &mut PgConnection,
+    request: &[u8; 16],
+) -> Result<Option<(u32, Terms)>, Failure> {
+    let held: Option<(i32, Vec<u8>)> = sqlx::query_as(
+        "SELECT number, terms
+         FROM collaborations.terms JOIN collaborations.agreed USING (request, number)
+         WHERE request = $1 ORDER BY number DESC LIMIT 1",
+    )
+    .bind(&request[..])
+    .fetch_optional(conn)
+    .await?;
+    let read = |(number, bytes): (i32, Vec<u8>)| Ok((read_number(number)?, stored(&bytes)?));
+    held.map(read).transpose()
 }
 
 pub(crate) fn stored(bytes: &[u8]) -> Result<Terms, Failure> {

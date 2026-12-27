@@ -1,6 +1,6 @@
 # 0011: Collaborations, partnerships and the directory
 
-Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. Step 2 is built too, the reports in the hub and in both apps, and requests to and of organisations in the hub and in the phone app. Step 20, the report of a missing label and the platform's mark, is built. Of step 11 joining the directory is built, in the hub. No build of the phone app offers requests before the owner of the platform decides so. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
+Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. Step 2 is built too, the reports in the hub and in both apps, and requests to and of organisations in the hub and in the phone app. Steps 20, the report of a missing label and the platform's mark, is built, and so is step 22, the figures in a request. Step 11 and 12 are built, the directory in the hub and in the phone app. No build of the phone app offers requests before the owner of the platform decides so. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
 
 Marks: **[code]** read in this repository on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the plan and 0006. This is not legal advice.
 
@@ -33,7 +33,7 @@ They meet through traits in `ws-core`, as today. Rejected: all of it in `payment
 
 **Who may send.** Each person and each organisation chooses one: everyone, verified organisations, accounts they follow, or nobody. It starts at "verified organisations", which have shown a legal notice (question 1 for the owner). A refusal is always `not_reachable`: the setting, a block in either direction, and an account that is closed or unknown answer alike. The page of an account offers the button only if the reader may send.
 
-**What it holds.** A title of up to 100 characters, a brief of up to 2000, whether it is a collaboration or a partnership, and which side would pay, if any. A sender can attach figures: their follower count and the counts of up to three of their own posts, as they are at that moment. The hub writes them, not the sender, and they go with the request.
+**What it holds.** A title of up to 100 characters, a brief of up to 2000, whether it is a collaboration or a partnership, and which side would pay, if any. A sender can attach figures: their follower count and the counts of up to three of their own posts, as they are at that moment. The hub writes them, not the sender, and they go with the request. For the posts they are likes and views. Whoever takes a request back takes them back too. A declined request keeps them in the lists of both sides, as it keeps its words. An expired one leaves both lists, so nobody reads them but its sender, in the export. In both cases they go with the request, 184 days after its end. While a moderator's removal stands nobody reads them.
 
 | State | How it gets there | What follows |
 |---|---|---|
@@ -125,7 +125,7 @@ The second signature creates the project in the same transaction, with the owner
 | `agreed` | The terms are signed | The payer pays a paid part, from 45 days before its last day. The other side sees "not paid yet" and need not begin |
 | `ready` | It is paid, or has no price | The delivering side submits a draft |
 | `submitted` | A draft waits | The other side approves, or asks for changes with a note |
-| `changes` | Changes are asked for | The delivering side submits again. After the last agreed round only "approve" or "object" remains |
+| `changes` | Changes are asked for | The delivering side submits again. After the last agreed round only "approve" remains, and for a paid part "object" |
 | `approved` | This draft may go live | The delivering side presses "Publish" |
 | `live` | It is public | Either side can object for 7 days |
 | `done` | The 7 days passed | The money leaves |
@@ -138,7 +138,7 @@ The second signature creates the project in the same transaction, with the owner
 
 **The delivering side publishes, never the hub by itself.** Rejected: publishing on the day in the terms. Nobody wants an advertisement to go out by itself on a day of bad news.
 
-**Silence counts as approval.** If the other side does not answer in the agreed days, after a reminder on the day before, the draft is approved. The signed terms hold only the number of days. So the app says before the signature that silence counts as approval. Rejected: staff decide, as 0006 has it. Then every payer who forgets makes work for staff and holds back money for work that is done. This is question 2 for the owner, and question 3 of section 12 for the lawyer.
+**Silence counts as approval.** If the other side does not answer in the agreed days, after a reminder on the day before, the draft is approved. If the reminder did not go out in time, the days begin again. The silence of a side that cannot answer says nothing: while a block stands between the two, an account is closed or suspended, or a moderator removed the request. The signed terms hold only the number of days. So the app says before the signature that silence counts as approval. Rejected: staff decide, as 0006 has it. Then every payer who forgets makes work for staff and holds back money for work that is done. This is question 2 for the owner, and question 3 of section 12 for the lawyer.
 
 **Nothing came.** On the day after the last day the payer can take the money of the part back, without staff, unless a draft waits for their own answer or was approved in the last 3 days. If the part is not live 62 days after the charge, the hub gives it back by itself.
 
@@ -193,8 +193,8 @@ A person joins it and leaves it at any time. An entry holds up to three topics f
 - **A band begins up to a tenth above its round number.** How far is secret, different for each account and always the same for it. This replaces the round numbers themselves: whoever adds and removes followers of their own around the turn of a month would find the exact number. The price: somebody with 1,050 followers may still read as "under 1,000". A band is never too high (question 14).
 - **No sentence.** It replaces "a sentence of up to 200 characters", because nobody could report it. The app shows the profile's bio, which has its own report. The price: somebody cannot say in the directory what they look for, only in their bio, for everybody (question 15).
 - The form shows the band before the person joins and says that this is the one place where others learn something about their followers.
-- **Who reads it:** signed-in people, and nobody finds an account with a block between them. A closed or suspended account is not in it.
-- **Order:** shuffled anew each day, the same for everybody. Filters are topic, language, kind of work and band. Rejected: the largest first, which is a ranking by reach.
+- **Who reads it:** signed-in people, and nobody finds an account with a block between them. A closed or suspended account is not in it, and neither is one that takes requests from nobody or whose profile nobody is shown. Somebody who takes requests, but not from the reader, stays in it, and the entry says that the reader cannot ask them. Rejected: leaving them out. With the default of question 1 a person would read an almost empty directory and no word why.
+- **Order:** shuffled anew each day, the same for everybody, with a secret of the hub, so that nobody can make an account that comes first. Filters are topic, language, kind of work and band. Rejected: the largest first, which is a ranking by reach.
 - Organisations are found through their search, which exists [code]. The directory lists people only, as the plan says "creator". The price: an organisation cannot say that it looks for work together, or on which topic (question 16).
 
 It needs one trait of the social module that answers a band for an account, never a number. The table in `AGENTS.md` names the exception. `no_counts.rs` needs none, because no profile shows the band.
@@ -245,8 +245,8 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | 9 | Stories as parts, and the kept version | 7 | 600 |
 | 10 | Shared figures: the signed report, for posts and stories, with the app | 7, 9, view counts | 800 |
 | | **Work without a price is complete and can open** | step 16 of 0007 | |
-| 11 | The directory in the hub: joining it with the monthly band, built. Then the list that others read | 1 | 900 |
-| 12 | The directory in the app | 3, 11 | 400 |
+| 11 | The directory in the hub: joining it with the monthly band, then the list that others read. Built | 1 | 900 |
+| 12 | The directory in the app. Built | 3, 11 | 400 |
 | 13 | The thread | 2, steps 8 and 12 of messaging | 700 |
 | 14 | Payments: a charge that waits for its part, its release and its return, the project that goes public | 7 | 1,000 |
 | 15 | App: paying a part, who paid beside the label | 8, 14 | 400 |
@@ -255,7 +255,7 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | 18 | Partnerships in the hub, on the monthly support | 14, 16 | 1,000 |
 | 19 | Partnerships in the app, on both pages and in the composer | 17, 18 | 500 |
 | 20 | The report category for a missing label, and the platform's mark, in the hub (500) and in both apps (250). Built | Nothing | 750 |
-| 22 | Figures attached to a request (section 2) | 2 | 300 |
+| 22 | Figures attached to a request (section 2), in the hub (250) and in the app (200). Built | 2, 3 | 450 |
 | 21 | One paid part and one month from the request to the payout, in both apps against the double | 17, 19 | tests |
 | | **`PaidWorkOpen` can be set** | the answers of section 12, step 17 of 0006 | |
 

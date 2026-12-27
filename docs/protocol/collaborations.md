@@ -89,7 +89,7 @@ What an app must tell a person, because the fields alone do not:
 
 - **Last day.** It ends when the day ends in UTC. An app shows the local time at which that is.
 - **Days public.** They say nothing about a story, which ends after 24 hours. An app does not offer them for terms that list only stories.
-- **Days to answer.** What follows when they pass without an answer is not part of version 1. Once drafts exist, an app MUST show what follows before a person signs.
+- **Days to answer.** If they pass without an answer, the hub takes the silence as a yes, after a reminder a day before. The signed bytes hold only the number, so an app MUST say this before a person signs.
 
 Any other value of a code, the number 0, two sides that are one account, no part, an empty title or part, a text that breaks the format rule, a short read and trailing bytes are `malformed`. More than ten parts and terms longer than a payload may be (storage section 14) are `over_limit`. A version other than 1 is `unknown_version`. The extension list is strict: an unknown critical extension is `unknown_critical_extension`.
 

@@ -7,6 +7,14 @@
  * body is bytes, and which success statuses carry a JSON body.
  */
 export const operationTable = {
+  "/collaborations/directory": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/collaborations/directory/entry": {
     "get": {
       "signed": true,
@@ -117,6 +125,22 @@ export const operationTable = {
   },
   "/collaborations/requests/{id}/drafts/{draft}": {
     "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/drafts/{draft}/approval": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/drafts/{draft}/changes": {
+    "post": {
       "signed": true,
       "success": {
         "200": "json"

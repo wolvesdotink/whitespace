@@ -22,8 +22,9 @@ import { storesFor, useSnapshot } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import { ActsForOne } from "./ActsFor";
 import type { RequestList, RequestsFrom } from "./api";
+import { RequestFigures } from "./Figures";
 import type { EndedEntry, RequestEntry, Requests } from "./requests";
-import { reportRequestHref, termsHref } from "./routes";
+import { DIRECTORY_PATH, reportRequestHref, termsHref } from "./routes";
 
 const wordsOf = (list: RequestList | "ended") =>
   ({
@@ -37,7 +38,7 @@ const wordsOf = (list: RequestList | "ended") =>
 const REQUESTS_FROM = ["everyone", "verified_organisations", "following", "nobody"] as const;
 
 /** Who may ask the account, or `organisation`, which follows nobody. */
-const requestsFrom = (organisation: string | null): HeldSetting<RequestsFrom> => ({
+export const requestsFrom = (organisation: string | null): HeldSetting<RequestsFrom> => ({
   choices: REQUESTS_FROM.filter((from) => organisation === null || from !== "following").map(
     (value) => ({
       value,
@@ -68,6 +69,7 @@ export function RequestsScreen({
 }) {
   const intl = useIntl();
   const leave = useLeave("/account");
+  const linkTo = useLinkTo();
   const { announcer, requests } = storesFor(api);
   const lists = requests.of(organisation);
   const { received: requestsReceived, sent: requestsSent } = lists;
@@ -139,6 +141,12 @@ export function RequestsScreen({
       </Text>
       {organisation !== null && <ActsForOne {...{ api, organisation }} />}
       <Text>{intl.formatMessage({ id: "collaborations.intro" })}</Text>
+      {organisation === null && (
+        <PillButton
+          {...linkTo(DIRECTORY_PATH)}
+          label={intl.formatMessage({ id: "collaborations.directory.link" })}
+        />
+      )}
       <Panel gap="lg">
         <PillButton
           label={intl.formatMessage({ id: "collaborations.from.open" })}
@@ -200,6 +208,9 @@ function RequestPanel({
   return (
     <Panel testID="request">
       <Asked {...{ list, title, brief, other }} sentAt={request.sent_at} />
+      {request.figures != null && (
+        <RequestFigures {...{ title }} figures={request.figures} sentAt={request.sent_at} />
+      )}
       <Text tone="muted">
         {intl.formatMessage({ id: STATES[state] }, { date: dateOf(expires_at) })}
       </Text>

@@ -21,7 +21,7 @@ import {
   type TermsRead,
   unixSecondsFromMillis,
 } from "@whitespace/crypto";
-import type { CollaborationsApi } from "../collaborations/api";
+import type { OwnCollaborationsApi } from "../collaborations/api";
 import {
   type Device,
   type DeviceList,
@@ -138,7 +138,7 @@ const NO_VOICE: VoiceApi = {
 };
 
 type Method = Exclude<
-  keyof AccountApi | keyof MoneyApi | keyof CollaborationsApi | PagesMethod,
+  keyof AccountApi | keyof MoneyApi | keyof OwnCollaborationsApi | PagesMethod,
   | "account"
   | "hub"
   | "money"
@@ -149,6 +149,7 @@ type Method = Exclude<
   | "projects"
   | "voice"
   | "collaborations"
+  | "of"
   | "photos"
   | "recordings"
   | "preparePost"

@@ -211,6 +211,21 @@ impl ws_core::AccountStanding for IdentityDirectory {
         })
     }
 
+    fn barred<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [ws_protocol::AccountId],
+    ) -> LookupFuture<'a, Vec<ws_protocol::AccountId>> {
+        Box::pin(async move {
+            let now = store::peek_hub_clock(&mut *conn, &self.env)
+                .await
+                .map_err(lookup_error)?;
+            store::barred_among(conn, accounts, now)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
     fn is_organisation<'a>(
         &'a self,
         conn: &'a mut PgConnection,

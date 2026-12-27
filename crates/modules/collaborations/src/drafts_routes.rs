@@ -17,25 +17,30 @@ use ws_protocol::ContentId;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::post::SignedPost;
 
+use crate::answers::{self, Answer};
 use crate::drafts::{self, Draft, Parts, Whole};
 use crate::error::{Code, Failure, unverified};
 use crate::routes::ORGANISATION;
-use crate::terms_routes::{malformed, request_id};
+use crate::terms_routes::{malformed, parse_note, request_id};
 
 /// The largest body: the largest envelope in base64url and the names beside it.
 const BODY_LIMIT: usize = MAX_ENVELOPE_LEN.div_ceil(3) * 4 + 256;
 
-/// The route with a body.
+/// The routes with a body.
 pub(crate) fn with_body() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(
             LimitClass::InvitationWrite,
             routes!(submit_collaboration_draft),
         ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(ask_for_draft_changes),
+        ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
 }
 
-/// The route without one.
+/// The routes without one.
 pub(crate) fn without_body() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
         .routes(limited(
@@ -45,6 +50,10 @@ pub(crate) fn without_body() -> OpenApiRouter<AppState> {
         .routes(limited(
             LimitClass::AccountRead,
             routes!(read_collaboration_draft),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(approve_collaboration_draft),
         ))
 }
 
@@ -67,8 +76,45 @@ pub struct CollaborationDraft {
     pub id: String,
     /// When it was submitted, in seconds since the Unix epoch.
     pub submitted_at: i64,
-    /// Until when the other side answers it.
+    /// Until when the other side answers it. Then its silence is a yes. The
+    /// reminder comes at least a day before.
     pub answer_by: i64,
+    /// What the other side said. Null while the draft waits.
+    pub answer: Option<CollaborationAnswer>,
+    /// When it said so, in seconds since the Unix epoch.
+    pub answered_at: Option<i64>,
+    /// What it would have changed. Null for any other answer, and once its
+    /// account is deleted.
+    pub note: Option<String>,
+}
+
+/// The answer to a draft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CollaborationAnswer {
+    /// The other side approved this very post.
+    Approved,
+    /// The other side did not answer in the agreed days.
+    ApprovedBySilence,
+    /// It asked for changes, in the words of the note.
+    Changes,
+}
+
+impl From<Answer> for CollaborationAnswer {
+    fn from(answer: Answer) -> Self {
+        match answer {
+            Answer::Approved => Self::Approved,
+            Answer::BySilence => Self::ApprovedBySilence,
+            Answer::Changes => Self::Changes,
+        }
+    }
+}
+
+/// The body of `POST /collaborations/requests/{id}/drafts/{draft}/changes`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CollaborationChangesInput {
+    /// What to change: 1 to 500 characters.
+    pub note: String,
 }
 
 /// Where a part stands.
@@ -154,6 +200,9 @@ pub(crate) fn draft_view(draft: Draft) -> CollaborationDraft {
         id: draft.id.to_text(),
         submitted_at: draft.submitted_at,
         answer_by: draft.answer_by,
+        answer: draft.answer.map(|(answer, _)| answer.into()),
+        answered_at: draft.answer.map(|(_, at)| at),
+        note: draft.note,
     }
 }
 
@@ -201,6 +250,14 @@ async fn read_collaboration_parts(
     Ok(Json(view(parts)))
 }
 
+/// The ids of a request and of a draft of it.
+fn ids(path: PathIds) -> Result<([u8; 16], ContentId), Failure> {
+    let named = path.ok().and_then(|Path((request, draft))| {
+        parse_hex(request.as_bytes()).zip(ContentId::from_text(&draft).ok())
+    });
+    named.ok_or_else(|| malformed("A request id is 32 lowercase hex digits, and a draft 66."))
+}
+
 /// Read a draft.
 ///
 /// The signed post, for the two sides alone. No record of the hub stands beside
@@ -230,11 +287,7 @@ async fn read_collaboration_draft(
     path: PathIds,
     signed: SignedRequest,
 ) -> Result<Json<CollaborationDraftPost>, Failure> {
-    let named = path.ok().and_then(|Path((request, draft))| {
-        parse_hex(request.as_bytes()).zip(ContentId::from_text(&draft).ok())
-    });
-    let (request, draft) = named
-        .ok_or_else(|| malformed("A request id is 32 lowercase hex digits, and a draft 66."))?;
+    let (request, draft) = ids(path)?;
     organisation_query::<Code>(&signed)?;
     let draft = drafts::read_one(&state, &signed, &request, &draft).await?;
     Ok(Json(whole_view(draft)))
@@ -293,4 +346,87 @@ async fn submit_collaboration_draft(
     };
     let parts = drafts::read(&state, &signed, &request).await?;
     Ok((status, Json(view(parts))))
+}
+
+/// Approve a draft.
+///
+/// A yes to this very post, which names it by its id: the side that submitted it
+/// may publish it, and nothing else. It cannot be taken back. A repeat changes
+/// nothing.
+#[utoipa::path(
+    post,
+    path = "/requests/{id}/drafts/{draft}/approval",
+    tag = "collaborations",
+    params(
+        ("id" = String, Path, description = "The request, 32 lowercase hex digits. It was accepted."),
+        ("draft" = String, Path, description = "The post id of the draft, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The draft is approved. The parts as they stand now.", body = CollaborationParts),
+        (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`request_not_found`, `organisation_not_found`. `draft_not_found`: the other side submitted no such draft.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`draft_changed`: the caller asked for changes already, or the terms that hold have its part no more. `terms_changed`: no version holds. `request_removed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`not_reachable`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn approve_collaboration_draft(
+    State(state): State<AppState>,
+    path: PathIds,
+    signed: SignedRequest,
+) -> Result<Json<CollaborationParts>, Failure> {
+    let (request, draft) = ids(path)?;
+    organisation_query::<Code>(&signed)?;
+    answers::answer(&state, &signed, &request, &draft, None).await?;
+    let parts = drafts::read(&state, &signed, &request).await?;
+    Ok(Json(view(parts)))
+}
+
+/// Ask for changes to a draft.
+///
+/// The side that submitted it reads the note and submits another draft. The
+/// terms say how often a part goes back this way.
+#[utoipa::path(
+    post,
+    path = "/requests/{id}/drafts/{draft}/changes",
+    tag = "collaborations",
+    params(
+        ("id" = String, Path, description = "The request, 32 lowercase hex digits. It was accepted."),
+        ("draft" = String, Path, description = "The post id of the draft, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
+    ),
+    request_body = CollaborationChangesInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The other side reads the note. The parts as they stand now.", body = CollaborationParts),
+        (status = 400, description = "`malformed`, `invalid_note`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`request_not_found`, `organisation_not_found`. `draft_not_found`: the other side submitted no such draft.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`draft_changed`: the draft was answered already, also by silence, or the terms that hold have its part no more. `no_rounds_left`: the part went back as often as the terms say. `terms_changed`: no version holds. `request_removed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`not_reachable`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn ask_for_draft_changes(
+    State(state): State<AppState>,
+    path: PathIds,
+    signed: SignedRequest,
+) -> Result<Json<CollaborationParts>, Failure> {
+    let (request, draft) = ids(path)?;
+    organisation_query::<Code>(&signed)?;
+    let input: CollaborationChangesInput = serde_json::from_slice(signed.body())
+        .map_err(|_| malformed("The body is a JSON object with a note."))?;
+    let note = parse_note(&input.note)?;
+    if note.is_empty() {
+        let detail = "A note says what to change.";
+        return Err(Failure::refuse(Code::InvalidNote, detail));
+    }
+    answers::answer(&state, &signed, &request, &draft, Some(&note)).await?;
+    let parts = drafts::read(&state, &signed, &request).await?;
+    Ok(Json(view(parts)))
 }
