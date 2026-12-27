@@ -221,6 +221,11 @@ impl Module for Stories {
                 "who a story mentions",
                 include_str!("../migrations/0009_mention.sql"),
             ),
+            Migration::new(
+                10,
+                "the mark of an advertisement",
+                include_str!("../migrations/0010_marked_as_ad.sql"),
+            ),
         ]
     }
 

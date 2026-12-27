@@ -27,6 +27,7 @@ export const CATEGORIES: Readonly<Record<Category, MessageId>> = {
   intellectual_property: "report.category.intellectual_property",
   privacy: "report.category.privacy",
   spam: "report.category.spam",
+  unlabelled_ad: "report.category.unlabelled_ad",
   other: "report.category.other",
 };
 
@@ -124,7 +125,13 @@ export const VOICE_WORDS = {
 } as const satisfies Record<string, MessageId>;
 
 /** The categories in the order the form offers them, the protocol's. */
-export const CATEGORY_ORDER: readonly Category[] = Object.keys(CATEGORIES).filter(isCategory);
+const CATEGORY_ORDER: readonly Category[] = Object.keys(CATEGORIES).filter(isCategory);
+
+/** The categories the form offers for `subject`: only a post and a story can lack their author's label. */
+export const categoriesFor = ({ kind }: Subject): readonly Category[] =>
+  kind === "post" || kind === "story"
+    ? CATEGORY_ORDER
+    : CATEGORY_ORDER.filter((category) => category !== "unlabelled_ad");
 
 /** What the person entered, as typed. It lives in the form's memory only. */
 export type ReportDraft = {

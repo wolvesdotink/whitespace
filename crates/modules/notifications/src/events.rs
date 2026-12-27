@@ -13,11 +13,11 @@ use ws_core::{
     AccountSuspended, AppState, BlockCheck, CollaborationChange, CollaborationChanged,
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Delivery, DeviceRevoked,
     Event, ExportError, ExportFuture, ExportSink, Followed, FormerOwnerLogin, HandlerError,
-    KeyShared, MessagesWarned, MonthlyChange, MonthlySupportChanged, OrganisationRemoved,
-    PayoutFailed, PictureRemoved, PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectAnnounced,
-    ProjectPlaceOffered, ProjectRemoved, ReportDecided, RequestRemoved, StoryEnded,
-    StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
-    SuspensionEnded, WebsiteUnproven, parse_hex,
+    KeyShared, MarkedAsAd, MessagesWarned, MonthlyChange, MonthlySupportChanged,
+    OrganisationRemoved, PayoutFailed, PictureRemoved, PostRemoved, PostTopicRemoved,
+    ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved, ReportDecided,
+    RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription, SupportReceived,
+    SupportWentBack, SuspensionEnded, WebsiteUnproven, parse_hex,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -229,6 +229,13 @@ impl Notice for PostTopicRemoved {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let account = self.accounts().into_iter().next()?;
         Some((account, Subject::TopicRemoved(self.case()?)))
+    }
+}
+
+impl Notice for MarkedAsAd {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let account = self.accounts().into_iter().next()?;
+        Some((account, Subject::MarkedAsAd(self.case()?)))
     }
 }
 

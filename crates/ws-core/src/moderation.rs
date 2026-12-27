@@ -1,7 +1,7 @@
 //! The events of the moderation module that other modules consume.
 //!
 //! [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`], [`ProfileRemoved`],
-//! [`OrganisationRemoved`], [`ProjectRemoved`], [`RequestRemoved`], [`MessagesWarned`], [`PostTopicRemoved`],
+//! [`OrganisationRemoved`], [`ProjectRemoved`], [`RequestRemoved`], [`MessagesWarned`], [`PostTopicRemoved`], [`MarkedAsAd`],
 //! [`AccountSuspended`], [`SuspensionEnded`], [`ReportDecided`] and [`ComplaintDecided`] live here, like [`PostDeleted`](crate::PostDeleted),
 //! so that the posts and notifications modules can subscribe to them without
 //! depending on the moderation module.
@@ -365,6 +365,37 @@ impl PostTopicRemoved {
 
 impl Event for PostTopicRemoved {
     const TOPIC: &'static str = "moderation.post_topic_removed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
+/// `moderation.marked_as_ad`: a moderator decided in the case `case_id` that a
+/// post or story of `account` is an advertisement without its author's label.
+/// It stays, with the hub's mark.
+///
+/// The moderation module publishes it in the decision's transaction, unless the
+/// account is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkedAsAd {
+    /// The case id, as 32 lowercase hex digits.
+    pub case_id: String,
+    /// The account of the post or story, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl MarkedAsAd {
+    /// The case id, or `None` if the payload does not hold one.
+    pub fn case(&self) -> Option<[u8; 16]> {
+        crate::usage::parse_account(&self.case_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for MarkedAsAd {
+    const TOPIC: &'static str = "moderation.marked_as_ad";
 
     fn accounts(&self) -> Vec<AccountId> {
         crate::usage::parse_account(&self.account)

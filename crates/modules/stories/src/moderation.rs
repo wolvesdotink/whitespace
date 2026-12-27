@@ -6,6 +6,7 @@ use ws_core::{
     HeldManifest, HeldStory, KeyDirectory, LiveStory, LookupFuture, ManifestRecords,
     PublishedStories, StoryMention, StoryStanding,
 };
+use ws_protocol::story::SignedStory;
 use ws_protocol::{AccountId, ContentId};
 
 use crate::error::Failure;
@@ -39,8 +40,17 @@ impl StoryRecords {
 
 /// A row of a story whose bytes the hub holds: whether its author deleted it,
 /// whether it ended and whether it is withheld, its envelope, signer, record
-/// and manifest id.
-type HeldRow = (bool, bool, bool, Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+/// and manifest id, and whether it has the hub's mark.
+type HeldRow = (
+    bool,
+    bool,
+    bool,
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    Option<Vec<u8>>,
+    bool,
+);
 
 /// The account of a story and the manifest it names.
 type Named = (Vec<u8>, Option<Vec<u8>>);
@@ -176,17 +186,17 @@ impl PublishedStories for StoryRecords {
             let ended = ended_by(self.directory.peek_hub_clock(conn).await?)?;
             let row: Option<HeldRow> = sqlx::query_as(
                 "SELECT author_deleted, published_at <= $2, withheld_by IS NOT NULL, envelope,
-                        signer_key_id, record, manifest_id
+                        signer_key_id, record, manifest_id, marked_as_ad
                  FROM stories.stories WHERE story_id = $1 AND NOT deleted",
             )
             .bind(&story_id.to_bytes()[..])
             .bind(ended)
             .fetch_optional(&mut *conn)
             .await?;
-            let Some((deleted, ended, withheld, envelope, signer, record, manifest_id)) = row
-            else {
+            let Some(row) = row else {
                 return Ok(None);
             };
+            let (deleted, ended, withheld, envelope, signer, record, manifest_id, marked) = row;
             let manifest = match manifest_id.as_deref().map(content_id_from_db).transpose()? {
                 Some(id) => HeldManifest::read(&*self.manifests, conn, id).await?,
                 None => None,
@@ -199,6 +209,7 @@ impl PublishedStories for StoryRecords {
                     (false, false) => StoryStanding::Live,
                 },
                 topic: None,
+                marked_as_ad: marked,
                 media_key_id: media_key_of(&record)?,
                 envelope,
                 record,
@@ -315,6 +326,44 @@ impl PublishedStories for StoryRecords {
                 release_manifest(tx, &account, manifest.as_deref()).await?;
             }
             Ok(())
+        })
+    }
+
+    fn mark_as_ad<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        story_id: &'a ContentId,
+        marked: bool,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let ended = ended_by(self.directory.peek_hub_clock(conn).await?)?;
+            let envelope: Option<Vec<u8>> = sqlx::query_scalar(
+                "SELECT envelope FROM stories.stories
+                 WHERE story_id = $1 AND NOT deleted AND marked_as_ad <> $2
+                       AND NOT ($2 AND (author_deleted OR withheld_by IS NOT NULL
+                                        OR published_at <= $3))
+                 FOR UPDATE",
+            )
+            .bind(&story_id.to_bytes()[..])
+            .bind(marked)
+            .bind(ended)
+            .fetch_optional(&mut *conn)
+            .await?;
+            let Some(envelope) = envelope else {
+                return Ok(false);
+            };
+            let story = SignedStory::from_bytes(&envelope)
+                .and_then(|signed| signed.read_stored())
+                .map_err(|_| Failure::Internal("a stored story does not parse"))?;
+            if marked && story.paid_partnership() {
+                return Ok(false);
+            }
+            sqlx::query("UPDATE stories.stories SET marked_as_ad = $2 WHERE story_id = $1")
+                .bind(&story_id.to_bytes()[..])
+                .bind(marked)
+                .execute(&mut *conn)
+                .await?;
+            Ok(true)
         })
     }
 }

@@ -1091,6 +1091,20 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         Box::pin(async { Ok(()) })
     }
 
+    /// Marks `post_id` as an advertisement whose author did not say so, for a
+    /// moderation decision, or with `marked` false takes that mark off again, on
+    /// the caller's transaction. Returns whether that changed anything. A post
+    /// that is deleted, that a removal withholds or whose author signed the
+    /// label gets no mark. Locks as [`withhold`](Self::withhold).
+    fn mark_as_ad<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _post_id: &'a ContentId,
+        _marked: bool,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// `post_id` as the hub holds it now, with its manifest from
     /// `manifests`, for a moderator who reads the case that names it, or
     /// `None` when its author or the account deletion removed it. Answers a
@@ -1535,6 +1549,8 @@ pub struct HeldContent<S> {
     /// The topic that a decision can take off it. `None` for a story, and for a
     /// post without one, deleted or withheld.
     pub topic: Option<String>,
+    /// Whether it has the hub's mark of an undisclosed advertisement.
+    pub marked_as_ad: bool,
     /// The post or story envelope, as received.
     pub envelope: Vec<u8>,
     /// The publication record the hub media key signed.
@@ -1680,6 +1696,17 @@ pub trait PublishedStories: Any + Send + Sync + 'static {
         story_id: &'a ContentId,
         case_id: [u8; 16],
     ) -> LookupFuture<'a, ()>;
+
+    /// As [`PublishedPosts::mark_as_ad`], for a story. One that ended gets no
+    /// mark either.
+    fn mark_as_ad<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _story_id: &'a ContentId,
+        _marked: bool,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
 /// A field of a profile: what an event says changed, and what a removal

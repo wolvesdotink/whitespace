@@ -383,6 +383,11 @@ impl Module for Posts {
                 "the topics moderators took off",
                 include_str!("../migrations/0020_topics_removed.sql"),
             ),
+            Migration::new(
+                21,
+                "the mark of an undisclosed advertisement",
+                include_str!("../migrations/0021_marked_as_ad.sql"),
+            ),
         ]
     }
 
@@ -706,6 +711,19 @@ impl PublishedPosts for PostsRecords {
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move {
             store::give_topic(conn, post_id, topic)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn mark_as_ad<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        marked: bool,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            store::mark_as_ad(conn, post_id, marked)
                 .await
                 .map_err(lookup_error)
         })

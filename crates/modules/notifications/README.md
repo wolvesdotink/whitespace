@@ -78,6 +78,10 @@ The handler `notifications.notify_request_removed` writes it.
 
 The handler `notifications.notify_topic_removed` writes it.
 
+- `marked_as_ad`, with `case_id`: a moderator's decision found that one of the account's posts or stories is an advertisement without its label. It stays, with the hub's mark. The statement is under `statements` or `story_statements`.
+
+The handler `notifications.notify_marked_as_ad` writes it.
+
 - `messages_warned`, with `case_id`: a moderator's decision found that messages the account sent broke the law or a rule. The client leads the person to the statement with this case id at `GET /moderation/statements`, under `message_statements`, which gives the messages. The notification names neither the messages, the conversation, the reasons nor who reported.
 
 The handler `notifications.notify_messages_warned` writes it.

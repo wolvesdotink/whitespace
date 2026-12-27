@@ -2346,6 +2346,12 @@ export interface paths {
          *     complaint reverses the decision, which gives it back unless the post has
          *     another by then.
          *
+         *     `marked_as_ad` leaves a post or a story and marks it as an advertisement
+         *     without its author's label, by the rule `unlabelled_ad`. Every read of it says
+         *     so, as the platform's word. It answers `withheld` false, warns nobody and
+         *     does nothing to the account. A complaint that reverses the decision takes the
+         *     mark off.
+         *
          *     A case of messages takes `warned` in place of `removed`: the hub cannot take
          *     a message back, and tells its author which of them, those named in
          *     `messages`, broke the law or a rule. A warning suspends, closes and counts
@@ -2932,7 +2938,7 @@ export interface paths {
          *     the comment and the post it stands under, the story, the account whose
          *     profile or messages it named, or the organisation, the reports of each kind but posts in a list of their own,
          *     and the decision of its case once a moderator decided it: when, no
-         *     action, removed or only its topic taken off, for a removal whether as illegal or as against the
+         *     action, removed, only its topic taken off or marked as an advertisement, for a removal whether as illegal or as against the
          *     guideline, that a person decided, and whether the platform takes a
          *     complaint about it. It never names the author of a post, a comment or a
          *     story, the words a profile or an organisation had, another report
@@ -3081,7 +3087,7 @@ export interface paths {
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `project_removed`, `request_removed`,
-         *     `picture_removed`, `topic_removed`, `messages_warned`, `account_suspended`, `account_closed`,
+         *     `picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
@@ -6035,6 +6041,11 @@ export interface components {
             /** @description The case id, 32 lowercase hex digits. */
             case_id: string;
             /** @enum {string} */
+            kind: "marked_as_ad";
+        } | {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
             kind: "messages_warned";
         } | {
             /** @description The case id, 32 lowercase hex digits. */
@@ -6666,6 +6677,8 @@ export interface components {
              *     padding, null for one without and when gone.
              */
             manifest?: string | null;
+            /** @description `true` if it has the hub's mark of `marked_as_ad`. Absent otherwise. */
+            marked_as_ad?: boolean;
             /** @description The post envelope in base64url without padding, null when gone. */
             post?: string | null;
             /** @description The publication record in base64url without padding, null when gone. */
@@ -6799,6 +6812,8 @@ export interface components {
              *     padding, null for a text story and when gone.
              */
             manifest?: string | null;
+            /** @description As in `CasePost`. */
+            marked_as_ad?: boolean;
             /**
              * @description The opening of the story's mention in base64url without padding, as
              *     `GET /stories/by-account/{account}` serves it. Absent for a story
@@ -10035,7 +10050,7 @@ export interface components {
          *     closing their account, is a part of a removal.
          * @enum {string}
          */
-        Outcome: "no_action" | "removed" | "topic_removed" | "warned" | "appeal_upheld" | "appeal_rejected";
+        Outcome: "no_action" | "removed" | "topic_removed" | "marked_as_ad" | "warned" | "appeal_upheld" | "appeal_rejected";
         /** @description One of the caller's comments, as only its writer sees it. */
         OwnComment: {
             appeal?: components["schemas"]["Appeal"] | null;
@@ -10671,6 +10686,13 @@ export interface components {
              *     manifest receipt time of the publication record.
              */
             manifest?: string | null;
+            /**
+             * @description Hub data, outside every signature: `true` if a moderator found that the
+             *     post is an advertisement without its author's label. A viewer shows it
+             *     as the platform's word, never as the author's. Absent for every other
+             *     post.
+             */
+            marked_as_ad?: boolean;
             /**
              * @description Whether the post is on its author's timeline. Only `GET /posts/own`
              *     says so.
@@ -11538,7 +11560,7 @@ export interface components {
          *     may change, see the README.
          * @enum {string}
          */
-        ReportCategory: "violence_or_threat" | "harassment" | "hate" | "sexual_content" | "child_sexual_abuse" | "self_harm" | "fraud" | "intellectual_property" | "privacy" | "spam" | "other";
+        ReportCategory: "violence_or_threat" | "harassment" | "hate" | "sexual_content" | "child_sexual_abuse" | "self_harm" | "fraud" | "intellectual_property" | "privacy" | "spam" | "unlabelled_ad" | "other";
         /** @description The code of a report without an account. */
         ReportCode: {
             /** @description The code, 32 lowercase hex digits, as the confirmation gave it. */
@@ -12383,6 +12405,12 @@ export interface components {
              *     padding, or null for a text story.
              */
             manifest?: string | null;
+            /**
+             * @description Hub data, outside every signature: `true` if a moderator found that the
+             *     story is an advertisement without its author's label. A viewer shows it
+             *     as the platform's word, never as the author's. Absent for every other.
+             */
+            marked_as_ad?: boolean;
             /**
              * @description The opening of the story's mention, as the author's app sent it. Absent
              *     for a story without one, and once the name was taken out of it: a viewer
@@ -19290,7 +19318,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `messages` is sent on anything but a warning, or a warning names none or one that the case does not hold; a case of messages is decided with `removed`, or another with `warned`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; `marked_as_ad` names another rule than `unlabelled_ad`, or a post or story that is gone, withheld or ended, or has the mark or its author's label, or another content, or an order names it; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `messages` is sent on anything but a warning, or a warning names none or one that the case does not hold; a case of messages is decided with `removed`, or another with `warned`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

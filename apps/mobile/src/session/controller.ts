@@ -183,6 +183,8 @@ export type Post =
       readonly language: string | null;
       /** Whether its author signed it as advertising (posts protocol section 13). */
       readonly paidPartnership: boolean;
+      /** Set where the hub marked it as advertising that lacks that label, which no signature covers (section 13.1). */
+      readonly markedAsAd?: true;
       /** What it is about, by the hub's word, which no signature covers. Left out or null for no topic the app knows. */
       readonly topic?: Topic | null;
       /** When the hub published it, in seconds since the Unix epoch. */
@@ -481,6 +483,8 @@ export type Story = {
   readonly language: string | null;
   /** Whether its author signed it as advertising (posts protocol section 13). */
   readonly paidPartnership: boolean;
+  /** As for a post: the hub's mark beside it. */
+  readonly markedAsAd?: true;
   /** The account it mentions, or `null`, also once the name was taken out. */
   readonly mentioned: string | null;
   /** When the hub published it, from its signed record, in seconds since the Unix epoch. */
@@ -4414,6 +4418,7 @@ export class SessionController {
             content: storyContent,
             language: shown.story.language,
             paidPartnership: shown.story.paidPartnership,
+            ...(shown.markedAsAd && { markedAsAd: true }),
             mentioned: shown.story.mentioned,
             publishedAt: shown.story.publishedAt,
             expiresAt: shown.story.expiresAt,
@@ -4977,6 +4982,7 @@ function verifyPage(
           readers: view.readers ?? null,
         }),
         ...(view.highlight === true && { highlight: true }),
+        ...(view.marked_as_ad === true && { markedAsAd: true }),
       };
     } catch (error: unknown) {
       const author = account ?? claimedAuthorOf(core, view.post);

@@ -23,6 +23,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { Role } from "../organisations/api";
 import { edits } from "../organisations/voiceMenu";
+import { advertisingOf } from "../page/advertising";
 import { LikeControl, useLatest, useShown } from "../page/LikeControl";
 import { nameOf } from "../people/PeopleList";
 import { publishedByHref, reportStoryHref, storyLikersHref } from "../people/routes";
@@ -187,8 +188,11 @@ export function StoriesScreen({
   // The first story becomes the chosen one, so its end is noticed too. A
   // story that stopped on screen gives way to the next, and says so.
   const shownId = story?.id;
-  const shownIsAd = story?.paidPartnership === true;
-  const advertising = intl.formatMessage({ id: "advertising.label" });
+  const adOf = (of: Story) => {
+    const id = advertisingOf(of);
+    return id === null ? null : intl.formatMessage({ id });
+  };
+  const advertising = story === undefined ? null : adOf(story);
   // A story counts as opened once it is on screen: after the render that
   // drew it was committed. Only this device keeps that.
   useEffect(() => {
@@ -202,9 +206,9 @@ export function StoriesScreen({
     if (!focused || over || shownId === undefined || shownId === chosen) return;
     setChosen(shownId);
     if (chosen === null) return;
-    if (shownIsAd) announcer.say("stories.endedNextAdvertising", { label: advertising });
+    if (advertising !== null) announcer.say("stories.endedNextAdvertising", { label: advertising });
     else announcer.say("stories.endedNext");
-  }, [focused, over, shownId, shownIsAd, chosen, announcer, advertising]);
+  }, [focused, over, shownId, chosen, announcer, advertising]);
   // Focus on a video's own controls goes with it when the next story comes.
   const before = useRef(shownId);
   useEffect(() => {
@@ -233,8 +237,9 @@ export function StoriesScreen({
     // At the first story Previous turns off, so its focus goes to Next.
     if (button && index + step === 0) focus(next.current);
     const ago = agoOf(api, target, intl);
-    if (target.paidPartnership) {
-      announcer.say("stories.shownAdvertising", { ago, label: advertising });
+    const label = adOf(target);
+    if (label !== null) {
+      announcer.say("stories.shownAdvertising", { ago, label });
     } else announcer.say("stories.shown", { ago });
   };
 
@@ -363,6 +368,7 @@ export function StoriesScreen({
             key={`frame-${story.id}`}
             content={story.content}
             paidPartnership={story.paidPartnership}
+            markedAsAd={story.markedAsAd}
             {...(!answering && { onStep: go })}
             drive={{
               playing: !paused && !answering,

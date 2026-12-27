@@ -770,3 +770,16 @@ fn check_live(end: UnixTime, now: UnixTime) -> Result<(), Error> {
     }
     Ok(())
 }
+
+impl Signed<Story> {
+    /// The story, read from an envelope without checking its signature. Only for
+    /// a hub that verified these exact bytes when it accepted the story and reads
+    /// them back from its own storage.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`unverified_content`](Self::unverified_content).
+    pub fn read_stored(&self) -> Result<Story, Error> {
+        envelope::read_unverified(self)
+    }
+}
