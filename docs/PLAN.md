@@ -157,7 +157,7 @@ The goal is that users leave when they are done, and that nobody gets sorted int
 
 **Every list states its rule.** Each feed, search result and suggestion list has a "How this is sorted" line the user can open. The rules live in one documented place in the code.
 
-**Enforced in the type system.** Ordering functions receive an `OrderingInput` that contains only public post attributes, the follow graph and a random seed. It has no fields for likes, comments, views or dwell time, so engagement ranking cannot compile. Principle 3 means the per-user data to build such a ranking never exists.
+**Enforced in the type system.** Ordering functions receive an `OrderingInput` that contains only public post attributes, the follow graph and a random seed. It has no fields for likes, comments, views or dwell time, so engagement ranking cannot compile. The order of a collection comes from no function: curators choose it by hand, and the staff log says who did. Principle 3 means the per-user data to build such a ranking never exists.
 
 **No pull-back mechanics.** No streaks, no "you haven't posted in a while", no autoplay into the next video or the next account's story. Notifications cover direct interactions, decisions about a person's own content, reports and complaints, and messages. A push for them goes only to who turned it on, as things happen, at most one an hour, or batched into a daily digest. A push for messages is turned on by itself. It comes at once, and the next one only after the device looked at its messages, or after an hour.
 
@@ -446,6 +446,7 @@ A role is a named set of permissions. The `staff` module holds enrolment, device
 | Operator | See and act on infrastructure, deployments and the reviewer's model server | Open a moderation case or see what it holds |
 | Finance | Enter and correct costs; later, payouts and the tax reports | Moderation and infrastructure |
 | Auditor | Read the staff log and the transparency numbers | Change anything |
+| Curator | Choose the posts of the collections in Explore, their order and their words | See cases, payments, costs, infrastructure, staff or any count; act on the posts themselves |
 
 A customer support person, for example, gets the moderator role and has no access to the technical side. That access is by role is decided. The roles' names and cut are a proposal, see open question 9.
 

@@ -109,6 +109,10 @@ The handler `notifications.notify_complaint_decided` writes it. The moderation m
 
 The handler `notifications.notify_comment_decided` writes both, from the one event that the comments module publishes for either. The hub stores one notification for each comment, with the comment's id alone. The list asks `PublishedComments::decided_comments` for the post and for what became of the comment, so the decision of an appeal takes the place of `comment_not_published` and moves the notification up, with a new `id` and `made_at`. The list leaves out a comment that the writer deleted or replaced, one that went with its post, and one that a moderator removed, which `comment_removed` tells of. A comment that waits makes none, nor does one that the post's author hides: the app promises the author that.
 
+### A post in a collection
+
+- `post_collected`, with `post_id`: staff chose one of the account's posts for a collection in Explore. A post has one notification however many collections it is in; a later one moves it up. The client reads the title and the end at `GET /posts/collections/mine`, where the collection stands while it runs, and leads the person to the post, which they can take out. The handler `notifications.notify_post_collected` writes it, from the event of the posts module. The list leaves it out while nobody could open the post who asks: a post that was deleted or removed, or that moved into a private project they are not in. No other account causes it, so it falls under the bound for decisions. Rejected: the title in the notification, a copy that a curator's change would leave wrong.
+
 ### What other accounts did
 
 - `post_commented`, with `post_id`: others commented under one of the account's posts. A post has one notification however many comments it gets; a later comment moves it up, with a new `id` and `made_at`. The client leads the person to the comments of the post. It names no writer and no comment, and the hub stores neither with it.

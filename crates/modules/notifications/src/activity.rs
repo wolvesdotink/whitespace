@@ -49,7 +49,8 @@ pub(crate) async fn list(
 
 /// The `seq` of each of `rows`, the activity of `account`, that its list
 /// leaves out now, and what is [`Known`] of the others. It leaves out a comment of `account` that is gone, a post without a
-/// published comment of another account, a follow that ended, an invitation
+/// published comment of another account, a post in a collection that is deleted or
+/// removed, a follow that ended, an invitation
 /// that is no longer open, a project that `account` no longer owns, what
 /// concerns the money of an organisation that it no longer owns, a project
 /// that does not go public any more or that `account` left, a key of an
@@ -76,11 +77,13 @@ async fn ended(
     let (mut posts, mut followers, mut inviting) = (Vec::new(), Vec::new(), Vec::new());
     let (mut projects, mut own, mut owned) = (Vec::new(), Vec::new(), Vec::new());
     let (mut requests, mut naming, mut threads) = (Vec::new(), Vec::new(), Vec::new());
+    let mut collected = Vec::new();
     // What stands, each with an account behind it.
     let mut stands: Vec<(Subject, Option<AccountId>)> = Vec::new();
     for row in rows {
         match row.subject {
             Subject::PostCommented(id) => posts.extend(ContentId::from_bytes(&id).ok()),
+            Subject::PostCollected(id) => collected.extend(ContentId::from_bytes(&id).ok()),
             Subject::CommentDecided(id) => own.extend(ContentId::from_bytes(&id).ok()),
             Subject::StoryMentioned(id) => naming.extend(ContentId::from_bytes(&id).ok()),
             Subject::Followed(id) => followers.push(AccountId::from_bytes(id)),
@@ -129,6 +132,15 @@ async fn ended(
             let post = Subject::PostCommented(comment.post_id.to_bytes());
             (post, Some(comment.writer))
         }));
+    }
+    if !collected.is_empty() {
+        let served = state.published_posts().ok_or(UNWIRED)?;
+        let served = served.post_accounts(conn, &collected, Some(person)).await?;
+        stands.extend(
+            served
+                .into_iter()
+                .map(|(post, _)| (Subject::PostCollected(post.to_bytes()), None)),
+        );
     }
     let mut known = Known::default();
     if !own.is_empty() {

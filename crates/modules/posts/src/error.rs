@@ -3,7 +3,7 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use tracing::error;
-use ws_core::{HUB_KEY_UNUSABLE, LookupError, Problem, RateLimited};
+use ws_core::{HUB_KEY_UNUSABLE, LookupError, Problem, RateLimited, Suspended};
 use ws_protocol::post::{PostError, PublishCode, PublishError};
 
 /// A machine-readable error code, the `code` member of a problem.
@@ -116,6 +116,23 @@ pub enum Code {
     /// `topic_removed`: a moderator took this topic off the post, and the
     /// decision stands.
     TopicRemoved,
+    /// `collection_not_found`: the hub keeps no collection with this id.
+    CollectionNotFound,
+    /// `collection_changed`: the version is not the newest of the collection.
+    CollectionChanged,
+    /// `collection_ended`: the collection ended, and nobody changes it.
+    CollectionEnded,
+    /// `too_many_collections`: as many run as can at once.
+    TooManyCollections,
+    /// `post_unfit`: no collection shows an advertisement, a highlight or what
+    /// its author keeps out.
+    PostUnfit,
+    /// `same_account`: another post of the collection is by the same account.
+    SameAccount,
+    /// `invalid_end`: the end is past, or too long after the start.
+    InvalidEnd,
+    /// `invalid_words`: a title or sentence of a collection breaks its rule.
+    InvalidWords,
     /// `invalid_cursor`: the `cursor` or `since` parameter is malformed,
     /// or belongs to another list.
     InvalidCursor,
@@ -129,7 +146,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 47] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -166,6 +183,14 @@ impl Code {
         Self::PageNotFound,
         Self::PostNotFound,
         Self::TopicRemoved,
+        Self::CollectionNotFound,
+        Self::CollectionChanged,
+        Self::CollectionEnded,
+        Self::TooManyCollections,
+        Self::PostUnfit,
+        Self::SameAccount,
+        Self::InvalidEnd,
+        Self::InvalidWords,
         Self::InvalidCursor,
         Self::InvalidLimit,
         Self::AccountDeleted,
@@ -210,6 +235,14 @@ impl Code {
             Self::PageNotFound => "page_not_found",
             Self::PostNotFound => "post_not_found",
             Self::TopicRemoved => "topic_removed",
+            Self::CollectionNotFound => "collection_not_found",
+            Self::CollectionChanged => "collection_changed",
+            Self::CollectionEnded => "collection_ended",
+            Self::TooManyCollections => "too_many_collections",
+            Self::PostUnfit => "post_unfit",
+            Self::SameAccount => "same_account",
+            Self::InvalidEnd => "invalid_end",
+            Self::InvalidWords => "invalid_words",
             Self::InvalidCursor => "invalid_cursor",
             Self::InvalidLimit => "invalid_limit",
             Self::AccountDeleted => "account_deleted",
@@ -229,7 +262,10 @@ impl Code {
     /// out. So is a topic that a moderator took off, a page that is not public,
     /// a draft that nobody approved, a highlight beyond the most there can be, a
     /// manifest the hub does not hold and an original it has not finished with:
-    /// the client registers the manifest, and the same post then passes. An unknown post or page is 404. A request for a deleted
+    /// the client registers the manifest, and the same post then passes. So is a
+    /// collection that somebody changed meanwhile, that ended, or that is one too
+    /// many; its words, its end or its posts that break a rule are 422. An unknown
+    /// post, page or collection is 404. A request for a deleted
     /// account is 410.
     pub const fn status(self) -> StatusCode {
         match self {
@@ -259,15 +295,24 @@ impl Code {
             | Self::MediaRefused
             | Self::DurationMismatch
             | Self::UnsupportedRatio
-            | Self::PosterMissing => StatusCode::UNPROCESSABLE_ENTITY,
+            | Self::PosterMissing
+            | Self::PostUnfit
+            | Self::SameAccount
+            | Self::InvalidEnd
+            | Self::InvalidWords => StatusCode::UNPROCESSABLE_ENTITY,
             Self::PostDeleted
             | Self::PageNotPublic
             | Self::DraftNotApproved
             | Self::TooManyHighlights
             | Self::TopicRemoved
+            | Self::CollectionChanged
+            | Self::CollectionEnded
+            | Self::TooManyCollections
             | Self::ManifestMismatch
             | Self::MediaNotScanned => StatusCode::CONFLICT,
-            Self::PostNotFound | Self::PageNotFound => StatusCode::NOT_FOUND,
+            Self::PostNotFound | Self::PageNotFound | Self::CollectionNotFound => {
+                StatusCode::NOT_FOUND
+            }
             Self::AccountDeleted => StatusCode::GONE,
         }
     }
@@ -402,6 +447,12 @@ impl From<sqlx::Error> for Failure {
 impl From<Problem> for Failure {
     fn from(problem: Problem) -> Self {
         Self::Problem(problem)
+    }
+}
+
+impl From<Suspended> for Failure {
+    fn from(suspended: Suspended) -> Self {
+        Self::Problem(suspended.into())
     }
 }
 

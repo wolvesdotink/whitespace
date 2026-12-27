@@ -3,8 +3,9 @@
 //! [`PostDeleted`] lives here, like [`AccountDeleted`](crate::AccountDeleted),
 //! so that a module that keeps records about posts, such as the likes of
 //! the social module, can subscribe to it without depending on the posts
-//! module, [`StoryEnded`] for the same of a story, [`StoryMentionChanged`] so
-//! that the notifications module follows whom a story mentions, and [`ManifestReleased`]
+//! module, [`StoryEnded`] for the same of a story, [`PostCollected`] and
+//! [`StoryMentionChanged`] so that the notifications module tells an author of a
+//! collection and follows whom a story mentions, and [`ManifestReleased`]
 //! so that the media module learns what the posts and the stories module gave
 //! up.
 
@@ -39,6 +40,30 @@ impl PostDeleted {
 
 impl Event for PostDeleted {
     const TOPIC: &'static str = "posts.post_deleted";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
+/// `posts.post_collected`: staff chose the post `post_id` of `account` for a
+/// collection in Explore, also once more after they took it out.
+///
+/// The posts module publishes it in the transaction that puts the post in. It
+/// names no collection: the author reads which one at
+/// `GET /posts/collections/mine`, as it stands then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostCollected {
+    /// The post id, as 66 lowercase hex digits.
+    pub post_id: String,
+    /// The account of the post, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl Event for PostCollected {
+    const TOPIC: &'static str = "posts.post_collected";
 
     fn accounts(&self) -> Vec<AccountId> {
         crate::usage::parse_account(&self.account)

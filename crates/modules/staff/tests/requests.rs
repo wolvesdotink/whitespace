@@ -205,7 +205,7 @@ async fn the_first_owner_reads_who_they_are(pool: PgPool) {
         json!({
             "staff": hex(staff.as_bytes()),
             "roles": ["owner"],
-            "permissions": ["manage_staff", "moderate", "operate_infrastructure", "enter_costs", "read_staff_log"],
+            "permissions": ["manage_staff", "moderate", "operate_infrastructure", "enter_costs", "read_staff_log", "curate"],
         })
     );
 }
@@ -233,6 +233,7 @@ async fn a_route_admits_only_staff_whose_roles_hold_its_permission(pool: PgPool)
     let owner_id = first_owner(&pool, &owner).await;
     let (moderator_id, moderator) = member(&app, (&owner, owner_id), "moderator").await;
     let (operator_id, operator) = member(&app, (&owner, owner_id), "operator").await;
+    let (curator_id, curator) = member(&app, (&owner, owner_id), "curator").await;
     let roles = format!("/staff/members/{}/roles", hex(moderator_id.as_bytes()));
     let (status, body) = call(
         &app,
@@ -263,6 +264,13 @@ async fn a_route_admits_only_staff_whose_roles_hold_its_permission(pool: PgPool)
             "operator",
             &operator,
             operator_id,
+            "/moderate",
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "curator",
+            &curator,
+            curator_id,
             "/moderate",
             StatusCode::FORBIDDEN,
         ),

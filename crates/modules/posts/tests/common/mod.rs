@@ -30,6 +30,9 @@
 //!   advisory lock, shared for [`ws_core::ManifestRecords::lock_manifest`]
 //!   and exclusive for [`Site::delete_manifest`], which refuses while a
 //!   post names the manifest, as the media module does.
+//! - A staff request signed `staff curate` is the staff member [`CURATOR`], and
+//!   any other is refused as one without the permission. The staff log is a table
+//!   of the schema `test_staff`, see [`Site::staff_log`].
 //! - The signing directory, [`TestHubDirectory`], signs nothing. It records
 //!   every call and answers each key with bytes that name it, so a test
 //!   sees which keys a route asked for, and how often.
@@ -54,7 +57,9 @@ use ws_core::{
     AnsweredStanding, AppState, BlockCheck, Caller, DerivationView, DeviceKeyRecord, FollowGraph,
     HubDirectory, HubRecordSigner, ImageHints, KeyDirectory, LookupError, LookupFuture,
     ManifestReceipt, ManifestRecords, ManifestUsers, ModuleRegistry, ObjectHints, Problem,
-    Recording, RequestVerifier, SignedAnswers, UnverifiedRequest, VerifyFuture,
+    Recording, RequestVerifier, SignedAnswers, StaffAction, StaffCaller, StaffId, StaffLog,
+    StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, UnverifiedRequest,
+    VerifyFuture,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_posts::{Posts, PostsManifests};
@@ -276,7 +281,68 @@ impl RequestVerifier for TestVerifier {
     }
 }
 
-/// The schema of the stand-in key directory and follow graph.
+/// The staff member who signs in [`Site::staff`].
+pub const CURATOR: [u8; 16] = [0xc0; 16];
+
+pub struct TestStaff;
+
+impl StaffRequestVerifier for TestStaff {
+    fn verify<'a>(
+        &'a self,
+        _pool: &'a PgPool,
+        request: UnverifiedRequest<'a>,
+        permission: Option<ws_core::Permission>,
+    ) -> StaffVerifyFuture<'a> {
+        let signature = request.headers.get("whitespace-signature");
+        let curator = signature.is_some_and(|value| value == "staff curate")
+            && permission == Some(ws_core::Permission::Curate);
+        let answer = (StaffId::from_bytes(CURATOR), KeyId::from_bytes([2; 32]));
+        let refused = || Problem::new(StatusCode::FORBIDDEN).with_code("missing_permission");
+        Box::pin(async move { curator.then_some(answer).ok_or_else(refused) })
+    }
+}
+
+impl StaffLog for TestStaff {
+    fn append<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        caller: StaffCaller,
+        entry: StaffLogEntry,
+    ) -> StaffLogFuture<'a> {
+        Box::pin(async move {
+            sqlx::query("INSERT INTO test_staff.log (actor, action, resource) VALUES ($1, $2, $3)")
+                .bind(&caller.staff().as_bytes()[..])
+                .bind(entry.action.as_str())
+                .bind(entry.resource.as_bytes())
+                .execute(conn)
+                .await
+                .map(drop)
+                .map_err(|_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR))
+        })
+    }
+
+    fn last_by_other<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _reader: StaffId,
+        _entry: StaffLogEntry,
+        _since: StaffAction,
+        _within_secs: i64,
+    ) -> LookupFuture<'a, Option<(StaffId, i64)>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn others_with<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _staff: StaffId,
+        _permission: ws_core::Permission,
+    ) -> LookupFuture<'a, Vec<StaffId>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+/// The schema of the stand-in key directory, follow graph and staff log.
 const TEST_SCHEMA: &str = "
     CREATE SCHEMA IF NOT EXISTS test_directory;
     CREATE TABLE IF NOT EXISTS test_directory.devices (
@@ -292,6 +358,9 @@ const TEST_SCHEMA: &str = "
         followee bytea NOT NULL,
         PRIMARY KEY (follower, followee)
     );
+    CREATE SCHEMA IF NOT EXISTS test_staff;
+    CREATE TABLE IF NOT EXISTS test_staff.log (
+        seq bigint GENERATED ALWAYS AS IDENTITY, actor bytea, action text, resource bytea);
     CREATE SCHEMA IF NOT EXISTS test_media;
     CREATE TABLE IF NOT EXISTS test_media.manifests (
         manifest_id bytea PRIMARY KEY,
@@ -1129,7 +1198,9 @@ impl Site {
             .with_hub_directory(hub.clone())
             .with_manifest_records(TestManifests)
             .with_manifest_users(PostsManifests)
-            .with_content_cases(NoCases);
+            .with_content_cases(NoCases)
+            .with_staff_verifier(TestStaff)
+            .with_staff_log(TestStaff);
         if let Some(key) = media_key {
             state = state.with_record_signer(key);
         }
@@ -1453,6 +1524,30 @@ impl Site {
     pub async fn call(&self, method: &str, path: &str, caller: Option<AccountId>) -> Reply {
         self.send(request(method, path, caller, Body::empty()))
             .await
+    }
+
+    /// A request to `path` of the staff member [`CURATOR`], with the JSON `body`.
+    pub async fn staff(&self, method: &str, path: &str, body: &Value) -> Reply {
+        let body = if body.is_null() {
+            Body::empty()
+        } else {
+            Body::from(body.to_string())
+        };
+        let mut request = request(method, path, None, body);
+        let signature = header::HeaderValue::from_static("staff curate");
+        request
+            .headers_mut()
+            .insert("whitespace-signature", signature);
+        self.send(request).await
+    }
+
+    /// The action and the resource of each entry of the staff log, oldest first,
+    /// and takes them out of it.
+    pub async fn staff_log(&self) -> Vec<(String, String)> {
+        let sql = "WITH gone AS (DELETE FROM test_staff.log RETURNING seq, action, resource)
+                   SELECT action, encode(resource, 'hex') FROM gone ORDER BY seq";
+        let entries = sqlx::query_as(sql).fetch_all(&self.pool).await;
+        entries.unwrap_or_else(|err| panic!("{err}"))
     }
 
     /// `PUT /posts/{post_id}` as `caller` with the JSON `body`.

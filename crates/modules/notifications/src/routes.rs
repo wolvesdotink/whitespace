@@ -162,6 +162,14 @@ pub enum About {
         /// The post id, 66 lowercase hex digits.
         post_id: String,
     },
+    /// Whitespace staff chose one of the caller's posts for a collection in
+    /// Explore: one notification for the post, for the newest one. Which it is
+    /// stands at `GET /posts/collections/mine` while it runs. The caller can
+    /// take the post out at `PUT /posts/{post_id}/collections`.
+    PostCollected {
+        /// The post id, 66 lowercase hex digits.
+        post_id: String,
+    },
     /// The review sent one of the caller's comments back, held it or could
     /// not review it. The comment is the one of this post at
     /// `GET /comments/mine`, with its reason.
@@ -478,6 +486,9 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::PostCommented(post) => About::PostCommented {
             post_id: hex(&post),
         },
+        Subject::PostCollected(post) => About::PostCollected {
+            post_id: hex(&post),
+        },
         Subject::CommentDecided(id) => {
             let own = known
                 .comments
@@ -643,7 +654,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
 /// `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
 /// `comment_not_published`, `appeal_decided`,
-/// `post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
+/// `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
 /// `project_owned`, `project_announced`, `key_shared`,
 /// `collaboration_requested`, `collaboration_accepted`, `terms_written`,
 /// `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,

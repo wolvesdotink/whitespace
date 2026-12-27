@@ -29,10 +29,20 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed | 200, 400, 401, 404, 413, 500, 503 |
 | `POST /posts/views` | yes | Counts a view of each post the caller's device showed | 204, 400, 401, 413 |
 | `GET /posts/views` | yes | How often posts of the caller were viewed | 200, 400, 401, 404, 413 |
+| `GET /posts/collections` | no | The [collections](#collections) in Explore | 200, 400, 401 |
+| `GET /posts/collections/{id}` | no | A collection with its posts, all in one answer | 200, 400, 401, 404, 500, 503 |
+| `GET /posts/collections/mine` | yes | The [collections](#collections) that show a post of the caller, or with `organisation` one in the voice of an organisation, for its editors, admins and owners | 200, 400, 401, 404, 413 |
+| `PUT /posts/collections/mine` | yes | Keeps all posts of the caller out of collections, or with `organisation` those of an organisation, for its admins and owners, or lets curators choose them again | 204, 400, 401, 403, 404, 410, 413 |
+| `GET /posts/{post_id}/collections` | yes | Whether the author keeps a post out of collections, with `organisation` for its editors, admins and owners | 200, 400, 401, 404, 413 |
+| `PUT /posts/{post_id}/collections` | yes | Keeps a post of the caller out of collections, or with `organisation` one in the voice of an organisation, for its editors, admins and owners, or lets curators choose it again | 204, 400, 401, 403, 404, 410, 413 |
+| `GET /posts/staff/collections` | staff | The [collections](#collections), also ended ones | 200, 401, 403 |
+| `PUT /posts/staff/collections/{id}` | staff | Opens a collection or changes it | 200, 400, 401, 403, 404, 409, 413, 422 |
+| `DELETE /posts/staff/collections/{id}` | staff | Ends a collection now | 204, 400, 401, 403, 404 |
+| `GET /posts/staff/candidates/{post_id}` | staff | A post as everyone reads it, and why no collection takes it | 200, 400, 401, 403, 404, 500, 503 |
 
-The five unsigned reads take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a post, a creator's posts and their highlights answer 401 `sign_in_required`, whether the account has any or not, and explore, a topic and the search leave the posts out.
+The unsigned reads take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a post, a creator's posts and their highlights answer 401 `sign_in_required`, whether the account has any or not, and explore, the collections, a topic and the search leave the posts out.
 
-Rate limit classes of `ws-api`: the publication, the deletion, the placing and the topic of a post are `post_write` and the feed is `feed`, both limited per client and per account. The public reads but the search, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The search is `post_search`, limited per client too. The author's own list, a project's list and a post in it for its members and the author's read of a withheld post are `account_read`, limited per client and per account, like every signed read of the caller's own records, among them that of its views. A report of views is `view`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: the publication, the deletion, the placing and the topic of a post and what its author says of collections are `post_write` and the feed is `feed`, both limited per client and per account. The public reads but the search, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The search is `post_search`, limited per client too. The author's own list, a project's list and a post in it for its members and the author's read of a withheld post are `account_read`, limited per client and per account, like every signed read of the caller's own records, among them that of its views. A report of views is `view`. What curators read and write is `staff`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
@@ -46,6 +56,7 @@ Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digit
 - `GET /posts/highlights/{account}`: the same shape as a creator's posts, with `next_cursor` always null.
 - `PUT /posts/{post_id}/pages` takes `{"organisation": "<id>"|null, "project": "<id>"|null, "on_timeline": true|false}`: the whole answer to where the post shows, so what it leaves out ends.
 - `PUT /posts/{post_id}/topic` takes `{"topic": "<topic>"|null}`. `GET /posts/by-topic/{topic}`: the same shape as a creator's posts.
+- `PUT /posts/collections/mine` and `PUT /posts/{post_id}/collections` take `{"kept_out": true|false}`, and `GET /posts/{post_id}/collections` answers it. `GET /posts/collections/mine`: `{"kept_out", "collections": [{"id", "title", "sentence", "ends_at", "post_id"}]}`.
 - `GET /posts/own`: the same shape as a creator's posts. Each post also has `on_timeline`, names its pages whether everyone reads them or not, and says in `readers` who reads it now: `everyone` (or everyone who is signed in, as its author decided), `project` for the members of its project alone, or `author` for nobody else. No other answer says so. Rejected: letting the app work it out from the pages, whose standing it does not know. With the query `organisation`, the posts in the voice of an organisation, for its members. Those below admin do not find there what stands in a project that is not public, unless they are in it, nor what the organisation left behind in one that then went public.
 - `GET /posts/search?q=<query>`, with `sort=newest` (the default) or `sort=oldest`: the same shape as a creator's posts, with `"rule": "newest_first"` or `"oldest_first"`.
 - The explore sample: the same shape as a creator's posts, with `"rule": "explore_sample"`.
@@ -90,6 +101,14 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `draft_not_approved` | 409 | The post is a draft of a [collaboration](../collaborations/README.md) that the other side did not approve, or a newer draft or newer terms took its place, or the money for its part is not there |
 | `post_not_found` | 404 | No post the hub serves has this id, or, for a deletion, no post of the caller, or, for the author's read of a withheld post, no post of the caller that a moderation decision withholds |
 | `topic_removed` | 409 | A moderator took this topic off the post, and the decision stands |
+| `collection_not_found` | 404 | The hub keeps no collection with this id |
+| `collection_changed` | 409 | Somebody changed the collection since the version the curator names |
+| `collection_ended` | 409 | The collection ended, and nobody changes it any more |
+| `too_many_collections` | 409 | 6 collections run already |
+| `post_unfit` | 422 | An advertisement, a highlight or a post that its author keeps out, with its place in the collection in `block` |
+| `same_account` | 422 | The collection has another post of the same account before it, with `block` |
+| `invalid_end` | 422 | The end is not later than now, or more than 30 days after the start |
+| `invalid_words` | 422 | A title or a sentence is empty, too long or has a line break |
 | `account_deleted` | 410 | The hub deleted the caller's account: a deletion of a post or the feed |
 | `hub_key_unusable` | 503 | `hub_key_unusable` covers signing or directory configuration failures and media keys the hub cannot supply for verification |
 | `busy` | 503 | `busy` covers the directory's work limit or three unsuccessful post eligibility checks and carries `Retry-After: 1` |
@@ -259,7 +278,7 @@ A post whose manifest the hub no longer holds, or whose manifest's signing key m
 
 ## Order
 
-The creator's posts and the following feed use one rule, `newest_first`: newest first by publication time, and among posts of the same second the one the hub published later first. The explore sample uses `explore_sample`, described below. The sequence order comes from one number. Every published post gets a hub-wide publication sequence number from a single counter row. A publication locks that row, then reads the publication time from the hub clock, and holds the row until it commits. So publications commit in the order of their numbers, no lower number becomes visible after a higher one, and the publication time never decreases as the number grows. Sorting by the number, highest first, is the rule. The order is total, and the creator controls neither the number nor the time. `src/store.rs` gives the lock order (post id, manifest, signing keys, counter, hub clock) and why it cannot deadlock with the identity module, which takes a key and then the clock and never the counter. The receipt reading comes before the counter and takes no lock, so it has no place in the order.
+The creator's posts and the following feed use one rule, `newest_first`: newest first by publication time, and among posts of the same second the one the hub published later first. The explore sample uses `explore_sample`, described below, and a collection `chosen_by_staff`, the order that curators stored. The sequence order comes from one number. Every published post gets a hub-wide publication sequence number from a single counter row. A publication locks that row, then reads the publication time from the hub clock, and holds the row until it commits. So publications commit in the order of their numbers, no lower number becomes visible after a higher one, and the publication time never decreases as the number grows. Sorting by the number, highest first, is the rule. The order is total, and the creator controls neither the number nor the time. `src/store.rs` gives the lock order (post id, manifest, signing keys, counter, hub clock) and why it cannot deadlock with the identity module, which takes a key and then the clock and never the counter. The receipt reading comes before the counter and takes no lock, so it has no place in the order.
 
 The cost: publications commit one after another through a section that reads the clock, runs the two checks that need it, signs the record with ML-DSA-65, writes the rows and commits. The signature check of the post and the publish rule come before it.
 
@@ -394,6 +413,21 @@ No signature of the post covers the topic, so a reader takes the hub's word for 
 A moderator's decision can take a topic off a post that it does not fit, with `PublishedPosts::take_topic` on the transaction of the decision. The post stays as it is. `topics_removed` keeps the word, so that nobody gives the post the same topic again while the decision stands, and `PublishedPosts::give_topic` ends that on a reversal. A post that was deleted and is signed anew starts without the refusal. The current sample of explore keeps the post in its place until the next one is drawn, an hour or less.
 
 `GET /posts/by-topic/{topic}` lists the posts of a topic, `newest_first`, for the same readers as explore: a post in a private project is in no topic's list until the project is public. No answer says how many posts a topic has.
+
+## Collections
+
+Staff with the permission `curate` choose posts for collections in Explore: 3 to 20 posts in their order, at most one of each account, with a title and a sentence in German and English, from the moment it opens until an end at most 30 days later. At most 6 run at once. [Decision 0012](../../../docs/decisions/0012-explore-collections-and-places.md) says why they are as they are.
+
+- A collection takes what everyone reads who is signed in, and no advertisement, labelled or marked, and no highlight. The candidate read of a curator is the public read: it refuses what that refuses, posts in private projects included, and names a reason only for a post that everyone reads. Rejected: a read of its own for staff, which would open to them what its author keeps for a project.
+- `PUT` takes the whole collection and the version the curator read, 0 for a new one, and refuses if somebody changed it since. The same body again changes nothing, so an answer that got lost harms nobody. Rejected: a request for each change, of which two curators could make a mix that nobody chose.
+- A post that is in it already is not asked again: a change of the title does not fail because a post was marked meanwhile. Readers do not find it there.
+- The staff log has an entry for each thing that changed, with the post in it: `collection_open`, `collection_edit`, `collection_order`, `collection_close`, `collection_add` and `collection_take`.
+- A collection shows its reader the posts that they could open by id, without those that are an advertisement by now, and is not there for whom it has fewer than 3, neither in the list nor by its id. So a removal, a closed account and a private project count at once and end with their reason, and nobody changes the collection. Rejected: taking such a post out for good, which a curator would have to undo after each reversal.
+- One that ended answers 404 to readers from that second on. The hub keeps it for 184 days, for a complaint about it, and curators read it meanwhile. Then the worker's task `drop_collections` deletes it.
+- The author of a post is told as it goes in, by the event `posts.post_collected`, and can leave: with one post, or with all of theirs, later ones too. The post leaves every collection at once, also one that ended, and no curator can choose it until the author allows it again, which puts it back nowhere. The candidate read tells the curator that the author keeps it out. Nobody is told when a curator takes a post out or a collection ends. Rejected: asking the author first, so that a post waits for days and a no must be explained.
+- Of a curator who chooses a post and an author who leaves at the same moment the author counts: the collection refuses the post, or takes it and loses it again. A repeat of the curator then refuses it too, since a post that left counts as a new one.
+- `GET /posts/collections/mine` says what readers find: a collection that shows them no post of the account is not in it. So an editor learns nothing there of a post in a private project that they are not in.
+- A deletion takes the post out of every collection. Of a curator and an author at the same moment the author counts: the collection waits for the deletion and refuses the post, or the deletion waits and takes it out.
 
 ## The mark of an advertisement
 
@@ -535,9 +569,10 @@ The module adds the section `posts` to the account export of the identity module
 
 | Kind | Data |
 |---|---|
-| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request`, `places`, `topic`, `marked_as_ad` where it is true, `views`. For an organisation `published_by`, the member who published it, in place of `request` |
+| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request`, `places`, `topic`, `marked_as_ad` and `not_in_collections` where they are true, `views`, `collections` with the title, the start and the end of each [collection](#collections) it is in, if any. For an organisation `published_by`, the member who published it, in place of `request` |
 | `deleted_post` | `post_id`, `seq`, `received_at`, `published_at`, `request` without `body` |
 | `voice_post` | `post_id`, `organisation`, `published_at`: a post the account published in the name of an organisation, with nothing about what became of it |
+| `not_in_collections` | `all_posts`, true: the account keeps all its posts out of [collections](#collections). Absent for one that does not |
 
 The export holds what the module holds, with one exception: a post kept for a case is a `deleted_post` like any other. To show it, or to say that something is left out, would tell the author that somebody reported them. The lawyer has to confirm that (`docs/legal-texts.md`).
 
@@ -575,7 +610,7 @@ The tests here use stand-ins for the verifier, the key directory, the follow gra
 ## Not here yet
 
 - Places in explore, and a filter by topic in the search.
-- Editorial collections in explore.
+- The collections in the apps: no screen opens these routes yet.
 - An account's choice to stay out of explore: needs an owner decision on how to present the opt-out.
 - Stories in explore.
 - Alt texts and the titles of recordings in the search.

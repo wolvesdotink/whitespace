@@ -102,6 +102,14 @@ test.each([
   expect(entrySentence(intl, entry(1, action, actor))).toBe(en);
 });
 
+test("an entry about a post in a collection names both", () => {
+  const post = `01${"ab".repeat(32)}`;
+  const add = { ...entry(1, "collection_add"), resource: R + post };
+  expect(entrySentence(intl, add)).toBe(`Member ${A} put post ${post} into collection ${R}.`);
+  const take = { ...entry(1, "collection_take"), resource: R + post };
+  expect(entrySentence(intl, take)).toBe(`Member ${A} took post ${post} out of collection ${R}.`);
+});
+
 test("an entry's time shows the date and the time to the second", () => {
   expect(logTime(intl, 1767225601)).toBe("Jan 1, 2026, 12:00:01 AM UTC");
 });
