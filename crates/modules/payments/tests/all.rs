@@ -11,6 +11,7 @@ mod goals;
 mod ledger;
 mod monthly;
 mod onboarding;
+mod parts;
 mod payouts;
 mod reconcile;
 mod share;

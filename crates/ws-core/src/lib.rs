@@ -172,6 +172,7 @@ mod name;
 mod organisations;
 mod page;
 mod pages;
+mod parts;
 mod payment;
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
@@ -210,7 +211,7 @@ pub use auth::{
     UnspentSignedRequest, UnverifiedRequest, VerifyFuture, signature_rejection,
 };
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
-pub use drafts::{CollaborationDrafts, PostDrafts};
+pub use drafts::{CollaborationDrafts, DraftStanding, PostDrafts};
 pub use erasure::{AccountDeleted, erase_account, erasure_pending};
 pub use error::{Error, loggable_database_error, loggable_error};
 pub use event::{Event, EventEnvelope, publish, publish_all};
@@ -253,6 +254,7 @@ pub use page::{
     search_page_query, unsigned_page_query,
 };
 pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen, read_as_member};
+pub use parts::{AgreedParts, Agreements, PaidWorkOpen, PartName, PartToPay};
 pub use pictures::{HeldPicture, PagePictures, shown_pictures};
 pub use posts::{ManifestReleased, PostDeleted, StoryEnded, StoryMentionChanged};
 pub use problem::{PROBLEM_JSON, Problem};

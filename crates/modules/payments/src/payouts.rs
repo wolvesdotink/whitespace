@@ -40,6 +40,10 @@ const PAY_BY: i64 = 75 * DAY;
 /// How many seconds after a payment staff see that its money is still there.
 pub(crate) const TELL_STAFF: i64 = 80 * DAY;
 
+/// The same for a part of signed terms, whose money can be released until the
+/// 83rd day and then leaves at once.
+pub(crate) const TELL_OF_PART: i64 = 87 * DAY;
+
 /// The least the provider pays out, in euro cents.
 const LEAST: i64 = 100;
 

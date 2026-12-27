@@ -173,6 +173,9 @@ pub(crate) async fn remove(
             "Nobody removes the owner.",
         ));
     }
+    acting
+        .refuse_open_part(&mut tx, project, Some(target))
+        .await?;
     delete(acting, &mut tx, project, target).await?;
     tx.commit().await?;
     Ok(())
@@ -192,6 +195,11 @@ pub(crate) async fn leave(acting: &Acting<'_>, project: &[u8; 16]) -> Result<(),
             return Err(owner_stays());
         }
         acting.refuse_new_device(&mut tx).await?;
+    }
+    if !locked.archived {
+        acting
+            .refuse_open_part(&mut tx, project, Some(caller))
+            .await?;
     }
     delete(acting, &mut tx, project, caller).await?;
     delete_without_members(&mut tx, &[project]).await?;

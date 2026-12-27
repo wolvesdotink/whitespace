@@ -4,7 +4,7 @@ use std::any::Any;
 
 use sqlx::PgConnection;
 use ws_protocol::post::SignedPost;
-use ws_protocol::{AccountId, ContentId};
+use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use crate::{AppState, LookupFuture, Problem, SignedRequest};
 
@@ -28,6 +28,18 @@ pub trait PostDrafts: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Result<bool, Box<Problem>>>;
 }
 
+/// What a post is to the collaborations when somebody publishes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftStanding {
+    /// No draft of a part: a post like any other.
+    NoDraft,
+    /// The newest draft of its part, which the other side approved, and when
+    /// the hub received it. That is the receipt time of the post.
+    Approved(UnixTime),
+    /// A draft that nobody approved, or whose approval counts no longer.
+    NotApproved,
+}
+
 /// The drafts that two sides look at, for modules that serve parts of one or
 /// publish it. The collaborations module implements it, on the caller's
 /// connection, inside the caller's transaction.
@@ -42,4 +54,34 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
         content: &'a ContentId,
         person: &'a AccountId,
     ) -> LookupFuture<'a, Option<AccountId>>;
+
+    /// What the post `content` is, which its author publishes now. The answer
+    /// holds until the caller's transaction ends. Call it after the locks of
+    /// accounts and projects, and before those of device keys.
+    fn lock_draft<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        content: &'a ContentId,
+    ) -> LookupFuture<'a, DraftStanding>;
+
+    /// Notes that the approved draft `content` is public since `at`, in the
+    /// transaction that publishes it.
+    fn draft_went_live<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        content: &'a ContentId,
+        at: UnixTime,
+    ) -> LookupFuture<'a, ()>;
+
+    /// Whether the collaboration of `project` has an open part, so nobody
+    /// archives the project, and with `account` whether that is one of its two
+    /// sides, so it stays a member. The caller holds the row of the project.
+    /// The answer holds until its transaction ends.
+    fn has_open_part<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+        account: Option<&'a AccountId>,
+    ) -> LookupFuture<'a, bool>;
 }

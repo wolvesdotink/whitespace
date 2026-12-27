@@ -1715,6 +1715,8 @@
   "statements.pictureWayBack": "Nothing else on the page changed. It cannot have this picture again while the removal holds, but it can have another one. Whoever owns the page can read this decision and complain about it.",
   "statements.requestTitle": "What you wrote in the request, as it was reported",
   "statements.requestTerms": "In version {number} of the terms",
+  "statements.requestDrafts": "In drafts that nobody had published yet",
+  "statements.requestAnswers": "About drafts of the other side",
   "statements.requestWayBack": "While the removal holds, nobody can accept the request, and neither of you can write or sign terms for it. Terms that both of you signed stay readable for both. Only a reversal of the decision changes that.",
   "statements.postGone": "This post can no longer be shown here. The decision still stands.",
   "statements.commentGone": "This comment can no longer be shown here. The decision still stands.",

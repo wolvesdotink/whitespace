@@ -23,6 +23,7 @@ use ws_protocol::UnixTime;
 use crate::book::{Book, INTENT_METADATA, Order};
 use crate::closing::closing_step;
 use crate::monthly::monthly_step;
+use crate::parts::part_step;
 use crate::payouts::payout_step;
 use crate::reconcile::reconcile_step;
 use crate::refunds::refund_step;
@@ -40,8 +41,8 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const LEASE: i64 = 5 * 60;
 
 /// How many seconds pass before the worker asks again whether a payee can
-/// receive transfers.
-const ASK_AGAIN: i64 = 60 * 60;
+/// receive transfers, and whether the time of a part is over.
+pub(crate) const ASK_AGAIN: i64 = 60 * 60;
 
 /// How many seconds pass before the worker asks again for a reversal or a
 /// refund the provider refused, and over how many the caps of support count.
@@ -249,9 +250,10 @@ impl Step<'_> {
 }
 
 /// The transfer worker, as a task of the worker. The same task makes the
-/// refunds, closes what the deletion or the closing of an account left open,
-/// renews and ends monthly support, pays the platform's share and what payees got
-/// to their banks, and compares the ledger with the provider.
+/// refunds, gives back the money of parts whose time is over, closes what the
+/// deletion or the closing of an account left open, renews and ends monthly
+/// support, pays the platform's share and what payees got to their banks, and
+/// compares the ledger with the provider.
 pub(crate) fn task() -> Task {
     Task::new("transfers", run)
 }
@@ -270,15 +272,18 @@ async fn run(state: AppState, shutdown: CancellationToken) -> TaskExit {
     };
     loop {
         let step = async {
+            let returned = part_step(pool, clock(pool).await?).await?;
             let sent = transfer_step(pool, service, clock(pool).await?).await?;
             let refunded = refund_step(pool, service, clock(pool).await?).await?;
-            let closed = closing_step(pool, service, clock(pool).await?).await?;
+            let closed = closing_step(&state, service, clock(pool).await?).await?;
             let paid = share_step(pool, service, clock(pool).await?).await?;
             let left = payout_step(pool, service, clock(pool).await?).await?;
-            let compared = reconcile_step(pool, service, clock(pool).await?).await?;
+            let compared = reconcile_step(&state, service, clock(pool).await?).await?;
             // The last, since a worker without the terms fails here each time.
             let renewed = monthly_step(&state, service, clock(pool).await?).await?;
-            Ok::<_, Error>(sent || refunded || closed || paid || left || compared || renewed)
+            Ok::<_, Error>(
+                returned || sent || refunded || closed || paid || left || compared || renewed,
+            )
         };
         let step = tokio::select! {
             () = shutdown.cancelled() => return TaskExit::ShutDown,

@@ -17,10 +17,12 @@ use common::images::png;
 use common::notifications::{self, a_minute_later};
 use common::relay::{self, PhotoNode, move_photos, relay_from};
 use common::storage::{grant, photo_post, start_hosted, upload_and_register};
+use common::{Reply, hub, run_outbox};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_core::{AccountSuspension, ProfileField, ProfileWords, PublishedProfiles};
 use ws_identity::IdentityDirectory;
+use ws_identity::ManualClock;
 use ws_profiles::ProfileRecords;
 use ws_protocol::ContentId;
 use ws_protocol::UnixTime;
@@ -85,6 +87,13 @@ async fn takes_requests(setup: &Setup, device: &Device) {
     let everyone = json!({"requests_from": "everyone"}).to_string();
     let set = setup.signed(device, "PUT", "/collaborations/requests-from", &everyone);
     assert_eq!(setup.send(set).await.status, StatusCode::NO_CONTENT);
+}
+
+/// `device` publishes the signed post `post`.
+async fn publish(setup: &Setup, device: &Device, post: &[u8]) -> Reply {
+    let path = format!("/posts/{}", ContentId::of(post).to_text());
+    let body = json!({ "post": URL_SAFE_NO_PAD.encode(post) }).to_string();
+    setup.send(setup.signed(device, "PUT", &path, &body)).await
 }
 
 /// The kinds of the notifications of `device` about the request `id`, newest
@@ -239,6 +248,14 @@ async fn a_draft_is_checked_as_a_publication_and_keeps_its_photo(pool: PgPool) {
     let public = setup.call(&first, "GET", &format!("/posts/{id}")).await;
     assert_eq!(public.status, StatusCode::NOT_FOUND);
     let delete = format!("/media/manifests/{manifest}");
+    let kept = setup.call(&second, "DELETE", &delete).await;
+    assert_eq!(kept.json()["code"], "manifest_in_use");
+    // Published, it keeps the manifest that it brought along.
+    let approve = setup.call(&first, "POST", &format!("{one}/approval")).await;
+    assert_eq!(approve.status, StatusCode::OK, "{:?}", approve.body);
+    let publish = publish(&setup, &second, &draft).await;
+    assert_eq!(publish.status, StatusCode::CREATED, "{:?}", publish.body);
+    run_outbox(&pool).await;
     let kept = setup.call(&second, "DELETE", &delete).await;
     assert_eq!(kept.json()["code"], "manifest_in_use");
 
@@ -436,4 +453,72 @@ async fn the_directory_lists_who_can_act_and_has_a_profile(pool: PgPool) {
     assert_eq!(withheld.await.unwrap(), [ProfileField::Handle]);
     tx.commit().await.unwrap();
     assert_eq!(found().await, [""; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_approved_draft_goes_live_and_ends_what_held_the_two(pool: PgPool) {
+    let clock = Arc::new(ManualClock::new(1_800_000_000));
+    let keys = hub::settings(hub::certificates(1_800_000_000));
+    let setup = Setup::start_manual(pool, clock.clone(), keys).await;
+    let setup = setup.unwrap_or_else(|err| panic!("{err}"));
+    let (first, second) = (setup.device().await, setup.device().await);
+    let path = agreed(&setup, &first, &second, 1).await;
+    let terms = setup.call(&first, "GET", &format!("{path}/terms")).await;
+    let project = terms.json()["project"].as_str().unwrap().to_owned();
+    let leave = format!("/projects/{project}/leave");
+    let archive = format!("/projects/{project}/archive");
+    let remove = format!(
+        "/projects/{project}/members/{}",
+        hex(first.account.as_bytes())
+    );
+    let words = vec![Block::Text(TextBlock::new("The harbour.").unwrap())];
+    let post = Post::new(second.account, setup.now(), None, words).unwrap();
+    let draft = post.sign(&second.key).unwrap().as_bytes().to_vec();
+    let body = json!({ "number": 1, "part": 0, "post": URL_SAFE_NO_PAD.encode(&draft) });
+    told(&setup, &second, &format!("{path}/drafts"), &body).await;
+    let submitted = setup.now().as_secs();
+
+    let early = publish(&setup, &second, &draft).await;
+    let problem = early.assert_problem(StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "draft_not_approved");
+    for (device, method, path) in [
+        (&first, "POST", &leave),
+        (&second, "DELETE", &remove),
+        (&second, "POST", &archive),
+    ] {
+        let held = setup.call(device, method, path).await;
+        let problem = held.assert_problem(StatusCode::CONFLICT);
+        assert_eq!(problem["code"], "part_open", "{method} {path}");
+    }
+    let id = ContentId::of(&draft).to_text();
+    let approval = format!("{path}/drafts/{id}/approval");
+    let approved = setup.call(&first, "POST", &approval).await;
+    assert_eq!(approved.status, StatusCode::OK);
+    // The hub received the post before the phone that signed it was lost.
+    let laptop = setup.second_device(&second).await;
+    clock.advance(3600);
+    setup.revoke(&second).await;
+    let live = publish(&setup, &laptop, &draft).await;
+    assert_eq!(live.status, StatusCode::CREATED, "{:?}", live.body);
+    // Whoever reads it verifies it too.
+    let read = async |path: String| setup.call(&first, "GET", &path).await.json();
+    let account = hex(second.account.as_bytes());
+    let root = read(format!("/directory/accounts/{account}/root-key")).await;
+    let hub_keys = read("/directory/hub-keys".to_owned()).await;
+    let mut viewer = hub::Viewer::of_test_root();
+    viewer.learn(&hub_keys, setup.now()).unwrap();
+    viewer.pin(&second.account, &root, setup.now()).unwrap();
+    let post = read(format!("/posts/{id}")).await;
+    let post = viewer.verify(&post, setup.now()).unwrap();
+    let record = post.publication();
+    let (received, published) = (
+        record.contents().received_at().as_secs(),
+        record.contents().published_at().as_secs(),
+    );
+    assert_eq!((received, published), (submitted, submitted + 3600));
+    let parts = setup.call(&first, "GET", &format!("{path}/parts")).await;
+    let shown = parts.json()["parts"][0]["drafts"][0]["live_at"].clone();
+    assert_eq!(shown, published);
+    let left = setup.call(&first, "POST", &leave).await;
+    assert_eq!(left.status, StatusCode::NO_CONTENT);
 }

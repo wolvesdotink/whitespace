@@ -842,6 +842,8 @@ const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.free
   page_not_found: "unknown",
   manifest_mismatch: "unknown",
   expired: "unknown",
+  // The other side of a collaboration may approve the draft meanwhile.
+  draft_not_approved: "unknown",
   // Step 6.
   post_deleted: "published",
   // Step 7 comes after step 6, where a published post gets 200.

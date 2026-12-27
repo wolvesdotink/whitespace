@@ -62,6 +62,30 @@ impl<'a> Acting<'a> {
         Ok(accounts.refuse_new_device(tx, device).await?)
     }
 
+    /// Refuses to end the membership of `account`, or without one to archive the
+    /// project, while a part of its collaboration is open. The caller holds the
+    /// project's row.
+    pub(crate) async fn refuse_open_part(
+        &self,
+        tx: &mut Tx,
+        project: &[u8; 16],
+        account: Option<&AccountId>,
+    ) -> Result<(), Failure> {
+        let Some(drafts) = self.state.collaboration_drafts() else {
+            return Ok(());
+        };
+        if drafts
+            .has_open_part(self.state, tx, project, account)
+            .await?
+        {
+            return Err(Failure::refuse(
+                Code::PartOpen,
+                "A part of the collaboration is open, so its two sides stay and the project goes on.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Tells the posts of the account in the private `project` that it `left`, or
     /// is back. A hub without posts has none to tell.
     pub(crate) async fn note_left(
