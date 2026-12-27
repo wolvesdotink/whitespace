@@ -254,7 +254,9 @@ pub use page::{
     search_page_query, unsigned_page_query,
 };
 pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen, read_as_member};
-pub use parts::{AgreedParts, Agreements, PaidWorkOpen, PartName, PartToPay};
+pub use parts::{
+    AgreedParts, Agreements, PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay, PartsMoney,
+};
 pub use pictures::{HeldPicture, PagePictures, shown_pictures};
 pub use posts::{ManifestReleased, PostDeleted, StoryEnded, StoryMentionChanged};
 pub use problem::{PROBLEM_JSON, Problem};

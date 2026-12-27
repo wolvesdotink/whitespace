@@ -22,18 +22,16 @@ import { useRead } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { Organisation } from "../organisations/api";
-import { CopyButton } from "../organisations/CopyButton";
 import { BylineView } from "../page/Timeline";
 import { bylineOf, personByline, personName } from "../people/PeopleList";
 import { pageHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi, Outcome } from "../session/controller";
-import { webAddress } from "../share/webAddress";
 import { type Person, peopleOf, storesFor } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
 import { ActsFor } from "./ActsFor";
 import type { CollaborationThread } from "./api";
-import { requestsPath, threadHref } from "./routes";
+import { requestsPath } from "./routes";
 
 type Member = CollaborationThread["people"][number] & { readonly person: Person };
 type Shown = Omit<CollaborationThread, "people"> & {
@@ -129,7 +127,6 @@ export function ThreadScreen({
   // Nobody adds them but they themselves, once they read what that tells.
   const waits = waiting.includes(api.account);
   const of = page === null ? "" : isolate(page.name);
-  const address = webAddress(threadHref(request, organisation));
   const start = async () => {
     setBusy(true);
     setFailure(null);
@@ -254,7 +251,6 @@ export function ThreadScreen({
           of={of}
           there={people.map(({ account }) => account)}
           waiting={waiting}
-          address={address}
           change={change}
           set={(account, who, belongs) => void set(account, who, belongs)}
         />
@@ -367,7 +363,6 @@ function Colleagues({
   of,
   there,
   waiting,
-  address,
   change,
   set,
 }: {
@@ -379,8 +374,6 @@ function Colleagues({
   there: readonly string[];
   /** Those that would, but hide the membership and did not say that they take part. */
   waiting: readonly string[];
-  /** The address of this page, for those who wait: the hub does not tell them. */
-  address: string | null;
   change: Change;
   set: (account: string, name: string, belongs: boolean) => void;
 }) {
@@ -396,13 +389,6 @@ function Colleagues({
   return (
     <Section title={intl.formatMessage({ id: "collaborations.thread.members" }, { name: of })}>
       <Text>{intl.formatMessage({ id: "collaborations.thread.rule" })}</Text>
-      {address !== null && waiting.some((account) => account !== api.account) && (
-        <CopyButton
-          text={address}
-          copy="collaborations.thread.copyPage"
-          share="collaborations.thread.sharePage"
-        />
-      )}
       <PagedEntries list={members} words={{ ...MEMBER_WORDS, rule: null }} testID="colleagues">
         {({ account, role, byline: read }) => {
           const byline = bylineOf(read, intl, (handle) => linkTo(pageHref(handle, account)));

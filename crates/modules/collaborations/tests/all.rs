@@ -8,5 +8,6 @@ mod answers;
 mod directory;
 mod drafts;
 mod parts;
+mod prices;
 mod requests;
 mod terms;

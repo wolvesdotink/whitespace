@@ -192,7 +192,7 @@ it("marks what changed against the version that holds, not against the one befor
   await open(hub([newest, between, version(2, {}, { signatures: BOTH })], { holds: 2 }));
   expect(changes()).toHaveTextContent("What changed since version 2, which holds, is marked.");
   expect(marks().map((mark) => mark.children.join(""))).toEqual([
-    `Before: ${inSentence("Whoever gets a draft has 3 days to answer.")}`,
+    `Before: ${inSentence("Whoever gets a draft has 3 days to answer. No answer by then counts as a yes.")}`,
   ]);
   const [first, second, later, gone] = screen.getAllByTestId("terms-part");
   expect(first).toHaveTextContent(/New or changed.*Post by .*Mira/);

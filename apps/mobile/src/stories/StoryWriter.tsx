@@ -1,7 +1,7 @@
 import { Notice, Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
 import { useRouter } from "expo-router";
-import { type ComponentRef, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { type TextInput, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
@@ -23,13 +23,29 @@ import { type AccountApi, constructText } from "../session/controller";
 import { messageOf } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { ImageStore } from "../state/images";
-import { holdsSigned, makingOf, stoppable, unfinishedStory } from "../state/storyDraft";
+import {
+  holdsSigned,
+  holdsStory,
+  makingOf,
+  type StoryDraftStore,
+  stoppable,
+} from "../state/storyDraft";
 import { localPicture } from "./localPicture";
 import { MENTION_OPEN, MentionField } from "./MentionField";
 import { PictureWords } from "./PictureWords";
 import { type DeviceFlag, storyPublishedHere } from "./publishedHere";
 import { PREVIEW_HEIGHT, StoryFrame } from "./StoryFrame";
 import { WordsField } from "./WordsField";
+
+/** The draft of a story for a part of a collaboration, which goes to the other side alone. */
+type PartToTell = {
+  readonly store: StoryDraftStore;
+  /** What the part shows, and what becomes of the draft. */
+  readonly about: ReactNode;
+  readonly leave: () => void;
+  /** The organisation that delivers it, or `null` for the person. */
+  readonly organisation: string | null;
+};
 
 /**
  * Writes a story, a text, a photo or a video, and publishes it. The story
@@ -54,20 +70,26 @@ import { WordsField } from "./WordsField";
  * make a second one. After the hub took the story from a press on this
  * screen, the stories of its author open in the viewer, in place of this screen,
  * where those of an organisation can be deleted by whoever could publish them.
+ * With `part` it writes a draft for that part and submits it. Who it is by is
+ * agreed, and it takes no video, which the hub converts only once it is published.
  */
 export function StoryWriter({
   api,
   published = storyPublishedHere,
+  part,
 }: {
   api: AccountApi;
   published?: DeviceFlag;
+  part?: PartToTell;
 }) {
   const intl = useIntl();
   const theme = useTheme();
   const router = useRouter();
-  const leave = useLeave();
+  const home = useLeave();
+  const leave = part?.leave ?? home;
   const locales = useLocales();
-  const { storyDraft, images, archive } = storesFor(api);
+  const { storyDraft: ownDraft, images, archive } = storesFor(api);
+  const storyDraft = part?.store ?? ownDraft;
   const draft = useSnapshot(storyDraft);
   const keeping = useSnapshot(archive);
   useEffect(() => void archive.read(), [archive]);
@@ -139,11 +161,13 @@ export function StoryWriter({
     (draft.kind === "text" ? room.kind !== "empty" : wordsRoomOf(draft.words.text).kind !== "over");
   const kept = holdsSigned(draft);
   const kit = api.photos;
-  const videos = api.recordings?.stories === true ? api.recordings : undefined;
+  const videos =
+    part === undefined && api.recordings?.stories === true ? api.recordings : undefined;
 
   const publish = async () => {
     if (await storyDraft.publish(language, published)) {
-      if (shown.current)
+      if (shown.current && part !== undefined) leave();
+      else if (shown.current)
         router.replace(voice ? storiesHref(voice.id, "editor") : storiesHref(api.account));
     }
   };
@@ -285,7 +309,8 @@ export function StoryWriter({
               </Text>
             )}
           {otherProblem !== null && <ProblemNotice problem={otherProblem} testID="story-problem" />}
-          {draft.unanswered && (
+          {/* The hub keeps one draft of a part at a time, so a second one harms nobody. */}
+          {draft.unanswered && part === undefined && (
             <Notice
               testID="story-unanswered"
               text={intl.formatMessage({
@@ -311,14 +336,18 @@ export function StoryWriter({
               label={intl.formatMessage(
                 {
                   id: sending
-                    ? "storyWriter.publishing"
+                    ? part === undefined
+                      ? "storyWriter.publishing"
+                      : "collaborations.draft.submitting"
                     : status.kind === "waiting" && status.dueAt !== null
                       ? "compose.tryNow"
                       : kept || status.kind === "waiting"
                         ? "common.tryAgain"
-                        : voice === null
-                          ? "storyWriter.publish"
-                          : "storyWriter.publishAs",
+                        : part !== undefined
+                          ? "collaborations.draft.submit"
+                          : voice === null
+                            ? "storyWriter.publish"
+                            : "storyWriter.publishAs",
                 },
                 voice === null ? undefined : { name: isolate(voice.name) },
               )}
@@ -334,18 +363,24 @@ export function StoryWriter({
       {draft.kind === "photo" && frame}
       <Panel gap="lg">
         <Text variant="title" role="heading">
-          {intl.formatMessage({ id: "storyWriter.title" })}
+          {intl.formatMessage({
+            id: part === undefined ? "storyWriter.title" : "collaborations.draft.title",
+          })}
         </Text>
-        <VoiceChoice
-          api={api}
-          voice={voice}
-          unread={unreadVoice}
-          means="storyWriter.voiceMeans"
-          editable={!sending}
-          onPick={(id) => storyDraft.pickVoice(id)}
-          onChoose={(chosen) => storyDraft.setVoice(chosen)}
-        />
-        {promises}
+        {part?.about ?? (
+          <>
+            <VoiceChoice
+              api={api}
+              voice={voice}
+              unread={unreadVoice}
+              means="storyWriter.voiceMeans"
+              editable={!sending}
+              onPick={(id) => storyDraft.pickVoice(id)}
+              onChoose={(chosen) => storyDraft.setVoice(chosen)}
+            />
+            {promises}
+          </>
+        )}
         {draft.kind === "video" ? (
           <RecordingDraft
             recording={draft.recording}
@@ -396,7 +431,7 @@ export function StoryWriter({
         )}
         <MentionField
           api={api}
-          own={voice?.id ?? api.account}
+          own={part?.organisation ?? voice?.id ?? api.account}
           mention={draft.mention}
           handle={handle}
           editable={!sending}
@@ -463,7 +498,7 @@ export function StoryWriter({
           </View>
         )}
       </Panel>
-      {draft.kind === "text" && unfinishedStory(draft) && (
+      {draft.kind === "text" && holdsStory(draft) && (
         <View style={{ gap: theme.space.sm }}>
           {/* Only the frame's empty top may be in view. */}
           <Text variant="label">{intl.formatMessage({ id: "storyWriter.preview" })}</Text>

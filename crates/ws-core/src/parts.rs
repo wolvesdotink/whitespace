@@ -3,18 +3,21 @@
 
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use ws_protocol::AccountId;
 
-use crate::{BasisPoints, LookupFuture};
+use crate::{BasisPoints, CommissionRate, LookupFuture};
 
 /// In the [`AppState`](crate::AppState) of a hub on which organisations pay
 /// for work ([`with_extension`](crate::AppState::with_extension)). No hub
 /// installs it before the questions in section 12 of
 /// `docs/decisions/0011-collaborations.md` are answered. Without it, nobody can
-/// pay for a part.
-#[derive(Debug, Clone, Copy)]
-pub struct PaidWorkOpen;
+/// agree on a price or pay for a part.
+///
+/// It holds the rate that the hub writes as the commission into new terms.
+#[derive(Clone)]
+pub struct PaidWorkOpen(pub Arc<dyn CommissionRate>);
 
 /// A part as whoever pays for it read it: by its place in one version of the
 /// terms, so nobody pays another price than the one on their screen.
@@ -84,3 +87,57 @@ pub trait AgreedParts: Send + Sync + 'static {
 /// hear of charges: what knows the signed terms.
 #[derive(Clone)]
 pub struct Agreements(pub Arc<dyn AgreedParts>);
+
+/// How far a part of signed terms is, as far as its money is concerned:
+/// section 6 of `docs/decisions/0011-collaborations.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartStage {
+    /// Nothing is public yet. The money goes back if the recipient's account is
+    /// deleted, and 62 days after the charge.
+    Waits,
+    /// It is public, and a side can object or staff decide. The money goes back
+    /// 83 days after the charge.
+    Live,
+    /// The money goes to the recipient, also if their account was deleted.
+    Done,
+    /// The money goes back, also if it is paid only after this.
+    Back,
+}
+
+/// The money of the parts of signed terms, for the collaborations module.
+///
+/// The payments module implements it. Every method runs on the caller's
+/// connection, inside the caller's transaction, which has locked the request.
+/// A part goes by its [`key`](PartToPay::key).
+pub trait PartMoney: Send + Sync + 'static {
+    /// The parts of `request` that were paid, also those whose money went back
+    /// since. None of them is paid a second time.
+    fn paid<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, Vec<[u8; 32]>>;
+
+    /// Moves the money of the part to where the part is now, and answers
+    /// `false` if it cannot go there. Then nothing changed: [`Live`] needs money
+    /// that is there, [`Done`] comes after [`Live`], and what is [`Done`] does
+    /// not go [`Back`]. A repeat answers the same. A part that nobody paid goes
+    /// [`Back`] too: nobody can pay it any more in a page that is open.
+    ///
+    /// [`Live`]: PartStage::Live
+    /// [`Done`]: PartStage::Done
+    /// [`Back`]: PartStage::Back
+    fn move_to<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+        key: &'a [u8; 32],
+        to: PartStage,
+    ) -> LookupFuture<'a, bool>;
+}
+
+/// In the [`AppState`](crate::AppState) of a hub and of its worker: what moves
+/// the money of a part.
+#[derive(Clone)]
+pub struct PartsMoney(pub Arc<dyn PartMoney>);

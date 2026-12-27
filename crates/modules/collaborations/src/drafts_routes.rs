@@ -345,7 +345,7 @@ async fn read_collaboration_draft(
         (status = 409, description = "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`, `post_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`not_reachable`, `last_day_passed`. `video_too_long`: the video of a story plays for more than 60 seconds. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`not_reachable`, `last_day_passed`. `missing_partnership_label`: the part has a price, and the draft lacks the paid-partnership label. `video_too_long`: the video of a story plays for more than 60 seconds. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The hub cannot check the draft now. Ask again.", body = Problem, content_type = "application/problem+json"),
     ),
 )]

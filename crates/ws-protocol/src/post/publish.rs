@@ -35,7 +35,9 @@ pub enum PublishCode {
     /// The text blocks together, a title or an alt text have more grapheme
     /// clusters than allowed.
     TooLong,
-    /// A collaboration deliverable without the paid-partnership label.
+    /// The draft of a part with a price, a post or a story, without the
+    /// paid-partnership label. The hub finds it out from the terms that hold.
+    /// This crate never returns it.
     MissingPartnershipLabel,
     /// A picture that is not of the shape its block states, which the hub
     /// finds out from the file, see
@@ -174,23 +176,6 @@ impl Post {
             return Err(PublishError::new(PublishCode::UnusedMedia, None));
         }
         Ok(())
-    }
-
-    /// Checks the rule for a collaboration deliverable: it carries the
-    /// paid-partnership label.
-    ///
-    /// # Errors
-    ///
-    /// [`PublishCode::MissingPartnershipLabel`] without the label.
-    pub fn check_deliverable(&self) -> Result<(), PublishError> {
-        if self.paid_partnership() {
-            Ok(())
-        } else {
-            Err(PublishError::new(
-                PublishCode::MissingPartnershipLabel,
-                None,
-            ))
-        }
     }
 }
 

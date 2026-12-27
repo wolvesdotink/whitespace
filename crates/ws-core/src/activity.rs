@@ -344,12 +344,14 @@ impl Event for PayoutFailed {
 /// something that `account` has to know of. The collaborations module publishes
 /// it in the transaction that stores the change, and none for a repeat, for a
 /// request that was declined or for one that was taken back. It does not name
-/// the other side.
+/// the other side. The one exception is [`CollaborationChange::ThreadOffered`],
+/// which comes from the own side of `account`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CollaborationChanged {
     /// The request's id, as 32 lowercase hex digits.
     pub request: String,
-    /// The side that did not cause it, as 32 lowercase hex digits.
+    /// The side that did not cause it, or the member that a thread was offered
+    /// to, as 32 lowercase hex digits.
     pub account: String,
     /// What the other side did.
     pub change: CollaborationChange,
@@ -375,6 +377,9 @@ pub enum CollaborationChange {
     ChangesAsked,
     /// Its draft waits, and tomorrow the silence of `account` is a yes.
     AnswerDue,
+    /// An organisation added `account`, who hides being its member, to the
+    /// thread. They belong to it once they say so themselves.
+    ThreadOffered,
 }
 
 impl Event for CollaborationChanged {
@@ -621,4 +626,15 @@ pub trait CollaborationRequests: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         request: &'a [u8; 16],
     ) -> LookupFuture<'a, ThreadPeople>;
+
+    /// The requests of `ids` to whose thread `account` belongs only once they
+    /// say so, each with the organisation whose member they hide to be. For
+    /// `account` alone: nobody else may learn of it. Locks nothing.
+    fn offered_threads<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        ids: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<([u8; 16], AccountId)>>;
 }

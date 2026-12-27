@@ -662,6 +662,16 @@ impl CollaborationRequests for NoRequests {
     ) -> LookupFuture<'a, ThreadPeople> {
         Box::pin(async { Ok(ThreadPeople::default()) })
     }
+
+    fn offered_threads<'a>(
+        &'a self,
+        _: &'a AppState,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+        _: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<([u8; 16], AccountId)>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 /// Records each post whose media a decision lists, on the decision's

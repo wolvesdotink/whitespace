@@ -340,7 +340,8 @@ export interface paths {
          *     version keeps the other side from signing this one. The version holds once
          *     both sides signed it. The first one that holds creates the project, private
          *     and with its title as the name: the side that the terms name owns it, and the
-         *     other is an admin.
+         *     other is an admin. The money of a paid part that the version leaves out goes
+         *     back to whoever paid.
          */
         post: operations["sign_collaboration_terms"];
         delete?: never;
@@ -3203,7 +3204,7 @@ export interface paths {
          *     they are an editor, an admin or an owner. Everybody who may read it reads
          *     the same list, and the hub does not record who did.
          *
-         *     Newest first, 110 a page: what was done to the caller or decided about
+         *     Newest first, 125 a page: what was done to the caller or decided about
          *     them, each a pointer to where they read it. The kinds are
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
@@ -6380,6 +6381,16 @@ export interface components {
             request: string;
         } | {
             /** @enum {string} */
+            kind: "thread_offered";
+            /**
+             * @description The organisation's id, 32 lowercase hex digits. Absent in the account
+             *     export.
+             */
+            organisation?: string | null;
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
             kind: "website_unproven";
             /** @description The organisation's id, 32 lowercase hex digits. */
             organisation: string;
@@ -7269,6 +7280,13 @@ export interface components {
              *     holds has the same part.
              */
             last_day: number;
+            /**
+             * Format: int32
+             * @description What the side in `payer` pays for it, in euro cents, 1000 to 200000.
+             *     Absent without a price. A part that is paid or has a draft keeps the
+             *     price that the version that holds has.
+             */
+            price?: number | null;
             /** @description What it shows, 1 to 500 grapheme clusters. */
             shows: string;
         };
@@ -7459,6 +7477,7 @@ export interface components {
             owner: components["schemas"]["CollaborationSide"];
             /** @description 1 to 10 parts. */
             parts: components["schemas"]["CollaborationPartInput"][];
+            payer?: components["schemas"]["CollaborationSide"] | null;
             /**
              * Format: int32
              * @description How many days a post stays public at least, 0 to 365.
@@ -14429,7 +14448,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_reachable`, `last_day_passed`. `video_too_long`: the video of a story plays for more than 60 seconds. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status. */
+            /** @description `not_reachable`, `last_day_passed`. `missing_partnership_label`: the part has a price, and the draft lacks the paid-partnership label. `video_too_long`: the video of a story plays for more than 60 seconds. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -14762,7 +14781,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_signer`: the key is no device key of the caller, or was revoked. `bad_signature`, `wrong_account`. */
+            /** @description `wrong_signer`: the key is no device key of the caller, or was revoked. `bad_signature`, `wrong_account`, `paid_work_closed`. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -14774,7 +14793,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `terms_changed`, `page_not_public`, `request_removed`. */
+            /** @description `terms_changed`, `page_not_public`, `request_removed`, `price_fixed`. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -14908,13 +14927,19 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `paid_work_closed`: the hub takes no prices. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `request_not_found`, `organisation_not_found`. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `terms_changed`, `version_limit_reached`, `request_removed`. */
+            /** @description `terms_changed`, `version_limit_reached`, `request_removed`, `page_not_public`, `price_fixed`: a part that is paid or has a draft has another price. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

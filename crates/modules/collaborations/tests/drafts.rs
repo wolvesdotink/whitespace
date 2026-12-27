@@ -8,13 +8,15 @@ use std::sync::atomic::Ordering::SeqCst;
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::table::{DAY, START, TODAY, Table, post, posts, story};
+use common::table::{DAY, START, TODAY, Table, device, labelled_post, post, posts, story};
 use common::{Reply, TestBlockCheck, TestStanding, account};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_collaborations::RequestRecords;
 use ws_core::CollaborationRequests;
-use ws_protocol::ContentId;
+use ws_protocol::post::TextBlock;
+use ws_protocol::story::{Story, StoryContent};
+use ws_protocol::{ContentId, UnixTime};
 
 impl Table {
     async fn draft(&self, who: u8, post: &[u8]) -> Reply {
@@ -102,6 +104,34 @@ async fn a_draft_is_for_one_part_that_its_side_delivers(pool: PgPool) {
     other.site.answer(3, &other.id, "accept").await;
     let used = other.submit(1, (1, 0), &draft).await;
     used.assert_refused(conflict, "draft_used");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_draft_of_a_paid_part_carries_the_label(pool: PgPool) {
+    let table = Table::start(pool).await;
+    let mut terms = posts(1, &["The door.", "The room."]);
+    terms["parts"][0]["kind"] = json!("story");
+    table.agree_on_prices(terms).await;
+    let text = StoryContent::Text(TextBlock::new("At the door.").unwrap());
+    let story = Story::new(account(1), UnixTime::from_secs(START), text).unwrap();
+    for (label, status) in [
+        (false, StatusCode::UNPROCESSABLE_ENTITY),
+        (true, StatusCode::CREATED),
+    ] {
+        let story = story.clone().with_paid_partnership(label);
+        let story = story.sign(&device(1)).unwrap();
+        let story = json!({ "story": URL_SAFE_NO_PAD.encode(story.as_bytes()) });
+        let post = labelled_post(1, "A room.", label);
+        for submitted in [
+            table.submit_content(1, story).await,
+            table.submit(1, (1, 1), &post).await,
+        ] {
+            assert_eq!(submitted.status, status, "{:?}", submitted.body);
+            if !label {
+                assert_eq!(submitted.body["code"], "missing_partnership_label");
+            }
+        }
+    }
 }
 
 #[sqlx::test(migrations = false)]

@@ -60,6 +60,8 @@ export class World {
   readonly manifests = new Map<string, string>();
   /** Posts the hub published, by id. */
   readonly posts = new Map<string, string>();
+  /** What each draft of a part came with, in order. */
+  readonly drafts: { readonly url: string; readonly body: unknown }[] = [];
   /** The pages each post came with. Anybody reads one that came without. */
   readonly pages = new Map<string, unknown>();
   /** Whose comments each post takes that came with a limit. */
@@ -205,6 +207,12 @@ export class World {
       });
     }
     // The own list, whose first page holds none of them.
+    if (method === "POST" && url.startsWith("/collaborations/requests/")) {
+      const body: unknown = JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array()));
+      this.drafts.push({ url, body });
+      for (const id of this.manifests.keys()) this.inUse.add(id);
+      return json(201, { holds: 1, parts: [] });
+    }
     if (method === "GET" && url.startsWith("/posts/own?")) {
       const first = !url.includes("cursor=");
       const posts = first ? [] : [...this.posts.keys()].map((post_id) => ({ post_id }));

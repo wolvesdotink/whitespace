@@ -1,6 +1,6 @@
 # 0011: Collaborations, partnerships and the directory
 
-Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. Step 2 is built too, the reports in the hub and in both apps, and requests to and of organisations in the hub and in the phone app. So are step 20, the report of a missing label and the platform's mark, step 22, the figures in a request, and steps 11 and 12, the directory in the hub and in the phone app. Of step 14 the payments module has its share, the charge, the release and the return, and the signed terms can hold prices, which both sides read in the phone app. No hub uses either yet. No build of the phone app offers requests before the owner of the platform decides so. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
+Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. Step 2 is built too, the reports in the hub and in both apps, and requests to and of organisations in the hub and in the phone app. So are steps 7 to 9, posts and stories as parts, with their drafts and approvals, in the hub and in the phone app, step 20, the report of a missing label and the platform's mark, step 22, the figures in a request, and steps 11 and 12, the directory in the hub and in the phone app. Of step 14 the payments module has its share, the charge, the release and the return, and the signed terms can hold prices, which both sides read in the phone app and which the hub takes, asks payment for and gives back. No hub is open for that yet. No build of the phone app offers requests before the owner of the platform decides so. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
 
 Marks: **[code]** read in this repository on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the plan and 0006. This is not legal advice.
 
@@ -77,6 +77,8 @@ Rejected: hiding only the words, because a person could still accept what they c
 
 The plan asks for an encrypted thread, an MLS group. The hub tells the people of both sides who belongs to it: each person, and for an organisation its owners, its admins and the members they add. Whoever hides being a member belongs to it only after saying so, because the other side then learns who they are. The device of whoever opens it first after the acceptance creates the group and names the request in the creation, so of two at once one wins. Every device in the group brings in who is on the list and missing.
 
+**Whoever hides the membership and is added gets a notification.** It leads to the page that says what the other side will see, where they say that they take part or do nothing. Only they read it, it does not appear among the notifications of the organisation, and it goes once nothing waits for their word. The other side learns nothing before they say so, also not that somebody was asked. Rejected: the admin tells them and sends the address of the page, as it was. An admin who forgets leaves them outside without knowing. Rejected: a message in the thread or a mark on the request, which the other side reads. Rejected: asking them before an admin may add them, a second question for the same yes.
+
 **Somebody who stops belonging to it**, such as an admin who leaves, is treated as the messaging module treats a deleted account [code]: the hub ends the queues of their devices for this group at once and sends the others a notice, and the next device that is online removes them. Rejected: leaving it to the members to notice.
 
 **The hub reads nothing in it.** Staff who decide about money see it only as far as a side reports messages, by the tag the hub put on each.
@@ -94,7 +96,7 @@ The plan asks for an encrypted thread, an MLS group. The hub tells the people of
 | Owner of the project | One of the two sides. The app proposes the one that delivers |
 | Parts | 1 to 10. Each has a kind (post or story), who delivers it, what it shows (up to 500 characters), the last day on which it goes live, and a price or none |
 | Payer | One side for all paid parts. It never delivers a paid part |
-| Commission | What the platform keeps of each price, as the hub has it when somebody writes the version |
+| Commission | What the platform keeps of each price. The hub writes it: that of the version that holds if it has prices, otherwise its rate of now |
 | Days to answer a draft | 3 to 14, by default 7 |
 | Rounds of changes | 0 to 5, by default 2 |
 | Stays up | How many days a post stays public at least, from its publication, 0 to 365. It says nothing about a story, which ends after 24 hours |
@@ -107,7 +109,7 @@ The plan asks for an encrypted thread, an MLS group. The hub tells the people of
 
 **The hub writes the bytes.** The app sends the fields. The hub checks them, gives the version its number and encodes it. Both sides read these exact bytes, also the one who wrote them. An app shows the terms from the bytes it signs, never from its own form, so the hub cannot change a word unseen. Rejected: an app that builds the bytes. Every client would need a second encoder for all the fields, and two people who write at once would both take the same number.
 
-**Changing signed terms** takes a new version that both sign. Until then the old one holds. What is paid already cannot change its price, its kind or who delivers it.
+**Changing signed terms** takes a new version that both sign. Until then the old one holds. A part that somebody paid or submitted a draft of stays word for word and with its price, or it goes. If a paid one goes, the second signature gives its money back, unless the part is done. The commission stays as long as the terms that hold have a price, since the terms state one for all parts and the paid ones were paid by it. Rejected: the rate of the day in each version, which would state another commission for a paid part than its payment has (question 19 for the owner).
 
 **A price** is in whole euro cents, from 10 to 2000 euros for a part. The payer, the prices and the commission stand in the bytes that both sides sign, and an app that does not know prices refuses the terms ([protocol](../protocol/collaborations.md), section 5.4). Before the signature the app shows them, and what is left of each price for the side that delivers, less the provider's fee. Rejected: the rate on the day of the payment, which nobody signed and which the hub alone would vouch for. If a charge goes back, the provider keeps its fee, about 1.5 percent and 25 cents, and the platform bears it, as for support. The upper limit keeps one failed part at about 30 euros (question 4 for the owner).
 
@@ -259,8 +261,8 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | 11 | The directory in the hub: joining it with the monthly band, then the list that others read. Built | 1 | 900 |
 | 12 | The directory in the app. Built | 3, 11 | 400 |
 | 13 | The thread, in the hub and in the app, behind the switches of the build for messages and for working together. Built | 2, steps 8 and 12 of messaging | 2,150 |
-| 14 | Payments. Built: a charge that waits for its part (800), its release and its return (250), in the [payments module](../../crates/modules/payments/README.md), and prices in the signed terms, with the client core and what the app shows of them (250). Missing in the collaborations module, which needs step 7: terms with prices (400), the states of a paid part (450) and the project that goes public (150) | 7 | 2,300 |
-| 15 | App: writing terms with prices, paying a part, who paid beside the label, and the yearly line for this work | 8, 14 | 400 |
+| 14 | Payments. Built: a charge that waits for its part (800), its release and its return (250), in the [payments module](../../crates/modules/payments/README.md), and prices in the signed terms, with the client core and what the app shows of them (250). Built in the collaborations module: terms with prices (400). Missing there: the states of a paid part (450) and the project that goes public (150) | 7 | 2,300 |
+| 15 | App: writing terms with prices, the label on a draft of a paid part, paying a part, who paid beside the label, and the yearly line for this work | 8, 14 | 400 |
 | 16 | Objections: both texts, the case for `Finance`, the days | 14 | 900 |
 | 17 | Admin app and app: the screens of step 16 | 15, 16 | 450 |
 | 18 | Partnerships in the hub, on the monthly support | 14, 16 | 1,000 |
@@ -293,6 +295,7 @@ For the owner to confirm, built as section 2 says under "Reports":
 16. **Does a part that is live pay out although the account of whoever delivers is deleted?** Recommendation: yes, because the work is done. If the provider can no longer pay them, the money goes back.
 17. **Do both sides read that money went back, and not why?** Recommendation: yes. A reason would tell of the other side's account. The one exception is a dispute: both read that the payer's bank asks for the money, because whoever delivers has to know that before they go on working.
 18. **Does a block before the payment keep it from being made, with an answer that does not say so?** Recommendation: yes. After the payment a block changes nothing.
+19. **Does the commission of a collaboration stay as signed while its terms have prices, also if the platform's rate changes?** Recommendation: yes. The terms state one commission for all parts, and some may be paid. The two sides can then keep an old rate for as long as they work together without a break. The alternative is the rate of the day in each new version, which needs a commission for each part in the signed terms.
 
 For the owner to confirm, built as section 10 says:
 

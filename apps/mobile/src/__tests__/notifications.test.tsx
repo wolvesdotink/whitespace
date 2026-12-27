@@ -27,6 +27,7 @@ import { memoryStorage } from "../testing/memoryStorage";
 import { renderScreens } from "../testing/screens";
 
 jest.mock("../collaborations/offered", () => ({ COLLABORATIONS_OFFERED: true }));
+jest.mock("../messages/offered", () => ({ MESSAGES_OFFERED: true }));
 
 const en = MESSAGES.en;
 const CASE = "9".repeat(32);
@@ -39,6 +40,7 @@ const DECISIONS = `/organisation-decisions/${NORTH}`;
 const REPORTS = `/organisation-reports/${NORTH}`;
 const PROJECTS = `/organisation-projects/${NORTH}`;
 const TERMS = `/request-terms/${CASE}?organisation=${NORTH}`;
+const PARTS = `/request-parts/${CASE}?organisation=${NORTH}`;
 const HIDDEN = { includeHiddenElements: true };
 
 let mockApi: AccountApi | null = null;
@@ -243,6 +245,18 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     { kind: "terms_signed", request: CASE },
     "notifications.termsSigned",
     [`/request-terms/${CASE}`],
+  ],
+  [
+    "messages that an organisation added the account to",
+    { kind: "thread_offered", request: CASE, organisation: NORTH },
+    "notifications.threadOffered",
+    [`/request-messages/${CASE}?organisation=${NORTH}`],
+  ],
+  [
+    "such messages without the organisation",
+    { kind: "thread_offered", request: CASE },
+    "notifications.unknown",
+    [],
   ],
   [
     "a website without its code",
@@ -522,6 +536,10 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
   ["an accepted request", "collaboration_accepted", { request: CASE }, /accepted a/, [TERMS]],
   ["written terms", "terms_written", { request: CASE }, /wrote terms/, [TERMS]],
   ["signed terms", "terms_signed", { request: CASE }, /signed terms/, [TERMS]],
+  ["a draft", "draft_submitted", { request: CASE }, /submitted a draft/, [PARTS]],
+  ["a yes to its draft", "draft_approved", { request: CASE }, /is approved/, [PARTS]],
+  ["a wish for changes", "draft_changes_asked", { request: CASE }, /asks for changes/, [PARTS]],
+  ["a draft that still waits", "draft_answer_due", { request: CASE }, /still waits/, [PARTS]],
   ["what no organisation gets", "followed", { account: ADA }, /this version of the app/, []],
 ])(
   "an entry of an organisation for %s does not speak of the reader",
@@ -629,7 +647,8 @@ it("marks the profile tab and the link beside the gear, and asks at the start, o
   expect(asked()).toBe(2);
   expect(screen.getByRole("tab", { name: en["tabs.profileNew"] })).toBeOnTheScreen();
   expect(screen.getByTestId(/^tab-profile.*-mark$/, HIDDEN)).toBeOnTheScreen();
-  const link = () => within(screen.getByTestId("profile-actions")).getByRole("link");
+  const link = () =>
+    within(screen.getByTestId("profile-actions")).getByRole("link", { name: /^Notifications/ });
   expect(link()).toHaveAccessibleName(en["notifications.linkNew"]);
   const [, changed] = jest.mocked(AppState.addEventListener).mock.calls.at(-1) ?? [];
   await act(async () => changed?.("active"));

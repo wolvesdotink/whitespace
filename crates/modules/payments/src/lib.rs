@@ -70,7 +70,7 @@ use ws_core::{
 pub use book::INTENT_METADATA;
 pub use closing::closing_step;
 pub use monthly::monthly_step;
-pub use parts::{move_part, part_step};
+pub use parts::{PartPayments, move_part, part_step};
 pub use payouts::payout_step;
 pub use reconcile::reconcile_step;
 pub use refunds::refund_step;
@@ -82,7 +82,6 @@ pub use store::{
 pub use terms::SupportTerms;
 pub use totals::LedgerTotals;
 pub use transfers::transfer_step;
-pub use words::PartStage;
 
 /// What a hub needs to take payments. The binary puts it into the
 /// [`AppState`] with [`AppState::with_extension`]. Without one the hub takes
