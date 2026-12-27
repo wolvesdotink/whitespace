@@ -284,7 +284,7 @@ it("mentions in a picture story whom the person chose, and nobody otherwise", as
   ]);
 });
 
-it("gives a story its signed label, and says that another is of an unknown kind, not that it failed", async () => {
+it("gives a story its signed label or the hub's mark, and says that another is of an unknown kind, not that it failed", async () => {
   const kept = {
     story: {
       storyIdText: "s1",
@@ -311,6 +311,7 @@ it("gives a story its signed label, and says that another is of an unknown kind,
   };
   const laid = {
     ...kept,
+    markedAsAd: true,
     story: { ...kept.story, storyIdText: "s0", content, words, mentioned: OTHER },
   };
   const list = { ok: true, stories: [kept, laid], failed: 0, delisted: 1, unsupported: ["s2"] };
@@ -320,7 +321,7 @@ it("gives a story its signed label, and says that another is of an unknown kind,
     ok: true,
     value: {
       stories: [
-        { id: "s0", content: { kind: "image", words }, mentioned: OTHER },
+        { id: "s0", content: { kind: "image", words }, mentioned: OTHER, markedAsAd: true },
         { id: "s1", paidPartnership: true, mentioned: null },
       ],
       failed: false,

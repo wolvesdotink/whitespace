@@ -10,6 +10,7 @@ import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { shownText } from "../messages/store";
 import { useLinkTo } from "../navigation/useLinkTo";
+import { advertisingOf } from "../page/advertising";
 import { commentsHref } from "../people/routes";
 import type { PostRecording } from "../player/read";
 import type { AccountApi, Statement } from "../session/controller";
@@ -142,6 +143,7 @@ function StatementPanel({
   const page = entry.statement.organisation ?? entry.statement.project;
   const { topic, content } = entry.statement;
   const post = content.post_id;
+  const marked = entry.statement.outcome === "marked_as_ad";
   return (
     <Panel gap="md" testID="statement">
       <Text variant="title" level={2}>
@@ -184,7 +186,7 @@ function StatementPanel({
           )}
         </Text>
       )}
-      {topic != null && post != null && (
+      {(topic != null || marked) && post != null && (
         <PillButton
           label={intl.formatMessage({ id: "reports.openPost" })}
           {...linkTo(commentsHref(post))}
@@ -494,10 +496,11 @@ function RemovedContent({
   }
   const date = new Date(shown.publishedAt * 1000);
   const images = shown.parts.some((part) => part.kind === "image");
+  const advertising = advertisingOf(shown);
   return (
     <>
-      {shown.paidPartnership && (
-        <Text variant="label">{intl.formatMessage({ id: "advertising.label" })}</Text>
+      {advertising !== null && (
+        <Text variant="label">{intl.formatMessage({ id: advertising })}</Text>
       )}
       {shown.parts.map((part, index) =>
         part.kind === "text" ? (

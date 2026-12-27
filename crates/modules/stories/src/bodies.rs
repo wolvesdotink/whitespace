@@ -64,6 +64,11 @@ pub struct StoryView {
     /// project, which nobody else reads. Absent for every other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub taken_off: bool,
+    /// Hub data, outside every signature: `true` if a moderator found that the
+    /// story is an advertisement without its author's label. A viewer shows it
+    /// as the platform's word, never as the author's. Absent for every other.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub marked_as_ad: bool,
     /// The opening of the story's mention, as the author's app sent it. Absent
     /// for a story without one, and once the name was taken out of it: a viewer
     /// says nothing about either.

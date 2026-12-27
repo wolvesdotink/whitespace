@@ -128,14 +128,26 @@ it("puts a sentence in the place of an entry that cannot be drawn, without its n
 });
 
 const UNSUPPORTED = { kind: "unsupported" } as const;
+const LABELLED = { paidPartnership: true };
 it.each([
-  ["text", textPost("a1", ADA, "Morning light.", 1_800_000_300), "Morning light."],
-  ["nothing it can show", imagePost("a1", ADA, [UNSUPPORTED], 1), en["timeline.unsupported"]],
+  ["text", textPost("a1", ADA, "Morning light.", 1_800_000_300), "Morning light.", LABELLED],
+  [
+    "nothing it can show",
+    imagePost("a1", ADA, [UNSUPPORTED], 1),
+    en["timeline.unsupported"],
+    LABELLED,
+  ],
+  [
+    "text without its author's label",
+    textPost("a1", ADA, "Morning light.", 1_800_000_300),
+    "Morning light.",
+    { markedAsAd: true } as const,
+  ],
 ])(
-  "says in the name and before the content of a post of %s that it is advertising",
-  async (_, post, content) => {
-    await renderFeed({ ...post, paidPartnership: true });
-    const label = en["advertising.label"];
+  "says in the name and before the content of a post of %s whose word it is that this is advertising",
+  async (_, post, content, says) => {
+    await renderFeed({ ...post, ...says });
+    const label = en[says === LABELLED ? "advertising.label" : "advertising.marked"];
     const article = await findByLabel(`Ada, ${label}, ${content}`);
     const words = article.textContent ?? "";
     const places = ["ada", label, content].map((part) => words.indexOf(part));

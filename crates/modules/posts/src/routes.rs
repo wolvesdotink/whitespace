@@ -244,6 +244,12 @@ pub struct PostView {
     /// said. Absent if they said nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<Topic>,
+    /// Hub data, outside every signature: `true` if a moderator found that the
+    /// post is an advertisement without its author's label. A viewer shows it
+    /// as the platform's word, never as the author's. Absent for every other
+    /// post.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub marked_as_ad: bool,
     /// Hub data, outside every signature: whether the post is a highlight of
     /// its author, which no list shows but `GET /posts/highlights/{account}` and
     /// the search. Absent for every other post.
@@ -657,6 +663,7 @@ fn post_views(served: &Served) -> Vec<PostView> {
             organisation: page_id(post.places.organisation),
             project: page_id(post.places.project),
             topic: post.topic,
+            marked_as_ad: post.marked_as_ad,
             highlight: post.places.highlight,
             on_timeline: post.readers.map(|_| post.places.on_timeline),
             readers: post.readers,
