@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 
-use super::{Reply, Site, TestStanding, account, hex};
+use super::{Reply, Site, TestBlockCheck, TestGraph, TestStanding, account, hex};
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -15,9 +15,9 @@ use ws_core::{
     ProjectFounding, SignedAnswers, SignedRequest, Standing, VoicesOpen,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::post::SignedPost;
+use ws_protocol::post::{Block, Post, SignedPost, TextBlock};
 use ws_protocol::terms::{Side, Terms, TermsSignature};
-use ws_protocol::{AccountId, KeyId, UnixTime};
+use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 /// The hub clock when a test starts, and its day.
 pub const START: u64 = 1_800_000_000;
@@ -159,6 +159,14 @@ impl AccountStanding for WithOrganisation {
     ) -> LookupFuture<'a, Vec<AccountId>> {
         TestStanding.hidden(conn, accounts)
     }
+
+    fn barred<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        TestStanding.barred(conn, accounts)
+    }
 }
 
 /// The account of seed 3 is an admin of [`ORGANISATION`], and nobody else
@@ -296,6 +304,23 @@ pub fn version(number: u32) -> Value {
     })
 }
 
+/// The version `number`, whose parts are posts of the first side that show
+/// `shows`, each with the same last day.
+pub fn posts(number: u32, shows: &[&str]) -> Value {
+    let part = |shows: &&str| json!({ "kind": "post", "by": "first", "last_day": TODAY + 1, "shows": shows });
+    let mut version = version(number);
+    version["parts"] = shows.iter().map(part).collect();
+    version
+}
+
+/// The signed post of the account of `seed` with `text`.
+pub fn post(seed: u8, text: &str) -> Vec<u8> {
+    let block = Block::Text(TextBlock::new(text).unwrap());
+    let post = Post::new(account(seed), UnixTime::from_secs(START), None, vec![block]);
+    let signed = post.unwrap().sign(&device(seed)).unwrap();
+    signed.as_bytes().to_vec()
+}
+
 /// The envelope of a signature of the person `who`, made with the device key
 /// of `key`, for `side` under `terms`.
 pub fn envelope((who, key): (u8, u8), side: Side, signed_at: u64, terms: Terms) -> String {
@@ -398,5 +423,46 @@ impl Table {
         for who in [1, 2] {
             self.sign(who, number).await.assert_status(StatusCode::OK);
         }
+    }
+
+    pub async fn submit(&self, who: u8, (number, part): (u32, u32), post: &[u8]) -> Reply {
+        let path = format!("/requests/{}/drafts", self.id);
+        let post = URL_SAFE_NO_PAD.encode(post);
+        let body = json!({ "number": number, "part": part, "post": post });
+        self.site.tell("POST", account(who), &path, body).await
+    }
+
+    /// The first side submits a post with `text` for the part `part` of the
+    /// first version. Returns its id.
+    pub async fn submitted(&self, part: u32, text: &str) -> String {
+        let post = post(1, text);
+        let submitted = self.submit(1, (1, part), &post).await;
+        submitted.assert_status(StatusCode::CREATED);
+        ContentId::of(&post).to_text()
+    }
+
+    pub async fn approve(&self, who: u8, draft: &str) -> Reply {
+        let path = format!("/requests/{}/drafts/{draft}/approval", self.id);
+        self.site.ask("POST", account(who), &path).await
+    }
+
+    pub async fn parts(&self, who: u8) -> Reply {
+        let path = format!("/requests/{}/parts", self.id);
+        self.site.ask("GET", account(who), &path).await
+    }
+
+    /// The drafts of the part `part` as `who` reads them.
+    pub async fn drafts(&self, who: u8, part: usize) -> Value {
+        self.parts(who).await.body["parts"][part]["drafts"].clone()
+    }
+
+    /// What the tasks of the worker take from the app.
+    pub fn state(&self) -> AppState {
+        AppState::new(self.site.pool.clone())
+            .with_account_standing(WithOrganisation)
+            .with_acts_for(OneAdmin)
+            .with_block_check(TestBlockCheck)
+            .with_follow_graph(TestGraph)
+            .with_key_directory(self.keys.clone())
     }
 }

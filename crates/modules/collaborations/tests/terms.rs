@@ -411,6 +411,7 @@ async fn what_both_signed_stays_until_both_accounts_are_gone(pool: PgPool) {
     let accepted = table.site.answer(3, &without_terms, "accept").await;
     accepted.assert_status(StatusCode::NO_CONTENT);
     table.agree(1).await;
+    table.site.attach_figures().await;
     let mut kept = table.read(2).await.body;
     kept["versions"][0]["note"] = json!("");
     table.write(2, version(2)).await;
@@ -429,6 +430,7 @@ async fn what_both_signed_stays_until_both_accounts_are_gone(pool: PgPool) {
             (&request["title"], &request["brief"]),
             (&json!(""), &json!(""))
         );
+        assert_eq!(request.get("figures"), None);
         assert_eq!(received(3).await, json!([]));
         assert_eq!(table.read(2).await.body, kept);
         let refused = table.write(2, version(2)).await;
@@ -437,7 +439,8 @@ async fn what_both_signed_stays_until_both_accounts_are_gone(pool: PgPool) {
     }
     for (rows, count) in [
         (
-            "SELECT count(*) FROM collaborations.requests WHERE title = ''",
+            "SELECT count(*) FROM collaborations.requests
+             WHERE title = '' AND figures IS NULL",
             1,
         ),
         ("SELECT count(*) FROM collaborations.requests", 1),

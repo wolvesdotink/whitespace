@@ -394,6 +394,7 @@ async fn what_ended_stays_to_be_read_for_60_days_and_never_says_why(pool: PgPool
 async fn nobody_reads_accepts_or_repeats_a_removed_request(pool: PgPool) {
     let site = Site::start(pool, 2).await;
     let id = site.requested(1, 2, 1).await;
+    site.attach_figures().await;
     let key = parse_hex(id.as_bytes()).unwrap();
     let mut conn = site.pool.acquire().await.unwrap();
     // Two cases withhold it, one of them twice.
@@ -416,6 +417,7 @@ async fn nobody_reads_accepts_or_repeats_a_removed_request(pool: PgPool) {
         (&data["title"], &data["removed"]),
         (&json!("From 1"), &json!(true))
     );
+    assert_eq!(data.get("figures"), None);
 
     // It is in nobody's way but its sender's, for 30 days.
     let reply = site.request(1, 2, 2).await;
@@ -446,6 +448,7 @@ async fn nobody_reads_accepts_or_repeats_a_removed_request(pool: PgPool) {
         let request = &site.ask("GET", account(who), list).await.body["requests"][0];
         let words = (&request["title"], &request["brief"], &request["removed"]);
         assert_eq!(words, (&json!(""), &json!(""), &json!(true)));
+        assert_eq!(request.get("figures"), None);
     }
     let unknown = RequestRecords
         .withhold_request(&mut conn, &[9; 16], [3; 16])

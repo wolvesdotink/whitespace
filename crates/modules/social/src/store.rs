@@ -1487,6 +1487,30 @@ async fn own_total(
         .map_err(|_| Failure::Internal("a negative total in the database"))
 }
 
+/// How many accounts like each of `post_ids` that is a post of `author`, for a
+/// caller that checked who asks. One that nobody ever liked is left out.
+pub(crate) async fn like_totals(
+    conn: &mut PgConnection,
+    author: &AccountId,
+    post_ids: &[ContentId],
+) -> Result<Vec<(ContentId, u64)>, Failure> {
+    let ids: Vec<_> = post_ids.iter().map(|id| id.to_bytes().to_vec()).collect();
+    let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
+        "SELECT post_id, like_total FROM social.liked_posts
+         WHERE post_id = ANY($1) AND author = $2",
+    )
+    .bind(ids)
+    .bind(id(author))
+    .fetch_all(conn)
+    .await?;
+    let total = |(post, total): (Vec<u8>, i64)| {
+        let total = u64::try_from(total)
+            .map_err(|_| Failure::Internal("a negative total in the database"))?;
+        Ok((text::post_id_from_db(&post)?, total))
+    };
+    rows.into_iter().map(total).collect()
+}
+
 /// How many likes one batch of [`remove_post_likes`] deletes at most.
 pub(crate) const LIKES_BATCH: i64 = 100;
 

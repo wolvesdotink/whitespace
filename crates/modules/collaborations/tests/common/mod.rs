@@ -14,7 +14,10 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use ws_collaborations::Collaborations;
-use ws_core::{AppState, FollowGraph, FollowerBand, LookupFuture, parse_hex};
+use ws_core::{
+    AppState, FollowGraph, FollowerBand, HeldProfile, LookupFuture, ProfileField, ProfileWords,
+    PublishedProfiles, parse_hex,
+};
 use ws_protocol::AccountId;
 
 pub use site::*;
@@ -64,6 +67,58 @@ impl FollowGraph for TestGraph {
     }
 }
 
+/// A stand-in for the profiles: everybody shows one but the account of seed 9.
+pub struct TestProfiles;
+
+impl PublishedProfiles for TestProfiles {
+    fn shown_among<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        let shown = accounts.iter().filter(|a| **a != account(9)).copied();
+        let shown = shown.collect();
+        Box::pin(async move { Ok(shown) })
+    }
+
+    fn lock_shown<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+    ) -> LookupFuture<'a, Option<ProfileWords>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn held_profile<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+        _: Option<&'a ProfileWords>,
+    ) -> LookupFuture<'a, Option<HeldProfile>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn withhold<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+        _: &'a ProfileWords,
+        _: &'a [ProfileField],
+        _: [u8; 16],
+    ) -> LookupFuture<'a, Vec<ProfileField>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn lift<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+        _: [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 impl Site {
     /// The module, with the active accounts of the seeds 1 to `people`. All
     /// of them take requests from everyone.
@@ -78,7 +133,8 @@ impl Site {
         add: impl FnOnce(AppState) -> AppState,
     ) -> Self {
         let site = Self::with_state(pool, Collaborations::new(), |state| {
-            add(state.with_follow_graph(TestGraph))
+            let state = state.with_follow_graph(TestGraph);
+            add(state.with_published_profiles(TestProfiles))
         })
         .await;
         site.run(&["CREATE TABLE test_social.bands (account bytea PRIMARY KEY, band int)"])
@@ -132,6 +188,12 @@ impl Site {
         let reply = self.request(from, to, key).await;
         let body = reply.assert_status(StatusCode::CREATED);
         body["id"].as_str().unwrap().to_owned()
+    }
+
+    /// Gives every request a follower count, as the hub writes it.
+    pub async fn attach_figures(&self) {
+        let sql = r#"UPDATE collaborations.requests SET figures = '{"followers": 2, "posts": []}'"#;
+        sqlx::query(sql).execute(&self.pool).await.unwrap();
     }
 
     /// `POST /requests/{id}/{answer}` as `who`.

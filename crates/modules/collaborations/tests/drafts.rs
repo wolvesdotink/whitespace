@@ -8,45 +8,15 @@ use std::sync::atomic::Ordering::SeqCst;
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::table::{DAY, START, TODAY, Table, device, version};
+use common::table::{DAY, START, TODAY, Table, post, posts};
 use common::{Reply, TestBlockCheck, TestStanding, account};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_collaborations::RequestRecords;
 use ws_core::CollaborationRequests;
-use ws_protocol::post::{Block, Post, TextBlock};
-use ws_protocol::{ContentId, UnixTime};
-
-/// The version `number`, whose parts are posts of the first side that show
-/// `shows`, each with the same last day.
-fn posts(number: u32, shows: &[&str]) -> Value {
-    let part = |shows: &&str| json!({ "kind": "post", "by": "first", "last_day": TODAY + 1, "shows": shows });
-    let mut version = version(number);
-    version["parts"] = shows.iter().map(part).collect();
-    version
-}
-
-/// The signed post of the account of `seed` with `text`.
-fn post(seed: u8, text: &str) -> Vec<u8> {
-    let block = Block::Text(TextBlock::new(text).unwrap());
-    let post = Post::new(account(seed), UnixTime::from_secs(START), None, vec![block]);
-    let signed = post.unwrap().sign(&device(seed)).unwrap();
-    signed.as_bytes().to_vec()
-}
+use ws_protocol::ContentId;
 
 impl Table {
-    async fn submit(&self, who: u8, (number, part): (u32, u32), post: &[u8]) -> Reply {
-        let path = format!("/requests/{}/drafts", self.id);
-        let post = URL_SAFE_NO_PAD.encode(post);
-        let body = json!({ "number": number, "part": part, "post": post });
-        self.site.tell("POST", account(who), &path, body).await
-    }
-
-    async fn parts(&self, who: u8) -> Reply {
-        let path = format!("/requests/{}/parts", self.id);
-        self.site.ask("GET", account(who), &path).await
-    }
-
     async fn draft(&self, who: u8, post: &[u8]) -> Reply {
         let draft = ContentId::of(post).to_text();
         let path = format!("/requests/{}/drafts/{draft}", self.id);
@@ -77,7 +47,8 @@ async fn both_sides_read_a_draft_and_nobody_else(pool: PgPool) {
     let submitted = table.submit(1, (1, 1), &draft).await;
     let body = submitted.assert_status(StatusCode::CREATED);
     let expected = json!({ "id": ContentId::of(&draft).to_text(),
-        "submitted_at": START, "answer_by": START + 7 * DAY });
+        "submitted_at": START, "answer_by": START + 7 * DAY,
+        "answer": null, "answered_at": null, "note": null });
     let parts = json!([{ "drafts": [] }, { "drafts": [expected] }]);
     assert_eq!(body, &json!({ "holds": 1, "parts": parts }));
     // A repeat finds it, later too.

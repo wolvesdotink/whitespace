@@ -10,6 +10,143 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/collaborations/directory": {
+      "get": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Read the directory of people who are open to work together.",
+        "description": "The order is shuffled anew each day, in UTC, and is the same for every\nreader. Without people who take requests from nobody, who are behind a\nblock, of whom the hub shows no profile, or whose account a moderator closed\nor suspended. People who take requests, but not from the caller, stay in it\nwith `reachable` false.",
+        "operationId": "read_directory",
+        "parameters": [
+          {
+            "name": "topic",
+            "in": "query",
+            "description": "Only people who name this topic.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Topic"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "description": "Only people who work in this language, a code of 2 or 3 lowercase letters.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "work",
+            "in": "query",
+            "description": "`paid` or `unpaid`: only people who look for it, or for both.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "band",
+            "in": "query",
+            "description": "Only people in this band.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/FollowerBand"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many entries a page holds at most, by default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, `invalid_cursor` or `invalid_limit`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/collaborations/directory/entry": {
       "get": {
         "tags": [
@@ -419,7 +556,7 @@
             }
           },
           "404": {
-            "description": "`organisation_not_found`.",
+            "description": "`organisation_not_found`, `post_not_found`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1667,6 +1804,290 @@
           }
         ],
         "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/collaborations/requests/{id}/drafts/{draft}/approval": {
+      "post": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Approve a draft.",
+        "description": "A yes to this very post, which names it by its id: the side that submitted it\nmay publish it, and nothing else. It cannot be taken back. A repeat changes\nnothing.",
+        "operationId": "approve_collaboration_draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "draft",
+            "in": "path",
+            "description": "The post id of the draft, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The draft is approved. The parts as they stand now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationParts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`. `draft_not_found`: the other side submitted no such draft.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`draft_changed`: the caller asked for changes already, or the terms that hold have its part no more. `terms_changed`: no version holds. `request_removed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_reachable`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
+    "/collaborations/requests/{id}/drafts/{draft}/changes": {
+      "post": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Ask for changes to a draft.",
+        "description": "The side that submitted it reads the note and submits another draft. The\nterms say how often a part goes back this way.",
+        "operationId": "ask_for_draft_changes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "draft",
+            "in": "path",
+            "description": "The post id of the draft, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollaborationChangesInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The other side reads the note. The parts as they stand now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationParts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, `invalid_note`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`. `draft_not_found`: the other side submitted no such draft.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`draft_changed`: the draft was answered already, also by silence, or the terms that hold have its part no more. `no_rounds_left`: the part went back as often as the terms say. `terms_changed`: no version holds. `request_removed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_reachable`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
       }
     },
     "/collaborations/requests/{id}/parts": {
@@ -13774,7 +14195,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 110 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `terms_signed` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 110 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `draft_answer_due` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -30022,6 +30443,86 @@
           },
           {
             "type": "object",
+            "description": "The other side of a request submitted a draft of a part: one\nnotification for the request, as with `terms_written`. The drafts are at\n`GET /collaborations/requests/{id}/parts`.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "draft_submitted"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The other side approved a draft of the caller, or did not answer in the\nagreed days, so the caller may publish it. One notification for the\nrequest.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "draft_approved"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The other side asked for changes to a draft of the caller. One\nnotification for the request.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "draft_changes_asked"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A draft waits for the answer of the caller, and a day from this\nnotification no answer is a yes. One notification for the request.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "draft_answer_due"
+                ]
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The hub looked and did not find the code of an organisation that the\ncaller owns at its website or in its DNS. Unless the code comes back,\nthe verification ends.",
             "required": [
               "organisation",
@@ -31377,6 +31878,28 @@
           "grave"
         ]
       },
+      "CollaborationAnswer": {
+        "type": "string",
+        "description": "The answer to a draft.",
+        "enum": [
+          "approved",
+          "approved_by_silence",
+          "changes"
+        ]
+      },
+      "CollaborationChangesInput": {
+        "type": "object",
+        "description": "The body of `POST /collaborations/requests/{id}/drafts/{draft}/changes`.",
+        "required": [
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "What to change: 1 to 500 characters."
+          }
+        }
+      },
       "CollaborationDraft": {
         "type": "object",
         "description": "A draft of a part.",
@@ -31386,14 +31909,40 @@
           "answer_by"
         ],
         "properties": {
+          "answer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CollaborationAnswer",
+                "description": "What the other side said. Null while the draft waits."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "answer_by": {
             "type": "integer",
             "format": "int64",
-            "description": "Until when the other side answers it."
+            "description": "Until when the other side answers it. Then its silence is a yes. The\nreminder comes at least a day before."
+          },
+          "answered_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it said so, in seconds since the Unix epoch."
           },
           "id": {
             "type": "string",
             "description": "The post id, 66 lowercase hex digits."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it would have changed. Null for any other answer, and once its\naccount is deleted."
           },
           "submitted_at": {
             "type": "integer",
@@ -31627,6 +32176,17 @@
             "format": "int64",
             "description": "When it expires if nobody answers."
           },
+          "figures": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequestFigures",
+                "description": "What the sender attached. Absent if that is nothing, and where the title\nis empty."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "type": "string",
             "description": "The id, 32 lowercase hex digits."
@@ -31675,6 +32235,17 @@
           "creation_key": {
             "type": "string",
             "description": "32 lowercase hex digits the client drew at random."
+          },
+          "figures": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequestFiguresInput",
+                "description": "The figures of the caller that go with the request. None without it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "title": {
             "type": "string",
@@ -33309,6 +33880,60 @@
             "description": "A key standing envelope (structure type 49 of\ndocs/protocol/directory.md), signed by the hub directory key, for\neach device key that signed one of the posts or their manifests, in\nascending order of\nkey id, each in base64url without padding. Each is at most 43200\nseconds old when the hub sends it."
           }
         }
+      },
+      "DirectoryPage": {
+        "type": "object",
+        "description": "A page of the directory.",
+        "required": [
+          "people"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass it as `cursor` for the next page. Null on the last one. It holds\nuntil the end of the next day, in UTC."
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryPerson"
+            },
+            "description": "The people, in the order of the day."
+          }
+        }
+      },
+      "DirectoryPerson": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/DirectoryWords",
+            "description": "What they say of themselves."
+          },
+          {
+            "type": "object",
+            "required": [
+              "account",
+              "band",
+              "reachable"
+            ],
+            "properties": {
+              "account": {
+                "type": "string",
+                "description": "The account, 32 lowercase hexadecimal digits."
+              },
+              "band": {
+                "$ref": "#/components/schemas/FollowerBand",
+                "description": "The band of their followers, taken once a month."
+              },
+              "reachable": {
+                "type": "boolean",
+                "description": "Whether the caller may send them a request, as\n`GET /collaborations/reach/{account}` answers. False for the caller."
+              }
+            }
+          }
+        ],
+        "description": "One person in the directory."
       },
       "DirectoryWords": {
         "type": "object",
@@ -38019,6 +38644,33 @@
         ],
         "description": "One post with its record, the directory answers that verify it, and what\na viewer plays its videos and sound from."
       },
+      "PostFigures": {
+        "type": "object",
+        "description": "How often one post was liked and viewed.",
+        "required": [
+          "post_id",
+          "likes",
+          "views"
+        ],
+        "properties": {
+          "likes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many accounts liked it.",
+            "minimum": 0
+          },
+          "post_id": {
+            "type": "string",
+            "description": "The post, 66 lowercase hex digits. Its author may have deleted it since."
+          },
+          "views": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How often it was viewed.",
+            "minimum": 0
+          }
+        }
+      },
       "PostPage": {
         "type": "object",
         "description": "One page of a creator's posts.",
@@ -39879,6 +40531,48 @@
             "type": "integer",
             "format": "int64",
             "description": "How many of these were manifestly unfounded and still count."
+          }
+        }
+      },
+      "RequestFigures": {
+        "type": "object",
+        "description": "The figures of the side that sent the request, as they were when it did. The\nhub wrote them.",
+        "required": [
+          "posts"
+        ],
+        "properties": {
+          "followers": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many accounts followed it. Absent if it did not attach that.",
+            "minimum": 0
+          },
+          "posts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PostFigures"
+            },
+            "description": "The posts it chose, in its order."
+          }
+        }
+      },
+      "RequestFiguresInput": {
+        "type": "object",
+        "description": "Which figures the caller attaches to a request.",
+        "properties": {
+          "followers": {
+            "type": "boolean",
+            "description": "Whether to attach how many accounts follow the caller."
+          },
+          "post_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Up to 3 posts of the caller that everyone reads, each once. How often\neach was liked and viewed goes with the request."
           }
         }
       },
