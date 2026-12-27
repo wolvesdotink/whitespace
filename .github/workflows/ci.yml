@@ -474,23 +474,6 @@ jobs:
         run: |
           cargo metadata --no-deps --format-version 1 |
             jq -r '.packages[].name | "[profile.release.package.\(.)]\nopt-level = 1"' >>"$HOME/.cargo/config.toml"
-      - name: Make the keys and pack the release
-        env:
-          WS_ROOTKEY: target/release/ws-rootkey
-        run: |
-          RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo" cargo build --release --locked -p ws-rootkey
-          deploy/keys.sh new "$RUNNER_TEMP/keys"
-          deploy/keys.sh certify "$RUNNER_TEMP/keys"
-          mkdir "$RUNNER_TEMP/release"
-          deploy/release.sh https://hub.example.org "$RUNNER_TEMP/keys/root/root.public" "$RUNNER_TEMP/release"
-      - name: Convert two videos with the ffmpeg of the release
-        run: |
-          # The flags of release.sh, so that less is built twice.
-          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo"
-          mkdir "$RUNNER_TEMP/packed"
-          tar -xzf "$RUNNER_TEMP"/release/*.tar.gz -C "$RUNNER_TEMP/packed" --strip-components=1
-          WS_FFMPEG="$RUNNER_TEMP/packed/bin/ffmpeg" cargo test --release --locked \
-            -p ws-transcode --test job -- --ignored
       - name: Read the Playwright version
         id: playwright
         working-directory: apps/mobile
@@ -503,19 +486,69 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
-      - name: Install the browser and its system libraries
-        working-directory: apps/mobile
+      - name: Restore the cached release-proof Docker image
+        id: prove_image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/whitespace-prove-image.tar.gz
+          key: whitespace-prove-image-${{ hashFiles('deploy/prove/Dockerfile') }}
+      # Start installing Playwright's OS packages in the background so they
+      # overlap the release build instead of adding 15 s after it.
+      - name: Make the keys, pack the release and install browser dependencies
+        shell: bash
         env:
+          WS_ROOTKEY: target/release/ws-rootkey
           CACHED: ${{ steps.browsers.outputs.cache-hit }}
         run: |
-          if [ "$CACHED" = "true" ]; then
-            pnpm exec playwright install-deps chromium-headless-shell
-          else
-            pnpm exec playwright install --with-deps chromium-headless-shell
+          (
+            cd apps/mobile
+            if [ "$CACHED" = "true" ]; then
+              pnpm exec playwright install-deps chromium-headless-shell
+            else
+              pnpm exec playwright install --with-deps chromium-headless-shell
+            fi
+          ) > "$RUNNER_TEMP/playwright-install.log" 2>&1 &
+          pw_pid=$!
+          RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo" cargo build --release --locked -p ws-rootkey
+          deploy/keys.sh new "$RUNNER_TEMP/keys"
+          deploy/keys.sh certify "$RUNNER_TEMP/keys"
+          mkdir "$RUNNER_TEMP/release"
+          deploy/release.sh https://hub.example.org "$RUNNER_TEMP/keys/root/root.public" "$RUNNER_TEMP/release"
+          if ! wait "$pw_pid"; then
+            cat "$RUNNER_TEMP/playwright-install.log"
+            exit 1
           fi
+      - name: Load or build the release-proof Docker image
+        shell: bash
+        env:
+          IMAGE_CACHED: ${{ steps.prove_image.outputs.cache-hit }}
+        run: |
+          if [ "$IMAGE_CACHED" = "true" ] && [ -s "$RUNNER_TEMP/whitespace-prove-image.tar.gz" ]; then
+            gzip -dc "$RUNNER_TEMP/whitespace-prove-image.tar.gz" | docker load
+          else
+            docker build -q -t whitespace-prove deploy/prove
+            if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+              docker save whitespace-prove | gzip -1 > "$RUNNER_TEMP/whitespace-prove-image.tar.gz"
+            fi
+          fi
+      - name: Save the release-proof Docker image cache on main
+        if: github.ref == 'refs/heads/main' && steps.prove_image.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/whitespace-prove-image.tar.gz
+          key: whitespace-prove-image-${{ hashFiles('deploy/prove/Dockerfile') }}
+      - name: Convert two videos with the ffmpeg of the release
+        run: |
+          # The flags of release.sh, so that less is built twice.
+          export RUSTFLAGS="--remap-path-prefix=$HOME/.cargo=/cargo"
+          mkdir "$RUNNER_TEMP/packed"
+          tar -xzf "$RUNNER_TEMP"/release/*.tar.gz -C "$RUNNER_TEMP/packed" --strip-components=1
+          WS_FFMPEG="$RUNNER_TEMP/packed/bin/ffmpeg" cargo test --release --locked \
+            -p ws-transcode --test job -- --ignored
       - name: Install it, use it, lose it and restore it
         env:
           WS_ROOTKEY: ${{ github.workspace }}/target/release/ws-rootkey
+          PROVE_PREBUILT_IMAGE: "1"
         run: deploy/prove/run.sh "$RUNNER_TEMP"/release/*.tar.gz "$RUNNER_TEMP/keys"
 
   js:

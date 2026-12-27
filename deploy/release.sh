@@ -39,8 +39,20 @@ cp "$ffmpeg/ffmpeg-licence.txt" "$to/"
 EXPO_PUBLIC_HUB_ROOT_KEY=$(basenc --base64url -w0 "$root" | tr -d =)
 export EXPO_PUBLIC_HUB_ROOT_KEY EXPO_PUBLIC_HUB_URL=$hub EXPO_PUBLIC_VERSION=$version EXPO_NO_TELEMETRY=1 CI=1
 # --clear: Metro's cache does not know that an EXPO_PUBLIC_ value changed.
-${CARGO:-} pnpm --filter @whitespace/mobile exec expo export --platform web --clear --output-dir "$to/app"
-${CARGO:-} pnpm --filter @whitespace/admin exec expo export --platform web --clear --output-dir "$to/admin"
+# When CARGO is unset, export both web apps in parallel with isolated TMPDIRs
+# so Metro caches do not collide.
+if [ -n "${CARGO:-}" ]; then
+  ${CARGO} pnpm --filter @whitespace/mobile exec expo export --platform web --clear --output-dir "$to/app"
+  ${CARGO} pnpm --filter @whitespace/admin exec expo export --platform web --clear --output-dir "$to/admin"
+else
+  mkdir -p "$stage/tmp-app" "$stage/tmp-admin"
+  TMPDIR="$stage/tmp-app" pnpm --filter @whitespace/mobile exec expo export --platform web --clear --output-dir "$to/app" &
+  mobile_export=$!
+  TMPDIR="$stage/tmp-admin" pnpm --filter @whitespace/admin exec expo export --platform web --clear --output-dir "$to/admin" &
+  admin_export=$!
+  wait "$mobile_export"
+  wait "$admin_export"
+fi
 node apps/admin/scripts/policy.js "$to/admin"
 for app in app admin; do
   grep -rqF "$EXPO_PUBLIC_HUB_ROOT_KEY" "$to/$app/_expo" || { echo "the $app export does not hold the hub's root key" >&2; exit 1; }

@@ -65,7 +65,9 @@ seen() {
 }
 
 clean
-docker build -q -t whitespace-prove . >/dev/null
+if [ "${PROVE_PREBUILT_IMAGE:-}" != "1" ] || ! docker image inspect whitespace-prove >/dev/null 2>&1; then
+  docker build -q -t whitespace-prove . >/dev/null
+fi
 docker network create --subnet "$net.0/24" whitespace-prove >/dev/null
 server box 4 --device /dev/loop-control --device-cgroup-rule 'b 7:* rwm'
 on box sh -c 'useradd -m -d /box example && mkdir -p /run/sshd /box/.ssh && ssh-keygen -A && /usr/sbin/sshd -p 23' >/dev/null
@@ -85,7 +87,7 @@ if os.fork() == 0: h.HTTPServer(("", 8000), H).serve_forever()' 2>/dev/null
 # The mailbox for authorities. A mail's time of arrival is that of its file.
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=mail.example.org -addext subjectAltName=DNS:mail.example.org \
   -keyout "$work/mail.key" -out "$work/mail.crt" 2>/dev/null
-cat "$work"/mail.{key,crt} | on box sh -c 'cat >/etc/ssl/mail.pem; export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -qy --no-install-recommends dovecot-imapd' >/dev/null 2>&1
+cat "$work"/mail.{key,crt} | on box sh -c 'cat >/etc/ssl/mail.pem; if ! command -v dovecot >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -qy --no-install-recommends dovecot-imapd; fi' >/dev/null 2>&1
 on box sh -c 'cat >/etc/dovecot/dovecot.conf; mkdir -p /box/mail/cur /box/mail/.Junk/cur /box/mail/.Done/cur; chown -R example: /box/mail; systemctl restart dovecot' <<'EOF'
 dovecot_config_version = 2.4.0
 dovecot_storage_version = 2.4.0
