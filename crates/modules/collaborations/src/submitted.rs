@@ -81,6 +81,15 @@ impl Submitted {
         named.map_err(|_| Failure::Internal("a checked draft does not parse"))
     }
 
+    /// Whether it carries the paid-partnership label.
+    pub(crate) fn is_labelled(&self) -> Result<bool, Failure> {
+        let labelled = match self {
+            Self::Post(post) => post.read_stored().map(|post| post.paid_partnership()),
+            Self::Story(story, _) => story.read_stored().map(|story| story.paid_partnership()),
+        };
+        labelled.map_err(|_| Failure::Internal("a checked draft does not parse"))
+    }
+
     /// Asks the module that would publish it, for the caller of `signed`.
     /// Returns the reading of the hub clock at which it passed, or `None` if
     /// that module published it before.

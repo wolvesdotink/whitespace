@@ -437,6 +437,8 @@ pub fn state(
         .with_post_drafts(ws_posts::DraftChecks)
         .with_story_drafts(ws_stories::DraftChecks)
         .with_collaboration_drafts(ws_collaborations::DraftRecords)
+        .with_extension(ws_app::agreements())
+        .with_extension(ws_app::parts_money())
         .with_pages(ws_projects::ProjectPages(Box::new(ws_organisations::Roles)))
         .with_published_projects(ws_projects::PlaceRecords)
         .with_account_exports(registry.account_exports())

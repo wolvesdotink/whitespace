@@ -255,6 +255,16 @@ impl CollaborationRequests for Others {
                 .unwrap_or_default(),
         )
     }
+
+    fn offered_threads<'a>(
+        &'a self,
+        _: &'a AppState,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+        _: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<([u8; 16], AccountId)>> {
+        not_asked()
+    }
 }
 
 impl KeyDirectory for Others {

@@ -1641,7 +1641,7 @@
             }
           },
           "422": {
-            "description": "`not_reachable`, `last_day_passed`. `video_too_long`: the video of a story plays for more than 60 seconds. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.",
+            "description": "`not_reachable`, `last_day_passed`. `missing_partnership_label`: the part has a price, and the draft lacks the paid-partnership label. `video_too_long`: the video of a story plays for more than 60 seconds. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2204,7 +2204,7 @@
           "collaborations"
         ],
         "summary": "Sign the newest version of the terms.",
-        "description": "The signature holds once the hub has it, and nobody takes it back. A new\nversion keeps the other side from signing this one. The version holds once\nboth sides signed it. The first one that holds creates the project, private\nand with its title as the name: the side that the terms name owns it, and the\nother is an admin.",
+        "description": "The signature holds once the hub has it, and nobody takes it back. A new\nversion keeps the other side from signing this one. The version holds once\nboth sides signed it. The first one that holds creates the project, private\nand with its title as the name: the side that the terms name owns it, and the\nother is an admin. The money of a paid part that the version leaves out goes\nback to whoever paid.",
         "operationId": "sign_collaboration_terms",
         "parameters": [
           {
@@ -2268,7 +2268,7 @@
             }
           },
           "403": {
-            "description": "`wrong_signer`: the key is no device key of the caller, or was revoked. `bad_signature`, `wrong_account`.",
+            "description": "`wrong_signer`: the key is no device key of the caller, or was revoked. `bad_signature`, `wrong_account`, `paid_work_closed`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2288,7 +2288,7 @@
             }
           },
           "409": {
-            "description": "`terms_changed`, `page_not_public`, `request_removed`.",
+            "description": "`terms_changed`, `page_not_public`, `request_removed`, `price_fixed`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2531,6 +2531,16 @@
               }
             }
           },
+          "403": {
+            "description": "`paid_work_closed`: the hub takes no prices.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "404": {
             "description": "`request_not_found`, `organisation_not_found`.",
             "content": {
@@ -2542,7 +2552,7 @@
             }
           },
           "409": {
-            "description": "`terms_changed`, `version_limit_reached`, `request_removed`.",
+            "description": "`terms_changed`, `version_limit_reached`, `request_removed`, `page_not_public`, `price_fixed`: a part that is paid or has a draft has another price.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14532,7 +14542,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 110 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `draft_answer_due` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `draft_answer_due` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -31135,6 +31145,33 @@
           },
           {
             "type": "object",
+            "description": "An organisation added the caller to the message thread of a request, and\nthe caller hides being its member. So they belong to the thread only once\nthey say so at\n`PUT /collaborations/requests/{id}/thread/people/{account}`. Nobody else\nis told.",
+            "required": [
+              "request",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "thread_offered"
+                ]
+              },
+              "organisation": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The organisation's id, 32 lowercase hex digits. Absent in the account\nexport."
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The hub looked and did not find the code of an organisation that the\ncaller owns at its website or in its DNS. Unless the code comes back,\nthe verification ends.",
             "required": [
               "organisation",
@@ -32740,6 +32777,15 @@
             "description": "The last day on which it goes live, in days since 1970-01-01, in UTC. It\nhas not passed and is at most 366 days ahead, unless the version that\nholds has the same part.",
             "minimum": 0
           },
+          "price": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "What the side in `payer` pays for it, in euro cents, 1000 to 200000.\nAbsent without a price. A part that is paid or has a draft keeps the\nprice that the version that holds has.",
+            "minimum": 0
+          },
           "shows": {
             "type": "string",
             "description": "What it shows, 1 to 500 grapheme clusters."
@@ -33086,6 +33132,17 @@
               "$ref": "#/components/schemas/CollaborationPartInput"
             },
             "description": "1 to 10 parts."
+          },
+          "payer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CollaborationSide",
+                "description": "The side that pays for the parts with a price, an organisation, which\ndelivers none of them. Absent if no part has a price. The hub writes the\ncommission beside the prices: that of the version that holds if it has\nprices, otherwise its rate of now."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "public_days": {
             "type": "integer",

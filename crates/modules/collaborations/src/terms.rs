@@ -16,7 +16,9 @@ use ws_protocol::post::{DirectoryAnswers, KeyStatus};
 use ws_protocol::terms::{Side, SignedTerms, Terms, TermsFields};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
+use crate::drafts::PartKey;
 use crate::error::{Code, Failure, unverified};
+use crate::prices;
 use crate::store::{ACCEPTED, Others, id, not_found, page_not_public, reading, tell};
 
 /// How many versions the terms of one request have at most.
@@ -204,7 +206,16 @@ impl<'a> Party<'a> {
     /// too far ahead. A part of the version that holds may stay as it is: it
     /// may be done. The owner stays as it is too, because the project is there,
     /// and its owner hands it over in the projects module.
-    async fn check_changes(&mut self, terms: &Terms, now: UnixTime) -> Result<(), Failure> {
+    ///
+    /// Prices need a hub that is open for paid work, and an organisation that
+    /// pays. The page of every organisation is public then, as for a payment.
+    /// Returns the parts with a price that go once `terms` hold.
+    async fn check_changes(
+        &mut self,
+        state: &AppState,
+        terms: &Terms,
+        now: UnixTime,
+    ) -> Result<Vec<PartKey>, Failure> {
         let held = self.held().await?.map(|(_, terms)| terms);
         let owner = terms.fields().owner;
         if held
@@ -229,7 +240,17 @@ impl<'a> Party<'a> {
                 return Err(invalid_terms("A last day is at most 366 days ahead."));
             }
         }
-        Ok(())
+        if let Some(payment) = terms.fields().payment {
+            prices::open(state)?;
+            if !self.organisations.contains(&terms.account(payment.payer)) {
+                return Err(invalid_terms("Only an organisation pays for a part."));
+            }
+            self.check_pages(state).await?;
+        }
+        match held {
+            Some(held) => prices::leaving(state, &mut self.tx, &self.request, &held, terms).await,
+            None => Ok(Vec::new()),
+        }
     }
 
     /// Makes the project once both sides signed `terms`, unless an earlier
@@ -268,7 +289,7 @@ impl<'a> Party<'a> {
     }
 
     /// Refuses a side that is an organisation whose page is not public: such a
-    /// one owns and joins no project.
+    /// one owns and joins no project, and neither pays nor is paid.
     async fn check_pages(&mut self, state: &AppState) -> Result<(), Failure> {
         let public = public_organisations(state, &mut self.tx, &self.organisations).await?;
         let other = other_side(&self.sides, self.side);
@@ -329,8 +350,9 @@ pub(crate) fn changed() -> Failure {
 
 /// A side writes the version `fields.number` with `note`: the one after the
 /// newest it read, so that nobody replaces words they have not seen. The
-/// sides in `fields` count for nothing, those of the request do. Returns
-/// whether the version is new. A repeat with the same words finds it.
+/// sides and the commission in `fields` count for nothing, those of the request
+/// and of the hub do. Returns whether the version is new. A repeat with the
+/// same words finds it.
 pub(crate) async fn write(
     state: &AppState,
     signed: &SignedRequest,
@@ -339,9 +361,14 @@ pub(crate) async fn write(
 ) -> Result<bool, Failure> {
     let mut party = Party::begin(state, signed, &fields.request).await?;
     fields.sides = party.sides;
+    if let Some(payment) = &mut fields.payment {
+        let held = party.held().await?.map(|(_, terms)| terms);
+        let rate = prices::commission(state, &mut party.tx, held.as_ref());
+        payment.commission_rate = rate.await?;
+    }
     let new = fields.number;
     let terms = Terms::new(fields)
-        .map_err(|_| invalid_terms("The number counts from 1, and terms have 1 to 10 parts, each of which says what it shows."))?;
+        .map_err(|_| invalid_terms("The number counts from 1, and terms have 1 to 10 parts, each of which says what it shows. One side pays, and delivers no part with a price."))?;
     terms.check_agreeable().map_err(|_| {
         invalid_terms("A number is out of its range, or a text is too long or oddly spaced.")
     })?;
@@ -373,7 +400,7 @@ pub(crate) async fn write(
         ));
     }
     let now = party.directory.peek_hub_clock(&mut party.tx).await?;
-    party.check_changes(&terms, now).await?;
+    party.check_changes(state, &terms, now).await?;
     sqlx::query(
         "INSERT INTO collaborations.terms (request, number, side, note, terms)
          VALUES ($1, $2, $3, $4, $5)",
@@ -393,7 +420,8 @@ pub(crate) async fn write(
 /// with the account of the signed request as the person and the hub clock as
 /// the receipt. A side that signed a version already finds that, also when a
 /// newer one came since. The second signature under the first terms that hold
-/// makes the project.
+/// makes the project, and one under later terms gives back the money of a paid
+/// part that they leave out.
 pub(crate) async fn sign(
     state: &AppState,
     signed: &SignedRequest,
@@ -430,7 +458,7 @@ pub(crate) async fn sign(
     if number != party.newest().await? {
         return Err(changed());
     }
-    party.check_changes(&terms, received_at).await?;
+    let gone = party.check_changes(state, &terms, received_at).await?;
     let stamp = i64::try_from(received_at.as_secs());
     sqlx::query(
         "INSERT INTO collaborations.signatures
@@ -446,6 +474,9 @@ pub(crate) async fn sign(
     .execute(&mut *party.tx)
     .await?;
     party.found_project(state, &terms).await?;
+    if !gone.is_empty() && party.held().await?.is_some_and(|(held, _)| held == number) {
+        prices::give_back(state, &mut party.tx, request, &gone).await?;
+    }
     let clock = party.directory;
     clock.hub_clock_at_least(&mut party.tx, received_at).await?;
     party.commit(CollaborationChange::Signed).await

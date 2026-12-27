@@ -6,8 +6,11 @@ import type {
   CollaborationRequest,
   CollaborationsApi,
   CollaborationThread,
+  DraftRead,
   EndedRequest,
   OwnCollaborationsApi,
+  PartDraft,
+  PartsStand,
   RequestList,
   RequestsFrom,
 } from "../collaborations/api";
@@ -30,6 +33,14 @@ export type StoredRequests = Lists & {
 /** With the members who hide that they are one. */
 type Threads = Record<string, CollaborationThread & { hidden?: readonly string[] }>;
 
+/** What stands under each accepted request, by its id. */
+type Accepted = {
+  readonly terms: Map<string, TermsRead>;
+  readonly parts: ReadonlyMap<string, PartsStand>;
+  /** What each draft shows, by its id. */
+  readonly drafts: ReadonlyMap<string, DraftRead>;
+};
+
 type Hub = {
   /** The own account. */
   readonly own: string;
@@ -46,7 +57,7 @@ type Hub = {
 /** A request for an organisation is recorded with ` for <its id>` behind it. */
 export function memoryCollaborations(
   stored: StoredRequests,
-  terms: Map<string, TermsRead>,
+  accepted: Accepted,
   hub: Hub,
 ): OwnCollaborationsApi {
   const { threads = {} } = stored;
@@ -59,7 +70,7 @@ export function memoryCollaborations(
     return { ok: true, value: null } as const;
   };
   const own: OwnCollaborationsApi = {
-    ...memorySide(stored, terms, threads, hub),
+    ...memorySide(stored, accepted, threads, hub),
     readDirectory: async (wanted, cursor) => {
       const named = Object.entries(wanted).filter(([, value]) => value !== null);
       const query = named.map(([name, value]) => ` ${name}=${value}`).join("");
@@ -83,7 +94,7 @@ export function memoryCollaborations(
       if (organisation === null) return own;
       const push = (request: string) => hub.requests.push(`${request} for ${organisation}`);
       const lists = stored.organisations?.[organisation] ?? { received: [], sent: [] };
-      return memorySide(lists, terms, threads, { ...hub, requests: { push } });
+      return memorySide(lists, accepted, threads, { ...hub, requests: { push } });
     },
   };
   return own;
@@ -91,7 +102,7 @@ export function memoryCollaborations(
 
 function memorySide(
   lists: Lists,
-  terms: Map<string, TermsRead>,
+  { terms, parts, drafts }: Accepted,
   threads: Threads,
   hub: Hub,
 ): CollaborationsApi {
@@ -107,6 +118,12 @@ function memorySide(
     if (answer?.ok === false && answer.problem.kind !== "unreachable") return answer;
     apply();
     return answer ?? { ok: true, value: null };
+  };
+  /** Changes what the hub says of the draft `id`. */
+  const stand = (id: string, change: Partial<PartDraft>) => {
+    for (const { parts: all } of parts.values())
+      for (const part of all)
+        part.drafts = part.drafts.map((one) => (one.id === id ? { ...one, ...change } : one));
   };
   return {
     readRequestsFrom: async () => {
@@ -237,6 +254,41 @@ function memorySide(
         threads[request] = { ...thread, people, waiting, open };
       });
     },
+    readParts: async (request) => {
+      hub.requests.push(`GET /collaborations/requests/${request}/parts`);
+      const none = { holds: terms.get(request)?.holds ?? null, parts: [] };
+      const stand = structuredClone(parts.get(request) ?? none);
+      return (await hub.queued<PartsStand>("readParts")) ?? { ok: true, value: stand };
+    },
+    readDraft: async ({ request, draft, author }) => {
+      hub.requests.push(`GET /collaborations/requests/${request}/drafts/${draft} by ${author}`);
+      const read = drafts.get(draft);
+      const gone = { kind: "collaboration", code: "draft_not_found" } as const;
+      return (
+        (await hub.queued<DraftRead>("readDraft")) ??
+        (read === undefined ? { ok: false, problem: gone } : { ok: true, value: read })
+      );
+    },
+    approveDraft: (request, draft) =>
+      write(
+        "approveDraft",
+        `POST /collaborations/requests/${request}/drafts/${draft}/approval`,
+        () => stand(draft, { answer: "approved", answered_at: 1_800_000_000 }),
+      ),
+    askForChanges: (request, draft, note) =>
+      write(
+        "askForChanges",
+        `POST /collaborations/requests/${request}/drafts/${draft}/changes ${note}`,
+        () => stand(draft, { answer: "changes", answered_at: 1_800_000_000, note }),
+      ),
+    publishDraft: (_, draft) =>
+      write(
+        "publishDraft",
+        draft.kind === "text"
+          ? `PUT /posts/${draft.id} ${draft.envelope}`
+          : `PUT /stories/ as ${draft.id}`,
+        () => stand(draft.id, { live_at: 1_800_000_000 }),
+      ),
     answerRequest: (id, answer) =>
       write("answerRequest", `POST /collaborations/requests/${id}/${answer}`, () => {
         const state = answer === "accept" ? "accepted" : "declined";

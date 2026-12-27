@@ -262,7 +262,7 @@ What is in a member's account at the provider already goes to their bank as alwa
 
 ## A part of a collaboration
 
-An organisation pays for a part of terms that two sides signed, and the money waits on the platform's balance until the part is done ([decision 0011](../../../docs/decisions/0011-collaborations.md), sections 4 to 8). The charge, the release and the return are built. **Nothing says yet that a part is live or done,** because the collaborations module has no parts. So no hub may take any: `POST /payments/parts` answers `paid_work_closed` without `PaidWorkOpen` and `Agreements` in the `AppState`, and no hub installs either.
+An organisation pays for a part of terms that two sides signed, and the money waits on the platform's balance until the part is done ([decision 0011](../../../docs/decisions/0011-collaborations.md), sections 4 to 8). The charge, the release and the return are built. The collaborations module holds the terms, and gives the money back when both sides sign a paid part away. **Nothing says yet that a part is live or done.** So no hub may take any: `POST /payments/parts` answers `paid_work_closed` without `PaidWorkOpen` in the `AppState`, which no hub installs.
 
 **What the module knows of the terms** it asks through `ws_core::AgreedParts`: who delivers, the price, the commission and a key that names the part, the same in each version of the terms. The client names the version and the place of the part in it, so nobody pays another price than the one they read. Rejected: the collaborations module calls this one. The hub stores a payment, asks the provider outside a transaction and stores the session, and that order would then stand in two modules.
 
@@ -272,7 +272,7 @@ An organisation pays for a part of terms that two sides signed, and the money wa
 
 **The commission** is the one in the signed terms, which `payments.parts` keeps. Rejected: the rate on the day of the charge, which could differ from what both sides signed.
 
-**Where the money goes** follows from the `stage` of the part. The collaborations module moves it with `move_part`, in the transaction in which it decides, and the ledger draws the consequences under the payment's lock. Days count from the charge, whatever `due_at` says.
+**Where the money goes** follows from the `stage` of the part. The collaborations module moves it through `ws_core::PartMoney`, which `PartPayments` implements with `move_part`, in the transaction in which it decides, and the ledger draws the consequences under the payment's lock. Days count from the charge, whatever `due_at` says.
 
 | `stage` | The money | Goes back by itself |
 |---|---|---|

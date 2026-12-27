@@ -3,6 +3,7 @@
 use axum::http::StatusCode;
 use ws_core::RefusalCode;
 use ws_protocol::Error;
+use ws_protocol::post::PublishCode;
 
 /// Everything a route can fail with.
 pub(crate) type Failure = ws_core::Failure<Code>;
@@ -76,6 +77,9 @@ pub enum Code {
     NoRoundsLeft,
     /// `part_live`: the part is live, so it takes no more drafts.
     PartLive,
+    /// `missing_partnership_label`: a draft of a part with a price lacks the
+    /// paid-partnership label.
+    MissingPartnershipLabel,
     /// `draft_used`: the draft is public already, or another part has it.
     DraftUsed,
     /// `page_not_public`: the organisation the caller acts for has no public
@@ -86,6 +90,11 @@ pub enum Code {
     NotAMember,
     /// `thread_people_limit_reached`: the organisation named 20 members.
     ThreadPeopleLimitReached,
+    /// `paid_work_closed`: the hub takes no terms with a price.
+    PaidWorkClosed,
+    /// `price_fixed`: a part that is paid or has a draft would get another
+    /// price.
+    PriceFixed,
     /// The code of section 8 of `docs/protocol/collaborations.md` for a
     /// signature that does not verify.
     Unverified(Error),
@@ -126,10 +135,13 @@ impl RefusalCode for Code {
             Self::DraftChanged => "draft_changed",
             Self::NoRoundsLeft => "no_rounds_left",
             Self::PartLive => "part_live",
+            Self::MissingPartnershipLabel => PublishCode::MissingPartnershipLabel.code(),
             Self::DraftUsed => "draft_used",
             Self::PageNotPublic => "page_not_public",
             Self::NotAMember => "not_a_member",
             Self::ThreadPeopleLimitReached => "thread_people_limit_reached",
+            Self::PaidWorkClosed => "paid_work_closed",
+            Self::PriceFixed => "price_fixed",
             Self::Unverified(error) => error.code(),
         }
     }
@@ -157,15 +169,18 @@ impl RefusalCode for Code {
             | Self::PartLive
             | Self::DraftUsed
             | Self::ThreadPeopleLimitReached
+            | Self::PriceFixed
             | Self::PageNotPublic => StatusCode::CONFLICT,
             Self::RequestNotFound
             | Self::PartNotFound
             | Self::DraftNotFound
             | Self::PostNotFound => StatusCode::NOT_FOUND,
+            Self::PaidWorkClosed => StatusCode::FORBIDDEN,
             Self::AccountDeleted => StatusCode::GONE,
-            Self::NotReachable | Self::LastDayPassed | Self::NotAMember => {
-                StatusCode::UNPROCESSABLE_ENTITY
-            }
+            Self::NotReachable
+            | Self::LastDayPassed
+            | Self::MissingPartnershipLabel
+            | Self::NotAMember => StatusCode::UNPROCESSABLE_ENTITY,
             // As in the comments module: bytes that do not parse are 400, a
             // signer or a signature that does not hold up is 403.
             Self::Unverified(error) => match error {

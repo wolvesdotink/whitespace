@@ -748,7 +748,7 @@ Before it publishes a post, the hub MUST, in this order:
    - an audio block: a viewer can play the recording, and the block states its duration, `duration_mismatch`. A cover can have any shape.
 
    A viewer can play a video or a recording when the hub's scan accepted it and the hub signed a derivation of it for this manifest. If the hub refused the file or delisted it, the code is `media_refused`: no post with it is ever published. In every other case, and for an image the hub holds no pixel size of, it is `media_not_scanned`: the author's device registers the manifest again, whose answer says what is missing or waits for the scan, and then sends the same post. A delisted image gets this code too, and there registering again does not help: a client whose registration succeeded and whose post gets the same answer stops.
-7. For a post that a collaboration names as its deliverable, the paid-partnership label: `missing_partnership_label` (section 13).
+7. For a post that is the draft of a part of a collaboration: `draft_not_approved` unless the other side approved it and the terms still agree on it (section 13).
 
 The hub refuses unsupported blocks because it cannot check what it does not know: it scans media and text before publication, and it would publish content it never looked at. Once a hub can check a block type, it accepts it.
 
@@ -872,7 +872,7 @@ Who may set it: only the creator, by signing. The creator SHOULD set it for any 
 
 What the hub does:
 
-- For a post that a collaboration names as its deliverable, the hub refuses to publish without the label, with `missing_partnership_label`.
+- For the part of a collaboration that has a price, the hub takes no draft without the label: `missing_partnership_label`, when the draft is submitted. So nobody approves a post that lacks it. If the two sides agree on a price for a part after such a draft was approved, that approval counts no more, and publishing the post answers `draft_not_approved`. A part without a price needs no label, and its creator can set it. The same holds for a story.
 - The brand's name next to the label comes from the hub's collaboration record. It is hub data. Without a record, the viewer shows the label without a brand.
 - The hub marks a post that a moderator found to be an undisclosed advertisement, by a decision `marked_as_ad` ([moderation](moderation.md), section 4). That mark is hub data beside the post, `"marked_as_ad": true` in every read of it, and the viewer MUST show it as the platform's, not as the creator's label. A post with the signed label never gets it. The creator cannot add the label to a published post. They publish it again with the label, under a new id, and delete the first. The same holds for a story.
 - The app localises the label's text per country (plan, "Advertising labels"). The post carries only the flag.
@@ -1014,7 +1014,7 @@ The hub refuses a post that verified with these codes, in the `code` member of a
 | `duration_mismatch` | a video or a recording that plays for another time than its block states |
 | `unsupported_ratio` | a video narrower than 9:16 or wider than 16:9 |
 | `poster_missing` | a video block without a poster |
-| `missing_partnership_label` | a collaboration deliverable without the label |
+| `missing_partnership_label` | the draft of a part with a price, a post or a story, without the label. The answer to the draft, not to a publication |
 
 The hub also refuses a post with the verification codes of section 18.1. The hub also refuses a post with `wrong_signer` when its receipt time is at or after the key's recorded revocation time.
 

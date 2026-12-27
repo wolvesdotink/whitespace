@@ -562,6 +562,18 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "collaborations.terms.title" }) }}
         />
         <Stack.Screen
+          name="request-parts/[request]"
+          options={{ title: intl.formatMessage({ id: "collaborations.parts.title" }) }}
+        />
+        <Stack.Screen
+          name="new-draft/[request]"
+          options={{ title: intl.formatMessage({ id: "collaborations.draft.title" }) }}
+        />
+        <Stack.Screen
+          name="request-draft/[request]"
+          options={{ title: intl.formatMessage({ id: "collaborations.draft.title" }) }}
+        />
+        <Stack.Screen
           name="report/request/[request]"
           options={{ title: intl.formatMessage({ id: "report.requestTitle" }) }}
         />

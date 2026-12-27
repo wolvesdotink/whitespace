@@ -37,6 +37,7 @@ mod export;
 mod figures;
 mod moderation;
 mod parts;
+mod prices;
 mod routes;
 mod store;
 mod submitted;
@@ -61,6 +62,7 @@ pub use drafts_routes::{
 pub use error::Code;
 pub use figures::{PostFigures, RequestFigures, RequestFiguresInput};
 pub use moderation::RequestRecords;
+pub use prices::SignedParts;
 pub use routes::{
     CollaborationReach, CollaborationRequest, CollaborationRequestInput, CollaborationRequestPage,
     EndedCollaborationRequest, EndedCollaborationRequestPage, RequestsFromSetting,

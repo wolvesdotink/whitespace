@@ -3,9 +3,9 @@
 // and the hub name the block at fault, counted from 0, or the originals by
 // content id; the composer's blocks are its recording, its photos in order, then the text.
 
-import type { MediaStoryRefusalCode } from "@whitespace/crypto";
+import type { MediaStoryRefusalCode, RetryReason } from "@whitespace/crypto";
 import type { RecordingRefusal } from "../recordings/prepare";
-import type { PostTextCode, Problem } from "../session/problems";
+import { collaborationRefusal, type PostTextCode, type Problem } from "../session/problems";
 
 /** Why the hub did not take a photo of the post, in words a person can act on. */
 export type PhotoFault =
@@ -128,7 +128,7 @@ export function placeOf(
   }
   const fault = PHOTO_FAULTS[code];
   if (fault !== undefined && photo !== undefined) return { at: "photo", photo: photo.key, fault };
-  return { at: "screen", problem: { kind: "unexpected" } };
+  return { at: "screen", problem: collaborationRefusal(code) ?? { kind: "unexpected" } };
 }
 
 /**
@@ -161,4 +161,24 @@ export function problemOfMediaStory(
   return placed.at === "photo"
     ? { kind: "story_photo", fault: placed.fault }
     : { kind: "unexpected" };
+}
+
+/** Why something is not published yet, where nothing tries again by itself. */
+export function problemOfRetry(reason: RetryReason): Problem {
+  switch (reason) {
+    case "network":
+      return { kind: "unreachable" };
+    case "rate_limited":
+      return { kind: "rate_limited" };
+    case "node_off":
+    case "node_full":
+    case "node_slow":
+      return { kind: "node_unreachable" };
+    case "unavailable":
+    case "upload_running":
+    case "scan_pending":
+    case "unexpected":
+    case "in_flight":
+      return { kind: "server" };
+  }
 }

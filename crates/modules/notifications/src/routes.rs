@@ -355,6 +355,19 @@ pub enum About {
         /// The request's id, 32 lowercase hex digits.
         request: String,
     },
+    /// An organisation added the caller to the message thread of a request, and
+    /// the caller hides being its member. So they belong to the thread only once
+    /// they say so at
+    /// `PUT /collaborations/requests/{id}/thread/people/{account}`. Nobody else
+    /// is told.
+    ThreadOffered {
+        /// The request's id, 32 lowercase hex digits.
+        request: String,
+        /// The organisation's id, 32 lowercase hex digits. Absent in the account
+        /// export.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        organisation: Option<String>,
+    },
     /// The hub looked and did not find the code of an organisation that the
     /// caller owns at its website or in its DNS. Unless the code comes back,
     /// the verification ends.
@@ -550,6 +563,12 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::DraftAnswerDue(request) => About::DraftAnswerDue {
             request: hex(&request),
         },
+        Subject::ThreadOffered(request) => About::ThreadOffered {
+            request: hex(&request),
+            organisation: (known.offered.iter())
+                .find(|(id, _)| *id == request)
+                .map(|(_, organisation)| hex(organisation.as_bytes())),
+        },
         Subject::WebsiteUnproven(organisation) => About::WebsiteUnproven {
             organisation: hex(&organisation),
         },
@@ -597,7 +616,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// they are an editor, an admin or an owner. Everybody who may read it reads
 /// the same list, and the hub does not record who did.
 ///
-/// Newest first, 110 a page: what was done to the caller or decided about
+/// Newest first, 125 a page: what was done to the caller or decided about
 /// them, each a pointer to where they read it. The kinds are
 /// `post_removed`, `report_decided`, `comment_removed`,
 /// `complaint_decided`, `story_removed`, `profile_removed`,

@@ -26,7 +26,7 @@ import { dateOf } from "../statements/sentences";
 import { ActsFor, nameOfOwn } from "./ActsFor";
 import type { TermsInput } from "./api";
 import { sidesOf } from "./requests";
-import { reportRequestHref, requestsPath, threadHref } from "./routes";
+import { partsPath, reportRequestHref, requestsPath, threadHref } from "./routes";
 import { TermsForm } from "./TermsForm";
 import { saysTheSame, TermsText, type Who } from "./TermsText";
 import { draftOf, type TermsDraft } from "./termsDraft";
@@ -34,7 +34,7 @@ import { draftOf, type TermsDraft } from "./termsDraft";
 const SIDES: readonly TermsSide[] = ["first", "second"];
 const otherSide = (side: TermsSide): TermsSide => (side === "first" ? "second" : "first");
 
-type Shown = TermsRead & {
+export type Shown = TermsRead & {
   /**
    * The other side: by the terms themselves, or by the list that led here
    * while nobody wrote any. `null` if neither is there.
@@ -48,7 +48,8 @@ type Shown = TermsRead & {
   readonly title: string;
 };
 
-async function readShown(
+/** Reads the terms of `request` and what names whoever stands in them. */
+export async function readShown(
   api: AccountApi,
   request: string,
   organisation: string | null,
@@ -227,6 +228,12 @@ export function TermsScreen({
           disabled={change.busy}
         />
       )}
+      {holds !== null && (
+        <PillButton
+          label={intl.formatMessage({ id: "collaborations.parts.open" })}
+          {...linkTo(partsPath(request, organisation))}
+        />
+      )}
       {MESSAGES_OFFERED && (
         <PillButton
           label={intl.formatMessage({ id: "collaborations.thread.title" })}
@@ -254,7 +261,7 @@ export function TermsScreen({
 }
 
 /** Names the sides for the reader, the other one with `nobody` if it has no profile. */
-function whoOf({ side, other }: Shown, intl: IntlShape, nobody: MessageId): Who {
+export function whoOf({ side, other }: Shown, intl: IntlShape, nobody: MessageId): Who {
   return (of) => {
     if (of === side) return null;
     if (other?.page?.name != null) return organisationLine(other.page.name, intl);

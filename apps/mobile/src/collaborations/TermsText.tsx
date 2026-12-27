@@ -162,16 +162,37 @@ export function TermsText({
 }
 
 function PartPanel({
-  part: { kind, by, lastDay, shows, price },
+  part,
   payment,
   who,
   isNew = false,
 }: {
   part: TermsPart;
-  /** Who pays by the version that has the part. */
   payment: CollaborationTerms["payment"];
   who: Who;
   isNew?: boolean;
+}) {
+  const intl = useIntl();
+  return (
+    <Panel testID="terms-part">
+      {isNew && (
+        <Text variant="label">{intl.formatMessage({ id: "collaborations.terms.partNew" })}</Text>
+      )}
+      <PartWords {...{ part, payment, who }} />
+    </Panel>
+  );
+}
+
+/** What a part is, who delivers it, what it shows, until when it goes live, and its price. */
+export function PartWords({
+  part: { kind, by, lastDay, shows, price },
+  payment,
+  who,
+}: {
+  part: TermsPart;
+  /** Who pays by the version that has the part. */
+  payment: CollaborationTerms["payment"];
+  who: Who;
 }) {
   const intl = useIntl();
   const name = who(by);
@@ -183,10 +204,7 @@ function PartPanel({
     left: euros(intl, left),
   };
   return (
-    <Panel testID="terms-part">
-      {isNew && (
-        <Text variant="label">{intl.formatMessage({ id: "collaborations.terms.partNew" })}</Text>
-      )}
+    <>
       <Text variant="label" level={3}>
         {name === null
           ? intl.formatMessage({ id: "collaborations.terms.partYou" }, { kind })
@@ -203,6 +221,9 @@ function PartPanel({
             : intl.formatMessage({ id: "collaborations.terms.price" }, { ...money, who: name })}
         </Text>
       )}
-    </Panel>
+      {kind === "story" && (
+        <Text tone="muted">{intl.formatMessage({ id: "collaborations.terms.storyKept" })}</Text>
+      )}
+    </>
   );
 }

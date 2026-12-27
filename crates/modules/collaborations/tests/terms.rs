@@ -356,34 +356,17 @@ async fn a_block_or_a_closing_ends_what_the_two_agree_on_and_no_reading(pool: Pg
 #[sqlx::test(migrations = false)]
 async fn an_admin_signs_for_the_organisation(pool: PgPool) {
     let mut table = Table::start(pool).await;
-    table.site.person(ORGANISATION).await;
-    let organisation = format!("?organisation={}", hex(account(ORGANISATION).as_bytes()));
-    let everyone = json!({"requests_from": "everyone"});
-    let setting = format!("/requests-from{organisation}");
-    let set = table.site.tell("PUT", account(3), &setting, everyone).await;
-    set.assert_status(StatusCode::NO_CONTENT);
-    table.page.0.store(true, SeqCst);
-    table.id = table.site.requested(1, ORGANISATION, 2).await;
-    let accept = format!("/requests/{}/accept{organisation}", table.id);
-    let accepted = table.site.ask("POST", account(3), &accept).await;
-    accepted.assert_status(StatusCode::NO_CONTENT);
+    let organisation = table.ask_organisation().await;
     table.page.0.store(false, SeqCst);
-    let send = async |who: u8, query: &str, number: u32| {
-        let terms = terms_of(&table.read(1).await.body, number);
-        let signature = envelope((3, 3), Side::Second, START, terms);
-        let path = format!("/requests/{}/signatures{query}", table.id);
-        let body = json!({ "number": number, "signature": signature });
-        table.site.tell("POST", account(who), &path, body).await
-    };
     table.write(1, version(1)).await;
     for (who, query, code) in [
         (3, "", "request_not_found"),
         (4, organisation.as_str(), "organisation_not_found"),
     ] {
-        let refused = send(who, query, 1).await;
+        let refused = table.sign_for(who, query, 1).await;
         refused.assert_refused(StatusCode::NOT_FOUND, code);
     }
-    let signed = send(3, &organisation, 1).await;
+    let signed = table.sign_for(3, &organisation, 1).await;
     let body = signed.assert_status(StatusCode::OK);
     assert_eq!(body["side"], "second");
     assert_eq!(body["organisations"], json!(["second"]));
@@ -396,10 +379,10 @@ async fn an_admin_signs_for_the_organisation(pool: PgPool) {
     refused.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "not_reachable");
     table.write(1, version(2)).await;
     table.sign(1, 2).await.assert_status(StatusCode::OK);
-    let refused = send(3, &organisation, 2).await;
+    let refused = table.sign_for(3, &organisation, 2).await;
     refused.assert_refused(StatusCode::CONFLICT, "page_not_public");
     table.page.0.store(true, SeqCst);
-    let agreed = send(3, &organisation, 2).await;
+    let agreed = table.sign_for(3, &organisation, 2).await;
     assert_eq!(agreed.assert_status(StatusCode::OK)["holds"], 2);
     let (_, owner, other) = table.projects.made().remove(0);
     assert_eq!(owner.account, account(ORGANISATION));

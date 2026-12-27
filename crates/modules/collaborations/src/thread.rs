@@ -6,15 +6,15 @@ use std::collections::HashMap;
 use sqlx::{PgConnection, PgPool};
 use time::OffsetDateTime;
 use ws_core::{
-    ActingRole, ActsFor, AppState, Delivery, MemberChanged, OrganisationMember, SignedRequest,
-    Subscription, ThreadGroup, ThreadPeopleChanged, begin_acting_on, begin_read_as,
-    begin_taking_back_on, hex, parse_hex,
+    ActingRole, ActsFor, AppState, CollaborationChange, Delivery, MemberChanged,
+    OrganisationMember, SignedRequest, Subscription, ThreadGroup, ThreadPeopleChanged,
+    begin_acting_on, begin_read_as, begin_taking_back_on, hex, parse_hex,
 };
 use ws_protocol::AccountId;
 use ws_protocol::terms::Side;
 
 use crate::error::{Code, Failure};
-use crate::store::{Others, announce, id, not_found};
+use crate::store::{Others, announce, id, not_found, tell};
 use crate::terms::{side_of, sides};
 
 /// How many members an organisation names for one thread at most. A group holds
@@ -26,6 +26,8 @@ const NAMED_LIMIT: i64 = 20;
 pub(crate) struct Person {
     pub(crate) account: AccountId,
     pub(crate) side: Side,
+    /// The account of that side.
+    of: AccountId,
     /// Whether they are an owner or admin of the organisation on this side.
     admin: bool,
     /// Whether an owner or admin added them, who are neither.
@@ -77,6 +79,7 @@ pub(crate) async fn thread(
             let person = Person {
                 account,
                 side,
+                of: account,
                 admin,
                 named,
             };
@@ -106,6 +109,26 @@ pub(crate) async fn thread(
         waiting,
         open,
     }))
+}
+
+/// For [`ws_core::CollaborationRequests::offered_threads`].
+pub(crate) async fn offered(
+    state: &AppState,
+    conn: &mut PgConnection,
+    account: &AccountId,
+    requests: &[[u8; 16]],
+) -> Result<Vec<([u8; 16], AccountId)>, Failure> {
+    let mut offered = Vec::new();
+    for request in requests {
+        let Some(thread) = thread(state, conn, request).await? else {
+            continue;
+        };
+        let mut waiting = thread.waiting.iter();
+        if let Some(person) = waiting.find(|person| person.account == *account) {
+            offered.push((*request, person.of));
+        }
+    }
+    Ok(offered)
 }
 
 /// What was said about a member: whether an owner or admin named them, whether
@@ -145,6 +168,7 @@ async fn members(
         let person = Person {
             account: member.account,
             side,
+            of: *organisation,
             admin,
             named: named && !admin,
         };
@@ -309,6 +333,9 @@ pub(crate) async fn say(
     if !belongs {
         let request = hex(request);
         announce(&mut tx, &ThreadPeopleChanged { request }).await?;
+    } else if !own && !agreed && member.is_some_and(|member| member.hidden) {
+        // Them alone: nobody else may learn that they are a member.
+        tell(&mut tx, request, person, CollaborationChange::ThreadOffered).await?;
     }
     tx.commit().await?;
     Ok(())

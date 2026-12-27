@@ -833,6 +833,8 @@ export const collaborationProblemCodes = [
   "page_not_public",
   "not_a_member",
   "thread_people_limit_reached",
+  "paid_work_closed",
+  "price_fixed",
   "over_limit",
   "unknown_version",
   "unknown_critical_extension",

@@ -2,6 +2,7 @@
 // its person can do about it.
 
 import { createApiClient } from "@whitespace/api-client";
+import { unixSecondsFromMillis, type VerifiedStory } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import {
@@ -21,6 +22,13 @@ const MIRA = "b".repeat(32);
 const NOA = "c".repeat(32);
 const DAY = 86_400;
 const SENT = Date.UTC(2027, 0, 15) / 1000;
+
+const AT = unixSecondsFromMillis(1000);
+const TOLD: VerifiedStory = {
+  ...{ storyIdText: "3", accountText: MIRA, language: null, paidPartnership: false },
+  ...{ createdAt: AT, receivedAt: AT, publishedAt: AT, expiresAt: AT },
+  ...{ content: { kind: "text", text: "Now." }, words: null, mentioned: null, hasMention: false },
+};
 
 function request(id: string, account: string | null, title: string): CollaborationRequest {
   return {
@@ -253,11 +261,17 @@ it.each([
           next_cursor: "older",
           requests_from: "following",
           reachable: true,
+          parts: [{ drafts: [{ id: "3", live_at: 1 }, { id: "4" }] }],
         };
-        if (new URL(String(url)).pathname === "/collaborations/requests") {
+        const { pathname } = new URL(String(url));
+        if (pathname === "/collaborations/requests")
           sent.push(await new Response(init?.body).json());
-          const { status, body } =
-            sent.length === 1 ? problem(422, "not_reachable") : problem(404, "post_not_found");
+        if (/requests$|approval$|changes$|^.posts/.test(pathname)) {
+          const { status, body } = pathname.startsWith("/posts")
+            ? problem(409, "page_not_public")
+            : sent.length < 2 || !pathname.endsWith("requests")
+              ? problem(422, "not_reachable")
+              : problem(404, "post_not_found");
           return new Response(JSON.stringify(body), {
             status,
             headers: { "Content-Type": "application/problem+json" },
@@ -272,6 +286,14 @@ it.each([
       readTerms: async (id, organisation) => {
         asked.push(`terms of ${id} for ${organisation}`);
         return refused({ kind: "unreachable" });
+      },
+      readDraft: async ({ draft }, organisation) => {
+        asked.push(`${draft} for ${organisation}`);
+        return refused({ kind: "unreachable" });
+      },
+      publishStory: async (_, organisation) => {
+        asked.push(`a story for ${organisation}`);
+        return refused({ kind: "mention_refused" });
       },
       signTerms: async (id, side, _, organisation) => {
         asked.push(`${side} signs ${id} for ${organisation}`);
@@ -317,6 +339,23 @@ it.each([
     signatures: missing,
     signers: nothing,
   });
+  await api.readParts("1");
+  await api.readDraft({ request: "1", draft: "2", author: MIRA });
+  const unreachable = { problem: { code: "draft_not_reachable" } };
+  expect(await api.approveDraft("1", "2")).toMatchObject(unreachable);
+  expect(await api.askForChanges("1", "2", "Darker.")).toMatchObject(unreachable);
+  // The post itself names the organisation it is by.
+  const post = { id: "2", kind: "text", author: MIRA, parts: [], language: null } as const;
+  const signature = { paidPartnership: false, publishedAt: 1, envelope: "signed" } as const;
+  expect(await api.publishDraft("1", { ...post, ...signature })).toMatchObject({
+    problem: { kind: "voice", why: "not_public" },
+  });
+  // Its answer was lost before, or somebody did not approve it.
+  const story = { kind: "story", content: null, shows: TOLD } as const;
+  expect(await api.publishDraft("1", { ...story, id: "3" })).toEqual({ ok: true, value: null });
+  expect(await api.publishDraft("1", { ...story, id: "4" })).toMatchObject({
+    problem: { code: "story_mention_refused" },
+  });
   // An address somebody typed: no request carries it.
   expect(await api.readTerms("../me")).toMatchObject({ problem: { code: "request_not_found" } });
   const at = (path: string) => (signed === "" ? path : `${path}?${signed}`);
@@ -336,5 +375,11 @@ it.each([
     `terms of ${"1".repeat(32)} for ${by}`,
     at("POST /collaborations/requests/1/terms"),
     `second signs 1 for ${by}`,
+    at("GET /collaborations/requests/1/parts"),
+    `2 for ${by}`,
+    at("POST /collaborations/requests/1/drafts/2/approval"),
+    at("POST /collaborations/requests/1/drafts/2/changes"),
+    "PUT /posts/2",
+    ...[1, 2].flatMap(() => [`a story for ${by}`, at("GET /collaborations/requests/1/parts")]),
   ]);
 });

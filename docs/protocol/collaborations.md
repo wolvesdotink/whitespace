@@ -220,6 +220,8 @@ When the part runs, the author signs a new story with a manifest that expires. T
 
 Rejected alternative for a story: that the other side approves the story that runs. A story has to reach the hub within 300 seconds of its signing, and its media end after a day.
 
+A draft of a part with a price carries the paid-partnership label (posts section 13). The hub refuses any other with `missing_partnership_label`, and a draft that was approved before the part had a price counts as approved no more unless it carries the label.
+
 An app MUST show a draft as one, and never as a post that is public. What verifies as a draft proves nothing about a publication, and a viewer of a published post still needs its record (posts section 11).
 
 The hub names the times, and no signature covers them. A hub that lies about them, together with the thief of a revoked key, can make a draft count that was signed after the revocation, as in section 4. Whoever approves a draft approves its id, so the post that goes live is what they read, whoever signed it, and a story shows the same.

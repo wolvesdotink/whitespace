@@ -31,6 +31,7 @@ import LegalRoute from "../app/legal-texts/[document]";
 import LikersScreen from "../app/likes/[post]";
 import MembersPostsScreen from "../app/members-posts/[project]";
 import MessageBackupScreen from "../app/message-backup";
+import NewDraftScreen from "../app/new-draft/[request]";
 import NewGroupScreen from "../app/new-group";
 import NewOrganisationScreen from "../app/new-organisation";
 import NewProjectScreen from "../app/new-project";
@@ -69,7 +70,9 @@ import ReportRequestScreen from "../app/report/request/[request]";
 import ReportStoryScreen from "../app/report/story/[story]";
 import OpenReportScreen from "../app/report-content";
 import ReportsScreen from "../app/reports";
+import DraftScreen from "../app/request-draft/[request]";
 import ThreadScreen from "../app/request-messages/[request]";
+import PartsScreen from "../app/request-parts/[request]";
 import TermsScreen from "../app/request-terms/[request]";
 import SignInScreen from "../app/sign-in-with-phrase";
 import StoryLikersScreen from "../app/story-likes/[story]";
@@ -145,6 +148,9 @@ export const ROUTES = {
   "ask-organisation/[organisation]": AskOrganisationScreen,
   "request-messages/[request]": ThreadScreen,
   "request-terms/[request]": TermsScreen,
+  "request-parts/[request]": PartsScreen,
+  "new-draft/[request]": NewDraftScreen,
+  "request-draft/[request]": DraftScreen,
   "new-project": NewProjectScreen,
   "project/[project]": ProjectScreen,
   "project-page/[project]": ProjectPageScreen,

@@ -314,6 +314,11 @@ impl Module for Notifications {
                 include_str!("../migrations/0034_marked_as_ad.sql"),
             ),
             Migration::new(35, "drafts", include_str!("../migrations/0035_drafts.sql")),
+            Migration::new(
+                36,
+                "offered threads",
+                include_str!("../migrations/0036_offered_threads.sql"),
+            ),
         ]
     }
 

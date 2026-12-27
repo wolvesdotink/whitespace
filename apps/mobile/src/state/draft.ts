@@ -6,6 +6,7 @@
 
 import type {
   AspectRatioCode,
+  PartOfTerms,
   PendingPost,
   PublishProgress,
   PublishResult,
@@ -129,7 +130,10 @@ export type Publishing =
   | { readonly kind: "kept"; readonly problem: ComposeProblem | null }
   /** The person chose to edit: the app gives the pending post up at the hub first. */
   | { readonly kind: "checking" }
-  /** The hub took the last post, and the draft is empty again. Editing leaves this state. */
+  /**
+   * The hub took the last post, and the draft is empty again. One for a part
+   * stays, for another draft after changes. Editing leaves this state.
+   */
   | { readonly kind: "published" };
 
 /**
@@ -217,16 +221,14 @@ export const platformClock: DraftClock = {
  * photos or a recording the person picked, with their descriptions; or a
  * pending post in any state, also in a draft emptied after Stop or a
  * refusal, whose manifest may be registered at the hub. A run and its wait
- * keep the text and the photos they send. The tab's unload guard asks
- * before closing while this holds.
+ * keep the text and the photos they send. What a draft of a part keeps once
+ * it was submitted is at the hub. The tab's unload guard asks before closing
+ * while this holds.
  */
 export function unfinished(draft: Draft): boolean {
-  return (
-    draft.pending !== "none" ||
-    draft.photos.length > 0 ||
-    draft.recording !== null ||
-    draft.text.trim() !== ""
-  );
+  if (draft.pending !== "none") return true;
+  if (draft.publishing.kind === "published") return false;
+  return draft.photos.length > 0 || draft.recording !== null || draft.text.trim() !== "";
 }
 
 /** Whether the pending post was given up, so only finishing the abandon goes on. */
@@ -268,6 +270,9 @@ export function speaking({ unreadVoice, language }: Spoken, voice: Speaker | nul
   return { voice, unreadVoice: null, language: same ? language : undefined };
 }
 
+/** The part of a collaboration that a store writes for, and the organisation that delivers it, if one does. */
+export type PartToDeliver = PartOfTerms & { readonly organisation: string | null };
+
 /** What a sign-out learns from giving up the pending post first. */
 export type SignOutGate = { readonly ok: true } | { readonly ok: false; readonly problem: Problem };
 
@@ -279,6 +284,7 @@ export class DraftStore {
   readonly #clock: DraftClock;
   readonly #pending: PendingStore;
   readonly #kept: KeptWords;
+  #part: PartToDeliver | null;
   /** The picked file of each photo, for a copy in another frame. Never uploaded. */
   readonly #sources = new Map<string, FileBytes>();
   /** The copy of each photo by key: the bytes `publishPost` asks for, and the address to free. */
@@ -304,12 +310,15 @@ export class DraftStore {
     pending: PendingStore,
     clock: DraftClock = platformClock,
     kept = new KeptWords(),
+    /** Set for a draft of a part, which the run submits. */
+    part: PartToDeliver | null = null,
   ) {
     this.#api = api;
     this.#events = events;
     this.#pending = pending;
     this.#clock = clock;
     this.#kept = kept;
+    this.#part = part;
     const words = kept.read("post");
     const { text, language, paidPartnership, pages: unread = EMPTY.unread } = words;
     const { commentsFrom = EMPTY.commentsFrom, topic = null, voice: unreadVoice = null } = words;
@@ -331,6 +340,11 @@ export class DraftStore {
       edit: (recording) => this.#edit({ recording }),
       say: (id) => events.say(id),
     });
+  }
+
+  /** Where the part stands now: a newer version of the terms can move it. */
+  setPart(part: PartToDeliver): void {
+    this.#part = part;
   }
 
   getSnapshot = (): Draft => this.#draft;
@@ -706,7 +720,8 @@ export class DraftStore {
             places: placesOfNew(pages),
             commentsFrom,
             topic,
-            organisation: voice?.id ?? null,
+            organisation: this.#part?.organisation ?? voice?.id ?? null,
+            part: this.#part,
           },
           from,
         );
@@ -805,6 +820,7 @@ export class DraftStore {
   #after(result: PublishResult): boolean | Promise<boolean> {
     switch (result.kind) {
       case "published":
+      case "submitted":
         this.#published();
         return true;
       case "retry": {
@@ -889,7 +905,8 @@ export class DraftStore {
   }
 
   #published(): void {
-    this.#clear();
+    if (this.#part === null) this.#clear();
+    else this.#pending.clear();
     this.#publishing({ kind: "published" });
     this.#events.published();
   }
@@ -913,6 +930,12 @@ export class DraftStore {
     const pending = this.#pending.value;
     if (pending === null) return;
     this.#stopTimer();
+    if (this.#part !== null && !pending.abandoned) {
+      // Nobody published it: if a copy is at the hub, it waits there as an earlier draft.
+      const opened = { ...pending, post: null, revision: pending.revision + 1 };
+      if (await this.#pending.save(opened)) this.#publishing(OPEN);
+      return;
+    }
     this.#publishing({ kind: "checking" });
     const answer = await this.#api.abandonPost({ pending, save: this.#pending.save });
     if (this.#ended || this.#signingOut) return;
@@ -921,7 +944,7 @@ export class DraftStore {
         this.#pending.clear();
         this.#publishing(OPEN);
         // The warning leaves and the fields unlock, which nothing says aloud.
-        this.#events.say("compose.absent");
+        this.#events.say(this.#part === null ? "compose.absent" : "collaborations.draft.absent");
         return;
       case "published":
         this.#published();
@@ -1002,7 +1025,8 @@ export class DraftStore {
           this.#pending.clear();
           return go();
         case "published":
-          this.#clear();
+          if (this.#part === null) this.#clear();
+          else this.#pending.clear();
           this.#publishing({ kind: "published" });
           return { ok: true };
         case "device_not_accepted":

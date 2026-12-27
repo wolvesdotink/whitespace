@@ -209,7 +209,7 @@ async fn decide(
     };
     let caller = asked.caller();
     // Before every other account and page, as the order of the locks says. Only
-    // step 6 below uses the answer, once the story verified.
+    // step 5 below uses the answer, once the story verified.
     let may_name = match (&earlier, mention, signed.unverified_account()) {
         (None, Some(opening), Ok(author)) => {
             lock_mentioned(conn, state, &caller.account(), &author, &opening.account()).await?
@@ -311,7 +311,7 @@ async fn decide(
         check_unused(manifest.contents(), &shown)?;
     }
 
-    // Step 6: the mention.
+    // Step 5: the mention.
     match mention {
         Some(opening) if story.contents().mentioned(&opening.to_bytes()).is_some() => {
             let mentioned = opening.account();

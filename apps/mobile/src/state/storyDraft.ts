@@ -20,6 +20,7 @@ import type { Announcer } from "./announcer";
 import {
   autoWait,
   type DraftClock,
+  type PartToDeliver,
   type PickRefusal,
   type Publishing,
   picking,
@@ -75,6 +76,8 @@ type Shared = {
    * the story, and the next press may make a second one.
    */
   readonly unanswered: boolean;
+  /** The other side has it as a draft of a part. It stays, for another one after changes. */
+  readonly submitted: boolean;
 };
 
 export type TextStory = Shared & {
@@ -131,6 +134,7 @@ const EMPTY: TextStory = {
   status: OPEN,
   kept: null,
   unanswered: false,
+  submitted: false,
   pick: null,
 };
 
@@ -155,12 +159,14 @@ export function stoppable(draft: StoryDraft): boolean {
   return status.kind === "waiting" && status.dueAt !== null;
 }
 
-/**
- * Whether the draft holds a photo, a video or text. The writer shows the preview
- * while it does, and the tab's unload guard asks before a reload drops it.
- */
-export function unfinishedStory(draft: StoryDraft): boolean {
+/** Whether the draft holds a photo, a video or text. The writer shows the preview while it does. */
+export function holdsStory(draft: StoryDraft): boolean {
   return draft.kind !== "text" || draft.text.trim() !== "";
+}
+
+/** Whether a reload would lose the draft: the tab's unload guard then asks first. */
+export function unfinishedStory(draft: StoryDraft): boolean {
+  return holdsStory(draft) && !draft.submitted;
 }
 
 /** Whether a copy or a picture is being made, which publishing waits for. */
@@ -256,6 +262,7 @@ export class StoryDraftStore {
   /** Ends the wait for the next run of a story with media, which then does not start. */
   #endWait: () => void = () => {};
   readonly #recording: RecordingFiles;
+  #part: PartToDeliver | null;
 
   constructor(
     api: AccountApi,
@@ -263,7 +270,10 @@ export class StoryDraftStore {
     clock: DraftClock = platformClock,
     kept = new KeptWords(),
     archive = new StoryArchive(api.account, api.archiveStore()),
+    /** Set for a draft of a part, which goes to the other side alone. */
+    part: PartToDeliver | null = null,
   ) {
+    this.#part = part;
     this.#api = api;
     this.#announcer = announcer;
     this.#clock = clock;
@@ -308,6 +318,11 @@ export class StoryDraftStore {
     for (const listener of this.#listeners) listener();
   }
 
+  /** Where the part stands now: a newer version of the terms can move it. */
+  setPart(part: PartToDeliver): void {
+    this.#part = part;
+  }
+
   /** Whether the person may change the draft: no request runs, and the session lasts. */
   #open(): boolean {
     return this.#draft.status.kind !== "sending" && !this.#stop.signal.aborted;
@@ -322,10 +337,11 @@ export class StoryDraftStore {
     this.#endWait();
     this.#set(
       next.kind === "text"
-        ? { ...next, status: OPEN, kept: null }
+        ? { ...next, status: OPEN, submitted: false, kept: null }
         : {
             ...next,
             status: OPEN,
+            submitted: false,
             resumable: next.resumable && { ...next.resumable, manifest: null, story: null },
           },
     );
@@ -462,7 +478,7 @@ export class StoryDraftStore {
   }
 
   /**
-   * Publishes the story, or sends the signed one again. The requests go on
+   * Publishes the story or submits it for its part, or sends the signed one again. The requests go on
    * when the writer is left, so the store learns the answer. Resolves to
    * whether the hub took the story, for a photo or a video after the runs the
    * store starts by itself too; `published` is then set. Nothing starts while
@@ -477,6 +493,10 @@ export class StoryDraftStore {
         ? await this.#publishText(draft, language)
         : await this.#publishMedia(language);
     if (took === null || this.#stop.signal.aborted) return false;
+    if (this.#part !== null) {
+      this.#announcer.say("collaborations.draft.submitted");
+      return true;
+    }
     published.set();
     const lost = took === "full" || took === "failed";
     this.#announcer.say(lost ? "storyWriter.publishedNotKept" : "storyWriter.published");
@@ -490,7 +510,7 @@ export class StoryDraftStore {
     language: string | null,
   ): Promise<Keeping> {
     const { paidPartnership, voice } = draft;
-    if (voice !== null) return "off";
+    if (voice !== null || this.#part !== null) return "off";
     const shared = { id, at: this.#api.storyTime(), language, paidPartnership };
     if (draft.kind === "text") {
       const text = constructText(draft.text);
@@ -514,7 +534,7 @@ export class StoryDraftStore {
   async #publishText(draft: TextStory, language: string | null): Promise<Keeping | null> {
     let story = draft.kept;
     let mayHold = draft.unanswered;
-    const by = draft.voice?.id ?? null;
+    const by = this.#organisationOf(draft);
     this.#set({ ...draft, status: SENDING });
     if (story === null) {
       const { text, paidPartnership, mention } = draft;
@@ -528,7 +548,7 @@ export class StoryDraftStore {
       // The person read the sentence about a second story and pressed.
       mayHold = false;
     }
-    const answer = await this.#api.publishStory(story, by, this.#stop.signal);
+    const answer = await this.#api.publishStory(story, by, this.#stop.signal, this.#part);
     if (this.#stop.signal.aborted) return null;
     if (!answer.ok) {
       const { problem } = answer;
@@ -541,7 +561,7 @@ export class StoryDraftStore {
       return this.#fail({ ...draft, kept, unanswered: mayHold }, problem);
     }
     const keeping = await this.#keep(story.storyIdText, draft, language);
-    this.#set(EMPTY);
+    this.#set(this.#part === null ? EMPTY : { ...draft, kept: null, submitted: true });
     return keeping;
   }
 
@@ -576,6 +596,9 @@ export class StoryDraftStore {
           // The hub may hold a story that was signed before the person's press arrived.
           this.#set({ ...afterRun(draft, answer.resumable, true), status: OPEN });
           return null;
+        case "submitted":
+          this.#set({ ...draft, status: OPEN, resumable: null, submitted: true });
+          return "off";
         case "published": {
           const keeping =
             draft.kind === "photo" ? await this.#keep(answer.storyId, draft, language) : "off";
@@ -625,6 +648,11 @@ export class StoryDraftStore {
     }
   }
 
+  /** The organisation it is by: the terms say so for a part. */
+  #organisationOf({ voice }: StoryDraft): string | null {
+    return this.#part === null ? (voice?.id ?? null) : this.#part.organisation;
+  }
+
   /** One run of the story, with what the one before returned. */
   #run(
     draft: MediaStory,
@@ -632,10 +660,10 @@ export class StoryDraftStore {
     signal: AbortSignal,
     onProgress: (progress: PublishProgress) => void,
   ): Promise<MediaStoryOutcome> {
-    const { paidPartnership, voice, words, resumable } = draft;
-    const organisation = voice?.id ?? null;
+    const { paidPartnership, words, resumable } = draft;
     const mention = draft.mention?.account ?? null;
-    const shared = { language, paidPartnership, mention, organisation, words };
+    const by = { organisation: this.#organisationOf(draft), part: this.#part };
+    const shared = { ...by, language, paidPartnership, mention, words };
     const run = { ...shared, resumable, signal, onProgress };
     if (draft.kind === "photo") {
       const { photo, altText } = draft;
