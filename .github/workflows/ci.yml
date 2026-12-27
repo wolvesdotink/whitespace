@@ -827,7 +827,7 @@ jobs:
       - if: ${{ matrix.part == 2 }}
         run: pnpm -r --filter '!@whitespace/mobile' --workspace-concurrency=4 test
       - name: Test the mobile app (shard ${{ matrix.part }} of 2)
-        run: pnpm --filter @whitespace/mobile test -- --shard=${{ matrix.part }}/2
+        run: pnpm --filter @whitespace/mobile test --shard=${{ matrix.part }}/2
 
   # Export the apps and verify the bundled licence notices in parallel with JS
   # tests instead of waiting 4 minutes behind pnpm test.
