@@ -16,11 +16,14 @@ use ws_core::{
 use ws_protocol::ContentId;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
 use ws_protocol::post::SignedPost;
+use ws_protocol::story::{MentionOpening, SignedStory};
+use ws_protocol::terms::PartKind;
 
 use crate::answers::{self, Answer};
 use crate::drafts::{self, Draft, Parts, Whole};
 use crate::error::{Code, Failure, unverified};
 use crate::routes::ORGANISATION;
+use crate::submitted::Submitted;
 use crate::terms_routes::{malformed, parse_note, request_id};
 
 /// The largest body: the largest envelope in base64url and the names beside it.
@@ -57,22 +60,29 @@ pub(crate) fn without_body() -> OpenApiRouter<AppState> {
         ))
 }
 
-/// The body of `POST /collaborations/requests/{id}/drafts`.
+/// The body of `POST /collaborations/requests/{id}/drafts`: a `post` or a
+/// `story`, as the part is one.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CollaborationDraftInput {
     /// The number of the version of the terms that holds.
     pub number: u32,
-    /// Which part of it, from 0. It is a post that the caller delivers.
+    /// Which part of it, from 0. The caller delivers it.
     pub part: usize,
     /// The signed post as `PUT /posts/{post_id}` takes it, in base64url without
     /// padding.
-    pub post: String,
+    pub post: Option<String>,
+    /// The signed story, in base64url without padding. For a photo or a video it
+    /// names a manifest without an expiry time, unlike one that is published.
+    pub story: Option<String>,
+    /// The opening of whom the story mentions, as `PUT /stories/{story_id}`
+    /// takes it.
+    pub mention: Option<String>,
 }
 
 /// A draft of a part.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct CollaborationDraft {
-    /// The post id, 66 lowercase hex digits.
+    /// The id of the post or story, 66 lowercase hex digits.
     pub id: String,
     /// When it was submitted, in seconds since the Unix epoch.
     pub submitted_at: i64,
@@ -95,7 +105,7 @@ pub struct CollaborationDraft {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CollaborationAnswer {
-    /// The other side approved this very post.
+    /// The other side approved this very post or story.
     Approved,
     /// The other side did not answer in the agreed days.
     ApprovedBySilence,
@@ -152,26 +162,32 @@ pub struct CollaborationDraftDirectory {
 /// A draft as a side reads it, with what verifies it: section 10 of
 /// docs/protocol/collaborations.md.
 #[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct CollaborationDraftPost {
-    /// The post envelope, in base64url without padding.
-    pub post: String,
+pub struct CollaborationDraftContent {
+    /// The post envelope, in base64url without padding. Null for a story.
+    pub post: Option<String>,
+    /// The story envelope, in base64url without padding. Null for a post.
+    pub story: Option<String>,
+    /// The opening of whom the story mentions, as in
+    /// `GET /stories/by-account/{account}`. Null for a story without a mention,
+    /// once the part ran, and once the account it names is deleted.
+    pub mention: Option<String>,
     /// When the hub received it, in seconds since the Unix epoch. No record of
     /// the hub signs this.
     pub submitted_at: i64,
-    /// The media manifest envelope that the post names, in base64url without
-    /// padding. Null for a post without media.
+    /// The media manifest envelope that it names, in base64url without padding.
+    /// Null without media.
     pub manifest: Option<String>,
     /// When the hub received the manifest, in seconds since the Unix epoch.
-    /// Null for a post without media.
+    /// Null without media.
     pub manifest_received_at: Option<i64>,
     /// The content ids, 66 lowercase hex digits each, of the manifest's objects
     /// that nobody shows, as in `GET /posts/{post_id}`.
     pub delisted: Vec<String>,
-    /// The answers that verify the post and its manifest.
+    /// The answers that verify it and its manifest.
     pub directory: CollaborationDraftDirectory,
 }
 
-fn whole_view(draft: Whole) -> CollaborationDraftPost {
+fn whole_view(draft: Whole) -> CollaborationDraftContent {
     let encoded = |envelopes: Vec<Vec<u8>>| {
         let envelopes = envelopes.iter();
         envelopes
@@ -180,8 +196,14 @@ fn whole_view(draft: Whole) -> CollaborationDraftPost {
     };
     let manifest = draft.manifest.as_ref();
     let delisted = manifest.map(|manifest| manifest.delisted.iter());
-    CollaborationDraftPost {
-        post: URL_SAFE_NO_PAD.encode(&draft.envelope),
+    let content = &draft.content;
+    let envelope =
+        |kind| (content.kind() == kind).then(|| URL_SAFE_NO_PAD.encode(content.as_bytes()));
+    let mention = content.mention();
+    CollaborationDraftContent {
+        post: envelope(PartKind::Post),
+        story: envelope(PartKind::Story),
+        mention: mention.map(|opening| URL_SAFE_NO_PAD.encode(opening.to_bytes())),
         submitted_at: draft.submitted_at,
         manifest: manifest.map(|manifest| URL_SAFE_NO_PAD.encode(&manifest.envelope)),
         manifest_received_at: manifest.map(|manifest| manifest.received_at),
@@ -264,7 +286,7 @@ fn ids(path: PathIds) -> Result<([u8; 16], ContentId), Failure> {
 
 /// Read a draft.
 ///
-/// The signed post, for the two sides alone. No record of the hub stands beside
+/// The signed post or story, for the two sides alone. No record of the hub stands beside
 /// it, because nobody published it.
 #[utoipa::path(
     get,
@@ -272,12 +294,12 @@ fn ids(path: PathIds) -> Result<([u8; 16], ContentId), Failure> {
     tag = "collaborations",
     params(
         ("id" = String, Path, description = "The request, 32 lowercase hex digits. It was accepted."),
-        ("draft" = String, Path, description = "The post id of the draft, 66 lowercase hex digits."),
+        ("draft" = String, Path, description = "The id of the draft, 66 lowercase hex digits."),
         ("organisation" = Option<String>, Query, description = ORGANISATION),
     ),
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "The draft.", body = CollaborationDraftPost),
+        (status = 200, description = "The draft.", body = CollaborationDraftContent),
         (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`request_not_found`, `organisation_not_found`. `draft_not_found`: the request has no such draft, or a moderator removed the request.", body = Problem, content_type = "application/problem+json"),
@@ -290,7 +312,7 @@ async fn read_collaboration_draft(
     State(state): State<AppState>,
     path: PathIds,
     signed: SignedRequest,
-) -> Result<Json<CollaborationDraftPost>, Failure> {
+) -> Result<Json<CollaborationDraftContent>, Failure> {
     let (request, draft) = ids(path)?;
     organisation_query::<Code>(&signed)?;
     let draft = drafts::read_one(&state, &signed, &request, &draft).await?;
@@ -299,9 +321,10 @@ async fn read_collaboration_draft(
 
 /// Submit a draft of a part.
 ///
-/// A draft is the signed post that would go live. The hub checks it as it checks
-/// a publication, publishes nothing, and keeps it for the two sides. A retry
-/// with the same post finds the draft.
+/// A draft is the signed post that would go live, or a signed story that shows
+/// what would. The hub checks it as it checks a publication, publishes nothing,
+/// and keeps it for the two sides. A retry with the same envelope finds the
+/// draft, also when the hub would no longer take a story signed at that time.
 #[utoipa::path(
     post,
     path = "/requests/{id}/drafts",
@@ -315,15 +338,15 @@ async fn read_collaboration_draft(
     responses(
         (status = 201, description = "The draft waits for the other side. The parts as they stand now.", body = CollaborationParts),
         (status = 200, description = "The draft was submitted before.", body = CollaborationParts),
-        (status = 400, description = "`malformed`, and what `PUT /posts/{post_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
+        (status = 400, description = "`malformed`, and what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature of the request is missing or was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`wrong_account`: the post names another account than the side that submits it. And what `PUT /posts/{post_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`request_not_found`, `organisation_not_found`. `part_not_found`: the caller delivers no such post by the terms that hold.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: the post is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`wrong_account`: the draft names another account than the side that submits it. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`request_not_found`, `organisation_not_found`. `part_not_found`: the caller delivers no such part by the terms that hold.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`, `post_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
-        (status = 422, description = "`not_reachable`, `last_day_passed`, and what `PUT /posts/{post_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
-        (status = 503, description = "The hub cannot check the post now. Ask again.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`not_reachable`, `last_day_passed`. `video_too_long`: the video of a story plays for more than 60 seconds. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The hub cannot check the draft now. Ask again.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn submit_collaboration_draft(
@@ -335,15 +358,27 @@ async fn submit_collaboration_draft(
     organisation_query::<Code>(&signed)?;
     let refused = || {
         malformed(
-            "The body is a JSON object with number and part, and with post in base64url without padding.",
+            "The body is a JSON object with number and part, and with a post, or a story and the \
+             48 bytes of its mention, in base64url without padding.",
         )
     };
     let input: CollaborationDraftInput =
         serde_json::from_slice(signed.body()).map_err(|_| refused())?;
-    let post = URL_SAFE_NO_PAD.decode(&input.post).map_err(|_| refused())?;
-    let post = SignedPost::from_bytes(&post).map_err(unverified)?;
+    let bytes = |text: &str| URL_SAFE_NO_PAD.decode(text).map_err(|_| refused());
+    let content = match (input.post, input.story, input.mention) {
+        (Some(post), None, None) => {
+            Submitted::Post(SignedPost::from_bytes(&bytes(&post)?).map_err(unverified)?)
+        }
+        (None, Some(story), mention) => {
+            let story = SignedStory::from_bytes(&bytes(&story)?).map_err(unverified)?;
+            let mention = mention.map(|text| bytes(&text)).transpose()?;
+            let opening = mention.map(|bytes| MentionOpening::from_bytes(&bytes));
+            Submitted::Story(story, opening.transpose().map_err(|_| refused())?)
+        }
+        _ => return Err(refused()),
+    };
     let part = (input.number, input.part);
-    let status = if drafts::submit(&state, &signed, &request, part, &post).await? {
+    let status = if drafts::submit(&state, &signed, &request, part, &content).await? {
         StatusCode::CREATED
     } else {
         StatusCode::OK
@@ -354,7 +389,7 @@ async fn submit_collaboration_draft(
 
 /// Approve a draft.
 ///
-/// A yes to this very post, which names it by its id: the side that submitted it
+/// A yes to this very post or story, which names it by its id: the side that submitted it
 /// may publish it, and nothing else. It cannot be taken back. A repeat changes
 /// nothing.
 #[utoipa::path(
@@ -363,7 +398,7 @@ async fn submit_collaboration_draft(
     tag = "collaborations",
     params(
         ("id" = String, Path, description = "The request, 32 lowercase hex digits. It was accepted."),
-        ("draft" = String, Path, description = "The post id of the draft, 66 lowercase hex digits."),
+        ("draft" = String, Path, description = "The id of the draft, 66 lowercase hex digits."),
         ("organisation" = Option<String>, Query, description = ORGANISATION),
     ),
     security(("whitespace_signature" = [])),
@@ -400,7 +435,7 @@ async fn approve_collaboration_draft(
     tag = "collaborations",
     params(
         ("id" = String, Path, description = "The request, 32 lowercase hex digits. It was accepted."),
-        ("draft" = String, Path, description = "The post id of the draft, 66 lowercase hex digits."),
+        ("draft" = String, Path, description = "The id of the draft, 66 lowercase hex digits."),
         ("organisation" = Option<String>, Query, description = ORGANISATION),
     ),
     request_body = CollaborationChangesInput,

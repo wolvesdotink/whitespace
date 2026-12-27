@@ -9,11 +9,11 @@ use ws_core::{
     LookupFuture, ReportedRequest, RequestPlace, RequestTermsWords, RequestWords, ThreadPeople,
 };
 use ws_protocol::AccountId;
-use ws_protocol::post::{Block, Post, SignedPost};
 use ws_protocol::terms::Side;
 
 use crate::error::Failure;
 use crate::store::{id, places};
+use crate::submitted::Submitted;
 use crate::terms::{read_number, stored};
 use crate::thread::thread;
 
@@ -217,49 +217,38 @@ struct Said {
     at: Option<i64>,
 }
 
-/// A live draft is a post, which has reports of its own, and the hub keeps none
-/// here.
+/// The kind of a draft with its envelope or the note on it, and when it was said.
+type SaidRow = (i16, Option<Vec<u8>>, Option<String>, i64);
+
+/// A live draft of a post is that post, which has reports of its own, and the hub
+/// keeps none here. That of a story is here after the story ended.
 async fn said_of_drafts(
     conn: &mut PgConnection,
     request: &[u8; 16],
     side: Side,
 ) -> Result<Said, Failure> {
-    let rows: Vec<(Option<Vec<u8>>, Option<String>, i64)> = sqlx::query_as(
-        "SELECT envelope, NULL, submitted_at FROM collaborations.drafts
+    let rows: Vec<SaidRow> = sqlx::query_as(
+        "SELECT kind, envelope, NULL, submitted_at FROM collaborations.drafts
          WHERE request = $1 AND side = $2 AND envelope IS NOT NULL
          UNION ALL
-         SELECT NULL, note, answered_at FROM collaborations.drafts
+         SELECT kind, NULL, note, answered_at FROM collaborations.drafts
          WHERE request = $1 AND side <> $2 AND note IS NOT NULL
-         ORDER BY 3, 1, 2",
+         ORDER BY 4, 2, 3",
     )
     .bind(&request[..])
     .bind(i16::from(side.code()))
     .fetch_all(conn)
     .await?;
     let mut said = Said::default();
-    for (envelope, note, at) in rows {
+    for (kind, envelope, note, at) in rows {
         said.at = said.at.max(Some(at));
         if let Some(envelope) = envelope {
-            let post = SignedPost::from_bytes(&envelope).and_then(|post| post.read_stored());
-            let post = post.map_err(|_| Failure::Internal("a stored draft does not parse"))?;
-            said.drafts.push(words_of(&post));
+            let draft = Submitted::stored(kind, &envelope, None)?;
+            said.drafts.push(draft.words()?);
         }
         said.answers.extend(note);
     }
     Ok(said)
-}
-
-/// Every text of `post`, each on lines of its own: what it says, and what it
-/// says about its photos, videos and recordings.
-fn words_of(post: &Post) -> String {
-    let texts = post.blocks().iter().flat_map(|block| match block {
-        Block::Text(text) => [Some(text.text()), None],
-        Block::Image(image) => [image.alt_text(), None],
-        Block::Video(video) => [video.alt_text(), None],
-        Block::Audio(audio) => [Some(audio.title()), audio.alt_text()],
-        Block::Unsupported(_) => [None, None],
-    });
-    texts.flatten().collect::<Vec<_>>().join("\n")
 }
 
 /// For [`CollaborationRequests::held_request`].

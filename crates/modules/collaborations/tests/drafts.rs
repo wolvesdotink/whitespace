@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering::SeqCst;
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::table::{DAY, START, TODAY, Table, post, posts};
+use common::table::{DAY, START, TODAY, Table, post, posts, story};
 use common::{Reply, TestBlockCheck, TestStanding, account};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -187,4 +187,35 @@ async fn a_removal_a_block_and_a_deletion_end_drafts(pool: PgPool) {
     table.site.run_outbox().await;
     let left = "SELECT count(*) FROM collaborations.drafts";
     assert_eq!(table.site.count(left).await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_draft_of_a_story_says_whom_it_mentions(pool: PgPool) {
+    let table = Table::start(pool.clone()).await;
+    let mut terms = posts(1, &["The door."]);
+    terms["parts"][0]["kind"] = json!("story");
+    table.agree_on(terms).await;
+    let (story, opening) = story(1, START, "At the door.");
+    let story = URL_SAFE_NO_PAD.encode(story.as_bytes());
+    let mention = URL_SAFE_NO_PAD.encode(opening.to_bytes());
+    let both = json!({ "story": story, "post": URL_SAFE_NO_PAD.encode(post(1, "A")) });
+    let both = table.submit_content(1, both).await;
+    both.assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    let submitted = json!({ "story": story, "mention": mention });
+    let submitted = table.submit_content(1, submitted).await;
+    submitted.assert_status(StatusCode::CREATED);
+    let bytes = URL_SAFE_NO_PAD.decode(&story).unwrap();
+    let read = table.draft(2, &bytes).await.body;
+    assert_eq!(
+        [&read["post"], &read["story"], &read["mention"]],
+        [&Value::Null, &json!(story), &json!(mention)]
+    );
+
+    TestStanding::delete(&pool, account(3)).await;
+    table.site.run_outbox().await;
+    let read = table.draft(2, &bytes).await.body;
+    assert_eq!(
+        [&read["story"], &read["mention"]],
+        [&json!(story), &Value::Null]
+    );
 }

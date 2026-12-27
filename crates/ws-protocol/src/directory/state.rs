@@ -127,7 +127,7 @@ use crate::{
         DeviceKeyStanding, DirectoryAnswers, KeyStatus, PublishedPost, Receipts, SignedPost,
         VerifiedPost,
     },
-    story::PublishedStory,
+    story::{PublishedStory, SignedStory, VerifiedStory},
     terms::{Side, SignedTerms, VerifiedTerms},
 };
 
@@ -994,6 +994,37 @@ impl DirectoryState {
         let receipts = Receipts::new(received_at, received);
         let manifest = manifest.map(|(bytes, _)| bytes);
         post.verify(&resolved.answers(), account, &receipts, manifest, now)
+    }
+
+    /// As [`verify_draft`](Self::verify_draft) for a part that is a story.
+    ///
+    /// # Errors
+    ///
+    /// As [`verify_draft`](Self::verify_draft), with those of
+    /// [`SignedStory::verify_draft`](crate::Signed::verify_draft) in the end.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of collaborations section 10, one by one"
+    )]
+    pub fn verify_story_draft<'b>(
+        &mut self,
+        story: &[u8],
+        manifest: Option<(&[u8], UnixTime)>,
+        standings: impl IntoIterator<Item = &'b [u8]>,
+        requested: &ContentId,
+        account: &AccountId,
+        received_at: UnixTime,
+        now: UnixTime,
+    ) -> Result<(VerifiedStory, Option<VerifiedManifest>), Error> {
+        let resolved = self.resolve(standings, now)?;
+        let story = SignedStory::from_bytes(story)?;
+        if story.content_id() != *requested {
+            return Err(Error::PublicationMismatch);
+        }
+        let received = manifest.map(|(bytes, at)| (ContentId::of(bytes), at));
+        let receipts = Receipts::new(received_at, received);
+        let manifest = manifest.map(|(bytes, _)| bytes);
+        story.verify_draft(&resolved.answers(), *account, receipts, manifest, now)
     }
 
     /// Verifies a comment for a viewer from the bytes it received: the

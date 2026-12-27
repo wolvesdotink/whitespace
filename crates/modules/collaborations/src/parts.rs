@@ -4,13 +4,15 @@ use std::collections::HashMap;
 
 use sqlx::PgConnection;
 use ws_core::{AppState, DraftStanding, ManifestReleased, begin_write, hex, publish};
-use ws_protocol::terms::Side;
+use ws_protocol::story::SignedStory;
+use ws_protocol::terms::{PartKind, Side};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use crate::answers::Answer;
 use crate::drafts::{DAY, PartKey, keys, read_id, stamp};
 use crate::error::Failure;
 use crate::store::{Others, id, published};
+use crate::submitted::Submitted;
 use crate::terms::{held, read_side};
 
 /// For how many days after an approval a part stays open when its last day is
@@ -19,6 +21,9 @@ const DAYS_TO_PUBLISH: u64 = 3;
 /// How many days after the last day of its part the hub forgets the post of a
 /// draft that did not go live. No answer is outstanding by then.
 const FORGET_AFTER: u64 = 60;
+/// For how many days after a story ran the hub keeps its approved draft: 7 until
+/// the part is done, and then as long as other modules keep what a case needs.
+const KEEP_STORIES: u64 = 7 + 184;
 /// How many drafts one transaction forgets.
 const BATCH: i64 = 100;
 
@@ -67,19 +72,61 @@ pub(crate) async fn lock_draft(
     })
 }
 
-/// [`ws_core::CollaborationDrafts::draft_went_live`]. The post names the
-/// manifest from now on, so nobody releases it.
+/// [`ws_core::CollaborationDrafts::lock_story`].
+pub(crate) async fn lock_story(
+    conn: &mut PgConnection,
+    story: &SignedStory,
+    mentioned: Option<&AccountId>,
+    draft: Option<&ContentId>,
+) -> Result<bool, Failure> {
+    let Some(draft) = draft else {
+        // Only one without media can be both.
+        return Ok(lock_draft(conn, &story.content_id()).await? == DraftStanding::NoDraft);
+    };
+    if !matches!(lock_draft(conn, draft).await?, DraftStanding::Approved(_)) {
+        return Ok(false);
+    }
+    let approved: Option<(i16, Vec<u8>, Option<Vec<u8>>)> = sqlx::query_as(
+        "SELECT kind, envelope, mention FROM collaborations.drafts
+         WHERE content_id = $1 AND envelope IS NOT NULL AND live_at IS NULL",
+    )
+    .bind(&draft.to_bytes()[..])
+    .fetch_optional(conn)
+    .await?;
+    let Some((kind, envelope, mention)) = approved else {
+        return Ok(false);
+    };
+    let Submitted::Story(approved, opening) =
+        Submitted::stored(kind, &envelope, mention.as_deref())?
+    else {
+        return Ok(false);
+    };
+    let (Ok(approved), Ok(story)) = (approved.read_stored(), story.read_stored()) else {
+        return Ok(false);
+    };
+    Ok(story.shows_the_same(&approved)
+        && opening.map(|opening| opening.account()).as_ref() == mentioned)
+}
+
+/// [`ws_core::CollaborationDrafts::draft_went_live`]. A post names the manifest
+/// from now on, so nobody releases it. The draft of a story stays, since the
+/// story ends, but not whom it mentions: the mentioned person can take their name
+/// out of the story, and only there.
 pub(crate) async fn went_live(
     conn: &mut PgConnection,
     draft: &ContentId,
     at: UnixTime,
 ) -> Result<(), Failure> {
     sqlx::query(
-        "UPDATE collaborations.drafts SET live_at = $2, envelope = NULL, manifest_id = NULL
+        "UPDATE collaborations.drafts SET live_at = $2,
+             envelope = CASE WHEN kind = $3 THEN envelope END,
+             manifest_id = CASE WHEN kind = $3 THEN manifest_id END,
+             mention = NULL
          WHERE content_id = $1",
     )
     .bind(&draft.to_bytes()[..])
     .bind(stamp(at)?)
+    .bind(i16::from(PartKind::Story.code()))
     .execute(conn)
     .await?;
     Ok(())
@@ -153,20 +200,23 @@ pub(crate) async fn has_open_part(
 /// The two sides of a request, the one whose draft it is, and its manifest.
 type Forgotten = ([u8; 16], [u8; 16], i16, Option<Vec<u8>>);
 
-/// Forgets the posts of old drafts that did not go live, and releases their
-/// manifests.
+/// Forgets the content of old drafts that did not go live and of stories that
+/// ran long ago, and releases their manifests.
 pub(crate) async fn forget_old_drafts(state: &AppState) -> Result<(), Failure> {
     let directory = state
         .key_directory()
         .ok_or(Failure::Internal("the app has no key directory"))?;
     loop {
         let mut tx = begin_write(state.pool()).await?;
-        let today = directory.peek_hub_clock(&mut tx).await?.as_secs() / DAY;
+        let now = directory.peek_hub_clock(&mut tx).await?.as_secs();
+        let ran = UnixTime::from_secs(now.saturating_sub(KEEP_STORIES * DAY));
+        let today = now / DAY;
         let before = i64::try_from(today.saturating_sub(FORGET_AFTER)).unwrap_or(i64::MAX);
         let forgotten: Vec<Forgotten> = sqlx::query_as(
-            "UPDATE collaborations.drafts d SET envelope = NULL, manifest_id = NULL
+            "UPDATE collaborations.drafts d SET envelope = NULL, manifest_id = NULL, mention = NULL
              FROM (SELECT content_id, manifest_id FROM collaborations.drafts
-                   WHERE envelope IS NOT NULL AND last_day < $1
+                   WHERE envelope IS NOT NULL
+                     AND CASE WHEN live_at IS NULL THEN last_day < $1 ELSE live_at <= $3 END
                    ORDER BY content_id LIMIT $2 FOR UPDATE SKIP LOCKED) old,
                   collaborations.requests r
              WHERE d.content_id = old.content_id AND r.id = d.request
@@ -174,6 +224,7 @@ pub(crate) async fn forget_old_drafts(state: &AppState) -> Result<(), Failure> {
         )
         .bind(before)
         .bind(BATCH)
+        .bind(stamp(ran)?)
         .fetch_all(&mut *tx)
         .await?;
         if forgotten.is_empty() {

@@ -1517,7 +1517,7 @@
           "collaborations"
         ],
         "summary": "Submit a draft of a part.",
-        "description": "A draft is the signed post that would go live. The hub checks it as it checks\na publication, publishes nothing, and keeps it for the two sides. A retry\nwith the same post finds the draft.",
+        "description": "A draft is the signed post that would go live, or a signed story that shows\nwhat would. The hub checks it as it checks a publication, publishes nothing,\nand keeps it for the two sides. A retry with the same envelope finds the\ndraft, also when the hub would no longer take a story signed at that time.",
         "operationId": "submit_collaboration_draft",
         "parameters": [
           {
@@ -1571,7 +1571,7 @@
             }
           },
           "400": {
-            "description": "`malformed`, and what `PUT /posts/{post_id}` answers with this status.",
+            "description": "`malformed`, and what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1591,7 +1591,7 @@
             }
           },
           "403": {
-            "description": "`wrong_account`: the post names another account than the side that submits it. And what `PUT /posts/{post_id}` answers with this status.",
+            "description": "`wrong_account`: the draft names another account than the side that submits it. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1601,7 +1601,7 @@
             }
           },
           "404": {
-            "description": "`request_not_found`, `organisation_not_found`. `part_not_found`: the caller delivers no such post by the terms that hold.",
+            "description": "`request_not_found`, `organisation_not_found`. `part_not_found`: the caller delivers no such part by the terms that hold.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1611,7 +1611,7 @@
             }
           },
           "409": {
-            "description": "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: the post is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` answers with this status.",
+            "description": "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1641,7 +1641,7 @@
             }
           },
           "422": {
-            "description": "`not_reachable`, `last_day_passed`, and what `PUT /posts/{post_id}` answers with this status.",
+            "description": "`not_reachable`, `last_day_passed`. `video_too_long`: the video of a story plays for more than 60 seconds. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1661,7 +1661,7 @@
             }
           },
           "503": {
-            "description": "The hub cannot check the post now. Ask again.",
+            "description": "The hub cannot check the draft now. Ask again.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1685,7 +1685,7 @@
           "collaborations"
         ],
         "summary": "Read a draft.",
-        "description": "The signed post, for the two sides alone. No record of the hub stands beside\nit, because nobody published it.",
+        "description": "The signed post or story, for the two sides alone. No record of the hub stands beside\nit, because nobody published it.",
         "operationId": "read_collaboration_draft",
         "parameters": [
           {
@@ -1700,7 +1700,7 @@
           {
             "name": "draft",
             "in": "path",
-            "description": "The post id of the draft, 66 lowercase hex digits.",
+            "description": "The id of the draft, 66 lowercase hex digits.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1722,7 +1722,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CollaborationDraftPost"
+                  "$ref": "#/components/schemas/CollaborationDraftContent"
                 }
               }
             }
@@ -1812,7 +1812,7 @@
           "collaborations"
         ],
         "summary": "Approve a draft.",
-        "description": "A yes to this very post, which names it by its id: the side that submitted it\nmay publish it, and nothing else. It cannot be taken back. A repeat changes\nnothing.",
+        "description": "A yes to this very post or story, which names it by its id: the side that submitted it\nmay publish it, and nothing else. It cannot be taken back. A repeat changes\nnothing.",
         "operationId": "approve_collaboration_draft",
         "parameters": [
           {
@@ -1827,7 +1827,7 @@
           {
             "name": "draft",
             "in": "path",
-            "description": "The post id of the draft, 66 lowercase hex digits.",
+            "description": "The id of the draft, 66 lowercase hex digits.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1964,7 +1964,7 @@
           {
             "name": "draft",
             "in": "path",
-            "description": "The post id of the draft, 66 lowercase hex digits.",
+            "description": "The id of the draft, 66 lowercase hex digits.",
             "required": true,
             "schema": {
               "type": "string"
@@ -29653,7 +29653,7 @@
           "stories"
         ],
         "summary": "Publish a story.",
-        "description": "The body carries the story envelope the creator's device key signed.\nThe request must be signed by a device key of the story's account, and\nbinds the story id in its path. A story can name an organisation as its\naccount, signed with its voice key: then the request is signed by a device\nkey of an editor, an admin or an owner of it, whom no public read names.\nWith `project` the story is in that project and not on its account's page:\nof a member of it, or of an organisation that is one, for which its owners\nand admins ask. One sent while the project is private is for its members\nalone, also once the project is public. A retry that names another project,\nor none, changes nothing: the story stays where its first publication put it.\nA story signed with a mention comes with its opening in `mention`, which the\nhub serves beside the story until the mentioned person takes their name out;\na retry does not put it back.\nFor a text story, the hub checks the\npublish rule of the text. For an image or a video story, the manifest\nmust already be published (`PUT /media/manifests/{id}`), must have an\nexpiry time, must be as fresh as the story, and must list no original the\nstory does not show; the image or the video must match 9:16. A video needs\na poster and an accepted scan. A hub takes video stories only when its\noperator turned them on. Then the hub signs the publication record with P\nand stores it with the story. The story is served until P plus 86400\nseconds, one with media no longer than until its manifest expires.\n\nA retry of a live story gets the record of its first publication, a\nretry of an ended one `expired`. A deleted story id is never published\nagain.",
+        "description": "The body carries the story envelope the creator's device key signed.\nThe request must be signed by a device key of the story's account, and\nbinds the story id in its path. A story can name an organisation as its\naccount, signed with its voice key: then the request is signed by a device\nkey of an editor, an admin or an owner of it, whom no public read names.\nWith `project` the story is in that project and not on its account's page:\nof a member of it, or of an organisation that is one, for which its owners\nand admins ask. One sent while the project is private is for its members\nalone, also once the project is public. A retry that names another project,\nor none, changes nothing: the story stays where its first publication put it.\nA story signed with a mention comes with its opening in `mention`, which the\nhub serves beside the story until the mentioned person takes their name out;\na retry does not put it back.\nWith `draft` it is the part of a collaboration whose approved draft that is:\nit shows the same, and mentions the same account. The hub reads `draft` when\nit publishes the story: one that is published already stays what it was, and\nsending it again with `draft` does not make the part live.\nFor a text story, the hub checks the\npublish rule of the text. For an image or a video story, the manifest\nmust already be published (`PUT /media/manifests/{id}`), must have an\nexpiry time, must be as fresh as the story, and must list no original the\nstory does not show; the image or the video must match 9:16. A video needs\na poster and an accepted scan. A hub takes video stories only when its\noperator turned them on. Then the hub signs the publication record with P\nand stores it with the story. The story is served until P plus 86400\nseconds, one with media no longer than until its manifest expires.\n\nA retry of a live story gets the record of its first publication, a\nretry of an ended one `expired`. A deleted story id is never published\nagain.",
         "operationId": "put_story",
         "parameters": [
           {
@@ -29739,7 +29739,7 @@
             }
           },
           "409": {
-            "description": "`manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not in the private project the story is for, or in a block with whoever publishes. The answer does not say which. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video.",
+            "description": "`manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not in the private project the story is for, or in a block with whoever publishes. The answer does not say which. `draft_not_approved`: the other side of the collaboration did not approve `draft`, the story shows something else, or the story is a draft itself. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -32547,7 +32547,7 @@
           },
           "id": {
             "type": "string",
-            "description": "The post id, 66 lowercase hex digits."
+            "description": "The id of the post or story, 66 lowercase hex digits."
           },
           "live_at": {
             "type": [
@@ -32568,6 +32568,69 @@
             "type": "integer",
             "format": "int64",
             "description": "When it was submitted, in seconds since the Unix epoch."
+          }
+        }
+      },
+      "CollaborationDraftContent": {
+        "type": "object",
+        "description": "A draft as a side reads it, with what verifies it: section 10 of\ndocs/protocol/collaborations.md.",
+        "required": [
+          "submitted_at",
+          "delisted",
+          "directory"
+        ],
+        "properties": {
+          "delisted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The content ids, 66 lowercase hex digits each, of the manifest's objects\nthat nobody shows, as in `GET /posts/{post_id}`."
+          },
+          "directory": {
+            "$ref": "#/components/schemas/CollaborationDraftDirectory",
+            "description": "The answers that verify it and its manifest."
+          },
+          "manifest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The media manifest envelope that it names, in base64url without padding.\nNull without media."
+          },
+          "manifest_received_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the hub received the manifest, in seconds since the Unix epoch.\nNull without media."
+          },
+          "mention": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The opening of whom the story mentions, as in\n`GET /stories/by-account/{account}`. Null for a story without a mention,\nonce the part ran, and once the account it names is deleted."
+          },
+          "post": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The post envelope, in base64url without padding. Null for a story."
+          },
+          "story": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The story envelope, in base64url without padding. Null for a post."
+          },
+          "submitted_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub received it, in seconds since the Unix epoch. No record of\nthe hub signs this."
           }
         }
       },
@@ -32597,13 +32660,19 @@
       },
       "CollaborationDraftInput": {
         "type": "object",
-        "description": "The body of `POST /collaborations/requests/{id}/drafts`.",
+        "description": "The body of `POST /collaborations/requests/{id}/drafts`: a `post` or a\n`story`, as the part is one.",
         "required": [
           "number",
-          "part",
-          "post"
+          "part"
         ],
         "properties": {
+          "mention": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The opening of whom the story mentions, as `PUT /stories/{story_id}`\ntakes it."
+          },
           "number": {
             "type": "integer",
             "format": "int32",
@@ -32612,59 +32681,22 @@
           },
           "part": {
             "type": "integer",
-            "description": "Which part of it, from 0. It is a post that the caller delivers.",
+            "description": "Which part of it, from 0. The caller delivers it.",
             "minimum": 0
           },
           "post": {
-            "type": "string",
-            "description": "The signed post as `PUT /posts/{post_id}` takes it, in base64url without\npadding."
-          }
-        }
-      },
-      "CollaborationDraftPost": {
-        "type": "object",
-        "description": "A draft as a side reads it, with what verifies it: section 10 of\ndocs/protocol/collaborations.md.",
-        "required": [
-          "post",
-          "submitted_at",
-          "delisted",
-          "directory"
-        ],
-        "properties": {
-          "delisted": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "The content ids, 66 lowercase hex digits each, of the manifest's objects\nthat nobody shows, as in `GET /posts/{post_id}`."
-          },
-          "directory": {
-            "$ref": "#/components/schemas/CollaborationDraftDirectory",
-            "description": "The answers that verify the post and its manifest."
-          },
-          "manifest": {
             "type": [
               "string",
               "null"
             ],
-            "description": "The media manifest envelope that the post names, in base64url without\npadding. Null for a post without media."
+            "description": "The signed post as `PUT /posts/{post_id}` takes it, in base64url without\npadding."
           },
-          "manifest_received_at": {
+          "story": {
             "type": [
-              "integer",
+              "string",
               "null"
             ],
-            "format": "int64",
-            "description": "When the hub received the manifest, in seconds since the Unix epoch.\nNull for a post without media."
-          },
-          "post": {
-            "type": "string",
-            "description": "The post envelope, in base64url without padding."
-          },
-          "submitted_at": {
-            "type": "integer",
-            "format": "int64",
-            "description": "When the hub received it, in seconds since the Unix epoch. No record of\nthe hub signs this."
+            "description": "The signed story, in base64url without padding. For a photo or a video it\nnames a manifest without an expiry time, unlike one that is published."
           }
         }
       },
@@ -37234,7 +37266,7 @@
               "string",
               "null"
             ],
-            "description": "For a report of what the other side wrote in a request to work together:\nthe id of the request, 32 lowercase hex digits. Only the two sides\nreport it. The report is about the title and the brief, if that side\nsent the request, about the newest terms it wrote, and about the words of\nits unpublished drafts and its answers to those of the other side, as they\nare when the hub takes it."
+            "description": "For a report of what the other side wrote in a request to work together:\nthe id of the request, 32 lowercase hex digits. Only the two sides\nreport it. The report is about the title and the brief, if that side\nsent the request, about the newest terms it wrote, and about the words of\nthe drafts that the hub keeps of it, also of a story that ran, and its\nanswers to those of the other side, as they are when the hub takes it."
           },
           "comment_id": {
             "type": [
@@ -37370,6 +37402,13 @@
           "story"
         ],
         "properties": {
+          "draft": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For the story of a part of a collaboration, the id of its approved draft,\n66 lowercase hex digits."
+          },
           "mention": {
             "type": [
               "string",
@@ -41510,7 +41549,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The words of each draft of this side that the hub keeps and nobody\npublished, the oldest first. Absent without one."
+            "description": "The words of each draft of this side that the hub keeps, the oldest\nfirst: those nobody published, and those of stories that ran, which the\nhub keeps after the story ended. Absent without one."
           },
           "terms": {
             "oneOf": [

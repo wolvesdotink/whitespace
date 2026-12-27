@@ -1049,7 +1049,7 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 
 These are undecided. None of them blocks version 1 of the format.
 
-1. How a brand approves a story, an open question of the stories protocol (its section 14).
+1. How a brand approves a story. Answered by section 10 of `docs/protocol/collaborations.md`.
 2. Whether a short video loops. The video block (section 8.6) does not say.
 3. Mentions and links as an optional extension of the text block (section 9.3): the byte ranges, how the hub checks that a mentioned account exists, and whether a mentioned account can remove itself from a post it did not sign.
 4. Edits (section 5.2). Constraints: an edit names the post id it replaces, comes from the same account, and older viewers must not show it as an unrelated post.

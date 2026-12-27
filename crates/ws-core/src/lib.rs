@@ -211,7 +211,7 @@ pub use auth::{
     UnspentSignedRequest, UnverifiedRequest, VerifyFuture, signature_rejection,
 };
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
-pub use drafts::{CollaborationDrafts, DraftStanding, PostDrafts};
+pub use drafts::{CollaborationDrafts, DraftStanding, PostDrafts, StoryDrafts};
 pub use erasure::{AccountDeleted, erase_account, erasure_pending};
 pub use error::{Error, loggable_database_error, loggable_error};
 pub use event::{Event, EventEnvelope, publish, publish_all};

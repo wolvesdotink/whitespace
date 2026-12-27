@@ -4368,6 +4368,9 @@ const NO_READ_OF_ANOTHERS_STORY: &[&str] = &[
     "DELETE /stories/{story_id}/mention",
     // Names a story that mentions the caller, and only while they read it.
     "GET /notifications/mine",
+    // A draft that nobody published, for the two sides of its request.
+    "GET /collaborations/requests/{id}/drafts/{draft}",
+    "POST /collaborations/requests/{id}/drafts",
     // What the caller reported, or a decision about it.
     "GET /moderation/reports",
     "GET /moderation/held",

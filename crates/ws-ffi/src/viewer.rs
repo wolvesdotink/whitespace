@@ -14,7 +14,7 @@ use ws_protocol::directory::{
 };
 use ws_protocol::identity::{Audience, DeviceState, ROOT_KEY_ALGORITHM};
 use ws_protocol::post::{Block, KeyStatus};
-use ws_protocol::story::{PublishedStory, StoryContent};
+use ws_protocol::story::{PublishedStory, Story, StoryContent};
 use ws_protocol::{
     AccountId, ContentId, KeyId, Manifest, MediaType, ObjectEntry, ObjectRole, ProviderId,
     SignedDerivation, TimeFloor, UnixTime, VerifiedDerivation, VerifiedManifest,
@@ -991,7 +991,7 @@ impl ViewerState {
             Some(&requested_account),
             now,
         )?;
-        story_view(&published, mention.as_deref())
+        published_story_view(&published, mention.as_deref())
     }
 
     /// Verifies the story `requested_story`, 33 bytes, that a moderation
@@ -1037,7 +1037,7 @@ impl ViewerState {
             Some(&requested_account),
             now,
         )?;
-        story_view(&published, mention.as_deref())
+        published_story_view(&published, mention.as_deref())
     }
 
     /// Verifies the provider entry `envelope` the hub's directory served
@@ -1072,11 +1072,30 @@ impl ViewerState {
     }
 }
 
-/// What a client shows of a verified story.
-fn story_view(published: &PublishedStory, mention: Option<&[u8]>) -> Result<VerifiedStory> {
+/// What a client shows of a verified story that the hub published.
+fn published_story_view(
+    published: &PublishedStory,
+    mention: Option<&[u8]>,
+) -> Result<VerifiedStory> {
     let record = published.publication().contents();
-    let contents = published.story();
     let manifest = published.manifest().map(|m| m.contents());
+    let times = [
+        record.received_at(),
+        record.published_at(),
+        published.expires_at(),
+    ];
+    let story = (published.id(), published.story());
+    story_view(story, manifest, times, mention)
+}
+
+/// What a client shows of a verified story, which the hub received, published
+/// and ends at these times.
+fn story_view(
+    (id, contents): (ContentId, &Story),
+    manifest: Option<&Manifest>,
+    [received_at, published_at, expires_at]: [UnixTime; 3],
+    mention: Option<&[u8]>,
+) -> Result<VerifiedStory> {
     let content = match contents.content() {
         StoryContent::Text(text) => VerifiedStoryContent::Text {
             text: text.text().to_owned(),
@@ -1108,12 +1127,12 @@ fn story_view(published: &PublishedStory, mention: Option<&[u8]>) -> Result<Veri
         }
     };
     Ok(VerifiedStory {
-        story_id_text: published.id().to_text(),
+        story_id_text: id.to_text(),
         account_text: hex(contents.account().as_bytes()),
         created_at: contents.created_at().as_secs(),
-        received_at: record.received_at().as_secs(),
-        published_at: record.published_at().as_secs(),
-        expires_at: published.expires_at().as_secs(),
+        received_at: received_at.as_secs(),
+        published_at: published_at.as_secs(),
+        expires_at: expires_at.as_secs(),
         language: contents.language().map(|l| l.as_str().to_owned()),
         paid_partnership: contents.paid_partnership(),
         content,

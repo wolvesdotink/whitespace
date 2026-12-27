@@ -1,8 +1,8 @@
 //! Verifying the draft of a part of a collaboration.
 
-use ws_protocol::{ContentId, UnixTime};
+use ws_protocol::{AccountId, ContentId, UnixTime};
 
-use super::{VerifiedPost, ViewerState, post_view};
+use super::{VerifiedPost, VerifiedStory, ViewerState, post_view, story_view};
 use crate::encoding;
 use crate::error::{ErrorCode, Result};
 
@@ -34,27 +34,98 @@ impl ViewerState {
         received_at: u64,
         system_time: u64,
     ) -> Result<VerifiedPost> {
-        let requested =
-            ContentId::from_bytes(requested_post).map_err(|_| ErrorCode::InvalidInput)?;
-        let account = encoding::account(account)?;
+        let given = Given::read(
+            manifest.as_deref(),
+            manifest_received_at,
+            requested_post,
+            account,
+        )?;
         let received_at = UnixTime::from_secs(received_at);
-        let manifest = match (&manifest, manifest_received_at) {
-            (Some(bytes), Some(at)) => Some((bytes.as_slice(), UnixTime::from_secs(at))),
-            (None, None) => None,
-            _ => return Err(ErrorCode::InvalidInput.into()),
-        };
         let mut inner = self.lock();
         let now = inner.now(system_time);
         let (post, manifest) = inner.state.verify_draft(
             post,
-            manifest,
+            given.manifest,
             standings.iter().map(Vec::as_slice),
-            &requested,
-            &account,
+            &given.requested,
+            &given.account,
             received_at,
             now,
         )?;
         let manifest = manifest.as_ref().map(|manifest| manifest.contents());
         Ok(post_view(&post, manifest, [received_at; 2]))
+    }
+
+    /// As [`verify_draft`](Self::verify_draft) for a part that is a story, with
+    /// the opening of its `mention`, if it has one. The returned story says that
+    /// it ended when the hub received it, because nobody published it.
+    ///
+    /// # Errors
+    ///
+    /// As [`verify_draft`](Self::verify_draft).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of collaborations section 10"
+    )]
+    pub fn verify_story_draft(
+        &self,
+        story: &[u8],
+        manifest: Option<Vec<u8>>,
+        manifest_received_at: Option<u64>,
+        standings: Vec<Vec<u8>>,
+        requested_story: &[u8],
+        account: &[u8],
+        mention: Option<Vec<u8>>,
+        received_at: u64,
+        system_time: u64,
+    ) -> Result<VerifiedStory> {
+        let given = Given::read(
+            manifest.as_deref(),
+            manifest_received_at,
+            requested_story,
+            account,
+        )?;
+        let received_at = UnixTime::from_secs(received_at);
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let (story, manifest) = inner.state.verify_story_draft(
+            story,
+            given.manifest,
+            standings.iter().map(Vec::as_slice),
+            &given.requested,
+            &given.account,
+            received_at,
+            now,
+        )?;
+        let manifest = manifest.as_ref().map(|manifest| manifest.contents());
+        let shown = (given.requested, story.contents());
+        story_view(shown, manifest, [received_at; 3], mention.as_deref())
+    }
+}
+
+/// What the two checks read of their input.
+struct Given<'a> {
+    manifest: Option<(&'a [u8], UnixTime)>,
+    requested: ContentId,
+    account: AccountId,
+}
+
+impl<'a> Given<'a> {
+    fn read(
+        manifest: Option<&'a [u8]>,
+        manifest_received_at: Option<u64>,
+        requested: &[u8],
+        account: &[u8],
+    ) -> Result<Self> {
+        let manifest = match (manifest, manifest_received_at) {
+            (Some(bytes), Some(at)) => Some((bytes, UnixTime::from_secs(at))),
+            (None, None) => None,
+            _ => return Err(ErrorCode::InvalidInput.into()),
+        };
+        Ok(Self {
+            manifest,
+            requested: ContentId::from_bytes(requested).map_err(|_| ErrorCode::InvalidInput)?,
+            account: encoding::account(account)?,
+        })
     }
 }

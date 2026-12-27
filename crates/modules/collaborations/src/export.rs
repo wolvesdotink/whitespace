@@ -69,10 +69,14 @@ struct DraftRecord {
     last_day: i32,
     #[serde(flatten)]
     draft: CollaborationDraft,
-    /// The signed post, in base64url without padding, if the account submitted
-    /// it and the hub still holds it.
+    /// The signed post or story, in base64url without padding, if the account
+    /// submitted it and the hub still holds it.
     #[serde(skip_serializing_if = "Option::is_none")]
     envelope: Option<String>,
+    /// The opening of whom that story mentions, as `PUT /stories/{story_id}`
+    /// takes it, until the part runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mention: Option<String>,
 }
 
 async fn write(
@@ -128,6 +132,7 @@ async fn write(
                         last_day: draft.last_day,
                         draft: draft_view(draft.draft),
                         envelope: draft.envelope.map(|bytes| URL_SAFE_NO_PAD.encode(bytes)),
+                        mention: draft.mention.map(|bytes| URL_SAFE_NO_PAD.encode(bytes)),
                     };
                     sink.record("draft", &draft).await?;
                 }

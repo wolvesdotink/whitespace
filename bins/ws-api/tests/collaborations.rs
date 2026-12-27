@@ -16,10 +16,13 @@ use common::devices::{Device, Setup, hex};
 use common::images::png;
 use common::notifications::{self, a_minute_later};
 use common::relay::{self, PhotoNode, move_photos, relay_from};
-use common::storage::{grant, photo_post, start_hosted, upload_and_register};
+use common::storage::{grant, photo_post, register, start_hosted, upload, upload_and_register};
+use common::stories::{self, DAY};
 use common::{Reply, hub, run_outbox};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use ws_collaborations::RequestRecords;
+use ws_core::CollaborationRequests;
 use ws_core::{AccountSuspension, ProfileField, ProfileWords, PublishedProfiles};
 use ws_identity::IdentityDirectory;
 use ws_identity::ManualClock;
@@ -27,6 +30,7 @@ use ws_profiles::ProfileRecords;
 use ws_protocol::ContentId;
 use ws_protocol::UnixTime;
 use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post, TextBlock};
+use ws_protocol::story::{Story, StoryContent, StoryWords, WordsPlace};
 use ws_protocol::terms::{Side, Terms, TermsSignature};
 
 /// The answer to a request with `body` that `device` signs.
@@ -50,8 +54,9 @@ async fn sign(setup: &Setup, device: &Device, side: Side, path: &str, answer: &V
 }
 
 /// A request of `first` that `second` accepted, with terms that both signed and
-/// that have `parts` parts, posts of `second`. Returns the path of the request.
-async fn agreed(setup: &Setup, first: &Device, second: &Device, parts: usize) -> String {
+/// that have a part of `second` for each of `kinds`. Returns the path of the
+/// request.
+async fn agreed(setup: &Setup, first: &Device, second: &Device, kinds: &[&str]) -> String {
     let setting = "/collaborations/requests-from";
     let everyone = json!({"requests_from": "everyone"}).to_string();
     let set = setup.send(setup.signed(second, "PUT", setting, &everyone));
@@ -69,12 +74,13 @@ async fn agreed(setup: &Setup, first: &Device, second: &Device, parts: usize) ->
     );
     let accept = setup.signed(second, "POST", &format!("{path}/accept"), "");
     assert_eq!(setup.send(accept).await.status, StatusCode::NO_CONTENT);
-    let part = json!({ "kind": "post", "by": "second", "shows": "The harbour.",
-        "last_day": setup.now().as_secs() / 86_400 + 1 });
+    let last_day = setup.now().as_secs() / 86_400 + 1;
+    let part = |kind: &&str| json!({ "kind": kind, "by": "second", "shows": "The harbour.", "last_day": last_day });
+    let parts: Vec<_> = kinds.iter().map(part).collect();
     let words = json!({
         "number": 1, "owner": "second", "answer_days": 7, "change_rounds": 2,
         "public_days": 90, "shares_figures": false, "title": "Harbour", "agreed": "",
-        "parts": vec![part; parts], "note": "",
+        "parts": parts, "note": "",
     });
     let written = told(setup, first, &format!("{path}/terms"), &words).await;
     let signed = sign(setup, first, Side::First, &path, &written).await;
@@ -182,7 +188,7 @@ async fn a_draft_is_checked_as_a_publication_and_keeps_its_photo(pool: PgPool) {
     let node = Arc::new(PhotoNode::default());
     relay_from(&mut setup, &hosted, node.clone());
     let (first, second) = (setup.device().await, setup.device().await);
-    let path = agreed(&setup, &first, &second, 2).await;
+    let path = agreed(&setup, &first, &second, &["post"; 2]).await;
     let photo = png(83 + 64 * 193 + 5, 1);
     let (grant, _) = grant(&setup, &second, &photo).await;
     let manifest = upload_and_register(&setup, &second, &grant, &photo).await;
@@ -456,13 +462,38 @@ async fn the_directory_lists_who_can_act_and_has_a_profile(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_retry_finds_a_story_that_is_too_old_to_pass_again(pool: PgPool) {
+    let clock = Arc::new(ManualClock::new(1_800_000_000));
+    let keys = hub::settings(hub::certificates(1_800_000_000));
+    let setup = Setup::start_manual(pool, clock.clone(), keys).await;
+    let setup = setup.unwrap_or_else(|err| panic!("{err}"));
+    let (first, second) = (setup.device().await, setup.device().await);
+    let path = agreed(&setup, &first, &second, &["story"]).await;
+    let text = StoryContent::Text(TextBlock::new("The harbour.").unwrap());
+    let story = Story::new(second.account, setup.now(), text).unwrap();
+    let story = URL_SAFE_NO_PAD.encode(story.sign(&second.key).unwrap().as_bytes());
+    let submit = async || {
+        let body = json!({ "number": 1, "part": 0, "story": story });
+        let path = format!("{path}/drafts");
+        let request = setup.signed(&second, "POST", &path, &body.to_string());
+        setup.send(request).await
+    };
+    let submitted = submit().await;
+    assert_eq!(submitted.status, StatusCode::CREATED);
+    clock.advance(301);
+    let again = submit().await;
+    assert_eq!(again.status, StatusCode::OK, "{:?}", again.body);
+    assert_eq!(again.json(), submitted.json());
+}
+
+#[sqlx::test(migrations = false)]
 async fn an_approved_draft_goes_live_and_ends_what_held_the_two(pool: PgPool) {
     let clock = Arc::new(ManualClock::new(1_800_000_000));
     let keys = hub::settings(hub::certificates(1_800_000_000));
     let setup = Setup::start_manual(pool, clock.clone(), keys).await;
     let setup = setup.unwrap_or_else(|err| panic!("{err}"));
     let (first, second) = (setup.device().await, setup.device().await);
-    let path = agreed(&setup, &first, &second, 1).await;
+    let path = agreed(&setup, &first, &second, &["post"]).await;
     let terms = setup.call(&first, "GET", &format!("{path}/terms")).await;
     let project = terms.json()["project"].as_str().unwrap().to_owned();
     let leave = format!("/projects/{project}/leave");
@@ -521,4 +552,93 @@ async fn an_approved_draft_goes_live_and_ends_what_held_the_two(pool: PgPool) {
     assert_eq!(shown, published);
     let left = setup.call(&first, "POST", &leave).await;
     assert_eq!(left.status, StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_photo_story_runs_as_its_draft_showed_it(pool: PgPool) {
+    let (setup, _hosted, _dir) = start_hosted(&pool, None).await;
+    let (first, second) = (setup.device().await, setup.device().await);
+    let path = agreed(&setup, &first, &second, &["story"]).await;
+    // 64 pixels wide and 114 high.
+    let photo = png(83 + 114 * 193 + 5, 1);
+    let (grant, _) = grant(&setup, &second, &photo).await;
+    upload(&setup, &grant, &photo).await;
+    let at = setup.now();
+    let story = async |expiry: Option<u64>| {
+        let expiry = expiry.map(|days| at.saturating_add(days * DAY));
+        let manifest = register(&setup, &second, &[&photo], at, expiry).await;
+        let shape = AspectRatio::Portrait9x16;
+        let image = ImageBlock::new(ContentId::of(&photo), shape, "The harbour.").unwrap();
+        let words = StoryWords::new(WordsPlace::Top, "At dawn.").unwrap();
+        let story = Story::new(second.account, at, StoryContent::Image { manifest, image });
+        let story = story.unwrap().with_words(Some(words)).unwrap();
+        let signed = story.sign(&second.key).unwrap();
+        (signed.as_bytes().to_vec(), manifest.to_text())
+    };
+    let submit = async |story: &[u8]| {
+        let body = json!({ "number": 1, "part": 0, "story": URL_SAFE_NO_PAD.encode(story) });
+        let path = format!("{path}/drafts");
+        let request = setup.signed(&second, "POST", &path, &body.to_string());
+        setup.send(request).await
+    };
+    let (runs, _) = story(Some(1)).await;
+    let (draft, manifest) = story(None).await;
+    for (reply, code) in [
+        (submit(&runs).await, "expiring_manifest"),
+        // Nobody publishes a draft by mistake.
+        (
+            stories::put(&setup, &second, &draft).await,
+            "lasting_manifest",
+        ),
+    ] {
+        let problem = reply.assert_problem(StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(problem["code"], code);
+    }
+    let submitted = submit(&draft).await;
+    assert_eq!(
+        submitted.status,
+        StatusCode::CREATED,
+        "{:?}",
+        submitted.body
+    );
+
+    let id = ContentId::of(&draft).to_text();
+    let read = setup
+        .call(&first, "GET", &format!("{path}/drafts/{id}"))
+        .await
+        .json();
+    assert_eq!(read["story"], URL_SAFE_NO_PAD.encode(&draft));
+    let served = URL_SAFE_NO_PAD
+        .decode(read["manifest"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(ContentId::of(&served).to_text(), manifest);
+    let delete = format!("/media/manifests/{manifest}");
+    let kept = setup.call(&second, "DELETE", &delete).await;
+    assert_eq!(kept.json()["code"], "manifest_in_use");
+    let approve = format!("{path}/drafts/{id}/approval");
+    let approved = setup.call(&first, "POST", &approve).await;
+    assert_eq!(approved.status, StatusCode::OK, "{:?}", approved.body);
+    // The one that runs is another envelope with other media rights.
+    let beside = json!({ "draft": id });
+    let live = stories::put_with(&setup, &second, &runs, beside.clone()).await;
+    assert_eq!(live.status, StatusCode::CREATED, "{:?}", live.body);
+    let (again, _) = story(Some(1)).await;
+    let again = stories::put_with(&setup, &second, &again, beside).await;
+    let problem = again.assert_problem(StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "draft_not_approved");
+    // The draft stays for both, also when the story has ended.
+    let read = setup
+        .call(&first, "GET", &format!("{path}/drafts/{id}"))
+        .await;
+    assert_eq!(read.json()["story"], URL_SAFE_NO_PAD.encode(&draft));
+    let parts = setup.call(&first, "GET", &format!("{path}/parts")).await;
+    assert!(parts.json()["parts"][0]["drafts"][0]["live_at"].is_u64());
+
+    // What a moderator reads of it in a report of the request.
+    let request = path.trim_start_matches("/collaborations/requests/");
+    let request = ws_core::parse_hex(request.as_bytes()).unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let reported = RequestRecords.reported_request(&mut conn, &request, &first.account, false);
+    let words = reported.await.unwrap().unwrap().words;
+    assert_eq!(words.drafts, ["The harbour.\nAt dawn."]);
 }

@@ -229,9 +229,10 @@ export interface paths {
         put?: never;
         /**
          * Submit a draft of a part.
-         * @description A draft is the signed post that would go live. The hub checks it as it checks
-         *     a publication, publishes nothing, and keeps it for the two sides. A retry
-         *     with the same post finds the draft.
+         * @description A draft is the signed post that would go live, or a signed story that shows
+         *     what would. The hub checks it as it checks a publication, publishes nothing,
+         *     and keeps it for the two sides. A retry with the same envelope finds the
+         *     draft, also when the hub would no longer take a story signed at that time.
          */
         post: operations["submit_collaboration_draft"];
         delete?: never;
@@ -249,7 +250,7 @@ export interface paths {
         };
         /**
          * Read a draft.
-         * @description The signed post, for the two sides alone. No record of the hub stands beside
+         * @description The signed post or story, for the two sides alone. No record of the hub stands beside
          *     it, because nobody published it.
          */
         get: operations["read_collaboration_draft"];
@@ -272,7 +273,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a draft.
-         * @description A yes to this very post, which names it by its id: the side that submitted it
+         * @description A yes to this very post or story, which names it by its id: the side that submitted it
          *     may publish it, and nothing else. It cannot be taken back. A repeat changes
          *     nothing.
          */
@@ -6022,6 +6023,10 @@ export interface paths {
          *     A story signed with a mention comes with its opening in `mention`, which the
          *     hub serves beside the story until the mentioned person takes their name out;
          *     a retry does not put it back.
+         *     With `draft` it is the part of a collaboration whose approved draft that is:
+         *     it shows the same, and mentions the same account. The hub reads `draft` when
+         *     it publishes the story: one that is published already stays what it was, and
+         *     sending it again with `draft` does not make the part live.
          *     For a text story, the hub checks the
          *     publish rule of the text. For an image or a video story, the manifest
          *     must already be published (`PUT /media/manifests/{id}`), must have an
@@ -7145,7 +7150,7 @@ export interface components {
              * @description When it said so, in seconds since the Unix epoch.
              */
             answered_at?: number | null;
-            /** @description The post id, 66 lowercase hex digits. */
+            /** @description The id of the post or story, 66 lowercase hex digits. */
             id: string;
             /**
              * Format: int64
@@ -7164,6 +7169,46 @@ export interface components {
              */
             submitted_at: number;
         };
+        /**
+         * @description A draft as a side reads it, with what verifies it: section 10 of
+         *     docs/protocol/collaborations.md.
+         */
+        CollaborationDraftContent: {
+            /**
+             * @description The content ids, 66 lowercase hex digits each, of the manifest's objects
+             *     that nobody shows, as in `GET /posts/{post_id}`.
+             */
+            delisted: string[];
+            /** @description The answers that verify it and its manifest. */
+            directory: components["schemas"]["CollaborationDraftDirectory"];
+            /**
+             * @description The media manifest envelope that it names, in base64url without padding.
+             *     Null without media.
+             */
+            manifest?: string | null;
+            /**
+             * Format: int64
+             * @description When the hub received the manifest, in seconds since the Unix epoch.
+             *     Null without media.
+             */
+            manifest_received_at?: number | null;
+            /**
+             * @description The opening of whom the story mentions, as in
+             *     `GET /stories/by-account/{account}`. Null for a story without a mention,
+             *     once the part ran, and once the account it names is deleted.
+             */
+            mention?: string | null;
+            /** @description The post envelope, in base64url without padding. Null for a story. */
+            post?: string | null;
+            /** @description The story envelope, in base64url without padding. Null for a post. */
+            story?: string | null;
+            /**
+             * Format: int64
+             * @description When the hub received it, in seconds since the Unix epoch. No record of
+             *     the hub signs this.
+             */
+            submitted_at: number;
+        };
         /** @description The directory answers that a viewer verifies a draft with. */
         CollaborationDraftDirectory: {
             /**
@@ -7178,52 +7223,33 @@ export interface components {
              */
             key_standings: string[];
         };
-        /** @description The body of `POST /collaborations/requests/{id}/drafts`. */
+        /**
+         * @description The body of `POST /collaborations/requests/{id}/drafts`: a `post` or a
+         *     `story`, as the part is one.
+         */
         CollaborationDraftInput: {
+            /**
+             * @description The opening of whom the story mentions, as `PUT /stories/{story_id}`
+             *     takes it.
+             */
+            mention?: string | null;
             /**
              * Format: int32
              * @description The number of the version of the terms that holds.
              */
             number: number;
-            /** @description Which part of it, from 0. It is a post that the caller delivers. */
+            /** @description Which part of it, from 0. The caller delivers it. */
             part: number;
             /**
              * @description The signed post as `PUT /posts/{post_id}` takes it, in base64url without
              *     padding.
              */
-            post: string;
-        };
-        /**
-         * @description A draft as a side reads it, with what verifies it: section 10 of
-         *     docs/protocol/collaborations.md.
-         */
-        CollaborationDraftPost: {
+            post?: string | null;
             /**
-             * @description The content ids, 66 lowercase hex digits each, of the manifest's objects
-             *     that nobody shows, as in `GET /posts/{post_id}`.
+             * @description The signed story, in base64url without padding. For a photo or a video it
+             *     names a manifest without an expiry time, unlike one that is published.
              */
-            delisted: string[];
-            /** @description The answers that verify the post and its manifest. */
-            directory: components["schemas"]["CollaborationDraftDirectory"];
-            /**
-             * @description The media manifest envelope that the post names, in base64url without
-             *     padding. Null for a post without media.
-             */
-            manifest?: string | null;
-            /**
-             * Format: int64
-             * @description When the hub received the manifest, in seconds since the Unix epoch.
-             *     Null for a post without media.
-             */
-            manifest_received_at?: number | null;
-            /** @description The post envelope, in base64url without padding. */
-            post: string;
-            /**
-             * Format: int64
-             * @description When the hub received it, in seconds since the Unix epoch. No record of
-             *     the hub signs this.
-             */
-            submitted_at: number;
+            story?: string | null;
         };
         /** @description Where a part stands. */
         CollaborationPart: {
@@ -9766,8 +9792,8 @@ export interface components {
              *     the id of the request, 32 lowercase hex digits. Only the two sides
              *     report it. The report is about the title and the brief, if that side
              *     sent the request, about the newest terms it wrote, and about the words of
-             *     its unpublished drafts and its answers to those of the other side, as they
-             *     are when the hub takes it.
+             *     the drafts that the hub keeps of it, also of a story that ran, and its
+             *     answers to those of the other side, as they are when the hub takes it.
              */
             collaboration_request_id?: string | null;
             /**
@@ -9865,6 +9891,11 @@ export interface components {
         };
         /** @description A story to publish. */
         NewStory: {
+            /**
+             * @description For the story of a part of a collaboration, the id of its approved draft,
+             *     66 lowercase hex digits.
+             */
+            draft?: string | null;
             /**
              * @description For a story signed with a mention, its opening (section 7.6 of
              *     docs/protocol/stories.md): the 16 bytes of the mentioned account's id
@@ -12096,8 +12127,9 @@ export interface components {
             /** @description The brief. Empty like the title. */
             brief: string;
             /**
-             * @description The words of each draft of this side that the hub keeps and nobody
-             *     published, the oldest first. Absent without one.
+             * @description The words of each draft of this side that the hub keeps, the oldest
+             *     first: those nobody published, and those of stories that ran, which the
+             *     hub keeps after the story ended. Absent without one.
              */
             drafts?: string[];
             terms?: components["schemas"]["RequestTermsWords"] | null;
@@ -14355,7 +14387,7 @@ export interface operations {
                     "application/json": components["schemas"]["CollaborationParts"];
                 };
             };
-            /** @description `malformed`, and what `PUT /posts/{post_id}` answers with this status. */
+            /** @description `malformed`, and what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status. */
             400: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -14367,19 +14399,19 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_account`: the post names another account than the side that submits it. And what `PUT /posts/{post_id}` answers with this status. */
+            /** @description `wrong_account`: the draft names another account than the side that submits it. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `request_not_found`, `organisation_not_found`. `part_not_found`: the caller delivers no such post by the terms that hold. */
+            /** @description `request_not_found`, `organisation_not_found`. `part_not_found`: the caller delivers no such part by the terms that hold. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: the post is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` answers with this status. */
+            /** @description `terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -14397,7 +14429,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_reachable`, `last_day_passed`, and what `PUT /posts/{post_id}` answers with this status. */
+            /** @description `not_reachable`, `last_day_passed`. `video_too_long`: the video of a story plays for more than 60 seconds. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -14409,7 +14441,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The hub cannot check the post now. Ask again. */
+            /** @description The hub cannot check the draft now. Ask again. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -14427,7 +14459,7 @@ export interface operations {
             path: {
                 /** @description The request, 32 lowercase hex digits. It was accepted. */
                 id: string;
-                /** @description The post id of the draft, 66 lowercase hex digits. */
+                /** @description The id of the draft, 66 lowercase hex digits. */
                 draft: string;
             };
             cookie?: never;
@@ -14437,7 +14469,7 @@ export interface operations {
             /** @description The draft. */
             200: {
                 content: {
-                    "application/json": components["schemas"]["CollaborationDraftPost"];
+                    "application/json": components["schemas"]["CollaborationDraftContent"];
                 };
             };
             /** @description `malformed`. */
@@ -14494,7 +14526,7 @@ export interface operations {
             path: {
                 /** @description The request, 32 lowercase hex digits. It was accepted. */
                 id: string;
-                /** @description The post id of the draft, 66 lowercase hex digits. */
+                /** @description The id of the draft, 66 lowercase hex digits. */
                 draft: string;
             };
             cookie?: never;
@@ -14567,7 +14599,7 @@ export interface operations {
             path: {
                 /** @description The request, 32 lowercase hex digits. It was accepted. */
                 id: string;
-                /** @description The post id of the draft, 66 lowercase hex digits. */
+                /** @description The id of the draft, 66 lowercase hex digits. */
                 draft: string;
             };
             cookie?: never;
@@ -30082,7 +30114,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not in the private project the story is for, or in a block with whoever publishes. The answer does not say which. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
+            /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not in the private project the story is for, or in a block with whoever publishes. The answer does not say which. `draft_not_approved`: the other side of the collaboration did not approve `draft`, the story shows something else, or the story is a draft itself. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
