@@ -435,6 +435,7 @@ pub fn state(
         .with_project_founding(ws_projects::PlaceRecords)
         .with_collaboration_requests(ws_collaborations::RequestRecords)
         .with_post_drafts(ws_posts::DraftChecks)
+        .with_story_drafts(ws_stories::DraftChecks)
         .with_collaboration_drafts(ws_collaborations::DraftRecords)
         .with_pages(ws_projects::ProjectPages(Box::new(ws_organisations::Roles)))
         .with_published_projects(ws_projects::PlaceRecords)

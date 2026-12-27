@@ -245,7 +245,7 @@ use ws_core::{
     SignedRequest, Subscription, Task,
 };
 use ws_protocol::post::SignedPost;
-use ws_protocol::{AccountId, ContentId};
+use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use crate::env::Env;
 
@@ -525,10 +525,10 @@ impl PostDrafts for DraftChecks {
         state: &'a AppState,
         asked: &'a SignedRequest,
         post: &'a SignedPost,
-    ) -> LookupFuture<'a, Result<bool, Box<Problem>>> {
+    ) -> LookupFuture<'a, Result<Option<UnixTime>, Box<Problem>>> {
         Box::pin(async move {
             match routes::check_draft(state, asked, post).await {
-                Ok(new) => Ok(Ok(new)),
+                Ok(passed_at) => Ok(Ok(passed_at)),
                 Err(failure) => failure.answered().map(Err),
             }
         })

@@ -176,6 +176,10 @@ pub const MAX_TERMS_ANSWER_DAYS: u8 = 14;
 pub const MAX_TERMS_CHANGE_ROUNDS: u8 = 5;
 /// Most days for which a part has to stay public.
 pub const MAX_TERMS_PUBLIC_DAYS: u16 = 365;
+/// The lowest price of a part that has one, in euro cents.
+pub const MIN_TERMS_PRICE: u32 = 1000;
+/// The highest price of a part, in euro cents.
+pub const MAX_TERMS_PRICE: u32 = 200_000;
 
 /// Most grapheme clusters in the text of a message. Not a parser limit: the
 /// sender keeps it, see section 13.2 of `docs/protocol/messaging.md`.

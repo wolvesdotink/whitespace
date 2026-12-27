@@ -12,10 +12,12 @@ use sqlx::{PgConnection, PgPool};
 use ws_core::{
     AccountStanding, ActingRole, ActsFor, AppState, DeviceKeyRecord, HubDirectory, KeyDirectory,
     LookupError, LookupFuture, OrganisationMember, PageKind, PageStanding, Pages, PostDrafts,
-    Problem, ProjectFounder, ProjectFounding, SignedAnswers, SignedRequest, Standing, VoicesOpen,
+    Problem, ProjectFounder, ProjectFounding, SignedAnswers, SignedRequest, Standing, StoryDrafts,
+    VoicesOpen,
 };
-use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_crypto::{SignatureAlgorithm, SigningKey, SymmetricKey};
 use ws_protocol::post::{Block, Post, SignedPost, TextBlock};
+use ws_protocol::story::{MentionOpening, SignedStory, Story, StoryContent};
 use ws_protocol::terms::{Side, Terms, TermsSignature};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
@@ -39,6 +41,12 @@ pub struct TestKeys {
     pub revoked_at: Arc<AtomicU64>,
     /// Whether every person was suspended after the check of their request.
     pub is_suspended: Arc<AtomicBool>,
+}
+
+impl TestKeys {
+    fn now(&self) -> UnixTime {
+        UnixTime::from_secs(self.clock.load(SeqCst))
+    }
 }
 
 impl KeyDirectory for TestKeys {
@@ -83,7 +91,7 @@ impl KeyDirectory for TestKeys {
     }
 
     fn peek_hub_clock<'a>(&'a self, _: &'a mut PgConnection) -> LookupFuture<'a, UnixTime> {
-        Box::pin(async move { Ok(UnixTime::from_secs(self.clock.load(SeqCst))) })
+        Box::pin(async { Ok(self.now()) })
     }
 
     fn hub_clock_at_least<'a>(
@@ -281,9 +289,9 @@ impl ProjectFounding for TestProjects {
     }
 }
 
-/// A stand-in for the posts module's check of a draft: it refuses none, and
-/// knows a post that nobody published before.
-pub struct NoChecks;
+/// A stand-in for the check of a draft by the posts and the stories module: it
+/// refuses none, and knows none that somebody published before.
+pub struct NoChecks(pub TestKeys);
 
 impl PostDrafts for NoChecks {
     fn check_draft<'a>(
@@ -291,8 +299,20 @@ impl PostDrafts for NoChecks {
         _: &'a AppState,
         _: &'a SignedRequest,
         _: &'a SignedPost,
-    ) -> LookupFuture<'a, Result<bool, Box<Problem>>> {
-        Box::pin(async { Ok(Ok(true)) })
+    ) -> LookupFuture<'a, Result<Option<UnixTime>, Box<Problem>>> {
+        Box::pin(async { Ok(Ok(Some(self.0.now()))) })
+    }
+}
+
+impl StoryDrafts for NoChecks {
+    fn check_draft<'a>(
+        &'a self,
+        _: &'a AppState,
+        _: &'a SignedRequest,
+        _: &'a SignedStory,
+        _: Option<&'a MentionOpening>,
+    ) -> LookupFuture<'a, Result<Option<UnixTime>, Box<Problem>>> {
+        Box::pin(async { Ok(Ok(Some(self.0.now()))) })
     }
 }
 
@@ -327,6 +347,16 @@ pub fn post(seed: u8, text: &str) -> Vec<u8> {
     let post = Post::new(account(seed), UnixTime::from_secs(START), None, vec![block]);
     let signed = post.unwrap().sign(&device(seed)).unwrap();
     signed.as_bytes().to_vec()
+}
+
+/// A text story of the account of `seed`, signed at `at`, that mentions the
+/// account of seed 3 with a key of its own. Returns it and the opening.
+pub fn story(seed: u8, at: u64, text: &str) -> (SignedStory, MentionOpening) {
+    let opening = MentionOpening::new(account(3), SymmetricKey::generate().unwrap());
+    let text = StoryContent::Text(TextBlock::new(text).unwrap());
+    let story = Story::new(account(seed), UnixTime::from_secs(at), text).unwrap();
+    let story = story.with_mention(Some(&opening));
+    (story.sign(&device(seed)).unwrap(), opening)
 }
 
 /// The envelope of a signature of the person `who`, made with the device key
@@ -370,6 +400,7 @@ impl Table {
         };
         let (page, projects) = (OnePage::default(), TestProjects::default());
         let (directory, pages, founding) = (keys.clone(), page.clone(), projects.clone());
+        let checks = keys.clone();
         let site = Site::start_with(pool, 4, |state| {
             state
                 .with_key_directory(directory)
@@ -379,7 +410,8 @@ impl Table {
                 .with_pages(pages)
                 .with_extension(VoicesOpen)
                 .with_project_founding(founding)
-                .with_post_drafts(NoChecks)
+                .with_post_drafts(NoChecks(checks.clone()))
+                .with_story_drafts(NoChecks(checks))
         })
         .await;
         let id = site.requested(1, 2, 1).await;
@@ -438,6 +470,14 @@ impl Table {
         let post = URL_SAFE_NO_PAD.encode(post);
         let body = json!({ "number": number, "part": part, "post": post });
         self.site.tell("POST", account(who), &path, body).await
+    }
+
+    /// `who` submits what `content` holds for the first part of the first version.
+    pub async fn submit_content(&self, who: u8, mut content: Value) -> Reply {
+        content["number"] = json!(1);
+        content["part"] = json!(0);
+        let path = format!("/requests/{}/drafts", self.id);
+        self.site.tell("POST", account(who), &path, content).await
     }
 
     /// The first side submits a post with `text` for the part `part` of the

@@ -53,8 +53,8 @@ pub struct NewReport {
     /// the id of the request, 32 lowercase hex digits. Only the two sides
     /// report it. The report is about the title and the brief, if that side
     /// sent the request, about the newest terms it wrote, and about the words of
-    /// its unpublished drafts and its answers to those of the other side, as they
-    /// are when the hub takes it.
+    /// the drafts that the hub keeps of it, also of a story that ran, and its
+    /// answers to those of the other side, as they are when the hub takes it.
     #[serde(default)]
     pub collaboration_request_id: Option<String>,
     /// For a report of messages: the id of their conversation, 64 lowercase

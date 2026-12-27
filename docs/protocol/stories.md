@@ -196,7 +196,7 @@ A viewer that verified a story with a mention, by section 9:
 
 The hub deletes the opening when the mentioned person takes their name out, when a block between them and the story's account begins, when the mentioned account is deleted, and with the bytes of the story. Nobody learns of a mention who cannot read the story, the mentioned person included once they left its project; their own account export still lists the id of the story. The commitment that stays names nobody: without the opening key it cannot be tested against a guessed account.
 
-**Where the hub holds it.** In one place: its own record of the story, beside the envelope. Everything else that could hold it does not, so that clearing it there is enough:
+**Where the hub holds it.** In one place: its own record of the story, beside the envelope. The draft of a part of a collaboration (collaborations section 10) is another story, which nobody published, and the hub holds its opening for the two sides until the part runs. Everything else that could hold it does not, so that clearing it there is enough:
 
 - The request that carried the opening is not kept. A hub keeps the body of a signed request for a post (posts section 12.2), and MUST NOT for a story: the story envelope and the publication record prove what was published.
 - No log line and no event holds the opening or the mentioned account. An event names the story, and whoever handles it asks for the opening that stands then.
@@ -307,6 +307,7 @@ The hub MUST require a signed request of identity section 10 from the story's ac
 4. For an image, check that the original's pixel size matches 9:16 (posts section 10.5): `aspect_mismatch`. For a video, check that it has a poster, that the scan accepted the file, that the file plays for as long and is shown at the size as the block states, and that the poster has the video's shape, with the codes of posts section 18.2 for these. The reference hub refuses the manifest of a video that plays for more than 60 seconds (`video_too_long`), so none reaches this step. For both, check that the manifest lists no original the story does not show: `unused_media`.
 5. For a story that a collaboration names as its deliverable, the paid-partnership label: `missing_partnership_label`.
 6. For a story with a mention, check the opening that came with it. One that is missing, has another length than 48 bytes or does not match the commitment, and one that came for a story without a mention: `malformed`. Then `mention_refused` if the account is the story's own, is no person's account, is unknown, deleted or closed, if it is not in the project whose members alone read the story, or if a block stands between it and the story's account or the person who asks. The answer is the same for each of these and does not say which it is.
+7. For a story that its author publishes as the part of a collaboration, compare it with the draft that the other side approved (section 10 of `docs/protocol/collaborations.md`): `draft_not_approved` if there is no such draft or the story shows something else.
 
 The hub tells the mentioned person of the mention once the story is published. Everybody may mention everybody whom no block stands between. Rejected: only people who follow the creator, which also stops most honest mentions.
 
@@ -353,7 +354,7 @@ The codes of posts section 18.1, with these meanings for stories:
 | `unsupported_block` | the story's block is one this version cannot show. New in this document; posts section 18.2 uses the same code for the hub's refusal of such a block in a post |
 | `lasting_manifest` | a story with media names a manifest without an expiry time. New in this document |
 
-Of the hub alone, beside the codes of posts section 18.2: `mention_refused`, the story's account may not mention this account (section 10, step 6).
+Of the hub alone, beside the codes of posts section 18.2: `mention_refused`, the story's account may not mention this account (section 10, step 6), and `draft_not_approved` (step 7).
 
 ## 13. Test vectors
 
@@ -379,9 +380,9 @@ WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test story_vectors
 
 1. Mentions of organisations and projects. It is open who of an organisation takes a mention out, and a project has no account.
 2. A limit for the text of a text card. Until one is set, the hub applies the limits of posts section 9.5, which allow more text than a screen holds.
-3. How a brand approves a story. The creator signs a story when it runs (section 8.3), after the brand approved a draft, so the signed story differs from the draft. The brand can approve the block, and the hub compares it, as storage section 17.4 does for originals.
+3. How a brand approves a story. Answered by section 10 of `docs/protocol/collaborations.md`: it approves a draft that names a manifest which lasts, and the hub compares the story that runs with it.
 4. Who signs the story of a project, which the plan leaves to phase 4.
-5. How the creator's archive and a collaboration record show an ended story. A viewer refuses it with `expired`; they need a retained reading, as storage section 8 has for a manifest.
+5. How the creator's archive shows an ended story. A viewer refuses it with `expired`; the archive needs a retained reading, as storage section 8 has for a manifest. A collaboration keeps the approved draft instead.
 
 ## 15. The story row
 

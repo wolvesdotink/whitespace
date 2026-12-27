@@ -20,6 +20,10 @@ pub struct NewStory {
     /// and the 32 of the opening key, in base64url without padding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mention: Option<String>,
+    /// For the story of a part of a collaboration, the id of its approved draft,
+    /// 66 lowercase hex digits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
 }
 
 /// A published story's id and its publication record.

@@ -355,8 +355,8 @@ pub(crate) enum Outcome {
     /// The hub had published the post before. This is the record it
     /// signed then.
     Existing(Vec<u8>),
-    /// The hub may publish the draft now. It did not.
-    Draft,
+    /// The hub may publish the draft at this reading of its clock. It did not.
+    Draft(UnixTime),
 }
 
 /// A post the store may serve: its envelope and record, exactly as stored,
@@ -835,7 +835,7 @@ pub(crate) async fn publish(
         )
     };
     let Some(media_key) = media_key else {
-        return late(received_at).map_or(Ok(Outcome::Draft), Err);
+        return late(received_at).map_or(Ok(Outcome::Draft(received_at)), Err);
     };
 
     // The serialized section: the counter row, held until the commit, and

@@ -6,14 +6,16 @@ use crate::common;
 use std::sync::atomic::Ordering::SeqCst;
 
 use axum::http::StatusCode;
-use common::table::{DAY, START, TODAY, Table, post, posts};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use common::table::{DAY, START, TODAY, Table, post, posts, story};
 use common::{TestBlockCheck, account};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_collaborations::{DraftRecords, RequestRecords};
 use ws_core::DraftStanding::{Approved, NoDraft, NotApproved};
 use ws_core::{CollaborationDrafts, CollaborationRequests, DraftStanding};
-use ws_protocol::{ContentId, UnixTime};
+use ws_protocol::{AccountId, ContentId, UnixTime};
 
 /// The project that the table stands in for.
 const PROJECT: [u8; 16] = [0x11; 16];
@@ -219,4 +221,67 @@ async fn a_report_of_a_request_covers_the_drafts_nobody_published(pool: PgPool) 
     // A post has reports of its own.
     table.publish(&live).await;
     assert_eq!(reported(2).await, (vec!["A room.".to_owned()], vec![]));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_story_is_the_part_if_it_shows_what_was_approved(pool: PgPool) {
+    let table = Table::start(pool).await;
+    let mut terms = posts(1, &["The door."]);
+    terms["parts"][0]["kind"] = json!("story");
+    table.agree_on(terms).await;
+    let (draft, opening) = story(1, START, "At the door.");
+    let submitted = json!({ "story": URL_SAFE_NO_PAD.encode(draft.as_bytes()),
+        "mention": URL_SAFE_NO_PAD.encode(opening.to_bytes()) });
+    let submitted = table.submit_content(1, submitted).await;
+    submitted.assert_status(StatusCode::CREATED);
+    let id = draft.content_id();
+    let (runs, _) = story(1, START + 2 * DAY, "At the door.");
+    let (other, _) = story(1, START + 2 * DAY, "At the gate.");
+    let named = Some(account(3));
+    let may = async |story, mentioned: Option<AccountId>, draft| {
+        let mut tx = table.site.pool.begin().await.unwrap();
+        let may = DraftRecords.lock_story(&mut tx, story, mentioned.as_ref(), draft);
+        may.await.unwrap()
+    };
+    assert!(!may(&runs, named, Some(&id)).await, "nobody approved it");
+    table.approve(2, &id.to_text()).await;
+    assert!(may(&runs, named, Some(&id)).await);
+    for (story, mentioned, draft) in [
+        (&other, named, Some(&id)),
+        // Somebody else, whom the other side has not read of.
+        (&runs, Some(account(2)), Some(&id)),
+        (&runs, None, Some(&id)),
+        // The very draft, as if it were a story like any other.
+        (&draft, named, None),
+    ] {
+        assert!(!may(story, mentioned, draft).await);
+    }
+    assert!(may(&runs, named, None).await);
+
+    // Once it ran, both read the draft in its place for 191 days.
+    table.publish(&id.to_text()).await;
+    assert!(!may(&runs, named, Some(&id)).await);
+    let path = format!("/requests/{}/drafts/{}", table.id, id.to_text());
+    // Neither reads the name, which the mentioned person takes out of the story.
+    for side in [1, 2] {
+        let read = table.site.ask("GET", account(side), &path).await.body;
+        assert_eq!(
+            [read["story"].is_string(), read["mention"].is_null()],
+            [true; 2]
+        );
+    }
+    let mut kept = table.site.export(account(1)).await.into_iter();
+    let kept = kept.find(|record| record["kind"] == "draft").unwrap();
+    let kept = kept["data"].as_object().unwrap();
+    assert_eq!(
+        ["envelope", "mention"].map(|field| kept.contains_key(field)),
+        [true, false]
+    );
+    for (days, status) in [(190, StatusCode::OK), (191, StatusCode::NOT_FOUND)] {
+        table.keys.clock.store(START + days * DAY, SeqCst);
+        let state = table.state();
+        ws_collaborations::forget_old_drafts(&state).await.unwrap();
+        let read = table.site.ask("GET", account(2), &path).await;
+        assert_eq!(read.status, status);
+    }
 }

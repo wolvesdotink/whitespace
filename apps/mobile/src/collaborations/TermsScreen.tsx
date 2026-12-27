@@ -213,8 +213,8 @@ export function TermsScreen({
       ) : (
         <Versions {...{ api, request, organisation, shown, change, who }} read={again} />
       )}
-      {/* What this app cannot show, nobody replaces unseen. */}
-      {newest?.terms !== null && !removed && (
+      {/* What this app cannot show, nobody replaces unseen, and the form knows no prices. */}
+      {newest?.terms !== null && (newest?.terms.payment ?? null) === null && !removed && (
         <PillButton
           label={intl.formatMessage({
             id: newest === undefined ? "collaborations.write.first" : "collaborations.write.new",
@@ -506,7 +506,9 @@ function Sign({
 }) {
   const intl = useIntl();
   const { confirming, ask, cancel, close, trigger } = useConfirmation(change.failed);
-  const { number } = version;
+  const { number, terms } = version;
+  // Prices make the project public later (section 5 of decision 0011).
+  const made = terms?.payment == null ? "none" : "paid";
   const theirs = version.signatures[otherSide(side)];
   if (theirs === "failed" || theirs === "gone")
     return <Text>{intl.formatMessage({ id: "collaborations.sign.unconfirmed" })}</Text>;
@@ -533,7 +535,7 @@ function Sign({
             ]),
         intl.formatMessage(
           { id: `collaborations.sign.${theirs === "verified" ? "holds" : "waits"}` },
-          { number, who, project: project === null ? "none" : "made" },
+          { number, who, project: project === null ? made : "made" },
         ),
       ].join(" ")}
       confirmLabel={intl.formatMessage({ id: "collaborations.sign.sign" })}
