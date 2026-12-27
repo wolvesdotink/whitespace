@@ -43,16 +43,118 @@ jobs:
             echo "rust=true" >> "$GITHUB_OUTPUT"
           fi
 
-  rust:
+  # Format, clippy, doc tests, portable libcrux and coverage run in parallel
+  # with rust-build so they leave the critical path of the Rust test suite.
+  rust-checks:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
-    # Without a cache this job took 12 to 17 minutes on 22 December 2026, and
-    # two runs that evening were cancelled at the limit of 20 with their
-    # tests nearly done. The limit leaves room for a cold run on a slow
-    # machine: a cancelled run saves no cache, so the next is cold again.
-    # See "Test speed in CI" in CONTRIBUTING.md.
-    timeout-minutes: 30
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: false
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Nextest does not run doc tests.
+      - name: Run the doc tests
+        run: cargo test --workspace --doc --locked
+      # The workspace tests take libcrux's AVX2 path on these CPUs. This run
+      # compiles the AVX2 code out so ws-crypto covers the portable path too.
+      - name: Test ws-crypto with the portable libcrux path
+        run: cargo test -p ws-crypto --locked
+        env:
+          LIBCRUX_DISABLE_SIMD256: 1
+      - name: Hold the test coverage of ws-crypto and ws-protocol
+        run: |
+          rustup component add llvm-tools
+          scripts/coverage.sh
+
+  # Build all Rust test binaries once into a nextest archive, verify test names
+  # do not collide across same-named integration test files, and upload the
+  # archive so three rust-test shards run the 2,934 tests in parallel without
+  # recompiling the workspace.
+  rust-build:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # cargo-nextest runs the tests. Keep the version in step with
+      # .config/nextest.toml. The digest is the SHA-256 of the release
+      # archive, as the release's .sha256 file gives it.
+      NEXTEST_VERSION: 0.9.152
+      NEXTEST_SHA256: d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          # See "Test speed in CI" in CONTRIBUTING.md.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest from its checked release archive
+        run: |
+          name="cargo-nextest-${NEXTEST_VERSION}-x86_64-unknown-linux-gnu"
+          mkdir -p "$RUNNER_TEMP/nextest"
+          cd "$RUNNER_TEMP/nextest"
+          curl --proto '=https' --tlsv1.2 -sSfLO \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/${name}.tar.gz"
+          echo "${NEXTEST_SHA256}  ${name}.tar.gz" | sha256sum --check --strict
+          tar -xzf "${name}.tar.gz"
+          # Not in ~/.cargo/bin, which rust-cache saves.
+          echo "$RUNNER_TEMP/nextest" >> "$GITHUB_PATH"
+      - name: Archive the workspace test binaries
+        run: cargo nextest archive --workspace --locked --archive-file "$RUNNER_TEMP/nextest.tar.zst"
+      # sqlx::test names a test's database after the test file and the
+      # function. Two packages can each have a tests/outbox.rs, and two
+      # tests of the same name in them would share a database and fail
+      # at random when they run at the same time.
+      - name: Check that test names do not repeat across same-named test files
+        shell: bash
+        run: |
+          names=$(cargo nextest list --archive-file "$RUNNER_TEMP/nextest.tar.zst" --workspace-remap . --message-format json \
+            | jq -r '."rust-suites"[] | select(.kind=="test" or .kind=="example")
+                     | ."binary-name" as $b | .testcases | keys[] | "\($b)::\(.)"')
+          if [ -z "$names" ]; then
+            echo "::error::cargo nextest list named no integration tests, so the check cannot tell whether names repeat"
+            exit 1
+          fi
+          dup=$(sort <<<"$names" | uniq -d)
+          if [ -n "$dup" ]; then
+            echo "$dup"
+            echo "::error::Tests in same-named test files share a name, so their sqlx::test databases would collide. The names are in the log above."
+            exit 1
+          fi
+      - name: Upload the nextest archive for the test shards
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-nextest-archive
+          path: ${{ runner.temp }}/nextest.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+  rust:
+    needs: [changes, rust-build]
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     services:
       postgres:
         # Keep the image in step with compose.yaml.
@@ -71,43 +173,40 @@ jobs:
     env:
       # The integration tests create one database per test on this server.
       DATABASE_URL: postgres://whitespace:whitespace@localhost:5432/whitespace
-      # Line tables instead of full debug information: backtraces still
-      # name the function, file and line of each frame. On 4 cores the
-      # test build took 71 s instead of 98 s and the target directory
-      # 7 GB instead of 15 GB. Cargo.toml says the same for every build; it
-      # stays here because the key of the cache contains it. See "Test speed
-      # in CI" in CONTRIBUTING.md.
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      # cargo-nextest runs the tests. Keep the version in step with
-      # .config/nextest.toml. The digest is the SHA-256 of the release
-      # archive, as the release's .sha256 file gives it.
       NEXTEST_VERSION: 0.9.152
       NEXTEST_SHA256: d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install toolchain from rust-toolchain.toml
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Download the nextest archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          # See "Test speed in CI" in CONTRIBUTING.md.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The server lives only as long as this job, so it need not survive a
-      # crash. Every sqlx::test creates and drops a database, and dropping
-      # one forces a checkpoint: with these settings a create and drop
-      # took 35 ms instead of 270 ms, and the whole test run on 4 cores
-      # 259 s instead of 571 s. Code that asks for synchronous commit per
-      # transaction still gets it, and no test depends on data reaching
-      # the disk. A service container takes no command line, so the
-      # settings go to the running server.
-      - name: Turn off durability on the throwaway test database
+          name: rust-nextest-archive
+          path: ${{ runner.temp }}
+      # Install cargo-nextest, the pinned toolchain (for module_boundaries'
+      # cargo metadata check) and tune Postgres durability in parallel.
+      - name: Prepare nextest, toolchain and throwaway database
+        shell: bash
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          # On its first start the image runs a temporary server on the
-          # Unix socket only, which can pass the health check. Wait for
-          # the real server, which also listens on TCP.
+          (
+            set -euo pipefail
+            rustup toolchain install
+          ) > "$RUNNER_TEMP/rustup.log" 2>&1 &
+          rustup_pid=$!
+          (
+            set -euo pipefail
+            name="cargo-nextest-${NEXTEST_VERSION}-x86_64-unknown-linux-gnu"
+            mkdir -p "$RUNNER_TEMP/nextest"
+            cd "$RUNNER_TEMP/nextest"
+            curl --proto '=https' --tlsv1.2 -sSfLO \
+              "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/${name}.tar.gz"
+            echo "${NEXTEST_SHA256}  ${name}.tar.gz" | sha256sum --check --strict
+            tar -xzf "${name}.tar.gz"
+          ) > "$RUNNER_TEMP/nextest.log" 2>&1 &
+          nextest_pid=$!
           for i in $(seq 1 30); do
             if docker exec "$POSTGRES_CONTAINER" pg_isready -q -h 127.0.0.1 -U whitespace -d whitespace; then break; fi
             if [ "$i" = 30 ]; then echo "::error::Postgres did not listen on TCP within 30 seconds"; exit 1; fi
@@ -118,65 +217,23 @@ jobs:
             -c "ALTER SYSTEM SET full_page_writes = off" \
             -c "ALTER SYSTEM SET synchronous_commit = off" \
             -c "SELECT pg_reload_conf()"
-      - name: Install cargo-nextest from its checked release archive
-        run: |
-          name="cargo-nextest-${NEXTEST_VERSION}-x86_64-unknown-linux-gnu"
-          mkdir -p "$RUNNER_TEMP/nextest"
-          cd "$RUNNER_TEMP/nextest"
-          curl --proto '=https' --tlsv1.2 -sSfLO \
-            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/${name}.tar.gz"
-          echo "${NEXTEST_SHA256}  ${name}.tar.gz" | sha256sum --check --strict
-          tar -xzf "${name}.tar.gz"
-          # Not in ~/.cargo/bin, which rust-cache saves.
+          if ! wait "$rustup_pid"; then cat "$RUNNER_TEMP/rustup.log"; exit 1; fi
+          if ! wait "$nextest_pid"; then cat "$RUNNER_TEMP/nextest.log"; exit 1; fi
           echo "$RUNNER_TEMP/nextest" >> "$GITHUB_PATH"
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # sqlx::test names a test's database after the test file and the
-      # function. Two packages can each have a tests/outbox.rs, and two
-      # tests of the same name in them would share a database and fail
-      # at random when they run at the same time. This step runs before
-      # the tests, so such a pair fails here with its names. It builds the
-      # test binaries, which the test step then reuses. The shell is named
-      # so that a failing list or jq fails the step: without it GitHub
-      # runs bash without pipefail.
-      - name: Check that test names do not repeat across same-named test files
-        shell: bash
+      # Extract into an isolated directory and symlink target/ so compile-time
+      # CARGO_BIN_EXE_* paths (target/debug/<bin>) resolve directly to the
+      # archived binaries without touching the checked-out workspace.
+      - name: Test the workspace (shard ${{ matrix.part }} of 3)
         run: |
-          names=$(cargo nextest list --workspace --locked --message-format json \
-            | jq -r '."rust-suites"[] | select(.kind=="test" or .kind=="example")
-                     | ."binary-name" as $b | .testcases | keys[] | "\($b)::\(.)"')
-          if [ -z "$names" ]; then
-            echo "::error::cargo nextest list named no integration tests, so the check cannot tell whether names repeat"
-            exit 1
-          fi
-          dup=$(sort <<<"$names" | uniq -d)
-          if [ -n "$dup" ]; then
-            echo "$dup"
-            echo "::error::Tests in same-named test files share a name, so their sqlx::test databases would collide. The names are in the log above."
-            exit 1
-          fi
-      # Nextest runs the tests of all test binaries side by side, each in a
-      # process of its own. cargo test runs one binary after another, and
-      # a few slow binaries left most cores idle.
-      - name: Test the workspace
-        run: cargo nextest run --workspace --locked --profile ci
-      # Nextest does not run doc tests.
-      - name: Run the doc tests
-        run: cargo test --workspace --doc --locked
-      # The run above takes libcrux's AVX2 path on these CPUs. This one
-      # compiles the AVX2 code out, so the ws-crypto tests cover the
-      # portable path on x86_64 too.
-      - name: Test ws-crypto with the portable libcrux path
-        run: cargo test -p ws-crypto --locked
-        env:
-          LIBCRUX_DISABLE_SIMD256: 1
-      # In this job because the crates these two depend on are built here
-      # already. The tools come with the pinned toolchain, whose manifest
-      # holds their checksum.
-      - name: Hold the test coverage of ws-crypto and ws-protocol
-        run: |
-          rustup component add llvm-tools
-          scripts/coverage.sh
+          mkdir -p "$RUNNER_TEMP/nextest-extracted"
+          ln -s "$RUNNER_TEMP/nextest-extracted/target" target
+          cargo nextest run \
+            --archive-file "$RUNNER_TEMP/nextest.tar.zst" \
+            --workspace-remap . \
+            --extract-to "$RUNNER_TEMP/nextest-extracted" \
+            --extract-overwrite \
+            --profile ci \
+            --partition count:${{ matrix.part }}/3
 
   # What the iOS, Android and web apps run of our Rust: ws-crypto,
   # ws-protocol, ws-mls and ws-ffi. One job for three questions, because each
