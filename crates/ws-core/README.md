@@ -32,6 +32,20 @@ A module that needs another module's records takes a trait from this crate, impl
 | `PaymentCosts` | The payments module (`LedgerTotals`) |
 | `ProjectMembers` | The projects module (`MemberRecords`) |
 
+## Places
+
+`areas.tsv` is the list of places a post can be about, and `Area` reads it. [Decision 0012](../../docs/decisions/0012-explore-collections-and-places.md#3-places) says why the list ends where it does.
+
+- **Countries:** those of ISO 3166-1 as CLDR has them, and Kosovo.
+- **Regions:** the first division by ISO 3166-2, in the EU, the EEA, Switzerland and the United Kingdom, from 100,000 people.
+- **Towns:** in the same countries, from 100,000 people in the town or in the municipality that has its name. A town that is a region of its own stands once, as the region. Nicosia is in as a capital, although its municipality alone has fewer.
+
+An id never changes its meaning and is never used again. A line that goes takes the place off its posts, so take one out only if it is wrong.
+
+`node scripts/areas.mjs` makes the file from CLDR and Wikidata, and says at its top how. A person chooses the towns, since Wikidata does not call Manchester a city and does call a part of Hamburg one. Where a source is wrong or late, the correction stands in the script with its reason. Which region belongs to which country follows ISO 3166. Read every line that changes, for names above all.
+
+The names of regions are CLDR's, so German ones often say what the region is ("Kreis Cluj") and English ones do not.
+
 ## Payment traits
 
 Four traits for money. Three are from steps 1 to 3 of `docs/decisions/0006-money.md`. The payments module uses `CommissionRate` and `PaymentProvider`, and `ProjectMembers` from step 21, which says who a project's money is divided between. No hub has a provider yet.
@@ -109,4 +123,6 @@ It is simpler than a provider in four ways. A month has 30 days, and a test deci
 | `PaymentCosts` on a hub without payments | The hub does not ask | A stand-in that answers zero: nobody could tell it from a month without payments |
 | Who holds back a total that names one person | The implementer of `PaymentCosts`, which knows the parts | The caller, which would need to learn how many people stand behind each total |
 | `PaymentTotals` amounts | Signed minor units in the currency the caller names | `Money`, which cannot fall below zero |
+| Which towns are in the list of places | A person adds an id, the script finds the name and the region | All that Wikidata calls a city with enough people: it leaves out towns, takes in parts of cities, and has many twice |
+| The list of places in the hub | A file in the binary, read once | A table: each change of the list would be a migration, and every test would need it filled |
 | BasisPoints cap | 10 000 (100%). The plan's ceiling is 1 000 (10%), but the type covers the full range so a future change to the ceiling does not change the type | 1 000: a rate above 10% is refused at construction, which couples the type to the plan's ceiling |

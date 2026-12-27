@@ -79,6 +79,14 @@ export function timeIn(text: string): number | null {
   return `${read}` === `${[month, day, hour, minute]}` ? time.getTime() / 1000 : null;
 }
 
+/** The time `seconds` as `timeIn` reads it. The seconds past the minute go. */
+export function timeText(seconds: number): string {
+  const time = new Date(seconds * 1000);
+  const two = (part: number) => `${part}`.padStart(2, "0");
+  const day = [time.getFullYear(), two(time.getMonth() + 1), two(time.getDate())].join("-");
+  return `${day} ${two(time.getHours())}:${two(time.getMinutes())}`;
+}
+
 const POST = /^[0-9a-f]{66}$/;
 const PAGE = /^[0-9a-f]{32}$/;
 

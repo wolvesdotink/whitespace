@@ -49,6 +49,16 @@ export interface CasePostRead {
 }
 
 /**
+ * A post as a curator reads it before they choose it: what everyone reads who
+ * is signed in, and why no collection takes a verified one, if so.
+ */
+export interface CandidateRead {
+  readonly read: PostRead;
+  readonly unfit?: components["schemas"]["Unfit"];
+  readonly topic?: string;
+}
+
+/**
  * The comment a case names, as a moderator reads it: the hub's word on who
  * it is served to now, and the comment if it verified as the case's. A
  * comment that is `gone` has no text; one in another state whose answer
@@ -659,6 +669,63 @@ export class StaffClient {
       body: { entries },
       ...withSignal(signal),
     });
+  }
+
+  /** `GET /posts/staff/collections`: the collections in Explore, also ended ones. Requires `curate`, as the next three. */
+  collections(signal?: AbortSignal): Answer<"get", "/posts/staff/collections"> {
+    return this.#client.get("/posts/staff/collections", withSignal(signal));
+  }
+
+  /** `PUT /posts/staff/collections/{id}`: opens a collection or changes it. The same body again changes nothing. */
+  putCollection(
+    id: string,
+    body: components["schemas"]["NewCollection"],
+    signal?: AbortSignal,
+  ): Answer<"put", "/posts/staff/collections/{id}"> {
+    return this.#client.put("/posts/staff/collections/{id}", {
+      path: { id },
+      body,
+      ...withSignal(signal),
+    });
+  }
+
+  /** `DELETE /posts/staff/collections/{id}`: ends a collection now. */
+  endCollection(
+    id: string,
+    signal?: AbortSignal,
+  ): Answer<"delete", "/posts/staff/collections/{id}"> {
+    return this.#client.delete("/posts/staff/collections/{id}", {
+      path: { id },
+      ...withSignal(signal),
+    });
+  }
+
+  /**
+   * `GET /posts/staff/candidates/{post_id}`: a post a curator may choose,
+   * verified with `viewer` as the post `postId`, hex, of the account it names
+   * itself. `directory` reads the author's root key statement, unsigned.
+   */
+  async candidate(options: {
+    readonly postId: string;
+    readonly viewer: ViewerState;
+    readonly directory: ApiClient;
+    readonly signal?: AbortSignal;
+  }): Promise<CandidateRead> {
+    const { directory: client, ...target } = options;
+    const answer = await this.#client.get("/posts/staff/candidates/{post_id}", {
+      path: { post_id: options.postId },
+      ...withSignal(options.signal),
+    });
+    if (!answer.ok) {
+      const { error } = answer;
+      const gone = error.kind === "problem" && error.is("post_not_found");
+      return { read: gone ? { kind: "not_found" } : { kind: "failed", error } };
+    }
+    const { publication: record, unfit, topic, ...beside } = answer.data;
+    const given = { ...beside, record };
+    const read = await verifyGivenPost({ ...target, client, author: null, given });
+    if (read.kind !== "verified") return { read };
+    return { read, ...(unfit != null && { unfit }), ...(topic != null && { topic }) };
   }
 
   /** `GET /payments/cases`: the payments staff must look at. Requires `enter_costs`, as the next two. */

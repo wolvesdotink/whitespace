@@ -96,7 +96,7 @@ test("every screen from onboarding to signing out works with the keyboard alone,
   await expect(page.getByTestId("confirm-question")).toBeFocused();
   await shoot(page, "confirm focus");
   await walkScreen(page, "account confirm");
-  await tabTo(page, exact(text("common.cancel")));
+  await tabTo(page, exact(text("common.cancel")), 40);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: text("account.signOut") })).toBeFocused();
 

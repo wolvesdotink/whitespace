@@ -303,6 +303,32 @@ describe("posts of other accounts", () => {
     expect(unknown).not.toHaveProperty("value.posts.0.topic");
   });
 
+  it("read a collection unsigned with its words and checked posts, and say of one that ended that it did", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    const { posts, directory } = signedPage({ entries: ["revoked", "active"] });
+    const words = {
+      id: B,
+      title: { en: "Quiet water", de: "Stilles Wasser" },
+      sentence: { en: "Lakes before the day begins.", de: "Seen, bevor der Tag beginnt." },
+      ends_at: SIGNED_AT + 86_400,
+    };
+    hub.queue(
+      "GET /posts/collections/{account}",
+      { status: 200, body: { ...words, rule: "chosen_by_staff", posts, directory } },
+      problem(404, "collection_not_found"),
+      problem(503, "hub_key_unusable"),
+    );
+    expect(await api.readCollection(B)).toMatchObject({
+      ok: true,
+      value: { posts: [{ kind: "unverified" }, { kind: "text" }], nextCursor: null, meta: words },
+    });
+    expect(hub.requests.find(({ path }) => path === `/posts/collections/${B}`)?.signed).toBe(false);
+    const gone = { kind: "collection_gone" };
+    expect(await api.readCollection(B)).toEqual({ ok: false, problem: gone });
+    expect(await api.readCollection(B)).not.toMatchObject({ problem: gone });
+  });
+
   it("show a post with an image as its text and its image's alt text, checked with its manifest", async () => {
     const { hub, api } = await signedIn();
     hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
@@ -542,6 +568,24 @@ describe("a post by an organisation", () => {
       ok: false,
       problem: { kind: "voice", why: "topic" },
     });
+  });
+
+  it("is kept out of collections for the organisation, alone or with all others, and says so once the account may not", async () => {
+    const { hub, api } = await signedIn();
+    const done = { status: 204, body: null };
+    const lost = { ok: false, problem: { kind: "voice", why: "collections" } };
+    for (const [route, keep] of [
+      ["PUT /posts/{post_id}/collections", () => api.keepOut(IMAGE_POST_ID, true, B)],
+      ["PUT /posts/collections/mine", () => api.keepAllOut(true, B)],
+    ] as const) {
+      hub.queue(route, done, problem(404, "organisation_not_found"));
+      expect(await keep()).toEqual({ ok: true, value: null });
+      expect(hub.requests.at(-1)).toMatchObject({ query: `organisation=${B}`, signed: true });
+      expect(await keep()).toEqual(lost);
+    }
+    hub.queue("GET /posts/collections/mine", problem(404, "organisation_not_found"));
+    expect(await api.readOwnCollections(B)).toEqual(lost);
+    expect(hub.requests.at(-1)).toMatchObject({ query: `organisation=${B}`, signed: true });
   });
 
   it("has its comments managed for the organisation, and says so once the account may not", async () => {

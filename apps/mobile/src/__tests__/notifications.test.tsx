@@ -186,6 +186,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     [`/post-comments/${POST}?author=${OWN}`],
   ],
   [
+    "a post in a collection",
+    { kind: "post_collected", post_id: POST },
+    "notifications.postCollected",
+    ["/in-collections"],
+  ],
+  [
     "a comment that was not published",
     { kind: "comment_not_published", post_id: POST },
     "notifications.commentNotPublished",
@@ -503,6 +509,13 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
     { post_id: POST },
     /^Somebody commented on a post of the organisation/,
     [`/post-comments/${POST}?author=${NORTH}&organisation=${NORTH}`],
+  ],
+  [
+    "a post in a collection",
+    "post_collected",
+    { post_id: POST },
+    /chose a post of the organisation for a collection/,
+    [`/organisation-collections/${NORTH}`],
   ],
   ["an invitation", "project_invited", { project: CASE }, /invited the organisation/, [PROJECTS]],
   [

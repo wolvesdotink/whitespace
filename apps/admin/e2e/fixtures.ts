@@ -69,6 +69,15 @@ export interface Admin {
   readonly peopleUrl: string;
   exportPeople(): Promise<void>;
   /**
+   * A new account publishes a post of `text` and `pictures`, which it keeps out
+   * of the collections in Explore with `keptOut`. Answers the account and the post's id.
+   */
+  publish(
+    text: string,
+    pictures?: readonly Picture[],
+    keptOut?: boolean,
+  ): Promise<{ readonly author: string; readonly postId: string }>;
+  /**
    * A new account publishes a post of `text`, `pictures` and `film`, and another
    * reports it with the ground illegal, through the hub's routes. Answers
    * the case it opened, and how its author and its reporter complain once
@@ -381,6 +390,19 @@ export const test = base.extend<{ people: boolean }, { admin: Admin }>({
             if (!lodged.ok) throw new Error(lodged.error.message);
             return lodged.data.complaint_id;
           };
+          const publish: Admin["publish"] = async (text, pictures = [], keptOut = false) => {
+            const handle = `author${randomBytes(4).toString("hex")}`;
+            const author = await imageAuthor(crypto, hub, { handle, name: "Author" });
+            const published = await author.publish(text, pictures);
+            if (published.kind !== "published") throw new Error(`publish: ${published.kind}`);
+            const { postId } = published;
+            const said = await author.client.put("/posts/{post_id}/collections", {
+              path: { post_id: postId },
+              body: { kept_out: keptOut },
+            });
+            if (!said.ok) throw new Error(said.error.message);
+            return { author: author.account, postId };
+          };
           const report = async (
             text: string,
             notice: Notice,
@@ -601,6 +623,7 @@ export const test = base.extend<{ people: boolean }, { admin: Admin }>({
             };
           };
           const reports = {
+            publish,
             report,
             reportComment,
             reportStory,
