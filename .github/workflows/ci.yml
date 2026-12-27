@@ -796,11 +796,18 @@ jobs:
           PROVE_PREBUILT_IMAGE: "1"
         run: deploy/prove/run.sh "$RUNNER_TEMP"/release/*.tar.gz "$RUNNER_TEMP/keys"
 
+  # Split JS typecheck and unit tests across two shards so apps/mobile's 154
+  # Jest suites (178 s on one runner) run side by side while the other packages
+  # run in parallel instead of waiting in topological order.
   js:
     needs: changes
     if: needs.changes.outputs.js == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     env:
       # Expo CLI sends anonymous usage data unless this is set.
       EXPO_NO_TELEMETRY: "1"
@@ -815,8 +822,30 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # Biome runs once, in the `checks` job.
-      - run: pnpm typecheck
-      - run: pnpm test
+      - if: ${{ matrix.part == 1 }}
+        run: pnpm typecheck
+      - if: ${{ matrix.part == 2 }}
+        run: pnpm -r --filter '!@whitespace/mobile' --workspace-concurrency=4 test
+      - name: Test the mobile app (shard ${{ matrix.part }} of 2)
+        run: pnpm --filter @whitespace/mobile test -- --shard=${{ matrix.part }}/2
+
+  # Export the apps and verify the bundled licence notices in parallel with JS
+  # tests instead of waiting 4 minutes behind pnpm test.
+  js-notices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      EXPO_NO_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       # The check reads the crates' licence texts from cargo's registry.
       - name: Install toolchain from rust-toolchain.toml and fetch the crates
         run: |
