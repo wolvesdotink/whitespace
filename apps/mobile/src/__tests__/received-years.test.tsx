@@ -9,10 +9,25 @@ import { renderScreens } from "../testing/screens";
 
 const { de } = MESSAGES;
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
-const january = { received: 0, fees: -55, commission: -100, given_back: 1000, transferred: 0 };
-const march = { received: 123_456, fees: 1905, commission: 12_345, given_back: 0, transferred: 9 };
+const january = {
+  received: 0,
+  work: 0,
+  fees: -55,
+  commission: -100,
+  given_back: 1000,
+  transferred: 0,
+};
+const march = {
+  received: 123_456,
+  work: 0,
+  fees: 1905,
+  commission: 12_345,
+  given_back: 0,
+  transferred: 9,
+};
 const total = {
   received: 123_456,
+  work: 0,
   fees: 1850,
   commission: 12_245,
   given_back: 1000,

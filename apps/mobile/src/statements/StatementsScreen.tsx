@@ -389,6 +389,7 @@ function RemovedRequest({
   voice: boolean;
 }) {
   const intl = useIntl();
+  const { drafts = [], answers = [] } = words;
   const terms = words.terms ?? null;
   const said = (texts: readonly string[]) => {
     const text = texts.filter((one) => one !== "").join("\n");
@@ -408,6 +409,18 @@ function RemovedRequest({
             {intl.formatMessage({ id: "statements.requestTerms" }, { number: terms.number })}
           </Text>
           {said([terms.title, terms.agreed, ...terms.parts, terms.note])}
+        </>
+      )}
+      {drafts.length > 0 && (
+        <>
+          <Text tone="muted">{intl.formatMessage({ id: "statements.requestDrafts" })}</Text>
+          {said(drafts)}
+        </>
+      )}
+      {answers.length > 0 && (
+        <>
+          <Text tone="muted">{intl.formatMessage({ id: "statements.requestAnswers" })}</Text>
+          {said(answers)}
         </>
       )}
     </>

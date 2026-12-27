@@ -1081,12 +1081,14 @@ test("a moderator reads every text one side wrote, and none it left empty", () =
     parts: ["Door.", "Boat."],
     note: "Now.",
   };
-  const read = requestRows({ title: "", brief: "", terms });
+  const read = requestRows({ title: "", brief: "", terms, drafts: ["A yard."], answers: ["No."] });
   expect(read.map(([label, values, text]) => `${t(label, values)}: ${text}`)).toEqual([
     "Title of the terms, version 3: Harbour",
     "What part 1 shows: Door.",
     "What part 2 shows: Boat.",
     "Note beside the terms: Now.",
+    "Text of draft 1, which nobody published: A yard.",
+    "Changes asked for to a draft of the other side, 1: No.",
   ]);
 });
 

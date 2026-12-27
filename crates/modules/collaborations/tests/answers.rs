@@ -9,6 +9,7 @@ use common::table::{DAY, START, Table, posts};
 use common::{Reply, TestBlockCheck, TestStanding, account};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use ws_protocol::ContentId;
 
 const CONFLICT: StatusCode = StatusCode::CONFLICT;
 
@@ -169,6 +170,24 @@ async fn whoever_cannot_answer_does_not_agree_by_silence(pool: PgPool) {
     table.site.run_outbox().await;
     let left = "SELECT count(*) FROM collaborations.drafts WHERE note IS NOT NULL";
     assert_eq!(table.site.count(left).await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_draft_the_hub_cannot_read_keeps_no_other_waiting(pool: PgPool) {
+    let table = table(pool, &["The door.", "The room."]).await;
+    let broken = table.submitted(0, "A door.").await;
+    table.submitted(1, "A room.").await;
+    let unchecked = "ALTER TABLE collaborations.drafts DROP CONSTRAINT drafts_side_check";
+    table.site.run(&[unchecked]).await;
+    let first =
+        "UPDATE collaborations.drafts SET side = 3, due_at = due_at - 1 WHERE content_id = $1";
+    let broken = ContentId::from_text(&broken).unwrap().to_bytes();
+    let update = sqlx::query(first).bind(&broken[..]);
+    update.execute(&table.site.pool).await.unwrap();
+    table.keys.clock.store(START + 6 * DAY, SeqCst);
+    let round = ws_collaborations::answer_drafts(&table.state()).await;
+    assert!(round.is_err());
+    assert_eq!(table.told().await[2..], [(2, "answer_due".to_owned())]);
 }
 
 #[sqlx::test(migrations = false)]

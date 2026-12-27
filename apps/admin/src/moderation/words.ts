@@ -596,7 +596,7 @@ type RequestRow = readonly [
 
 /** Every text of `words` that is not empty, under its label. */
 export function requestRows(words: RequestWords): readonly RequestRow[] {
-  const { title, brief, terms } = words;
+  const { title, brief, terms, drafts = [], answers = [] } = words;
   const rows: RequestRow[] = [
     ["case.request_title", {}, title],
     ["case.request_brief", {}, brief],
@@ -609,6 +609,10 @@ export function requestRows(words: RequestWords): readonly RequestRow[] {
       ["case.request_note", {}, terms.note],
     );
   }
+  rows.push(
+    ...drafts.map((text, at) => ["case.request_draft", { place: at + 1 }, text] as const),
+    ...answers.map((text, at) => ["case.request_answer", { place: at + 1 }, text] as const),
+  );
   return rows.filter(([, , text]) => text !== "");
 }
 

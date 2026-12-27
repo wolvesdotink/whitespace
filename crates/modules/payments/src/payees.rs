@@ -20,6 +20,7 @@ use ws_protocol::{AccountId, UnixTime};
 use crate::book::{NOT_MADE, SAME_KEY};
 use crate::lists::ReceivedView;
 use crate::monthly;
+use crate::parts::{self, PartPaymentView};
 use crate::payouts;
 use crate::store::seconds;
 use crate::support::{self, Side, Support, SupportView};
@@ -194,8 +195,8 @@ pub(crate) async fn end_read(
 }
 
 /// The handler of `identity.account_deleted`: takes the account off its row,
-/// and hands its payments that are still open to the worker, which can wait
-/// for the provider.
+/// and hands to the worker, which can wait for the provider, its payments that
+/// are still open and those for parts it was to deliver that are not live.
 pub(crate) fn erase_on_deletion() -> Subscription {
     let handler = |state: AppState, delivery: Delivery<AccountDeleted>| async move {
         let account = delivery
@@ -220,6 +221,17 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                              SELECT payment FROM payments.support JOIN gone ON giver = payee \
                              UNION ALL SELECT id FROM payments.payments JOIN gone USING (payee)) \
                          ORDER BY payment FOR UPDATE OF s), \
+                     parts AS (SELECT payment FROM payments.parts s \
+                         JOIN payments.payments p ON p.id = payment \
+                         WHERE charge_id IS NULL AND NOT ended AND EXISTS ( \
+                             SELECT FROM gone WHERE gone.payee IN (giver, p.payee)) \
+                         ORDER BY payment FOR UPDATE OF s), \
+                     part AS (UPDATE payments.parts s SET next_try = 0 FROM parts \
+                         WHERE s.payment = parts.payment), \
+                     undone AS (UPDATE payments.transfer_intents SET next_try = 0 \
+                         WHERE state = 'held' AND payment_id IN ( \
+                             SELECT id FROM payments.payments JOIN gone USING (payee) \
+                             JOIN payments.parts ON payment = id AND stage = 'waits')), \
                      months AS (UPDATE payments.monthly SET next_try = 0 \
                          WHERE ended_at IS NULL AND id IN ( \
                              SELECT monthly FROM payments.support JOIN gone ON giver = payee \
@@ -303,6 +315,18 @@ impl AccountExport for PaymentsExport {
                     for support in page {
                         export_support(conn, side, support, sink).await?;
                     }
+                }
+            }
+            let mut after = None;
+            loop {
+                let page = parts::list(conn, standing, account, after, EXPORT_PAGE).await?;
+                let Some(last) = page.last() else {
+                    break;
+                };
+                after = Some(last.position());
+                for part in page {
+                    let payment = PartPaymentView::of(part, conn).await?;
+                    sink.record("part_payment", &payment).await?;
                 }
             }
             Ok(())

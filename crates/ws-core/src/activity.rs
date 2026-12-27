@@ -449,6 +449,14 @@ pub struct RequestWords {
     pub brief: String,
     /// The newest version of the terms that this side wrote, or null.
     pub terms: Option<RequestTermsWords>,
+    /// The words of each draft of this side that the hub keeps and nobody
+    /// published, the oldest first. Absent without one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drafts: Vec<String>,
+    /// What this side said to drafts of the other one, the oldest first. Absent
+    /// without a word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<String>,
 }
 
 /// The texts of one version of the terms.

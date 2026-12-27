@@ -109,7 +109,7 @@ So a signature belongs to one collaboration. Two sides that agree on the same wo
 
 ### 5.4 Decision: version 1 has no price
 
-Whether and how paid work opens is not decided (section 12 of decision 0011), so version 1 holds no price. Extension type 2 of the terms is reserved for the prices of the parts and the side that pays. It is critical (even), so an app that does not know it refuses such terms with `unknown_critical_extension` instead of showing paid work as unpaid.
+Whether and how paid work opens is not decided (section 12 of decision 0011), so version 1 holds no price. Extension type 2 of the terms is reserved for the prices of the parts, the commission and the side that pays. It is critical (even), so an app that does not know it refuses such terms with `unknown_critical_extension` instead of showing paid work as unpaid.
 
 Rejected alternative: a price field now, always empty. It would settle the currency, the limits and one payer for all parts before anybody decided them.
 

@@ -3,7 +3,7 @@
 
 use ws_core::{
     ActingRole, ActsFor, AppState, CollaborationChange, KeyDirectory, SignedRequest, Standing,
-    begin_write,
+    begin_write, hex,
 };
 use ws_protocol::terms::Side;
 use ws_protocol::{AccountId, ContentId};
@@ -49,7 +49,7 @@ fn no_longer_waits() -> Failure {
 }
 
 /// The columns of a draft that an answer depends on.
-type Row = ([u8; 32], i16, i16, Option<i16>, Option<String>);
+type Row = ([u8; 32], i16, i16, Option<i16>, Option<String>, bool);
 
 /// The other side of the draft `draft` approves it, or with `changes` asks for
 /// changes in these words. An answer names the draft, so nobody approves one
@@ -65,7 +65,7 @@ pub(crate) async fn answer(
     let tx = begin_write(state.pool()).await?;
     let mut party = Party::on(tx, state, signed, request).await?;
     let row: Option<Row> = sqlx::query_as(
-        "SELECT part, nth, side, answer, note FROM collaborations.drafts
+        "SELECT part, nth, side, answer, note, envelope IS NULL FROM collaborations.drafts
          WHERE content_id = $1 AND request = $2",
     )
     .bind(&draft.to_bytes()[..])
@@ -73,7 +73,7 @@ pub(crate) async fn answer(
     .fetch_optional(&mut *party.tx)
     .await?;
     let theirs = row.filter(|row| row.2 != i16::from(party.side.code()));
-    let (words, nth, _, earlier, note) = theirs.ok_or_else(|| {
+    let (words, nth, _, earlier, note, forgotten) = theirs.ok_or_else(|| {
         Failure::refuse(
             Code::DraftNotFound,
             "The other side submitted no such draft for this request.",
@@ -88,7 +88,7 @@ pub(crate) async fn answer(
     }
     let (_, terms) = party.held().await?.ok_or_else(changed)?;
     let key = PartKey { words, nth };
-    if !keys(&terms).contains(&key) {
+    if forgotten || !keys(&terms).contains(&key) {
         return Err(no_longer_waits());
     }
     if changes.is_some() {
@@ -130,7 +130,8 @@ pub(crate) async fn answer(
 }
 
 /// One round of the task: the reminder on the day before the time to answer a
-/// draft is over, and the yes after it.
+/// draft is over, and the yes after it. A draft that fails keeps no other one
+/// waiting: the round goes on, and fails at its end.
 pub(crate) async fn answer_for_the_silent(state: &AppState) -> Result<(), Failure> {
     let others = Others::of(state)?;
     let directory = state
@@ -138,6 +139,7 @@ pub(crate) async fn answer_for_the_silent(state: &AppState) -> Result<(), Failur
         .ok_or(Failure::Internal("the app has no key directory"))?;
     let pool = state.pool();
     let mut after = None;
+    let mut failed = Ok(());
     loop {
         let now = stamp(
             directory
@@ -146,7 +148,7 @@ pub(crate) async fn answer_for_the_silent(state: &AppState) -> Result<(), Failur
         )?;
         let due: Vec<(i64, Vec<u8>, [u8; 16])> = sqlx::query_as(
             "SELECT due_at, content_id, request FROM collaborations.drafts
-             WHERE answer IS NULL AND due_at <= $1
+             WHERE answer IS NULL AND due_at <= $1 AND envelope IS NOT NULL
                AND ($2::bigint IS NULL OR (due_at, content_id) > ($2, $3))
              ORDER BY due_at, content_id LIMIT $4",
         )
@@ -157,11 +159,16 @@ pub(crate) async fn answer_for_the_silent(state: &AppState) -> Result<(), Failur
         .fetch_all(pool)
         .await?;
         let Some((at, last, _)) = due.last() else {
-            return Ok(());
+            return failed;
         };
         after = Some((*at, last.clone()));
         for (_, draft, request) in due {
-            look_at(state, others, directory, &draft, &request).await?;
+            let looked = look_at(state, others, directory, &draft, &request).await;
+            if looked.is_err() {
+                let draft = hex(&draft);
+                tracing::warn!(draft, "collaborations: looking at a draft failed");
+                failed = looked;
+            }
         }
     }
 }

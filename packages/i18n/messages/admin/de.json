@@ -440,6 +440,8 @@
   "case.request_agreed": "Was die Seiten sonst vereinbaren würden",
   "case.request_part": "Was Teil {place} zeigt",
   "case.request_note": "Notiz neben den Bedingungen",
+  "case.request_draft": "Text von Entwurf {place}, den niemand veröffentlicht hat",
+  "case.request_answer": "Gewünschte Änderungen an einem Entwurf der anderen Seite, {place}",
   "case.request_newer": "Dieselbe Person hat seitdem neuere Bedingungen geschrieben. Um die geht es in diesem Fall nicht, und diese Seite zeigt sie nicht. Endet die Anfrage, enden auch sie.",
   "case.request_state": "{state, select, shown {Als diese Seite sie las, hielt keine Entscheidung die Anfrage zurück.} withheld {Als diese Seite sie las, hatte eine Entfernung die Anfrage beendet: Niemand nimmt sie an, und keine Seite schreibt oder unterschreibt.} gone {Als diese Seite sie las, hatte der Hub die Anfrage nicht mehr.} other {Als diese Seite sie las, nannte der Hub einen Zustand der Anfrage, den diese Version nicht kennt.}}",
   "case.request_absent": "Der Hub hat nichts mehr von diesen Worten: Das Konto wurde gelöscht, und die gemeldeten Worte sind mit ihm gegangen.",

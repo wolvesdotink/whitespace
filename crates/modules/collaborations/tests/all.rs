@@ -7,5 +7,6 @@ mod common;
 mod answers;
 mod directory;
 mod drafts;
+mod parts;
 mod requests;
 mod terms;

@@ -861,7 +861,8 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
 /// 4. For a post that names another account than the request: `wrong_account`
 ///    unless it is an organisation the caller may publish for, then the rate
 ///    limit its members share, and for a new post `page_not_public`. Then for a
-///    new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`.
+///    new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`,
+///    and `draft_not_approved`.
 /// 5. Steps 4 to 11 of section 11 with the hub's own receipt times for
 ///    the post and its manifest, its record of each signing key's
 ///    standing and the hub clock: `wrong_signer`, `wrong_structure_type`,
@@ -941,6 +942,9 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
                            `page_not_public`: the website of the organisation the post names, or \
                            of the one in `pages`, is not verified, a moderator removed its page, or none of its owners \
                            has an open account. \
+                           `draft_not_approved`: the post is a draft that the other side of a \
+                           collaboration did not approve, or a newer draft or newer terms \
+                           took its place. \
                            `too_many_highlights`: the caller has 50 highlights. One that a \
                            moderator removed counts until they delete it. \
                            `manifest_mismatch`: the hub holds no manifest of the id the post \
