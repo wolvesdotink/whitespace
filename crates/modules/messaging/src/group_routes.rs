@@ -114,6 +114,9 @@ pub struct CreateGroupInput {
     /// The first commit and its welcome.
     #[serde(flatten)]
     pub first: CommitInput,
+    /// The accepted request to work together whose thread the group carries,
+    /// 32 hex digits. The hub then names its people (messaging section 7.9).
+    pub thread: Option<String>,
 }
 
 /// The body of `POST /messaging/groups/{group}/leave`.
@@ -157,13 +160,19 @@ pub struct MessageSender {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct GroupOrigin {
     /// The account that started it, 32 hex digits, which alone brings people
-    /// in and takes them out. Absent once that account is deleted.
+    /// in and takes them out. Absent once that account is deleted, and in a
+    /// thread.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub founder: Option<String>,
     /// Whether the account of the device was not in the group before, and no
     /// device of it acknowledged its welcome yet. A device whose person blocks
     /// somebody in there then leaves (messaging section 7.2).
     pub invited: bool,
+    /// The request to work together whose thread the group carries, 32 hex
+    /// digits. `GET /collaborations/requests/{id}/thread` names its people, and
+    /// every member adds them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
 }
 
 /// One entry of the calling device's queue.
@@ -193,7 +202,9 @@ pub struct QueueEntry {
     pub group: Option<GroupOrigin>,
     /// The MLS message in base64url without padding. For `device_revoked` the
     /// 32 bytes of the id of the device key, and for `account_deleted` the 16
-    /// bytes of the account id, in the same encoding.
+    /// bytes of the account id, in the same encoding. In a thread the latter
+    /// also names an account that belongs to it no more, and that account gets
+    /// it too.
     pub data: String,
 }
 
@@ -220,7 +231,7 @@ pub struct WelcomeTree {
 ///
 /// Takes epoch 0 of a new MLS group with its first commit and welcome, all
 /// or nothing (messaging section 7.3). A group created with two accounts is
-/// a direct chat. The commit goes into the queue of the calling device, the
+/// a direct chat, unless it names a `thread`. The commit goes into the queue of the calling device, the
 /// welcome into that of each added one. A creation sent twice is refused
 /// with `epoch_conflict`, and the commit in the queue shows that the first
 /// one counted.
@@ -234,9 +245,9 @@ pub struct WelcomeTree {
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`not_reachable`, naming an account, or `not_a_member` for a revoked device.",
+        (status = 403, description = "`not_reachable`, naming an account, or `not_a_member` for a revoked device and for a caller who does not belong to the thread, or `thread_closed`.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0.",
+        (status = 409, description = "`epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0. `thread_exists`: another group carries the thread.",
             body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.",
             body = Problem, content_type = "application/problem+json"),
@@ -253,7 +264,12 @@ async fn create_group(
     let input: CreateGroupInput = body(&signed)?;
     let (info, tree) = (decode(&input.group_info)?, decode(&input.tree)?);
     let first = input.first.decode()?;
-    let (group, epoch) = groups::create(&state, signed.caller(), info, tree, first, time()).await?;
+    let thread = input.thread.as_deref().map(|text| {
+        parse_hex(text.as_bytes())
+            .ok_or_else(|| malformed("The id of a request is 32 lowercase hex digits."))
+    });
+    let (caller, thread) = (signed.caller(), thread.transpose()?);
+    let (group, epoch) = groups::create(&state, caller, info, tree, first, thread, time()).await?;
     let group_id = hex(&group);
     Ok((StatusCode::CREATED, Json(GroupEpoch { group_id, epoch })))
 }
@@ -277,7 +293,7 @@ async fn create_group(
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`not_a_member`, also when there is no such group, or `not_reachable`, naming an account, or `not_founder`: only the account that started the group brings people in and takes them out.",
+        (status = 403, description = "`not_a_member`, also when there is no such group, or `not_reachable`, naming an account, or `not_founder`: only the account that started the group brings people in and takes them out, and nobody takes out who belongs to a thread.",
             body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`epoch_conflict`, `future_epoch`, `group_full`, `direct_chat_full` or `account_left`: nobody brings back an account that left.",
             body = Problem, content_type = "application/problem+json"),
@@ -364,7 +380,7 @@ async fn leave_group(
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other, or the other account is closed.",
+        (status = 403, description = "`not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other, or the other account is closed. In a thread `thread_closed`, while its people cannot write to each other.",
             body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`stale_epoch` or `future_epoch`, or `fell_behind`, when the device missed entries of the group and has to be added again.",
             body = Problem, content_type = "application/problem+json"),
@@ -426,6 +442,7 @@ async fn read_queue(
         group: entry.of_group.then(|| GroupOrigin {
             founder: entry.founder.as_deref().map(hex),
             invited: entry.invited,
+            thread: entry.thread.as_deref().map(hex),
         }),
         data: URL_SAFE_NO_PAD.encode(&entry.data),
     });

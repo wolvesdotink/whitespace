@@ -39,7 +39,9 @@ pub enum EntryKind {
     Welcome,
     /// The hub recorded the revocation of a device with a leaf in the group.
     DeviceRevoked,
-    /// The hub deleted an account with a leaf in the group.
+    /// The hub took an account with a leaf off the group: it deleted the
+    /// account, or the account belongs no more to the thread that the group
+    /// carries. In that case it is told too.
     AccountDeleted,
 }
 
@@ -107,22 +109,25 @@ pub async fn lock_all(
 }
 
 /// The devices that get an entry of this `kind` that `group` receives,
-/// without those in `except`. An account that left gets no message (messaging
-/// section 7.8). A revoked device among them loses its queue in the end.
+/// without those in `except`, and only those of the accounts `among`, if there
+/// are any named. An account that left gets no message (messaging section 7.8).
+/// A revoked device among them loses its queue in the end.
 pub async fn recipients(
     conn: &mut PgConnection,
     group: &[u8],
     kind: EntryKind,
     except: &[Vec<u8>],
+    among: Option<&[AccountId]>,
 ) -> Result<Vec<Vec<u8>>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT device_key_id FROM messaging.members \
          WHERE group_id = $1 AND NOT fell_behind AND NOT device_key_id = ANY($2) \
-             AND NOT (leaving AND $3)",
+             AND NOT (leaving AND $3) AND ($4::bytea[] IS NULL OR account = ANY($4))",
     )
     .bind(group)
     .bind(except)
     .bind(kind == EntryKind::Message)
+    .bind(among.map(store::ids))
     .fetch_all(conn)
     .await
 }
@@ -229,20 +234,35 @@ async fn drop_unread(conn: &mut PgConnection, ids: &[i64]) -> Result<(), sqlx::E
     Ok(())
 }
 
-/// Removes the entries up to the number `up_to` from the queues of
-/// `devices`, whose rows the caller holds: all of them, or only the welcomes
-/// of the group `welcomes_of`.
+/// Which entries of a queue.
+#[derive(Clone, Copy)]
+pub enum Of<'a> {
+    /// All of them.
+    Every,
+    /// Those of a group.
+    Group(&'a [u8]),
+    /// The welcomes of a group.
+    Welcomes(&'a [u8]),
+}
+
+/// Removes the entries `of` this kind up to the number `up_to` from the queues
+/// of `devices`, whose rows the caller holds.
 pub async fn remove(
     conn: &mut PgConnection,
     devices: &[Vec<u8>],
     up_to: i64,
-    welcomes_of: Option<&[u8]>,
+    of: Of<'_>,
 ) -> Result<(), Failure> {
+    let (group, welcomes) = match of {
+        Of::Every => (None, false),
+        Of::Group(group) => (Some(group), false),
+        Of::Welcomes(group) => (Some(group), true),
+    };
     let ids: Vec<i64> = sqlx::query_scalar(
         "WITH gone AS (
              DELETE FROM messaging.entries e USING messaging.messages m
              WHERE m.id = e.message_id AND e.device_key_id = ANY($1) AND e.number <= $2
-                 AND ($3::bytea IS NULL OR (m.group_id = $3 AND m.kind = 'welcome'))
+                 AND ($3::bytea IS NULL OR (m.group_id = $3 AND (m.kind = 'welcome' OR NOT $4)))
              RETURNING e.device_key_id, e.message_id, m.group_id, octet_length(m.data) AS bytes
          ), room AS (
              UPDATE messaging.members b
@@ -255,7 +275,8 @@ pub async fn remove(
     )
     .bind(devices)
     .bind(up_to)
-    .bind(welcomes_of)
+    .bind(group)
+    .bind(welcomes)
     .fetch_all(&mut *conn)
     .await?;
     Ok(drop_unread(conn, &ids).await?)
@@ -282,6 +303,7 @@ type Row = (
     bool,
     Option<Vec<u8>>,
     bool,
+    Option<Vec<u8>>,
 );
 
 /// An entry of a queue as the device reads it.
@@ -299,6 +321,8 @@ pub struct Entry {
     /// account that started the group, unless that was deleted.
     pub of_group: bool,
     pub founder: Option<Vec<u8>>,
+    /// The request whose thread that group carries.
+    pub thread: Option<Vec<u8>>,
     /// Whether the account of the device came into the group with it, and none
     /// of its devices took a welcome since.
     pub invited: bool,
@@ -314,10 +338,10 @@ pub async fn read(
     let (mut tx, _) = store::begin(state, &[account]).await?;
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT number, kind, group_id, data, received_at, sender_account, sender_device, tag,
-             of_group, founder, invited FROM (
+             of_group, founder, invited, thread FROM (
              SELECT e.number, m.kind, m.group_id, m.data, m.received_at,
                  m.sender_account, m.sender_device, m.tag,
-                 g.group_id IS NOT NULL AND g.direct IS NULL AS of_group, g.founder,
+                 g.group_id IS NOT NULL AND g.direct IS NULL AS of_group, g.founder, g.thread,
                  coalesce(b.invited, FALSE) AS invited,
                  sum(octet_length(m.data)) OVER (ORDER BY e.number) - octet_length(m.data) AS before
              FROM messaging.entries e JOIN messaging.messages m ON m.id = e.message_id
@@ -354,6 +378,7 @@ pub async fn read(
             of_group,
             founder,
             invited,
+            thread,
         ) = row;
         let kind = EntryKind::ALL.into_iter().find(|k| k.as_str() == kind);
         Ok(Entry {
@@ -366,6 +391,7 @@ pub async fn read(
             tag,
             of_group,
             founder,
+            thread,
             invited,
         })
     };
@@ -427,7 +453,7 @@ pub async fn acknowledge(
     .bind(up_to)
     .execute(&mut *tx)
     .await?;
-    remove(&mut tx, &[device], up_to, None).await?;
+    remove(&mut tx, &[device], up_to, Of::Every).await?;
     Ok(tx.commit().await?)
 }
 
@@ -450,7 +476,7 @@ pub async fn end(
     for device in devices {
         let mut tx: Tx = ws_core::begin_write(state.pool()).await?;
         lock(&mut tx, &device).await?;
-        remove(&mut tx, std::slice::from_ref(&device), i64::MAX, None).await?;
+        remove(&mut tx, std::slice::from_ref(&device), i64::MAX, Of::Every).await?;
         sqlx::query("DELETE FROM messaging.queues WHERE device_key_id = $1")
             .bind(&device)
             .execute(&mut *tx)
@@ -502,7 +528,7 @@ pub async fn expire(state: &AppState) -> Result<(), Failure> {
             .bind(up_to)
             .execute(&mut *tx)
             .await?;
-            remove(&mut tx, std::slice::from_ref(&device), up_to, None).await?;
+            remove(&mut tx, std::slice::from_ref(&device), up_to, Of::Every).await?;
             tx.commit().await?;
         }
     }

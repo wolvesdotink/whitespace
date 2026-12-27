@@ -11,6 +11,7 @@ import { useSystemBack } from "../components/systemBack";
 import { useUnloadGuard } from "../compose/UnloadGuard";
 import { isolate } from "../i18n/isolate";
 import { type Change, ChangeNotice, useChange } from "../members/useChange";
+import { MESSAGES_OFFERED } from "../messages/offered";
 import { useRead } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
@@ -25,7 +26,7 @@ import { dateOf } from "../statements/sentences";
 import { ActsFor, nameOfOwn } from "./ActsFor";
 import type { TermsInput } from "./api";
 import { sidesOf } from "./requests";
-import { reportRequestHref, requestsPath } from "./routes";
+import { reportRequestHref, requestsPath, threadHref } from "./routes";
 import { TermsForm } from "./TermsForm";
 import { saysTheSame, TermsText, type Who } from "./TermsText";
 import { draftOf, type TermsDraft } from "./termsDraft";
@@ -224,6 +225,12 @@ export function TermsScreen({
             setWriting(true);
           }}
           disabled={change.busy}
+        />
+      )}
+      {MESSAGES_OFFERED && (
+        <PillButton
+          label={intl.formatMessage({ id: "collaborations.thread.title" })}
+          {...linkTo(threadHref(request, organisation))}
         />
       )}
       {project !== null && (

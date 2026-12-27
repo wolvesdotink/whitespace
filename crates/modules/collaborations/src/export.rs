@@ -18,13 +18,15 @@ use crate::routes::{RequestsFromSetting, view};
 use crate::store::{self, List, RequestState};
 use crate::terms;
 use crate::terms_routes::{CollaborationSide, CollaborationVersion, version_view};
+use crate::thread;
 
 /// How many requests the export reads at once.
 const EXPORT_BATCH: i64 = 100;
 
 /// Writes the setting, if the account chose one, its entry in the directory,
 /// every request it sent, and of those it received the ones its own list
-/// shows, each followed by the versions of its terms and by the drafts.
+/// shows, each followed by the versions of its terms and by the drafts, and the
+/// names of members for a thread: the account's own, and those that it gave.
 pub(crate) struct CollaborationsExport;
 
 /// The entry in the directory in the export.
@@ -34,6 +36,17 @@ struct DirectoryRecord {
     words: DirectoryWords,
     /// The band that others read.
     band: FollowerBand,
+}
+
+/// What was said about a member of an organisation and the thread of a request:
+/// that an owner or admin added them, and that they take part themselves.
+#[derive(Serialize)]
+struct ThreadName {
+    request: String,
+    organisation: String,
+    account: String,
+    named: bool,
+    agreed: bool,
 }
 
 /// One version of the terms in the export.
@@ -124,6 +137,17 @@ async fn write(
                 break;
             }
         }
+    }
+    for (request, organisation, account, named, agreed) in thread::names(conn, account).await? {
+        let [request, organisation, account] = [request, organisation, account].map(|id| hex(&id));
+        let name = ThreadName {
+            request,
+            organisation,
+            account,
+            named,
+            agreed,
+        };
+        sink.record("named_for_thread", &name).await?;
     }
     Ok(())
 }

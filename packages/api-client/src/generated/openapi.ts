@@ -374,6 +374,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/collaborations/requests/{id}/thread": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The message thread of a request.
+         * @description For each person who belongs to it: a side that is a person, and of an
+         *     organisation its owners, its admins and the members they added. Whoever of
+         *     them hides being a member belongs to it only once they said that they take
+         *     part. They read it before that too.
+         */
+        get: operations["read_collaboration_thread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/requests/{id}/thread/people/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Add a member of the organisation to the thread, or take part oneself.
+         * @description An owner or admin adds a member, for as long as the membership lasts. The
+         *     owners and admins belong to it anyway. Whoever hides being a member belongs
+         *     to it only once they sent this with their own account: an owner, an admin,
+         *     or a member who was added.
+         */
+        put: operations["name_for_collaboration_thread"];
+        post?: never;
+        /**
+         * Take back that a member was added to the thread, or that one takes part.
+         * @description An owner or admin takes out a member who is neither, also from the group,
+         *     and what they said themselves ends too. With one's own account it takes back
+         *     only that, which changes nothing for whoever does not hide being a member.
+         *     Succeeds when there is nothing to take back.
+         */
+        delete: operations["unname_for_collaboration_thread"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/comments/by-post/{post_id}": {
         parameters: {
             query?: never;
@@ -2055,7 +2108,7 @@ export interface paths {
          * Create a group.
          * @description Takes epoch 0 of a new MLS group with its first commit and welcome, all
          *     or nothing (messaging section 7.3). A group created with two accounts is
-         *     a direct chat. The commit goes into the queue of the calling device, the
+         *     a direct chat, unless it names a `thread`. The commit goes into the queue of the calling device, the
          *     welcome into that of each added one. A creation sent twice is refused
          *     with `epoch_conflict`, and the commit in the queue shows that the first
          *     one counted.
@@ -7390,6 +7443,47 @@ export interface components {
             /** @description The title, by the rules of the name of a project, which it becomes. */
             title: string;
         };
+        /** @description The message thread of an accepted request. */
+        CollaborationThread: {
+            /**
+             * @description The group that carries it, 64 lowercase hex digits. Null until a device
+             *     of one of its people creates it.
+             */
+            group?: string | null;
+            /** @description Whether its people can write to each other now. It names no reason. */
+            open: boolean;
+            /**
+             * @description Who belongs to it, on both sides, by account id. Every device in the
+             *     group adds those who are missing.
+             */
+            people: components["schemas"]["CollaborationThreadPerson"][];
+            /** @description The side the caller reads it for. */
+            side: components["schemas"]["CollaborationSide"];
+            /**
+             * @description Who of that side would belong to it, but hides being a member and did
+             *     not say that they take part, 32 lowercase hex digits each. The owners
+             *     and admins read all of them, everybody else at most themselves, and the
+             *     other side none.
+             */
+            waiting: string[];
+        };
+        /** @description Somebody who belongs to the message thread of a request. */
+        CollaborationThreadPerson: {
+            /** @description The account, 32 lowercase hex digits. */
+            account: string;
+            /**
+             * @description Whether it left the group by itself, so nobody brings it back. Absent
+             *     when false.
+             */
+            left?: boolean;
+            /**
+             * @description Whether an owner or admin of the caller's side added it, who can take
+             *     that back. Absent when false, and for the other side.
+             */
+            named?: boolean;
+            /** @description The side it belongs to. */
+            side: components["schemas"]["CollaborationSide"];
+        };
         /** @description One version of the terms. */
         CollaborationVersion: {
             /** @description What the writer said about it. Nobody signs it. */
@@ -7953,6 +8047,11 @@ export interface components {
              *     `external_pub` extension, in base64url without padding.
              */
             group_info: string;
+            /**
+             * @description The accepted request to work together whose thread the group carries,
+             *     32 hex digits. The hub then names its people (messaging section 7.9).
+             */
+            thread?: string | null;
             /** @description The ratchet tree of epoch 0, in base64url without padding. */
             tree: string;
         };
@@ -8610,7 +8709,8 @@ export interface components {
         GroupOrigin: {
             /**
              * @description The account that started it, 32 hex digits, which alone brings people
-             *     in and takes them out. Absent once that account is deleted.
+             *     in and takes them out. Absent once that account is deleted, and in a
+             *     thread.
              */
             founder?: string | null;
             /**
@@ -8619,6 +8719,12 @@ export interface components {
              *     somebody in there then leaves (messaging section 7.2).
              */
             invited: boolean;
+            /**
+             * @description The request to work together whose thread the group carries, 32 hex
+             *     digits. `GET /collaborations/requests/{id}/thread` names its people, and
+             *     every member adds them.
+             */
+            thread?: string | null;
         };
         /** @description The body of a successful health check. */
         Health: {
@@ -11490,7 +11596,9 @@ export interface components {
             /**
              * @description The MLS message in base64url without padding. For `device_revoked` the
              *     32 bytes of the id of the device key, and for `account_deleted` the 16
-             *     bytes of the account id, in the same encoding.
+             *     bytes of the account id, in the same encoding. In a thread the latter
+             *     also names an account that belongs to it no more, and that account gets
+             *     it too.
              */
             data: string;
             group?: components["schemas"]["GroupOrigin"] | null;
@@ -14794,6 +14902,192 @@ export interface operations {
             };
             /** @description `not_reachable`, `last_day_passed`. */
             422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_collaboration_thread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thread. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationThread"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, also for whoever is not one of those people. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    name_for_collaboration_thread: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+                /** @description The member, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is said. Whoever hides being a member may still stand under `waiting`. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, also for a member who takes part and was not added. `organisation_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `thread_people_limit_reached`. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_a_member`, also for a side that is a person. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unname_for_collaboration_thread: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+                /** @description The member, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is taken back. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
@@ -18968,13 +19262,13 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_reachable`, naming an account, or `not_a_member` for a revoked device. */
+            /** @description `not_reachable`, naming an account, or `not_a_member` for a revoked device and for a caller who does not belong to the thread, or `thread_closed`. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0. */
+            /** @description `epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0. `thread_exists`: another group carries the thread. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -19040,7 +19334,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_a_member`, also when there is no such group, or `not_reachable`, naming an account, or `not_founder`: only the account that started the group brings people in and takes them out. */
+            /** @description `not_a_member`, also when there is no such group, or `not_reachable`, naming an account, or `not_founder`: only the account that started the group brings people in and takes them out, and nobody takes out who belongs to a thread. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -19180,7 +19474,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other, or the other account is closed. */
+            /** @description `not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other, or the other account is closed. In a thread `thread_closed`, while its people cannot write to each other. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

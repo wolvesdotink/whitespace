@@ -2600,6 +2600,343 @@
         "x-whitespace-limit-class": "invitation_write"
       }
     },
+    "/collaborations/requests/{id}/thread": {
+      "get": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "The message thread of a request.",
+        "description": "For each person who belongs to it: a side that is a person, and of an\norganisation its owners, its admins and the members they added. Whoever of\nthem hides being a member belongs to it only once they said that they take\npart. They read it before that too.",
+        "operationId": "read_collaboration_thread",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The thread.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationThread"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, also for whoever is not one of those people.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/collaborations/requests/{id}/thread/people/{account}": {
+      "put": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Add a member of the organisation to the thread, or take part oneself.",
+        "description": "An owner or admin adds a member, for as long as the membership lasts. The\nowners and admins belong to it anyway. Whoever hides being a member belongs\nto it only once they sent this with their own account: an owner, an admin,\nor a member who was added.",
+        "operationId": "name_for_collaboration_thread",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The member, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is said. Whoever hides being a member may still stand under `waiting`."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, also for a member who takes part and was not added. `organisation_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`thread_people_limit_reached`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_a_member`, also for a side that is a person.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      },
+      "delete": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Take back that a member was added to the thread, or that one takes part.",
+        "description": "An owner or admin takes out a member who is neither, also from the group,\nand what they said themselves ends too. With one's own account it takes back\nonly that, which changes nothing for whoever does not hide being a member.\nSucceeds when there is nothing to take back.",
+        "operationId": "unname_for_collaboration_thread",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account",
+            "in": "path",
+            "description": "The member, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is taken back."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
     "/comments/by-post/{post_id}": {
       "get": {
         "tags": [
@@ -9894,7 +10231,7 @@
           "messaging"
         ],
         "summary": "Create a group.",
-        "description": "Takes epoch 0 of a new MLS group with its first commit and welcome, all\nor nothing (messaging section 7.3). A group created with two accounts is\na direct chat. The commit goes into the queue of the calling device, the\nwelcome into that of each added one. A creation sent twice is refused\nwith `epoch_conflict`, and the commit in the queue shows that the first\none counted.",
+        "description": "Takes epoch 0 of a new MLS group with its first commit and welcome, all\nor nothing (messaging section 7.3). A group created with two accounts is\na direct chat, unless it names a `thread`. The commit goes into the queue of the calling device, the\nwelcome into that of each added one. A creation sent twice is refused\nwith `epoch_conflict`, and the commit in the queue shows that the first\none counted.",
         "operationId": "create_group",
         "requestBody": {
           "content": {
@@ -9938,7 +10275,7 @@
             }
           },
           "403": {
-            "description": "`not_reachable`, naming an account, or `not_a_member` for a revoked device.",
+            "description": "`not_reachable`, naming an account, or `not_a_member` for a revoked device and for a caller who does not belong to the thread, or `thread_closed`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9948,7 +10285,7 @@
             }
           },
           "409": {
-            "description": "`epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0.",
+            "description": "`epoch_conflict`: the hub knows the group id. `future_epoch`: the commit is not of epoch 0. `thread_exists`: another group carries the thread.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10067,7 +10404,7 @@
             }
           },
           "403": {
-            "description": "`not_a_member`, also when there is no such group, or `not_reachable`, naming an account, or `not_founder`: only the account that started the group brings people in and takes them out.",
+            "description": "`not_a_member`, also when there is no such group, or `not_reachable`, naming an account, or `not_founder`: only the account that started the group brings people in and takes them out, and nobody takes out who belongs to a thread.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10311,7 +10648,7 @@
             }
           },
           "403": {
-            "description": "`not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other, or the other account is closed.",
+            "description": "`not_a_member`, also when the account left or there is no such group. In a direct chat `not_reachable`, when one of the two blocks the other, or the other account is closed. In a thread `thread_closed`, while its people cannot write to each other.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -32734,6 +33071,73 @@
           }
         }
       },
+      "CollaborationThread": {
+        "type": "object",
+        "description": "The message thread of an accepted request.",
+        "required": [
+          "open",
+          "people",
+          "side",
+          "waiting"
+        ],
+        "properties": {
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The group that carries it, 64 lowercase hex digits. Null until a device\nof one of its people creates it."
+          },
+          "open": {
+            "type": "boolean",
+            "description": "Whether its people can write to each other now. It names no reason."
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollaborationThreadPerson"
+            },
+            "description": "Who belongs to it, on both sides, by account id. Every device in the\ngroup adds those who are missing."
+          },
+          "side": {
+            "$ref": "#/components/schemas/CollaborationSide",
+            "description": "The side the caller reads it for."
+          },
+          "waiting": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Who of that side would belong to it, but hides being a member and did\nnot say that they take part, 32 lowercase hex digits each. The owners\nand admins read all of them, everybody else at most themselves, and the\nother side none."
+          }
+        }
+      },
+      "CollaborationThreadPerson": {
+        "type": "object",
+        "description": "Somebody who belongs to the message thread of a request.",
+        "required": [
+          "account",
+          "side"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "The account, 32 lowercase hex digits."
+          },
+          "left": {
+            "type": "boolean",
+            "description": "Whether it left the group by itself, so nobody brings it back. Absent\nwhen false."
+          },
+          "named": {
+            "type": "boolean",
+            "description": "Whether an owner or admin of the caller's side added it, who can take\nthat back. Absent when false, and for the other side."
+          },
+          "side": {
+            "$ref": "#/components/schemas/CollaborationSide",
+            "description": "The side it belongs to."
+          }
+        }
+      },
       "CollaborationVersion": {
         "type": "object",
         "description": "One version of the terms.",
@@ -33734,6 +34138,13 @@
               "group_info": {
                 "type": "string",
                 "description": "The signed `GroupInfo` of epoch 0 as an `MLSMessage`, without the\n`external_pub` extension, in base64url without padding."
+              },
+              "thread": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The accepted request to work together whose thread the group carries,\n32 hex digits. The hub then names its people (messaging section 7.9)."
               },
               "tree": {
                 "type": "string",
@@ -34855,11 +35266,18 @@
               "string",
               "null"
             ],
-            "description": "The account that started it, 32 hex digits, which alone brings people\nin and takes them out. Absent once that account is deleted."
+            "description": "The account that started it, 32 hex digits, which alone brings people\nin and takes them out. Absent once that account is deleted, and in a\nthread."
           },
           "invited": {
             "type": "boolean",
             "description": "Whether the account of the device was not in the group before, and no\ndevice of it acknowledged its welcome yet. A device whose person blocks\nsomebody in there then leaves (messaging section 7.2)."
+          },
+          "thread": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The request to work together whose thread the group carries, 32 hex\ndigits. `GET /collaborations/requests/{id}/thread` names its people, and\nevery member adds them."
           }
         }
       },
@@ -40145,7 +40563,7 @@
         "properties": {
           "data": {
             "type": "string",
-            "description": "The MLS message in base64url without padding. For `device_revoked` the\n32 bytes of the id of the device key, and for `account_deleted` the 16\nbytes of the account id, in the same encoding."
+            "description": "The MLS message in base64url without padding. For `device_revoked` the\n32 bytes of the id of the device key, and for `account_deleted` the 16\nbytes of the account id, in the same encoding. In a thread the latter\nalso names an account that belongs to it no more, and that account gets\nit too."
           },
           "group": {
             "oneOf": [

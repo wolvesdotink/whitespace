@@ -192,18 +192,20 @@ export class Messenger {
         }
     }
     /**
-     * Starts a direct chat with the one of `accounts`, or a group with
-     * several. Outcome: its id.
+     * Starts a direct chat with the one of `accounts`, or a `group` with
+     * them. Outcome: its id.
      * @param {string[]} accounts
+     * @param {boolean} group
      * @param {string[]} packages
      * @param {bigint} now
      * @returns {string}
      */
-    create(accounts, packages, now) {
-        let deferred5_0;
-        let deferred5_1;
+    create(accounts, group, packages, now) {
+        let deferred6_0;
+        let deferred6_1;
         try {
-            const val3 = BigInt.asIntN(64, now);
+            const val3 = +group;
+            const val4 = BigInt.asIntN(64, now);
             let ptr0, len0, ptr1, len1;
             try {
                 ptr0 = passArrayJsValueToWasm0(accounts, wasm.__wbindgen_malloc);
@@ -215,18 +217,18 @@ export class Messenger {
                 if (ptr0) { wasm.__externref_drop_slice(ptr0, len0); wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
                 throw e;
             }
-            const ret = wasm.messenger_create(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
-            var ptr4 = ret[0];
-            var len4 = ret[1];
+            const ret = wasm.messenger_create(this.__wbg_ptr, ptr0, len0, val3, ptr1, len1, val4);
+            var ptr5 = ret[0];
+            var len5 = ret[1];
             if (ret[3]) {
-                ptr4 = 0; len4 = 0;
+                ptr5 = 0; len5 = 0;
                 throw takeFromExternrefTable0(ret[2]);
             }
-            deferred5_0 = ptr4;
-            deferred5_1 = len4;
-            return getStringFromWasm0(ptr4, len4);
+            deferred6_0 = ptr5;
+            deferred6_1 = len5;
+            return getStringFromWasm0(ptr5, len5);
         } finally {
-            wasm.__wbindgen_free(deferred5_0, deferred5_1, 1);
+            wasm.__wbindgen_free(deferred6_0, deferred6_1, 1);
         }
     }
     /**

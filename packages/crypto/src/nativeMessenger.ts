@@ -16,7 +16,8 @@ export function messenger(native: NativeMessenger, run: <T>(use: () => T) => T):
     listed: (account) => run(() => native.listed(account)),
     prepare: (lastResort, now) => run(() => native.prepare(lastResort, now)),
     replaced: (now) => run(() => native.replaced(now)),
-    create: (accounts, packages, now) => run(() => native.create(accounts, packages, now)),
+    create: (accounts, group, packages, now) =>
+      run(() => native.create(accounts, group, packages, now)),
     request: (id) => run(() => native.request(id)),
     answered: (id, code, now) => run(() => native.answered(id, code ?? undefined, now)),
     devices: (id) => run(() => native.devices(id)),

@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
 use ws_core::{
     AccountStanding, ActingRole, ActsFor, AppState, DeviceKeyRecord, HubDirectory, KeyDirectory,
-    LookupError, LookupFuture, PageKind, PageStanding, Pages, PostDrafts, Problem, ProjectFounder,
-    ProjectFounding, SignedAnswers, SignedRequest, Standing, VoicesOpen,
+    LookupError, LookupFuture, OrganisationMember, PageKind, PageStanding, Pages, PostDrafts,
+    Problem, ProjectFounder, ProjectFounding, SignedAnswers, SignedRequest, Standing, VoicesOpen,
 };
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_protocol::post::{Block, Post, SignedPost, TextBlock};
@@ -202,6 +202,14 @@ impl ActsFor for OneAdmin {
         _: ActingRole,
     ) -> LookupFuture<'a, Vec<AccountId>> {
         Box::pin(async { Ok(vec![account(3)]) })
+    }
+
+    fn members<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a AccountId,
+    ) -> LookupFuture<'a, Vec<OrganisationMember>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 

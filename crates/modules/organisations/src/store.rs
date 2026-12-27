@@ -21,8 +21,8 @@ use std::collections::HashSet;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, Caller, LegalNotice, LookupError, OrganisationAccounts, OwnerLeft, Page,
-    Position, begin_read_as, begin_write, begin_write_as, hex, publish,
+    AccountStanding, Caller, Event, LegalNotice, LookupError, MemberChanged, OrganisationAccounts,
+    OwnerLeft, Page, Position, begin_read_as, begin_write, begin_write_as, hex, publish,
 };
 use ws_protocol::AccountId;
 
@@ -512,14 +512,43 @@ async fn close(
 }
 
 /// Publishes that somebody no longer owns `org`, which others still own.
-pub(crate) async fn tell_owner_left(
+async fn tell_owner_left(
     tx: &mut Transaction<'_, Postgres>,
     org: &[u8; 16],
 ) -> Result<(), Failure> {
-    let event = OwnerLeft {
+    let organisation = hex(org);
+    tell(tx, &OwnerLeft { organisation }).await
+}
+
+/// Publishes that `account` holds less in `org` than its `role` was, or nothing
+/// more, and what follows from it for an owner.
+pub(crate) async fn tell_role_lowered(
+    tx: &mut Transaction<'_, Postgres>,
+    org: &[u8; 16],
+    account: &AccountId,
+    role: i16,
+) -> Result<(), Failure> {
+    if role == ROLE_OWNER {
+        tell_owner_left(tx, org).await?;
+    }
+    tell_member_changed(tx, org, account).await
+}
+
+/// Publishes that `account` holds less in `org`, or hides that it belongs to it.
+pub(crate) async fn tell_member_changed(
+    tx: &mut Transaction<'_, Postgres>,
+    org: &[u8; 16],
+    account: &AccountId,
+) -> Result<(), Failure> {
+    let changed = MemberChanged {
         organisation: hex(org),
+        account: hex(account.as_bytes()),
     };
-    let told = publish(tx, &event).await.map_err(|err| match err {
+    tell(tx, &changed).await
+}
+
+async fn tell(tx: &mut Transaction<'_, Postgres>, event: &impl Event) -> Result<(), Failure> {
+    let told = publish(tx, event).await.map_err(|err| match err {
         ws_core::Error::Database(err) => Failure::Database(err),
         _ => Failure::Internal("an event could not be published"),
     });

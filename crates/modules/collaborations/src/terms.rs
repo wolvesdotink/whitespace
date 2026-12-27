@@ -47,7 +47,7 @@ fn closed() -> Failure {
 }
 
 /// Which side of `sides` is `account`.
-fn side_of(sides: &[AccountId; 2], account: &AccountId) -> Option<Side> {
+pub(crate) fn side_of(sides: &[AccountId; 2], account: &AccountId) -> Option<Side> {
     let [first, second] = sides;
     match account {
         account if account == first => Some(Side::First),
@@ -66,13 +66,16 @@ const fn other_side(sides: &[AccountId; 2], side: Side) -> AccountId {
 
 /// The two sides, the project they have, whether a decision withholds the
 /// request, and those of the sides that are organisations.
-type Sides = ([AccountId; 2], Option<[u8; 16]>, bool, Vec<Side>);
+pub(crate) type Sides = ([AccountId; 2], Option<[u8; 16]>, bool, Vec<Side>);
 
 /// The columns of [`Sides`].
 type SidesRow = ([u8; 16], [u8; 16], Option<[u8; 16]>, bool, bool, bool);
 
 /// The [`Sides`] of `request`, if it was accepted.
-async fn sides(conn: &mut PgConnection, request: &[u8; 16]) -> Result<Option<Sides>, Failure> {
+pub(crate) async fn sides(
+    conn: &mut PgConnection,
+    request: &[u8; 16],
+) -> Result<Option<Sides>, Failure> {
     let sides: Option<SidesRow> = sqlx::query_as(
         "SELECT sender, recipient, project, removed_by <> '{}',
                 sender_is_organisation, recipient_is_organisation

@@ -1,11 +1,12 @@
 //! What other modules ask about requests: the notifications module where an
-//! account stands, and the moderation module for the words a case is about.
+//! account stands, the moderation module for the words a case is about, and the
+//! messaging module who belongs to a thread.
 
 use sqlx::PgConnection;
 use time::OffsetDateTime;
 use ws_core::{
-    AccountStanding, BlockCheck, CollaborationRequests, HeldRequest, LookupError, LookupFuture,
-    ReportedRequest, RequestPlace, RequestTermsWords, RequestWords,
+    AccountStanding, AppState, BlockCheck, CollaborationRequests, HeldRequest, LookupError,
+    LookupFuture, ReportedRequest, RequestPlace, RequestTermsWords, RequestWords, ThreadPeople,
 };
 use ws_protocol::AccountId;
 use ws_protocol::post::{Block, Post, SignedPost};
@@ -14,6 +15,7 @@ use ws_protocol::terms::Side;
 use crate::error::Failure;
 use crate::store::{id, places};
 use crate::terms::{read_number, stored};
+use crate::thread::thread;
 
 /// The module's [`CollaborationRequests`], for the app state.
 #[derive(Debug, Clone, Copy, Default)]
@@ -103,6 +105,23 @@ impl CollaborationRequests for RequestRecords {
             .execute(conn)
             .await?;
             Ok(())
+        })
+    }
+
+    fn thread_people<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, ThreadPeople> {
+        Box::pin(async move {
+            let thread = thread(state, conn, request).await.map_err(lookup)?;
+            Ok(
+                thread.map_or_else(ThreadPeople::default, |thread| ThreadPeople {
+                    accounts: thread.people.iter().map(|person| person.account).collect(),
+                    open: thread.open,
+                }),
+            )
         })
     }
 }

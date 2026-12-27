@@ -29,6 +29,14 @@ export function termsHref(request: string, organisation: string | null = null): 
   };
 }
 
+/** Who belongs to the messages about one accepted request, and the way to them. */
+export function threadHref(request: string, organisation: string | null = null): Href {
+  return {
+    pathname: "/request-messages/[request]",
+    params: { request, ...(organisation !== null && { organisation }) },
+  };
+}
+
 /** The form that reports what the other side wrote in one request to the account, or to `organisation`. */
 export function reportRequestHref(request: string, organisation: string | null = null): Href {
   return {

@@ -513,6 +513,11 @@ export class ConversationStore {
     });
   }
 
+  /** Opens the messages about an accepted request to work together, and starts their group if there is none. */
+  openThread(request: string) {
+    return this.#group((messages) => messages.openThread(request));
+  }
+
   /** Brings somebody into a group that this account started. */
   invite(id: string, account: string) {
     return this.#change((messages) => messages.invite(id, [account]));

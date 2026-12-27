@@ -13,6 +13,8 @@ import type { DirectoryPerson, DirectoryWords, OwnDirectoryEntry, Wanted } from 
 export type CollaborationRequest = components["schemas"]["CollaborationRequest"];
 /** A request to the account that it can answer no more. The hub says neither why nor since when. */
 export type EndedRequest = components["schemas"]["EndedCollaborationRequest"];
+/** Who belongs to the messages about a request, and the group that carries them. */
+export type CollaborationThread = components["schemas"]["CollaborationThread"];
 /** What a side writes as a version of the terms. */
 export type TermsInput = components["schemas"]["CollaborationTermsInput"];
 /** Who may ask an account to work together. */
@@ -59,6 +61,12 @@ export interface CollaborationsApi {
    * signed. Doing it twice is safe.
    */
   signTerms(request: string, side: TermsSide, version: TermsVersion): Promise<Outcome<null>>;
+  /**
+   * Adds a member of the organisation to the messages about a request, or takes
+   * out one that it added. With the own account: says that a person who hides
+   * the membership takes part, or no more. Doing it twice is safe.
+   */
+  nameForThread(request: string, account: string, belongs: boolean): Promise<Outcome<null>>;
   /** Accepts or declines a received request. Doing the same twice is safe. */
   answerRequest(id: string, answer: "accept" | "decline"): Promise<Outcome<null>>;
   /** Takes back a sent request. Doing it twice is safe. */
@@ -67,6 +75,8 @@ export interface CollaborationsApi {
 
 /** What the account does for itself. */
 export interface OwnCollaborationsApi extends CollaborationsApi {
+  /** The messages about a request, for somebody who belongs to them on either side, or would without hiding the membership. */
+  readThread(request: string): Promise<Outcome<CollaborationThread>>;
   /** What it does for `organisation` (hex), or with `null` for itself. */
   of(organisation: string | null): CollaborationsApi;
   /** One page of the people open to work together, as the hub orders them today. */
@@ -101,6 +111,15 @@ export function collaborationsApi(hub: ApiClient, held: Held): OwnCollaborations
   const own = sideApi(hub, held, null);
   return {
     ...own,
+    readThread: async (id) => {
+      const gone = { kind: "collaboration", code: "not_in_thread" } as const;
+      if (!isPageId(id)) return { ok: false, problem: gone };
+      const answer = await hub.get("/collaborations/requests/{id}/thread", { path: { id } });
+      if (answer.ok) return { ok: true, value: answer.data };
+      const { problem } = failed(answer);
+      const missing = problem.kind === "collaboration" && problem.code === "request_not_found";
+      return { ok: false, problem: missing ? gone : problem };
+    },
     of: (organisation) => (organisation === null ? own : sideApi(hub, held, organisation)),
     readDirectory: async ({ topic, language, work, band }, cursor) => {
       const query = {
@@ -178,6 +197,13 @@ function sideApi(hub: ApiClient, held: Held, organisation: string | null): Colla
     },
     writeTerms: async (id, body) =>
       done(await hub.post("/collaborations/requests/{id}/terms", { path: { id }, query, body })),
+    nameForThread: async (id, account, belongs) => {
+      const [path, options] = [
+        "/collaborations/requests/{id}/thread/people/{account}",
+        { path: { id, account }, query },
+      ] as const;
+      return done(await (belongs ? hub.put(path, options) : hub.delete(path, options)));
+    },
     signTerms: (request, side, version) => held.signTerms(request, side, version, organisation),
     readTerms: async (request) =>
       isPageId(request)
