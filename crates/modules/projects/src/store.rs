@@ -420,7 +420,10 @@ pub(crate) async fn call_off(acting: &Acting<'_>, project: &[u8; 16]) -> Result<
 /// The owner archives the project, from no device that is new. A repeat
 /// changes nothing.
 pub(crate) async fn archive(acting: &Acting<'_>, project: &[u8; 16]) -> Result<(), Failure> {
-    let (mut tx, ..) = begin_as_owner(acting, project).await?;
+    let (mut tx, _, is_archived) = begin_as_owner(acting, project).await?;
+    if !is_archived {
+        acting.refuse_open_part(&mut tx, project, None).await?;
+    }
     acting.refuse_new_device(&mut tx).await?;
     write_archived(&mut tx, project).await?;
     tx.commit().await?;

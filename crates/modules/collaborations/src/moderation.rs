@@ -8,6 +8,7 @@ use ws_core::{
     ReportedRequest, RequestPlace, RequestTermsWords, RequestWords,
 };
 use ws_protocol::AccountId;
+use ws_protocol::post::{Block, Post, SignedPost};
 use ws_protocol::terms::Side;
 
 use crate::error::Failure;
@@ -18,7 +19,7 @@ use crate::terms::{read_number, stored};
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RequestRecords;
 
-fn lookup(failure: Failure) -> LookupError {
+pub(crate) fn lookup(failure: Failure) -> LookupError {
     match failure {
         Failure::Database(err) => LookupError::Database(err),
         Failure::Busy => LookupError::Busy,
@@ -152,7 +153,7 @@ async fn reported(
     )
     .bind(&request[..])
     .bind(i16::from(side.code()))
-    .fetch_optional(conn)
+    .fetch_optional(&mut *conn)
     .await?;
     let (terms, terms_at) = match newest {
         Some((number, written_at, note, bytes)) => {
@@ -173,15 +174,73 @@ async fn reported(
         Side::First => (title, brief, Some(sent_at)),
         Side::Second => (String::new(), String::new(), None),
     };
-    Ok(terms_at.max(sent_at).map(|written_at| ReportedRequest {
+    let said = said_of_drafts(conn, request, side).await?;
+    let written_at = terms_at.max(sent_at).map(OffsetDateTime::unix_timestamp);
+    Ok(written_at.max(said.at).map(|written_at| ReportedRequest {
         author,
         words: RequestWords {
             title,
             brief,
             terms,
+            drafts: said.drafts,
+            answers: said.answers,
         },
-        written_at: written_at.unix_timestamp(),
+        written_at,
     }))
+}
+
+/// What a side said in its drafts and to those of the other one.
+#[derive(Default)]
+struct Said {
+    drafts: Vec<String>,
+    answers: Vec<String>,
+    /// When it said the last of it, in seconds since the Unix epoch.
+    at: Option<i64>,
+}
+
+/// A live draft is a post, which has reports of its own, and the hub keeps none
+/// here.
+async fn said_of_drafts(
+    conn: &mut PgConnection,
+    request: &[u8; 16],
+    side: Side,
+) -> Result<Said, Failure> {
+    let rows: Vec<(Option<Vec<u8>>, Option<String>, i64)> = sqlx::query_as(
+        "SELECT envelope, NULL, submitted_at FROM collaborations.drafts
+         WHERE request = $1 AND side = $2 AND envelope IS NOT NULL
+         UNION ALL
+         SELECT NULL, note, answered_at FROM collaborations.drafts
+         WHERE request = $1 AND side <> $2 AND note IS NOT NULL
+         ORDER BY 3, 1, 2",
+    )
+    .bind(&request[..])
+    .bind(i16::from(side.code()))
+    .fetch_all(conn)
+    .await?;
+    let mut said = Said::default();
+    for (envelope, note, at) in rows {
+        said.at = said.at.max(Some(at));
+        if let Some(envelope) = envelope {
+            let post = SignedPost::from_bytes(&envelope).and_then(|post| post.read_stored());
+            let post = post.map_err(|_| Failure::Internal("a stored draft does not parse"))?;
+            said.drafts.push(words_of(&post));
+        }
+        said.answers.extend(note);
+    }
+    Ok(said)
+}
+
+/// Every text of `post`, each on lines of its own: what it says, and what it
+/// says about its photos, videos and recordings.
+fn words_of(post: &Post) -> String {
+    let texts = post.blocks().iter().flat_map(|block| match block {
+        Block::Text(text) => [Some(text.text()), None],
+        Block::Image(image) => [image.alt_text(), None],
+        Block::Video(video) => [video.alt_text(), None],
+        Block::Audio(audio) => [Some(audio.title()), audio.alt_text()],
+        Block::Unsupported(_) => [None, None],
+    });
+    texts.flatten().collect::<Vec<_>>().join("\n")
 }
 
 /// For [`CollaborationRequests::held_request`].

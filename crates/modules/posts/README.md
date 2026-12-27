@@ -87,6 +87,7 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `too_many_highlights` | 409 | The caller has as many highlights as there can be (`MAX_HIGHLIGHTS`) |
 | `page_not_found` | 404 | No organisation or project with this id takes from the caller what they ask: they are no member of one they attach a post to, or neither owner nor admin of one they take it off, or the project is archived. The same for every page while the hub has not opened attaching |
 | `page_not_public` | 409 | The post names an organisation the caller may publish for, or the caller attaches it to one they are a member of, whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
+| `draft_not_approved` | 409 | The post is a draft of a [collaboration](../collaborations/README.md) that the other side did not approve, or a newer draft or newer terms took its place |
 | `post_not_found` | 404 | No post the hub serves has this id, or, for a deletion, no post of the caller, or, for the author's read of a withheld post, no post of the caller that a moderation decision withholds |
 | `topic_removed` | 409 | A moderator took this topic off the post, and the decision stands |
 | `account_deleted` | 410 | The hub deleted the caller's account: a deletion of a post or the feed |

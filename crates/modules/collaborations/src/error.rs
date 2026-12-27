@@ -74,6 +74,8 @@ pub enum Code {
     DraftChanged,
     /// `no_rounds_left`: the sides agreed on no more rounds of changes.
     NoRoundsLeft,
+    /// `part_live`: the part is live, so it takes no more drafts.
+    PartLive,
     /// `draft_used`: the draft is public already, or another part has it.
     DraftUsed,
     /// `page_not_public`: the organisation the caller acts for has no public
@@ -118,6 +120,7 @@ impl RefusalCode for Code {
             Self::DraftWaits => "draft_waits",
             Self::DraftChanged => "draft_changed",
             Self::NoRoundsLeft => "no_rounds_left",
+            Self::PartLive => "part_live",
             Self::DraftUsed => "draft_used",
             Self::PageNotPublic => "page_not_public",
             Self::Unverified(error) => error.code(),
@@ -144,6 +147,7 @@ impl RefusalCode for Code {
             | Self::DraftWaits
             | Self::DraftChanged
             | Self::NoRoundsLeft
+            | Self::PartLive
             | Self::DraftUsed
             | Self::PageNotPublic => StatusCode::CONFLICT,
             Self::RequestNotFound

@@ -308,9 +308,10 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row as _, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, CommentLimit, ContentCases, DeviceKeyRecord,
-    FollowGraph, HeldManifest, HeldPost, HubDirectory, ImageHints, KeyDirectory, ManifestReceipt,
-    ManifestRecords, ManifestReleased, ManifestUse, PageKind, PageStanding, Pages, PostStanding,
-    ShowsImage, SignedRequest, Standing, acting_account, may_act, publish as publish_event,
+    DraftStanding, FollowGraph, HeldManifest, HeldPost, HubDirectory, ImageHints, KeyDirectory,
+    ManifestReceipt, ManifestRecords, ManifestReleased, ManifestUse, PageKind, PageStanding, Pages,
+    PostStanding, ShowsImage, SignedRequest, Standing, acting_account, may_act,
+    publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
@@ -605,7 +606,8 @@ async fn told(state: &AppState, conn: &mut PgConnection, case: &[u8]) -> Result<
 ///
 /// 1. Take the post id's lock, read what the store has for the id, lock
 ///    the manifest the post names, shared, and read its receipt, then ask
-///    whose voice it is, lock the pages it is to show on ([`places::lock_new`])
+///    whose voice it is, lock the pages it is to show on ([`places::lock_new`]),
+///    ask whether it is a draft that nobody approved
 ///    and the standings of the post's signing key and the manifest's, and read
 ///    what the scan found of the manifest's originals.
 /// 2. For a new post id, the checks that need no time
@@ -712,6 +714,24 @@ pub(crate) async fn publish(
         }
         places::lock_new(state, &mut tx, &account, wanted, None).await?;
     }
+    // Read after the pages, since who leaves a project locks it before the
+    // collaboration.
+    let drafts = state.collaboration_drafts();
+    let drafts = drafts.filter(|_| media_key.is_some() && earlier.is_none());
+    let approved = match drafts {
+        None => None,
+        Some(drafts) => match drafts.lock_draft(&mut tx, &post_id).await? {
+            DraftStanding::NoDraft => None,
+            DraftStanding::Approved(received) => Some((drafts, received)),
+            DraftStanding::NotApproved => {
+                return Err(Failure::refuse(
+                    Code::DraftNotApproved,
+                    "The other side of the collaboration has not approved this draft.",
+                ));
+            }
+        },
+    };
+    let first_received = approved.map(|(_, received)| received);
     // Each signing key's shared lock, in ascending order of key id, as an
     // account deletion of the identity module takes them exclusively. For an
     // organisation also the key that asked: a suspension of the member waits
@@ -755,7 +775,11 @@ pub(crate) async fn publish(
         // No new record: the clock decides the answer only.
         let now = directory.hub_clock(&mut tx).await?;
         hook!(env, PublishLocked);
-        let received_at = earlier.as_ref().map_or(now, |e| e.received_at);
+        let received_at = earlier
+            .as_ref()
+            .map(|e| e.received_at)
+            .or(first_received)
+            .unwrap_or(now);
         let decision = decide(
             signed,
             Checked {
@@ -790,8 +814,11 @@ pub(crate) async fn publish(
     let words = search::indexed_text(post.contents());
     // The receipt time: read after the keys' locks are held, and before
     // the wait for the counter, by a reading that holds no lock of the
-    // clock. See the module docs.
-    let received_at = directory.peek_hub_clock(&mut tx).await?;
+    // clock. See the module docs. The hub received an approved draft earlier.
+    let received_at = match first_received {
+        Some(received) => received,
+        None => directory.peek_hub_clock(&mut tx).await?,
+    };
     hook!(env, PublishChecked);
 
     // The checks with the time, and the first fault in the protocol's order.
@@ -922,6 +949,9 @@ pub(crate) async fn publish(
         .bind(&post_id.to_bytes()[..])
         .execute(&mut *tx)
         .await?;
+    if let Some((drafts, _)) = approved {
+        drafts.draft_went_live(&mut tx, &post_id, now).await?;
+    }
     if let Some(limit) = limit {
         state
             .published_comments()

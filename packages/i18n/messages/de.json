@@ -1715,6 +1715,8 @@
   "statements.pictureWayBack": "Sonst hat sich auf der Seite nichts geändert. Solange die Entfernung gilt, kann sie dieses Bild nicht wieder haben, aber ein anderes. Wem die Seite gehört, kann diese Entscheidung lesen und sich über sie beschweren.",
   "statements.requestTitle": "Was du in der Anfrage geschrieben hast, wie es gemeldet wurde",
   "statements.requestTerms": "In Version {number} der Bedingungen",
+  "statements.requestDrafts": "In Entwürfen, die noch niemand veröffentlicht hatte",
+  "statements.requestAnswers": "Zu Entwürfen der anderen Seite",
   "statements.requestWayBack": "Solange die Entfernung gilt, kann niemand die Anfrage annehmen, und ihr könnt beide keine Bedingungen dafür schreiben oder unterschreiben. Bedingungen, die ihr beide unterschrieben habt, könnt ihr beide weiter lesen. Daran ändert nur eine Aufhebung der Entscheidung etwas.",
   "statements.postGone": "Dieser Beitrag kann hier nicht mehr gezeigt werden. Die Entscheidung gilt weiter.",
   "statements.commentGone": "Dieser Kommentar kann hier nicht mehr gezeigt werden. Die Entscheidung gilt weiter.",

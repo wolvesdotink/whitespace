@@ -35,6 +35,7 @@ mod error;
 mod export;
 mod figures;
 mod moderation;
+mod parts;
 mod routes;
 mod store;
 mod terms;
@@ -142,6 +143,11 @@ impl Module for Collaborations {
                 "the key of the order of the directory",
                 include_str!("../migrations/0011_directory_key.sql"),
             ),
+            Migration::new(
+                12,
+                "live drafts",
+                include_str!("../migrations/0012_live_drafts.sql"),
+            ),
         ]
     }
 
@@ -166,6 +172,9 @@ impl Module for Collaborations {
             ),
             Task::every("take_bands", BAND_INTERVAL, |state| async move {
                 take_bands(&state).await
+            }),
+            Task::every("forget_old_drafts", REMOVAL_INTERVAL, |state| async move {
+                forget_old_drafts(&state).await
             }),
             Task::every("answer_drafts", ANSWER_INTERVAL, |state| async move {
                 answer_drafts(&state).await
@@ -207,6 +216,18 @@ pub async fn take_bands(state: &AppState) -> Result<(), String> {
 /// What failed, without what a database error quotes.
 pub async fn answer_drafts(state: &AppState) -> Result<(), String> {
     answers::answer_for_the_silent(state)
+        .await
+        .map_err(|failure| failure.into_handler_error().to_string())
+}
+
+/// One round of the task that forgets the posts of drafts that did not go live,
+/// 60 days after the last day of their part.
+///
+/// # Errors
+///
+/// As [`answer_drafts`].
+pub async fn forget_old_drafts(state: &AppState) -> Result<(), String> {
+    parts::forget_old_drafts(state)
         .await
         .map_err(|failure| failure.into_handler_error().to_string())
 }

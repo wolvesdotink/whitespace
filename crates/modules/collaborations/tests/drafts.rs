@@ -48,7 +48,7 @@ async fn both_sides_read_a_draft_and_nobody_else(pool: PgPool) {
     let body = submitted.assert_status(StatusCode::CREATED);
     let expected = json!({ "id": ContentId::of(&draft).to_text(),
         "submitted_at": START, "answer_by": START + 7 * DAY,
-        "answer": null, "answered_at": null, "note": null });
+        "answer": null, "answered_at": null, "note": null, "live_at": null });
     let parts = json!([{ "drafts": [] }, { "drafts": [expected] }]);
     assert_eq!(body, &json!({ "holds": 1, "parts": parts }));
     // A repeat finds it, later too.

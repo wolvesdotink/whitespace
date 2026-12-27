@@ -249,6 +249,8 @@ Rejected: a member who accepts without a payout account, whose money the platfor
 
 ## 5. Collaborations and partnerships
 
+[Decision 0011](0011-collaborations.md) replaces the first four steps and the states of this section: the `collaborations` module holds the terms, each part is a payment of its own, and silence counts as approval. What follows about 90 days, partnerships and the payment institution still holds.
+
 **Collaborations** (docs/PLAN.md, "Requests and collaborations"):
 
 1. Both parties sign the terms, structured data the payments module stores.
@@ -275,7 +277,7 @@ The costs module sets the rate once a quarter (docs/PLAN.md, "Commission at cost
 
 - The costs module stores each quarter's rate with the inputs that produced it, and exposes the current one through `CommissionRate`.
 - It reads volume, commission, support to the platform and the costs the platform bore through `PaymentCosts`. The cost page shows them and the difference. A refund, a dispute or a late win counts in the month it is entered, and a total from which a reader could work out one person's part waits for a later month (`crates/modules/payments/README.md`).
-- A payment stores the rate that applied when its charge was entered. A later change does not touch it.
+- A payment stores the rate that applied when its charge was entered. A later change does not touch it. For a part of a collaboration it is the rate that both sides signed ([decision 0011](0011-collaborations.md), section 4).
 - The commission is taken from the gross amount, and the provider's fee passes through at cost.
 - The first quarters sit at the ceiling, with the gap shown as founder funding.
 

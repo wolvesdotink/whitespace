@@ -380,6 +380,7 @@ async fn set_project_words(
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller is not the owner. `device_too_new`: the owner signed in on this device less than 14 days ago.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`part_open`: a part of the project's collaboration is open.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
     ),

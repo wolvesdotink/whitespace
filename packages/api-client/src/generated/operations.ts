@@ -1400,6 +1400,20 @@ export const operationTable = {
       }
     }
   },
+  "/payments/parts": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/payments/payouts": {
     "get": {
       "signed": true,

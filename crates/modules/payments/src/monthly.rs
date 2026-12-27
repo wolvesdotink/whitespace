@@ -685,7 +685,7 @@ async fn enter_month(
     .bind(charge.created_at)
     .execute(pool)
     .await?;
-    enter(pool, service, None, &seen, now, true).await?;
+    enter(pool, None, service, None, &seen, now, true).await?;
     Ok(is_settled)
 }
 

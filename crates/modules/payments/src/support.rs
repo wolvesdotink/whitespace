@@ -41,7 +41,7 @@ pub(crate) const MINIMUM: u32 = 200;
 
 /// How many seconds a checkout session is open: the 30 minutes that are the
 /// provider's shortest, and five for the call and for a clock that is behind.
-const OPEN_FOR: i64 = 35 * 60;
+pub(crate) const OPEN_FOR: i64 = 35 * 60;
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()
@@ -245,16 +245,7 @@ async fn give(
     let (mut checkout, mut expires_at) =
         store(&state, service, id, (&giver, recipient), (&input, goal)).await?;
     if checkout.is_none() {
-        let params = CreateCheckout {
-            amount: Money::new(input.amount.into(), Currency::Eur),
-            transfer_group: id.to_string(),
-            expires_at,
-            success_url: service.support_page.clone(),
-            cancel_url: service.support_page.clone(),
-            monthly: input.monthly,
-        };
-        let made = ask(service.provider.create_checkout(&params)).await;
-        let made = made.map_err(unavailable)?.id;
+        let made = new_session(service, id, input.amount, expires_at, input.monthly).await?;
         // Another request may have stored its session first. Then nobody
         // learns the address of this one, so nobody can pay in it.
         (checkout, expires_at) = sqlx::query_as(
@@ -315,8 +306,28 @@ async fn read_support(
     Ok(Json(SupportView::of(found, &mut tx).await?))
 }
 
+/// Asks the provider for a session in which somebody can pay `amount` cents.
+pub(crate) async fn new_session(
+    service: &PaymentService,
+    payment: Uuid,
+    amount: u32,
+    expires_at: i64,
+    monthly: bool,
+) -> Result<CheckoutId, Failure> {
+    let params = CreateCheckout {
+        amount: Money::new(amount.into(), Currency::Eur),
+        transfer_group: payment.to_string(),
+        expires_at,
+        success_url: service.support_page.clone(),
+        cancel_url: service.support_page.clone(),
+        monthly,
+    };
+    let made = ask(service.provider.create_checkout(&params)).await;
+    Ok(made.map_err(unavailable)?.id)
+}
+
 /// The log does not say for which payment the provider failed.
-fn unavailable(error: ProviderError) -> Failure {
+pub(crate) fn unavailable(error: ProviderError) -> Failure {
     let error = log_word(&error);
     warn!(error, "payments: the provider answered no checkout");
     Failure::refuse(Code::ProviderUnavailable, "Repeat it with the same id.")
@@ -478,7 +489,9 @@ async fn store(
 /// Stores that a session ended without a payment. The worker has nothing
 /// left to do for it.
 pub(crate) async fn end(pool: &PgPool, checkout: &CheckoutId) -> Result<(), sqlx::Error> {
-    let end = "UPDATE payments.support SET ended = true, next_try = NULL WHERE checkout_id = $1";
+    let end = "WITH part AS (UPDATE payments.parts SET ended = true, next_try = NULL \
+                   WHERE checkout_id = $1) \
+               UPDATE payments.support SET ended = true, next_try = NULL WHERE checkout_id = $1";
     let end = sqlx::query(end).bind(checkout.as_str());
     end.execute(pool).await.map(|_| ())
 }
@@ -535,11 +548,7 @@ impl Support {
     }
 
     pub(crate) fn state(&self, book: Option<&Book>) -> SupportState {
-        match book {
-            Some(book) => book.supporter_state(),
-            None if self.ended || self.checkout_id.is_none() => SupportState::Ended,
-            None => SupportState::Open,
-        }
+        state(book, !self.ended && self.checkout_id.is_some())
     }
 
     /// Where the next page of its list begins.
@@ -549,6 +558,15 @@ impl Support {
             at.unwrap_or(OffsetDateTime::UNIX_EPOCH),
             *self.id.as_bytes(),
         )
+    }
+}
+
+/// Where a payment stands for whoever paid it, or can still pay it.
+pub(crate) fn state(book: Option<&Book>, can_pay: bool) -> SupportState {
+    match book {
+        Some(book) => book.supporter_state(),
+        None if can_pay => SupportState::Open,
+        None => SupportState::Ended,
     }
 }
 

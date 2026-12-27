@@ -86,6 +86,9 @@ pub struct CollaborationDraft {
     /// What it would have changed. Null for any other answer, and once its
     /// account is deleted.
     pub note: Option<String>,
+    /// When the post went live, in seconds since the Unix epoch. It is read
+    /// at `GET /posts/{post_id}` from then on.
+    pub live_at: Option<i64>,
 }
 
 /// The answer to a draft.
@@ -203,6 +206,7 @@ pub(crate) fn draft_view(draft: Draft) -> CollaborationDraft {
         answer: draft.answer.map(|(answer, _)| answer.into()),
         answered_at: draft.answer.map(|(_, at)| at),
         note: draft.note,
+        live_at: draft.live_at,
     }
 }
 
@@ -315,7 +319,7 @@ async fn read_collaboration_draft(
         (status = 401, description = "The signature of the request is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`wrong_account`: the post names another account than the side that submits it. And what `PUT /posts/{post_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`request_not_found`, `organisation_not_found`. `part_not_found`: the caller delivers no such post by the terms that hold.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: the post is public, or the draft of another part. `request_removed`. And what `PUT /posts/{post_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: the post is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`, `post_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`not_reachable`, `last_day_passed`, and what `PUT /posts/{post_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),

@@ -1611,7 +1611,7 @@
             }
           },
           "409": {
-            "description": "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: the post is public, or the draft of another part. `request_removed`. And what `PUT /posts/{post_id}` answers with this status.",
+            "description": "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: the post is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` answers with this status.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18805,6 +18805,271 @@
         "x-whitespace-limit-class": "payment_setup"
       }
     },
+    "/payments/parts": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "The payments for parts that the caller delivers, or that an organisation of\ntheirs pays for or delivers. Who delivers reads one once it is paid, but not\none that went straight back because the part was not to be paid any more.",
+        "operationId": "list_parts",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "An organisation the caller owns, whose list to read, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many payments at most, 1 to 100. 50 without it.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the payments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartPaymentList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller owns no such organisation, or it\nhas no voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Pay for a part of signed terms.",
+        "description": "An owner does it for the organisation that pays, on a device that is not\nnew. Answers the provider's page to pay on, to every owner and at each\nrepeat the same one, so nobody pays twice. The platform holds the money\nuntil the part is done.",
+        "operationId": "pay",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The organisation that pays, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The page to pay on.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartCheckout"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`paid_work_closed`: the hub is not open for paid work. `device_too_new`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`part_not_found`: the organisation has no such part to pay now. `organisation_not_found`: the caller owns no such organisation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`part_paid`: it was paid, also if the money went back. `parts_limit_reached`: the hub holds as much of the payer as it takes. `cannot_receive`: it cannot be paid now. The hub does not say why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `support_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider. `provider_unavailable`: it answered no page. Repeat the request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "support_write"
+      }
+    },
     "/payments/payouts": {
       "get": {
         "tags": [
@@ -22029,7 +22294,7 @@
           "posts"
         ],
         "summary": "Publish a post.",
-        "description": "The body carries the post envelope the creator's device key signed. The\nrequest must be signed by a device key of the post's account, any one,\nand binds the post id in its path. A post can name an organisation as its\naccount, signed with its voice key: then the request is signed by a device\nkey of an editor, an admin or an owner of it. The answer to everybody else\nis `wrong_account`, and no public read says who published it. The hub runs the checks of section\n12.1 of docs/protocol/posts.md in this order, and the first that fails\ndecides the answer:\n\n1. The path, the query (none) and the body.\n2. The post id in the path against the content id of the envelope's\n   raw bytes: `post_id_mismatch`.\n3. The envelope layout.\n4. For a post that names another account than the request: `wrong_account`\n   unless it is an organisation the caller may publish for, then the rate\n   limit its members share, and for a new post `page_not_public`. Then for a\n   new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`.\n5. Steps 4 to 11 of section 11 with the hub's own receipt times for\n   the post and its manifest, its record of each signing key's\n   standing and the hub clock: `wrong_signer`, `wrong_structure_type`,\n   `unsupported_algorithm`, `bad_signature`, the payload's parse\n   errors, `wrong_account`, `not_yet_valid`, then the manifest the post\n   names: `manifest_mismatch` if the hub holds none of that id, then\n   the manifest's own signer, signature and account, `expired`,\n   `expiring_manifest` for a story's manifest, `unknown_source` and\n   `media_mismatch` for a block.\n6. A post id that was deleted: `post_deleted`. One that was published:\n   200 with the first record, whose times never change.\n7. The publish rule, in block order, with the block's index in\n   `block`: `unsupported_block` and the text rules for each block, then\n   `too_long` for all text together, then `unused_media` for an\n   original no block names, then for each block in order whether its\n   files are ready and what it says of them: `poster_missing`,\n   `media_refused`, `media_not_scanned`, `duration_mismatch`,\n   `aspect_mismatch` and `unsupported_ratio`.\n\nThe hub then records the receipt time, read when the checks before the\npublication counter passed, and the publication time, read under the\ncounter, both from the hub clock, and signs the publication record with\nthe hub media key in the same step. The record names the manifest with\nthe time the hub received it.",
+        "description": "The body carries the post envelope the creator's device key signed. The\nrequest must be signed by a device key of the post's account, any one,\nand binds the post id in its path. A post can name an organisation as its\naccount, signed with its voice key: then the request is signed by a device\nkey of an editor, an admin or an owner of it. The answer to everybody else\nis `wrong_account`, and no public read says who published it. The hub runs the checks of section\n12.1 of docs/protocol/posts.md in this order, and the first that fails\ndecides the answer:\n\n1. The path, the query (none) and the body.\n2. The post id in the path against the content id of the envelope's\n   raw bytes: `post_id_mismatch`.\n3. The envelope layout.\n4. For a post that names another account than the request: `wrong_account`\n   unless it is an organisation the caller may publish for, then the rate\n   limit its members share, and for a new post `page_not_public`. Then for a\n   new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`,\n   and `draft_not_approved`.\n5. Steps 4 to 11 of section 11 with the hub's own receipt times for\n   the post and its manifest, its record of each signing key's\n   standing and the hub clock: `wrong_signer`, `wrong_structure_type`,\n   `unsupported_algorithm`, `bad_signature`, the payload's parse\n   errors, `wrong_account`, `not_yet_valid`, then the manifest the post\n   names: `manifest_mismatch` if the hub holds none of that id, then\n   the manifest's own signer, signature and account, `expired`,\n   `expiring_manifest` for a story's manifest, `unknown_source` and\n   `media_mismatch` for a block.\n6. A post id that was deleted: `post_deleted`. One that was published:\n   200 with the first record, whose times never change.\n7. The publish rule, in block order, with the block's index in\n   `block`: `unsupported_block` and the text rules for each block, then\n   `too_long` for all text together, then `unused_media` for an\n   original no block names, then for each block in order whether its\n   files are ready and what it says of them: `poster_missing`,\n   `media_refused`, `media_not_scanned`, `duration_mismatch`,\n   `aspect_mismatch` and `unsupported_ratio`.\n\nThe hub then records the receipt time, read when the checks before the\npublication counter passed, and the publication time, read under the\ncounter, both from the hub clock, and signs the publication record with\nthe hub media key in the same step. The record names the manifest with\nthe time the hub received it.",
         "operationId": "put_post",
         "parameters": [
           {
@@ -22123,7 +22388,7 @@
             }
           },
           "409": {
-            "description": "`post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
+            "description": "`post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24278,6 +24543,16 @@
               }
             }
           },
+          "409": {
+            "description": "`part_open`: a part of the project's collaboration is open.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "410": {
             "description": "`account_deleted`: the hub deleted this account.",
             "content": {
@@ -24940,7 +25215,7 @@
             }
           },
           "409": {
-            "description": "`last_owner`: the caller is the owner of a project that is not archived.",
+            "description": "`last_owner`: the caller is the owner of a project that is not archived. `part_open`: the caller is a side of the project's collaboration, and a part of it is open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25354,7 +25629,7 @@
             }
           },
           "409": {
-            "description": "`last_owner`: the owner tries to remove themselves. `project_archived`.",
+            "description": "`last_owner`: the owner tries to remove themselves. `project_archived`. `part_open`: the account is a side of the project's collaboration, and a part of it is open.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -31937,6 +32212,14 @@
             "type": "string",
             "description": "The post id, 66 lowercase hex digits."
           },
+          "live_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the post went live, in seconds since the Unix epoch. It is read\nat `GET /posts/{post_id}` from then on."
+          },
           "note": {
             "type": [
               "string",
@@ -36533,7 +36816,7 @@
               "string",
               "null"
             ],
-            "description": "For a report of what the other side wrote in a request to work together:\nthe id of the request, 32 lowercase hex digits. Only the two sides\nreport it. The report is about the title and the brief, if that side\nsent the request, and about the newest terms it wrote, as they are when\nthe hub takes it."
+            "description": "For a report of what the other side wrote in a request to work together:\nthe id of the request, 32 lowercase hex digits. Only the two sides\nreport it. The report is about the title and the brief, if that side\nsent the request, about the newest terms it wrote, and about the words of\nits unpublished drafts and its answers to those of the other side, as they\nare when the hub takes it."
           },
           "comment_id": {
             "type": [
@@ -38291,6 +38574,160 @@
               "null"
             ],
             "description": "The website, an https origin, or null."
+          }
+        }
+      },
+      "PartCheckout": {
+        "type": "object",
+        "required": [
+          "id",
+          "url",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until when they can pay, in Unix seconds."
+          },
+          "id": {
+            "type": "string",
+            "description": "The payment, 32 lowercase hex digits."
+          },
+          "url": {
+            "type": "string",
+            "description": "The provider's page to pay on, to open in a browser."
+          }
+        }
+      },
+      "PartInput": {
+        "type": "object",
+        "description": "The part to pay for, as the payer reads it in the terms.",
+        "required": [
+          "request",
+          "version",
+          "index"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The place of the part in it, from 0.",
+            "minimum": 0
+          },
+          "request": {
+            "type": "string",
+            "description": "The request that the terms belong to, 32 lowercase hex digits."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version of the terms that both sides signed."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PartPaymentList": {
+        "type": "object",
+        "required": [
+          "payments"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or `null` on the last one."
+          },
+          "payments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PartPaymentView"
+            },
+            "description": "The payments, the newest first."
+          }
+        }
+      },
+      "PartPaymentView": {
+        "type": "object",
+        "description": "A payment for a part as either side reads it.",
+        "required": [
+          "id",
+          "request",
+          "part",
+          "pays",
+          "amount",
+          "state",
+          "opened_at",
+          "expires_at"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The price in euro cents."
+          },
+          "commission": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The platform's commission, in euro cents. `null` until it is paid."
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Until when they can or could pay, in Unix seconds."
+          },
+          "fee": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The provider's fee, in euro cents, for whoever delivers."
+          },
+          "id": {
+            "type": "string",
+            "description": "The payment, 32 lowercase hex digits."
+          },
+          "opened_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the payer asked for the page, in Unix seconds."
+          },
+          "other": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account on the other side, 32 lowercase hex digits. `null` if it is\ndeleted."
+          },
+          "paid_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the hub entered the payment, in Unix seconds."
+          },
+          "part": {
+            "type": "string",
+            "description": "Which part it is, 64 lowercase hex digits, the same in each version of\nthe terms."
+          },
+          "pays": {
+            "type": "boolean",
+            "description": "Whether the reader pays. Otherwise they deliver the part."
+          },
+          "request": {
+            "type": "string",
+            "description": "The request whose terms name the part, 32 lowercase hex digits."
+          },
+          "state": {
+            "$ref": "#/components/schemas/SupportState",
+            "description": "Neither side reads why money went back. Both read `disputed` while the\npayer's bank asks for it."
           }
         }
       },
@@ -40066,9 +40503,10 @@
       },
       "ReceivedSums": {
         "type": "object",
-        "description": "What moved for a recipient in a time, in euro cents. What came in, less the\nfour others, is what the hub still owes them of it. Each can be below\nzero, for example the commission of a month in which more came back than was\nkept.",
+        "description": "What moved for a recipient in a time, in euro cents. `received` and `work`\ncame in. Less the four others, they are what the hub still owes them of it.\nEach can be below zero, for example the commission of a month in which more\ncame back than was kept.",
         "required": [
           "received",
+          "work",
           "fees",
           "commission",
           "given_back",
@@ -40083,12 +40521,12 @@
           "fees": {
             "type": "integer",
             "format": "int64",
-            "description": "The provider's fees for it."
+            "description": "The provider's fees for both."
           },
           "given_back": {
             "type": "integer",
             "format": "int64",
-            "description": "What went back to supporters."
+            "description": "What went back to those who paid."
           },
           "received": {
             "type": "integer",
@@ -40099,6 +40537,11 @@
             "type": "integer",
             "format": "int64",
             "description": "What the hub sent to their account at the provider, less what it took\nback from there."
+          },
+          "work": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What organisations paid for parts of signed terms that they deliver."
           }
         }
       },
@@ -40633,9 +41076,23 @@
           "brief"
         ],
         "properties": {
+          "answers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What this side said to drafts of the other one, the oldest first. Absent\nwithout a word."
+          },
           "brief": {
             "type": "string",
             "description": "The brief. Empty like the title."
+          },
+          "drafts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The words of each draft of this side that the hub keeps and nobody\npublished, the oldest first. Absent without one."
           },
           "terms": {
             "oneOf": [

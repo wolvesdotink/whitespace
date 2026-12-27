@@ -3951,6 +3951,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The payments for parts that the caller delivers, or that an organisation of
+         *     theirs pays for or delivers. Who delivers reads one once it is paid, but not
+         *     one that went straight back because the part was not to be paid any more.
+         */
+        get: operations["list_parts"];
+        put?: never;
+        /**
+         * Pay for a part of signed terms.
+         * @description An owner does it for the organisation that pays, on a device that is not
+         *     new. Answers the provider's page to pay on, to every owner and at each
+         *     repeat the same one, so nobody pays twice. The platform holds the money
+         *     until the part is done.
+         */
+        post: operations["pay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/payouts": {
         parameters: {
             query?: never;
@@ -4627,7 +4655,8 @@ export interface paths {
          *     4. For a post that names another account than the request: `wrong_account`
          *        unless it is an organisation the caller may publish for, then the rate
          *        limit its members share, and for a new post `page_not_public`. Then for a
-         *        new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`.
+         *        new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`,
+         *        and `draft_not_approved`.
          *     5. Steps 4 to 11 of section 11 with the hub's own receipt times for
          *        the post and its manifest, its record of each signing key's
          *        standing and the hub clock: `wrong_signer`, `wrong_structure_type`,
@@ -7065,6 +7094,12 @@ export interface components {
             answered_at?: number | null;
             /** @description The post id, 66 lowercase hex digits. */
             id: string;
+            /**
+             * Format: int64
+             * @description When the post went live, in seconds since the Unix epoch. It is read
+             *     at `GET /posts/{post_id}` from then on.
+             */
+            live_at?: number | null;
             /**
              * @description What it would have changed. Null for any other answer, and once its
              *     account is deleted.
@@ -9624,8 +9659,9 @@ export interface components {
              * @description For a report of what the other side wrote in a request to work together:
              *     the id of the request, 32 lowercase hex digits. Only the two sides
              *     report it. The report is about the title and the brief, if that side
-             *     sent the request, and about the newest terms it wrote, as they are when
-             *     the hub takes it.
+             *     sent the request, about the newest terms it wrote, and about the words of
+             *     its unpublished drafts and its answers to those of the other side, as they
+             *     are when the hub takes it.
              */
             collaboration_request_id?: string | null;
             /**
@@ -10568,6 +10604,92 @@ export interface components {
             name: string;
             /** @description The website, an https origin, or null. */
             website?: string | null;
+        };
+        PartCheckout: {
+            /**
+             * Format: int64
+             * @description Until when they can pay, in Unix seconds.
+             */
+            expires_at: number;
+            /** @description The payment, 32 lowercase hex digits. */
+            id: string;
+            /** @description The provider's page to pay on, to open in a browser. */
+            url: string;
+        };
+        /** @description The part to pay for, as the payer reads it in the terms. */
+        PartInput: {
+            /**
+             * Format: int32
+             * @description The place of the part in it, from 0.
+             */
+            index: number;
+            /** @description The request that the terms belong to, 32 lowercase hex digits. */
+            request: string;
+            /**
+             * Format: int32
+             * @description The version of the terms that both sides signed.
+             */
+            version: number;
+        };
+        PartPaymentList: {
+            /** @description The cursor of the next page, or `null` on the last one. */
+            next_cursor?: string | null;
+            /** @description The payments, the newest first. */
+            payments: components["schemas"]["PartPaymentView"][];
+        };
+        /** @description A payment for a part as either side reads it. */
+        PartPaymentView: {
+            /**
+             * Format: int64
+             * @description The price in euro cents.
+             */
+            amount: number;
+            /**
+             * Format: int64
+             * @description The platform's commission, in euro cents. `null` until it is paid.
+             */
+            commission?: number | null;
+            /**
+             * Format: int64
+             * @description Until when they can or could pay, in Unix seconds.
+             */
+            expires_at: number;
+            /**
+             * Format: int64
+             * @description The provider's fee, in euro cents, for whoever delivers.
+             */
+            fee?: number | null;
+            /** @description The payment, 32 lowercase hex digits. */
+            id: string;
+            /**
+             * Format: int64
+             * @description When the payer asked for the page, in Unix seconds.
+             */
+            opened_at: number;
+            /**
+             * @description The account on the other side, 32 lowercase hex digits. `null` if it is
+             *     deleted.
+             */
+            other?: string | null;
+            /**
+             * Format: int64
+             * @description When the hub entered the payment, in Unix seconds.
+             */
+            paid_at?: number | null;
+            /**
+             * @description Which part it is, 64 lowercase hex digits, the same in each version of
+             *     the terms.
+             */
+            part: string;
+            /** @description Whether the reader pays. Otherwise they deliver the part. */
+            pays: boolean;
+            /** @description The request whose terms name the part, 32 lowercase hex digits. */
+            request: string;
+            /**
+             * @description Neither side reads why money went back. Both read `disputed` while the
+             *     payer's bank asks for it.
+             */
+            state: components["schemas"]["SupportState"];
         };
         /**
          * @description Who lodged a complaint against a decision.
@@ -11563,10 +11685,10 @@ export interface components {
          */
         ReceivedState: "arriving" | "transferred" | "cannot_receive" | "disputed" | "held" | "going_back" | "given_back" | "no_part";
         /**
-         * @description What moved for a recipient in a time, in euro cents. What came in, less the
-         *     four others, is what the hub still owes them of it. Each can be below
-         *     zero, for example the commission of a month in which more came back than was
-         *     kept.
+         * @description What moved for a recipient in a time, in euro cents. `received` and `work`
+         *     came in. Less the four others, they are what the hub still owes them of it.
+         *     Each can be below zero, for example the commission of a month in which more
+         *     came back than was kept.
          */
         ReceivedSums: {
             /**
@@ -11576,12 +11698,12 @@ export interface components {
             commission: number;
             /**
              * Format: int64
-             * @description The provider's fees for it.
+             * @description The provider's fees for both.
              */
             fees: number;
             /**
              * Format: int64
-             * @description What went back to supporters.
+             * @description What went back to those who paid.
              */
             given_back: number;
             /**
@@ -11596,6 +11718,11 @@ export interface components {
              *     back from there.
              */
             transferred: number;
+            /**
+             * Format: int64
+             * @description What organisations paid for parts of signed terms that they deliver.
+             */
+            work: number;
         };
         /** @description A calendar year in which something moved. */
         ReceivedYear: {
@@ -11853,8 +11980,18 @@ export interface components {
          *     about it keeps. The hub vouches for them, since the sender signs none.
          */
         RequestWords: {
+            /**
+             * @description What this side said to drafts of the other one, the oldest first. Absent
+             *     without a word.
+             */
+            answers?: string[];
             /** @description The brief. Empty like the title. */
             brief: string;
+            /**
+             * @description The words of each draft of this side that the hub keeps and nobody
+             *     published, the oldest first. Absent without one.
+             */
+            drafts?: string[];
             terms?: components["schemas"]["RequestTermsWords"] | null;
             /** @description The title. Empty if the other side sent the request. */
             title: string;
@@ -14134,7 +14271,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: the post is public, or the draft of another part. `request_removed`. And what `PUT /posts/{post_id}` answers with this status. */
+            /** @description `terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: the post is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` answers with this status. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -23834,6 +23971,153 @@ export interface operations {
             };
         };
     };
+    list_parts: {
+        parameters: {
+            query?: {
+                /** @description An organisation the caller owns, whose list to read, 32 lowercase hex digits. */
+                organisation?: string;
+                /** @description The `next_cursor` of the page before. */
+                cursor?: string;
+                /** @description How many payments at most, 1 to 100. 50 without it. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the payments. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PartPaymentList"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `organisation_not_found`: the caller owns no such organisation, or it
+             *     has no voice key.
+             */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pay: {
+        parameters: {
+            query: {
+                /** @description The organisation that pays, 32 lowercase hex digits. */
+                organisation: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartInput"];
+            };
+        };
+        responses: {
+            /** @description The page to pay on. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PartCheckout"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `paid_work_closed`: the hub is not open for paid work. `device_too_new`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `part_not_found`: the organisation has no such part to pay now. `organisation_not_found`: the caller owns no such organisation. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `part_paid`: it was paid, also if the money went back. `parts_limit_reached`: the hub holds as much of the payer as it takes. `cannot_receive`: it cannot be paid now. The hub does not say why. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `support_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider. `provider_unavailable`: it answered no page. Repeat the request. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_payouts: {
         parameters: {
             query?: {
@@ -25671,7 +25955,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
+            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -26845,6 +27129,12 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `part_open`: a part of the project's collaboration is open. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description `account_deleted`: the hub deleted this account. */
             410: {
                 content: {
@@ -27201,7 +27491,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `last_owner`: the caller is the owner of a project that is not archived. */
+            /** @description `last_owner`: the caller is the owner of a project that is not archived. `part_open`: the caller is a side of the project's collaboration, and a part of it is open. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -27418,7 +27708,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `last_owner`: the owner tries to remove themselves. `project_archived`. */
+            /** @description `last_owner`: the owner tries to remove themselves. `project_archived`. `part_open`: the account is a side of the project's collaboration, and a part of it is open. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

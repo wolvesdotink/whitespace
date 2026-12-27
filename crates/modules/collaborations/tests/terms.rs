@@ -536,6 +536,8 @@ async fn a_side_reports_what_the_other_one_wrote(pool: PgPool) {
             parts: vec!["The door.".to_owned()],
             note: format!("Note {number}"),
         }),
+        drafts: Vec::new(),
+        answers: Vec::new(),
     };
     let what = |reported: Option<ReportedRequest>| reported.map(|r| (r.author, r.words));
     for lock in [false, true] {

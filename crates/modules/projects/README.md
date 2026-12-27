@@ -24,7 +24,7 @@ Every route but the search is signed, and every answer carries `Cache-Control: n
 | `PUT /projects/{id}/members/{account}` | The owner or an admin sets a member's role, or a member lowers their own. The owner hands the project over by setting another member's role to `owner`, and becomes an admin. Setting the role a member already has returns the membership unchanged | 200, 400, 401, 403, 404, 409, 410, 413, 422 |
 | `DELETE /projects/{id}/members/{account}` | The owner or an admin removes a member. A caller who is not a member always gets 204, a contributor 403 | 204, 400, 401, 403, 404, 409, 410, 413 |
 | `POST /projects/{id}/leave` | The caller ends their own membership. A caller who is not a member gets 204 | 204, 400, 401, 403, 404, 409, 410, 413 |
-| `POST /projects/{id}/archive` | The owner archives the project for good. A repeat gets 204 | 204, 400, 401, 403, 404, 410, 413 |
+| `POST /projects/{id}/archive` | The owner archives the project for good. A repeat gets 204 | 204, 400, 401, 403, 404, 409, 410, 413 |
 | `PUT /projects/{id}/publication` | The owner announces that the project goes public in 7 days. A repeat changes nothing, and once the project is archived it is 409 `project_archived` | 200, 400, 401, 403, 404, 409, 410, 413 |
 | `DELETE /projects/{id}/publication` | The owner calls that off. A repeat changes nothing, and once the project is public it is 409 `project_public` | 200, 400, 401, 403, 404, 409, 410, 413 |
 
@@ -48,7 +48,7 @@ Every list takes a `cursor` and a `limit` of 1 to 100, 50 by default.
 
 A `GET` with a body is refused (413). A deleted account gets 410 `account_deleted` on every signed route.
 
-The codes of these routes: `forbidden` (403, the caller's role does not allow this), `device_too_new` and `projects_closed` (403, see "Going public"), `invitation_not_found` and `organisation_not_found` (404), `already_a_member`, `invitation_limit_reached`, `last_owner`, `project_archived`, `project_public` and `page_not_public` (409), `invalid_role` and `cannot_invite_account` (422). `src/error.rs` lists every code.
+The codes of these routes: `forbidden` (403, the caller's role does not allow this), `device_too_new` and `projects_closed` (403, see "Going public"), `invitation_not_found` and `organisation_not_found` (404), `already_a_member`, `invitation_limit_reached`, `last_owner`, `project_archived`, `part_open`, `project_public` and `page_not_public` (409), `invalid_role` and `cannot_invite_account` (422). `src/error.rs` lists every code.
 
 ## Who sees what
 
@@ -83,6 +83,8 @@ A device that signed in less than 14 days ago announces nothing, archives no pro
 ## Archiving
 
 The owner archives a project, and so does the deletion of the owner's account when no admin is there to follow. Whoever could read the project still can. It takes no invitation, no removal and no change of roles or of its name, description and links: these answer 409 `project_archived` to a member. Its open invitations go. Every member may leave, the owner too, and the last one takes the project with them. No route brings an archived project back. A project that is not archived always has an owner.
+
+While a part of the collaboration that made the project is open, nobody archives it, and the two sides neither leave nor are removed: 409 `part_open`. The [collaborations module](../collaborations/README.md) knows which part is open (`ws_core::CollaborationDrafts`). Everybody else comes and goes as before.
 
 ## Search
 

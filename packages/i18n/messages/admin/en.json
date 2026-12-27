@@ -440,6 +440,8 @@
   "case.request_agreed": "What else the sides would agree on",
   "case.request_part": "What part {place} shows",
   "case.request_note": "Note beside the terms",
+  "case.request_draft": "Text of draft {place}, which nobody published",
+  "case.request_answer": "Changes asked for to a draft of the other side, {place}",
   "case.request_newer": "The same person has written newer terms since. The case is not about those, and this page does not show them. Ending the request ends them too.",
   "case.request_state": "{state, select, shown {When this page read it, no decision withheld the request.} withheld {When this page read it, a removal had ended the request: nobody accepts it, and neither side writes or signs.} gone {When this page read it, the hub no longer had the request.} other {When this page read it, the hub named a state of the request this version does not know.}}",
   "case.request_absent": "The hub holds nothing of these words any more: the account was deleted, and the reported words went with it.",
