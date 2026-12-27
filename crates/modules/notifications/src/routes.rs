@@ -120,6 +120,14 @@ pub enum About {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
+    /// A moderator's decision found that one of the caller's posts or stories is
+    /// an advertisement without their label. It stays, with the platform's mark.
+    /// Its statement of reasons is the one with this `case_id` at
+    /// `GET /moderation/statements`.
+    MarkedAsAd {
+        /// The case id, 32 lowercase hex digits.
+        case_id: String,
+    },
     /// A moderator's decision warned the caller for messages they sent. Its
     /// statement of reasons, with the messages, is the one with this
     /// `case_id` at `GET /moderation/statements`.
@@ -394,6 +402,9 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::TopicRemoved(case) => About::TopicRemoved {
             case_id: hex(&case),
         },
+        Subject::MarkedAsAd(case) => About::MarkedAsAd {
+            case_id: hex(&case),
+        },
         Subject::MessagesWarned(case) => About::MessagesWarned {
             case_id: hex(&case),
         },
@@ -553,7 +564,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `post_removed`, `report_decided`, `comment_removed`,
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `project_removed`, `request_removed`,
-/// `picture_removed`, `topic_removed`, `messages_warned`, `account_suspended`, `account_closed`,
+/// `picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
 /// `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
 /// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,

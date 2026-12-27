@@ -1,6 +1,6 @@
 # 0011: Collaborations, partnerships and the directory
 
-Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. Step 2 is built too, the reports in the hub and in both apps, and requests to and of organisations in the hub and in the phone app. Of step 11 joining the directory is built, in the hub. No build of the phone app offers requests before the owner of the platform decides so. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
+Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. Step 2 is built too, the reports in the hub and in both apps, and requests to and of organisations in the hub and in the phone app. Step 20, the report of a missing label and the platform's mark, is built. Of step 11 joining the directory is built, in the hub. No build of the phone app offers requests before the owner of the platform decides so. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
 
 Marks: **[code]** read in this repository on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the plan and 0006. This is not legal advice.
 
@@ -183,7 +183,7 @@ The terms name a monthly fee, up to 10 posts or stories a month, and an end or n
 
 **On the pages.** Each side chooses whether its own page shows the partnership while it runs. It starts hidden. A page names the other side even if that one hides it, because each speaks only for its own page and every marked post names the partner anyway. The fee is never shown.
 
-**A missing label.** Reports get a category "Advertising without a label", for any post or story. If a moderator agrees, the hub adds the platform's mark that the posts protocol allows, and the creator gets the reasons. Rejected: removing the post at the first time.
+**A missing label.** Reports get a category "Advertising without a label", for any post or story. If a moderator agrees, the hub adds the platform's mark that the posts protocol allows, and the creator gets the reasons and can contest them. The creator cannot add the label to what they signed. They publish it again with the label and delete the first, and the mark goes with it. The [moderation module](../../crates/modules/moderation/README.md) holds the decisions. Rejected: removing the post at the first time.
 
 ## 10. The directory
 
@@ -254,7 +254,7 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | 17 | Admin app and app: the screens of step 16 | 15, 16 | 450 |
 | 18 | Partnerships in the hub, on the monthly support | 14, 16 | 1,000 |
 | 19 | Partnerships in the app, on both pages and in the composer | 17, 18 | 500 |
-| 20 | The report category for a missing label, and the platform's mark | Nothing | 300 |
+| 20 | The report category for a missing label, and the platform's mark, in the hub (500) and in both apps (250). Built | Nothing | 750 |
 | 22 | Figures attached to a request (section 2) | 2 | 300 |
 | 21 | One paid part and one month from the request to the payout, in both apps against the double | 17, 19 | tests |
 | | **`PaidWorkOpen` can be set** | the answers of section 12, step 17 of 0006 | |

@@ -116,6 +116,9 @@ pub(crate) enum Subject {
     /// A decision in the case with this id took the topic off one of the
     /// account's posts.
     TopicRemoved([u8; 16]),
+    /// A decision in the case with this id marked a post or story of the
+    /// account as an advertisement.
+    MarkedAsAd([u8; 16]),
     /// A decision in the case with this id warned the account for messages.
     MessagesWarned([u8; 16]),
     /// A decision in the case with this id suspended the account.
@@ -201,6 +204,7 @@ impl Subject {
             Self::RequestRemoved(_) => "request_removed",
             Self::PictureRemoved(_) => "picture_removed",
             Self::TopicRemoved(_) => "topic_removed",
+            Self::MarkedAsAd(_) => "marked_as_ad",
             Self::MessagesWarned(_) => "messages_warned",
             Self::AccountSuspended(_) => "account_suspended",
             Self::AccountClosed(_) => "account_closed",
@@ -246,6 +250,7 @@ impl Subject {
             | Self::RequestRemoved(id)
             | Self::PictureRemoved(id)
             | Self::TopicRemoved(id)
+            | Self::MarkedAsAd(id)
             | Self::MessagesWarned(id)
             | Self::AccountSuspended(id)
             | Self::AccountClosed(id)
@@ -297,6 +302,7 @@ impl Subject {
             "request_removed" => Self::RequestRemoved,
             "picture_removed" => Self::PictureRemoved,
             "topic_removed" => Self::TopicRemoved,
+            "marked_as_ad" => Self::MarkedAsAd,
             "messages_warned" => Self::MessagesWarned,
             "account_suspended" => Self::AccountSuspended,
             "account_closed" => Self::AccountClosed,

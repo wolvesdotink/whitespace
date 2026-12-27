@@ -38,6 +38,8 @@ export interface CasePostRead {
   readonly read: PostRead;
   /** The topic a decision can take off a verified post, the hub's word. */
   readonly topic?: string;
+  /** Set for a verified post with the hub's mark of an advertisement that lacks its author's label. */
+  readonly markedAsAd?: true;
   /**
    * What a player may load for each video and recording of a verified post,
    * by the content id of its original: `altered` for a derivation that does
@@ -73,6 +75,8 @@ export type CaseStoryRead =
       readonly ok: true;
       readonly state: components["schemas"]["CaseStoryState"];
       readonly story: VerifiedStory | null;
+      /** Whether it has the hub's mark of an advertisement that lacks its author's label. */
+      readonly markedAsAd: boolean;
       readonly delisted: readonly string[];
       /** What a player may load for a video story, as for a post. */
       readonly recordings: CasePostRead["recordings"];
@@ -307,7 +311,7 @@ export class StaffClient {
     if (!answer.ok) {
       return { state: null, read: { kind: "failed", error: answer.error }, recordings: none };
     }
-    const { state, topic, post, record, derivations = [], ...beside } = answer.data;
+    const { state, topic, marked_as_ad, post, record, derivations = [], ...beside } = answer.data;
     if (state === "gone") return { state, read: { kind: "not_found" }, recordings: none };
     if (post == null || record == null || author === null) {
       return { state, read: { kind: "unverified" }, recordings: none };
@@ -325,7 +329,11 @@ export class StaffClient {
       };
       return options.viewer.verifyDerivation(input, source, derivation);
     });
-    return { state, read, recordings, ...(topic != null && { topic }) };
+    return {
+      ...{ state, read, recordings },
+      ...(topic != null && { topic }),
+      ...(marked_as_ad === true && { markedAsAd: true }),
+    };
   }
 
   /**
@@ -443,9 +451,9 @@ export class StaffClient {
     });
     if (!answer.ok) return { ok: false, error: answer.error };
     const { state, story, record, manifest, mention, directory, delisted } = answer.data;
-    const { derivations = [] } = answer.data;
+    const { derivations = [], marked_as_ad: markedAsAd = false } = answer.data;
     const recordings = recordingsOf([], () => []);
-    const unshown = { ok: true, state, story: null, delisted, recordings } as const;
+    const unshown = { ok: true, state, story: null, markedAsAd, delisted, recordings } as const;
     if (story == null || record == null || author === null) return unshown;
     addCertificates(viewer, directory.hub_key_certificates);
     const error = await pinAccounts(options.directory, viewer, [author], signal);

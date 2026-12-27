@@ -643,9 +643,10 @@ test("a member decides a reported post and the complaints about it, reads the lo
   const stops = await checkStep(page, "decision form", shoot);
   // The walk starts where focus was: its stops in a ring, from the first control of the form.
   const first = stops.indexOf(`button "${en["decide.outcome_no_action"]}"`);
-  expect([...stops.slice(first), ...stops.slice(0, first)].slice(0, 11)).toEqual([
+  expect([...stops.slice(first), ...stops.slice(0, first)].slice(0, 12)).toEqual([
     `button "${en["decide.outcome_no_action"]}"`,
     `button "${of("post", "decide.outcome_removed")}"`,
+    `button "${en["decide.outcome_marked_as_ad"]}"`,
     `button "${en["decide.ground_illegal"]}"`,
     `button "${en["decide.ground_guideline"]}"`,
     `textbox "${of("post", "decide.law")}"`,

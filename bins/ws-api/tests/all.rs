@@ -5,6 +5,7 @@
 mod common;
 
 mod activity;
+mod advertising_marks;
 mod appeals;
 mod client_core;
 mod clock;

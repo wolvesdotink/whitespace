@@ -86,6 +86,7 @@ export const RULES: Readonly<Record<Rule, MessageId>> = {
   intellectual_property: "statements.rule.intellectual_property",
   privacy: "statements.rule.privacy",
   spam: "statements.rule.spam",
+  unlabelled_ad: "statements.rule.unlabelled_ad",
   other: "statements.rule.other",
 };
 
@@ -384,6 +385,7 @@ export function statementText(statement: Statement): StatementText {
   }
 
   if (outcome === "topic_removed") return topicText(statement, known.every(Boolean));
+  if (outcome === "marked_as_ad") return markText(statement, known.every(Boolean));
 
   const warned = outcome === "warned" && statement.content.kind === "messages";
   const at = warned ? "messages" : removedContent(statement);
@@ -544,21 +546,43 @@ export function statementText(statement: Statement): StatementText {
  * it has members without words: that the post stays, and what the author can
  * do. The page shows which topic it was and the way to the post.
  */
-function topicText(statement: Statement, whole: boolean): StatementText {
+const topicText = (statement: Statement, whole: boolean) =>
+  stayingText(statement, whole && isTopic(statement.topic), "topic", {
+    reversed: "statements.topicReversed",
+    decided: "statements.topicRemoved",
+    stays: "statements.topicStays",
+  });
+
+/** The same about the platform's mark on a post or a story that lacks its author's label. */
+function markText(statement: Statement, whole: boolean): StatementText {
+  const { kind } = statement.content;
+  return stayingText(statement, whole && (kind === "post" || kind === "story"), kind, {
+    reversed: "statements.markReversed",
+    decided: "statements.markedAsAd",
+    stays: "statements.markStays",
+  });
+}
+
+/** The sentences of a statement about `content` of a post or a story that stays, `whole` unless a part has no words. */
+function stayingText(
+  statement: Statement,
+  whole: boolean,
+  content: string,
+  words: Readonly<Record<"reversed" | "decided" | "stays", MessageId>>,
+): StatementText {
   const reversedAt = statement.reversed_at ?? null;
   const rule = statement.rule ?? null;
-  const content = "topic";
   const complaint = complaintText(statement.complaint, reversedAt);
-  const known = [whole, complaint !== null, rule !== null, isTopic(statement.topic)];
+  const known = [whole, complaint !== null, rule !== null];
   known.push(statement.started_by === "report", statement.reach === "platform");
   return {
     decision: [
       ...(reversedAt === null
         ? []
-        : [{ id: "statements.topicReversed", values: { date: dateOf(reversedAt) } } as const]),
-      { id: "statements.topicRemoved", values: { date: dateOf(statement.decided_at) } },
+        : [{ id: words.reversed, values: { date: dateOf(reversedAt), content } }]),
+      { id: words.decided, values: { date: dateOf(statement.decided_at), content } },
       ...(reversedAt === null
-        ? ([{ id: "statements.topicStays" }, { id: "statements.topicReach" }] as const)
+        ? [{ id: words.stays, values: { content } }, { id: "statements.topicReach" } as const]
         : []),
       ...(rule === null ? [] : [{ id: RULES[rule], values: { content } }]),
     ],
@@ -580,6 +604,7 @@ function topicText(statement: Statement, whole: boolean): StatementText {
 const IN_VOICE: Partial<Record<MessageId, MessageId>> = {
   "statements.removed": "statements.voice.removed",
   "statements.topicRemoved": "statements.voice.topicRemoved",
+  "statements.markedAsAd": "statements.voice.markedAsAd",
   "statements.removedGone": "statements.voice.removedGone",
   "statements.reversedPost": "statements.voice.reversed",
   "statements.requestWayBack": "statements.voice.requestWayBack",

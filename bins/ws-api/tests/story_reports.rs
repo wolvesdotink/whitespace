@@ -18,7 +18,7 @@ use sqlx::PgPool;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_identity::ManualClock;
 use ws_protocol::post::TextBlock;
-use ws_protocol::story::StoryContent;
+use ws_protocol::story::{Story, StoryContent};
 
 /// A hub with a moderator, an author of stories and a reporter.
 struct Site {
@@ -105,6 +105,16 @@ impl Site {
         let decision = json!({"outcome": "removed", "ground": "guideline", "rule": "harassment",
                               "explanation": "The story mocks a person by name."});
         self.staff("POST", &path, Some(decision)).await["withheld"].clone()
+    }
+
+    /// What the hub answers a moderator who marks the story of `case_id` as an
+    /// advertisement.
+    async fn mark(&self, case_id: &str) -> (StatusCode, Value) {
+        let by = (&self.owner, self.owner_id.as_str());
+        let path = format!("/moderation/cases/{case_id}/decision");
+        let decision = json!({"outcome": "marked_as_ad", "ground": "guideline",
+                              "rule": "unlabelled_ad", "explanation": "It sells moss."});
+        staff_call(&self.setup, by, "POST", &path, Some(decision)).await
     }
 
     /// Lets the author contest `case_id` and a moderator reverse it.
@@ -284,6 +294,55 @@ async fn a_removal_withholds_a_story_and_a_reversal_serves_it_until_its_end(pool
         site.shown(&cases[1]).await,
         (json!("ended"), as_sent(&second))
     );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_live_story_gets_the_mark_and_an_ended_or_a_labelled_one_does_not(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let text = |words| StoryContent::Text(TextBlock::new(words).unwrap());
+    let labelled = Story::new(
+        site.author.account,
+        site.setup.now(),
+        text("Buy this fern."),
+    )
+    .and_then(|story| story.with_paid_partnership(true).sign(&site.author.key))
+    .unwrap();
+    let sent = put(&site.setup, &site.author, labelled.as_bytes()).await;
+    assert_eq!(sent.status, StatusCode::CREATED, "{:?}", sent.body);
+    let labelled = site.case_of(labelled.as_bytes()).await;
+    let ended = site.publish("Buy this lichen.").await;
+    let ended = site.case_of(&ended).await;
+    site.clock.set(site.start + 1);
+    let story = site.publish("Buy this moss.").await;
+    let case_id = site.case_of(&story).await;
+
+    let refused = |(status, answer): (StatusCode, Value)| {
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert_eq!(answer["pointer"], "/outcome");
+    };
+    refused(site.mark(&labelled).await);
+    let (status, decided) = site.mark(&case_id).await;
+    assert_eq!(status, StatusCode::CREATED, "{decided}");
+    assert_eq!(decided["withheld"], json!(false));
+    let read = live(&site.setup, &site.author).await;
+    assert_eq!(ids(&read).first(), Some(&id(&story)));
+    assert_eq!(read["stories"][0]["marked_as_ad"], json!(true));
+    assert_eq!(read["stories"][1]["marked_as_ad"], Value::Null);
+    let (_, bundle) = site.setup.export(&site.author).await;
+    let bundle = String::from_utf8_lossy(&bundle.unwrap_or_default()).into_owned();
+    assert!(bundle.contains(r#""marked_as_ad":true"#), "{bundle}");
+    let own = site
+        .setup
+        .call(&site.author, "GET", "/moderation/statements")
+        .await
+        .json();
+    assert_eq!(own["story_statements"][0]["outcome"], "marked_as_ad");
+
+    site.reverse(&case_id).await;
+    let read = live(&site.setup, &site.author).await;
+    assert_eq!(read["stories"][0]["marked_as_ad"], Value::Null);
+    site.clock.set(site.start + DAY);
+    refused(site.mark(&ended).await);
 }
 
 #[sqlx::test(migrations = false)]

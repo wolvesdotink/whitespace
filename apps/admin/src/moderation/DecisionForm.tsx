@@ -20,6 +20,7 @@ import {
   findsFault,
   GROUNDS,
   type Ground,
+  lacksLabel,
   matchedDraft,
   notFollowedFor,
   offeredFields,
@@ -121,9 +122,12 @@ export function DecisionForm({
 
   const hasTopic = topicOf(content) !== null;
   const ordered = draft.ordered !== null;
-  const outcomes = caseOutcomesFor(startedBy, kind, hasTopic && !ordered).filter(
-    (value) => value !== "warned" || !lacksMessages(content),
-  );
+  const outcomes = caseOutcomesFor(
+    startedBy,
+    kind,
+    hasTopic && !ordered,
+    lacksLabel(content) && !ordered,
+  ).filter((value) => value !== "warned" || !lacksMessages(content));
   const reasons = notFollowedFor(orders, me);
   const locked = sending.stage.kind !== "editing";
   const errorOf = (field: Field) =>

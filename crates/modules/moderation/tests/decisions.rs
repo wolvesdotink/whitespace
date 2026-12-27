@@ -266,6 +266,15 @@ async fn a_decision_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPoo
             Some("/topic"),
         ),
         (
+            "a mark by another rule",
+            with(
+                json!({"outcome": "marked_as_ad", "ground": "guideline", "law": null, "rule": "spam"}),
+            ),
+            invalid,
+            Some("invalid_decision"),
+            Some("/rule"),
+        ),
+        (
             "removal with a topic",
             with(json!({"topic": "music"})),
             invalid,

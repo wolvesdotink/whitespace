@@ -163,6 +163,17 @@ describe("the sentences of a report", () => {
       ],
     ],
     [
+      "of a post that stays with the mark",
+      decided({ outcome: "marked_as_ad", ground: "guideline" }),
+      [
+        "Whitespace marked the post as advertising on January 15, 2027. The post itself stays.",
+        "The decision says the post breaks the platform's guidelines.",
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+    ],
+    [
       "of a comment, removed as illegal",
       decided({ outcome: "removed", ground: "illegal" }),
       [

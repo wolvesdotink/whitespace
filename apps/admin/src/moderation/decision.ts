@@ -75,6 +75,7 @@ export const RULES = [
   "intellectual_property",
   "privacy",
   "spam",
+  "unlabelled_ad",
   "other",
 ] as const satisfies readonly Rule[];
 
@@ -245,17 +246,23 @@ export function explanationFits(text: string): boolean {
 
 /**
  * The outcomes the form offers for a case that `startedBy` started, or none
- * for an unknown kind; `topic` says that the decision can take one off.
+ * for an unknown kind; `topic` says that the decision can take one off, and
+ * `unlabelled` that it can mark the content as an advertisement.
  */
 export function caseOutcomesFor(
   startedBy: string,
   kind: string | null = null,
   topic = false,
+  unlabelled = false,
 ): readonly Outcome[] {
   if (startedBy === "appeal") return kind === "comment" ? APPEAL_OUTCOMES : [];
   if (["report", "order", "scan"].includes(startedBy)) {
     if (kind === "messages") return MESSAGES_OUTCOMES;
-    return topic ? [...REPORT_OUTCOMES, "topic_removed"] : REPORT_OUTCOMES;
+    return [
+      ...REPORT_OUTCOMES,
+      ...(topic ? (["topic_removed"] as const) : []),
+      ...(unlabelled ? (["marked_as_ad"] as const) : []),
+    ];
   }
   return [];
 }
@@ -263,6 +270,17 @@ export function caseOutcomesFor(
 /** The topic of `content` that a decision can take off, or `null` for a post without one and for anything else. */
 export function topicOf(content: Shown): string | null {
   return content.kind === "post" ? (content.topic ?? null) : null;
+}
+
+/** Whether a decision can mark `content` as an advertisement: a post or a story without its author's label and without the mark. */
+export function lacksLabel(content: Shown): boolean {
+  if (content.kind === "post") {
+    const { read, markedAsAd } = content;
+    return read?.kind === "verified" && !read.post.paidPartnership && !markedAsAd;
+  }
+  if (content.kind !== "story" || content.shown?.kind !== "story") return false;
+  const { story, state, markedAsAd } = content.shown;
+  return state === "live" && !story.paidPartnership && !markedAsAd;
 }
 
 /**
@@ -345,6 +363,8 @@ export function outcomeHintOf(
     return t(`decide.outcome_${outcome}_hint`);
   }
   if (outcome === "topic_removed") return t("decide.outcome_topic_removed_hint");
+  if (outcome === "marked_as_ad")
+    return t("decide.outcome_marked_as_ad_hint", { kind: content.kind });
   if (outcome !== "removed" || chosen === "no_action") return null;
   if (content.kind === "profile") {
     const { shown } = content;
@@ -530,6 +550,9 @@ export function bodyOf(
     const topic = topicOf(content);
     return { ok: true, body: { outcome, topic, ground: "guideline", rule: "other", explanation } };
   }
+  if (outcome === "marked_as_ad") {
+    return { ok: true, body: { outcome, ground: "guideline", rule: "unlabelled_ad", explanation } };
+  }
   const about = known ? { known_images: [...draft.known] } : {};
   if (!acts) {
     const why = { ...about, ...(refuses && { not_followed: draft.notFollowed }) };
@@ -704,8 +727,8 @@ const ORDERED = new Set<string | null>([
   "/delist_media",
 ]);
 
-/** What the hub's answer to a case's decision means. `case_closed` is a decision made first. */
-export function sentOf(error: ApiError): Sent<Field> {
+/** What the hub's answer to the decision `body` of a case means. `case_closed` is a decision made first. */
+export function sentOf(error: ApiError, body?: Pick<NewDecision, "outcome">): Sent<Field> {
   return sentWith(error, (problem) => {
     if (problem.is("case_closed")) return { kind: "first" };
     if (problem.is("case_changed"))
@@ -722,6 +745,8 @@ export function sentOf(error: ApiError): Sent<Field> {
       return { kind: "refused", refusal: "decide.no_prior_suspension", certain: true };
     if (!problem.is("invalid_decision")) return null;
     const { pointer } = problem.read();
+    if (pointer === "/outcome" && body?.outcome === "marked_as_ad")
+      return { kind: "refused", refusal: "decide.not_marked", certain: true };
     // The form keeps these rules of every order it shows, so another joined the case.
     if (ORDERED.has(pointer))
       return { kind: "refused", refusal: "decide.ordered_meanwhile", certain: true };
