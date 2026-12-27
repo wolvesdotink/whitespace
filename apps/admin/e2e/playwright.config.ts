@@ -1,6 +1,7 @@
 // The admin app's browser test: its export in Chromium against a real test
 // hub, through the harness of apps/mobile/e2e (see fixtures.ts here).
 
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
 
@@ -18,7 +19,8 @@ export default defineConfig({
   retries: 0,
   // Each worker has a hub, a service and an export of its own, and no test needs another.
   fullyParallel: true,
-  workers: 2,
+  // Each worker runs a hub, an ops service and a browser: 2 on 4-core runners, up to 4 on 8-core runners.
+  workers: ci ? Math.max(2, Math.min(4, Math.floor(availableParallelism() / 2))) : 2,
   // The longest test walks each of its steps in two schemes and took 72 s on a loaded machine.
   timeout: 240_000,
   expect: { timeout: 10_000 },

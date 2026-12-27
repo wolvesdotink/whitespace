@@ -1,6 +1,7 @@
 // The browser suite: the exported web build in a real browser, against a
 // real test hub. See README.md in this folder.
 
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
 import { heldByAnother, secondRun } from "./harness/lock";
@@ -29,7 +30,8 @@ export default defineConfig({
   forbidOnly: ci,
   // A spec that passes only on a second try is a failure.
   retries: 0,
-  workers: ci ? 3 : 4,
+  // Leave a core for the hubs and database: 3 workers on 4-core runners, up to 6 on 8-core runners.
+  workers: ci ? Math.max(3, Math.min(6, availableParallelism() - 1)) : 4,
   timeout: 60_000,
   expect: { timeout: 10_000 },
   reporter: [["list"], ["html", { open: "never", outputFolder: join(outputDir, "report") }]],

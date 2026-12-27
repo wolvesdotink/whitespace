@@ -105,7 +105,7 @@ jobs:
     # xcode-27 image, a major Xcode newer than the one Expo SDK 58 was
     # released with, so a failure there would more likely be Expo's or React
     # Native's than ours.
-    runs-on: macos-26
+    runs-on: blacksmith-6vcpu-macos-26
     # Two runs on the standard runner took 18 and 20 minutes, the first
     # with an empty cache: 15 and 18 minutes in xcodebuild, 84 and 62
     # seconds in pod install. The cache holds downloads, not compiled code,

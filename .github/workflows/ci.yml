@@ -21,7 +21,7 @@ jobs:
   # Whether a pull request can alter what the jobs that only build and test
   # Rust say. A push to main runs them all, so a wrong answer here shows there.
   changes:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.paths.outputs.rust }}
@@ -46,7 +46,7 @@ jobs:
   rust:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-16vcpu-ubuntu-2404
     # Without a cache this job took 12 to 17 minutes on 22 December 2026, and
     # two runs that evening were cancelled at the limit of 20 with their
     # tests nearly done. The limit leaves room for a cold run on a slow
@@ -185,7 +185,7 @@ jobs:
   crypto-targets:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 25
     env:
       WASMTIME_VERSION: 48.0.11
@@ -282,7 +282,7 @@ jobs:
   crypto-aarch64:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-24.04-arm
+    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -307,7 +307,7 @@ jobs:
   # apps/mobile/e2e: the exported web build in Chromium against the same
   # test hub.
   client-e2e:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     # A cold Rust cache takes most of it. The browser suite has a limit of
     # its own below.
     timeout-minutes: 40
@@ -433,7 +433,7 @@ jobs:
   # both servers lost and restored from the backups. Publishes nothing: the
   # hub's keys and the archive go with the runner.
   release:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     # A release build of the workspace with a cold cache takes most of it.
     timeout-minutes: 45
     steps:
@@ -519,7 +519,7 @@ jobs:
         run: deploy/prove/run.sh "$RUNNER_TEMP"/release/*.tar.gz "$RUNNER_TEMP/keys"
 
   js:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 15
     env:
       # Expo CLI sends anonymous usage data unless this is set.
@@ -550,7 +550,7 @@ jobs:
   # runner of its own and waited minutes for it. Every one runs, also after
   # another has failed.
   checks:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 15
     env:
       # Keep in step with required_version in infra/versions.tf. The digest
