@@ -46,6 +46,11 @@ export interface HubLaunch {
 
 const repo = join(__dirname, "..", "..", "..");
 const cargoArgs = ["run", "--quiet", "--locked", "-p", "ws-api", "--example", "test_hub"];
+const hubBin = process.env["WS_TEST_HUB_BIN"];
+const usePrebuilt = hubBin !== undefined && hubBin !== "";
+const hubCommand = usePrebuilt ? hubBin : "cargo";
+const hubFlagArgs = (flags: readonly string[]): readonly string[] =>
+  usePrebuilt ? flags : [...cargoArgs, "--", ...flags];
 
 /**
  * `startHub(withHandlers)` starts the hub with `--handlers`: it also
@@ -53,7 +58,7 @@ const cargoArgs = ["run", "--quiet", "--locked", "-p", "ws-api", "--example", "t
  * a deployment, and stops them with itself when its stdin closes.
  */
 export const withHandlers: Partial<HubLaunch> = {
-  args: [...cargoArgs, "--", "--handlers"],
+  args: hubFlagArgs(["--handlers"]),
 };
 
 /** The first run compiles the hub, so the deadlines are long. */
@@ -62,10 +67,10 @@ const startupDeadline = 540_000;
 const stopGrace = 30_000;
 
 const defaults: HubLaunch = {
-  command: "cargo",
-  args: cargoArgs,
+  command: hubCommand,
+  args: usePrebuilt ? [] : cargoArgs,
   dropDatabase: (database, owner) =>
-    runToEnd("cargo", [...cargoArgs, "--", "--drop", database, owner], 540_000),
+    runToEnd(hubCommand, hubFlagArgs(["--drop", database, owner]), 540_000),
   env: {},
 };
 

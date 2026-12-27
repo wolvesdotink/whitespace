@@ -301,25 +301,17 @@ jobs:
         env:
           LIBCRUX_DISABLE_SIMD128: 1
 
-  # The hub tests of packages/crypto and the app: the package, the typed
-  # client and the app's screens against a hub the tests start from
-  # bins/ws-api/examples/test_hub.rs. Then the browser suite of
-  # apps/mobile/e2e: the exported web build in Chromium against the same
-  # test hub.
-  client-e2e:
+  # The browser suite of apps/mobile/e2e: the exported web build in Chromium
+  # against the test hub (bins/ws-api/examples/test_hub.rs). Split into four
+  # shards that build only test_hub, turn off durability on their throwaway
+  # Postgres, and install Playwright's system libraries while Rust compiles.
+  mobile-e2e:
     runs-on: ubuntu-latest
-    # A cold Rust cache takes most of it. The browser suite has a limit of
-    # its own below.
-    timeout-minutes: 40
-    # Three machines, because this job is the longest of a run. Each runs a
-    # third of the tests of the browser suite. The later the third, the
-    # longer it takes, and the other steps are shared out so that all three
-    # take about as long. All build the same, and the second, which adds the
-    # native client core, saves the cache.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     services:
       postgres:
         # Keep the image in step with compose.yaml.
@@ -336,10 +328,9 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     env:
-      # The test hub creates a database of its own on this server.
       DATABASE_URL: postgres://whitespace:whitespace@localhost:5432/whitespace
-      # As in the rust job: a smaller build, and a smaller cache.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      WS_TEST_HUB_BIN: ${{ github.workspace }}/target/debug/examples/test_hub
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -348,71 +339,65 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ matrix.part == 2 && github.ref == 'refs/heads/main' }}
+          shared-key: client-e2e
+          save-if: false
+      - name: Turn off durability on the throwaway test database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          for i in $(seq 1 30); do
+            if docker exec "$POSTGRES_CONTAINER" pg_isready -q -h 127.0.0.1 -U whitespace -d whitespace; then break; fi
+            if [ "$i" = 30 ]; then echo "::error::Postgres did not listen on TCP within 30 seconds"; exit 1; fi
+            sleep 1
+          done
+          docker exec "$POSTGRES_CONTAINER" psql -h 127.0.0.1 -U whitespace -d whitespace -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "SELECT pg_reload_conf()"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # Before the tests, so their wait for the hub does not include the
-      # build. The hub also runs the event handlers (`--handlers`), so the
-      # tests need no other binary but the operations service that the
-      # admin app's browser test runs beside it.
-      - name: Build the test hub, the storage node and the test operations service
-        run: |
-          cargo build --locked -p ws-api --example test_hub
-          cargo build --locked -p ws-node
-          cargo build --locked -p ws-ops --example test_ops
-      # The unit tests once more, against the native library of the phone app.
-      - if: ${{ matrix.part == 2 }}
-        run: pnpm --filter @whitespace/crypto test:native
-      - if: ${{ matrix.part == 3 }}
-        run: pnpm --filter @whitespace/crypto test:hub
-      - if: ${{ matrix.part == 2 }}
-        run: pnpm --filter @whitespace/crypto test:node
-      - if: ${{ matrix.part == 1 }}
-        run: pnpm --filter @whitespace/mobile test:hub
       - name: Read the Playwright version
         id: playwright
         working-directory: apps/mobile
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
-      # The browser build belongs to the Playwright version, so the key
-      # pins it.
       - name: Cache the browser
         id: browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
-      - name: Install the browser and its system libraries
-        working-directory: apps/mobile
+      # Build only test_hub and install Playwright's OS dependencies in parallel.
+      - name: Build the test hub and install browser dependencies
+        shell: bash
         env:
           CACHED: ${{ steps.browsers.outputs.cache-hit }}
         run: |
-          if [ "$CACHED" = "true" ]; then
-            pnpm exec playwright install-deps chromium-headless-shell
-          else
-            pnpm exec playwright install --with-deps chromium-headless-shell
+          (
+            cd apps/mobile
+            if [ "$CACHED" = "true" ]; then
+              pnpm exec playwright install-deps chromium-headless-shell
+            else
+              pnpm exec playwright install --with-deps chromium-headless-shell
+            fi
+          ) > "$RUNNER_TEMP/playwright-install.log" 2>&1 &
+          pw_pid=$!
+          cargo build --locked -p ws-api --example test_hub
+          if ! wait "$pw_pid"; then
+            cat "$RUNNER_TEMP/playwright-install.log"
+            exit 1
           fi
-      # Playwright shares the suite out by the number of its tests. The weights
-      # even out the time, with what else each machine runs: see "Test speed in
-      # CI" in CONTRIBUTING.md. Without the variable the shares are equal.
+      # Weights give slightly more tests to earlier shards because slower specs
+      # sort toward the end of the suite.
       - name: Run a share of the browser suite
-        timeout-minutes: 20
-        run: pnpm --filter @whitespace/mobile test:e2e --shard=${{ matrix.part }}/3
+        timeout-minutes: 15
+        run: pnpm --filter @whitespace/mobile test:e2e --shard=${{ matrix.part }}/4
         env:
-          PWTEST_SHARD_WEIGHTS: "20:44:36"
-          # Expo CLI sends anonymous usage data unless this is set.
-          EXPO_NO_TELEMETRY: "1"
-      # The admin app's tests, through the same harness. Their screenshots
-      # land with the suite's, under apps/mobile/e2e/output/screens/setup.
-      # On the first machine, whose share of the suite is the smallest.
-      - name: Run the admin app's browser test
-        if: ${{ matrix.part == 1 }}
-        timeout-minutes: 14
-        run: pnpm --filter @whitespace/admin test:e2e
-        env:
+          PWTEST_SHARD_WEIGHTS: "28:28:24:20"
           EXPO_NO_TELEMETRY: "1"
       - name: Keep the screenshots, the report and the traces of failed tests
         if: ${{ !cancelled() }}
@@ -423,10 +408,195 @@ jobs:
             apps/mobile/e2e/output/screens
             apps/mobile/e2e/output/results
             apps/mobile/e2e/output/report
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The admin app's browser suite in Chromium against test_hub and test_ops.
+  # Separated from mobile-e2e so it runs in parallel instead of after a third
+  # of the mobile suite and the mobile hub tests.
+  admin-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+        env:
+          POSTGRES_USER: whitespace
+          POSTGRES_PASSWORD: whitespace
+          POSTGRES_DB: whitespace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U whitespace -d whitespace"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DATABASE_URL: postgres://whitespace:whitespace@localhost:5432/whitespace
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      WS_TEST_HUB_BIN: ${{ github.workspace }}/target/debug/examples/test_hub
+      WS_TEST_OPS_BIN: ${{ github.workspace }}/target/debug/examples/test_ops
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: client-e2e
+          save-if: false
+      - name: Turn off durability on the throwaway test database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          for i in $(seq 1 30); do
+            if docker exec "$POSTGRES_CONTAINER" pg_isready -q -h 127.0.0.1 -U whitespace -d whitespace; then break; fi
+            if [ "$i" = 30 ]; then echo "::error::Postgres did not listen on TCP within 30 seconds"; exit 1; fi
+            sleep 1
+          done
+          docker exec "$POSTGRES_CONTAINER" psql -h 127.0.0.1 -U whitespace -d whitespace -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "SELECT pg_reload_conf()"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Read the Playwright version
+        id: playwright
+        working-directory: apps/mobile
+        run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache the browser
+        id: browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium-headless-shell
+      - name: Build the test hub and operations service and install browser dependencies
+        shell: bash
+        env:
+          CACHED: ${{ steps.browsers.outputs.cache-hit }}
+        run: |
+          (
+            cd apps/mobile
+            if [ "$CACHED" = "true" ]; then
+              pnpm exec playwright install-deps chromium-headless-shell
+            else
+              pnpm exec playwright install --with-deps chromium-headless-shell
+            fi
+          ) > "$RUNNER_TEMP/playwright-install.log" 2>&1 &
+          pw_pid=$!
+          cargo build --locked -p ws-api --example test_hub
+          cargo build --locked -p ws-ops --example test_ops
+          if ! wait "$pw_pid"; then
+            cat "$RUNNER_TEMP/playwright-install.log"
+            exit 1
+          fi
+      - name: Run the admin app's browser test
+        timeout-minutes: 14
+        run: pnpm --filter @whitespace/admin test:e2e
+        env:
+          EXPO_NO_TELEMETRY: "1"
+      - name: Keep the screenshots, the report and the traces of failed tests
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: admin-e2e
+          path: |
+            apps/mobile/e2e/output/screens
             apps/admin/e2e/output/results
             apps/admin/e2e/output/report
           if-no-files-found: ignore
           retention-days: 14
+
+  # The non-browser client tests against the native library, the test hub and
+  # the storage node. Needs no Playwright or Chromium and saves the shared
+  # client-e2e Rust dependency cache on main.
+  client-hub:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:19.0-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
+        env:
+          POSTGRES_USER: whitespace
+          POSTGRES_PASSWORD: whitespace
+          POSTGRES_DB: whitespace
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U whitespace -d whitespace"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      DATABASE_URL: postgres://whitespace:whitespace@localhost:5432/whitespace
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      WS_TEST_HUB_BIN: ${{ github.workspace }}/target/debug/examples/test_hub
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: client-e2e
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Turn off durability on the throwaway test database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          for i in $(seq 1 30); do
+            if docker exec "$POSTGRES_CONTAINER" pg_isready -q -h 127.0.0.1 -U whitespace -d whitespace; then break; fi
+            if [ "$i" = 30 ]; then echo "::error::Postgres did not listen on TCP within 30 seconds"; exit 1; fi
+            sleep 1
+          done
+          docker exec "$POSTGRES_CONTAINER" psql -h 127.0.0.1 -U whitespace -d whitespace -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "SELECT pg_reload_conf()"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the test hub, the storage node and the native test library
+        run: |
+          cargo build --locked -p ws-api --example test_hub
+          cargo build --locked -p ws-node
+          cargo build --locked -p ws-native --example node_library
+      # test:native uses no Postgres; run it alongside the hub tests so neither waits.
+      - name: Run the native and hub tests in parallel
+        shell: bash
+        run: |
+          set -uo pipefail
+          pnpm --filter @whitespace/crypto test:native > "$RUNNER_TEMP/native.log" 2>&1 &
+          native_pid=$!
+          (
+            set -euo pipefail
+            pnpm --filter @whitespace/crypto test:hub
+            pnpm --filter @whitespace/mobile test:hub
+          ) > "$RUNNER_TEMP/hub.log" 2>&1 &
+          hub_pid=$!
+          failed=0
+          wait "$native_pid" || failed=1
+          echo "::group::@whitespace/crypto test:native"
+          cat "$RUNNER_TEMP/native.log"
+          echo "::endgroup::"
+          wait "$hub_pid" || failed=1
+          echo "::group::@whitespace/crypto test:hub and @whitespace/mobile test:hub"
+          cat "$RUNNER_TEMP/hub.log"
+          echo "::endgroup::"
+          exit "$failed"
+      - name: Run the storage node test
+        run: pnpm --filter @whitespace/crypto test:node
 
   # Packs a release and installs it on fresh servers, which are containers
   # with systemd on this runner: sign-ups, posts with photos, an update, and

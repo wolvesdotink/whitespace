@@ -226,9 +226,11 @@ const legalTexts = join(appDir, "..", "mobile", "e2e", "support", "legal-texts")
 async function startOps(hubDatabase: string, rootKey: string, adminOrigin: string) {
   const databaseUrl = new URL(process.env["DATABASE_URL"] ?? "");
   databaseUrl.pathname = `/${hubDatabase}`;
+  const opsBin = process.env["WS_TEST_OPS_BIN"];
+  const usePrebuilt = opsBin !== undefined && opsBin !== "";
   const child = spawn(
-    "cargo",
-    ["run", "--quiet", "--locked", "-p", "ws-ops", "--example", "test_ops"],
+    usePrebuilt ? opsBin : "cargo",
+    usePrebuilt ? [] : ["run", "--quiet", "--locked", "-p", "ws-ops", "--example", "test_ops"],
     {
       cwd: join(appDir, "..", ".."),
       env: {
