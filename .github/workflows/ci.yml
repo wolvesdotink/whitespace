@@ -18,13 +18,17 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Whether a pull request can alter what the jobs that only build and test
-  # Rust say. A push to main runs them all, so a wrong answer here shows there.
+  # Whether a pull request can alter what each job tests. A push to main runs
+  # every job, so a missed path still runs there. Detection fails open.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.paths.outputs.rust }}
+      crypto: ${{ steps.paths.outputs.crypto }}
+      js: ${{ steps.paths.outputs.js }}
+      client_e2e: ${{ steps.paths.outputs.client_e2e }}
+      release: ${{ steps.paths.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,7 +44,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             git diff --name-only --no-renames HEAD^1 HEAD | node scripts/ci-changes.mjs | tee -a "$GITHUB_OUTPUT"
           else
-            echo "rust=true" >> "$GITHUB_OUTPUT"
+            printf 'rust=true\ncrypto=true\njs=true\nclient_e2e=true\nrelease=true\n' >> "$GITHUB_OUTPUT"
           fi
 
   # Format, clippy, doc tests, portable libcrux and coverage run in parallel
@@ -241,7 +245,7 @@ jobs:
   # See "Test speed in CI" in CONTRIBUTING.md.
   crypto-targets:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.crypto == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -344,7 +348,7 @@ jobs:
   # once with NEON and once with the portable path.
   crypto-aarch64:
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.crypto == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
@@ -369,6 +373,8 @@ jobs:
   # shards that build only test_hub, turn off durability on their throwaway
   # Postgres, and install Playwright's system libraries while Rust compiles.
   mobile-e2e:
+    needs: changes
+    if: needs.changes.outputs.client_e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
@@ -478,6 +484,8 @@ jobs:
   # Separated from mobile-e2e so it runs in parallel instead of after a third
   # of the mobile suite and the mobile hub tests.
   admin-e2e:
+    needs: changes
+    if: needs.changes.outputs.client_e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -580,6 +588,8 @@ jobs:
   # the storage node. Needs no Playwright or Chromium and saves the shared
   # client-e2e Rust dependency cache on main.
   client-hub:
+    needs: changes
+    if: needs.changes.outputs.client_e2e == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -666,6 +676,8 @@ jobs:
   # both servers lost and restored from the backups. Publishes nothing: the
   # hub's keys and the archive go with the runner.
   release:
+    needs: changes
+    if: needs.changes.outputs.release == 'true'
     runs-on: ubuntu-latest
     # A release build of the workspace with a cold cache takes most of it.
     timeout-minutes: 45
@@ -785,6 +797,8 @@ jobs:
         run: deploy/prove/run.sh "$RUNNER_TEMP"/release/*.tar.gz "$RUNNER_TEMP/keys"
 
   js:
+    needs: changes
+    if: needs.changes.outputs.js == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
