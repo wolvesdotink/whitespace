@@ -274,8 +274,8 @@ pub(crate) fn timed(
 /// blocks together, then the originals no block names (the publish rule of
 /// `ws-protocol`), then the files of each block in order against what the
 /// scan found of them ([`check_files`]). Step 2 holds for every manifest the
-/// hub holds: it accepts one only through the publish gate. Step 7 concerns
-/// collaborations, which this hub does not publish.
+/// hub holds: it accepts one only through the publish gate. Step 7 is asked of
+/// the collaborations module, in the transaction that publishes.
 pub(crate) fn publishable(
     post: &VerifiedPost,
     manifest: Option<&VerifiedManifest>,

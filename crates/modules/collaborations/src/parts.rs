@@ -27,6 +27,10 @@ const KEEP_STORIES: u64 = 7 + 184;
 /// How many drafts one transaction forgets.
 const BATCH: i64 = 100;
 
+/// The two halves of a [`PartKey`], when the hub received an approved draft, its
+/// kind, and its envelope while the hub keeps it.
+type ApprovedRow = ([u8; 32], i16, i64, i16, Option<Vec<u8>>);
+
 /// [`ws_core::CollaborationDrafts::lock_draft`].
 pub(crate) async fn lock_draft(
     conn: &mut PgConnection,
@@ -45,8 +49,8 @@ pub(crate) async fn lock_draft(
         return Ok(DraftStanding::NoDraft);
     };
     // The newest of its part, read under the lock.
-    let approved: Option<([u8; 32], i16, i64)> = sqlx::query_as(
-        "SELECT part, nth, submitted_at FROM collaborations.drafts d
+    let approved: Option<ApprovedRow> = sqlx::query_as(
+        "SELECT part, nth, submitted_at, kind, envelope FROM collaborations.drafts d
          WHERE content_id = $1 AND answer IN ($2, $3) AND NOT EXISTS (
              SELECT 1 FROM collaborations.drafts later
              WHERE later.request = d.request AND later.part = d.part AND later.nth = d.nth
@@ -58,12 +62,22 @@ pub(crate) async fn lock_draft(
     .fetch_optional(&mut *conn)
     .await?;
     let approved = approved.filter(|_| !removed);
-    let Some((words, nth, submitted_at)) = approved else {
+    let Some((words, nth, submitted_at, kind, envelope)) = approved else {
         return Ok(DraftStanding::NotApproved);
     };
-    let terms = held(conn, &request).await?;
-    let agreed = terms.is_some_and(|(_, terms)| keys(&terms).contains(&PartKey { words, nth }));
-    Ok(if agreed {
+    let terms = held(conn, &request).await?.map(|(_, terms)| terms);
+    let part = terms.as_ref().and_then(|terms| {
+        let mut parts = keys(terms).into_iter().zip(&terms.fields().parts);
+        parts.find(|(key, _)| *key == PartKey { words, nth })
+    });
+    // The two can agree on a price after the approval.
+    let is_agreed = match (part, envelope) {
+        (Some((_, part)), Some(envelope)) if part.price.is_some() => {
+            Submitted::stored(kind, &envelope, None)?.is_labelled()?
+        }
+        (part, _) => part.is_some(),
+    };
+    Ok(if is_agreed {
         let received = u64::try_from(submitted_at)
             .map_err(|_| Failure::Internal("a stored time is negative"))?;
         DraftStanding::Approved(UnixTime::from_secs(received))

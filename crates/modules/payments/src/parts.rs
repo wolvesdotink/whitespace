@@ -15,9 +15,9 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 use ws_core::{
     AccountStanding, ActingRole, AgreedParts, Agreements, AppState, CheckoutId, CheckoutState,
-    Currency, LimitClass, LookupError, Money, Page, PaidWorkOpen, PartName, PartToPay, Position,
-    Problem, SignedRequest, Standing, begin_acting_on, begin_read_as, hex, limited, one_more,
-    organisation_page_query, organisation_query, parse_hex,
+    Currency, LimitClass, LookupError, LookupFuture, Money, Page, PaidWorkOpen, PartMoney,
+    PartName, PartStage, PartToPay, Position, Problem, SignedRequest, Standing, begin_acting_on,
+    begin_read_as, hex, limited, one_more, organisation_page_query, organisation_query, parse_hex,
 };
 use ws_protocol::limits::{MAX_TERMS_PRICE, MIN_TERMS_PRICE};
 use ws_protocol::{AccountId, UnixTime};
@@ -31,7 +31,7 @@ use crate::recipients::{owners_if_open, reading};
 use crate::store::{self, Error, Recipient, change, change_in, clock, open_payment, seconds};
 use crate::support::{self, OPEN_FOR, hide_deleted, new_session, unavailable};
 use crate::transfers::{ASK_AGAIN, ask};
-use crate::words::{Kind, PartStage, SupportState};
+use crate::words::{Kind, SupportState};
 
 /// The smallest and the largest price of a part in cents: section 4 of the
 /// decision.
@@ -599,6 +599,42 @@ pub async fn move_part(
         store.execute(conn).await?;
     }
     Ok(moved)
+}
+
+/// The module's [`PartMoney`], for the app state.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PartPayments;
+
+impl PartMoney for PartPayments {
+    fn paid<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, Vec<[u8; 32]>> {
+        Box::pin(async move {
+            let paid = "SELECT part FROM payments.parts JOIN payments.payments ON id = payment \
+                        WHERE request = $1 AND charge_id IS NOT NULL AND NOT ended";
+            let paid = sqlx::query_scalar(paid).bind(&request[..]);
+            Ok(paid.fetch_all(conn).await?)
+        })
+    }
+
+    fn move_to<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+        key: &'a [u8; 32],
+        to: PartStage,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let now = clock(&mut *conn).await?;
+            let moved = move_part(conn, (request, key), to, now).await;
+            moved.map_err(|error| match error {
+                Error::Database(error) => LookupError::Database(error),
+                _ => LookupError::Internal("the money of a part cannot move"),
+            })
+        })
+    }
 }
 
 /// Looks at the money of the part that has waited longest, and gives it back

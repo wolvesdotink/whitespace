@@ -18,7 +18,7 @@ use ws_core::{
 use ws_crypto::{SignatureAlgorithm, SigningKey, SymmetricKey};
 use ws_protocol::post::{Block, Post, SignedPost, TextBlock};
 use ws_protocol::story::{MentionOpening, SignedStory, Story, StoryContent};
-use ws_protocol::terms::{Side, Terms, TermsSignature};
+use ws_protocol::terms::{Payment, Side, Terms, TermsSignature};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 /// The hub clock when a test starts, and its day.
@@ -343,10 +343,15 @@ pub fn posts(number: u32, shows: &[&str]) -> Value {
 
 /// The signed post of the account of `seed` with `text`.
 pub fn post(seed: u8, text: &str) -> Vec<u8> {
+    labelled_post(seed, text, false)
+}
+
+/// The same, with the paid-partnership label or without it.
+pub fn labelled_post(seed: u8, text: &str, label: bool) -> Vec<u8> {
     let block = Block::Text(TextBlock::new(text).unwrap());
     let post = Post::new(account(seed), UnixTime::from_secs(START), None, vec![block]);
-    let signed = post.unwrap().sign(&device(seed)).unwrap();
-    signed.as_bytes().to_vec()
+    let post = post.unwrap().with_paid_partnership(label);
+    post.sign(&device(seed)).unwrap().as_bytes().to_vec()
 }
 
 /// A text story of the account of `seed`, signed at `at`, that mentions the
@@ -393,6 +398,11 @@ pub struct Table {
 
 impl Table {
     pub async fn start(pool: PgPool) -> Self {
+        Self::start_with(pool, |state| state).await
+    }
+
+    /// The same with what else the module takes from the state.
+    pub async fn start_with(pool: PgPool, add: impl FnOnce(AppState) -> AppState) -> Self {
         let keys = TestKeys {
             clock: Arc::new(AtomicU64::new(START)),
             revoked_at: Arc::new(AtomicU64::new(u64::MAX)),
@@ -402,7 +412,7 @@ impl Table {
         let (directory, pages, founding) = (keys.clone(), page.clone(), projects.clone());
         let checks = keys.clone();
         let site = Site::start_with(pool, 4, |state| {
-            state
+            add(state)
                 .with_key_directory(directory)
                 .with_hub_directory(NoHubKeys)
                 .with_account_standing(WithOrganisation)
@@ -424,6 +434,34 @@ impl Table {
             projects,
             id,
         }
+    }
+
+    /// From now on it is the request of the account of seed 1 to
+    /// [`ORGANISATION`], which the account of seed 3 accepted. Its page is
+    /// public. Returns the query with which that account acts for it.
+    pub async fn ask_organisation(&mut self) -> String {
+        self.site.person(ORGANISATION).await;
+        let organisation = format!("?organisation={}", hex(account(ORGANISATION).as_bytes()));
+        let everyone = json!({"requests_from": "everyone"});
+        let setting = format!("/requests-from{organisation}");
+        let set = self.site.tell("PUT", account(3), &setting, everyone).await;
+        set.assert_status(StatusCode::NO_CONTENT);
+        self.page.0.store(true, SeqCst);
+        self.id = self.site.requested(1, ORGANISATION, 2).await;
+        let accept = format!("/requests/{}/accept{organisation}", self.id);
+        let accepted = self.site.ask("POST", account(3), &accept).await;
+        accepted.assert_status(StatusCode::NO_CONTENT);
+        organisation
+    }
+
+    /// `who` signs the version `number` for [`ORGANISATION`] with `query`, with
+    /// the key of the account of seed 3.
+    pub async fn sign_for(&self, who: u8, query: &str, number: u32) -> Reply {
+        let terms = terms_of(&self.read(1).await.body, number);
+        let signature = envelope((3, 3), Side::Second, START, terms);
+        let path = format!("/requests/{}/signatures{query}", self.id);
+        let body = json!({ "number": number, "signature": signature });
+        self.site.tell("POST", account(who), &path, body).await
     }
 
     pub async fn write(&self, who: u8, body: Value) -> Reply {
@@ -463,6 +501,29 @@ impl Table {
         for who in [1, 2] {
             self.sign(who, number).await.assert_status(StatusCode::OK);
         }
+    }
+
+    /// The same with a price for each part, which the second side pays. The hub
+    /// takes prices only where an organisation pays, so they go into the stored
+    /// version once both signed it.
+    pub async fn agree_on_prices(&self, body: Value) {
+        let number = u32::try_from(body["number"].as_u64().unwrap()).unwrap();
+        self.agree_on(body).await;
+        let mut fields = terms_of(&self.read(1).await.body, number).fields().clone();
+        for part in &mut fields.parts {
+            part.price = Some(50_000);
+        }
+        fields.payment = Some(Payment {
+            payer: Side::Second,
+            commission_rate: 500,
+        });
+        let terms = Terms::new(fields).unwrap();
+        sqlx::query("UPDATE collaborations.terms SET terms = $1 WHERE number = $2")
+            .bind(terms.as_bytes())
+            .bind(i32::try_from(number).unwrap())
+            .execute(&self.site.pool)
+            .await
+            .unwrap();
     }
 
     pub async fn submit(&self, who: u8, (number, part): (u32, u32), post: &[u8]) -> Reply {

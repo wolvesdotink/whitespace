@@ -135,6 +135,12 @@ pub(crate) async fn submit(
     if u64::from(agreed.last_day) < now.as_secs() / DAY {
         return Err(last_day_passed());
     }
+    if agreed.price.is_some() && !content.is_labelled()? {
+        return Err(Failure::refuse(
+            Code::MissingPartnershipLabel,
+            "This part has a price, so what it shows carries the paid-partnership label.",
+        ));
+    }
     let newest: Option<(i32, bool, bool)> = sqlx::query_as(
         "SELECT number, answer IS NULL AND envelope IS NOT NULL, live_at IS NOT NULL FROM collaborations.drafts
          WHERE request = $1 AND part = $2 AND nth = $3 ORDER BY number DESC LIMIT 1",

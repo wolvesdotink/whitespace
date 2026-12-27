@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering::SeqCst;
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use common::table::{DAY, START, TODAY, Table, post, posts, story};
+use common::table::{DAY, START, TODAY, Table, labelled_post, post, posts, story};
 use common::{TestBlockCheck, account};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -221,6 +221,26 @@ async fn a_report_of_a_request_covers_the_drafts_nobody_published(pool: PgPool) 
     // A post has reports of its own.
     table.publish(&live).await;
     assert_eq!(reported(2).await, (vec!["A room.".to_owned()], vec![]));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_price_after_the_approval_asks_for_the_label(pool: PgPool) {
+    let table = Table::start(pool).await;
+    table.agree_on(posts(1, &["The door.", "The room."])).await;
+    let mut drafts = Vec::new();
+    for (part, label) in [(0, false), (1, true)] {
+        let draft = labelled_post(1, "A picture.", label);
+        table.submit(1, (1, part), &draft).await;
+        let id = ContentId::of(&draft).to_text();
+        table.approve(2, &id).await.assert_status(StatusCode::OK);
+        assert_eq!(table.standing(&id).await, APPROVED);
+        drafts.push(id);
+    }
+    table
+        .agree_on_prices(posts(2, &["The door.", "The room."]))
+        .await;
+    assert_eq!(table.standing(&drafts[0]).await, NotApproved);
+    assert_eq!(table.standing(&drafts[1]).await, APPROVED);
 }
 
 #[sqlx::test(migrations = false)]

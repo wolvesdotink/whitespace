@@ -7,6 +7,7 @@
 
 use crate::common;
 
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
@@ -15,8 +16,12 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::devices::{Device, Setup, hex};
 use common::images::png;
 use common::notifications::{self, a_minute_later};
+use common::recordings::video;
 use common::relay::{self, PhotoNode, move_photos, relay_from};
-use common::storage::{grant, photo_post, register, start_hosted, upload, upload_and_register};
+use common::storage::{
+    grant, grant_of, photo_post, register, register_files, start_hosted, upload,
+    upload_and_register,
+};
 use common::stories::{self, DAY};
 use common::{Reply, hub, run_outbox};
 use serde_json::{Value, json};
@@ -27,11 +32,11 @@ use ws_core::{AccountSuspension, ProfileField, ProfileWords, PublishedProfiles};
 use ws_identity::IdentityDirectory;
 use ws_identity::ManualClock;
 use ws_profiles::ProfileRecords;
-use ws_protocol::ContentId;
-use ws_protocol::UnixTime;
-use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post, TextBlock};
+use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post, TextBlock, VideoBlock};
 use ws_protocol::story::{Story, StoryContent, StoryWords, WordsPlace};
 use ws_protocol::terms::{Side, Terms, TermsSignature};
+use ws_protocol::{ContentId, MediaType, UnixTime};
+use ws_stories::VideoStories;
 
 /// The answer to a request with `body` that `device` signs.
 async fn told(setup: &Setup, device: &Device, path: &str, body: &Value) -> Value {
@@ -641,4 +646,60 @@ async fn a_photo_story_runs_as_its_draft_showed_it(pool: PgPool) {
     let reported = RequestRecords.reported_request(&mut conn, &request, &first.account, false);
     let words = reported.await.unwrap().unwrap().words;
     assert_eq!(words.drafts, ["The harbour.\nAt dawn."]);
+}
+
+/// The media module takes a longer video for a manifest that lasts, since a post
+/// may show it. So the draft of a story has the limit of a story by itself.
+#[sqlx::test(migrations = false)]
+async fn a_video_in_the_draft_of_a_story_plays_for_a_minute_at_most(pool: PgPool) {
+    let (mut setup, hosted, _dir) = start_hosted(&pool, None).await;
+    let state = setup.state.clone().with_extension(VideoStories::On);
+    let limits = ws_api::config::Limits {
+        rate: ws_api::config::RateLimits::off(),
+        ..Default::default()
+    };
+    let app = ws_api::app(&ws_app::registry().unwrap(), state, limits).unwrap();
+    setup.app = ws_api::mount_storage(app, hosted.router.clone());
+    let (first, second) = (setup.device().await, setup.device().await);
+    let path = agreed(&setup, &first, &second, &["story"]).await;
+    // 9:16, as the film.
+    let poster = png(22_090, 1);
+    let film = include_bytes!("../../../crates/ws-video/tests/fixtures/portrait.mp4");
+    let (film, shown) = video(film, &poster);
+    let files: [(&[u8], MediaType); 2] = [(&film, MediaType::Mp4), (&poster, MediaType::Png)];
+    for file in files {
+        let (grant, _) = grant_of(&setup, &second, file).await;
+        upload(&setup, &grant, file.0).await;
+    }
+    let scan = format!("/media/scans/16/{}", ContentId::of(&film).to_text());
+    let asked = setup.call(&second, "PUT", &scan).await;
+    assert!(asked.status.is_success(), "{:?}", asked.body);
+    while matches!(ws_media::scan_next_video(&setup.state).await, Ok(Some(_))) {}
+    let at = setup.now();
+    let manifest = register_files(&setup, &second, &files, at, None).await;
+
+    let submit = async |millis: u32| {
+        let millis = NonZeroU32::new(millis).unwrap();
+        let (file, poster) = (shown.original(), shown.poster());
+        let video = VideoBlock::new(file, shown.size(), millis, poster, "Rain.").unwrap();
+        let story = Story::new(second.account, at, StoryContent::Video { manifest, video });
+        let story = story.unwrap().sign(&second.key).unwrap();
+        let story = URL_SAFE_NO_PAD.encode(story.as_bytes());
+        let body = json!({ "number": 1, "part": 0, "story": story }).to_string();
+        let request = setup.signed(&second, "POST", &format!("{path}/drafts"), &body);
+        setup.send(request).await
+    };
+    // The length that the story states counts, before that of the file.
+    for (millis, code) in [(60_001, "video_too_long"), (60_000, "duration_mismatch")] {
+        let refused = submit(millis).await;
+        let problem = refused.assert_problem(StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(problem["code"], code);
+    }
+    let submitted = submit(shown.duration_ms().get()).await;
+    assert_eq!(
+        submitted.status,
+        StatusCode::CREATED,
+        "{:?}",
+        submitted.body
+    );
 }

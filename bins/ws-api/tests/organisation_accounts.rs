@@ -29,23 +29,24 @@ use ws_core::payment_double::{Fault, InMemoryProvider};
 use ws_core::{
     AccountStatus, AccountSuspended, AgreedParts, Agreements, AppState, BalanceOwner,
     BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId, CheckoutState, ConnectedAccountId,
-    Currency, FixedRate, LimitClass, LookupFuture, Money, OrganisationAccounts, PaidWorkOpen,
-    PartName, PartToPay, PaymentProvider, PayoutStatus, ProjectsOpen, SubscriptionId,
-    SubscriptionState, UsageKind, VoicesOpen, WebhookEvent, begin_write, parse_hex,
+    Currency, FixedRate, LimitClass, LookupError, LookupFuture, Money, OrganisationAccounts,
+    PaidWorkOpen, PartName, PartStage, PartToPay, PaymentProvider, PayoutStatus, ProjectsOpen,
+    SubscriptionId, SubscriptionState, UsageKind, VoicesOpen, WebhookEvent, begin_write, parse_hex,
 };
 use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
 use ws_fetch::{CheckedAddress, NodeObject, Trial};
 use ws_identity::{IdentityDirectory, ManualClock};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
 use ws_payments::{
-    PartStage, PaymentService, Seen, SupportKind, apply, closing_step, monthly_step, move_part,
-    part_step, payout_step, refund_step, transfer_step,
+    PaymentService, Seen, SupportKind, apply, closing_step, monthly_step, move_part, part_step,
+    payout_step, refund_step, transfer_step,
 };
 use ws_protocol::http::LeaseResult;
 use ws_protocol::identity::{DeviceRevocation, KeyShare, ReceivingKey};
 use ws_protocol::limits::NEW_DEVICE_SECS;
 use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post, TextBlock};
 use ws_protocol::story::{Story, StoryContent};
+use ws_protocol::terms::{Side, Terms as SignedWords, TermsSignature};
 use ws_protocol::{
     AccountId, ConnectionStatement, ContentId, KeyId, MediaType, ProviderId, UnixTime,
     encode_connect_code,
@@ -4001,7 +4002,28 @@ async fn whoever_hides_the_membership_is_in_a_thread_by_their_own_word_alone(poo
 
     // An owner adds the editor, who is not in it by that. Nobody brings
     // themselves in whom no owner or admin added.
+    // They are told, and nobody else.
+    let offer = json!({"kind": "thread_offered", "request": request, "organisation": id(&org)});
+    let offered = async |who: &Device, path: &str| {
+        site.run_outbox().await;
+        let told = told(&site, who, path).await;
+        told.contains(&offer.to_string())
+    };
     worked(&setup.call(owner, "PUT", &name(&editor)).await);
+    assert!(offered(&editor, NOTIFICATIONS).await);
+    let of_org = as_org(NOTIFICATIONS, &org);
+    for (who, path) in [
+        (person, NOTIFICATIONS),
+        (owner, NOTIFICATIONS),
+        (owner, &of_org),
+    ] {
+        assert!(
+            !told(&site, who, path)
+                .await
+                .concat()
+                .contains("thread_offered")
+        );
+    }
     assert_eq!(takes_part(setup, person, &at).await, alone);
     let own = json!([[id(person)], two(owner, &editor), false]);
     assert_eq!(takes_part(setup, owner, &at).await, own);
@@ -4020,6 +4042,7 @@ async fn whoever_hides_the_membership_is_in_a_thread_by_their_own_word_alone(poo
     worked(&setup.call(&editor, "PUT", &name(&editor)).await);
     let both = json!([two(person, &editor), [], true]);
     assert_eq!(takes_part(setup, person, &at).await, both);
+    assert!(!offered(&editor, NOTIFICATIONS).await);
 
     // Whoever begins to hide goes, unless they said it themselves.
     hide(owner, false).await;
@@ -4044,9 +4067,11 @@ async fn whoever_hides_the_membership_is_in_a_thread_by_their_own_word_alone(poo
     worked(&setup.call(&editor, "PUT", &name(&editor)).await);
     assert_eq!(takes_part(setup, person, &at).await, both);
 
-    // Taken out and added again, they say it again.
+    // Taken out and added again, they are told again and say it again.
     worked(&setup.call(owner, "DELETE", &name(&editor)).await);
+    assert!(!offered(&editor, NOTIFICATIONS).await);
     worked(&setup.call(owner, "PUT", &name(&editor)).await);
+    assert!(offered(&editor, NOTIFICATIONS).await);
     assert_eq!(takes_part(setup, person, &at).await, alone);
     worked(&setup.call(owner, "PUT", &name(owner)).await);
     worked(&setup.call(owner, "DELETE", &name(owner)).await);
@@ -6042,14 +6067,13 @@ async fn an_organisation_and_a_project_show_who_supports_them_by_their_owners_wo
     assert_eq!(read().await["code"], "nothing_shown");
 }
 
-/// The parts of the terms of one request, which the organisation pays and the
-/// reporter delivers. The collaborations module will answer from what both
-/// signed.
+/// A stand-in for the terms of one request, whose parts the organisation pays
+/// and the reporter delivers.
 struct Terms {
     payer: AccountId,
     delivers: Mutex<AccountId>,
     /// The version that holds, with the price of each part and the commission.
-    /// None holds while it is 0.
+    /// None holds while it is 0, and nobody can ask while it is below.
     holds: Mutex<(i32, u32, u16)>,
 }
 
@@ -6091,6 +6115,9 @@ impl AgreedParts for Terms {
         let (version, ..) = *self.holds.lock().unwrap();
         let (request, index) = (*request, key[0].into());
         Box::pin(async move {
+            if version < 0 {
+                return Err(LookupError::Busy);
+            }
             let part = PartName {
                 request,
                 version,
@@ -6115,14 +6142,23 @@ impl Till {
             delivers: Mutex::new(till.site.reporter.account),
             holds: Mutex::new((1, 10_000, 1000)),
         });
-        till.state = (till.state.clone())
-            .with_extension(PaidWorkOpen)
-            .with_extension(Agreements(terms.clone()));
+        till.state = (till.state.clone()).with_extension(Agreements(terms.clone()));
+        till.worker = (till.worker.clone()).with_extension(Agreements(terms.clone()));
+        till.open_paid_work().await;
+        (till, terms)
+    }
+
+    /// The hub is open for paid work with 10 percent commission, and the
+    /// reporter can be paid.
+    async fn open_paid_work(&mut self) {
+        let rate = BasisPoints::new(1000).unwrap();
+        let open = PaidWorkOpen(Arc::new(FixedRate::new(rate)));
+        self.state = self.state.clone().with_extension(open);
+        let till = self;
         till.opens(&[]);
         let set_up = till.set_up(&till.site.reporter, ONBOARDING, false).await;
         assert_eq!(set_up.status, StatusCode::OK, "{:?}", set_up.body);
         till.enable().await;
-        (till, terms)
     }
 
     /// `by` pays for the part `index` of the terms `version`.
@@ -6163,8 +6199,8 @@ impl Till {
 #[sqlx::test(migrations = false)]
 async fn an_owner_pays_for_a_part_once_and_the_money_waits(pool: PgPool) {
     let (mut till, terms) = Till::paid_work(pool).await;
-    let known = (till.site.setup.state.clone()).with_extension(Agreements(terms));
-    let open = std::mem::replace(&mut till.state, known);
+    let closed = (till.site.setup.state.clone()).with_extension(Agreements(terms));
+    let open = std::mem::replace(&mut till.state, closed);
     till.opens(&[]);
     let closed = till.pay_part(&till.site.owner, 1, 0).await;
     refused(&closed, 403, "paid_work_closed");
@@ -6411,19 +6447,16 @@ async fn a_charge_in_a_page_that_is_out_of_date_goes_back_and_the_part_can_be_pa
 
 #[sqlx::test(migrations = false)]
 async fn a_hub_that_cannot_ask_the_terms_takes_no_charge_for_a_part(pool: PgPool) {
-    let (mut till, _) = Till::paid_work(pool).await;
+    let (till, terms) = Till::paid_work(pool).await;
     let page = till.part(1, 0).await;
     let charge = till.provider.complete_checkout(&page).unwrap();
     let fee = Money::new(50, Currency::Eur);
     till.provider.settle_charge(&charge, fee).unwrap();
-    let without = till.site.setup.state.clone();
-    let open = std::mem::replace(&mut till.state, without);
-    till.opens(&[]);
+    let holds = std::mem::replace(&mut *terms.holds.lock().unwrap(), (-1, 0, 0));
     let paid = WebhookEvent::CheckoutChanged(page);
     let told = till.tell(&paid).await;
     assert_eq!(told, StatusCode::SERVICE_UNAVAILABLE);
-    till.state = open;
-    till.opens(&[]);
+    *terms.holds.lock().unwrap() = holds;
     till.hear(paid).await;
     till.work(ONE_DAY).await;
     assert_eq!(till.given_back().await, []);
@@ -6545,4 +6578,128 @@ async fn a_payment_for_a_part_is_read_by_who_delivers_and_the_owners_who_pay(poo
     assert_eq!(parts(&site.reporter, PARTS).await, json!([read]));
     site.delete_account(&site.reporter).await;
     assert_eq!(parts(owner, &mine).await[0]["other"], Value::Null);
+}
+
+/// Terms of the reporter and the organisation, whose two parts the reporter
+/// delivers for 100.00 euros each, as the collaborations module holds them.
+struct Work {
+    path: String,
+    request: String,
+    last_day: u64,
+}
+
+impl Work {
+    async fn start(till: &mut Till) -> Self {
+        let (setup, person, owner) = (&till.site.setup, &till.site.reporter, &till.site.owner);
+        let request = working_together(setup, person, &till.org, owner).await;
+        let work = Self {
+            path: format!("/collaborations/requests/{request}"),
+            request,
+            last_day: setup.now().as_secs() / 86_400 + 1,
+        };
+        till.open_paid_work().await;
+        for signature in work.version(till, 1, &["A", "B"]).await {
+            worked(&till.site.setup.send(signature).await);
+        }
+        work
+    }
+
+    /// The reporter writes the version `number` with the posts `shown` for
+    /// `price` each.
+    async fn write(&self, till: &Till, number: u32, shown: &[&str], price: u32) -> Reply {
+        let part = |shows: &&str| {
+            json!({"kind": "post", "by": "first", "shows": shows, "last_day": self.last_day,
+                   "price": price})
+        };
+        let parts: Vec<_> = shown.iter().map(part).collect();
+        let body = json!({"number": number, "owner": "first", "answer_days": 7,
+            "change_rounds": 2, "public_days": 90, "shares_figures": false, "title": "A walk",
+            "agreed": "", "note": "", "payer": "second", "parts": parts});
+        let (setup, terms) = (&till.site.setup, format!("{}/terms", self.path));
+        tell(setup, &till.site.reporter, "POST", &terms, &body).await
+    }
+
+    /// The same for 100.00 euros each. Returns the signatures of both sides.
+    async fn version(&self, till: &Till, number: u32, shown: &[&str]) -> [Request<Body>; 2] {
+        let (setup, person, owner) = (&till.site.setup, &till.site.reporter, &till.site.owner);
+        let written = self.write(till, number, shown, 10_000).await;
+        assert_eq!(written.status, StatusCode::CREATED, "{:?}", written.body);
+        let bytes = written.json()["versions"][0]["terms"].clone();
+        let bytes = URL_SAFE_NO_PAD.decode(bytes.as_str().unwrap()).unwrap();
+        let signature = |by: &Device, side: Side, path: &str| {
+            let terms = SignedWords::from_bytes(&bytes).unwrap();
+            let signature = TermsSignature::new(by.account, side, setup.now(), terms);
+            let signature = b64(signature.sign(&by.key).unwrap().as_bytes());
+            let body = json!({"number": number, "signature": signature});
+            setup.signed(by, "POST", path, &body.to_string())
+        };
+        let path = format!("{}/signatures", self.path);
+        [
+            signature(person, Side::First, &path),
+            signature(owner, Side::Second, &as_org(&path, &till.org)),
+        ]
+    }
+
+    /// The session in which the owner can pay for a part.
+    async fn page(&self, till: &Till, version: i32, index: u16) -> CheckoutId {
+        let part = json!({"request": self.request, "version": version, "index": index});
+        let (owner, parts) = (&till.site.owner, till.of_org(PARTS));
+        let reply = till.site.send(owner, "POST", &parts, &part).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+        let url = reply.json()["url"].as_str().unwrap().to_owned();
+        CheckoutId::new(url.rsplit('/').next().unwrap().to_owned())
+    }
+}
+
+/// With what both modules hold: the charge comes and the last signature under
+/// terms without the part at the same time, in either order.
+#[sqlx::test(migrations = false)]
+async fn a_part_that_both_sign_away_gives_its_money_back(pool: PgPool) {
+    let mut till = Till::start(pool.clone()).await;
+    let work = Work::start(&mut till).await;
+    let stays = till.pay(&work.page(&till, 1, 0).await).await;
+    let dearer = work.write(&till, 2, &["A", "B"], 20_000).await;
+    refused(&dearer, 409, "price_fixed");
+    let fee = Money::new(50, Currency::Eur);
+    let mut back = Vec::new();
+    for (number, charge_first) in [(2, true), (4, false)] {
+        let page = work.page(&till, number - 1, 1).await;
+        let charge = till.provider.complete_checkout(&page).unwrap();
+        till.provider.settle_charge(&charge, fee).unwrap();
+        back.push(charge);
+        let version = u32::try_from(number).unwrap();
+        let [first, last] = work.version(&till, version, &["A"]).await;
+        worked(&till.site.setup.send(first).await);
+
+        let mut other = pool.begin().await.unwrap();
+        let lock = "SELECT 1 FROM collaborations.requests FOR UPDATE";
+        sqlx::query(lock).execute(&mut *other).await.unwrap();
+        let hears = async {
+            if !charge_first {
+                lock_waiters(&pool, 1).await;
+            }
+            till.hear(WebhookEvent::CheckoutChanged(page)).await;
+        };
+        let signs = async {
+            if charge_first {
+                lock_waiters(&pool, 1).await;
+            }
+            worked(&till.site.setup.send(last).await);
+        };
+        let release = async {
+            lock_waiters(&pool, 2).await;
+            other.commit().await.unwrap();
+        };
+        tokio::join!(hears, signs, release);
+        till.work(0).await;
+        let mut given = till.given_back().await;
+        for charges in [&mut given, &mut back] {
+            charges.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        }
+        assert_eq!(given, back, "the charge first: {charge_first}");
+        for signature in work.version(&till, version + 1, &["A", "C"]).await {
+            worked(&till.site.setup.send(signature).await);
+        }
+    }
+    assert!(!back.contains(&stays));
 }

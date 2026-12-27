@@ -15,7 +15,7 @@ use crate::error::Failure;
 use crate::store::{id, places};
 use crate::submitted::Submitted;
 use crate::terms::{read_number, stored};
-use crate::thread::thread;
+use crate::thread::{offered, thread};
 
 /// The module's [`CollaborationRequests`], for the app state.
 #[derive(Debug, Clone, Copy, Default)]
@@ -123,6 +123,16 @@ impl CollaborationRequests for RequestRecords {
                 }),
             )
         })
+    }
+
+    fn offered_threads<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        account: &'a AccountId,
+        ids: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<([u8; 16], AccountId)>> {
+        Box::pin(async move { offered(state, conn, account, ids).await.map_err(lookup) })
     }
 }
 

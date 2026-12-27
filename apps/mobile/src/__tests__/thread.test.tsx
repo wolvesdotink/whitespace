@@ -14,11 +14,6 @@ import { memoryApi, OWN, profileOf } from "../testing/memoryApi";
 import { noMessages } from "../testing/noMessages";
 import { renderScreens } from "../testing/screens";
 
-jest.mock("../session/config", () => ({
-  ...jest.requireActual("../session/config"),
-  buildWebUrl: () => "https://app.example",
-}));
-
 const en = MESSAGES.en;
 const MIRA = "b".repeat(32);
 const NOA = "c".repeat(32);
@@ -187,11 +182,9 @@ it("asks an admin who hides the membership before the other side sees it, and le
 
 it("tells an admin that a member who hides has to take part themselves", async () => {
   await open({}, { organisation: HARBOUR, hidden: [NOA] });
-  expect(screen.queryByRole("button", { name: /address of this page/ })).toBeNull();
   await press(`Add ${inSentence("Noa")}`);
   expect(await screen.findByText(en["collaborations.thread.hides"])).toBeOnTheScreen();
   expect(screen.getAllByTestId("thread-person")).toHaveLength(2);
-  expect(screen.getByRole("button", { name: /address of this page/ })).toBeOnTheScreen();
   await press(`Remove ${inSentence("Noa")}`);
   expect(await screen.findByRole("button", { name: `Add ${inSentence("Noa")}` })).toBeEnabled();
 });

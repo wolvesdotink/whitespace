@@ -36,6 +36,27 @@ export function threadHref(request: string, organisation: string | null = null):
     params: { request, ...(organisation !== null && { organisation }) },
   };
 }
+/** The parts of the terms that hold for one request, and how far each is. */
+export const partsPath = (request: string, organisation: string | null = null) =>
+  `/request-parts/${encodeURIComponent(request)}${
+    organisation === null ? "" : (`?organisation=${encodeURIComponent(organisation)}` as const)
+  }` as const;
+
+/** The form that writes a draft for the part that stands at `part` of the terms that hold, from 0. */
+export function newDraftHref(request: string, part: number, organisation: string | null): Href {
+  return {
+    pathname: "/new-draft/[request]",
+    params: { request, part: String(part), ...(organisation !== null && { organisation }) },
+  };
+}
+
+/** One draft of a part, to read, to answer and to publish. */
+export function draftHref(request: string, draft: string, organisation: string | null): Href {
+  return {
+    pathname: "/request-draft/[request]",
+    params: { request, draft, ...(organisation !== null && { organisation }) },
+  };
+}
 
 /** The form that reports what the other side wrote in one request to the account, or to `organisation`. */
 export function reportRequestHref(request: string, organisation: string | null = null): Href {

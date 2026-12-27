@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 use sqlx::types::Json;
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use tracing::warn;
 use uuid::Uuid;
 use ws_core::{
@@ -527,9 +527,9 @@ pub async fn apply_balance_transaction(
 }
 
 /// The database's clock: one clock for every process of the hub.
-pub(crate) async fn clock(pool: &PgPool) -> Result<UnixTime, sqlx::Error> {
+pub(crate) async fn clock(conn: impl PgExecutor<'_>) -> Result<UnixTime, sqlx::Error> {
     let query = "SELECT extract(epoch FROM now())::bigint";
-    let now: i64 = sqlx::query_scalar(query).fetch_one(pool).await?;
+    let now: i64 = sqlx::query_scalar(query).fetch_one(conn).await?;
     Ok(UnixTime::from_secs(now.unsigned_abs()))
 }
 

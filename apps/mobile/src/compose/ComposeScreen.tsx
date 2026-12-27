@@ -26,6 +26,7 @@ import { messageOf, postTextMessage } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import {
   type Draft,
+  type DraftStore,
   givenUp,
   MAX_PHOTOS,
   type PendingKind,
@@ -144,10 +145,21 @@ function turnedOff(element: Element): boolean {
 /**
  * What the composer says of a post it holds while the hub may have it, or
  * while the app gives it up: only a post someone signed can be at the hub.
+ * Nobody publishes the draft of a part by that.
  */
-function heldMessage(publishing: Draft["publishing"], pending: PendingKind): MessageId | null {
+function heldMessage(
+  publishing: Draft["publishing"],
+  pending: PendingKind,
+  isPart: boolean,
+): MessageId | null {
   if (publishing.kind !== "kept" && publishing.kind !== "checking") return null;
   const checking = publishing.kind === "checking";
+  if (isPart && pending !== "none") {
+    if (checking) return "collaborations.draft.withdrawing";
+    return pending === "signed"
+      ? "collaborations.draft.unknown"
+      : "collaborations.draft.notWithdrawn";
+  }
   switch (pending) {
     case "none":
       return null;
@@ -161,6 +173,35 @@ function heldMessage(publishing: Draft["publishing"], pending: PendingKind): Mes
   }
 }
 
+/** What the composer says of a post, and of a draft for a part of a collaboration. */
+const WORDS = {
+  post: {
+    title: "compose.title",
+    post: "compose.post",
+    posting: "compose.posting",
+    publishing: "compose.progress.publishing",
+    published: "compose.published",
+    edit: "compose.edit",
+  },
+  part: {
+    title: "collaborations.draft.title",
+    post: "collaborations.draft.submit",
+    posting: "collaborations.draft.submitting",
+    publishing: "collaborations.draft.submitting",
+    published: "collaborations.draft.submitted",
+    edit: "collaborations.draft.edit",
+  },
+} as const satisfies Record<string, Record<string, MessageId>>;
+
+/** A draft for a part of a collaboration, which goes to the other side alone. */
+export type PartToWrite = {
+  readonly store: DraftStore;
+  /** What the part shows, and what becomes of the draft. */
+  readonly about: ReactNode;
+  /** Goes to the parts, also once the draft is submitted. */
+  readonly leave: () => void;
+};
+
 /**
  * Writes a post of text, photos and a video or a sound. The draft lives in the account's
  * `DraftStore`, so leaving the tab keeps it. Nothing leaves the device
@@ -172,8 +213,11 @@ function heldMessage(publishing: Draft["publishing"], pending: PendingKind): Mes
  * took the post, the profile tab opens, or the page of the organisation it
  * is by, where it is the newest post, if the person is still here; if they went elsewhere meanwhile, they stay
  * there, and the app says that the post is published.
+ *
+ * With `part` it writes a draft for that part. Who it is by is agreed, and
+ * where it shows and who comments is decided once it is public.
  */
-export function ComposeScreen({ api }: { api: AccountApi }) {
+export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWrite }) {
   const intl = useIntl();
   const router = useRouter();
   const theme = useTheme();
@@ -181,7 +225,9 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const scroll = useTabBarScroll();
   const locales = useLocales();
   const maxHeight = usePhotoMaxHeight();
-  const { draft, images } = storesFor(api);
+  const { draft: ownDraft, images } = storesFor(api);
+  const draft = part?.store ?? ownDraft;
+  const say = WORDS[part === undefined ? "post" : "part"];
   const state = useSnapshot(draft);
   const standing = useStanding(api);
   // Whether a pick is open or its copies are being made. A press of "Add
@@ -417,13 +463,14 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
       : undefined;
 
   const shown = voice === null ? "/profile" : organisationPageHref(voice.id);
+  const show = part?.leave ?? (() => router.navigate(shown));
   const publish = async () => {
     const sent = await draft.publish(language);
-    if (sent && here.current) router.navigate(shown);
+    if (sent && here.current) show();
   };
   const tryNow = async () => {
     const sent = await draft.tryNow();
-    if (sent && here.current) router.navigate(shown);
+    if (sent && here.current) show();
   };
   const pick = async (kit: NonNullable<AccountApi["photos"]>) => {
     if (picking.current) return;
@@ -481,7 +528,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   const stopOrEdit = signed ? (
     <PillButton
       ref={focusRef("bar:edit")}
-      label={intl.formatMessage({ id: "compose.edit" })}
+      label={intl.formatMessage({ id: say.edit })}
       onPress={() => void draft.edit()}
     />
   ) : (
@@ -498,7 +545,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           variant="primary"
           label={
             voice === null
-              ? intl.formatMessage({ id: "compose.post" })
+              ? intl.formatMessage({ id: say.post })
               : intl.formatMessage({ id: "compose.postAs" }, { name: isolate(voice.name) })
           }
           disabled={blocked !== null}
@@ -512,7 +559,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           {!signed && stop}
           <PillButton
             variant="primary"
-            label={intl.formatMessage({ id: "compose.posting" })}
+            label={intl.formatMessage({ id: say.posting })}
             disabled
             onPress={() => {}}
           />
@@ -539,7 +586,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
         <>
           <PillButton
             ref={focusRef("bar:edit")}
-            label={intl.formatMessage({ id: "compose.edit" })}
+            label={intl.formatMessage({ id: say.edit })}
             disabled={state.pending === "none"}
             onPress={() => void draft.edit()}
           />
@@ -567,9 +614,10 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   }
 
   const progress = publishing.kind === "sending" ? publishing.progress : null;
-  const held = heldMessage(publishing, state.pending);
+  const held = heldMessage(publishing, state.pending, part !== undefined);
   const kit = api.photos;
-  const recordingKit = api.recordings;
+  // Nobody can play the recording of a draft yet, so nobody could approve it.
+  const recordingKit = part === undefined ? api.recordings : undefined;
 
   // What is happening now, said where the person looks when it matters:
   // right above the buttons that act on it, which stay in view. It takes
@@ -593,7 +641,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     >
       {publishing.kind === "published" && (
         // Not live: the announcements say it once, on every screen.
-        <Text>{intl.formatMessage({ id: "compose.published" })}</Text>
+        <Text>{intl.formatMessage({ id: say.published })}</Text>
       )}
       {publishing.kind === "sending" && (
         // Not live: the store says once that the post is on its way, and
@@ -611,7 +659,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
                     // and after each upload: the one on its way is the next.
                     { place: Math.min(progress.held + 1, progress.total), photos: progress.total },
                   )
-                : intl.formatMessage({ id: "compose.progress.publishing" })}
+                : intl.formatMessage({ id: say.publishing })}
         </Text>
       )}
       {publishing.kind === "waiting" && <WaitingStatus {...publishing} />}
@@ -629,6 +677,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
   return (
     <ActionScreen
       testID="compose"
+      {...(part !== undefined && { back: part.leave })}
       endSpace={tabBar}
       scroll={scroll}
       actions={
@@ -640,24 +689,27 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
     >
       <Panel gap="lg">
         <Text variant="title" role="heading">
-          {intl.formatMessage({ id: "compose.title" })}
+          {intl.formatMessage({ id: say.title })}
         </Text>
+        {part?.about}
         {standing !== null && <ProblemNotice testID="compose-standing" problem={standing} />}
-        <VoiceChoice
-          api={api}
-          voice={voice}
-          unread={unreadVoice}
-          means="compose.voiceMeans"
-          photos={photos}
-          editable={editable}
-          onPick={(id) => draft.pickVoice(id)}
-          onChoose={(chosen) => {
-            draft.setVoice(chosen);
-            // The picks of a page leave with their blocks.
-            if (chosen !== null) setPickingPage({ organisation: false, project: false });
-          }}
-          blockRef={focusRef("voice")}
-        />
+        {part === undefined && (
+          <VoiceChoice
+            api={api}
+            voice={voice}
+            unread={unreadVoice}
+            means="compose.voiceMeans"
+            photos={photos}
+            editable={editable}
+            onPick={(id) => draft.pickVoice(id)}
+            onChoose={(chosen) => {
+              draft.setVoice(chosen);
+              // The picks of a page leave with their blocks.
+              if (chosen !== null) setPickingPage({ organisation: false, project: false });
+            }}
+            blockRef={focusRef("voice")}
+          />
+        )}
         <TextField
           ref={focusRef("text")}
           testID="compose-text"
@@ -678,19 +730,21 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           buttonRef={focusRef("language")}
           blockRef={focusRef("languages")}
         />
-        <TopicChoice
-          chosen={intl.formatMessage(
-            { id: "topic.is" },
-            {
-              topic: intl.formatMessage({
-                id: state.topic === null ? "topic.none" : TOPIC_NAMES[state.topic],
-              }),
-            },
-          )}
-          editable={editable}
-          onChoose={(topic) => draft.setTopic(topic)}
-          blockRef={focusRef("topic")}
-        />
+        {part === undefined && (
+          <TopicChoice
+            chosen={intl.formatMessage(
+              { id: "topic.is" },
+              {
+                topic: intl.formatMessage({
+                  id: state.topic === null ? "topic.none" : TOPIC_NAMES[state.topic],
+                }),
+              },
+            )}
+            editable={editable}
+            onChoose={(topic) => draft.setTopic(topic)}
+            blockRef={focusRef("topic")}
+          />
+        )}
         <AdvertisingChoice
           words="compose"
           checked={state.paidPartnership}
@@ -698,7 +752,7 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
           onChange={(paid) => draft.setPaidPartnership(paid)}
           blockRef={focusRef("advertising")}
         />
-        {(voice === null ? PAGE_KINDS : []).map((kind) => (
+        {(voice === null && part === undefined ? PAGE_KINDS : []).map((kind) => (
           <PageChoice
             key={kind}
             api={api}
@@ -717,26 +771,28 @@ export function ComposeScreen({ api }: { api: AccountApi }) {
             {intl.formatMessage({ id: "compose.alsoProfile" })}
           </Text>
         )}
-        <Choice
-          testID="compose-comments"
-          chosen={intl.formatMessage(
-            { id: "compose.comments" },
-            {
-              from:
-                voice !== null && state.commentsFrom === "followers"
-                  ? "voiceFollowers"
-                  : state.commentsFrom,
-            },
-          )}
-          change={intl.formatMessage({ id: "compose.changeComments" })}
-          choices={commentChoices(voice !== null).map(({ from, label }) => ({
-            key: from,
-            label: intl.formatMessage({ id: label }),
-          }))}
-          editable={editable}
-          onChoose={(from) => draft.setCommentsFrom(from)}
-          blockRef={focusRef("comments")}
-        />
+        {part === undefined && (
+          <Choice
+            testID="compose-comments"
+            chosen={intl.formatMessage(
+              { id: "compose.comments" },
+              {
+                from:
+                  voice !== null && state.commentsFrom === "followers"
+                    ? "voiceFollowers"
+                    : state.commentsFrom,
+              },
+            )}
+            change={intl.formatMessage({ id: "compose.changeComments" })}
+            choices={commentChoices(voice !== null).map(({ from, label }) => ({
+              key: from,
+              label: intl.formatMessage({ id: label }),
+            }))}
+            editable={editable}
+            onChoose={(from) => draft.setCommentsFrom(from)}
+            blockRef={focusRef("comments")}
+          />
+        )}
         {(state.refused.length > 0 || state.leftOut > 0) && (
           // Above what the post holds, where a person looks after a pick,
           // however many photos there are. One calm alert for the whole pick,

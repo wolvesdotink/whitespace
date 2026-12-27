@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use ws_core::{
     BasisPoints, Charge, ChargeId, ConnectedAccountId, CreateTransfer, Currency, Dispute,
-    DisputeStatus, Money, Refund, RefundStatus, Transfer,
+    DisputeStatus, Money, PartStage, Refund, RefundStatus, Transfer,
 };
 
 use crate::store::Seen;
@@ -31,7 +31,7 @@ use crate::words::Account::{
     RefundsOwed, SupportPlatform,
 };
 use crate::words::{
-    Account, Act, BackReason, Kind, NoRefund, PartStage, ReceivedState, Stage, State, SupportState,
+    Account, Act, BackReason, Kind, NoRefund, ReceivedState, Stage, State, SupportState,
 };
 
 /// The metadata key under which a transfer carries the id of its intent.
