@@ -319,6 +319,11 @@ impl Module for Notifications {
                 "offered threads",
                 include_str!("../migrations/0036_offered_threads.sql"),
             ),
+            Migration::new(
+                37,
+                "paid parts",
+                include_str!("../migrations/0037_paid_parts.sql"),
+            ),
         ]
     }
 

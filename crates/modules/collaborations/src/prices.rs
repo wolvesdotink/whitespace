@@ -1,22 +1,24 @@
-//! The parts with a price: what the payments module asks of the terms, and what
-//! a new version may do to a part that somebody paid.
+//! The parts with a price: what the payments module asks of the terms, what a
+//! new version may do to a part that somebody paid, and where its money goes.
 
 use std::collections::HashMap;
 
 use sqlx::PgConnection;
 use ws_core::{
-    AgreedParts, AppState, BasisPoints, KeyDirectory, LookupFuture, PaidWorkOpen, PartMoney,
-    PartName, PartStage, PartToPay, PartsMoney,
+    ActingRole, AgreedParts, AppState, BasisPoints, KeyDirectory, LookupFuture, PaidPart,
+    PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay, PartsMoney, SignedRequest,
+    acting_account_on, begin_write,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::AccountId;
 use ws_protocol::terms::{Payment, Terms};
 
-use crate::drafts::{DAY, PartKey, keys};
+use crate::drafts::{DAY, PartKey, keys, part_of};
 use crate::error::{Code, Failure};
 use crate::moderation::lookup;
-use crate::store::ACCEPTED;
-use crate::terms::{held, stored};
+use crate::parts::newest_drafts;
+use crate::store::{ACCEPTED, not_found};
+use crate::terms::{changed, held, sides, stored};
 
 /// From how many days before its last day a part can be paid. The money of a
 /// part waits at most 90 days: section 8 of the decision.
@@ -61,9 +63,99 @@ fn money(state: &AppState) -> Result<&dyn PartMoney, Failure> {
     Ok(&**money)
 }
 
+/// Where the money of the paid parts of `request` is, by their
+/// [`of_money`](PartKey::of_money). Nothing for `terms` without a price.
+pub(crate) async fn stages(
+    state: &AppState,
+    conn: &mut PgConnection,
+    request: &[u8; 16],
+    terms: &Terms,
+) -> Result<HashMap<[u8; 32], PaidPart>, Failure> {
+    if terms.fields().payment.is_none() {
+        return Ok(HashMap::new());
+    }
+    let paid = money(state)?.paid(conn, request).await?;
+    Ok(paid.into_iter().map(|part| (part.key, part)).collect())
+}
+
+/// Moves the money of the part `key` with the part that goes live, if `terms`
+/// say that it has a price. Answers `false` if the money is not there, and then
+/// nothing changed.
+pub(crate) async fn go_live(
+    state: &AppState,
+    conn: &mut PgConnection,
+    request: &[u8; 16],
+    (terms, key): (&Terms, PartKey),
+) -> Result<bool, Failure> {
+    if part_of(terms, &key).is_none_or(|part| part.price.is_none()) {
+        return Ok(true);
+    }
+    let (money, key) = (money(state)?, key.of_money());
+    let moved = money.move_to(conn, request, &key, PartStage::Live);
+    Ok(moved.await?)
+}
+
+/// The side that pays takes the money of the part `part` of the version
+/// `number` back, because nothing came by its last day. A repeat changes
+/// nothing. It asks neither for a block nor for the standing of the other side:
+/// neither is a reason to keep the money.
+pub(crate) async fn take_back(
+    state: &AppState,
+    signed: &SignedRequest,
+    request: &[u8; 16],
+    (number, part): (u32, usize),
+) -> Result<(), Failure> {
+    let mut tx = begin_write(state.pool()).await?;
+    let sides = sides(&mut tx, request).await?.map(|(sides, ..)| sides);
+    let locked = sides.as_ref().map_or(&[][..], |sides| &sides[..]);
+    let me = acting_account_on(state, &mut tx, signed, ActingRole::Admin, locked).await?;
+    sides
+        .filter(|sides| sides.contains(&me))
+        .ok_or_else(not_found)?;
+    let removed: Option<bool> = sqlx::query_scalar(
+        "SELECT removed_by <> '{}' FROM collaborations.requests WHERE id = $1 FOR UPDATE",
+    )
+    .bind(&request[..])
+    .fetch_optional(&mut *tx)
+    .await?;
+    let held = held(&mut tx, request).await?;
+    let (_, terms) = held
+        .filter(|(held, _)| *held == number)
+        .ok_or_else(changed)?;
+    let payer = terms.fields().payment.map(|p| terms.account(p.payer));
+    let paid = terms.fields().parts.get(part);
+    let paid = paid.filter(|part| part.price.is_some() && payer == Some(me));
+    let key = keys(&terms).get(part).copied();
+    let (key, paid) = key.zip(paid).ok_or(Failure::refuse(
+        Code::PartNotFound,
+        "The terms that hold have no such part for the caller to pay.",
+    ))?;
+    let stages = stages(state, &mut tx, request, &terms).await?;
+    let stage = stages.get(&key.of_money()).map(|part| part.stage);
+    if let Some(PartStage::Live | PartStage::Done) = stage {
+        return Err(Failure::refuse(Code::PartLive, "This part is live."));
+    }
+    let directory = state
+        .key_directory()
+        .ok_or(Failure::Internal("the app has no key directory"))?;
+    let now = directory.peek_hub_clock(&mut tx).await?;
+    let newest = newest_drafts(&mut tx, request, now).await?;
+    // After a removal nobody answers or publishes a draft.
+    let holds = newest.get(&key).is_some_and(|(_, holds)| *holds) && removed == Some(false);
+    if holds || u64::from(paid.last_day) >= now.as_secs() / DAY {
+        return Err(Failure::refuse(
+            Code::PartOpen,
+            "The part can still come: its last day is not over, or a draft waits or was approved in the last days.",
+        ));
+    }
+    give_back(state, &mut tx, request, &[key]).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// The parts of `held` with a price that `new` does not have any more. Refuses
-/// another price for a part that somebody paid or submitted a draft of. The
-/// caller has locked `request`.
+/// another price for a part that somebody paid or submitted a draft of, and any
+/// price if such a part left the terms before. The caller has locked `request`.
 pub(crate) async fn leaving(
     state: &AppState,
     conn: &mut PgConnection,
@@ -75,40 +167,45 @@ pub(crate) async fn leaving(
         let prices = terms.fields().parts.iter().map(|part| part.price);
         keys(terms).into_iter().zip(prices).collect()
     };
-    let new = prices(new);
+    let (old, now) = (prices(held), prices(new));
     let (mut gone, mut changed) = (Vec::new(), Vec::new());
-    for (key, price) in prices(held) {
-        match new.get(&key) {
-            None if price.is_some() => gone.push(key),
-            Some(now) if *now != price => changed.push(key),
+    for (key, price) in &old {
+        match now.get(key) {
+            None if price.is_some() => gone.push(*key),
+            Some(now) if now != price => changed.push(*key),
             _ => {}
         }
     }
+    let comes = |(key, price): &(&PartKey, &Option<u32>)| price.is_some() && !old.contains_key(key);
+    changed.extend(now.iter().filter(comes).map(|(key, _)| *key));
     if changed.is_empty() {
         return Ok(gone);
     }
-    let paid = match held.fields().payment {
-        Some(_) => money(state)?.paid(conn, request).await?,
-        None => Vec::new(),
+    let priced = if held.fields().payment.is_some() {
+        held
+    } else {
+        new
     };
+    let paid = stages(state, conn, request, priced).await?;
     let drafts: Vec<([u8; 32], i16)> =
         sqlx::query_as("SELECT DISTINCT part, nth FROM collaborations.drafts WHERE request = $1")
             .bind(&request[..])
             .fetch_all(conn)
             .await?;
-    let has_begun =
-        |key: &PartKey| paid.contains(&key.of_money()) || drafts.contains(&(key.words, key.nth));
+    let has_begun = |key: &PartKey| {
+        paid.contains_key(&key.of_money()) || drafts.contains(&(key.words, key.nth))
+    };
     if changed.iter().any(has_begun) {
         return Err(Failure::refuse(
             Code::PriceFixed,
-            "A part that is paid or has a draft keeps its price, or goes.",
+            "A part that was paid or has a draft keeps its price, or goes for good.",
         ));
     }
     Ok(gone)
 }
 
-/// Gives back what was paid for the parts `gone`, which both sides signed away.
-/// What is done stays paid.
+/// Gives back what was paid for the parts `gone`, which are over. What is done
+/// stays paid.
 pub(crate) async fn give_back(
     state: &AppState,
     conn: &mut PgConnection,

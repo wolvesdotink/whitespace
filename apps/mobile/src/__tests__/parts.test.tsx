@@ -98,7 +98,12 @@ function hub(
       ...(isGone ? [] : [[MIRA, profileOf(MIRA, "mira", "Mira")] as const]),
     ]),
     terms: new Map([[REQUEST, read]]),
-    parts: new Map([[REQUEST, { holds: number, parts: parts.map(([, drafts]) => ({ drafts })) }]]),
+    parts: new Map([
+      [
+        REQUEST,
+        { paid_work_open: false, holds: number, parts: parts.map(([, drafts]) => ({ drafts })) },
+      ],
+    ]),
     drafts: new Map(drafts.map((draft) => [draft.id, draft])),
   });
 }

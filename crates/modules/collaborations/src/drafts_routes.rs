@@ -10,8 +10,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, LimitClass, PathId, PathIds, Problem, SignedRequest, limited, organisation_query,
-    parse_hex,
+    AppState, LimitClass, PaidPart, PartStage, PathId, PathIds, Problem, SignedRequest, limited,
+    organisation_query, parse_hex,
 };
 use ws_protocol::ContentId;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
@@ -20,8 +20,9 @@ use ws_protocol::story::{MentionOpening, SignedStory};
 use ws_protocol::terms::PartKind;
 
 use crate::answers::{self, Answer};
-use crate::drafts::{self, Draft, Parts, Whole};
+use crate::drafts::{self, Draft, PartNow, Whole};
 use crate::error::{Code, Failure, unverified};
+use crate::prices;
 use crate::routes::ORGANISATION;
 use crate::submitted::Submitted;
 use crate::terms_routes::{malformed, parse_note, request_id};
@@ -39,6 +40,10 @@ pub(crate) fn with_body() -> OpenApiRouter<AppState> {
         .routes(limited(
             LimitClass::InvitationWrite,
             routes!(ask_for_draft_changes),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(take_back_part_money),
         ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
 }
@@ -130,16 +135,65 @@ pub struct CollaborationChangesInput {
     pub note: String,
 }
 
+/// The body of `POST /collaborations/requests/{id}/parts/return`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CollaborationReturnInput {
+    /// The number of the version of the terms that holds.
+    pub number: u32,
+    /// Which part of it, from 0. The caller pays for it.
+    pub part: usize,
+}
+
+/// Where the money for a part is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CollaborationMoney {
+    /// Nobody paid yet.
+    NotPaid,
+    /// It waits until the part was live for seven days.
+    Paid,
+    /// As `paid`, but the bank of whoever paid asks for the money. Until it has
+    /// decided, the part takes no new draft and nobody publishes one.
+    Disputed,
+    /// The part is done, and the money goes to the side that delivered it. What
+    /// has not left for the bank of that side yet waits while the bank of whoever
+    /// paid asks for it.
+    Released,
+    /// It went back to the side that paid, or is about to. The part is over.
+    Returned,
+}
+
+impl From<Option<PaidPart>> for CollaborationMoney {
+    fn from(paid: Option<PaidPart>) -> Self {
+        let Some(paid) = paid else {
+            return Self::NotPaid;
+        };
+        match paid.stage {
+            PartStage::Waits | PartStage::Live if paid.is_disputed => Self::Disputed,
+            PartStage::Waits | PartStage::Live => Self::Paid,
+            PartStage::Done => Self::Released,
+            PartStage::Back => Self::Returned,
+        }
+    }
+}
+
 /// Where a part stands.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct CollaborationPart {
     /// Its drafts, the newest first.
     pub drafts: Vec<CollaborationDraft>,
+    /// Where its money is. Null for a part without a price.
+    pub money: Option<CollaborationMoney>,
 }
 
 /// Where the parts of the terms that hold stand.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct CollaborationParts {
+    /// Whether the hub takes terms with a price now.
+    pub paid_work_open: bool,
+    /// The commission that the hub would write into a new version with a price
+    /// now, in hundredths of a percent. Null while it takes none.
+    pub commission: Option<u16>,
     /// The number of the version that holds. Null while there is none.
     pub holds: Option<u32>,
     /// Its parts in their order, whose words are in the terms. Without drafts
@@ -232,21 +286,29 @@ pub(crate) fn draft_view(draft: Draft) -> CollaborationDraft {
     }
 }
 
-fn view(parts: Option<Parts>) -> CollaborationParts {
-    let holds = parts.as_ref().map(|parts| parts.number);
-    let parts = parts.into_iter().flat_map(|parts| parts.drafts);
-    let part = |drafts: Vec<Draft>| CollaborationPart {
-        drafts: drafts.into_iter().map(draft_view).collect(),
+/// The parts of `request` as the caller of `signed` reads them.
+async fn read(
+    state: &AppState,
+    signed: &SignedRequest,
+    request: &[u8; 16],
+) -> Result<Json<CollaborationParts>, Failure> {
+    let now = drafts::read(state, signed, request).await?;
+    let part = |part: PartNow| CollaborationPart {
+        drafts: part.drafts.into_iter().map(draft_view).collect(),
+        money: part.money.map(CollaborationMoney::from),
     };
-    CollaborationParts {
-        holds,
-        parts: parts.map(part).collect(),
-    }
+    Ok(Json(CollaborationParts {
+        paid_work_open: now.commission.is_some(),
+        commission: now.commission,
+        holds: now.holds,
+        parts: now.parts.into_iter().map(part).collect(),
+    }))
 }
 
 /// Where the parts of a request stand.
 ///
-/// The drafts of the terms that hold, for the two sides alone.
+/// The drafts of the terms that hold and where the money for each part is, for
+/// the two sides alone.
 #[utoipa::path(
     get,
     path = "/requests/{id}/parts",
@@ -272,8 +334,7 @@ async fn read_collaboration_parts(
 ) -> Result<Json<CollaborationParts>, Failure> {
     let request = request_id(path)?;
     organisation_query::<Code>(&signed)?;
-    let parts = drafts::read(&state, &signed, &request).await?;
-    Ok(Json(view(parts)))
+    read(&state, &signed, &request).await
 }
 
 /// The ids of a request and of a draft of it.
@@ -342,7 +403,7 @@ async fn read_collaboration_draft(
         (status = 401, description = "The signature of the request is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`wrong_account`: the draft names another account than the side that submits it. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`request_not_found`, `organisation_not_found`. `part_not_found`: the caller delivers no such part by the terms that hold.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `part_disputed`: the bank of whoever paid asks for the money for this part. `part_not_paid`: the part has a price, and its money is not there. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`, `post_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`not_reachable`, `last_day_passed`. `missing_partnership_label`: the part has a price, and the draft lacks the paid-partnership label. `video_too_long`: the video of a story plays for more than 60 seconds. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
@@ -383,8 +444,7 @@ async fn submit_collaboration_draft(
     } else {
         StatusCode::OK
     };
-    let parts = drafts::read(&state, &signed, &request).await?;
-    Ok((status, Json(view(parts))))
+    Ok((status, read(&state, &signed, &request).await?))
 }
 
 /// Approve a draft.
@@ -421,8 +481,7 @@ async fn approve_collaboration_draft(
     let (request, draft) = ids(path)?;
     organisation_query::<Code>(&signed)?;
     answers::answer(&state, &signed, &request, &draft, None).await?;
-    let parts = drafts::read(&state, &signed, &request).await?;
-    Ok(Json(view(parts)))
+    read(&state, &signed, &request).await
 }
 
 /// Ask for changes to a draft.
@@ -466,6 +525,43 @@ async fn ask_for_draft_changes(
         return Err(Failure::refuse(Code::InvalidNote, detail));
     }
     answers::answer(&state, &signed, &request, &draft, Some(&note)).await?;
-    let parts = drafts::read(&state, &signed, &request).await?;
-    Ok(Json(view(parts)))
+    read(&state, &signed, &request).await
+}
+
+/// Take back the money for a part that did not come.
+///
+/// The side that pays does it from the day after the last day of the part,
+/// unless a draft waits for its answer or was approved in the last 3 days. The
+/// part is over then. A repeat changes nothing.
+#[utoipa::path(
+    post,
+    path = "/requests/{id}/parts/return",
+    tag = "collaborations",
+    params(
+        ("id" = String, Path, description = "The request, 32 lowercase hex digits. It was accepted."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
+    ),
+    request_body = CollaborationReturnInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The money goes back. The parts as they stand now.", body = CollaborationParts),
+        (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`request_not_found`, `organisation_not_found`. `part_not_found`: the caller pays for no such part by the terms that hold.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`terms_changed`: another version holds. `part_open`: the part can still come. `part_live`.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn take_back_part_money(
+    State(state): State<AppState>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Json<CollaborationParts>, Failure> {
+    let request = request_id(path)?;
+    organisation_query::<Code>(&signed)?;
+    let input: CollaborationReturnInput = serde_json::from_slice(signed.body())
+        .map_err(|_| malformed("The body is a JSON object with number and part."))?;
+    prices::take_back(&state, &signed, &request, (input.number, input.part)).await?;
+    read(&state, &signed, &request).await
 }

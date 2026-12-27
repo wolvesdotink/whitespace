@@ -724,10 +724,7 @@ pub(crate) async fn publish(
             DraftStanding::NoDraft => None,
             DraftStanding::Approved(received) => Some((drafts, received)),
             DraftStanding::NotApproved => {
-                return Err(Failure::refuse(
-                    Code::DraftNotApproved,
-                    "The other side of the collaboration has not approved this draft.",
-                ));
+                return Err(draft_not_approved());
             }
         },
     };
@@ -950,7 +947,10 @@ pub(crate) async fn publish(
         .execute(&mut *tx)
         .await?;
     if let Some((drafts, _)) = approved {
-        drafts.draft_went_live(&mut tx, &post_id, now).await?;
+        let live = drafts.draft_goes_live(state, &mut tx, &post_id, now);
+        if !live.await? {
+            return Err(draft_not_approved());
+        }
     }
     if let Some(limit) = limit {
         state
@@ -1144,6 +1144,13 @@ fn decide(
             Err(failure) => Decision::Refuse(failure),
         },
     }
+}
+
+fn draft_not_approved() -> Failure {
+    Failure::refuse(
+        Code::DraftNotApproved,
+        "The other side of the collaboration has not approved this draft, or the money for its part is not there.",
+    )
 }
 
 fn account_deleted() -> Failure {

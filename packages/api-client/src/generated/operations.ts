@@ -155,6 +155,14 @@ export const operationTable = {
       }
     }
   },
+  "/collaborations/requests/{id}/parts/return": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/collaborations/requests/{id}/signatures": {
     "post": {
       "signed": true,

@@ -17,9 +17,10 @@ use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use tracing::warn;
 use uuid::Uuid;
 use ws_core::{
-    AppState, BalanceTransaction, BalanceTransactionKind, BasisPoints, Charge, Dispute,
-    LookupError, Money, Payout, PayoutStatus, ProviderError, Refund, SupportReceived,
-    SupportWentBack, Transfer, WebhookEventId, hex, loggable_database_error, publish,
+    AppState, BalanceTransaction, BalanceTransactionKind, BasisPoints, Charge, CollaborationChange,
+    CollaborationChanged, Dispute, LookupError, Money, Payout, PayoutStatus, ProviderError, Refund,
+    SupportReceived, SupportWentBack, Transfer, WebhookEventId, hex, loggable_database_error,
+    publish,
 };
 use ws_protocol::{AccountId, UnixTime};
 
@@ -266,7 +267,7 @@ pub(crate) async fn enter(
         part.is_off = is_off;
     }
     let entered = book.entries.len();
-    let (was_charged, had_gone) = (book.is_charged(), book.has_gone_back());
+    let (was_charged, had_gone) = (book.is_charged(), book.is_returned());
     let before = is_again.then(|| book.state());
     let rate = match &book.part {
         Some(part) => BasisPoints::new(part.commission_rate)
@@ -288,12 +289,20 @@ pub(crate) async fn enter(
         let end = "UPDATE payments.parts SET ended = true WHERE payment = $1";
         sqlx::query(end).bind(id).execute(&mut *tx).await?;
     }
-    let is_support = book.part.is_none();
-    if is_support && book.is_charged() && !was_charged && !book.give_back {
-        tell_recipients(&mut tx, service, id, &book).await?;
+    let is_part = book.part.is_some();
+    if book.is_charged() && !was_charged && !book.give_back {
+        if is_part {
+            tell_of_part(&mut tx, id, CollaborationChange::PartPaid).await?;
+        } else {
+            tell_recipients(&mut tx, service, id, &book).await?;
+        }
     }
-    if is_support && book.has_gone_back() && !had_gone {
-        tell_of_return(&mut tx, service, id, &book).await?;
+    if book.is_returned() && !had_gone {
+        if is_part {
+            tell_of_part(&mut tx, id, CollaborationChange::PartReturned).await?;
+        } else {
+            tell_of_return(&mut tx, service, id, &book).await?;
+        }
     }
     tx.commit().await?;
     if let Some(why) = book.staff {
@@ -362,6 +371,37 @@ async fn tell_of_return(
             is_giver,
         };
         let told = publish(tx, &went_back).await;
+        told.map_err(|_| Error::Internal("publishing an event failed"))?;
+    }
+    Ok(())
+}
+
+/// Publishes what became of the payment `id` for a part: to whoever delivers it
+/// that it is paid, and to both sides that the money went back. Whoever delivers
+/// does not hear of a charge that went straight back, since the part was never
+/// paid for them.
+async fn tell_of_part(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    change: CollaborationChange,
+) -> Result<(), Error> {
+    let sides: Vec<(String, String)> = sqlx::query_as(
+        "SELECT encode(request, 'hex'), encode(account, 'hex') \
+         FROM payments.parts JOIN payments.payments p ON p.id = payment \
+         JOIN payments.payees y ON y.payee = p.payee AND NOT ended OR y.payee = giver AND $2 \
+         WHERE p.id = $1 AND account IS NOT NULL ORDER BY y.payee",
+    )
+    .bind(id)
+    .bind(change == CollaborationChange::PartReturned)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (request, account) in sides {
+        let changed = CollaborationChanged {
+            request,
+            account,
+            change,
+        };
+        let told = publish(tx, &changed).await;
         told.map_err(|_| Error::Internal("publishing an event failed"))?;
     }
     Ok(())
@@ -681,8 +721,14 @@ pub(crate) async fn save(
     )
     .bind(Json(&book.intents))
     .bind(id)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
+    if let Some(part) = &book.part {
+        let part_of = "UPDATE payments.parts SET stage = $2::jsonb #>> '{}', live_at = $3 \
+                       WHERE payment = $1";
+        let part_of = sqlx::query(part_of).bind(id).bind(Json(part.stage));
+        part_of.bind(part.live_at).execute(conn).await?;
+    }
     Ok(())
 }
 

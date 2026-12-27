@@ -262,7 +262,7 @@ What is in a member's account at the provider already goes to their bank as alwa
 
 ## A part of a collaboration
 
-An organisation pays for a part of terms that two sides signed, and the money waits on the platform's balance until the part is done ([decision 0011](../../../docs/decisions/0011-collaborations.md), sections 4 to 8). The charge, the release and the return are built. The collaborations module holds the terms, and gives the money back when both sides sign a paid part away. **Nothing says yet that a part is live or done.** So no hub may take any: `POST /payments/parts` answers `paid_work_closed` without `PaidWorkOpen` in the `AppState`, which no hub installs.
+An organisation pays for a part of terms that two sides signed, and the money waits on the platform's balance until the part is done ([decision 0011](../../../docs/decisions/0011-collaborations.md), sections 4 to 8). The collaborations module holds the terms, says when a part went live, and gives the money back when it is over without that. **Neither side can object yet, and a paid part does not make the project public.** So no hub may take any: `POST /payments/parts` answers `paid_work_closed` without `PaidWorkOpen` in the `AppState`, which no hub installs.
 
 **What the module knows of the terms** it asks through `ws_core::AgreedParts`: who delivers, the price, the commission and a key that names the part, the same in each version of the terms. The client names the version and the place of the part in it, so nobody pays another price than the one they read. Rejected: the collaborations module calls this one. The hub stores a payment, asks the provider outside a transaction and stores the session, and that order would then stand in two modules.
 
@@ -277,17 +277,19 @@ An organisation pays for a part of terms that two sides signed, and the money wa
 | `stage` | The money | Goes back by itself |
 |---|---|---|
 | `waits` | Waits. Nothing is public | On day 62, and at once if the account of whoever delivers is deleted |
-| `live` | Waits for the days in which a side can object, and for staff | On day 83 |
+| `live` | Waits seven days, in which a side can object. Then the part is `done` | - |
 | `done` | Goes out by the rules of every transfer and payout, not before the seventh day | If the account at the provider cannot receive it: at once if the hub's account is deleted, otherwise on day 83 |
 | `back` | Goes back, also when somebody pays only after this | - |
 
-`live` is refused without money that is there and that nobody asks back, so the collaborations module publishes nothing that nobody paid for. `done` comes after `live`, and nothing leads out of `done` or `back`. A dispute or a refund that is under way comes first, and the stage holds after it. `part_step` looks at each waiting payment every hour. Rejected: the collaborations module counts these days. A step there that stands still would then keep money past the 90 days of the provider.
+`live` is refused without money that is there and that nobody asks back, so the collaborations module publishes nothing that nobody paid for. `done` comes after `live`, and nothing leads out of `done` or `back`. A dispute or a refund that is under way comes first, and the stage holds after it. `part_step` looks at each waiting payment every hour. Rejected: the collaborations module counts these days. A step there that stands still would then keep money past the 90 days of the provider, and it forgets the drafts of a deleted account, whose live part has to be paid.
 
 A live part pays out although the account of whoever delivers was deleted, because the work is done. Their account at the provider stays. If it cannot receive the transfer, the payer gets the money back. If only the payout to the bank fails, staff see the case. Rejected: giving that back by itself, because a bank can return a payout that the next day would go through.
 
 **`cannot_receive`** is one answer for a side that is closed, an organisation on either side whose page is not public, a block between the two and a recipient who cannot receive now. All of these count until the hub hears of the charge. A paid part runs on.
 
 **A charge asks again.** A page stays open for 35 minutes. So when the hub first hears of a charge for a part, it asks `AgreedParts` what the part costs now and who delivers it, whatever version holds, and everything that `cannot_receive` stands for. If any of it differs from what the page asked, the charge goes back whole and the part can be paid again. The platform bears the fee. Without `Agreements` the first charge is an error: the webhook answers `send_again` and the worker tries again, so nobody works for money that goes back. So the worker needs them too. Rejected: keeping it as for support, where nobody works for it.
+
+**Who is told.** In the transaction that enters it the module publishes `collaborations.changed` (`ws_core::CollaborationChanged`): to whoever delivers that the part is paid, and to both sides that the refund or the lost dispute is in the ledger. Nobody hears of a dispute that took only some of the money of a live part, which goes on. A charge that goes straight back reaches only the side that paid. Rejected: an event of its own, since the notification leads to the request like every other one of the two sides; and telling them when the hub decides on a refund, which the provider can refuse.
 
 **Limits.** A part costs 10 to 2000 euros. The daily caps on support do not count, since two signatures stand behind the price. One payer can have 10,000 euros in parts that are neither done nor back, with their open pages. A payment that never got a page counts for 35 minutes. A part whose money goes back costs the platform the provider's fee, and this bounds what one payer can cost at once. Above it they read `parts_limit_reached`.
 

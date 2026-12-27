@@ -18,7 +18,7 @@ use ws_core::{
 use ws_crypto::{SignatureAlgorithm, SigningKey, SymmetricKey};
 use ws_protocol::post::{Block, Post, SignedPost, TextBlock};
 use ws_protocol::story::{MentionOpening, SignedStory, Story, StoryContent};
-use ws_protocol::terms::{Payment, Side, Terms, TermsSignature};
+use ws_protocol::terms::{Side, Terms, TermsSignature};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
 /// The hub clock when a test starts, and its day.
@@ -501,29 +501,6 @@ impl Table {
         for who in [1, 2] {
             self.sign(who, number).await.assert_status(StatusCode::OK);
         }
-    }
-
-    /// The same with a price for each part, which the second side pays. The hub
-    /// takes prices only where an organisation pays, so they go into the stored
-    /// version once both signed it.
-    pub async fn agree_on_prices(&self, body: Value) {
-        let number = u32::try_from(body["number"].as_u64().unwrap()).unwrap();
-        self.agree_on(body).await;
-        let mut fields = terms_of(&self.read(1).await.body, number).fields().clone();
-        for part in &mut fields.parts {
-            part.price = Some(50_000);
-        }
-        fields.payment = Some(Payment {
-            payer: Side::Second,
-            commission_rate: 500,
-        });
-        let terms = Terms::new(fields).unwrap();
-        sqlx::query("UPDATE collaborations.terms SET terms = $1 WHERE number = $2")
-            .bind(terms.as_bytes())
-            .bind(i32::try_from(number).unwrap())
-            .execute(&self.site.pool)
-            .await
-            .unwrap();
     }
 
     pub async fn submit(&self, who: u8, (number, part): (u32, u32), post: &[u8]) -> Reply {

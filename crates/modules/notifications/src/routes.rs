@@ -355,6 +355,19 @@ pub enum About {
         /// The request's id, 32 lowercase hex digits.
         request: String,
     },
+    /// The money for a part that the caller delivers is there, so they can
+    /// begin. One notification for the request. Where the money of each part is
+    /// stands in `GET /collaborations/requests/{id}/parts`.
+    PartPaid {
+        /// The request's id, 32 lowercase hex digits.
+        request: String,
+    },
+    /// The money for a part went back to the side that pays, and the hub does
+    /// not say why. One notification for the request.
+    PartReturned {
+        /// The request's id, 32 lowercase hex digits.
+        request: String,
+    },
     /// An organisation added the caller to the message thread of a request, and
     /// the caller hides being its member. So they belong to the thread only once
     /// they say so at
@@ -563,6 +576,12 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::DraftAnswerDue(request) => About::DraftAnswerDue {
             request: hex(&request),
         },
+        Subject::PartPaid(request) => About::PartPaid {
+            request: hex(&request),
+        },
+        Subject::PartReturned(request) => About::PartReturned {
+            request: hex(&request),
+        },
         Subject::ThreadOffered(request) => About::ThreadOffered {
             request: hex(&request),
             organisation: (known.offered.iter())
@@ -628,10 +647,10 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `project_owned`, `project_announced`, `key_shared`,
 /// `collaboration_requested`, `collaboration_accepted`, `terms_written`,
 /// `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
-/// `draft_answer_due`, `support_received`, `support_given_back`,
+/// `draft_answer_due`, `part_paid`, `part_returned`, `support_received`, `support_given_back`,
 /// `support_taken_back`, `monthly_charge_failed`, `monthly_ended`,
 /// `monthly_terms_changed` and `monthly_commission_changed`.
-/// Those from `comment_not_published` to `draft_answer_due` are left out while the
+/// Those from `comment_not_published` to `part_returned` are left out while the
 /// comments, the mention, the follow, the invitation, the ownership, the announcement, the
 /// role or the request do not stand, a mention, a follow, an invitation and a request that
 /// waits for an answer also while a block stands between the caller and the

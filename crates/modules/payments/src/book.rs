@@ -50,7 +50,11 @@ pub(crate) const GIVE_UP: i64 = 60 * 24 * 60 * 60 - TRANSFER_DELAY;
 /// charge.
 const PART_LIVE_BY: i64 = 62 * 24 * 60 * 60 - TRANSFER_DELAY;
 
-/// The same for any part, whatever staff have yet to decide: 83 days after the
+/// For how many seconds after a part went live its money waits for an objection.
+const OBJECT_FOR: i64 = 7 * 24 * 60 * 60;
+
+/// How many seconds after its transfer was due the money of a part goes back
+/// that is done and that the recipient still cannot receive: 83 days after the
 /// charge. That leaves the refund a week of the 90 days.
 pub(crate) const PART_GIVE_UP: i64 = 83 * 24 * 60 * 60 - TRANSFER_DELAY;
 
@@ -208,7 +212,9 @@ pub(crate) struct Part {
     /// the charge, see [`off`](crate::parts::off).
     #[serde(skip)]
     pub(crate) is_off: bool,
-    stage: PartStage,
+    pub(crate) stage: PartStage,
+    /// When it went live.
+    pub(crate) live_at: Option<i64>,
 }
 
 /// One payment with everything the hub knows about it.
@@ -546,6 +552,9 @@ impl Book {
         };
         if can {
             part.stage = to;
+            if to == Live {
+                part.live_at.get_or_insert(now);
+            }
             if self.is_charged() {
                 self.settle(now);
             }
@@ -554,6 +563,33 @@ impl Book {
             }
         }
         can
+    }
+
+    /// Lets the money of a part go once its days to object are over, or gives it
+    /// back by the rules of [`return_part`](Self::return_part).
+    pub(crate) fn look_at_part(&mut self, now: i64) {
+        let live = self.part.as_ref();
+        let live = live.filter(|part| part.stage == PartStage::Live);
+        let since = live.and_then(|part| part.live_at);
+        if since.is_some_and(|at| now.saturating_sub(at) >= OBJECT_FOR) {
+            self.move_part(PartStage::Done, now);
+        }
+        self.return_part(now);
+    }
+
+    /// Where the part is for its two sides, and whether the giver's bank asks for
+    /// its money. They read that it went back or is about to, and never why. One
+    /// that went live is not over while a dispute that is lost in part leaves the
+    /// recipient something.
+    pub(crate) fn part_stage(&self) -> Option<(PartStage, bool)> {
+        let stage = self.part.as_ref().map(|part| part.stage)?;
+        let has_rest =
+            stage != PartStage::Waits && self.lost_part().is_some() && self.entitled() > 0;
+        let is_over = self.give_back || self.has_gone_back() && !has_rest;
+        let stage = if is_over { PartStage::Back } else { stage };
+        let waits = matches!(stage, PartStage::Waits | PartStage::Live);
+        let is_disputed = waits && self.supporter_state() == SupportState::Disputed;
+        Some((stage, is_disputed))
     }
 
     /// Gives the money of a part back if the part is over without a transfer.
@@ -571,7 +607,6 @@ impl Book {
             PartStage::Back => BackReason::Operator,
             PartStage::Waits if has_left => BackReason::AccountDeleted,
             PartStage::Waits if waited >= PART_LIVE_BY => BackReason::NotReceived,
-            PartStage::Live if waited >= PART_GIVE_UP => BackReason::NotReceived,
             PartStage::Done if is_refused && (has_left || waited >= PART_GIVE_UP) => {
                 BackReason::NotReceived
             }
@@ -1172,6 +1207,13 @@ impl Book {
     /// supporter.
     pub(crate) fn has_gone_back(&self) -> bool {
         self.is_lost() || self.any(|e| e.kind == Kind::Refund)
+    }
+
+    /// As [`has_gone_back`](Self::has_gone_back), but of a part only if it is
+    /// over: a live one goes on with what a dispute left of its money.
+    pub(crate) fn is_returned(&self) -> bool {
+        let stage = self.part_stage();
+        self.has_gone_back() && stage.is_none_or(|(stage, _)| stage == PartStage::Back)
     }
 
     fn is_lost(&self) -> bool {

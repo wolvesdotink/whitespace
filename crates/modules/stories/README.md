@@ -70,7 +70,7 @@ Every refusal is a problem detail with a `code`.
 | `media_not_scanned` | 409 | The hub holds no pixel size for the image or the poster, which was delisted or not scanned yet, or has not finished with the video |
 | `story_deleted` | 409 | The story id was deleted and is never published again |
 | `page_not_public` | 409 | The story names an organisation the caller may publish for, whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
-| `draft_not_approved` | 409 | The other side of the collaboration did not approve `draft`, or the story shows something else than it. Or the story is a draft itself |
+| `draft_not_approved` | 409 | The other side of the collaboration did not approve `draft`, or the story shows something else than it, or the money for its part is not there. Or the story is a draft itself |
 | `mention_refused` | 409 | The story cannot mention this account: the story's own, no person with an open account, one that is not in the private project the story is for, or one in a block with the story's account or with the member who asks. The answer does not say which |
 | `unsupported_block` | 422 | The story's block is one this version cannot show, or a video while `WS_API_VIDEO_STORIES` is `off` |
 | `not_yet_valid` | 422 | The story's created at is more than 300 seconds after the hub clock |

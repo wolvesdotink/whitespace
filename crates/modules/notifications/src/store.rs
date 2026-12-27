@@ -65,6 +65,11 @@ const DRAFT_APPROVED: &str = "draft_approved";
 const CHANGES_ASKED: &str = "draft_changes_asked";
 const ANSWER_DUE: &str = "draft_answer_due";
 
+/// The kinds of the money for the parts of a request. One request makes one of
+/// each.
+const PART_PAID: &str = "part_paid";
+const PART_RETURNED: &str = "part_returned";
+
 /// The kinds that owners of an organisation read while they own it. None may
 /// go unread, since its money depends on it, and each organisation makes one of
 /// each.
@@ -73,7 +78,7 @@ const LOGIN_OPEN: &str = "organisation_login_open";
 
 /// The kinds under the bound for decisions that a list leaves out once what
 /// they say has ended.
-const ENDING: [&str; 11] = [
+const ENDING: [&str; 13] = [
     ANNOUNCED,
     KEY_SHARED,
     ACCEPTED,
@@ -83,6 +88,8 @@ const ENDING: [&str; 11] = [
     DRAFT_APPROVED,
     CHANGES_ASKED,
     ANSWER_DUE,
+    PART_PAID,
+    PART_RETURNED,
     PAYOUT_FAILED,
     LOGIN_OPEN,
 ];
@@ -201,6 +208,11 @@ pub(crate) enum Subject {
     DraftChangesAsked([u8; 16]),
     /// A draft for the request with this id waits, and silence is a yes tomorrow.
     DraftAnswerDue([u8; 16]),
+    /// The money for a part that the account delivers for the request with this
+    /// id is there.
+    PartPaid([u8; 16]),
+    /// The money for a part of the request with this id went back.
+    PartReturned([u8; 16]),
     /// An organisation added the account, who hides being its member, to the
     /// message thread of the request with this id.
     ThreadOffered([u8; 16]),
@@ -258,6 +270,8 @@ impl Subject {
             Self::DraftApproved(_) => DRAFT_APPROVED,
             Self::DraftChangesAsked(_) => CHANGES_ASKED,
             Self::DraftAnswerDue(_) => ANSWER_DUE,
+            Self::PartPaid(_) => PART_PAID,
+            Self::PartReturned(_) => PART_RETURNED,
             Self::ThreadOffered(_) => "thread_offered",
             Self::WebsiteUnproven(_) => "website_unproven",
             Self::VerificationEnded(_) => "verification_ended",
@@ -306,6 +320,8 @@ impl Subject {
             | Self::DraftApproved(id)
             | Self::DraftChangesAsked(id)
             | Self::DraftAnswerDue(id)
+            | Self::PartPaid(id)
+            | Self::PartReturned(id)
             | Self::ThreadOffered(id)
             | Self::WebsiteUnproven(id)
             | Self::VerificationEnded(id) => id,
@@ -363,6 +379,8 @@ impl Subject {
             DRAFT_APPROVED => Self::DraftApproved,
             CHANGES_ASKED => Self::DraftChangesAsked,
             ANSWER_DUE => Self::DraftAnswerDue,
+            PART_PAID => Self::PartPaid,
+            PART_RETURNED => Self::PartReturned,
             "thread_offered" => Self::ThreadOffered,
             "website_unproven" => Self::WebsiteUnproven,
             "verification_ended" => Self::VerificationEnded,
@@ -489,6 +507,7 @@ async fn add_on(
                           'organisation_login_open', 'terms_written',
                           'terms_signed', 'draft_submitted', 'draft_approved',
                           'draft_changes_asked', 'draft_answer_due', 'thread_offered',
+                          'part_paid', 'part_returned',
                           'website_unproven', 'verification_ended')
              AND n.made_at < $5",
     )

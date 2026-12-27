@@ -314,11 +314,34 @@ export interface paths {
         };
         /**
          * Where the parts of a request stand.
-         * @description The drafts of the terms that hold, for the two sides alone.
+         * @description The drafts of the terms that hold and where the money for each part is, for
+         *     the two sides alone.
          */
         get: operations["read_collaboration_parts"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/requests/{id}/parts/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take back the money for a part that did not come.
+         * @description The side that pays does it from the day after the last day of the part,
+         *     unless a draft waits for its answer or was approved in the last 3 days. The
+         *     part is over then. A repeat changes nothing.
+         */
+        post: operations["take_back_part_money"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3216,10 +3239,10 @@ export interface paths {
          *     `project_owned`, `project_announced`, `key_shared`,
          *     `collaboration_requested`, `collaboration_accepted`, `terms_written`,
          *     `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
-         *     `draft_answer_due`, `support_received`, `support_given_back`,
+         *     `draft_answer_due`, `part_paid`, `part_returned`, `support_received`, `support_given_back`,
          *     `support_taken_back`, `monthly_charge_failed`, `monthly_ended`,
          *     `monthly_terms_changed` and `monthly_commission_changed`.
-         *     Those from `comment_not_published` to `draft_answer_due` are left out while the
+         *     Those from `comment_not_published` to `part_returned` are left out while the
          *     comments, the mention, the follow, the invitation, the ownership, the announcement, the
          *     role or the request do not stand, a mention, a follow, an invitation and a request that
          *     waits for an answer also while a block stands between the caller and the
@@ -6381,6 +6404,16 @@ export interface components {
             request: string;
         } | {
             /** @enum {string} */
+            kind: "part_paid";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
+            kind: "part_returned";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
             kind: "thread_offered";
             /**
              * @description The organisation's id, 32 lowercase hex digits. Absent in the account
@@ -7262,10 +7295,16 @@ export interface components {
              */
             story?: string | null;
         };
+        /**
+         * @description Where the money for a part is.
+         * @enum {string}
+         */
+        CollaborationMoney: "not_paid" | "paid" | "disputed" | "released" | "returned";
         /** @description Where a part stands. */
         CollaborationPart: {
             /** @description Its drafts, the newest first. */
             drafts: components["schemas"]["CollaborationDraft"][];
+            money?: components["schemas"]["CollaborationMoney"] | null;
         };
         /** @description One part of the terms. */
         CollaborationPartInput: {
@@ -7299,9 +7338,17 @@ export interface components {
         CollaborationParts: {
             /**
              * Format: int32
+             * @description The commission that the hub would write into a new version with a price
+             *     now, in hundredths of a percent. Null while it takes none.
+             */
+            commission?: number | null;
+            /**
+             * Format: int32
              * @description The number of the version that holds. Null while there is none.
              */
             holds?: number | null;
+            /** @description Whether the hub takes terms with a price now. */
+            paid_work_open: boolean;
             /**
              * @description Its parts in their order, whose words are in the terms. Without drafts
              *     after a moderator removed the request.
@@ -7376,6 +7423,16 @@ export interface components {
             next_cursor?: string | null;
             /** @description The requests. */
             requests: components["schemas"]["CollaborationRequest"][];
+        };
+        /** @description The body of `POST /collaborations/requests/{id}/parts/return`. */
+        CollaborationReturnInput: {
+            /**
+             * Format: int32
+             * @description The number of the version of the terms that holds.
+             */
+            number: number;
+            /** @description Which part of it, from 0. The caller pays for it. */
+            part: number;
         };
         /**
          * @description One of the two sides of a request, as in the terms.
@@ -14430,7 +14487,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status. */
+            /** @description `terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `part_disputed`: the bank of whoever paid asks for the money for this part. `part_not_paid`: the part has a price, and its money is not there. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -14744,6 +14801,75 @@ export interface operations {
             };
         };
     };
+    take_back_part_money: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationReturnInput"];
+            };
+        };
+        responses: {
+            /** @description The money goes back. The parts as they stand now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationParts"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. `part_not_found`: the caller pays for no such part by the terms that hold. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `terms_changed`: another version holds. `part_open`: the part can still come. `part_live`. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     sign_collaboration_terms: {
         parameters: {
             query?: {
@@ -14939,7 +15065,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `terms_changed`, `version_limit_reached`, `request_removed`, `page_not_public`, `price_fixed`: a part that is paid or has a draft has another price. */
+            /** @description `terms_changed`, `version_limit_reached`, `request_removed`, `page_not_public`, `price_fixed`: a part that is paid or has a draft has another price, or one that somebody paid or drafted before comes back with a price. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

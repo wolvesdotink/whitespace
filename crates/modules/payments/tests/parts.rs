@@ -10,10 +10,10 @@ use uuid::Uuid;
 use ws_core::PartStage::{self, Back, Done, Live, Waits};
 use ws_core::payment_double::Fault;
 use ws_core::{
-    AccountStatus, AppState, BalanceOwner, DisputeStatus, PaymentProvider, PayoutStatus,
+    AccountStatus, AppState, BalanceOwner, DisputeStatus, PartMoney, PaymentProvider, PayoutStatus,
     begin_write,
 };
-use ws_payments::{Seen, move_part, needs_staff, payout_step, reconcile_step};
+use ws_payments::{PartPayments, Seen, move_part, needs_staff, payout_step, reconcile_step};
 
 const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
@@ -55,6 +55,21 @@ async fn to(site: &Site, payment: &Paid, stage: PartStage, after: u64) -> bool {
     moved.unwrap()
 }
 
+/// Where the paid parts of the request are, as the collaborations module reads
+/// them.
+async fn read(site: &Site, payment: &Paid) -> Vec<PartStage> {
+    let mut conn = site.pool.acquire().await.unwrap();
+    let paid = PartPayments.paid(&mut conn, payment.id.as_bytes()).await;
+    paid.unwrap().into_iter().map(|part| part.stage).collect()
+}
+
+/// Whether both sides read that the payer's bank asks for the money.
+async fn is_disputed(site: &Site, payment: &Paid) -> bool {
+    let mut conn = site.pool.acquire().await.unwrap();
+    let paid = PartPayments.paid(&mut conn, payment.id.as_bytes()).await;
+    paid.unwrap().iter().any(|part| part.is_disputed)
+}
+
 /// Whether the provider gave the money back.
 async fn is_back(site: &Site, payment: &Paid) -> bool {
     let refunds = site.provider.list_refunds(0).await.unwrap();
@@ -88,8 +103,16 @@ async fn a_part_waits_through_a_dispute_that_is_won_and_ends_with_one_that_is_lo
         let id = site.provider.open_dispute(&payment.charge, 1000, 1500);
         let id = id.unwrap();
         dispute(&site, &id, DAY).await;
+        assert!(is_disputed(&site, &payment).await);
         site.provider.end_dispute(&id, end.clone()).unwrap();
         dispute(&site, &id, 2 * DAY).await;
+        assert!(!is_disputed(&site, &payment).await);
+        let now = if end == DisputeStatus::Won {
+            Waits
+        } else {
+            Back
+        };
+        assert_eq!(read(&site, &payment).await, [now]);
         site.work(60 * DAY).await;
         assert_eq!(site.transfers(payment.id).await, [], "{end:?}");
         let waits = if end == DisputeStatus::Won {
@@ -158,10 +181,10 @@ async fn what_is_done_on_the_last_day_leaves_for_the_bank_at_once(pool: PgPool) 
     let site = Site::start(pool).await;
     let payment = part(&site).await;
     assert!(!to(&site, &payment, Done, DAY).await, "nothing is public");
-    for _ in 0..2 {
-        assert!(to(&site, &payment, Live, 60 * DAY).await);
-    }
     let last = 83 * DAY - 1;
+    for after in [last - 7 * DAY + 1, last] {
+        assert!(to(&site, &payment, Live, after).await);
+    }
     site.work(last).await;
     assert_eq!(site.transfers(payment.id).await, []);
     for _ in 0..2 {
@@ -194,14 +217,12 @@ async fn the_money_of_a_part_goes_back_once_its_time_is_over(pool: PgPool) {
     let disabled = AccountStatus::Disabled;
     for (stage, stops, day) in [
         (Waits, "", 62),
-        (Live, "", 83),
         (Done, "the provider refuses the transfer", 83),
         (Done, "the recipient cannot receive", 83),
     ] {
         let payment = part(&site).await;
         for next in [Live, Done] {
-            let is_there = stage == Waits || stage == Live && next == Done;
-            assert!(is_there || to(&site, &payment, next, 10 * DAY).await);
+            assert!(stage == Waits || to(&site, &payment, next, 10 * DAY).await);
         }
         match stops {
             "" => {}
@@ -216,6 +237,7 @@ async fn the_money_of_a_part_goes_back_once_its_time_is_over(pool: PgPool) {
         site.work(10 * DAY).await;
         site.work(day * DAY - 1).await;
         assert!(!is_back(&site, &payment).await, "{stage:?} {stops}");
+        assert_eq!(read(&site, &payment).await, [stage]);
         let told = match stops {
             "the provider refuses the transfer" => vec!["transfer_refused"],
             _ => Vec::new(),
@@ -224,6 +246,7 @@ async fn the_money_of_a_part_goes_back_once_its_time_is_over(pool: PgPool) {
         assert_eq!(staff(&site, &payment, last).await, told, "{stage:?}");
         site.work(day * DAY + HOUR).await;
         assert!(is_back(&site, &payment).await, "{stage:?} {stops}");
+        assert_eq!(read(&site, &payment).await, [Back]);
         assert_eq!(site.transfers(payment.id).await, []);
         assert_eq!(staff(&site, &payment, 90 * DAY).await, [""; 0]);
     }
@@ -249,10 +272,13 @@ async fn a_deleted_account_gets_the_money_of_a_part_that_was_live(pool: PgPool) 
         let at = i64::try_from(common::START + 2 * DAY).unwrap();
         let delete = sqlx::query(delete).bind(at).execute(&site.pool);
         delete.await.unwrap();
-        site.work(8 * DAY).await;
-        assert_eq!(is_back(&site, &payment).await, stage == Waits);
+        // Seven days after it went live nobody can object any more.
+        site.work(8 * DAY - 1).await;
+        let is_over = stage == Waits;
+        assert_eq!(is_back(&site, &payment).await, is_over);
+        let now = if is_over { Back } else { Live };
+        assert_eq!(read(&site, &payment).await, [now]);
         if stage == Live {
-            assert!(to(&site, &payment, Done, 9 * DAY).await);
             match stops {
                 "" => paid += 1,
                 "the account cannot receive" => {
@@ -263,8 +289,8 @@ async fn a_deleted_account_gets_the_money_of_a_part_that_was_live(pool: PgPool) 
                 }
                 _ => site.provider.fail_next(Fault::Refused),
             }
-            for hour in [1, 2] {
-                site.work(9 * DAY + hour * HOUR).await;
+            for hour in 1..=3 {
+                site.work(8 * DAY + hour * HOUR).await;
             }
             assert_eq!(is_back(&site, &payment).await, !stops.is_empty(), "{stops}");
             assert_eq!(pay_out(&site, 80 * DAY).await, paid);
@@ -285,7 +311,9 @@ async fn what_is_decided_about_a_part_holds_after_a_dispute(pool: PgPool) {
         let id = id.unwrap();
         dispute(&site, &id, 8 * DAY).await;
         assert!(!to(&site, &payment, Live, 8 * DAY).await, "it is disputed");
+        assert!(is_disputed(&site, &payment).await);
         assert!(to(&site, &payment, stage, 8 * DAY).await);
+        assert!(!is_disputed(&site, &payment).await, "{stage:?}");
         site.work(9 * DAY).await;
         assert!(!is_back(&site, &payment).await);
         assert_eq!(site.transfers(payment.id).await, []);
@@ -298,6 +326,35 @@ async fn what_is_decided_about_a_part_holds_after_a_dispute(pool: PgPool) {
         );
         assert_eq!(is_back(&site, &payment).await, !goes_out);
         assert!(!to(&site, &payment, Live, 11 * DAY).await);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_payer_who_takes_a_disputed_part_back_gets_the_money_once(pool: PgPool) {
+    let site = Site::start(pool).await;
+    for (end, refunds) in [(DisputeStatus::Won, 1), (DisputeStatus::Lost, 0)] {
+        let payment = part(&site).await;
+        let id = site.provider.open_dispute(&payment.charge, 1000, 1500);
+        let id = id.unwrap();
+        dispute(&site, &id, DAY).await;
+        for _ in 0..2 {
+            assert!(to(&site, &payment, Back, 2 * DAY).await);
+        }
+        site.work(3 * DAY).await;
+        assert_eq!(read(&site, &payment).await, [Back]);
+        assert!(!is_back(&site, &payment).await, "the bank decides first");
+        site.provider.end_dispute(&id, end.clone()).unwrap();
+        dispute(&site, &id, 4 * DAY).await;
+        for hour in 1..=3 {
+            assert!(to(&site, &payment, Back, 4 * DAY + hour * HOUR).await);
+            site.work(4 * DAY + hour * HOUR).await;
+        }
+        let given = site.provider.list_refunds(0).await.unwrap();
+        let given = given.iter().filter(|r| r.charge_id == payment.charge);
+        assert_eq!(given.count(), refunds, "{end:?}");
+        assert_eq!(read(&site, &payment).await, [Back]);
+        assert_eq!(site.transfers(payment.id).await, []);
+        assert_eq!(staff(&site, &payment, 5 * DAY).await, [""; 0], "{end:?}");
     }
 }
 
@@ -319,4 +376,32 @@ async fn staff_hear_of_a_part_that_is_over_after_the_bank_took_some_of_its_money
         "it refunds only a whole charge"
     );
     assert_eq!(site.transfers(payment.id).await, []);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_live_part_goes_on_while_the_bank_leaves_some_of_its_money(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let told = "SELECT count(*) FROM ws_core.events WHERE topic = 'collaborations.changed' \
+                    AND payload ->> 'change' = 'part_returned'";
+    // The recipient has 350 of 1000 after the fee and the commission.
+    for (taken, stages, transfers) in [(100, [Live, Done], 1), (400, [Back, Back], 0)] {
+        let payment = part(&site).await;
+        assert!(to(&site, &payment, Live, DAY).await);
+        let id = site.provider.open_dispute(&payment.charge, taken, 1500);
+        let id = id.unwrap();
+        site.provider.end_dispute(&id, DisputeStatus::Lost).unwrap();
+        dispute(&site, &id, 2 * DAY).await;
+        for (after, stage) in [2 * DAY, 9 * DAY].into_iter().zip(stages) {
+            site.work(after).await;
+            assert_eq!(read(&site, &payment).await, [stage], "{taken}");
+        }
+        // The look that ends the part leaves its transfer for the next hour.
+        site.work(9 * DAY + HOUR).await;
+        assert_eq!(site.transfers(payment.id).await.len(), transfers);
+        let told: i64 = sqlx::query_scalar(told)
+            .fetch_one(&site.pool)
+            .await
+            .unwrap();
+        assert_eq!(told, if transfers == 0 { 2 } else { 0 }, "both sides");
+    }
 }
