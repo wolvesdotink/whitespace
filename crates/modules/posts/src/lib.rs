@@ -625,6 +625,19 @@ impl PublishedPosts for PostsRecords {
         })
     }
 
+    fn post_views<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        author: &'a AccountId,
+        post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, u64)>> {
+        Box::pin(async move {
+            store::views::of(conn, author, post_ids)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
     fn closed_to<'a>(
         &'a self,
         conn: &'a mut PgConnection,

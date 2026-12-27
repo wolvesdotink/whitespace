@@ -85,6 +85,10 @@ impl Notice for CollaborationChanged {
             CollaborationChange::Accepted => Subject::CollaborationAccepted,
             CollaborationChange::Written => Subject::TermsWritten,
             CollaborationChange::Signed => Subject::TermsSigned,
+            CollaborationChange::DraftSubmitted => Subject::DraftSubmitted,
+            CollaborationChange::DraftApproved => Subject::DraftApproved,
+            CollaborationChange::ChangesAsked => Subject::DraftChangesAsked,
+            CollaborationChange::AnswerDue => Subject::DraftAnswerDue,
         };
         let request = parse_hex(self.request.as_bytes())?;
         Some((account(&self.account)?, subject(request)))

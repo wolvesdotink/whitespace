@@ -54,9 +54,16 @@ export const NAMED_LABELS = {
   leaveProject: { label: "project.leave", name: "projects.voice.leaveName" },
   /** The button that withdraws an invitation, with the invited person in its name. */
   withdrawInvitation: { label: "organisation.withdraw", name: "organisation.withdrawName" },
+  /** The link to the form that asks somebody to work together, with their name in its name. */
+  askToWork: { label: "collaborations.ask.open", name: "collaborations.ask.openName" },
   /** The answers to a request to work together, with its title in their names. */
   acceptRequest: { label: "collaborations.accept", name: "collaborations.acceptName" },
   declineRequest: { label: "collaborations.decline", name: "collaborations.declineName" },
+  /** The way to a post whose numbers stand in a request, with the title of the request in its name. */
+  openCountedPost: {
+    label: "collaborations.figures.openPost",
+    name: "collaborations.figures.openPostName",
+  },
   /** The button that takes back a sent request, with its title in its name. */
   takeBackRequest: { label: "collaborations.takeBack", name: "collaborations.takeBackName" },
   /** The link to the terms of an accepted request, with its title in its name. */

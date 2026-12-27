@@ -19,6 +19,7 @@ use ws_protocol::AccountId;
 
 use crate::directory_routes;
 use crate::error::{Code, Failure};
+use crate::figures::{RequestFigures, RequestFiguresInput};
 use crate::store::{self, Draft, List, Request, RequestState, RequestsFrom};
 use crate::{drafts_routes, terms_routes};
 
@@ -118,6 +119,9 @@ pub struct CollaborationRequestInput {
     /// 1 to 2000 grapheme clusters with at most 60 line breaks, by the rules of
     /// a bio.
     pub brief: String,
+    /// The figures of the caller that go with the request. None without it.
+    #[serde(default)]
+    pub figures: Option<RequestFiguresInput>,
     /// 32 lowercase hex digits the client drew at random.
     pub creation_key: String,
 }
@@ -139,6 +143,10 @@ pub struct CollaborationRequest {
     pub title: String,
     /// What the work is about. Empty like the title.
     pub brief: String,
+    /// What the sender attached. Absent if that is nothing, and where the title
+    /// is empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub figures: Option<RequestFigures>,
     /// Where it stands.
     pub state: RequestState,
     /// When it was sent, in seconds since the Unix epoch.
@@ -199,6 +207,7 @@ pub(crate) fn view(list: List, request: Request) -> CollaborationRequest {
         is_organisation: list.other_is_organisation(&request),
         title: request.title,
         brief: request.brief,
+        figures: request.figures,
         state: request.state,
         sent_at: request.sent_at.unix_timestamp(),
         expires_at: request.expires_at.unix_timestamp(),
@@ -334,7 +343,7 @@ async fn read_reach(
         (status = 200, description = "The request that this creation key made before.", body = CollaborationRequest),
         (status = 400, description = "`malformed`, `invalid_title`, `invalid_brief`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`, `post_not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`request_open`, `asked_recently`, `open_request_limit_reached`, `daily_request_limit_reached`, `page_not_public`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
@@ -347,7 +356,7 @@ async fn send_collaboration_request(
 ) -> Result<(StatusCode, Json<CollaborationRequest>), Failure> {
     organisation_query::<Code>(&signed)?;
     let input: CollaborationRequestInput = serde_json::from_slice(signed.body()).map_err(|_| {
-        malformed("The body is a JSON object with account, title, brief and creation_key.")
+        malformed("The body is a JSON object with account, title, brief, creation_key and, if any, figures.")
     })?;
     let draft = Draft {
         to: parse_account(&input.account)?,
@@ -355,6 +364,10 @@ async fn send_collaboration_request(
             .ok_or_else(|| malformed("creation_key is 32 lowercase hex digits."))?,
         title: title(&input.title)?,
         brief: brief(&input.brief)?,
+        figures: match input.figures {
+            Some(figures) => figures.chosen()?,
+            None => None,
+        },
     };
     let (request, new) = store::send(&state, &signed, draft).await?;
     let status = if new {

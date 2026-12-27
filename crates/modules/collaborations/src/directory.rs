@@ -7,15 +7,22 @@
 
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
+use time::{Duration, OffsetDateTime};
 use utoipa::ToSchema;
-use ws_core::{AppState, FollowGraph, FollowerBand, SignedRequest, Topic, begin_write};
+use ws_core::{
+    AppState, FollowGraph, FollowerBand, Page, Position, RefusalCode, SignedRequest, Standing,
+    Topic, begin_write, one_more,
+};
 use ws_protocol::AccountId;
 
-use crate::error::Failure;
-use crate::store::{Others, id, reading, writing};
+use crate::error::{Code, Failure};
+use crate::store::{Others, RequestsFrom, Sender, id, may_send_among, reading, writing};
 
 /// How many entries one transaction gives a new band.
 const BAND_BATCH: i64 = 500;
+
+/// The most entries that one query of the list reads.
+const MAX_BATCH: i64 = 1000;
 
 /// Which work somebody in the directory looks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -86,6 +93,130 @@ fn from_row(
         work: DirectoryWork::read(work)?,
     };
     Ok((words, band_from_db(band)?))
+}
+
+/// The start of the cursors of the list.
+pub(crate) const CURSOR: char = 'd';
+
+/// Whom a reader looks for. A field without a value takes everybody.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Wanted {
+    pub(crate) topic: Option<Topic>,
+    pub(crate) language: Option<String>,
+    /// Also finds who looks for both.
+    pub(crate) work: Option<DirectoryWork>,
+    pub(crate) band: Option<FollowerBand>,
+}
+
+/// Somebody in the list, and where they stand in it today.
+#[derive(Debug, Clone)]
+pub(crate) struct Listed {
+    pub(crate) account: AccountId,
+    pub(crate) words: DirectoryWords,
+    pub(crate) band: FollowerBand,
+    place: [u8; 16],
+}
+
+/// Up to `limit` entries after `after`, in the order of `day`, which is the
+/// same for every reader. Without people who take requests from nobody.
+async fn batch(
+    conn: &mut PgConnection,
+    wanted: &Wanted,
+    day: OffsetDateTime,
+    after: Option<[u8; 16]>,
+    limit: i64,
+) -> Result<Vec<Listed>, Failure> {
+    type Found = ([u8; 16], Vec<String>, Vec<String>, i16, i16, [u8; 16]);
+    let rows: Vec<Found> = sqlx::query_as(
+        "SELECT d.account, d.topics, d.languages, d.work, d.band, p.place
+         FROM collaborations.directory d CROSS JOIN collaborations.directory_key k
+         CROSS JOIN LATERAL (SELECT substring(
+             sha256(uuid_send(k.key) || int8send($1) || d.account) FOR 16)) p (place)
+         WHERE ($2::text IS NULL OR $2 = ANY(d.topics))
+           AND ($3::text IS NULL OR $3 = ANY(d.languages))
+           AND ($4::smallint IS NULL OR d.work IN ($4, 3))
+           AND ($5::smallint IS NULL OR d.band = $5)
+           AND ($6::bytea IS NULL OR p.place > $6)
+           AND NOT EXISTS (SELECT 1 FROM collaborations.sides s
+                           WHERE s.account = d.account AND s.requests_from = $7)
+         ORDER BY p.place LIMIT $8",
+    )
+    .bind(day.unix_timestamp())
+    .bind(wanted.topic.map(Topic::as_str))
+    .bind(&wanted.language)
+    .bind(wanted.work.map(DirectoryWork::stored))
+    .bind(wanted.band.map(band_to_db).transpose()?)
+    .bind(after.map(|place| place.to_vec()))
+    .bind(RequestsFrom::Nobody.stored())
+    .bind(limit)
+    .fetch_all(conn)
+    .await?;
+    let listed = |(account, topics, languages, work, band, place): Found| {
+        let (words, band) = from_row((topics, languages, work, band))?;
+        Ok(Listed {
+            account: AccountId::from_bytes(account),
+            words,
+            band,
+            place,
+        })
+    };
+    rows.into_iter().map(listed).collect()
+}
+
+/// One page of the directory for the caller, in the order of today, or of the
+/// day of `after`. Leaves out whom the caller blocks or is blocked by, who is
+/// deleted, closed or suspended, and whose profile nobody is shown. Reads on
+/// until the page is full, as the lists of requests do. Also answers whom of the
+/// page the caller may send a request.
+pub(crate) async fn page(
+    state: &AppState,
+    signed: &SignedRequest,
+    wanted: &Wanted,
+    after: Option<Position>,
+    limit: usize,
+) -> Result<(Page<Listed>, Vec<AccountId>), Failure> {
+    let others = Others::of(state)?;
+    let profiles = state
+        .published_profiles()
+        .ok_or(Failure::Internal("the app has no published profiles"))?;
+    let (mut tx, caller) = reading(state, signed).await?;
+    let today: OffsetDateTime = sqlx::query_scalar("SELECT date_trunc('day', now(), 'UTC')")
+        .fetch_one(&mut *tx)
+        .await?;
+    // Whoever reads on past midnight stays in the order they began with.
+    let day = after.map_or(today, |(day, _)| day);
+    if day != today && day.checked_add(Duration::DAY) != Some(today) {
+        return Err(Failure::refuse(
+            Code::INVALID_CURSOR,
+            "cursor is of an earlier day.",
+        ));
+    }
+    let mut after = after.map(|(_, place)| place);
+    let mut size = one_more(limit);
+    let mut shown = Vec::new();
+    loop {
+        let found = batch(&mut tx, wanted, day, after, size).await?;
+        let full = i64::try_from(found.len()).is_ok_and(|len| len == size);
+        after = found.last().map(|last| last.place);
+        let ids: Vec<_> = found.iter().map(|listed| listed.account).collect();
+        let barred = others.standing.barred(&mut tx, &ids).await?;
+        let blocked = others.blocks.blocked_among(&mut tx, &caller, &ids).await?;
+        let public = profiles.shown_among(&mut tx, &ids).await?;
+        shown.extend(found.into_iter().filter(|Listed { account, .. }| {
+            public.contains(account) && !barred.contains(account) && !blocked.contains(account)
+        }));
+        if shown.len() > limit || !full {
+            break;
+        }
+        size = size.saturating_mul(2).min(MAX_BATCH);
+    }
+    let page = Page::new(shown, limit, CURSOR, |listed| (day, listed.place));
+    // The hub shows every one of them, and all are people.
+    let people = page.items.iter().map(|p| (p.account, Standing::Active));
+    let people: Vec<_> = people.collect();
+    let sender = Sender::new(signed, caller);
+    let reachable = may_send_among(&mut tx, state, &sender, &people).await?;
+    Ok((page, reachable))
 }
 
 /// The entry of `account` and its band, if it stands in the directory.

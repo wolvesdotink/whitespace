@@ -26,12 +26,14 @@
     )
 )]
 
+mod answers;
 mod directory;
 mod directory_routes;
 mod drafts;
 mod drafts_routes;
 mod error;
 mod export;
+mod figures;
 mod moderation;
 mod routes;
 mod store;
@@ -45,13 +47,15 @@ use utoipa_axum::router::OpenApiRouter;
 use ws_core::{AccountExport, AppState, Migration, Module, Subscription, Task};
 
 pub use directory::{DirectoryWords, DirectoryWork};
-pub use directory_routes::OwnDirectoryEntry;
+pub use directory_routes::{DirectoryPage, DirectoryPerson, OwnDirectoryEntry};
 pub use drafts::{DraftManifests, DraftRecords};
 pub use drafts_routes::{
-    CollaborationDraft, CollaborationDraftDirectory, CollaborationDraftInput,
-    CollaborationDraftPost, CollaborationPart, CollaborationParts,
+    CollaborationAnswer, CollaborationChangesInput, CollaborationDraft,
+    CollaborationDraftDirectory, CollaborationDraftInput, CollaborationDraftPost,
+    CollaborationPart, CollaborationParts,
 };
 pub use error::Code;
+pub use figures::{PostFigures, RequestFigures, RequestFiguresInput};
 pub use moderation::RequestRecords;
 pub use routes::{
     CollaborationReach, CollaborationRequest, CollaborationRequestInput, CollaborationRequestPage,
@@ -69,6 +73,9 @@ const REMOVAL_INTERVAL: Duration = Duration::from_secs(3600);
 /// How often the worker looks for entries of the directory whose band is of an
 /// earlier month: every entry has the new one an hour after the month began.
 const BAND_INTERVAL: Duration = Duration::from_secs(3600);
+
+/// How often the worker looks for drafts whose time to answer runs out.
+const ANSWER_INTERVAL: Duration = Duration::from_secs(60);
 
 /// The collaborations module.
 #[derive(Default)]
@@ -119,6 +126,22 @@ impl Module for Collaborations {
                 include_str!("../migrations/0006_directory.sql"),
             ),
             Migration::new(7, "drafts", include_str!("../migrations/0007_drafts.sql")),
+            Migration::new(
+                8,
+                "the figures in a request",
+                include_str!("../migrations/0008_figures.sql"),
+            ),
+            Migration::new(9, "answers", include_str!("../migrations/0009_answers.sql")),
+            Migration::new(
+                10,
+                "silence",
+                include_str!("../migrations/0010_silence.sql"),
+            ),
+            Migration::new(
+                11,
+                "the key of the order of the directory",
+                include_str!("../migrations/0011_directory_key.sql"),
+            ),
         ]
     }
 
@@ -143,6 +166,9 @@ impl Module for Collaborations {
             ),
             Task::every("take_bands", BAND_INTERVAL, |state| async move {
                 take_bands(&state).await
+            }),
+            Task::every("answer_drafts", ANSWER_INTERVAL, |state| async move {
+                answer_drafts(&state).await
             }),
         ]
     }
@@ -169,6 +195,18 @@ pub async fn remove_old_requests(state: &AppState) -> Result<(), String> {
 pub async fn take_bands(state: &AppState) -> Result<(), String> {
     let graph = state.follow_graph().ok_or("the app has no follow graph")?;
     directory::take_bands(state.pool(), graph)
+        .await
+        .map_err(|failure| failure.into_handler_error().to_string())
+}
+
+/// One round of the task that reminds a side of a draft on the day before its
+/// time to answer is over, and takes its silence as a yes after that.
+///
+/// # Errors
+///
+/// What failed, without what a database error quotes.
+pub async fn answer_drafts(state: &AppState) -> Result<(), String> {
+    answers::answer_for_the_silent(state)
         .await
         .map_err(|failure| failure.into_handler_error().to_string())
 }

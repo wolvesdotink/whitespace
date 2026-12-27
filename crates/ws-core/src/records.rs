@@ -279,6 +279,28 @@ pub trait FollowGraph: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, Vec<FollowerBand>> {
         Box::pin(async { Err(LookupError::Internal("the follow graph knows no bands")) })
     }
+
+    /// How many accounts follow `account`. A count is for its owner alone, so
+    /// the caller asks only for whoever acts and chose to show it.
+    fn follower_count<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _account: &'a AccountId,
+    ) -> LookupFuture<'a, u64> {
+        Box::pin(async { Err(LookupError::Internal("this follow graph counts nothing")) })
+    }
+
+    /// How many accounts like each of `post_ids` that is a post of `author`,
+    /// without those that nobody liked yet. For the same callers as
+    /// [`follower_count`](Self::follower_count).
+    fn like_totals<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _author: &'a AccountId,
+        _post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, u64)>> {
+        Box::pin(async { Err(LookupError::Internal("this follow graph counts nothing")) })
+    }
 }
 
 /// How many accounts the hub holds, for the platform's public numbers.
@@ -364,6 +386,19 @@ pub trait AccountStanding: Any + Send + Sync + 'static {
         accounts: &'a [AccountId],
     ) -> LookupFuture<'a, Vec<AccountId>> {
         self.deleted(conn, accounts)
+    }
+
+    /// The accounts in `accounts` whose people can act for nobody now, in no
+    /// particular order: the [`hidden`](Self::hidden) ones, and those that a
+    /// decision suspends until a time that the hub clock has not reached. Locks
+    /// nothing. An implementation that knows of no suspended accounts leaves
+    /// the default.
+    fn barred<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        self.hidden(conn, accounts)
     }
 
     /// Whether `account` is an organisation's, without locking anything. Its
@@ -983,6 +1018,18 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         post_ids: &'a [ContentId],
         reader: Option<&'a AccountId>,
     ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>>;
+
+    /// How often each of `post_ids` that is a post of `author` was viewed. A
+    /// count is for its owner alone, so the caller asks only for whoever acts
+    /// and chose to show it. Locks nothing.
+    fn post_views<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _author: &'a AccountId,
+        _post_ids: &'a [ContentId],
+    ) -> LookupFuture<'a, Vec<(ContentId, u64)>> {
+        Box::pin(async { Err(LookupError::Internal("these posts have no views")) })
+    }
 
     /// Those of `post_ids` that stand in a project that is not public and that
     /// `person` does not read as a member, also as their author, and those that
@@ -1834,6 +1881,17 @@ pub trait PublishedProfiles: Any + Send + Sync + 'static {
         _account: &'a AccountId,
     ) -> LookupFuture<'a, Option<i64>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// The accounts in `accounts` that have a profile which the public routes
+    /// show, in no particular order. Locks nothing. An implementation that
+    /// shows none leaves the default.
+    fn shown_among<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _accounts: &'a [AccountId],
+    ) -> LookupFuture<'a, Vec<AccountId>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     /// The words of the profile of `account` as the public routes show

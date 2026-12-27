@@ -8,31 +8,34 @@ use std::collections::HashMap;
 
 use sqlx::PgConnection;
 use ws_core::{
-    ActingRole, AppState, CollaborationDrafts, LookupError, LookupFuture, ManifestUse,
-    ManifestUsers, ShowsImage, SignedAnswers, SignedRequest, begin_write,
+    ActingRole, AppState, CollaborationChange, CollaborationDrafts, LookupError, LookupFuture,
+    ManifestReleased, ManifestUse, ManifestUsers, ShowsImage, SignedAnswers, SignedRequest,
+    begin_write, hex, publish,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::SignedPost;
 use ws_protocol::terms::{Part, PartKind, Side, Terms};
 use ws_protocol::{AccountId, ContentId, Error, KeyId, UnixTime};
 
+use crate::answers::Answer;
 use crate::error::{Code, Failure, unverified};
-use crate::store::{Others, id, reading};
+use crate::store::{Others, id, published, reading};
 use crate::terms::{Party, changed, last_day_passed, read_side, stored, versions};
 
 /// The seconds of a day of the hub clock.
-const DAY: u64 = 86_400;
+pub(crate) const DAY: u64 = 86_400;
+const DAY_STAMP: i64 = 86_400;
 
 /// Which part of the terms: its words, and which one of several with the same
 /// words, from 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct PartKey {
-    words: [u8; 32],
-    nth: i16,
+pub(crate) struct PartKey {
+    pub(crate) words: [u8; 32],
+    pub(crate) nth: i16,
 }
 
 /// The keys of the parts of `terms`, in their order.
-fn keys(terms: &Terms) -> Vec<PartKey> {
+pub(crate) fn keys(terms: &Terms) -> Vec<PartKey> {
     let mut seen = HashMap::<[u8; 32], i16>::new();
     let key = |part: &Part| {
         let mut words = vec![part.kind.code(), part.by.code()];
@@ -61,7 +64,7 @@ fn used() -> Failure {
     )
 }
 
-fn stamp(at: UnixTime) -> Result<i64, Failure> {
+pub(crate) fn stamp(at: UnixTime) -> Result<i64, Failure> {
     i64::try_from(at.as_secs()).map_err(|_| Failure::Internal("the hub clock is out of range"))
 }
 
@@ -129,16 +132,16 @@ pub(crate) async fn submit(
     if u64::from(agreed.last_day) < now.as_secs() / DAY {
         return Err(last_day_passed());
     }
-    let waits: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM collaborations.drafts
-                        WHERE request = $1 AND part = $2 AND nth = $3)",
+    let newest: Option<(i32, bool)> = sqlx::query_as(
+        "SELECT number, answer IS NULL FROM collaborations.drafts
+         WHERE request = $1 AND part = $2 AND nth = $3 ORDER BY number DESC LIMIT 1",
     )
     .bind(&request[..])
     .bind(&key.words[..])
     .bind(key.nth)
-    .fetch_one(&mut *party.tx)
+    .fetch_optional(&mut *party.tx)
     .await?;
-    if waits {
+    if let Some((_, true)) = newest {
         return Err(Failure::refuse(
             Code::DraftWaits,
             "A draft of this part waits for the answer of the other side.",
@@ -149,29 +152,67 @@ pub(crate) async fn submit(
     let stored = sqlx::query(
         "INSERT INTO collaborations.drafts
              (content_id, request, part, nth, number, side, last_day, envelope, manifest_id,
-              submitted_at, answer_by)
-         VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9, $10)
+              submitted_at, answer_by, due_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11 - $12)
          ON CONFLICT (content_id) DO NOTHING",
     )
     .bind(&content_id[..])
     .bind(&request[..])
     .bind(&key.words[..])
     .bind(key.nth)
+    .bind(newest.map_or(0, |(number, _)| number).saturating_add(1))
     .bind(side)
     .bind(i64::from(agreed.last_day))
     .bind(post.as_bytes())
     .bind(manifest.map(|id| id.to_bytes().to_vec()))
     .bind(stamp(now)?)
     .bind(stamp(answer_by)?)
+    .bind(DAY_STAMP)
     .execute(&mut *party.tx)
     .await?;
     if stored.rows_affected() == 0 {
         return Err(used());
     }
+    let earlier = release_earlier(&mut party.tx, request, &key, &content_id);
+    for earlier in earlier
+        .await?
+        .into_iter()
+        .filter(|id| Some(id) != manifest.as_ref())
+    {
+        let event = ManifestReleased {
+            manifest_id: earlier.to_text(),
+            account: hex(account.as_bytes()),
+        };
+        published(publish(&mut party.tx, &event).await)?;
+    }
     let clock = party.directory;
     clock.hub_clock_at_least(&mut party.tx, now).await?;
-    party.tx.commit().await?;
+    party.commit(CollaborationChange::DraftSubmitted).await?;
     Ok(true)
+}
+
+/// Forgets the posts of the drafts of a part before `newest`, which takes their
+/// place. Returns the manifests they named.
+async fn release_earlier(
+    conn: &mut PgConnection,
+    request: &[u8; 16],
+    key: &PartKey,
+    newest: &[u8],
+) -> Result<Vec<ContentId>, Failure> {
+    let manifests: Vec<Option<Vec<u8>>> = sqlx::query_scalar(
+        "UPDATE collaborations.drafts d SET envelope = NULL, manifest_id = NULL
+         FROM (SELECT content_id, manifest_id FROM collaborations.drafts
+               WHERE request = $1 AND part = $2 AND nth = $3 AND content_id <> $4
+                 AND envelope IS NOT NULL) before
+         WHERE d.content_id = before.content_id RETURNING before.manifest_id",
+    )
+    .bind(&request[..])
+    .bind(&key.words[..])
+    .bind(key.nth)
+    .bind(newest)
+    .fetch_all(conn)
+    .await?;
+    manifests.iter().flatten().map(|id| read_id(id)).collect()
 }
 
 /// One draft as both sides read it.
@@ -179,6 +220,27 @@ pub(crate) struct Draft {
     pub(crate) id: ContentId,
     pub(crate) submitted_at: i64,
     pub(crate) answer_by: i64,
+    /// What the other side said, and when.
+    pub(crate) answer: Option<(Answer, i64)>,
+    /// The words beside a wish for changes, unless their writer is gone.
+    pub(crate) note: Option<String>,
+}
+
+/// The columns of a [`Draft`].
+type DraftRow = (Vec<u8>, i64, i64, Option<i16>, Option<i64>, Option<String>);
+
+impl Draft {
+    fn from_row(row: DraftRow) -> Result<Self, Failure> {
+        let (id, submitted_at, answer_by, answer, answered_at, note) = row;
+        let answer = answer.map(Answer::from_row).transpose()?;
+        Ok(Self {
+            id: read_id(&id)?,
+            submitted_at,
+            answer_by,
+            answer: answer.zip(answered_at),
+            note,
+        })
+    }
 }
 
 /// The parts of the terms that hold, each with its drafts.
@@ -221,18 +283,29 @@ pub(crate) async fn read(
     }))
 }
 
-/// The columns of a [`Draft`] after those of its [`PartKey`].
-type Row = ([u8; 32], i16, Vec<u8>, i64, i64);
+/// The columns of a [`PartKey`], then those of a [`Draft`].
+type Row = (
+    [u8; 32],
+    i16,
+    Vec<u8>,
+    i64,
+    i64,
+    Option<i16>,
+    Option<i64>,
+    Option<String>,
+);
 
-/// The drafts of `request` by their part, the newest first, of one side `only`
-/// if it names one.
+/// The drafts of `request` by their part, the newest first. With `only`, those
+/// of one side, whose other side is gone with its notes.
 async fn drafts_of(
     conn: &mut PgConnection,
     request: &[u8; 16],
     only: Option<Side>,
 ) -> Result<HashMap<PartKey, Vec<Draft>>, Failure> {
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT part, nth, content_id, submitted_at, answer_by FROM collaborations.drafts
+        "SELECT part, nth, content_id, submitted_at, answer_by, answer, answered_at,
+                CASE WHEN $2::smallint IS NULL THEN note END AS note
+         FROM collaborations.drafts
          WHERE request = $1 AND ($2::smallint IS NULL OR side = $2) ORDER BY number DESC",
     )
     .bind(&request[..])
@@ -240,16 +313,10 @@ async fn drafts_of(
     .fetch_all(conn)
     .await?;
     let mut drafts = HashMap::<PartKey, Vec<Draft>>::new();
-    for (words, nth, id, submitted_at, answer_by) in rows {
-        let draft = Draft {
-            id: read_id(&id)?,
-            submitted_at,
-            answer_by,
-        };
-        drafts
-            .entry(PartKey { words, nth })
-            .or_default()
-            .push(draft);
+    for (words, nth, id, submitted_at, answer_by, answer, answered_at, note) in rows {
+        let draft = Draft::from_row((id, submitted_at, answer_by, answer, answered_at, note))?;
+        let key = PartKey { words, nth };
+        drafts.entry(key).or_default().push(draft);
     }
     Ok(drafts)
 }
@@ -411,38 +478,47 @@ pub(crate) struct Exported {
 }
 
 /// The columns of an [`Exported`].
-type ExportedRow = (i16, i32, Vec<u8>, i64, i64, Option<Vec<u8>>);
+type ExportedRow = (
+    i16,
+    i32,
+    Option<Vec<u8>>,
+    Vec<u8>,
+    i64,
+    i64,
+    Option<i16>,
+    Option<i64>,
+    Option<String>,
+);
 
 /// The drafts of `request` for the export of `account`, the oldest first: all
-/// it submitted, and those of the other side unless a decision withholds the
-/// request.
+/// it submitted, and those of the other side. If a decision withholds the
+/// request, only those of the other side that the account wrote a note to, and
+/// no note of the other side.
 pub(crate) async fn exported(
     conn: &mut PgConnection,
     account: &AccountId,
     request: &[u8; 16],
 ) -> Result<Vec<Exported>, Failure> {
     let rows: Vec<ExportedRow> = sqlx::query_as(
-        "SELECT d.side, d.last_day, d.content_id, d.submitted_at, d.answer_by,
-                CASE WHEN own.side = d.side THEN d.envelope END
+        "SELECT d.side, d.last_day, CASE WHEN own.side = d.side THEN d.envelope END,
+                d.content_id, d.submitted_at, d.answer_by, d.answer, d.answered_at,
+                CASE WHEN own.side <> d.side OR r.removed_by = '{}' THEN d.note END
          FROM collaborations.requests r
          CROSS JOIN LATERAL (SELECT CASE WHEN r.sender = $2 THEN 1 ELSE 2 END AS side) own
          JOIN collaborations.drafts d ON d.request = r.id
-         WHERE r.id = $1 AND (own.side = d.side OR r.removed_by = '{}')
+         WHERE r.id = $1 AND (own.side = d.side OR r.removed_by = '{}' OR d.note IS NOT NULL)
          ORDER BY d.submitted_at, d.content_id",
     )
     .bind(&request[..])
     .bind(id(account))
     .fetch_all(conn)
     .await?;
-    let read = |(side, last_day, content_id, submitted_at, answer_by, envelope): ExportedRow| {
+    let read = |row: ExportedRow| {
+        let (side, last_day, envelope, id, submitted_at, answer_by, answer, at, note) = row;
         Ok(Exported {
             by: read_side(side)?,
             last_day,
-            draft: Draft {
-                id: read_id(&content_id)?,
-                submitted_at,
-                answer_by,
-            },
+            draft: Draft::from_row((id, submitted_at, answer_by, answer, at, note))?,
             envelope,
         })
     };

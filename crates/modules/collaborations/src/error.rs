@@ -28,6 +28,9 @@ pub enum Code {
     InvalidBrief,
     /// `account_deleted`: the hub deleted this account.
     AccountDeleted,
+    /// `post_not_found`: a post whose figures the caller attaches is none of
+    /// its posts that everyone reads.
+    PostNotFound,
     /// `not_reachable`: the caller cannot send a request to this account, for
     /// a reason the answer does not distinguish.
     NotReachable,
@@ -67,6 +70,10 @@ pub enum Code {
     DraftNotFound,
     /// `draft_waits`: a draft of the part waits for its answer.
     DraftWaits,
+    /// `draft_changed`: the draft was answered otherwise, or its part is gone.
+    DraftChanged,
+    /// `no_rounds_left`: the sides agreed on no more rounds of changes.
+    NoRoundsLeft,
     /// `draft_used`: the draft is public already, or another part has it.
     DraftUsed,
     /// `page_not_public`: the organisation the caller acts for has no public
@@ -92,6 +99,7 @@ impl RefusalCode for Code {
             Self::InvalidTitle => "invalid_title",
             Self::InvalidBrief => "invalid_brief",
             Self::AccountDeleted => "account_deleted",
+            Self::PostNotFound => "post_not_found",
             Self::NotReachable => "not_reachable",
             Self::AskedRecently => "asked_recently",
             Self::RequestOpen => "request_open",
@@ -108,6 +116,8 @@ impl RefusalCode for Code {
             Self::PartNotFound => "part_not_found",
             Self::DraftNotFound => "draft_not_found",
             Self::DraftWaits => "draft_waits",
+            Self::DraftChanged => "draft_changed",
+            Self::NoRoundsLeft => "no_rounds_left",
             Self::DraftUsed => "draft_used",
             Self::PageNotPublic => "page_not_public",
             Self::Unverified(error) => error.code(),
@@ -132,11 +142,14 @@ impl RefusalCode for Code {
             | Self::TermsChanged
             | Self::VersionLimitReached
             | Self::DraftWaits
+            | Self::DraftChanged
+            | Self::NoRoundsLeft
             | Self::DraftUsed
             | Self::PageNotPublic => StatusCode::CONFLICT,
-            Self::RequestNotFound | Self::PartNotFound | Self::DraftNotFound => {
-                StatusCode::NOT_FOUND
-            }
+            Self::RequestNotFound
+            | Self::PartNotFound
+            | Self::DraftNotFound
+            | Self::PostNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
             Self::NotReachable | Self::LastDayPassed => StatusCode::UNPROCESSABLE_ENTITY,
             // As in the comments module: bytes that do not parse are 400, a
