@@ -152,6 +152,18 @@ fails grep -r WS_SHIELD_PASSWORD "$keys/hub/worker.env" "$keys/database" "$keys/
 rm "$keys/secrets/shield.password"
 fails ../keys.sh pack "$keys" "$work/leak.env"
 ../keys.sh pack "$keys" "$work/site.env"
+# Nor a mail provider.
+mail=$'WS_MAIL_HOST=mail.example.org\nWS_MAIL_USER=hub\nWS_MAIL_FROM=hub@example.org'
+(cat "$work/site.env" && echo "$mail") >"$work/leak.env"
+fails ../keys.sh pack "$keys" "$work/leak.env"
+printf '%s\n' 'pass "\word' >"$keys/secrets/mail.password"
+fails ../keys.sh pack "$keys" "$work/site.env"
+../keys.sh pack "$keys" "$work/leak.env"
+grep -qxF 'WS_MAIL_PASSWORD="pass \"\\word"' "$keys/hub/worker.env"
+fails grep -r WS_MAIL_ "$keys/hub/api.env"
+fails grep -r WS_MAIL_PASSWORD "$keys/database" "$keys/transcoder"
+rm "$keys/secrets/mail.password"
+../keys.sh pack "$keys" "$work/site.env"
 (cat "$work/site.env" && echo ' export WS_HUB_FRANKING_KEY=x') >"$work/leak.env"
 fails ../keys.sh pack "$keys" "$work/leak.env"
 sed s/imaps:/imap:/ "$work/site.env" >"$work/leak.env"

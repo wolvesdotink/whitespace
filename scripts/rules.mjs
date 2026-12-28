@@ -854,6 +854,7 @@ export const HOSTILE_CRATES = [
   "crates/ws-transcode-http",
   "bins/ws-transcode",
   "crates/ws-hetzner",
+  "crates/ws-mail",
   "crates/modules/staff",
   "crates/modules/stories",
   "crates/modules/moderation",

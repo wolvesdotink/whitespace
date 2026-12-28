@@ -13,6 +13,7 @@ use crate::auth::RequestVerifier;
 use crate::dispatch::Subscription;
 use crate::drafts::{CollaborationDrafts, PostDrafts, SharedDrafts, StoryDrafts};
 use crate::export::{AccountExport, ExportHeaderSigner};
+use crate::mail::MailSender;
 use crate::message_tagger::{MessageChecker, MessageTagger};
 use crate::migrate::{self, Migration};
 use crate::name::{validate_handler_name, validate_module_name, validate_topic};
@@ -94,6 +95,7 @@ pub struct AppState {
     connected_nodes: Option<Arc<dyn ConnectedNodes>>,
     comment_reviewer: Option<Arc<dyn CommentReviewer>>,
     push_providers: Arc<HashMap<PushKind, Arc<dyn PushProvider>>>,
+    mail_sender: Option<Arc<dyn MailSender>>,
     recent_views: Arc<RecentViews>,
     waiting_post_views: Arc<WaitingViews>,
     waiting_story_views: Arc<WaitingViews>,
@@ -152,6 +154,7 @@ impl AppState {
             connected_nodes: None,
             comment_reviewer: None,
             push_providers: Arc::default(),
+            mail_sender: None,
             recent_views: Arc::new(RecentViews::new()),
             waiting_post_views: Arc::default(),
             waiting_story_views: Arc::default(),
@@ -447,6 +450,12 @@ impl AppState {
         self
     }
 
+    /// Sets who carries the hub's emails. Without a sender the hub sends none.
+    pub fn with_mail_sender(mut self, sender: impl MailSender) -> Self {
+        self.mail_sender = Some(Arc::new(sender));
+        self
+    }
+
     /// Adds `value`, found again by its type with [`AppState::extension`].
     /// It replaces an earlier value of the same type. A module defines the
     /// type, so that only it and the binary that sets the value name it.
@@ -708,6 +717,11 @@ impl AppState {
         self.push_providers.get(&kind).map(AsRef::as_ref)
     }
 
+    /// Who carries the hub's emails, if somebody does.
+    pub fn mail_sender(&self) -> Option<&dyn MailSender> {
+        self.mail_sender.as_deref()
+    }
+
     /// Which device saw what in the last minutes, for the counts of views.
     pub fn recent_views(&self) -> &RecentViews {
         &self.recent_views
@@ -779,6 +793,7 @@ impl fmt::Debug for AppState {
             .field("hub_directory", &self.hub_directory.is_some())
             .field("comment_reviewer", &self.comment_reviewer.is_some())
             .field("push_providers", &self.push_providers.keys())
+            .field("mail_sender", &self.mail_sender.is_some())
             .field("extensions", &self.extensions.len())
             .finish()
     }
