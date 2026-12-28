@@ -15,6 +15,7 @@ import { when } from "../moderation/words";
 
 export type ObjectionCase = components["schemas"]["CollaborationObjectionCase"];
 export type Outcome = components["schemas"]["CollaborationOutcome"];
+export type ObjectionMonth = components["schemas"]["CollaborationObjectionMonth"];
 type ObjectionDraft = ObjectionCase["drafts"][number];
 
 /** The terms that hold and the part of them that the objection is about. */
@@ -69,6 +70,12 @@ export function answerTo(intl: IntlShape, { draft }: ObjectionDraft): string {
     },
   );
 }
+
+/** How a draft went live: the hub names one time for both where it withheld it from the start. */
+export const liveOf = ({ draft }: ObjectionDraft) =>
+  draft.gone_at != null && draft.gone_at === draft.live_at
+    ? "objections.draft_withheld"
+    : "objections.draft_live";
 
 /** The post that a part became, also if it is gone by now, or `null`. A story keeps its words here. */
 export function livePostOf({ drafts }: ObjectionCase, agreed: Agreed | null): string | null {

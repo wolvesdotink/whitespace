@@ -1,13 +1,14 @@
 // What staff read before they decide about the money of a part, and what they send.
 
 import { ApiProblem } from "@whitespace/api-client";
-import type { CollaborationTerms, WhitespaceCrypto } from "@whitespace/crypto";
+import type { CollaborationTerms, StaffClient, WhitespaceCrypto } from "@whitespace/crypto";
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { ThemeProvider } from "@whitespace/ui";
 import type { ReactNode } from "react";
 import { IntlProvider } from "react-intl";
 import PaymentCases from "../app/payments/index";
 import { ObjectionContent } from "../objections/content";
+import { DecideForm } from "../objections/DecideForm";
 import { agreedIn, livePostOf, type ObjectionCase, reasonFits, sentOf } from "../objections/words";
 
 // The package has no @types/react-dom, so this names the one call it uses.
@@ -37,6 +38,7 @@ const TERMS = {
     { kind: "story", by: "first", lastDay: 20_900, shows: "The boat", price: null },
     { kind: "post", by: "first", lastDay: 20_853, shows: "The harbour at dawn", price: 10_000 },
   ],
+  monthly: null,
 } as unknown as CollaborationTerms;
 const crypto = { readTerms: () => TERMS } as unknown as WhitespaceCrypto;
 
@@ -73,8 +75,8 @@ const markup = (node: ReactNode) =>
       <ThemeProvider>{node}</ThemeProvider>
     </IntlProvider>,
   );
-const said = (view: ObjectionCase) => {
-  const agreed = agreedIn(crypto, view);
+const said = (view: ObjectionCase, core = crypto) => {
+  const agreed = agreedIn(core, view);
   const livePost = livePostOf(view, agreed);
   return markup(<ObjectionContent id="0e" {...{ view, agreed, livePost }} />);
 };
@@ -87,7 +89,7 @@ it("shows both texts, the agreed part, the words of its draft and what the hub c
     "No harbour in it.",
     "The fog hides it.",
     "The harbour at dawn",
-    "A post for €100.00, to go live by the end of Feb 4, 2027 (UTC). A draft sent in time can go live later,",
+    "A post for €100.00, to go live by the end of Feb 4, 2027 (UTC). A draft sent in time can go live later.",
     "No drone.",
     "Fog over the pier.",
     "the hub cannot show them to you",
@@ -143,11 +145,76 @@ it("points to the public post of a live part, and gives a story by its words alo
   expect(livePostOf(deleted, agreedIn(crypto, deleted))).toBeNull();
 });
 
+it("names a last day that the bank of the side that paid moved, beside the one in the terms", () => {
+  const page = said({ ...VIEW, last_day: 20_860 });
+  expect(page).toContain("to go live by the end of Feb 4, 2027 (UTC).");
+  expect(page).toContain("the last day of this part, which by now is Feb 11, 2027 (UTC).");
+  expect(said(VIEW)).not.toContain("asked for the money back");
+});
+
+it("says of a draft that the hub withheld from the start that nobody could read it", () => {
+  const live = (gone_at: number | null) =>
+    said({ ...VIEW, drafts: [draft("d3", {}, { live_at: START, gone_at })] });
+  expect(live(START)).toContain("the hub withheld it from the start.");
+  for (const words of ["It went live on", "not been public since"])
+    expect(live(START)).not.toContain(words);
+  for (const page of [live(null), live(START + DAY)]) {
+    expect(page).toContain("It went live on Jan 27, 2027, 8:00 AM.");
+    expect(page).not.toContain("withheld");
+  }
+});
+
+it("shows of a month when it was and what was published for it, in place of a part and its drafts", () => {
+  const posts = [
+    { post_id: null, story_id: "5b".repeat(33), published_at: START + 2 * DAY },
+    { post_id: "4a".repeat(33), story_id: null, published_at: START + DAY },
+  ];
+  const month = { begins_at: START, ends_at: START + 31 * DAY, posts };
+  const view = { ...VIEW, index: null, drafts: [], month };
+  const terms = { ...TERMS, monthly: { fee: 30_000, lastStart: null } };
+  const core = { readTerms: () => terms } as unknown as WhitespaceCrypto;
+  const page = said(view, core);
+  for (const words of [
+    "a month of a partnership, from Jan 27, 2027, 8:00 AM to Feb 27, 2027, 8:00 AM.",
+    `Story of Jan 29, 2027, 8:00 AM, ${"5b".repeat(33)}`,
+    `Post of Jan 28, 2027, 8:00 AM, ${"4a".repeat(33)}`,
+    "By these terms each month costs €300.00, paid in advance.",
+    "What each month owes: a story",
+    "The boat",
+    "What each month owes: a post",
+    "The harbour at dawn",
+  ])
+    expect(page).toContain(words);
+  // What the terms of a partnership leave at zero or do not have.
+  for (const words of [
+    "Drafts of the part",
+    "to go live by",
+    "answers a draft",
+    "no longer stands",
+  ])
+    expect(page).not.toContain(words);
+  const none = said({ ...view, month: { ...month, posts: [] } });
+  expect(none).toContain("Nothing was published for this month.");
+  const unread = markup(<ObjectionContent id="0e" {...{ view, agreed: null, livePost: null }} />);
+  expect(unread).toContain("This page cannot show the terms of this partnership");
+});
+
 it("shows no terms of another request and no part that the terms no longer have", () => {
   expect(said({ ...VIEW, request: "08".repeat(16) })).toContain("This page cannot show the terms");
   const without = said({ ...VIEW, index: null });
   expect(without).toContain("The part no longer stands in the terms");
   expect(without).not.toContain("The harbour at dawn");
+});
+
+it("asks about a month without a word about drafts, which a month does not have", () => {
+  const client = {} as unknown as StaffClient;
+  const form = (of: "month" | "part") =>
+    markup(<DecideForm {...{ client, id: "0e", of, onDone: () => {}, onFirst: () => {} }} />);
+  expect(form("part")).toContain("The part is what both agreed. That also counts for a draft");
+  const month = form("month");
+  for (const words of ["The month is what both agreed.", "The month is not what both agreed."])
+    expect(month).toContain(words);
+  for (const words of ["The part", "a draft"]) expect(month).not.toContain(words);
 });
 
 it("tells a decision that came too late or too early from one that can be sent again", () => {

@@ -543,13 +543,7 @@ fn terms_read_and_sign_as_the_vectors_say() {
         let terms = &signed_part(&theirs)[42 + 30..];
         let terms = &terms[..terms.len() - 1];
         let fields = &contents["terms"];
-        let read = crate::read_terms(terms);
-        if !fields["monthly"].is_null() {
-            // No app can show one yet.
-            assert_eq!(code(read), ErrorCode::UnknownCriticalExtension, "{name}");
-            continue;
-        }
-        let read = read.unwrap();
+        let read = crate::read_terms(terms).unwrap();
         let parts: Vec<Value> = read
             .parts
             .iter()
@@ -572,10 +566,15 @@ fn terms_read_and_sign_as_the_vectors_say() {
             "title": read.title,
             "agreed": read.agreed,
             "parts": parts,
-            "payment": read.payer.zip(read.commission_rate).map(|(payer, rate)| {
-                serde_json::json!({ "payer": payer, "commission_rate": rate })
+            "payment": read.payer.filter(|_| read.monthly_fee.is_none()).map(|payer| {
+                serde_json::json!({ "payer": payer, "commission_rate": read.commission_rate })
             }),
-            "monthly": null,
+            "monthly": read.monthly_fee.map(|fee| {
+                serde_json::json!({
+                    "payer": read.payer, "commission_rate": read.commission_rate,
+                    "fee": fee, "last_start": read.last_start,
+                })
+            }),
             "extensions": fields["extensions"],
         });
         assert_eq!(&shown, fields, "{name}");

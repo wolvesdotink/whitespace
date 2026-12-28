@@ -16,7 +16,15 @@ import { storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
 import { ActsFor } from "./ActsFor";
 import { Said } from "./ObjectionOfPart";
-import { mayAnswer, mayObject, type PartShown, type PartsShown, readParts } from "./parts";
+import { monthName } from "./PartnershipPage";
+import {
+  type MonthShown,
+  mayAnswer,
+  mayObject,
+  type PartShown,
+  type PartsShown,
+  readParts,
+} from "./parts";
 import { partsPath } from "./routes";
 import { whoOf } from "./TermsScreen";
 import { PartWords } from "./TermsText";
@@ -31,7 +39,7 @@ type Props = {
 };
 
 /** Why the side that reads can write nothing about the part now, in the words of the hub, or `null`. */
-function refusalOf(part: PartShown | undefined): Problem | null {
+function refusalOf(part: PartShown | MonthShown | undefined): Problem | null {
   if (part === undefined) return { kind: "collaboration", code: "part_not_found" };
   if (part.isOwn ? mayAnswer(part) : part.objection === null && mayObject(part)) return null;
   if (part.objection !== null) return { kind: "collaboration", code: "objection_closed" };
@@ -40,7 +48,7 @@ function refusalOf(part: PartShown | undefined): Problem | null {
 }
 
 /**
- * Writes the one text of a side about a paid part: the objection of the side
+ * Writes the one text of a side about a paid part or month: the objection of the side
  * that paid, or the answer of the side that delivers.
  */
 export function ObjectionScreen({ api, request, part: key, organisation }: Props) {
@@ -59,12 +67,18 @@ export function ObjectionScreen({ api, request, part: key, organisation }: Props
   if (answer?.ok) last.current = answer.value;
   const isKept = text !== "" || change.failed !== null;
   const now = answer?.ok ? answer.value : isKept ? last.current : null;
-  const part = now?.parts.find((one) => one.key === key);
+  const paid = [...(now?.parts ?? []), ...(now?.partnership?.months ?? [])];
+  const part = paid.find((one) => one.key === key);
+  const of = part !== undefined && "month" in part ? "month" : "part";
   const problem = answer?.ok === false ? answer.problem : refusalOf(part);
   const isAnswer = part?.isOwn === true;
-  const title = intl.formatMessage({
-    id: isAnswer ? "collaborations.objection.answer" : "collaborations.objection.object",
-  });
+  const title =
+    part === undefined
+      ? intl.formatMessage({ id: "collaborations.objection.title" })
+      : intl.formatMessage(
+          { id: isAnswer ? "collaborations.objection.answer" : "collaborations.objection.object" },
+          { of },
+        );
   if (now === null || part === undefined || (problem !== null && !isKept))
     return (
       <ActionScreen testID="objection" back={leave}>
@@ -94,7 +108,7 @@ export function ObjectionScreen({ api, request, part: key, organisation }: Props
   const payer = isolate(shown.own ?? "");
   const { objection } = part;
   // The hub hides the drafts of a request that was removed, also of a part that is live.
-  const isDraft = part.objectUntil === null && part.drafts[0]?.live_at == null;
+  const isDraft = of === "part" && part.objectUntil === null && part.drafts[0]?.live_at == null;
   const words = constructText(text);
   const side = api.collaborations.of(organisation);
   const send = () =>
@@ -141,14 +155,19 @@ export function ObjectionScreen({ api, request, part: key, organisation }: Props
       </Text>
       {shown.own !== null && <ActsFor name={shown.own} />}
       <Panel>
-        <PartWords {...{ part: part.part, payment: part.payment, who }} />
+        {"month" in part ? (
+          <Text variant="label">{monthName(intl, part.month)}</Text>
+        ) : (
+          <PartWords {...{ part: part.part, payment: part.payment, who }} />
+        )}
       </Panel>
       {isAnswer && objection !== null && (
         <Said
+          of={of}
           who={other}
           says={intl.formatMessage(
             { id: "collaborations.objection.objected" },
-            { by: "other", who: other, date: dateOf(objection.objected_at) },
+            { of, by: "other", who: other, date: dateOf(objection.objected_at) },
           )}
           text={objection.text ?? null}
         />

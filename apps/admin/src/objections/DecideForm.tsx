@@ -15,11 +15,14 @@ const OUTCOMES = ["released", "returned"] as const satisfies readonly Outcome[];
 export function DecideForm({
   client,
   id,
+  of,
   onDone,
   onFirst,
 }: {
   client: StaffClient;
   id: string;
+  /** What the objection is about. */
+  of: "month" | "part";
   onDone: () => void;
   /** Somebody decided or the money went back meanwhile, so this decision does not count. */
   onFirst: () => void;
@@ -50,7 +53,7 @@ export function DecideForm({
         options={OUTCOMES.map((value) => ({
           value,
           label: t(`objections.do.${value}`),
-          hint: t(`objections.does.${value}`),
+          hint: t(`objections.does.${value}`, { of }),
         }))}
         chosen={outcome}
         onChoose={(next) => {

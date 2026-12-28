@@ -23,7 +23,12 @@ import {
   unixSecondsFromMillis,
 } from "@whitespace/crypto";
 import type { Area, Areas } from "../areas/areas";
-import type { DraftRead, OwnCollaborationsApi, PartsStand } from "../collaborations/api";
+import type {
+  DraftRead,
+  OwnCollaborationsApi,
+  Partnership,
+  PartsStand,
+} from "../collaborations/api";
 import {
   type Device,
   type DeviceList,
@@ -311,6 +316,8 @@ export type World = {
   terms: Map<string, TermsRead>;
   /** Where their parts stand, by the id of the request. */
   parts: Map<string, PartsStand>;
+  /** Where those that are partnerships stand, by the id of the request. */
+  partnerships: Map<string, Partnership>;
   /** What their drafts show, by the id of the draft. */
   drafts: Map<string, DraftRead>;
   /** The running collections in Explore with the ids of their posts, those that opened last first. */
@@ -524,6 +531,7 @@ export function memoryApi(
     collaborations: world.collaborations ?? { received: [], sent: [] },
     terms: world.terms ?? new Map(),
     parts: world.parts ?? new Map(),
+    partnerships: world.partnerships ?? new Map(),
     drafts: world.drafts ?? new Map(),
     collections: world.collections ?? [],
     ownCollections: world.ownCollections ?? new Map(),
@@ -827,7 +835,7 @@ export function memoryApi(
       },
       payPart: async (organisation, { request, version, index }) => {
         requests.push(
-          `POST /payments/parts?organisation=${organisation} ${request} ${version} ${index}`,
+          `POST /payments/parts?organisation=${organisation} ${request} ${version} ${index ?? "month"}`,
         );
         return (await queued<string>("payPart")) ?? { ok: false, problem: OFF };
       },
@@ -1332,9 +1340,10 @@ export function memoryApi(
         mentioned,
       }),
     }),
-    publishStory: async (signed, _, __, part = null) => {
+    publishStory: async (signed, _, __, part = null, partnership = null) => {
       const id = signed.storyIdText;
-      requests.push(part === null ? `PUT /stories/${id}` : submitted(part));
+      const counts = partnership === null ? "" : ` for ${partnership}`;
+      requests.push(part === null ? `PUT /stories/${id}${counts}` : submitted(part));
       // A queued refusal comes before the hub holds the story.
       const answer = await queued<null>("publishStory");
       if (answer?.ok === false) return answer;
@@ -1610,6 +1619,7 @@ export function memoryApi(
         highlight: post.highlight ?? false,
         organisation: post.organisation,
         part: post.part ?? null,
+        partnership: post.partnership ?? null,
         provider: null,
         uploads: post.heldAt
           ? Object.fromEntries(

@@ -327,11 +327,18 @@ export interface CollaborationTerms {
   readonly agreed: string;
   readonly parts: readonly TermsPart[];
   /**
-   * Who pays for the parts with a price, and the platform's commission in
-   * hundredths of a percent of each price, rounded down to a whole cent. `null`
-   * if no part has a price.
+   * Who pays for the parts with a price, or for each month of a partnership,
+   * and the platform's commission in hundredths of a percent of each price or
+   * fee, rounded down to a whole cent. `null` if nobody pays.
    */
   readonly payment: { readonly payer: TermsSide; readonly commissionRate: number } | null;
+  /**
+   * What makes the terms a partnership, `null` for agreed parts: its fee for a
+   * month in euro cents, and the last day on which a month begins, if it has
+   * one. `parts` then are what each month owes, and their `lastDay` says
+   * nothing.
+   */
+  readonly monthly: { readonly fee: number; readonly lastStart: number | null } | null;
 }
 
 /** What the checks of a draft share. The times are the hub's word. */
@@ -806,7 +813,7 @@ function collaborationTerms(made: wasm.CollaborationTerms): CollaborationTerms {
         price: price ?? null,
       });
     });
-    const { payer, commissionRate } = made;
+    const { payer, commissionRate, monthlyFee, lastStart } = made;
     return Object.freeze({
       termsIdText: made.termsIdText,
       requestText: made.requestText,
@@ -824,6 +831,10 @@ function collaborationTerms(made: wasm.CollaborationTerms): CollaborationTerms {
         payer === undefined || commissionRate === undefined
           ? null
           : Object.freeze({ payer: sideOf(payer), commissionRate }),
+      monthly:
+        monthlyFee === undefined
+          ? null
+          : Object.freeze({ fee: monthlyFee, lastStart: lastStart ?? null }),
     });
   } finally {
     made.free();

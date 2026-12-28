@@ -1,11 +1,14 @@
 // The viewer state against the fixture that crates/ws-ffi/tests/viewer.rs
 // builds from test seeds and checks against its own expectations.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createApiClient } from "@whitespace/api-client";
 import { pinServedRootKey } from "../src/directory.ts";
 import {
   type Clock,
   CryptoError,
+  fromHex,
   loadCrypto,
   MemorySecretStore,
   maxUnixSeconds,
@@ -174,6 +177,7 @@ test("terms are shown, signed and verified from the same bytes", () => {
       { kind: "story", by: "first", lastDay: 20_900, shows: "A walk at night.", price: 50_000 },
     ],
     payment: { payer: "second", commissionRate: 500 },
+    monthly: null,
   });
   // A session signs the bytes the fixture's device signed, up to the key.
   const session = crypto.generateSession(f.account, f.hubRootKey);
@@ -202,6 +206,27 @@ test("terms are shown, signed and verified from the same bytes", () => {
   ] as const) {
     expect(codeOf(() => state.verifyTerms({ ...given, ...change }))).toBe(code);
   }
+});
+
+test("the terms of a partnership are read with their fee and their last start", () => {
+  const { signatures } = JSON.parse(
+    readFileSync(
+      join(__dirname, "../../../crates/ws-protocol/tests/vectors/collaborations-v1.json"),
+      "utf8",
+    ),
+  );
+  const read = (name: string) => {
+    const { envelope } = signatures.find((one: { name: string }) => one.name === name);
+    const bytes = fromHex(envelope);
+    const length = new DataView(bytes.buffer).getUint32(38);
+    // Behind the fields of fixed length, before the count of extensions.
+    return crypto.readTerms(bytes.subarray(42 + 30, 42 + length - 1));
+  };
+  expect(read("partnership")).toMatchObject({
+    payment: { payer: "first", commissionRate: 500 },
+    monthly: { fee: 30_000, lastStart: null },
+  });
+  expect(read("partnership-at-limits").monthly).toEqual({ fee: 200_000, lastStart: 21_000 });
 });
 
 test("a draft of a collaboration verifies without a record of the hub", () => {

@@ -51,6 +51,8 @@ it("keeps the text of a post and a story, with the language, the label, the page
     store.setLanguage("de");
     store.setPaidPartnership(true);
   }
+  const partnership = { id: "1".repeat(32), name: "Studio North" };
+  first.storyDraft.setPartnership(partnership);
   const page = {
     id: "b1",
     name: "",
@@ -74,7 +76,7 @@ it("keeps the text of a post and a story, with the language, the label, the page
     topic: "music",
     area,
   });
-  expect(next.storyDraft.getSnapshot()).toMatchObject(words);
+  expect(next.storyDraft.getSnapshot()).toMatchObject({ ...words, partnership });
   expect(next.kept.getSnapshot()).toEqual([]);
 });
 

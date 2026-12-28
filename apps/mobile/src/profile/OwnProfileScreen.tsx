@@ -3,6 +3,7 @@ import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { ShownPartners } from "../collaborations/ShownPartners";
 import { CommentsLink } from "../comments/CommentsLink";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
@@ -359,6 +360,7 @@ export function OwnProfileScreen({
           {header}
           <HighlightRow list={highlights} images={images} active={focused} />
           <ShownOrganisations api={api} account={api.account} />
+          <ShownPartners api={api} account={api.account} />
         </View>
       }
       items={items}

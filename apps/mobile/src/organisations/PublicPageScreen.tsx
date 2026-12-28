@@ -5,6 +5,7 @@ import { View } from "react-native";
 import { AskLink } from "../collaborations/AskScreen";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { askOrganisationHref } from "../collaborations/routes";
+import { ShownPartners } from "../collaborations/ShownPartners";
 import { type EntriesWords, PagedEntries } from "../components/PagedEntries";
 import { MEMBER_WORDS } from "../members/MemberScreen";
 import { VOICES_OFFERED } from "../members/offered";
@@ -66,6 +67,7 @@ export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
             <AskLink api={api} account={id} href={askOrganisationHref(id)} />
           )}
           <Members api={api} id={id} />
+          <ShownPartners api={api} account={id} isOrganisation />
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
             {VOICES_OFFERED && <StoriesLink api={api} account={id} role={role} />}
             <ReportPageLink

@@ -1941,7 +1941,7 @@ test("a finance member decides once about an objection to a draft, and the page 
   await expect(row).toHaveCount(1);
   await checkStep(page, "objections", shoot);
   await row.click();
-  await expect(heading(page, en["objections.one_title"]).locator("..")).toBeFocused();
+  await expect(heading(page, "Objection to a paid part").locator("..")).toBeFocused();
   await expect(page.getByTestId("objection-agreed")).not.toContainText(en["objections.no_terms"]);
   await expect(page.getByTestId("objection-drafts")).toContainText("Fog over the pier.");
   await page.getByRole("button", { name: en["objections.do.returned"] }).click();

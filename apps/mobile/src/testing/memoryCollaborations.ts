@@ -10,6 +10,7 @@ import type {
   EndedRequest,
   OwnCollaborationsApi,
   PartDraft,
+  Partnership,
   PartsStand,
   RequestList,
   RequestsFrom,
@@ -27,6 +28,8 @@ export type StoredRequests = Lists & {
   organisations?: Record<string, Lists>;
   /** The own part of the directory, and who else stands in it. */
   directory?: { own: OwnDirectoryEntry; people: readonly DirectoryPerson[] };
+  /** With whom each page shows partnerships, by its account. */
+  partners?: Record<string, readonly string[]>;
   /** The messages about each request, by its id. An organisation is the second side. */
   threads?: Threads;
 };
@@ -37,6 +40,8 @@ type Threads = Record<string, CollaborationThread & { hidden?: readonly string[]
 type Accepted = {
   readonly terms: Map<string, TermsRead>;
   readonly parts: ReadonlyMap<string, PartsStand>;
+  /** Where each partnership stands, by its request. */
+  readonly partnerships?: ReadonlyMap<string, Partnership>;
   /** What each draft shows, by its id. */
   readonly drafts: ReadonlyMap<string, DraftRead>;
 };
@@ -90,6 +95,30 @@ export function memoryCollaborations(
       const gone = { kind: "collaboration", code: "not_in_thread" } as const;
       return value === undefined ? { ok: false, problem: gone } : { ok: true, value };
     },
+    readPaidPartnerships: async () => {
+      hub.requests.push("GET /payments/parts");
+      const payerOf = (request: string) => {
+        const read = accepted.terms.get(request);
+        const held = read?.versions.find(({ number }) => number === read.holds)?.terms;
+        return held?.payment ? held.accounts[held.payment.payer] : null;
+      };
+      const paid = [...(accepted.partnerships ?? [])].flatMap(([request, { months }]) => {
+        const payer = payerOf(request);
+        return payer === null || payer === hub.own || months.length === 0
+          ? []
+          : [{ request, payer }];
+      });
+      return (await hub.queued("readPaidPartnerships")) ?? { ok: true, value: paid };
+    },
+    readPartners: async (account) => {
+      hub.requests.push(`GET /collaborations/partnerships/${account}`);
+      return (
+        (await hub.queued<readonly string[]>("readPartners")) ?? {
+          ok: true,
+          value: stored.partners?.[account] ?? [],
+        }
+      );
+    },
     // A record verifies here if it names what it is read as.
     verifyFigures: ({ draft, author, record }) => {
       const { of, ...figures } = JSON.parse(record);
@@ -107,7 +136,7 @@ export function memoryCollaborations(
 
 function memorySide(
   lists: Lists,
-  { terms, parts, drafts }: Accepted,
+  { terms, parts, partnerships = new Map(), drafts }: Accepted,
   threads: Threads,
   hub: Hub,
 ): CollaborationsApi {
@@ -212,6 +241,9 @@ function memorySide(
           payment: input.payer
             ? { payer: input.payer, commissionRate: parts.get(request)?.commission ?? 0 }
             : null,
+          monthly: input.monthly
+            ? { fee: input.monthly.fee, lastStart: input.monthly.last_start ?? null }
+            : null,
         };
         const version = {
           number,
@@ -277,15 +309,60 @@ function memorySide(
           if (part !== undefined) part.money = "returned";
         },
       ),
+    readPartnership: async (request) => {
+      hub.requests.push(`GET /collaborations/requests/${request}/partnership`);
+      const value = partnerships.get(request);
+      const gone = { kind: "collaboration", code: "partnership_not_found" } as const;
+      return (
+        (await hub.queued<Partnership>("readPartnership")) ??
+        (value === undefined
+          ? { ok: false, problem: gone }
+          : { ok: true, value: structuredClone(value) })
+      );
+    },
+    endPartnership: (request) =>
+      write("endPartnership", `POST /collaborations/requests/${request}/partnership/end`, () => {
+        const now = partnerships.get(request);
+        if (now === undefined) return;
+        now.ended_by = terms.get(request)?.side ?? null;
+        now.payable = false;
+        now.state = now.state === "running" ? "ending" : "over";
+      }),
+    confirmMonth: (request, id) =>
+      write(
+        "confirmMonth",
+        `POST /collaborations/requests/${request}/partnership/confirm ${id}`,
+        () => {
+          const month = partnerships.get(request)?.months.find((one) => one.id === id);
+          if (month === undefined) return;
+          month.money = "released";
+          month.confirm_by = null;
+        },
+      ),
+    showPartnership: (request, shown) =>
+      write(
+        "showPartnership",
+        `PUT /collaborations/requests/${request}/partnership/page ${shown}`,
+        () => {
+          const now = partnerships.get(request);
+          if (now !== undefined) now.shown = shown;
+        },
+      ),
     objectToPart: (request, key, text) =>
       write(
         "objectToPart",
         `POST /collaborations/requests/${request}/objections ${key} ${text}`,
         () => {
-          const part = parts.get(request)?.parts.find((one) => one.key === key);
-          if (part === undefined) return;
           const objected_at = 1_800_000_000;
           const [answer_by, decide_by] = [objected_at + 7 * 86_400, objected_at + 14 * 86_400];
+          const month = partnerships.get(request)?.months.find((one) => one.id === key);
+          if (month !== undefined) {
+            month.money = "objected";
+            month.confirm_by = null;
+            month.objection = { text, objected_at, answer_by, decide_by };
+          }
+          const part = parts.get(request)?.parts.find((one) => one.key === key);
+          if (part === undefined) return;
           part.money = "objected";
           part.object_until = null;
           part.objection = { text, objected_at, answer_by, decide_by };
@@ -299,7 +376,9 @@ function memorySide(
         "answerObjection",
         `POST /collaborations/requests/${request}/objections/answer ${key} ${text}`,
         () => {
-          const objection = parts.get(request)?.parts.find((one) => one.key === key)?.objection;
+          const objection =
+            parts.get(request)?.parts.find((one) => one.key === key)?.objection ??
+            partnerships.get(request)?.months.find((one) => one.id === key)?.objection;
           if (objection == null) return;
           objection.statement = text;
           objection.stated_at = 1_800_000_000;

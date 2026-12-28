@@ -4,6 +4,7 @@
 
 import { AppState } from "react-native";
 import { type Area, areaIn } from "../areas/areas";
+import type { OwnPartnership } from "../collaborations/partners";
 import type { CommentsFrom } from "../session/controller";
 import { type AccountValue, type DeviceValue, storedValue } from "../session/deviceValue";
 import type { PageKind } from "../session/problems";
@@ -24,6 +25,8 @@ export type Words = {
   readonly area?: Area | null;
   /** The id of the organisation a post is by, without which it would come back as the person's own. */
   readonly voice?: string | null;
+  /** The partnership they count for, without which they would come back without the label. */
+  readonly partnership?: OwnPartnership | null;
   /** How many photos were with the text. They are not kept. */
   readonly photos: number;
   /** While a send is not settled: whether the hub may have it. */
@@ -50,9 +53,11 @@ function wordsIn(value: unknown): Words {
     topic,
     area,
     voice,
+    partnership,
     photos,
     sent,
   }: Partial<Record<keyof Words, unknown>> = Object(value);
+  const { id, name }: Partial<Record<keyof OwnPartnership, unknown>> = Object(partnership);
   const { organisation, project }: Partial<Record<PageKind, unknown>> = Object(pages);
   return {
     text: typeof text === "string" ? text : "",
@@ -67,6 +72,7 @@ function wordsIn(value: unknown): Words {
     topic: isTopic(topic) ? topic : null,
     area: areaIn(area),
     voice: typeof voice === "string" ? voice : null,
+    partnership: typeof id === "string" && typeof name === "string" ? { id, name } : null,
     photos: typeof photos === "number" ? photos : 0,
     sent: sent === "no" || sent === "maybe" ? sent : null,
   };
@@ -129,7 +135,8 @@ export class KeptWords {
   /**
    * Takes the place of what is kept under `name`. A write waits for the disk,
    * too long for each letter: a change of the text alone waits for the front.
-   * Who the words are by does not, or a crash would make them the person's own.
+   * Who they are by, and for which partnership, does not: a crash would make them
+   * the person's own, or take the label from them.
    */
   keep(name: string, words: Words): void {
     const { [name]: before, ...others } = this.#all;
@@ -139,7 +146,11 @@ export class KeptWords {
     this.#all = empty ? others : { ...others, [name]: words };
     // The person sent it again.
     if (sent !== null) this.#settle(name);
-    const same = before?.sent === sent && before.photos === photos && before.voice === words.voice;
+    const same =
+      before?.sent === sent &&
+      before.photos === photos &&
+      before.voice === words.voice &&
+      before.partnership?.id === words.partnership?.id;
     if (this.#stale || empty || !same) this.#write();
   }
 

@@ -304,7 +304,7 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | 16 | Objections. Built: both texts, the case for `Finance` and its days, the last day of a part, which waits while the payer's bank asks, and a part that the hub withholds or that goes within its 7 days | 14 | 900 |
 | 17 | Admin app and app: the screens of step 16. Built | 15, 16 | 450 |
 | 18 | Partnerships in the hub, on the monthly support. Built: their terms (350), the payment of each month (350), its reading, its end and the confirmation of a month (500), and the posts and stories that count for a month, with the partnership on the pages (450) | 14, 16 | 1,000 |
-| 19 | Partnerships in the app, on both pages and in the composer | 17, 18 | 500 |
+| 19 | Partnerships in the app: writing their terms, paying, ending and confirming, the choice in the composer, and the partners on both pages, all built | 17, 18 | 500 |
 | 20 | The report category for a missing label, and the platform's mark, in the hub (500) and in both apps (250). Built | Nothing | 750 |
 | 22 | Figures attached to a request (section 2), in the hub (250) and in the app (200). Built | 2, 3 | 450 |
 | 21 | One paid part and one month from the request to the payout, in both apps against the double | 17, 19 | tests |

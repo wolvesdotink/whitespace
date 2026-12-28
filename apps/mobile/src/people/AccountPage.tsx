@@ -14,6 +14,7 @@ import { View } from "react-native";
 import { AskLink } from "../collaborations/AskScreen";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { askHref } from "../collaborations/routes";
+import { ShownPartners } from "../collaborations/ShownPartners";
 import { CommentsLink } from "../comments/CommentsLink";
 import { ActionScreen } from "../components/ActionScreen";
 import { BottomBar } from "../components/BottomBar";
@@ -318,7 +319,12 @@ function FoundPage({ api, profile }: { api: AccountApi; profile: PublicProfile }
       raised={
         blockState.kind === "ready" && !blocked && <Shown api={api} account={profile.account} />
       }
-      below={<ShownOrganisations api={api} account={profile.account} />}
+      below={
+        <>
+          <ShownOrganisations api={api} account={profile.account} />
+          <ShownPartners api={api} account={profile.account} />
+        </>
+      }
       notice={
         <>
           {!blocked && <StateNotice store={followStore} account={profile.account} />}

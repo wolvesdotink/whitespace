@@ -95,6 +95,8 @@ export interface StoryPlace {
   readonly organisation?: string | null;
   /** The id of the approved draft that a story shows, hex, if it runs as the part of a collaboration. */
   readonly approved?: string;
+  /** The request whose partnership it counts for, hex. The hub then asks for the label. */
+  readonly partnership?: string | null;
 }
 
 /**
@@ -121,6 +123,7 @@ async function sendStory(
     part = null,
     organisation,
     approved,
+    partnership = null,
   }: StoryPlace & {
     readonly client: ApiClient;
     readonly signal?: AbortSignal | undefined;
@@ -142,7 +145,11 @@ async function sendStory(
   }
   const answer = await client.put("/stories/{story_id}", {
     path: { story_id: story.storyIdText },
-    body: { ...story.body, ...(approved !== undefined && { draft: approved }) },
+    body: {
+      ...story.body,
+      ...(approved !== undefined && { draft: approved }),
+      ...(partnership !== null && { partnership }),
+    },
     ...aborted,
   });
   return answer.ok ? { ok: true, publication: answer.data.publication } : answer;

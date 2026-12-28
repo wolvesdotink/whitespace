@@ -39,13 +39,24 @@ export type PartDraft = Pick<TermsPart, "kind" | "by" | "shows"> & {
   readonly price: string;
 };
 
+/** What makes a draft a partnership. It stays with the draft while that is about parts. */
+type MonthlyDraft = {
+  readonly isMonthly: boolean;
+  /** What each month costs in euros, as typed. */
+  readonly fee: string;
+  /** In how many days the last month begins at the latest, as typed. */
+  readonly lastDays: string;
+  /** The day that came of it, `null` for no end, and `undefined` while it is none. */
+  readonly lastStart: number | null | undefined;
+};
+
 /** A version of the terms while somebody writes it. Numbers are the text of their fields. */
-export type TermsDraft = {
+export type TermsDraft = MonthlyDraft & {
   /** The number of the version it began with, 0 without one. */
   readonly base: number;
   readonly title: string;
   readonly owner: TermsSide;
-  /** Who pays for the parts with a price, `null` if no side is an organisation. */
+  /** Who pays for the parts with a price or for each month, `null` if no side is an organisation. */
   readonly payer: TermsSide | null;
   readonly answerDays: string;
   readonly changeRounds: string;
@@ -82,13 +93,20 @@ export function draftOf(
   intl: IntlShape,
 ) {
   const now = today();
+  const { fee = null, lastStart = null } = terms?.monthly ?? {};
+  const inDays = (day: number | null) => (day === null || day < now ? "" : String(day - now));
   const draft: TermsDraft = {
+    isMonthly: fee !== null,
+    fee: fee === null ? "" : typed(intl, fee),
+    lastDays: inDays(lastStart),
+    lastStart,
     base: terms?.number ?? 0,
     title: terms?.title ?? title,
     owner: terms?.owner ?? "first",
     payer: terms?.payment?.payer ?? payers.find((payer) => payer !== side) ?? payers[0] ?? null,
-    answerDays: String(terms?.answerDays ?? 7),
-    changeRounds: String(terms?.changeRounds ?? 2),
+    // A partnership has neither, and says 0.
+    answerDays: String(terms?.answerDays || 7),
+    changeRounds: String(fee === null ? (terms?.changeRounds ?? 2) : 2),
     publicDays: String(terms?.publicDays ?? 90),
     figures: terms?.sharesFigures ?? true,
     agreed: terms?.agreed ?? "",
@@ -96,7 +114,7 @@ export function draftOf(
     parts: terms?.parts.map((part, key) => ({
       ...part,
       key,
-      days: part.lastDay < now ? "" : String(part.lastDay - now),
+      days: inDays(part.lastDay),
       price: part.price === null ? "" : typed(intl, part.price),
     })) ?? [newPart(0, side)],
   };
@@ -126,11 +144,21 @@ export function priceOf(
   { by, price }: Pick<PartDraft, "by" | "price">,
   payer: TermsSide | null,
 ): number | null | undefined {
-  if (payer === null || by === payer || price.trim() === "") return null;
-  const cents = centsOf(price);
+  return payer === null || by === payer || price.trim() === "" ? null : centsIn(price);
+}
+
+/** The euro cents in `text`, or `undefined` if the hub takes no such price or fee. */
+export function centsIn(text: string): number | undefined {
+  const cents = centsOf(text);
   const [least, most] = LIMITS.price;
   return cents !== null && cents >= least && cents <= most ? cents : undefined;
 }
+
+/** Whether no month could begin any more, and `held`, the terms that hold, does not say so already. */
+export const startsLate = (
+  { lastStart }: Pick<TermsDraft, "lastStart">,
+  held: CollaborationTerms | null,
+) => lastStart != null && lastStart < today() && lastStart !== held?.monthly?.lastStart;
 
 /** Whether the last day of `part` has passed, and it is no part that `held`, the terms that hold, has as it is. */
 export function isLate(
@@ -154,15 +182,15 @@ export function inputOf(
   number: number,
   held: CollaborationTerms | null,
 ): TermsInput | null {
+  if (draft.isMonthly) return monthlyInputOf(draft, number, held);
   const hasPost = draft.parts.some(({ kind }) => kind === "post");
   const answerDays = numberIn(draft.answerDays, LIMITS.answerDays);
   const changeRounds = numberIn(draft.changeRounds, LIMITS.changeRounds);
   // The days say nothing about a story, so the form does not ask for them.
   const publicDays = hasPost ? numberIn(draft.publicDays, LIMITS.publicDays) : 0;
   if (answerDays === null || changeRounds === null || publicDays === null) return null;
+  if (!areWordsTaken(draft)) return null;
   const { title, agreed, note } = draft;
-  if (constructText(title) === "" || isTooLong(title, LIMITS.title)) return null;
-  if (isTooLong(agreed, LIMITS.agreed) || isTooLong(note, LIMITS.note)) return null;
   const parts: TermsInput["parts"] = [];
   for (const part of draft.parts) {
     const { kind, by, shows, lastDay } = part;
@@ -187,11 +215,59 @@ export function inputOf(
   };
 }
 
+/** Whether the hub takes the title, what else is agreed and the note. */
+const areWordsTaken = ({ title, agreed, note }: TermsDraft) =>
+  constructText(title) !== "" &&
+  !isTooLong(title, LIMITS.title) &&
+  !isTooLong(agreed, LIMITS.agreed) &&
+  !isTooLong(note, LIMITS.note);
+
+/**
+ * The same for a partnership. What only drafts and a project need is 0 there,
+ * or the side that pays (collaborations protocol, section 5.7). Nobody shares
+ * numbers in one, since the hub has them for a part alone.
+ */
+function monthlyInputOf(
+  draft: TermsDraft,
+  number: number,
+  held: CollaborationTerms | null,
+): TermsInput | null {
+  const { payer, lastStart, title, agreed, note } = draft;
+  const fee = centsIn(draft.fee);
+  const hasPost = draft.parts.some(({ kind }) => kind === "post");
+  const publicDays = hasPost ? numberIn(draft.publicDays, LIMITS.publicDays) : 0;
+  if (payer === null || fee === undefined || publicDays === null) return null;
+  if (lastStart === undefined || startsLate(draft, held) || !areWordsTaken(draft)) return null;
+  const isPartTaken = ({ shows }: PartDraft) =>
+    constructText(shows) !== "" && !isTooLong(shows, LIMITS.part);
+  if (!draft.parts.every(isPartTaken)) return null;
+  const by = payer === "first" ? "second" : "first";
+  return {
+    number,
+    owner: payer,
+    answer_days: 0,
+    change_rounds: 0,
+    public_days: publicDays,
+    shares_figures: false,
+    title,
+    agreed,
+    parts: draft.parts.map(({ kind, shows }) => ({ kind, by, last_day: 0, shows })),
+    payer,
+    monthly: { fee, ...(lastStart !== null && { last_start: lastStart }) },
+    note,
+  };
+}
+
 /**
  * The prices in `terms`, in euro cents, that nobody finds in `input`: there
- * that side gets no such price, or somebody else pays.
+ * that side gets no such price, or somebody else pays. The fee of a
+ * partnership is one.
  */
-export function pricesBeyond({ parts, payment }: CollaborationTerms, input: TermsInput): number[] {
+export function pricesBeyond(
+  { parts, payment, monthly }: CollaborationTerms,
+  input: TermsInput,
+): number[] {
+  if (monthly !== null) return input.monthly?.fee === monthly.fee ? [] : [monthly.fee];
   const left = payment?.payer === input.payer ? [...input.parts] : [];
   return parts.flatMap(({ by, price }) => {
     if (price === null) return [];

@@ -12,8 +12,9 @@ import {
 import { expectAccessible, expectNoHorizontalOverflow } from "../../mobile/e2e/support/checks";
 import { walkScreen } from "../../mobile/e2e/support/keyboard";
 import { text } from "../../mobile/e2e/support/messages";
+import { answerProvider, leadToProvider, providerOf } from "../../mobile/e2e/support/provider";
 import { expect, test } from "./fixtures";
-import { answerProvider, leadToProvider, press, providerOf } from "./support";
+import { press } from "./support";
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -27,10 +28,10 @@ test("a person gives every month, sees a month arrive and one fail, agrees to ne
   newContext,
   shoot,
 }) => {
-  const provider = providerOf(admin);
+  const provider = providerOf(admin.stack);
   const { page: recipient, profile } = await secondAccount(newContext);
   await signedInAccount(giver);
-  await Promise.all([leadToProvider(admin, giver), leadToProvider(admin, recipient)]);
+  await Promise.all([leadToProvider(admin.stack, giver), leadToProvider(admin.stack, recipient)]);
   await answerProvider(recipient);
   await provider("events");
   await giver.setViewportSize({ width: 195, height: 844 });

@@ -81,13 +81,21 @@ export class CollaborationTerms {
      */
     readonly changeRounds: number;
     /**
-     * The commission in hundredths of a percent, if a part has a price.
+     * The commission in hundredths of a percent, there with `payer`.
      */
     readonly commissionRate: number | undefined;
     /**
      * The account id of the first side in hex.
      */
     readonly firstText: string;
+    /**
+     * The last day on which a month of a partnership begins, if it has one.
+     */
+    readonly lastStart: number | undefined;
+    /**
+     * What each month of a partnership costs in euro cents.
+     */
+    readonly monthlyFee: number | undefined;
     /**
      * The number of this version.
      */
@@ -101,7 +109,8 @@ export class CollaborationTerms {
      */
     readonly parts: TermsPart[];
     /**
-     * The side that pays for the parts with a price, 1 or 2, if one has one.
+     * The side that pays for the parts with a price, 1 or 2, if one has one,
+     * or for each month of a partnership.
      */
     readonly payer: number | undefined;
     /**
@@ -1348,6 +1357,8 @@ export interface InitOutput {
     readonly collaborationterms_changeRounds: (a: number) => number;
     readonly collaborationterms_commissionRate: (a: number) => number;
     readonly collaborationterms_firstText: (a: number) => [number, number];
+    readonly collaborationterms_lastStart: (a: number) => number;
+    readonly collaborationterms_monthlyFee: (a: number) => number;
     readonly collaborationterms_number: (a: number) => number;
     readonly collaborationterms_owner: (a: number) => number;
     readonly collaborationterms_parts: (a: number) => [number, number];

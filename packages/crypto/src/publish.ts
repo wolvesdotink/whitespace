@@ -262,6 +262,11 @@ export interface PendingPost {
    * the other side, and nothing is published. Null for any other post.
    */
   readonly part: PartOfTerms | null;
+  /**
+   * The request whose partnership it counts for, 32 lowercase hex digits, or
+   * null for none. No signature covers it.
+   */
+  readonly partnership: string | null;
   /** The hosted provider the grants name, once the first grant arrived. */
   readonly provider: GrantProvider | null;
   /** By content id, one per original. */
@@ -313,6 +318,8 @@ export type PostTopic = NonNullable<NewPostBody["topic"]>;
  * that it lacks.
  *
  * With `part` it is a draft of that part, which only the other side reads.
+ * With `partnership` it counts for that one: the hub then asks for the label,
+ * and takes neither `pages` nor `highlight`.
  */
 export type PlacedDraft = PostDraft & {
   readonly pages?: PostPages | null;
@@ -322,6 +329,7 @@ export type PlacedDraft = PostDraft & {
   readonly organisation?: string | null;
   readonly heldAt?: string | null;
   readonly part?: PartOfTerms | null;
+  readonly partnership?: string | null;
 };
 
 /** What `preparePost` and `revisePost` return. */
@@ -465,6 +473,7 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PlacedDraft): Prepa
       highlight: draft.highlight ?? false,
       organisation: draft.organisation ?? null,
       part: draft.part ?? null,
+      partnership: draft.partnership ?? null,
       // Nothing goes to an address before a grant names it.
       provider: heldAt === null ? null : { id: heldAt, baseUrl: "" },
       uploads: Object.freeze(uploads),
@@ -513,6 +522,7 @@ export function revisePost(
     highlight: next.highlight,
     topic: next.topic,
     part: next.part,
+    partnership: next.partnership,
   };
   if (sameOriginals(originals(pending.blocks), originals(next.blocks))) {
     return { ok: true, pending: Object.freeze(revised) };
@@ -1837,6 +1847,7 @@ class Run {
   async #deliver({ id, envelope }: PendingSignedPost) {
     const { client, signal } = this.#o;
     const { part, organisation, pages, comments, topic, highlight } = this.pending;
+    const { partnership } = this.pending;
     const aborted = signal === undefined ? {} : { signal };
     if (part !== null) {
       const answer = await client.post("/collaborations/requests/{id}/drafts", {
@@ -1855,6 +1866,7 @@ class Run {
         ...(comments !== null && { comments }),
         ...(topic !== null && { topic }),
         ...(highlight && { highlight: true }),
+        ...(partnership !== null && { partnership }),
       },
       ...aborted,
     });

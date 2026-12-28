@@ -29,6 +29,10 @@ export type PartsStand = components["schemas"]["CollaborationParts"];
 export type PartMoney = components["schemas"]["CollaborationMoney"];
 /** What the side that paid for a part has against it, what the other side says, and what staff decided. */
 export type PartObjection = components["schemas"]["CollaborationObjection"];
+/** Where a partnership stands, with its paid months, the newest first. */
+export type Partnership = components["schemas"]["CollaborationPartnership"];
+/** A paid month of one, with what its author published for it. */
+export type PartnershipMonth = components["schemas"]["CollaborationMonth"];
 /** One draft of a part, without its content. */
 export type PartDraft = components["schemas"]["CollaborationDraft"];
 /** Which draft to read, and the side that delivers it. All three in hex. */
@@ -115,6 +119,14 @@ export interface CollaborationsApi {
   objectToPart(request: string, part: string, text: string): Promise<Outcome<null>>;
   /** Answers the objection of the other side, once. The same words twice are safe. */
   answerObjection(request: string, part: string, text: string): Promise<Outcome<null>>;
+  /** Where the partnership stands whose terms hold. The fee and what a month owes are in the terms. */
+  readPartnership(request: string): Promise<Outcome<Partnership>>;
+  /** Ends it with the paid month. Doing it twice is safe. */
+  endPartnership(request: string): Promise<Outcome<null>>;
+  /** Confirms a month that is over, for which the own side paid. Its money goes out. Doing it twice is safe. */
+  confirmMonth(request: string, month: string): Promise<Outcome<null>>;
+  /** Whether the own page names the other side while a paid month runs. Doing it twice is safe. */
+  showPartnership(request: string, shown: boolean): Promise<Outcome<null>>;
   /** What one draft shows, checked on this device. A draft that is live has no content here. */
   readDraft(draft: DraftToRead): Promise<Outcome<DraftRead>>;
   /** Approves exactly this draft of the other side. Doing it twice is safe. */
@@ -140,6 +152,12 @@ export interface CollaborationsApi {
 /** The figures of a part as the hub signed them, in base64url. The ids are in hex. */
 export type FiguresToVerify = Readonly<Record<"draft" | "author" | "record", string>>;
 
+/** Both in hex. */
+export type PaidPartnership = Readonly<Record<"request" | "payer", string>>;
+
+/** For how many seconds after its payment a month can still be the newest: it runs a month, and the next charge waits two weeks. */
+const PAID_LATELY = 50 * 86_400;
+
 /** What the account does for itself. */
 export interface OwnCollaborationsApi extends CollaborationsApi {
   /**
@@ -149,6 +167,14 @@ export interface OwnCollaborationsApi extends CollaborationsApi {
   verifyFigures(figures: FiguresToVerify): VerifiedFigures | null;
   /** The messages about a request, for somebody who belongs to them on either side, or would without hiding the membership. */
   readThread(request: string): Promise<Outcome<CollaborationThread>>;
+  /**
+   * The partnerships of which the account got a month paid lately, by their
+   * request, with the organisation that paid. None while the hub takes no
+   * payments.
+   */
+  readPaidPartnerships(): Promise<Outcome<readonly PaidPartnership[]>>;
+  /** With whom the page of `account` shows partnerships, at most 20 ids. */
+  readPartners(account: string): Promise<Outcome<readonly string[]>>;
   /** What it does for `organisation` (hex), or with `null` for itself. */
   of(organisation: string | null): CollaborationsApi;
   /** One page of the people open to work together, as the hub orders them today. */
@@ -191,6 +217,7 @@ const instead = (sent: Outcome<null>, code: string, problem: Problem): Outcome<n
 // The hub answers `not_reachable` also of terms that nobody can sign.
 const draftUnreachable = { kind: "collaboration", code: "draft_not_reachable" } as const;
 const figuresUnreachable = { kind: "collaboration", code: "figures_not_reachable" } as const;
+const monthMoneyAway = { kind: "collaboration", code: "month_money_away" } as const;
 const mentionRefused = {
   ok: false,
   problem: { kind: "collaboration", code: "story_mention_refused" },
@@ -209,6 +236,23 @@ export function collaborationsApi(hub: ApiClient, held: Held): OwnCollaborations
       const { problem } = failed(answer);
       const missing = problem.kind === "collaboration" && problem.code === "request_not_found";
       return { ok: false, problem: missing ? gone : problem };
+    },
+    readPaidPartnerships: async () => {
+      const answer = await hub.get("/payments/parts", { query: { limit: 100 } });
+      if (!answer.ok) {
+        const isOff = answer.error.kind === "problem" && answer.error.is("payments_off");
+        return isOff ? { ok: true, value: [] } : failed(answer);
+      }
+      const since = Date.now() / 1000 - PAID_LATELY;
+      const payers = new Map<string, string>();
+      for (const { is_month, pays, other, request, paid_at } of answer.data.payments)
+        if (is_month && !pays && other != null && (paid_at ?? 0) > since)
+          payers.set(request, other);
+      return { ok: true, value: [...payers].map(([request, payer]) => ({ request, payer })) };
+    },
+    readPartners: async (account) => {
+      const answer = await hub.get("/collaborations/partnerships/{account}", { path: { account } });
+      return answer.ok ? { ok: true, value: answer.data.accounts } : failed(answer);
     },
     of: (organisation) => (organisation === null ? own : sideApi(hub, held, organisation)),
     readDirectory: async ({ topic, language, work, band }, cursor) => {
@@ -316,6 +360,26 @@ function sideApi(hub: ApiClient, held: Held, organisation: string | null): Colla
       return done(
         await hub.post("/collaborations/requests/{id}/objections/answer", { path, query, body }),
       );
+    },
+    readPartnership: async (id) => {
+      const path = "/collaborations/requests/{id}/partnership";
+      const answer = await hub.get(path, { path: { id }, query });
+      return answer.ok ? { ok: true, value: answer.data } : failed(answer);
+    },
+    endPartnership: async (id) => {
+      const path = "/collaborations/requests/{id}/partnership/end";
+      return done(await hub.post(path, { path: { id }, query }));
+    },
+    confirmMonth: async (id, month) => {
+      const path = "/collaborations/requests/{id}/partnership/confirm";
+      const sent = done(await hub.post(path, { path: { id }, query, body: { month } }));
+      // The words for these codes are those of a part.
+      const codes = ["part_not_paid", "part_disputed", "part_objected"];
+      return codes.reduce((answer, code) => instead(answer, code, monthMoneyAway), sent);
+    },
+    showPartnership: async (id, shown) => {
+      const path = "/collaborations/requests/{id}/partnership/page";
+      return done(await hub.put(path, { path: { id }, query, body: { shown } }));
     },
     readDraft: (draft) => held.readDraft(draft, organisation),
     approveDraft: async (id, draft) => {

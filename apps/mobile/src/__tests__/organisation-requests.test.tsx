@@ -254,6 +254,7 @@ function terms(second: string, of: Partial<TermsVersion>, read: Partial<TermsRea
       agreed: "",
       parts: [{ kind: "post", by: "second", lastDay: 20_834, shows: "The loft.", price: null }],
       payment: null,
+      monthly: null,
     },
     signatures: { first: "verified", second: "missing" },
     signers: { first: NOA, second: null },

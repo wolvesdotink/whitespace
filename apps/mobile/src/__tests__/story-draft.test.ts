@@ -97,6 +97,16 @@ it("goes on by itself with what the last run returned, and the hub holds one sto
   });
 });
 
+it("says on the device's copy, too, that a story for a partnership is advertising, and the next one is for none", async () => {
+  const { store, archive, publish } = setup();
+  await archive.turn(true);
+  await store.addPhoto(hill);
+  store.setPartnership({ id: "1".repeat(32), name: "Studio North" });
+  expect(await publish()).toBe(true);
+  expect(archive.getSnapshot()).toMatchObject({ stories: [{ paidPartnership: true }] });
+  expect(store.getSnapshot()).toMatchObject({ paidPartnership: false, partnership: null });
+});
+
 it("says that a story may be published only once a run of it had no answer", async () => {
   const { store, memory, time, publish } = setup();
   await store.addPhoto(hill);
