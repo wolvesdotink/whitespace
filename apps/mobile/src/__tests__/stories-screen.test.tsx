@@ -520,8 +520,9 @@ it("deletes the device's copy with the own story, says so before, and says of a 
   await archive.turn(true);
   const kept = { at: NOW, text: "Fog.", language: null, paidPartnership: false, photo: null };
   await archive.keep({ ...kept, id: FIRST.id }, async () => new Uint8Array());
-  const large = { size: 2 ** 40, mediaType: "image/jpeg", altText: "", words: null };
-  await archive.keep({ ...kept, id: SECOND.id, photo: large }, async () => new Uint8Array());
+  const photo = { size: 1, mediaType: "image/jpeg", altText: "", words: null };
+  const video = { contentId: "f1", size: 5e7 + 1, durationMillis: 5000, width: 9, height: 16 };
+  await archive.keep({ ...kept, id: SECOND.id, photo, video }, async () => new Uint8Array());
   await renderStories(memory, OWN);
   await fireEvent.press(await screen.findByRole("button", { name: en["stories.delete"] }));
   expect(screen.getByTestId("confirm-question")).toHaveTextContent(
@@ -531,7 +532,7 @@ it("deletes the device's copy with the own story, says so before, and says of a 
   await fireEvent.press(
     within(screen.getByTestId("confirm")).getByRole("button", { name: en["stories.delete"] }),
   );
-  expect(await screen.findByTestId("story-not-kept")).toBeOnTheScreen();
+  expect(await screen.findByTestId("story-not-kept")).toHaveTextContent(/larger than 50\.0 MB/);
   expect(archive.getSnapshot()).toMatchObject({ stories: [] });
 });
 

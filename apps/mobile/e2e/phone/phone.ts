@@ -164,6 +164,11 @@ export class Phone {
     await adb("shell", "settings", "put", "system", "font_scale", `${scale}`);
   }
 
+  /** Whether things move on the phone, as a person sets it for the whole system. */
+  async motion(on: boolean): Promise<void> {
+    await adb("shell", "settings", "put", "global", "transition_animation_scale", on ? "1" : "0");
+  }
+
   /** The number of the app's process, which another run of the app does not share. */
   async process(): Promise<string> {
     return (await adb("shell", "pidof", APP)).trim();
@@ -243,6 +248,7 @@ export const test = base.extend<{ phone: Phone }, { hub: TestHub }>({
     await adb("logcat", "-c");
     const phone = new Phone(info);
     await phone.textSize(1);
+    await phone.motion(true);
     await use(phone);
     await phone.stop();
     if (info.status !== info.expectedStatus) await phone.explain();

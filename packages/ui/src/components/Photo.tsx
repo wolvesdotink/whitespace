@@ -164,7 +164,8 @@ export function Photo({
       {...(testID !== undefined && { testID })}
       style={{
         width: "100%",
-        ...(showMessage ? { flexDirection: "row" } : { aspectRatio: safeRatio }),
+        // A phone takes the height from the full width, before `maxWidth` narrows it.
+        ...(showMessage ? { flexDirection: "row" } : { aspectRatio: safeRatio, maxHeight }),
         alignSelf: "center",
         ...(maxHeight !== undefined && { maxWidth: maxHeight * safeRatio }),
       }}

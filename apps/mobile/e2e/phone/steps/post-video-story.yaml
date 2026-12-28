@@ -1,0 +1,39 @@
+# Picks a video for a story as `post-video` does, publishes it, and plays it in
+# the viewer, which goes back to the person's page at its end.
+appId: ink.wolves.whitespace
+---
+- scrollUntilVisible:
+    element: ${ownProfile_newStory}
+    direction: UP
+    centerElement: true
+- tapOn: ${ownProfile_newStory}
+- scrollUntilVisible:
+    element:
+      id: story-add-video
+    centerElement: true
+- tapOn:
+    id: story-add-video
+- extendedWaitUntil:
+    visible: ${FILE}
+    timeout: 30000
+- tapOn: ${FILE}
+- scrollUntilVisible:
+    element:
+      id: compose-recording-rights
+    centerElement: true
+    timeout: 60000
+- tapOn:
+    id: compose-recording-rights
+- tapOn: ${storyWriter_publish}
+# The phone has no motion in this flow, so the viewer waits for a press.
+- extendedWaitUntil:
+    visible:
+      id: stories
+    timeout: 120000
+- extendedWaitUntil:
+    visible: ${stories_play}
+    timeout: 30000
+- tapOn: ${stories_play}
+- extendedWaitUntil:
+    visible: "@${HANDLE}"
+    timeout: 60000

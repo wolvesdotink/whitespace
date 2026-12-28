@@ -15,6 +15,7 @@ import { createVideoPlayer, type VideoPlayer, type VideoSource, VideoView } from
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { AppState, Modal, PixelRatio, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useLatest } from "../page/LikeControl";
 import { Slider } from "./Slider";
 
 /** What a feed gives a recording to. */
@@ -29,7 +30,7 @@ export type Seat = {
   readonly box: () => Size;
 };
 
-export type PhonePlayerProps = Omit<PlayerProps, "attach" | "drive" | "over" | "muted"> & {
+export type PhonePlayerProps = Omit<PlayerProps, "attach"> & {
   /** As for the web's player, with the seat in place of the element. */
   attach: (
     seat: Seat,
@@ -46,8 +47,14 @@ let playing: { readonly pause: () => void } | null = null;
 const OFTEN = 0.25;
 
 /**
- * A video or a recording. Until a person presses play, it is a picture, its
- * words and its length. Another one that starts pauses it, and so does the
+ * How long a player has to stand still before somebody else stopped it. One
+ * that ran out of bytes for a moment says so late, and looks the same then.
+ */
+const STILL_MS = 400;
+
+/**
+ * A video or a recording. Until a person presses play, or `drive` says so, it
+ * is a picture, its words and its length. Another one that starts pauses it, and so does the
  * app as it leaves the screen. Once it is no longer `near`, it neither plays
  * nor loads, and goes on from there at the next press.
  *
@@ -67,10 +74,13 @@ export function PhonePlayer({
   words,
   picture,
   attach,
+  over,
   instead,
   near,
   removed = false,
+  muted: silent = false,
   moment,
+  drive,
   testID,
 }: PhonePlayerProps) {
   const theme = useTheme();
@@ -81,7 +91,7 @@ export function PhonePlayer({
   const [player, setPlayer] = useState<VideoPlayer | null>(null);
   /** Whether it is meant to play, also while it waits for bytes. */
   const plays = useRef(false);
-  const muted = useRef(false);
+  const muted = useRef(silent);
   const ended = useRef(false);
   /** Whether `media` knows its position. Before, `resume` holds it. */
   const ready = useRef(false);
@@ -90,6 +100,8 @@ export function PhonePlayer({
   const resume = useRef(0);
   /** Whether the person jumped since the player last gave up. */
   const jumped = useRef(false);
+  /** Runs out once it stood still for `STILL_MS`. What it does next, or is told, ends the wait. */
+  const still = useRef<ReturnType<typeof setTimeout>>(undefined);
   const width = useRef(0);
   const [now, setNow] = useState<PlayerNow | null>(null);
   /** Whether the video has a picture to show, in place of the poster. */
@@ -109,20 +121,32 @@ export function PhonePlayer({
       length: one !== null && one.duration > 0 ? one.duration - begin.current : seconds,
     });
   };
+  const driven = drive !== undefined;
+  /** As the last render has it: the system's player outlives the one that made it. */
+  const driver = useLatest(drive);
   const pause = () => {
+    clearTimeout(still.current);
     plays.current = false;
     media.current?.pause();
     read();
   };
-  const self = useRef({ pause });
+  /** Pauses it for another reason than the wish of `drive`, which hears it. */
+  const halt = () => {
+    if (!plays.current) return;
+    pause();
+    driver.current?.onPlaying(false);
+  };
+  const self = useRef({ pause: halt });
   /** Says that this one plays, and pauses the other one. */
   const claim = () => {
+    clearTimeout(still.current);
     if (playing !== self.current) playing?.pause();
     playing = self.current;
     plays.current = true;
   };
   /** Takes the recording away, which then neither plays nor loads, and keeps the place. */
   const stop = () => {
+    clearTimeout(still.current);
     if (detach.current === null) return;
     read();
     if (ended.current) resume.current = 0;
@@ -175,9 +199,17 @@ export function PhonePlayer({
       one.addListener(
         "playingChange",
         mine(() => {
-          if (one.playing) claim();
-          // Not while it waits for bytes: a call or a headset that was pulled out.
-          else if (one.status === "readyToPlay") plays.current = false;
+          clearTimeout(still.current);
+          if (one.playing) {
+            claim();
+            // By the button of a headset.
+            if (driver.current?.playing === false) driver.current.onPlaying(true);
+          } else {
+            still.current = setTimeout(() => {
+              // Not while it waits for bytes: a call or a headset that was pulled out.
+              if (!one.playing && one.status === "readyToPlay") halt();
+            }, STILL_MS);
+          }
           read();
         }),
       );
@@ -198,6 +230,7 @@ export function PhonePlayer({
           ended.current = true;
           plays.current = false;
           read();
+          driver.current?.onEnd();
         }),
       );
       media.current = one;
@@ -235,22 +268,38 @@ export function PhonePlayer({
     media.current?.play();
     read();
   };
-  const toggle = () => (plays.current ? pause() : play());
+  const toggle = () => {
+    if (drive !== undefined) drive.onPlaying(!drive.playing);
+    else if (plays.current) pause();
+    else play();
+  };
+  const retry = () => {
+    setFailure(null);
+    if (drive === undefined) play();
+    else drive.onPlaying(true);
+  };
+  const shown = instead === undefined ? failure : "instead";
+  const wanted = driven && near && drive.playing && shown === null;
+  const follow = useEffectEvent(() => (wanted ? play() : pause()));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `wanted` starts and stops it.
+  useEffect(() => {
+    if (driven) follow();
+  }, [driven, wanted]);
   const left = useEffectEvent(stop);
   // Runs as the post stops being near, and as it goes from the page.
   useEffect(() => (near ? () => left() : undefined), [near]);
-  const halt = useEffectEvent(pause);
+  const hidden = useEffectEvent(halt);
   // `expo-video` halts only what a view shows, so a sound would play on, with nothing to stop it.
   useEffect(() => {
     const heard = AppState.addEventListener("change", (state) => {
-      if (state === "background") halt();
+      if (state === "background") hidden();
     });
     return () => heard.remove();
   }, []);
   // After the view that showed it is gone.
   useEffect(() => () => player?.release(), [player]);
 
-  const shown = instead === undefined ? failure : "instead";
+  const start = shown === null && now === null ? toggle : undefined;
   const screen = (
     <SurfaceProvider surface={full ? "frame" : "panel"}>
       <View
@@ -263,61 +312,88 @@ export function PhonePlayer({
           full && { flex: 1, justifyContent: "center" },
         ]}
       >
-        {video && player !== null && (
-          <Pressable
-            // The button below does the same.
-            accessible={false}
-            focusable={false}
-            onPress={toggle}
-            style={
-              drawn
-                ? {
-                    alignSelf: "center",
-                    width: "100%",
-                    overflow: "hidden",
-                    backgroundColor: theme.colors.frame,
-                    ...(full
-                      ? { flex: 1 }
-                      : {
-                          aspectRatio: ratio,
-                          maxWidth: maxHeight * ratio,
-                          borderRadius: theme.radius.card,
-                        }),
-                  }
-                : StyleSheet.absoluteFill
-            }
+        <Pressable
+          {...(testID !== undefined && { testID: `${testID}-tap` })}
+          // A button of ours or of the screen that drives it does the same.
+          accessible={false}
+          focusable={false}
+          disabled={!driven && !drawn}
+          onPress={({ nativeEvent }) => {
+            if (drive === undefined) toggle();
+            else drive.onTap(nativeEvent.locationX / width.current);
+          }}
+          style={full && { flex: 1, justifyContent: "center" }}
+        >
+          <View
+            // Then the place of a tap counts from the edge of the whole.
+            style={[
+              { pointerEvents: driven && start === undefined ? "none" : "auto" },
+              full && { flex: 1, justifyContent: "center" },
+            ]}
           >
-            <VideoView
-              player={player}
-              nativeControls={false}
-              contentFit="contain"
-              // The other kind ignores corners and lies above what scrolls.
-              surfaceType="textureView"
-              onFirstFrameRender={() => setDrawn(true)}
-              // The poster has the name until then.
-              accessible={drawn}
-              accessibilityLabel={name}
-              accessibilityRole="image"
-              style={{ flex: 1 }}
-            />
-          </Pressable>
+            {video && player !== null && (
+              <View
+                style={
+                  drawn
+                    ? {
+                        alignSelf: "center",
+                        width: "100%",
+                        overflow: "hidden",
+                        backgroundColor: theme.colors.frame,
+                        ...(full
+                          ? { flex: 1 }
+                          : {
+                              aspectRatio: ratio,
+                              maxWidth: maxHeight * ratio,
+                              // As in `Photo`.
+                              maxHeight,
+                              borderRadius: theme.radius.card,
+                            }),
+                      }
+                    : StyleSheet.absoluteFill
+                }
+              >
+                <VideoView
+                  player={player}
+                  nativeControls={false}
+                  contentFit="contain"
+                  // The other kind ignores corners and lies above what scrolls.
+                  surfaceType="textureView"
+                  onFirstFrameRender={() => setDrawn(true)}
+                  // The poster has the name until then.
+                  accessible={drawn}
+                  accessibilityLabel={name}
+                  accessibilityRole="image"
+                  style={{ flex: 1 }}
+                />
+              </View>
+            )}
+            {!drawn && picture?.(start)}
+          </View>
+        </Pressable>
+        {over !== undefined && (
+          <View
+            style={{
+              // With `left` or `right`, `alignSelf` would do nothing.
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              alignSelf: "center",
+              width: "100%",
+              ...(!full && { maxWidth: maxHeight * ratio }),
+              pointerEvents: "box-none",
+            }}
+          >
+            {over}
+          </View>
         )}
-        {!drawn && picture?.(shown === null && now === null ? play : undefined)}
       </View>
       <PlayerControls
-        {...{ words, video, full, now, seconds, description, failure, peaks }}
+        {...{ words, video, driven, full, now, seconds, description, failure, peaks }}
         {...(title !== undefined && { title })}
-        {...(instead !== undefined && {
-          instead: instead(() => {
-            setFailure(null);
-            play();
-          }),
-        })}
+        {...(instead !== undefined && { instead: instead(retry) })}
         onToggle={toggle}
-        onRetry={() => {
-          setFailure(null);
-          play();
-        }}
+        onRetry={retry}
         onMute={() => {
           muted.current = !muted.current;
           if (media.current !== null) media.current.muted = muted.current;

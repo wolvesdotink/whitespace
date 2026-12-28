@@ -145,18 +145,13 @@ export function KeptStoriesScreen({ api }: { api: AccountApi }) {
   );
 }
 
-const VIDEO = "video/mp4";
-
 /** A kept story as the frame shows it. Its video is read once somebody plays it. */
 function contentOf({ id, text, photo, video }: KeptStory, archive: StoryArchive): StoryContent {
   if (photo === null) return { kind: "text", text };
   const { words, altText } = photo;
   const picture = localPicture(id, photo);
   if (!video) return { kind: "image", words, image: picture };
-  const file = async () => {
-    const bytes = await archive.video(id);
-    return bytes === null ? null : new Blob([new Uint8Array(bytes)], { type: VIDEO });
-  };
+  const file = () => archive.video(id);
   const recording = {
     ...{ medium: "video" as const, original: null, title: "", altText, picture },
     ...{ ratio: 9 / 16, seconds: video.durationMillis / 1000, removed: false, open: { file } },
@@ -197,7 +192,7 @@ function KeptStoryEntry({
       const [ending, mediaType] = {
         text: ["txt", "text/plain"] as const,
         photo: ["jpg", photo?.mediaType ?? "image/jpeg"] as const,
-        video: ["mp4", VIDEO] as const,
+        video: ["mp4", "video/mp4"] as const,
       }[part];
       const name = `whitespace-story-${at.toISOString().slice(0, 10)}.${ending}`;
       await saveFile?.({ name, mediaType, bytes });

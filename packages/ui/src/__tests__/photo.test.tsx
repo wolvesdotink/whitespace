@@ -35,6 +35,7 @@ it("keeps the frame's ratio and size from the first render to the image", async 
     width: "100%",
     aspectRatio: 4 / 5,
     maxWidth: 400,
+    maxHeight: 500,
     alignSelf: "center",
   } as const;
   expect(screen.getByTestId("photo")).toHaveStyle(frame);

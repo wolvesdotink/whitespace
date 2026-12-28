@@ -28,7 +28,7 @@ import { SinglePost } from "../page/Timeline";
 import { personByline } from "../people/PeopleList";
 import { commentsHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
-import { PLAYS, PLAYS_STORIES } from "../player/media";
+import { PLAYS } from "../player/media";
 import type { Project } from "../projects/api";
 import { type AccountApi, constructText, type Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
@@ -236,9 +236,10 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
       : postItem(read, intl, { ...(byline !== undefined && { byline }) }, missing);
   // Nobody says yes to what this app cannot show. `Answer` waits for the photos and the name.
   const isUnplayed =
-    read?.kind === "text"
-      ? !PLAYS && read.parts.some(({ kind }) => kind === "recording")
-      : !PLAYS_STORIES && story?.content?.kind === "video";
+    !PLAYS &&
+    (read?.kind === "text"
+      ? read.parts.some(({ kind }) => kind === "recording")
+      : story?.content?.kind === "video");
   const isWhole =
     !isUnplayed &&
     (read?.kind === "text"

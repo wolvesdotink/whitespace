@@ -7,8 +7,6 @@ import { AdvertisingLabel } from "../page/AdvertisingLabel";
 import { type Advertised, advertisingOf } from "../page/advertising";
 import { useNodeQuestion } from "../page/NodeQuestion";
 import { PostPhoto, useWanted } from "../page/PostImages";
-import { UnsupportedCard } from "../page/UnsupportedCard";
-import { PLAYS_STORIES } from "../player/media";
 import { RecordingPlayer, type RecordingPlayerProps } from "../player/RecordingPlayer";
 import type { StoryContent } from "../session/controller";
 import type { ImageStore } from "../state/images";
@@ -121,7 +119,7 @@ export function StoryFrame({
 
   let inside: React.ReactElement;
   if (content.kind === "video") {
-    inside = PLAYS_STORIES ? (
+    inside = (
       <RecordingPlayer
         recording={content.recording}
         store={store}
@@ -135,8 +133,6 @@ export function StoryFrame({
         })}
         testID={`${testID}-video`}
       />
-    ) : (
-      <UnsupportedCard text={intl.formatMessage({ id: "timeline.unsupported" })} />
     );
   } else if (content.kind === "image") {
     inside = (

@@ -1457,6 +1457,7 @@
   "stories.deleteConfirm": "Delete this story? It ends for everyone now and cannot come back. One rule holds for every story: if somebody reported it, moderators can still see it, photo or video included, until the case is over.",
   "stories.deleteKept": "The copy on this device goes too.",
   "stories.notKept": "This device could not keep a copy of this story. “Kept stories” in your account shows how much room is left.",
+  "stories.notKeptLarge": "This phone keeps no copy of this story, because its video is larger than {most}.",
   "stories.deleted": "Story deleted.",
   "stories.project.by": "Story by {name}, in the project {project}.",
   "stories.project.off": "Your story was taken off the project {project}. Only you still see it, until it ends.",

@@ -1,34 +1,15 @@
 // What shows and plays a recording in a browser: the element of the page.
 
+import type { Placed } from "./kept";
+
 export { attach } from "@whitespace/crypto/feed";
 export { Player } from "@whitespace/ui/player";
 
-/** Whether this build plays the videos and sounds of posts, and those of stories. */
+/** Whether this build plays videos and sounds. */
 export const PLAYS = true;
-export const PLAYS_STORIES = true;
 
-/** Plays a file of this device by `play`, which gets an address in this page for as long as it is attached. */
-export function attachKept(
-  file: () => Promise<Blob | null>,
-  play: (address: string) => () => void,
-  failed: () => void,
-): () => void {
-  let ended = false;
-  let end = () => {};
-  void file()
-    .catch(() => null)
-    .then((blob) => {
-      if (ended) return;
-      if (blob === null) return failed();
-      const address = URL.createObjectURL(blob);
-      const detach = play(address);
-      end = () => {
-        detach();
-        URL.revokeObjectURL(address);
-      };
-    });
-  return () => {
-    ended = true;
-    end();
-  };
+/** Gives a video of this device an address in this page, until `remove`. */
+export async function placed(bytes: Uint8Array): Promise<Placed> {
+  const address = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "video/mp4" }));
+  return { address, remove: () => URL.revokeObjectURL(address) };
 }

@@ -15,6 +15,7 @@ import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import { FieldScroll, type Scroller } from "../components/keyboard";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { formatBytes } from "../footprint/format";
 import { KeepStep } from "../highlights/KeepStep";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
@@ -33,6 +34,7 @@ import { type Problem, pageRefusal } from "../session/problems";
 import { ShareButton } from "../share/ShareButton";
 import { type Byline, bylinesOf, readByline, storesFor, useSnapshot } from "../state/accountStores";
 import { highlightOf } from "../state/highlights";
+import { KEPT_VIDEO_MAX_BYTES } from "../state/storyArchive";
 import { OwnViews } from "../views/OwnViews";
 import { useSeen } from "../views/useSeen";
 import { AskedStep } from "./AskedStep";
@@ -440,6 +442,8 @@ export function StoriesScreen({
 
   const held = own && kept.kind === "ready" && kept.stories.some(({ id }) => id === story?.id);
 
+  const missed = story && archive.missed(story.id);
+
   const isHighlight = own && story !== undefined && highlightOf(story, row.items) !== undefined;
 
   // The shared story ended, or it was deleted or removed: another one shows in its place.
@@ -564,11 +568,18 @@ export function StoriesScreen({
             text={intl.formatMessage({ id: "stories.unsupported" })}
           />
         )}
-        {own && story !== undefined && archive.missed(story.id) && (
+        {own && missed !== undefined && (
           <Notice
             testID="story-not-kept"
             size="caption"
-            text={intl.formatMessage({ id: "stories.notKept" })}
+            text={
+              missed === "large"
+                ? intl.formatMessage(
+                    { id: "stories.notKeptLarge" },
+                    { most: formatBytes(intl, BigInt(KEPT_VIDEO_MAX_BYTES)) },
+                  )
+                : intl.formatMessage({ id: "stories.notKept" })
+            }
           />
         )}
         {sentGone && index === 0 && (
