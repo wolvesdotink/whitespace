@@ -13,6 +13,10 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use sqlx::PgPool;
+use sqlx::postgres::{PgPoolOptions, PgSslMode};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinSet;
 use ws_protocol::{ContentId, ProviderId};
 use ws_storage::{
     BackendBinding, BackendId, ClaimMode, FsBackend, GenerationId, Inventory, ManualClock,
@@ -177,6 +181,47 @@ async fn migrated(pool: &PgPool) -> PgStateStore {
     store
 }
 
+/// A pool on the database of `pool` whose sessions outlive their connections
+/// until the returned tasks are dropped: a relay keeps from Postgres that a
+/// client closed. So a lock that only the end of its session frees stays held.
+async fn sessions_that_stay(pool: &PgPool) -> (PgPool, JoinSet<()>) {
+    /// The message with which a client ends its session.
+    const TERMINATE: &[u8] = b"X\0\0\0\x04";
+    let options = pool.connect_options().as_ref().clone();
+    let postgres = (options.get_host().to_owned(), options.get_port());
+    let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = relay.local_addr().unwrap().port();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        let mut sessions = JoinSet::new();
+        while let Ok((client, _)) = relay.accept().await {
+            let server = TcpStream::connect(postgres.clone()).await.unwrap();
+            sessions.spawn(async move {
+                let (mut asked, mut answered) = client.into_split();
+                let (mut answers, mut asks) = server.into_split();
+                let asking = async {
+                    let mut bytes = [0; 8192];
+                    while let Ok(read @ 1..) = asked.read(&mut bytes).await {
+                        let sent = &bytes[..read];
+                        let sent = sent.strip_suffix(TERMINATE).unwrap_or(sent);
+                        asks.write_all(sent).await.unwrap();
+                    }
+                    std::future::pending::<()>().await;
+                };
+                // The copy ends when the client is gone.
+                let (_, _ended) =
+                    tokio::join!(asking, tokio::io::copy(&mut answers, &mut answered));
+            });
+        }
+    });
+    let options = options
+        .host("127.0.0.1")
+        .port(port)
+        .ssl_mode(PgSslMode::Disable);
+    let pool = PgPoolOptions::new().connect_with(options).await.unwrap();
+    (pool, tasks)
+}
+
 async fn claim<T: BackendBinding>(
     store: PgStateStore,
     dir: &T,
@@ -238,7 +283,8 @@ async fn a_second_claim_is_refused_while_the_first_holds(pool: PgPool) {
 
 #[sqlx::test(migrations = false)]
 async fn a_claim_checks_the_provider_and_the_directory(pool: PgPool) {
-    let store = migrated(&pool).await;
+    let (lasting, _sessions) = sessions_that_stay(&pool).await;
+    let store = migrated(&lasting).await;
     let dir = FakeDir::default();
     let (_, held) = claim(store.clone(), &dir).await.unwrap();
     held.release().await;
@@ -246,7 +292,8 @@ async fn a_claim_checks_the_provider_and_the_directory(pool: PgPool) {
     assert_eq!(owner(&pool).await, Some((bound, "bound".to_owned(), false)));
 
     // Another directory, one without an instance id, and another provider
-    // are all refused, and refusing releases the claim lock.
+    // are all refused, and refusing releases the claim lock, also while
+    // Postgres does not know yet that the connection closed.
     for other in [FakeDir::with(Some(id(2))), FakeDir::with(None)] {
         assert!(
             matches!(
