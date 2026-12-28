@@ -1447,6 +1447,40 @@ impl ViewerState {
         ))?)
     }
 
+    /// Verifies the derivation of a video or a recording of a draft.
+    #[wasm_bindgen(js_name = verifyDraftDerivation)]
+    #[expect(clippy::too_many_arguments, reason = "the inputs of the check")]
+    pub fn verify_draft_derivation(
+        &self,
+        draft: &[u8],
+        is_story: bool,
+        manifest: &[u8],
+        manifest_received_at: f64,
+        standings: Vec<Uint8Array>,
+        requested: &[u8],
+        account: &[u8],
+        received_at: f64,
+        original: &[u8],
+        derivation: &[u8],
+        system_time: f64,
+    ) -> JsResult<Vec<DerivedObject>> {
+        let standings = standings.iter().map(Uint8Array::to_vec).collect();
+        let objects = wrap(self.0.verify_draft_derivation(
+            draft,
+            is_story,
+            manifest,
+            time(manifest_received_at)?,
+            standings,
+            requested,
+            account,
+            time(received_at)?,
+            original,
+            derivation,
+            time(system_time)?,
+        ))?;
+        Ok(objects.into_iter().map(DerivedObject).collect())
+    }
+
     /// Verifies the derivation of a video or a recording of a post.
     #[wasm_bindgen(js_name = verifyDerivation)]
     #[expect(

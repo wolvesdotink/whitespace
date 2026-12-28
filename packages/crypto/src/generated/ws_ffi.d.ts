@@ -409,6 +409,10 @@ export class PostBlock {
      */
     readonly recordingOriginal: string | undefined;
     /**
+     * The size in bytes of the original of a video or a recording.
+     */
+    readonly recordingSize: number | undefined;
+    /**
      * The text of a text block.
      */
     readonly text: string | undefined;
@@ -1181,6 +1185,10 @@ export class ViewerState {
      */
     verifyDerivation(record: Uint8Array | number[], post: Uint8Array | number[], manifest: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], original: Uint8Array | number[], derivation: Uint8Array | number[], system_time: number): DerivedObject[];
     /**
+     * Verifies the derivation of a video or a recording of a draft.
+     */
+    verifyDraftDerivation(draft: Uint8Array | number[], is_story: boolean, manifest: Uint8Array | number[], manifest_received_at: number, standings: Uint8Array[], requested: Uint8Array | number[], account: Uint8Array | number[], received_at: number, original: Uint8Array | number[], derivation: Uint8Array | number[], system_time: number): DerivedObject[];
+    /**
      * Verifies the draft of a part of a collaboration.
      */
     verifyDraft(post: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, manifest_received_at: number | null | undefined, standings: Uint8Array[], requested_post: Uint8Array | number[], account: Uint8Array | number[], received_at: number, system_time: number): VerifiedPost;
@@ -1421,6 +1429,7 @@ export interface InitOutput {
     readonly postblock_imageSize: (a: number) => [number, number];
     readonly postblock_kind: (a: number) => [number, number];
     readonly postblock_recordingOriginal: (a: number) => [number, number];
+    readonly postblock_recordingSize: (a: number) => [number, number];
     readonly postblock_text: (a: number) => [number, number];
     readonly postblock_title: (a: number) => [number, number];
     readonly postblock_typeCode: (a: number) => number;
@@ -1576,6 +1585,7 @@ export interface InitOutput {
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly viewerstate_verifyDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number, number];
     readonly viewerstate_verifyDraft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => [number, number, number];
+    readonly viewerstate_verifyDraftDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number) => [number, number, number, number];
     readonly viewerstate_verifyFigures: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly viewerstate_verifyImageVersions: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
     readonly viewerstate_verifyOwnComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];

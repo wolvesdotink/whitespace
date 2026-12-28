@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use common::devices::{Device, Setup, manual_registry, now};
-use common::hub::{list, root, settings_with_grant, unb64};
+use common::hub::{list, settings_with_grant, unb64};
 use common::images::png;
-use common::recordings::video;
+use common::recordings::{video, viewer};
 use common::reports::text;
 use common::staff::{enrolled_owner, staff_call, staff_reply};
 use common::storage::{self, TempDir};
@@ -500,21 +500,8 @@ async fn plays(
     case: bool,
 ) -> Vec<String> {
     let (setup, at) = (&hub.setup, hub.setup.now().as_secs());
-    let viewer = ws_ffi::ViewerState::new(root().verifying_key().as_bytes());
-    let viewer = viewer.unwrap_or_else(|err| panic!("{err}"));
     let keys = setup.send(common::get("/directory/hub-keys")).await.json();
-    for certificate in list(&keys["certificates"]) {
-        let learned = viewer.add_hub_key_certificate(&certificate, at);
-        learned.unwrap_or_else(|err| panic!("{err}"));
-    }
-    let account = by.account.as_bytes();
-    let path = format!(
-        "/directory/accounts/{}/root-key",
-        common::devices::hex(account)
-    );
-    let statement = unb64(&setup.send(common::get(&path)).await.json()["statement"]);
-    let pinned = viewer.pin_root_key(account, &statement, Vec::new(), at);
-    pinned.unwrap_or_else(|err| panic!("{err}"));
+    let viewer = viewer(setup, by, &keys["certificates"]).await;
     let [record, envelope, manifest, derivation] = [
         story.get("publication").unwrap_or(&story["record"]),
         &story["story"],
@@ -528,7 +515,7 @@ async fn plays(
         &manifest,
         list(&directory["key_standings"]),
         &ContentId::of(&envelope).to_bytes(),
-        account,
+        by.account.as_bytes(),
         &derivation,
         at,
         case,

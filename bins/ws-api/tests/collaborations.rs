@@ -8,6 +8,7 @@
 
 use crate::common;
 
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::pin::pin;
 use std::sync::Arc;
@@ -16,10 +17,10 @@ use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::devices::{Device, Setup, hex};
-use common::hub::{DIRECTORY_SEED, MEDIA_SEED};
-use common::images::png;
+use common::hub::{DIRECTORY_SEED, MEDIA_SEED, list, unb64};
+use common::images::{know, png};
 use common::notifications::{self, a_minute_later};
-use common::recordings::video;
+use common::recordings::{sound, video, viewer};
 use common::relay::{self, PhotoNode, move_photos, relay_from};
 use common::reports::{Site, removed};
 use common::storage::{
@@ -30,6 +31,7 @@ use common::stories::{self, DAY};
 use common::{Reply, hub, run_outbox};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use ws_api::hosted::Hosted;
 use ws_collaborations::{DraftRecords, RequestRecords};
 use ws_core::{
     AccountSuspension, CollaborationDrafts, CollaborationRequests, ProfileField, ProfileWords,
@@ -1059,11 +1061,129 @@ async fn the_draft_of_a_story_that_staff_removed_shows_its_words_alone(pool: PgP
     assert_eq!(served().await, (true, true));
 }
 
-/// The media module takes a longer video for a manifest that lasts, since a post
-/// may show it. So the draft of a story has the limit of a story by itself.
+/// Once staff removed the request, nobody gets the files of a draft any more, also
+/// not at the address in the hub's storage: a video, its picture and what plays it. A
+/// photo that something else shows goes on: another post of the author, and a part
+/// that is live as a post or a story. A reversal brings all back. No order of an authority names a request, so no removal of one is
+/// silent.
 #[sqlx::test(migrations = false)]
-async fn a_video_in_the_draft_of_a_story_plays_for_a_minute_at_most(pool: PgPool) {
-    let (mut setup, hosted, _dir) = start_hosted(&pool, None).await;
+async fn a_removed_request_takes_the_files_of_its_drafts_along(pool: PgPool) {
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    let (setup, first, second) = (&site.setup, &site.reporter, &site.owner);
+    let path = agreed(setup, first, second, &["post", "post", "post", "story"]).await;
+    let at = setup.now();
+    let (files, film, _) = filmed(setup, second).await;
+    // 64 pixels wide, and as high or 114 for the story.
+    let photos = [(64, 2), (64, 3), (114, 4)];
+    let photos = photos.map(|(rows, seed)| png(83 + rows * 193 + 5, seed));
+    for photo in &photos {
+        let (grant, _) = grant(setup, second, photo).await;
+        upload(setup, &grant, photo).await;
+    }
+    let post = async |photo: &Vec<u8>| {
+        let manifest = register(setup, second, &[photo], at, None).await;
+        let image = ImageBlock::new(ContentId::of(photo), AspectRatio::Square, "Rain.").unwrap();
+        let post = Post::new(
+            second.account,
+            at,
+            Some(manifest),
+            vec![Block::Image(image)],
+        );
+        post.unwrap().sign(&second.key).unwrap().as_bytes().to_vec()
+    };
+    let story = async |expiry: Option<UnixTime>| {
+        let manifest = register(setup, second, &[&photos[2]], at, expiry).await;
+        let shape = AspectRatio::Portrait9x16;
+        let image = ImageBlock::new(ContentId::of(&photos[2]), shape, "Rain.").unwrap();
+        let image = StoryContent::Image { manifest, image };
+        stories::signed(second, at.as_secs(), image)
+    };
+    let submit = async |part: u32, kind: &str, draft: &[u8]| {
+        let mut body = json!({ "number": 1, "part": part });
+        body[kind] = json!(URL_SAFE_NO_PAD.encode(draft));
+        told(setup, second, &format!("{path}/drafts"), &body).await;
+    };
+    let approve = async |draft: &[u8]| {
+        let approve = format!("{path}/drafts/{}/approval", ContentId::of(draft).to_text());
+        let approved = setup.call(first, "POST", &approve).await;
+        assert_eq!(approved.status, StatusCode::OK, "{:?}", approved.body);
+    };
+    let of_film = files[..2].iter();
+    let of_film: Vec<_> = of_film.map(|(bytes, kind)| (&bytes[..], *kind)).collect();
+    let manifest = register_files(setup, second, &of_film, at, None).await;
+    let video = Post::new(second.account, at, Some(manifest), vec![Block::Video(film)]);
+    let video = video.unwrap().sign(&second.key).unwrap();
+    submit(0, "post", video.as_bytes()).await;
+    let played = plays(setup, &path, first, second, video.as_bytes()).await;
+    let of_film = of_film
+        .iter()
+        .map(|(bytes, _)| ContentId::of(bytes).to_text());
+    let of_film: Vec<_> = of_film.chain(played.into_values().flatten()).collect();
+    submit(1, "post", &post(&photos[0]).await).await;
+    photo_post(setup, second, &photos[0]).await;
+    let part = post(&photos[1]).await;
+    submit(2, "post", &part).await;
+    approve(&part).await;
+    let published = publish(setup, second, &part).await;
+    assert_eq!(
+        published.status,
+        StatusCode::CREATED,
+        "{:?}",
+        published.body
+    );
+    let (draft, runs) = (story(None).await, story(Some(at.saturating_add(DAY))).await);
+    submit(3, "story", &draft).await;
+    approve(&draft).await;
+    let ran = stories::put_with(
+        setup,
+        second,
+        &runs,
+        json!({ "draft": stories::id(&draft) }),
+    );
+    let ran = ran.await;
+    assert_eq!(ran.status, StatusCode::CREATED, "{:?}", ran.body);
+
+    let request = path.trim_start_matches("/collaborations/requests/");
+    let named = json!({ "collaboration_request_id": request });
+    let order = json!({"kind": "content", "authority": "Office", "country": "DE",
+        "cross_border": false, "reference": "AO-1", "legal_basis": "Section 95a",
+        "received_at": at.as_secs(), "category": "hate", "territory": "Germany",
+        "redress": "An action within a month"});
+    for (of, status) in [
+        (
+            json!({ "story_id": stories::id(&runs) }),
+            StatusCode::CREATED,
+        ),
+        (named.clone(), StatusCode::BAD_REQUEST),
+    ] {
+        let silent_until = at.as_secs() + 9 * DAY;
+        let order = json!({"order": order, "content": [of], "silent_until": silent_until});
+        let entered = site.try_staff("POST", "/moderation/orders", Some(order));
+        assert_eq!(entered.await.0, status);
+    }
+    let author = hex(second.account.as_bytes());
+    let content = json!({"kind": "request", "author": author, "collaboration_request_id": request});
+    let case = site.case_of(named, content).await;
+
+    let photos = photos.map(|photo| ContentId::of(&photo).to_text());
+    // Of the film, its picture and its pieces, and of the photos.
+    let stand = async || {
+        site.run_outbox().await;
+        let renewal = ws_media::renew_leases(&setup.state).await;
+        assert!(renewal.is_ok_and(|report| report.failed == 0));
+        (served(setup, &of_film).await, served(setup, &photos).await)
+    };
+    let all = |served: bool| vec![served; of_film.len()];
+    assert!(of_film.len() > 2);
+    assert_eq!(stand().await, (all(true), vec![true; 3]));
+    site.decide(&case, removed()).await;
+    assert_eq!(stand().await, (all(false), vec![true; 3]));
+    site.reverse(second, json!({ "case_id": case }), None).await;
+    assert_eq!(stand().await, (all(true), vec![true; 3]));
+}
+
+/// Lets a hub with the storage `hosted` take videos in stories.
+fn takes_video_stories(setup: &mut Setup, hosted: &Hosted) {
     let state = setup.state.clone().with_extension(VideoStories::On);
     let limits = ws_api::config::Limits {
         rate: ws_api::config::RateLimits::off(),
@@ -1071,23 +1191,214 @@ async fn a_video_in_the_draft_of_a_story_plays_for_a_minute_at_most(pool: PgPool
     };
     let app = ws_api::app(&ws_app::registry().unwrap(), state, limits).unwrap();
     setup.app = ws_api::mount_storage(app, hosted.router.clone());
-    let (first, second) = (setup.device().await, setup.device().await);
-    let path = agreed(&setup, &first, &second, &["story"]).await;
-    // 9:16, as the film.
+}
+
+/// A film of 9:16, its poster and a file of sound of `device`, which the hub has
+/// and scanned, and the blocks of the film and of the sound.
+async fn filmed(setup: &Setup, device: &Device) -> ([(Vec<u8>, MediaType); 3], VideoBlock, Block) {
     let poster = png(22_090, 1);
     let film = include_bytes!("../../../crates/ws-video/tests/fixtures/portrait.mp4");
-    let (film, shown) = video(film, &poster);
-    let files: [(&[u8], MediaType); 2] = [(&film, MediaType::Mp4), (&poster, MediaType::Png)];
-    for file in files {
-        let (grant, _) = grant_of(&setup, &second, file).await;
-        upload(&setup, &grant, file.0).await;
+    let song = include_bytes!("../../../crates/ws-video/tests/fixtures/sound.m4a");
+    let ((film, shows), (song, plays)) = (video(film, &poster), sound(song));
+    let files = [
+        (film, MediaType::Mp4),
+        (poster, MediaType::Png),
+        (song, MediaType::AudioMp4),
+    ];
+    for (bytes, kind) in &files {
+        let (grant, _) = grant_of(setup, device, (bytes, *kind)).await;
+        upload(setup, &grant, bytes).await;
+        if *kind != MediaType::Png {
+            let scan = ContentId::of(bytes).to_text();
+            let scan = format!("/media/scans/{}/{scan}", kind.code());
+            let asked = setup.call(device, "PUT", &scan).await;
+            assert!(asked.status.is_success(), "{:?}", asked.body);
+        }
     }
-    let scan = format!("/media/scans/16/{}", ContentId::of(&film).to_text());
-    let asked = setup.call(&second, "PUT", &scan).await;
-    assert!(asked.status.is_success(), "{:?}", asked.body);
     while matches!(ws_media::scan_next_video(&setup.state).await, Ok(Some(_))) {}
+    (files, shows, plays)
+}
+
+/// The draft `draft` of the request at `path`, as the hub answers it to `by`.
+async fn read_draft(setup: &Setup, path: &str, by: &Device, draft: &[u8]) -> Value {
+    let path = format!("{path}/drafts/{}", ContentId::of(draft).to_text());
+    setup.call(by, "GET", &path).await.json()
+}
+
+/// The playlists and pieces that `by` plays, by each original of the draft of
+/// `author`.
+async fn plays(
+    setup: &Setup,
+    path: &str,
+    by: &Device,
+    author: &Device,
+    draft: &[u8],
+) -> BTreeMap<ContentId, Vec<String>> {
+    let read = read_draft(setup, path, by, draft).await;
+    let directory = &read["directory"];
+    let viewer = viewer(setup, author, &directory["hub_key_certificates"]).await;
+    let played = read["derivations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|derived| {
+            let source = ContentId::from_text(derived["source"].as_str().unwrap()).unwrap();
+            let objects = viewer.verify_draft_derivation(
+                draft,
+                read["story"].is_string(),
+                &unb64(&read["manifest"]),
+                read["manifest_received_at"].as_u64().unwrap(),
+                list(&directory["key_standings"]),
+                &ContentId::of(draft).to_bytes(),
+                author.account.as_bytes(),
+                read["submitted_at"].as_u64().unwrap(),
+                &source.to_bytes(),
+                &unb64(&derived["derivation"]),
+                setup.now().as_secs(),
+            );
+            let objects = objects.unwrap_or_else(|err| panic!("{err}"));
+            let objects = objects.into_iter().map(|object| object.content_id);
+            (source, objects.collect())
+        });
+    played.collect()
+}
+
+/// Whether the hub's storage serves each of `objects`.
+async fn served(setup: &Setup, objects: &[String]) -> Vec<bool> {
+    let mut served = Vec::new();
+    for object in objects {
+        let object = common::get(&format!("/hosted-storage/v1/objects/{object}"));
+        served.push(setup.send(object).await.status == StatusCode::OK);
+    }
+    served
+}
+
+/// Both sides play the videos and sounds of a draft before it is live, from what
+/// the hub signed for it. Of a draft with a picture that a list knows the other
+/// side plays nothing and reads the same as if staff had delisted the picture, and
+/// its author learns nothing of the list. Once an authority has the story of a part
+/// removed in silence, nobody gets the files of its draft, and both read of it what
+/// they read before.
+#[sqlx::test(migrations = false)]
+async fn both_sides_play_a_draft_before_it_is_live(pool: PgPool) {
+    let (mut site, hosted, _dir) = Site::start_hosted(&pool).await;
+    takes_video_stories(&mut site.setup, &hosted);
+    let (setup, first, second) = (&site.setup, &site.reporter, &site.owner);
+    let path = agreed(setup, first, second, &["post", "story"]).await;
+    let (files, film, song) = filmed(setup, second).await;
+    let files = files
+        .each_ref()
+        .map(|(bytes, kind)| (bytes.as_slice(), *kind));
     let at = setup.now();
-    let manifest = register_files(&setup, &second, &files, at, None).await;
+    // Beside the sound, so that nothing of the story is in the post.
+    let photo = png(83 + 64 * 193 + 5, 2);
+    let (grant, _) = grant(setup, second, &photo).await;
+    upload(setup, &grant, &photo).await;
+    let of_post = [(photo.as_slice(), MediaType::Png), files[2]];
+    let manifest = register_files(setup, second, &of_post, at, None).await;
+    let image = ImageBlock::new(ContentId::of(&photo), AspectRatio::Square, "Rain.").unwrap();
+    let blocks = vec![Block::Image(image), song];
+    let post = Post::new(second.account, at, Some(manifest), blocks).unwrap();
+    let post = post.sign(&second.key).unwrap().as_bytes().to_vec();
+    let story = async |expiry: Option<UnixTime>| {
+        let manifest = register_files(setup, second, &files[..2], at, expiry).await;
+        let video = film.clone();
+        stories::signed(
+            second,
+            at.as_secs(),
+            StoryContent::Video { manifest, video },
+        )
+    };
+    let (story, runs) = (story(None).await, story(Some(at.saturating_add(DAY))).await);
+    for (part, kind, draft) in [(0, "post", &post), (1, "story", &story)] {
+        let mut body = json!({ "number": 1, "part": part });
+        body[kind] = json!(URL_SAFE_NO_PAD.encode(draft));
+        told(setup, second, &format!("{path}/drafts"), &body).await;
+    }
+
+    let [film, poster, song] = files.map(|(bytes, _)| ContentId::of(bytes));
+    let mut of_story = vec![poster.to_text()];
+    for (draft, original) in [(&post, song), (&story, film)] {
+        let played = plays(setup, &path, first, second, draft).await;
+        assert_eq!(plays(setup, &path, second, second, draft).await, played);
+        assert_eq!(played.keys().collect::<Vec<_>>(), [&original]);
+        let pieces = played.into_values().flatten().collect::<Vec<_>>();
+        assert!(!served(setup, &pieces).await.contains(&false));
+        if original == film {
+            of_story.extend(pieces);
+        }
+    }
+
+    let id = stories::id(&story);
+    let approve = format!("{path}/drafts/{id}/approval");
+    let approved = setup.call(first, "POST", &approve).await;
+    assert_eq!(approved.status, StatusCode::OK, "{:?}", approved.body);
+    let live = stories::put_with(setup, second, &runs, json!({ "draft": id })).await;
+    assert_eq!(live.status, StatusCode::CREATED, "{:?}", live.body);
+    let author = hex(second.account.as_bytes());
+    let content = json!({ "kind": "story", "story_id": stories::id(&runs), "author": author });
+    let named = json!({ "story_id": stories::id(&runs) });
+    let case = site.case_of(named.clone(), content).await;
+    // What each side reads, without where to load what plays.
+    let words = async || {
+        let mut words = [
+            read_draft(setup, &path, first, &story).await,
+            read_draft(setup, &path, second, &story).await,
+        ];
+        for read in &mut words {
+            for derived in read["derivations"].as_array_mut().unwrap() {
+                derived["locations"].take();
+            }
+        }
+        words
+    };
+    let before = words().await;
+    assert!(!served(setup, &of_story).await.contains(&false));
+    let order = json!({"kind": "content", "authority": "Office", "country": "DE",
+        "cross_border": false, "reference": "AO-1", "legal_basis": "Section 95a",
+        "received_at": at.as_secs(), "category": "hate", "territory": "Germany",
+        "redress": "An action within a month"});
+    let silent_until = at.as_secs() + 9 * DAY;
+    let order = json!({"order": order, "content": [named], "silent_until": silent_until});
+    site.staff("POST", "/moderation/orders", Some(order)).await;
+    let decided = json!({"outcome": "removed", "ground": "illegal", "law": "Section 95a",
+        "explanation": "It calls for violence."});
+    let decided = site.decide(&case, decided).await;
+    assert_eq!(decided["silent"], true);
+    site.run_outbox().await;
+    assert!(!served(setup, &of_story).await.contains(&true));
+    let renewal = ws_media::renew_leases(&setup.state).await;
+    assert!(renewal.is_ok_and(|report| report.failed == 0));
+    assert_eq!(words().await, before);
+
+    know(&pool, &photo).await;
+    assert_eq!(plays(setup, &path, second, second, &post).await.len(), 1);
+    let listed = read_draft(setup, &path, first, &post).await;
+    assert_eq!(listed["derivations"], json!([]));
+    let delist =
+        "INSERT INTO media.delisted (content_id) SELECT content_id FROM media.known_images";
+    sqlx::query(delist).execute(&pool).await.unwrap();
+    assert_eq!(read_draft(setup, &path, first, &post).await, listed);
+    assert_eq!(plays(setup, &path, second, second, &post).await.len(), 1);
+    let forget = "DELETE FROM media.known_images";
+    sqlx::query(forget).execute(&pool).await.unwrap();
+    assert_eq!(read_draft(setup, &path, first, &post).await, listed);
+}
+
+/// The media module takes a longer video for a manifest that lasts, since a post
+/// may show it. So the draft of a story has the limit of a story by itself.
+#[sqlx::test(migrations = false)]
+async fn a_video_in_the_draft_of_a_story_plays_for_a_minute_at_most(pool: PgPool) {
+    let (mut setup, hosted, _dir) = start_hosted(&pool, None).await;
+    takes_video_stories(&mut setup, &hosted);
+    let (first, second) = (setup.device().await, setup.device().await);
+    let path = agreed(&setup, &first, &second, &["story"]).await;
+    let (files, shown, _) = filmed(&setup, &second).await;
+    let files = files
+        .each_ref()
+        .map(|(bytes, kind)| (bytes.as_slice(), *kind));
+    let at = setup.now();
+    let manifest = register_files(&setup, &second, &files[..2], at, None).await;
 
     let submit = async |millis: u32| {
         let millis = NonZeroU32::new(millis).unwrap();
@@ -1106,11 +1417,4 @@ async fn a_video_in_the_draft_of_a_story_plays_for_a_minute_at_most(pool: PgPool
         let problem = refused.assert_problem(StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(problem["code"], code);
     }
-    let submitted = submit(shown.duration_ms().get()).await;
-    assert_eq!(
-        submitted.status,
-        StatusCode::CREATED,
-        "{:?}",
-        submitted.body
-    );
 }

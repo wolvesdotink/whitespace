@@ -93,6 +93,7 @@ const NO_BLOCK: PostBlock = {
   imageMediaType: null,
   imageLocations: [],
   recordingOriginal: null,
+  recordingSize: null,
   durationMs: null,
   width: null,
   height: null,

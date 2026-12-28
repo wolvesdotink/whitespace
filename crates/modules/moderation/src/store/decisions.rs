@@ -527,8 +527,21 @@ impl Restrictions<'_> {
         })
     }
 
+    /// [`CollaborationDrafts::request_removal_changed`].
+    async fn request_removal_changed(
+        &self,
+        tx: &mut Transaction<'static, Postgres>,
+        request: &[u8; 16],
+    ) -> Result<(), Failure> {
+        if let Some(drafts) = self.drafts {
+            drafts.request_removal_changed(tx, request).await?;
+        }
+        Ok(())
+    }
+
     /// Withholds `content`, or `fields` of a profile or a page, for the case
-    /// `case_id`, and the media of the draft that a story ran. Returns what is
+    /// `case_id`, and the media of the draft that a story ran or of those of a
+    /// request. Returns what is
     /// withheld: nothing of content that is gone or of a story that ended, unless
     /// its draft has media, and nothing of a field that says other words or a
     /// picture that is another one by now.
@@ -614,6 +627,7 @@ impl Restrictions<'_> {
             }
             Named::Request { id, .. } => {
                 let any = self.requests.withhold_request(conn, id, case_id).await?;
+                self.request_removal_changed(conn, id).await?;
                 self.published(conn, any, content.author).await?
             }
         })
@@ -820,7 +834,10 @@ impl Restrictions<'_> {
                 self.lift_picture(tx, &AccountId::from_bytes(*id), case_id)
                     .await?;
             }
-            Named::Request { id, .. } => self.requests.lift_request(tx, id, case_id).await?,
+            Named::Request { id, .. } => {
+                self.requests.lift_request(tx, id, case_id).await?;
+                self.request_removal_changed(tx, id).await?;
+            }
             Named::Messages(_) => {}
         }
         Ok(())

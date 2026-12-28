@@ -290,6 +290,29 @@ pub(crate) async fn story_removal_changed(
     Ok(true)
 }
 
+/// [`ws_core::CollaborationDrafts::request_removal_changed`].
+pub(crate) async fn request_removal_changed(
+    tx: &mut Transaction<'static, Postgres>,
+    request: &[u8; 16],
+) -> Result<(), Failure> {
+    let drafts: Vec<(Vec<u8>, [u8; 16])> = sqlx::query_as(
+        "SELECT d.manifest_id, CASE d.side WHEN 1 THEN r.sender ELSE r.recipient END
+         FROM collaborations.drafts d JOIN collaborations.requests r ON r.id = d.request
+         WHERE d.request = $1 AND d.manifest_id IS NOT NULL",
+    )
+    .bind(&request[..])
+    .fetch_all(&mut **tx)
+    .await?;
+    for (manifest, account) in drafts {
+        let event = ManifestReleased {
+            manifest_id: read_id(&manifest)?.to_text(),
+            account: hex(&account),
+        };
+        published(publish(tx, &event).await)?;
+    }
+    Ok(())
+}
+
 /// The two sides of a request, the one whose draft it is, and its manifest.
 type Forgotten = ([u8; 16], [u8; 16], i16, Option<Vec<u8>>);
 

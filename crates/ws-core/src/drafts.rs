@@ -95,8 +95,8 @@ pub struct ForPartnership<'a> {
 pub trait CollaborationDrafts: Any + Send + Sync + 'static {
     /// The account of the draft `content`, if the hub serves its media to
     /// `person` now: as one of its two sides, or as an owner or admin of an
-    /// organisation that is one, and not while a removal of the story that ran it
-    /// stands. Locks nothing.
+    /// organisation that is one, and not while a removal of the request or of the
+    /// story that ran it stands. Locks nothing.
     fn draft_author<'a>(
         &'a self,
         state: &'a AppState,
@@ -190,6 +190,15 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
         tx: &'a mut Transaction<'static, Postgres>,
         story: &'a ContentId,
     ) -> LookupFuture<'a, bool>;
+
+    /// The same for every draft of the request to work together `request`, in the
+    /// transaction in which a moderator removes that or reverses it. A part that is
+    /// live is a post or a story of its own, which goes on. Locks nothing.
+    fn request_removal_changed<'a>(
+        &'a self,
+        tx: &'a mut Transaction<'static, Postgres>,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, ()>;
 
     /// Counts `post` for the month of its partnership, in the transaction that
     /// publishes it. Answers who pays for the month. `None` if the author does not
