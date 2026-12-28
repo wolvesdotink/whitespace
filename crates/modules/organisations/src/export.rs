@@ -29,6 +29,8 @@ async fn write_organisation(
         "created_at": org.created_at.unix_timestamp(),
         "website": org.website,
         "legal_notice": org.legal_notice,
+        "goal": org.goal,
+        "goal_public": org.goal_public,
         "verified_at": org.verified_at.map(|at| at.unix_timestamp()),
         "removed_by_cases": removed_by_cases.iter().map(|case| hex(case)).collect::<Vec<_>>(),
     });
@@ -83,7 +85,7 @@ async fn write(
         let Some(last) = rows.last() else { break };
         after = Some(last.0);
         for (organisation, name, role, hidden) in &rows {
-            // An owner answers for the website and the legal notice.
+            // An owner answers for the website, the legal notice and the goal.
             let own = match *role {
                 store::ROLE_OWNER => store::read(conn, account, organisation).await?,
                 _ => None,
@@ -95,6 +97,7 @@ async fn write(
                 "hidden": hidden,
                 "website": own.as_ref().map(|own| &own.website),
                 "legal_notice": own.as_ref().map(|own| &own.legal_notice),
+                "goal": own.as_ref().map(|own| &own.goal),
             });
             sink.record("membership", &data).await?;
         }

@@ -37,6 +37,11 @@ const PAGE = "https://provider.example/setup/1";
 const TERMS = { minimum: 200, maximum: 25_000, commission: 825, monthly: true, supporters: false };
 const NOTICE = { entity: "Mira North", address: "1 Quay Street", contact: "+49 421 555" };
 
+const NOTHING_RAISED = {
+  ...{ goal: null, goals_open: true, total: 0, total_public: null, shown: null },
+};
+const GOAL = { id: "7".repeat(32), amount: 50_000, words: "A press.", percent: 40 };
+
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
 const receiving = (state: string) => answer({ state, countries: ["FR", "DE"], supporters: null });
 const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
@@ -105,7 +110,7 @@ it("sets up an organisation with its own statement, and leaves for the provider"
   expect(receivingOf).toHaveBeenCalledWith(ID);
 });
 
-it("saves the years of an organisation under its id, offers it no goal, and tells somebody who is no owner why they see nothing", async () => {
+it("saves the years of an organisation under its id, lets its owners set a goal, and tells somebody who is no owner why they see nothing", async () => {
   const { api, queue } = hub();
   queue(
     "readReceiving",
@@ -114,10 +119,7 @@ it("saves the years of an organisation under its id, offers it no goal, and tell
   );
   const total = { received: 1000, fees: 50, commission: 100, given_back: 0, transferred: 850 };
   queue("readYears", answer([{ year: 2027, total, months: [{ month: 1, moved: total }] }]));
-  queue(
-    "readRaising",
-    answer({ goal: null, goals_open: true, total: 0, total_public: null, shown: null }),
-  );
+  queue("readRaising", answer(NOTHING_RAISED));
   const saveFile = jest.fn();
   const saving = { ...api, money: { ...api.money, saveFile } };
   await renderScreens(api, { index: () => <ReceiveScreen api={saving} organisation={ID} /> });
@@ -125,7 +127,10 @@ it("saves the years of an organisation under its id, offers it no goal, and tell
   await press(en["money.years.save"].replace("{year}", "2027"));
   const table = new TextDecoder().decode(saveFile.mock.calls[0]?.[0].bytes);
   expect(table).toContain(`"${ID}"`);
-  expect(screen.queryByTestId("goal")).toBeNull();
+  expect(await screen.findByRole("button", { name: en["money.goal.set"] })).toBeOnTheScreen();
+  expect(
+    screen.getByText(/only the owners of the organisation see the exact amounts/),
+  ).toBeTruthy();
   await screen.unmount();
   await renderScreens(api, { index: () => <ReceiveScreen api={api} organisation={ID} /> });
   expect(await screen.findByText(en["money.error.notAnOwner"])).toBeOnTheScreen();
@@ -134,8 +139,11 @@ it("saves the years of an organisation under its id, offers it no goal, and tell
 it("says that nobody sees the way to support while the page is not public", async () => {
   const { api, queue } = hub("owner", null);
   queue("readReceiving", receiving("enabled"));
+  queue("readRaising", answer(NOTHING_RAISED));
   await renderScreens(api, { index: () => <ReceiveScreen api={api} organisation={ID} /> });
   expect(await screen.findByText(en["money.organisation.enabledHidden"])).toBeOnTheScreen();
+  expect(await screen.findByText(en["money.goal.sumTitle"])).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["money.goal.set"] })).toBeNull();
 });
 
 it("asks the hub about the organisation, says that its owner may act, and tells its refusal apart", async () => {
@@ -147,6 +155,8 @@ it("asks the hub about the organisation, says that its owner may act, and tells 
     { next: null, enough: 2500, payouts: [] },
     { payments: [] },
     { years: [] },
+    NOTHING_RAISED,
+    NOTHING_RAISED,
   ];
   const client = createApiClient({
     baseUrl: "https://hub.test",
@@ -173,6 +183,8 @@ it("asks the hub about the organisation, says that its owner may act, and tells 
   await money.readPayouts();
   await money.readReceived("next");
   await money.readYears();
+  await money.readRaising();
+  await money.raise({ goal: null, total_public: false });
   expect(sent.map((request) => request.split(" ")[0])).toEqual([
     `/payments/onboarding?organisation=${ID}`,
     `/payments/onboarding?organisation=${ID}`,
@@ -180,6 +192,8 @@ it("asks the hub about the organisation, says that its owner may act, and tells 
     `/payments/payouts?organisation=${ID}`,
     `/payments/received?organisation=${ID}&cursor=next`,
     `/payments/received/years?organisation=${ID}`,
+    `/payments/goal?organisation=${ID}`,
+    `/payments/goal?organisation=${ID}`,
   ]);
   expect(sent[1]).toContain('"may_act":true');
   expect(await money.startReceiving("DE")).toEqual(
@@ -242,9 +256,11 @@ it.each([
   },
 );
 
-it("gives every month to an organisation from its page, and says that all its owners learn who gave", async () => {
+it("gives every month to an organisation from its page, towards the goal that stands there, and says that all its owners learn who gave", async () => {
   const { api, queue, requests } = hub();
   queue("readTerms", answer(TERMS), answer(TERMS));
+  const raised = answer({ goal: GOAL, total_at_least: null });
+  queue("readRaised", raised, raised);
   queue("pay", refused({ kind: "unreachable" }));
   await renderScreens(api, {
     index: () => <PublicPageScreen api={api} id={ID} />,
@@ -252,18 +268,22 @@ it("gives every month to an organisation from its page, and says that all its ow
       <SupportScreen api={api} kind="organisation" of={ID} />
     ),
   });
+  expect(await screen.findByTestId("raised")).toHaveTextContent(/A press\..*About 40 percent of/);
   await fireEvent.press(await screen.findByRole("link", { name: en["money.support"] }));
   await fireEvent.press(await screen.findByRole("checkbox", { name: en["money.adult"] }));
+  expect(screen.getByTestId("towards")).toHaveTextContent(/Studio North.? wants to collect €500/);
   await press(en["money.give.monthly"]);
   const who = screen.getByTestId("visibility");
   expect(who).toHaveTextContent(/only the owners of .?Studio North.? learn that it was you, also/);
   await fireEvent.press(within(who).getByRole("button", { name: en["money.give.unnamed"] }));
-  expect(who).toHaveTextContent(/The owners of .?Studio North.? see the amount and the time, but/);
+  expect(who).toHaveTextContent(
+    /The owners of .?Studio North.? see the amount, the time and whether it counts/,
+  );
   await fireEvent.changeText(screen.getByTestId("amount"), "10");
   await press(en["money.toProvider"]);
   await screen.findByTestId("money-problem");
   expect(requests.filter((sent) => sent.startsWith("POST"))).toEqual([
-    expect.stringMatching(new RegExp(` ${ID} 1000 unnamed monthly `)),
+    expect.stringMatching(new RegExp(` ${ID} 1000 unnamed monthly for ${GOAL.id} `)),
   ]);
 });
 

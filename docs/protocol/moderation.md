@@ -31,7 +31,7 @@ The hub takes a report of a story that is live when the report arrives: publishe
 
 The hub takes a report of a profile that everyone can read when the report arrives. The report is about the words the profile has at that moment, its handle, display name, bio, links, title, legal notice and picture, and what the person collects money for if they let others see it: a profile is not signed, and its owner can change it at any time. The hub keeps these words with the case, so a change after the report takes nothing from it. A report after a change is about other words and opens a case of its own, also by an account whose report of the earlier words is still open.
 
-The hub takes a report of an organisation whose page everyone with an account can read when the report arrives, a verified one. As for a profile, the report is about the words the page has at that moment, its name, description, links, website, legal notice and picture. The hub keeps them with the case, and a report after a change opens a case of its own.
+The hub takes a report of an organisation whose page everyone with an account can read when the report arrives, a verified one. As for a profile, the report is about the words the page has at that moment, its name, description, links, website, legal notice, picture and the words of a goal that others may see. The hub keeps them with the case, and a report after a change opens a case of its own.
 
 The hub takes a report of a project that is public. A project has a name, a description, links and a picture, and neither a website nor a legal notice. Apart from that this document means a project too where it speaks of an organisation without a voice key, under the names that section 3.6 lists.
 
@@ -373,13 +373,14 @@ A case of an organisation names it as `{"kind": "organisation", "author": null, 
 
 - `state` is `shown`, to everyone with an account; `unverified`, or `withheld` by a removal, so that its members alone read `now`; or `gone`, closed, and `now` is then null.
 - `reported` holds the words the page had when the case opened. A client MUST show them as the reported words, and MUST say so when `now` differs; a removal then still withholds the page (section 4). They stay with the case when the organisation closes.
+- `reported` and `now` have a member `goal`, what the organisation collects money for, only if others may see it, as in section 3.3. A removal withholds it with the page and never alone.
 - `pictures` is that of section 3.3. The bytes go with the organisation.
 
 `malformed`, `case_not_found`, the staff refusals and the entry `case_read` are those of section 3; a case of anything else answers `organisation_not_found` (404).
 
 ### 3.6 The project a case names
 
-A case of a project names it as `{"kind": "project", "author": null, "project_id": "b3e1...47"}`, and `GET /moderation/cases/{case_id}/project` answers as section 3.5 says, with `project_id` in place of `organisation_id`, and `project_not_found` (404) for a case of anything else. In `reported` and `now`, `website` and `legal_notice` are null. The links of a page stand in `links`, a list that is absent when there are none, here and in the statements.
+A case of a project names it as `{"kind": "project", "author": null, "project_id": "b3e1...47"}`, and `GET /moderation/cases/{case_id}/project` answers as section 3.5 says, with `project_id` in place of `organisation_id`, and `project_not_found` (404) for a case of anything else. In `reported` and `now`, `website` and `legal_notice` are null. The links of a page stand in `links`, a list that is absent when there are none, here and in the statements. `goal` is there as section 3.5 says. The goal of an archived project is for its members alone, so `now` has none, and `reported` has none if the case opened after the archiving.
 
 - A removal withholds the page and the list of members from everyone but the members: `GET /projects/{id}` and `GET /projects/{id}/members` answer everyone else as for an unknown id. A member reads the cases there in `removed_by_cases`, and `is_private` and `page_down` are true.
 - The owner alone gets a notification of kind `project_removed`. An archived project can have no owner: then nobody is told, and nobody can complain. Whoever owns the project at the time of the read finds the statement in `project_statements`, with the reported words in `project`: `{"name": "Fern Film", "description": "The reported words"}`.
@@ -488,7 +489,7 @@ A removal of a profile withholds each field in `fields` that still says what the
 - A removed `handle` hides the whole profile: the lookups by handle and by account and the search answer as if the account had none, and a report of it is refused with `profile_not_found`. The handle stays taken; anybody else who saves it is refused as for a handle its owner gave up (`handle_held`), so that the answer does not tell a stranger of the decision.
 - A removed `display_name` is answered as the handle, and the search does not find the profile by it.
 - A removed `bio` is answered as null.
-- With a removed `goal`, `GET /payments/goals/{account}` answers no goal. Its owner reads it at `GET /payments/goal`, saves other words with `PUT /payments/goal`, and is refused the removed ones with `goal_words_removed` (409).
+- With a removed `goal`, `GET /payments/goals/{recipient}` answers no goal. Its owner reads it at `GET /payments/goal`, saves other words with `PUT /payments/goal`, and is refused the removed ones with `goal_words_removed` (409).
 - Removed `links`, a removed `title`, a removed `legal_notice` and a removed `picture` are left out, as for a page that has none. The page does not take the same picture again: `PUT /media/pictures/{page}` answers `picture_removed` (409).
 
 The account, its posts and its comments stay. The owner reads the values at `GET /profiles/me`, which names each removed one with its case in `removed_fields`, `[{"field": "bio", "case_id": "9f3c...21"}]`, and can save another at once and without asking anybody, unless their account is suspended. The words of a goal are the exception: `removed_fields` names them, and `GET /payments/goal` and `PUT /payments/goal` answer and replace them. A save that names the removed value again is refused with `handle_removed` or `value_removed` (409); a member the save leaves out keeps its value and is never refused. The hub compares the stored values exactly, so the same words with changed case or an added full stop are another value. A field its owner changed before the decision stays shown. When every field in `fields` was changed, the decision says `withheld` false and has no `withheld_fields`; a moderator who holds the new words to be wrong too needs a report of them.

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tracing::{info, warn};
 use ws_core::{AppState, ShareOffers};
-use ws_payments::{PaymentService, SupportKind};
+use ws_payments::{GoalWordSources, PaymentService, SupportKind};
 use ws_stripe::{Mode, SecretKey, SetupError, Stripe, WebhookSecret};
 use zeroize::Zeroizing;
 
@@ -159,7 +159,7 @@ impl Payments {
             provider: Arc::new(provider),
             rates: Arc::new(ws_costs::StoredRate),
             projects: Arc::new(ws_projects::MemberRecords),
-            goal_words: Arc::new(ws_profiles::ProfileRecords::new(ws_moderation::Cases)),
+            goal_words: goal_words(),
             onboarding_page: format!("{app}/from-provider/receiving"),
             support_page: format!("{app}/from-provider/support"),
             giver_cap: limits.giver_cap,
@@ -177,6 +177,15 @@ impl fmt::Debug for Payments {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mode = self.0.as_ref().map(|on| on.mode);
         f.debug_tuple("Payments").field(&mode).finish()
+    }
+}
+
+/// Who keeps the words of the goals of people, organisations and projects.
+pub fn goal_words() -> GoalWordSources {
+    GoalWordSources {
+        people: Arc::new(ws_profiles::ProfileRecords::new(ws_moderation::Cases)),
+        organisations: Arc::new(ws_organisations::GOALS),
+        projects: Arc::new(ws_projects::GOALS),
     }
 }
 

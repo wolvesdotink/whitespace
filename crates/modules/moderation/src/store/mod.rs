@@ -488,7 +488,10 @@ impl Content {
                 let fund = fund
                     .into_iter()
                     .chain(entries.flat_map(|e| e.words.as_deref()));
-                let texts = texts.into_iter().chain(links).chain(fund);
+                // Nor without a goal. No other text begins with a line break.
+                let goal = words.goal.iter();
+                let goal = goal.flat_map(|goal| ["\ngoal", goal.as_str()]);
+                let texts = texts.into_iter().chain(links).chain(fund).chain(goal);
                 let texts = texts.chain(picture.as_deref());
                 Some(words_id(id, &texts.collect::<Vec<_>>()))
             }

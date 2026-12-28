@@ -3,7 +3,7 @@
 
 use sqlx::PgConnection;
 use ws_core::{
-    AccountStanding, ActingRole, ActsFor, HeldPage, LookupError, LookupFuture, PageKind,
+    AccountStanding, ActingRole, ActsFor, HeldPage, LookupError, LookupFuture, PageGoals, PageKind,
     PageStanding, PageWords, Pages, PublishedPages,
 };
 use ws_protocol::AccountId;
@@ -11,6 +11,9 @@ use ws_protocol::AccountId;
 use crate::error::Failure;
 use crate::store::{Organisation, ROLE_OWNER, id, load, membership, with_open_owner};
 use crate::voice::Roles;
+
+/// The words of the goals of organisations, for the payment service.
+pub const GOALS: PageGoals = PageGoals("organisations.organisations");
 
 /// The module's [`PublishedPages`] and [`Pages`], with the standing of
 /// the owners.
@@ -34,6 +37,7 @@ fn words(org: Organisation) -> PageWords {
         links: org.links,
         website: org.website,
         fund: None,
+        goal: org.goal.filter(|_| org.goal_public),
         legal_notice: org.legal_notice,
     }
 }

@@ -8,6 +8,7 @@ import {
   type GivenPayment,
   type MonthlySupport,
   moneyApi,
+  type Raised,
   type ReceivedPayment,
   type Split,
   storedPayment,
@@ -44,6 +45,8 @@ const SPLIT: Split = {
   fund_record: { purpose: "", entries: [] },
 };
 
+const GOAL = { id: "7".repeat(32), amount: 50_000, words: "A press.", percent: 40 };
+
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
 const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
 
@@ -78,8 +81,9 @@ const got = (more: Partial<ReceivedPayment>): ReceivedPayment => ({
   ...more,
 });
 
-async function openForm(split: Split | null) {
+async function openForm(split: Split | null, goal: Raised["goal"] = null) {
   const memory = hub();
+  memory.queue("readRaised", answer(goal && { goal, total_at_least: null }));
   memory.queue("readProjectTerms", answer({ ...TERMS, split }));
   const { api } = memory;
   await renderScreens(api, { index: () => <SupportScreen api={api} kind="project" of={ID} /> });
@@ -87,8 +91,9 @@ async function openForm(split: Split | null) {
   return memory;
 }
 
-it("says who gets which part, and that every member learns who gave", async () => {
-  const { queue, requests } = await openForm(SPLIT);
+it("says who gets which part, that every member learns who gave, and counts it for the goal", async () => {
+  const { queue, requests } = await openForm(SPLIT, GOAL);
+  expect(screen.getByTestId("towards")).toHaveTextContent(/Night Atlas.? wants to collect €500/);
   const divided = screen.getByTestId("divided");
   expect(divided).toHaveTextContent(/Mira: 25%A member who is not shown: 25%/);
   expect(divided).toHaveTextContent(/The project's fund: 50%/);
@@ -97,7 +102,7 @@ it("says who gets which part, and that every member learns who gave", async () =
   expect(who).toHaveTextContent(/every member of .?Night Atlas.? learns .* join later/);
   await fireEvent.press(within(who).getByRole("button", { name: en["money.give.unnamed"] }));
   expect(who).toHaveTextContent(
-    /Every member of .?Night Atlas.? sees the amount and the time, but/,
+    /Every member of .?Night Atlas.? sees the amount, the time and whether it counts/,
   );
   await fireEvent.press(screen.getByRole("checkbox", { name: en["money.adult"] }));
   await fireEvent.changeText(screen.getByTestId("amount"), "10");
@@ -105,7 +110,7 @@ it("says who gets which part, and that every member learns who gave", async () =
   await press(en["money.toProvider"]);
   await screen.findByTestId("money-problem");
   expect(requests.filter((sent) => sent.startsWith("POST"))).toEqual([
-    expect.stringContaining(` project ${ID} 1000 unnamed once `),
+    expect.stringContaining(` project ${ID} 1000 unnamed once for ${GOAL.id} `),
   ]);
 });
 
@@ -133,13 +138,15 @@ it("refuses without a reason, and tells a project without a page apart", async (
   expect(await screen.findByText(en["projectPage.missing"])).toBeOnTheScreen();
 });
 
-it("leads from the public page to the form where the hub says that this account can give to the project", async () => {
+it("shows the goal on the public page, and leads to the form where the hub says that this account can give to the project", async () => {
   const { api, queue } = hub();
   queue("readProjectTerms", answer({ ...TERMS, split: null }));
+  queue("readRaised", answer({ goal: GOAL, total_at_least: null }));
   await renderScreens(api, {
     index: () => <ProjectPageScreen api={api} id={ID} />,
     "support-project/[project]": () => null,
   });
+  expect(await screen.findByTestId("raised")).toHaveTextContent(/A press\..*About 40 percent of/);
   await fireEvent.press(await screen.findByRole("link", { name: en["money.support"] }));
   expect(screen).toHavePathname(`/support-project/${ID}`);
 });

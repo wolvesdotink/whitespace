@@ -21,8 +21,8 @@ use ws_core::{
     Transfer, UnverifiedRequest, hex,
 };
 use ws_payments::{
-    PaymentService, Payments, Recipient, Seen, SupportKind, apply, open_payment, part_step,
-    refund_step, transfer_step,
+    GoalWordSources, PaymentService, Payments, Recipient, Seen, SupportKind, apply, open_payment,
+    part_step, refund_step, transfer_step,
 };
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
@@ -82,7 +82,11 @@ pub fn service(provider: Arc<InMemoryProvider>) -> PaymentService {
         provider,
         rates: Arc::new(FixedRate::new(BasisPoints::new(1000).unwrap())),
         projects: Arc::new(Team::default()),
-        goal_words: Arc::new(Words::default()),
+        goal_words: GoalWordSources {
+            people: Arc::new(Words::default()),
+            organisations: Arc::new(Words::default()),
+            projects: Arc::new(Words::default()),
+        },
         onboarding_page: String::new(),
         support_page: String::new(),
         giver_cap: 1_000_000,

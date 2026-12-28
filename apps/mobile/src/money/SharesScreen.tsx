@@ -16,6 +16,7 @@ import { type Byline, bylinesOf, storesFor } from "../state/accountStores";
 import type { ProjectSplit } from "./api";
 import { DividedPart, partOf } from "./Divided";
 import { FundForms, FundPart } from "./Fund";
+import { GoalPanel } from "./GoalPanel";
 import { organisationMoneyHref, RECEIVE_PATH } from "./routes";
 import { SupportersPanel } from "./Supporters";
 import { useRead } from "./useRead";
@@ -23,6 +24,8 @@ import { useRead } from "./useRead";
 type Shares = {
   readonly name: string;
   readonly isOwner: boolean;
+  /** Whether people can give to it now, as far as its page says. */
+  readonly isOpen: boolean;
   readonly split: ProjectSplit;
   readonly members: readonly string[];
   readonly names: ReadonlyMap<string, Byline>;
@@ -67,16 +70,18 @@ async function readShares(
       names.set(account, { kind: "organisation", id: account, name, website, picture });
     }
   }
-  const { name, role } = page.value;
+  const { name, role, isPrivate, archived } = page.value;
+  const isOpen = !isPrivate && !archived;
   return {
     ok: true,
-    value: { name, isOwner: role === "owner", split: split.value, members, names },
+    value: { name, isOwner: role === "owner", isOpen, split: split.value, members, names },
   };
 }
 
 /**
  * How the money of a project is divided: every member reads it and accepts
  * their share, and the owner sets it and whether everybody reads who gave.
+ * Below stands what the project collects money for.
  * With an `organisation`, its owners do that for it.
  */
 export function SharesScreen({
@@ -94,6 +99,7 @@ export function SharesScreen({
   );
   const [acting] = useState(() => actingFor(api, organisation));
   const { money } = acting;
+  const [raising] = useState(() => money.raisingOf(project));
   const { announcer } = storesFor(api);
   const [answer, again] = useRead(
     useCallback(() => readShares(api, acting, project), [api, acting, project]),
@@ -150,7 +156,7 @@ export function SharesScreen({
       </ActionScreen>
     );
   }
-  const { name, isOwner, split, members, names } = page;
+  const { name, isOwner, isOpen, split, members, names } = page;
   const own = split.shares.find(({ member }) => member === acting.account);
   return (
     <ActionScreen testID="shares" back={leave}>
@@ -230,6 +236,10 @@ export function SharesScreen({
             return null;
           }}
         />
+      )}
+      {/* The hub tells the sums to no organisation that is only a member. */}
+      {(isOwner || organisation === undefined) && (
+        <GoalPanel api={raising} of="project" able={isOpen} isOwner={isOwner} />
       )}
       {isOwner && split.supporters_shown != null && (
         <SupportersPanel

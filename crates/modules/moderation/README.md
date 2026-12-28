@@ -139,7 +139,7 @@ The words stay with the case until the account is deleted. Staff with `moderate`
 
 A report names an organisation by `organisation_id` alone. The hub takes it for one with a public page. An unverified organisation, one whose page a moderator removed and an unknown id get the same 404 `organisation_not_found`, and the report waits for no lock of an unverified one, so neither the answer nor its time tells that it exists.
 
-As for a profile, the case keeps the name, the description, the links, the website and the legal notice as they stood at its first report, and changed words open another case. `GET /moderation/cases/{case_id}/organisation` shows staff with `moderate` these words beside what the page says now, `shown`, `unverified`, `withheld` or `gone`. The case names no author, and this module learns who owns the organisation, never who else belongs to it.
+As for a profile, the case keeps the name, the description, the links, the website, the legal notice and the words of a goal whose owners let others see it, as they stood at its first report, and changed words open another case. `GET /moderation/cases/{case_id}/organisation` shows staff with `moderate` these words beside what the page says now, `shown`, `unverified`, `withheld` or `gone`. The case names no author, and this module learns who owns the organisation, never who else belongs to it.
 
 The words stay with the case, also when the organisation closes or an owner's account is deleted.
 
@@ -153,7 +153,7 @@ A removal can name `picture` in `fields`: for a profile beside its other fields,
 
 ### Reports of projects
 
-A report names a project by `project_id` alone, and what holds for an organisation without an account holds for it, with these differences. The hub takes a report of a public project, and every other id gets 404 `project_not_found`. The case keeps the name, the description and the links, and `GET /moderation/cases/{case_id}/project` shows them. A removal withholds the list of members too. A project has one owner, who alone is notified by `moderation.project_removed`, and a removal does not count in `owner_removals`: everyone in a project is named to whoever may read it. An archived project can have no owner, and then nobody is told of the removal and nobody can contest it.
+A report names a project by `project_id` alone, and what holds for an organisation without an account holds for it, with these differences. The hub takes a report of a public project, and every other id gets 404 `project_not_found`. The case keeps the name, the description, the links and such a goal, and `GET /moderation/cases/{case_id}/project` shows them. A removal withholds the list of members too. A project has one owner, who alone is notified by `moderation.project_removed`, and a removal does not count in `owner_removals`: everyone in a project is named to whoever may read it. An archived project can have no owner, and then nobody is told of the removal and nobody can contest it.
 
 ### Reports of requests to work together
 

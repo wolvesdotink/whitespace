@@ -170,6 +170,9 @@ pub(crate) struct Organisation {
     pub(crate) created_at: OffsetDateTime,
     pub(crate) website: Option<String>,
     pub(crate) legal_notice: Option<LegalNotice>,
+    /// What it collects money for, and whether others may see it.
+    pub(crate) goal: Option<String>,
+    pub(crate) goal_public: bool,
     /// When the website was verified, if it is.
     pub(crate) verified_at: Option<OffsetDateTime>,
     /// The moderation cases whose decisions withhold the page.
@@ -280,7 +283,8 @@ pub(crate) async fn create(
 
 /// The columns of [`load`]: name, description, links, creation time, website,
 /// legal notice, time of verification, the cases that withhold the page, and
-/// the caller's role and whether they hide it.
+/// the caller's role and whether they hide it, and the goal and whether others
+/// may see it.
 type OrganisationRow = (
     String,
     String,
@@ -294,6 +298,8 @@ type OrganisationRow = (
     Vec<Vec<u8>>,
     Option<i16>,
     Option<bool>,
+    Option<String>,
+    bool,
 );
 
 /// The organisation, if the caller is a member or everyone reads its page.
@@ -316,7 +322,7 @@ pub(crate) async fn load(
     let row: Option<OrganisationRow> = sqlx::query_as(
         "SELECT o.name, o.description, o.links, o.created_at, o.website,
                 o.legal_entity, o.legal_address, o.legal_contact, v.verified_at,
-                o.removed_by, m.role, m.hidden
+                o.removed_by, m.role, m.hidden, o.goal, o.goal_public
          FROM organisations.organisations o
          LEFT JOIN organisations.members m ON m.organisation = o.id AND m.account = $2
          LEFT JOIN organisations.verified_websites v ON v.organisation = o.id
@@ -342,6 +348,8 @@ pub(crate) async fn load(
         by,
         role,
         hidden,
+        goal,
+        goal_public,
     ) = row;
     let legal_notice = match (entity, address, contact) {
         (Some(entity), Some(address), Some(contact)) => Some(LegalNotice {
@@ -360,6 +368,8 @@ pub(crate) async fn load(
         created_at,
         website,
         legal_notice,
+        goal,
+        goal_public,
         verified_at: at,
         removed_by: by,
         role,

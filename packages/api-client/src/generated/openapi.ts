@@ -4528,12 +4528,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read what the caller raises. */
+        /** Read what the caller raises, or an organisation they own. */
         get: operations["read_own"];
         /**
-         * Set, change or end the caller's goal, and choose what others see.
-         * @description A repeat changes nothing. The payments to a goal that ended stay with the
-         *     caller, and monthly support for it goes on without a goal.
+         * Set, change or end the goal of the caller or of an organisation they own,
+         *     and choose what others see.
+         * @description A repeat changes nothing. The payments to a goal that ended stay with who
+         *     got them, and monthly support for it goes on without a goal.
          */
         put: operations["set"];
         post?: never;
@@ -4543,7 +4544,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/payments/goals/{account}": {
+    "/payments/goals/{recipient}": {
         parameters: {
             query?: never;
             header?: never;
@@ -4551,7 +4552,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read what an account raises.
+         * Read what a person, an organisation or a project raises.
          * @description As of the start of the day in UTC, and in steps. It does not say how many
          *     people gave, or who. With few of them a step tells roughly how much came
          *     in about a week before, and somebody who gives small sums can work out a
@@ -4748,6 +4749,32 @@ export interface paths {
          */
         get: operations["read_platform"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/projects/{id}/goal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read what a project raises.
+         * @description Its members read it, and of the organisations in it the owners of the one
+         *     that owns the project. Whoever left it does not.
+         */
+        get: operations["read_of_project"];
+        /**
+         * Set, change or end the goal of a project, and choose what others see.
+         * @description Its owner does. The goal stays with the project when it gets another owner.
+         *     Otherwise as `PUT /payments/goal`.
+         */
+        put: operations["set_of_project"];
         post?: never;
         delete?: never;
         options?: never;
@@ -12641,10 +12668,11 @@ export interface components {
             raised: number;
             /**
              * @description Whether a moderator's decision removed the words. Others do not see
-             *     the goal until it has other words.
+             *     the goal until it has other words. Always `false` for an organisation
+             *     and a project, whose page a decision removes as a whole.
              */
             removed: boolean;
-            /** @description What it is for. `null` once the profile is deleted. */
+            /** @description What it is for. `null` once the profile or the page is deleted. */
             words?: string | null;
         };
         /**
@@ -12960,6 +12988,8 @@ export interface components {
              *     split of its money. Absent when they said nothing.
              */
             fund?: components["schemas"]["FundRecord"];
+            /** @description What the page collects money for, if others may see it. */
+            goal?: string;
             legal_notice?: components["schemas"]["LegalNotice"] | null;
             /**
              * @description The links, as [`crate::text::parse_links`] makes them. Absent when
@@ -13980,24 +14010,27 @@ export interface components {
              */
             waiting: components["schemas"]["WaitingDevice"][];
         };
-        /** @description What an account raises, as only its owner reads it. */
+        /**
+         * @description What somebody raises, to the cent: for the person, for the owners of the
+         *     organisation, or for the members of the project.
+         */
         Raising: {
             goal?: components["schemas"]["OwnGoal"] | null;
             /**
-             * @description Whether the hub is open for goals. If not, the owner sets no new one
-             *     and nobody else sees the open one.
+             * @description Whether the hub is open for goals. If not, nobody sets a new one, and
+             *     nobody else sees the open one.
              */
             goals_open: boolean;
             shown?: components["schemas"]["ShownRaising"] | null;
             /**
              * Format: int64
              * @description Everything people gave that arrived, less what went back, in euro
-             *     cents. Shares of a project's money are not in it.
+             *     cents. The shares of its members are in that of a project alone.
              */
             total: number;
             /**
-             * @description Whether others see the total. `null`, and then they do not, until the
-             *     owner first says so with `PUT /payments/goal`.
+             * @description Whether others see the total. `null`, and then they do not, until an
+             *     owner first says so.
              */
             total_public?: boolean | null;
         };
@@ -14727,7 +14760,7 @@ export interface components {
             /** @description The cursor of the next page, or null on the last page. */
             next_cursor?: string | null;
         };
-        /** @description What everybody reads of what an account raises. */
+        /** @description What everybody reads of what somebody raises. */
         ShownRaising: {
             goal?: components["schemas"]["ShownGoal"] | null;
             /**
@@ -15286,7 +15319,7 @@ export interface components {
             amount: number;
             /**
              * @description The recipient's open goal to give towards, from
-             *     `GET /payments/goals/{account}`. The payment is counted for it, and
+             *     `GET /payments/goals/{recipient}`. The payment is counted for it, and
              *     goes to the recipient like any other, whether or not it is reached.
              */
             goal?: string | null;
@@ -27872,7 +27905,10 @@ export interface operations {
     };
     read_own: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description An organisation the caller owns, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -27897,7 +27933,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_started`: the caller has made no statement. */
+            /**
+             * @description `organisation_not_found`: the caller owns no such organisation, or it
+             *     has no voice key.
+             */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_started`: nobody has made the statement. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -27931,7 +27976,10 @@ export interface operations {
     };
     set: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description An organisation the caller owns, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -27960,7 +28008,16 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_started`: the caller has made no statement. `goal_open`: another goal is open, end it first. `goal_ended`: this one ended, set a new one. `goal_words_removed`: a moderator's decision removed these words. `cannot_receive`: the caller cannot receive money now, so they set no new goal. */
+            /**
+             * @description `organisation_not_found`: the caller owns no such organisation, or it
+             *     has no voice key.
+             */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_started`: nobody has made the statement. `goal_open`: another goal is open, end it first. `goal_ended`: this one ended, set a new one. `goal_words_removed`: a moderator's decision removed these words. `cannot_receive`: no money can arrive now, so there is no new goal. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -28003,14 +28060,14 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The account id, 32 lowercase hex digits. */
-                account: string;
+                /** @description The account or the project, 32 lowercase hex digits. */
+                recipient: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The goal and the total, as far as the account shows them. */
+            /** @description The goal and the total, as far as others see them. */
             200: {
                 content: {
                     "application/json": components["schemas"]["ShownRaising"];
@@ -28028,7 +28085,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `nothing_shown`: the account shows neither, there is no such account, or it can receive no money now. The hub does not say which. */
+            /** @description `nothing_shown`: others see neither, there is no such recipient, or it can receive no money now. The hub does not say which. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -28773,6 +28830,169 @@ export interface operations {
                 };
             };
             /** @description `payments_off`: the hub has no payment provider or no terms for supporters, or is not open for support to the platform. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_of_project: {
+        parameters: {
+            query?: {
+                /** @description An organisation the caller owns, which owns the project, 32 lowercase hex digits. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The goal and the total. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["Raising"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `project_not_found`: the caller is in no such project.
+             *     `organisation_not_found`: they own no organisation that the query names,
+             *     on a route that takes one.
+             */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `payments_off`: the hub has no payment provider, or, for the split, is not
+             *     open for support to projects.
+             */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_of_project: {
+        parameters: {
+            query?: {
+                /** @description An organisation the caller owns, which owns the project, 32 lowercase hex digits. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RaisingInput"];
+            };
+        };
+        responses: {
+            /** @description What it is now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["Raising"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_the_owner`: only the project's owner does. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `project_not_found`: the caller is in no such project.
+             *     `organisation_not_found`: they own no organisation that the query names,
+             *     on a route that takes one.
+             */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `goal_open`: another goal is open, end it first. `goal_ended`: this one ended, set a new one. `cannot_receive`: the project takes no money now, so it gets no new goal. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `amount_too_small`. `goal_words_invalid`: the words break a rule of a description, or there are none. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `payments_off`: the hub has no payment provider, or the goal is a new one and the hub is not open for goals. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

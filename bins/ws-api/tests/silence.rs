@@ -45,7 +45,8 @@ const GONE: &[&str] = &[
     "/organisations/{id}/shown-members",
     // What others see of the goal.
     "/payments/goal",
-    "/payments/goals/{account}",
+    "/payments/goals/{recipient}",
+    "/payments/projects/{id}/goal",
     "/posts/by-account/{account}",
     "/posts/by-topic/{topic}",
     "/posts/explore",
@@ -149,6 +150,14 @@ impl Hub {
         let set = tell(setup, owner, "PUT", "/payments/goal", &goal).await;
         assert_eq!(set.status, StatusCode::OK, "{:?}", set.body);
         let org = with_account(&site).await;
+        let receives = receives.replace(&id(owner), &id(&org));
+        let receives = receives.replace("state)", "state, organisation)");
+        run(pool, &receives.replace("'enabled')", "'enabled', true)")).await;
+        let goal = json!({"id": id(&org), "amount": 10_000, "words": "A bog", "public": true});
+        let goal = json!({"goal": goal, "total_public": true});
+        let of_org = format!("/payments/goal?organisation={}", id(&org));
+        let set = tell(setup, owner, "PUT", &of_org, &goal).await;
+        assert_eq!(set.status, StatusCode::OK, "{:?}", set.body);
         let notice = json!({"entity": "Moss UG", "address": "1 Example Street",
                             "contact": "office@example.org"});
         let notice_of = format!("{}/legal-notice", path(&org));
@@ -158,6 +167,11 @@ impl Hub {
         let made = tell(setup, owner, "POST", "/projects", &body).await;
         let project = text(&made.json()["id"]);
         run(pool, "UPDATE projects.projects SET public_at = now()").await;
+        let goal = json!({"id": project, "amount": 10_000, "words": "A mural", "public": true});
+        let goal = json!({"goal": goal, "total_public": true});
+        let of_project = format!("/payments/projects/{project}/goal");
+        let set = tell(setup, owner, "PUT", &of_project, &goal).await;
+        assert_eq!(set.status, StatusCode::OK, "{:?}", set.body);
         // The organisation is in it, and its fund has words of the owner.
         let place = format!(
             "INSERT INTO projects.members (project, member_kind, member, role) \
@@ -532,7 +546,9 @@ async fn no_read_tells_of_a_removal_that_an_authority_keeps_silent(pool: PgPool)
         .into_iter()
         .flat_map(|(o, all)| all.into_iter().map(move |a| (o, a)))
     {
-        let missing = answer.starts_with("404") && answer.contains("not_found\"");
+        let missing = ["not_found\"", "nothing_shown\""];
+        let missing = missing.iter().any(|code| answer.contains(code));
+        let missing = answer.starts_with("404") && missing;
         assert!(
             missing || answer.starts_with("200"),
             "{operation}: {answer}"

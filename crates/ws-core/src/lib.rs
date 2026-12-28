@@ -179,6 +179,7 @@ mod months;
 mod name;
 mod organisations;
 mod page;
+mod page_goals;
 mod pages;
 mod parts;
 mod payment;
@@ -264,13 +265,14 @@ pub use organisations::{
     ActingRole, ActsFor, OrganisationAccounts, OrganisationFuture, OrganisationMember,
     RootKeyChanged, VoicesOpen, acting_account, acting_account_on, acts_for_none, acts_in,
     begin_acting_on, begin_reading, begin_taking_back_on, contesting_account, may_act,
-    public_organisations, reading_account, reading_member,
+    may_act_unheld, public_organisations, reading_account, reading_member,
 };
 pub use page::{
     DEFAULT_PAGE_LIMIT, FilteredPage, MAX_PAGE_LIMIT, Page, Position, SearchOrder,
     filtered_page_query, one_more, ordered_search_query, organisation_page_query, page_query,
     search_page_query, unsigned_page_query,
 };
+pub use page_goals::PageGoals;
 pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen, public_pages, read_as_member};
 pub use parts::{
     AgreedParts, AgreedWork, Agreements, OBJECT_FOR, PaidPart, PaidWorkOpen, PartMoney, PartName,

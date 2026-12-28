@@ -82,7 +82,7 @@ struct SupportInput {
     #[serde(default)]
     monthly: bool,
     /// The recipient's open goal to give towards, from
-    /// `GET /payments/goals/{account}`. The payment is counted for it, and
+    /// `GET /payments/goals/{recipient}`. The payment is counted for it, and
     /// goes to the recipient like any other, whether or not it is reached.
     goal: Option<String>,
 }
@@ -393,13 +393,13 @@ async fn store(
         return Err(refused());
     }
 
-    // A repeat keeps its goal. A project has none.
-    let is_goal = "SELECT EXISTS (SELECT FROM payments.goals WHERE id = $1 AND payee = $2 \
+    // A repeat keeps its goal.
+    let is_goal = "SELECT EXISTS (SELECT FROM payments.goals WHERE id = $1 AND $2 IN (payee, project) \
                        AND (ended_at IS NULL AND $4 OR EXISTS ( \
                            SELECT FROM payments.support WHERE payment = $3 AND goal = $1)))";
     let is_goal = sqlx::query_scalar(is_goal)
         .bind(goal)
-        .bind(row(false))
+        .bind(got_by)
         .bind(id)
         .bind(service.opens(SupportKind::Goals));
     if goal.is_some() && !is_goal.fetch_one(&mut *tx).await? {

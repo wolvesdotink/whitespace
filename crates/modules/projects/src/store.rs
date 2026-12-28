@@ -980,9 +980,9 @@ pub(crate) async fn export_page(
     conn: &mut PgConnection,
     account: &AccountId,
     after: Option<[u8; 16]>,
-) -> Result<Vec<([u8; 16], String, i16)>, Failure> {
+) -> Result<Vec<([u8; 16], String, i16, Option<String>)>, Failure> {
     Ok(sqlx::query_as(
-        "SELECT p.id, p.name, m.role
+        "SELECT p.id, p.name, m.role, CASE WHEN m.role = $4 THEN p.goal END
          FROM projects.members m
          JOIN projects.projects p ON p.id = m.project
          WHERE m.member = $1 AND p.id > $2
@@ -992,6 +992,7 @@ pub(crate) async fn export_page(
     .bind(id(account))
     .bind(after.map(|id| id.to_vec()).unwrap_or_default())
     .bind(EXPORT_PAGE)
+    .bind(ROLE_OWNER)
     .fetch_all(conn)
     .await?)
 }
