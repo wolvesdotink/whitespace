@@ -3,7 +3,7 @@
 
 import type { OpenedPasskey } from "@whitespace/crypto/passkey";
 import { MESSAGES } from "@whitespace/i18n";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, Stack, useLocalSearchParams } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { AppState, Linking, Text } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
@@ -221,19 +221,25 @@ it("a device is blocked with a passkey, or with the words by who asks for them",
 });
 
 it.each([
-  ["the words are asked for", en["passkey.words"]],
-  ["the page is left", null],
-])("a passkey that comes after %s blocks nothing", async (_, words) => {
+  ["the words are asked for", null],
+  ["the page is left", () => router.replace("/account")],
+  // The page stays in its place under the one that came.
+  ["another page came over this one", () => router.push("/account")],
+])("a passkey that comes after %s blocks nothing", async (_, leave) => {
   const memory = memoryApi({ devices: [own, device("a", AT + 1)], passkeys: [passkey] });
   const { api } = memory;
   const late = deferred<Outcome<OpenedPasskey>>();
   memory.queue("usePasskey", late.promise);
-  await renderScreens(api, { index: () => <DevicesScreen api={api} />, account: () => null });
+  await renderScreens(api, {
+    _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+    index: () => <DevicesScreen api={api} />,
+    account: () => null,
+  });
   await fireEvent.press(await screen.findByRole("button", { name: en["devices.block"] }));
   await fireEvent.press(screen.getByRole("button", { name: en["devices.blockPasskey"] }));
   expect(screen.getByRole("button", { name: en["passkey.busy"] })).toBeDisabled();
-  if (words === null) await act(() => router.replace("/account"));
-  else await fireEvent.press(screen.getByRole("button", { name: words }));
+  if (leave !== null) await act(leave);
+  else await fireEvent.press(screen.getByRole("button", { name: en["passkey.words"] }));
   const used = {
     ok: true,
     id: new Uint8Array(),
@@ -241,11 +247,24 @@ it.each([
     secret: new Uint8Array(32),
   } as const;
   await act(async () => late.resolve({ ok: true, value: used }));
-  if (words !== null) {
+  if (leave === null) {
     expect(screen.getByTestId("phrase")).toBeEnabled();
     expect(screen.queryByText(en["passkey.error.dismissed"])).toBeNull();
   }
   expect(memory.requests.filter((sent) => sent.startsWith("block"))).toEqual([]);
+});
+
+it("two presses at once open one sheet", async () => {
+  const memory = memoryApi({ devices: [own, device("a", AT + 1)], passkeys: [passkey] });
+  const { api } = memory;
+  const use = jest.spyOn(api.passkeys, "use");
+  await renderScreens(api, { index: () => <DevicesScreen api={api} /> });
+  await fireEvent.press(await screen.findByRole("button", { name: en["devices.block"] }));
+  const touch = screen.getByRole("button", { name: en["devices.blockPasskey"] });
+  // The page draws nothing between the two.
+  await act(async () => void (await Promise.all([fireEvent.press(touch), fireEvent.press(touch)])));
+  expect(await screen.findByText(/^Blocked, and signed out for good from/)).toBeOnTheScreen();
+  expect(use).toHaveBeenCalledTimes(1);
 });
 
 it.each([

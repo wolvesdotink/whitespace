@@ -7,6 +7,7 @@ import { VOICES_OFFERED } from "../members/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { useOwnKey } from "../passkeys/useOwnKey";
+import { useOneAtATime } from "../passkeys/useQuestion";
 import type { AccountApi, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -102,6 +103,7 @@ function Block({ device, api, asked }: { device: string; api: AccountApi; asked:
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const key = useOwnKey(api, { problem, busy });
+  const once = useOneAtATime();
   useEffect(() => {
     if (asked) ask();
   }, [asked, ask]);
@@ -137,7 +139,7 @@ function Block({ device, api, asked }: { device: string; api: AccountApi; asked:
           busy ? "devices.blocking" : key.byWords ? "devices.block" : "devices.blockPasskey",
         )}
         cancelLabel={say("common.cancel")}
-        onConfirm={() => void block()}
+        onConfirm={() => void once(block)}
         onCancel={() => {
           key.drop();
           setProblem(null);

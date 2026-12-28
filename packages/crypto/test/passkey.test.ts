@@ -85,7 +85,7 @@ test("a question that the app closes is over at once, and its late answer opens 
 
   type Used = { readonly secret: Uint8Array };
   const late = later<Used>();
-  const first = asking(late.promise);
+  const first = asking(() => late.promise);
   expect(question.isOpen()).toBe(true);
   question.close();
   expect(await first).toEqual({ ok: false, reason: "dismissed" });
@@ -93,7 +93,7 @@ test("a question that the app closes is over at once, and its late answer opens 
 
   // The next question stays open while the answer to the first one comes in.
   const next = later<Used>();
-  const second = asking(next.promise);
+  const second = asking(() => next.promise);
   const dropped = { secret: secret.slice() };
   late.resolve(dropped);
   await late.promise;
@@ -102,4 +102,20 @@ test("a question that the app closes is over at once, and its late answer opens 
   next.resolve({ secret });
   expect(await second).toEqual({ secret });
   expect([ended, heard]).toEqual([1, [true, false, true, false]]);
+});
+
+test("a new question ends the one before it, and what was asked first is not done", async () => {
+  let ended = 0;
+  const { question, asking } = passkeyQuestion(() => ended++);
+  const [before, after] = [later<object>(), later<object>()];
+  const first = asking(() => before.promise);
+  const second = asking(() => {
+    // The sheet of the first is closed before this one opens.
+    expect(ended).toBe(1);
+    return after.promise;
+  });
+  expect(await first).toEqual({ ok: false, reason: "dismissed" });
+  question.close();
+  expect(await second).toEqual({ ok: false, reason: "dismissed" });
+  expect(ended).toBe(2);
 });

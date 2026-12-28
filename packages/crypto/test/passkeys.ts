@@ -34,7 +34,7 @@ export type MemoryPasskeys = Passkeys & {
 export function memoryPasskeys(): MemoryPasskeys {
   let kept: readonly Kept[] = [];
   const { question, asking } = passkeyQuestion(() => {});
-  const unanswered = () => asking(new Promise<never>(() => {}));
+  const unanswered = () => asking(() => new Promise<never>(() => {}));
   const random = () => crypto.getRandomValues(new Uint8Array(32));
   const among = (ids: readonly Uint8Array[]) => {
     const names = new Set(ids.map(String));

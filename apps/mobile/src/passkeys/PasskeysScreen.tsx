@@ -19,7 +19,7 @@ import { dateOf } from "../statements/sentences";
 import { type KnownPasskey, without } from "./known";
 import { type NewPasskey, namedOr, type Passkey, type PasskeyChange } from "./passkeys";
 import { useOwnKey } from "./useOwnKey";
-import { useQuestion } from "./useQuestion";
+import { useOneAtATime, useQuestion } from "./useQuestion";
 
 const WORDS: DecisionsWords = {
   title: "passkeys.title",
@@ -172,6 +172,7 @@ function Add({ api }: { api: AccountApi }) {
   );
   const key = useOwnKey(api, { problem, busy });
   const { ask } = useQuestion(api.passkeys.question);
+  const once = useOneAtATime();
   const step =
     unsent !== null ? "send" : made === null ? "make" : made.secret === null ? "use" : "connect";
   const heading = useRef<FocusTarget>(null);
@@ -236,7 +237,7 @@ function Add({ api }: { api: AccountApi }) {
           <Text>{say("passkeys.addBody")}</Text>
           <PillButton
             label={say(busy ? "passkey.busy" : "passkeys.add")}
-            onPress={() => void create()}
+            onPress={() => void once(create)}
             disabled={busy || handle === undefined}
           />
         </>
@@ -245,7 +246,7 @@ function Add({ api }: { api: AccountApi }) {
           <Text>{say("passkeys.useNewBody")}</Text>
           <PillButton
             label={say(busy ? "passkey.busy" : "passkeys.useNew")}
-            onPress={() => void use(made)}
+            onPress={() => void once(() => use(made))}
             disabled={busy}
           />
         </>
@@ -256,7 +257,7 @@ function Add({ api }: { api: AccountApi }) {
             busy ? "passkeys.working" : key.byWords ? "passkeys.connectWords" : "passkeys.connect",
           )}
           cancelLabel={say("common.cancel")}
-          onConfirm={() => void connect(made)}
+          onConfirm={() => void once(() => connect(made))}
           onCancel={drop}
           busy={busy}
           inScroll
@@ -339,6 +340,7 @@ function Remove({
     (known) => known.filter((one) => one.id !== id),
   );
   const key = useOwnKey(api, { problem, busy, among: (one) => one.id !== id });
+  const once = useOneAtATime();
   const { items } = useSnapshot(storesFor(api).passkeys);
   const isLast = items.every((one) => one.id === id);
   const ended = (answer: Outcome<null>) => {
@@ -385,7 +387,7 @@ function Remove({
           busy ? "passkeys.working" : key.byWords ? "passkeys.removeWords" : "passkeys.removeWith",
         )}
         cancelLabel={say("common.cancel")}
-        onConfirm={() => void make(key.take, () => ({ remove: id })).then(ended)}
+        onConfirm={() => void once(() => make(key.take, () => ({ remove: id })).then(ended))}
         onCancel={close}
         busy={busy}
         inScroll

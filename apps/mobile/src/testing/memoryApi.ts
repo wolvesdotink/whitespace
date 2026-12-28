@@ -1981,18 +1981,16 @@ export function memoryApi(
       use: async ([first]) => {
         const id = first?.credentialId ?? new Uint8Array();
         const used = { ok: true, id, account: null, secret: new Uint8Array(32) } as const;
-        const answer = await sheet.asking(
-          queued<OpenedPasskey>("usePasskey") ??
-            Promise.resolve<Outcome<OpenedPasskey>>({ ok: true, value: used }),
+        const answer = await sheet.asking<Outcome<OpenedPasskey>>(
+          async () => queued<OpenedPasskey>("usePasskey") ?? { ok: true, value: used },
         );
         return "reason" in answer ? refused({ kind: "passkey", why: answer.reason }) : answer;
       },
       make: async (handle, known) => {
         requests.push(`make a passkey for ${handle} beside ${known.map(({ id }) => id)}`);
         const value = { id: new Uint8Array([9]), secret: new Uint8Array(32) };
-        const answer = await sheet.asking(
-          queued<NewPasskey>("makePasskey") ??
-            Promise.resolve<Outcome<NewPasskey>>({ ok: true, value }),
+        const answer = await sheet.asking<Outcome<NewPasskey>>(
+          async () => queued<NewPasskey>("makePasskey") ?? { ok: true, value },
         );
         return "reason" in answer ? refused({ kind: "passkey", why: answer.reason }) : answer;
       },

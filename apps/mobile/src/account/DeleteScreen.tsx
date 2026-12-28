@@ -9,6 +9,7 @@ import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { useOwnKey } from "../passkeys/useOwnKey";
+import { useOneAtATime } from "../passkeys/useQuestion";
 import { useLeave } from "../people/useLeave";
 import type { SessionState } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -88,6 +89,7 @@ export function DeleteScreen({
   const problem = unopened ?? (sent ? state.problem : null);
   const key = useOwnKey(api, { problem, busy: state.busy !== null });
   const busy = state.busy !== null || key.isAsked;
+  const once = useOneAtATime();
   const reset = () => {
     setTyped("");
     setSent(false);
@@ -158,7 +160,7 @@ export function DeleteScreen({
                     : "deleteAccount.confirmPasskey",
             })}
             cancelLabel={intl.formatMessage({ id: "common.cancel" })}
-            onConfirm={() => void go()}
+            onConfirm={() => void once(go)}
             onCancel={() => {
               reset();
               cancel();

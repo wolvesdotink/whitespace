@@ -12,7 +12,7 @@ import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { KeepPhrase } from "../onboarding/KeepPhrase";
 import { PhraseField } from "../onboarding/PhraseField";
 import { namedOr, type Passkey } from "../passkeys/passkeys";
-import { useQuestion } from "../passkeys/useQuestion";
+import { useOneAtATime, useQuestion } from "../passkeys/useQuestion";
 import type { AccountApi } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -115,8 +115,10 @@ export function ReplaceWords({
   };
   const asking = useQuestion(api.passkeys.question);
   const isOff = busy && !asking.isAsked;
-  const send = async (loseBackups = false) => {
-    if (ready === null || busy) return;
+  const once = useOneAtATime();
+  const send = (loseBackups = false) => once(() => sendNow(loseBackups));
+  const sendNow = async (loseBackups: boolean) => {
+    if (ready === null) return;
     setBusy(true);
     const isKept = ({ id }: Device | Passkey) => keep.includes(id);
     const kept = {

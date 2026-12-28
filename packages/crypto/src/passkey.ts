@@ -183,8 +183,10 @@ type Answer = {
 };
 
 /**
- * The question of one source of passkeys. `asking` holds an answer until it
- * is there or `close` was called, and `end` closes the system's sheet.
+ * The question of one source of passkeys. `asking` starts one and holds its
+ * answer until it is there or `close` was called, and `end` closes the
+ * system's sheet. A question that is still open ends first: nobody could
+ * close it any more, and its late answer would do what it was asked for.
  */
 export function passkeyQuestion(end: () => void) {
   const listeners = new Set<() => void>();
@@ -201,8 +203,9 @@ export function passkeyQuestion(end: () => void) {
     },
     close: () => close?.(),
   };
-  const asking = <T extends object>(answer: Promise<T>): Promise<T | PasskeyFailure> =>
+  const asking = <T extends object>(start: () => Promise<T>): Promise<T | PasskeyFailure> =>
     new Promise((resolve, reject) => {
+      close?.();
       let isOver = false;
       const over = () => {
         isOver = true;
@@ -213,7 +216,7 @@ export function passkeyQuestion(end: () => void) {
         resolve({ ok: false, reason: "dismissed" });
         end();
       };
-      answer.then(
+      start().then(
         (given) => {
           if (isOver) return wipe(given);
           over();
@@ -243,14 +246,14 @@ function passkeysOf(
   return {
     question,
     async create(passkey) {
-      const made = await asking(create(passkey));
+      const made = await asking(() => create(passkey));
       if ("reason" in made) return made;
       return { ok: true, id: made.id, secret: made.secret && markNew(made.secret) };
     },
     async open(ids) {
       // A browser takes an empty list for any passkey.
       if (ids?.length === 0) return { ok: false, reason: "dismissed" };
-      const used = await asking(open(ids ?? []));
+      const used = await asking(() => open(ids ?? []));
       if ("reason" in used) return used;
       const { id, account, secret } = used;
       return secret === null
