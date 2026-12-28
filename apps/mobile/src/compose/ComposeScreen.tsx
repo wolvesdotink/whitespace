@@ -36,7 +36,9 @@ import {
   MAX_PHOTOS,
   type PendingKind,
   type PickRefusal,
+  RECORDING,
 } from "../state/draft";
+import { isHere } from "../state/recording";
 import { isCut } from "../state/uploadReport";
 import { TopicChoice } from "../topics/TopicChoice";
 import { TOPIC_NAMES } from "../topics/topics";
@@ -229,7 +231,7 @@ export type SharedToWrite = {
   readonly about: ReactNode;
   /** Whether another member's version waits for an answer. Until then nothing is saved or posted. */
   readonly waits: boolean;
-  /** Whether this device can sign a list of photos for the organisation. Without that the text alone changes. */
+  /** Whether this device can sign a list of files for the organisation. Without that the text alone changes. */
   readonly signs: boolean;
   readonly leave: () => void;
   /** Goes on once the hub has the draft. */
@@ -252,7 +254,7 @@ export type SharedToWrite = {
  * where it shows and who comments is decided once it is public.
  *
  * With `shared` it writes a draft of an organisation. The hub keeps its words,
- * photos and label. What else a post has, the person chooses as they post it.
+ * files and label. What else a post has, the person chooses as they post it.
  */
 export function ComposeScreen({
   api,
@@ -411,6 +413,9 @@ export function ComposeScreen({
   useEffect(() => stayAwake?.(), [stayAwake]);
   const drawing = recording?.copy.kind === "ready" && recording.copy.drawing;
   const words = recording === null ? null : wordsProblem(recording);
+  // Who saves a draft with a file that somebody else added publishes nothing. Who posts it does.
+  const savesAsItIs = shared !== undefined && recording !== null && !isHere(recording);
+  const ticksToPost = savesAsItIs && !recording.rights;
   const maxPhotos = recording === null ? MAX_PHOTOS : MAX_PHOTOS - 1;
   const altOver =
     words === "over" || photos.some((photo) => altRoomOf(photo.altText).kind === "over");
@@ -427,9 +432,11 @@ export function ComposeScreen({
           ? "sharedDrafts.blocked"
           : nothing
             ? shared !== undefined
-              ? shared.signs
-                ? "sharedDrafts.empty"
-                : "sharedDrafts.emptyText"
+              ? !shared.signs
+                ? "sharedDrafts.emptyText"
+                : api.recordings === undefined
+                  ? "sharedDrafts.empty"
+                  : "sharedDrafts.emptyAny"
               : api.recordings === undefined
                 ? "compose.blocked.empty"
                 : "compose.blocked.emptyAny"
@@ -443,7 +450,7 @@ export function ComposeScreen({
                     ? "compose.blocked.over"
                     : words === "title"
                       ? "compose.blocked.title"
-                      : recording?.rights === false
+                      : recording?.rights === false && !savesAsItIs
                         ? "compose.blocked.rights"
                         : PAGE_KINDS.some((kind) => pickingPage[kind] || unread[kind] !== null)
                           ? "compose.blocked.pages"
@@ -662,7 +669,7 @@ export function ComposeScreen({
                   ? intl.formatMessage({ id: say.post })
                   : intl.formatMessage({ id: "compose.postAs" }, { name: isolate(voice.name) })
               }
-              disabled={blocked !== null}
+              disabled={blocked !== null || ticksToPost}
               onPress={() => void publish()}
             />
           )}
@@ -742,7 +749,8 @@ export function ComposeScreen({
     missing === 0
       ? state.refused
       : state.refused.filter(({ refusal }) => refusal.kind !== "not_loaded");
-  const recordingKit = api.recordings;
+  const isRecordingMissing = missing > 0 && state.refused.some(({ key }) => key === RECORDING);
+  const recordingKit = shared?.signs === false ? undefined : api.recordings;
   const pickFile = recordingKit?.pickFile;
 
   // What is happening now, said where the person looks when it matters:
@@ -758,7 +766,7 @@ export function ComposeScreen({
     held !== null ||
     screenProblem !== null ||
     fault !== null ||
-    (editable && blocked !== null);
+    (editable && (blocked !== null || (mayPost && ticksToPost)));
   const status = statusShown && (
     <View
       ref={focusRef("bar:status")}
@@ -770,7 +778,10 @@ export function ComposeScreen({
       {missing > 0 && (
         <Notice
           testID="draft-missing"
-          text={intl.formatMessage({ id: "sharedDrafts.missing" }, { photos: missing })}
+          text={intl.formatMessage(
+            { id: isRecordingMissing ? "sharedDrafts.missingFiles" : "sharedDrafts.missing" },
+            { photos: missing, files: missing },
+          )}
         />
       )}
       {publishing.kind === "published" && missing === 0 && (
@@ -826,6 +837,11 @@ export function ComposeScreen({
       {editable && blocked !== null && (
         <Text testID="compose-blocked" variant="caption" tone="muted">
           {intl.formatMessage({ id: blocked })}
+        </Text>
+      )}
+      {editable && blocked === null && mayPost && ticksToPost && (
+        <Text testID="ticks-to-post" variant="caption" tone="muted">
+          {intl.formatMessage({ id: "sharedDrafts.ticksToPost" })}
         </Text>
       )}
     </View>
@@ -1010,7 +1026,7 @@ export function ComposeScreen({
             )}
           </View>
         )}
-        {recordingKit !== undefined && shared === undefined && editable && recording === null && (
+        {recordingKit !== undefined && editable && recording === null && (
           <View style={{ gap: theme.space.sm }}>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
               <PillButton
@@ -1033,7 +1049,7 @@ export function ComposeScreen({
                 <CameraStep
                   takes="video"
                   camera={recordingKit.film}
-                  use={part === undefined ? "post" : null}
+                  use={own === undefined ? "post" : null}
                   disabled={photos.length >= MAX_PHOTOS}
                   onTaken={addRecording}
                   buttonRef={focusRef("film")}

@@ -652,10 +652,10 @@ pub fn plays_as_signed(duration_ms: u64, signed: NonZeroU32) -> bool {
     signed == duration_ms || signed.checked_add(1) == Some(duration_ms)
 }
 
-/// An image that a manifest lists, for a reader the hub shows it to without a
-/// signed post, as [`ManifestRecords::images`] answers it.
+/// An original that a manifest lists, for a reader the hub shows it to without a
+/// signed post, as [`ManifestRecords::originals`] answers it.
 #[derive(Debug, Clone)]
-pub struct HeldImage {
+pub struct HeldOriginal {
     /// The content id of the original, which its bytes match.
     pub content_id: ContentId,
     /// Its size in bytes.
@@ -790,15 +790,15 @@ pub trait ManifestRecords: Any + Send + Sync + 'static {
         manifest_id: ContentId,
     ) -> LookupFuture<'a, Vec<DerivationView>>;
 
-    /// The images among the originals of `manifest_id` of `account`, in their
-    /// order. Empty for a manifest that the hub does not serve. The caller
-    /// decides first who may read it. Uses connections of its own.
-    fn images<'a>(
+    /// The originals of `manifest_id` of `account`, in their order. Empty for a
+    /// manifest that the hub does not serve. The caller decides first who may read
+    /// it. Uses connections of its own.
+    fn originals<'a>(
         &'a self,
         _state: &'a AppState,
         _manifest_id: ContentId,
         _account: AccountId,
-    ) -> LookupFuture<'a, Vec<HeldImage>> {
+    ) -> LookupFuture<'a, Vec<HeldOriginal>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 

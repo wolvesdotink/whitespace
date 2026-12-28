@@ -171,6 +171,52 @@ impl ViewerState {
         };
         inner.playable(derivation, &manifest, (original, segments), now, now)
     }
+
+    /// Verifies the `derivation` that the hub signed for `original`, 33 bytes, the
+    /// video, or with `is_sound` the recording, of a draft that the members of the
+    /// organisation `account`, 16 bytes, share, and returns what a player may load
+    /// for it (storage section 9.2). Nobody signed the draft, so it verifies its upload
+    /// list, `manifest`, alone. Pin the root key of `account` first.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for an id of the wrong length,
+    /// then the errors of posts section 10.3 for the list, then those of
+    /// [`verify_derivation`](Self::verify_derivation) after its post.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of storage section 9.2"
+    )]
+    pub fn verify_shared_derivation(
+        &self,
+        manifest: &[u8],
+        manifest_received_at: u64,
+        standings: Vec<Vec<u8>>,
+        account: &[u8],
+        original: &[u8],
+        is_sound: bool,
+        derivation: &[u8],
+        system_time: u64,
+    ) -> Result<Vec<DerivedObject>> {
+        let account = encoding::account(account)?;
+        let original = ContentId::from_bytes(original).map_err(|_| ErrorCode::InvalidInput)?;
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let manifest = inner.state.verify_upload_list(
+            manifest,
+            UnixTime::from_secs(manifest_received_at),
+            standings.iter().map(Vec::as_slice),
+            &account,
+            (original, is_sound),
+            now,
+        )?;
+        let segments = if is_sound {
+            MediaType::AudioMp4
+        } else {
+            MediaType::Mp4
+        };
+        inner.playable(derivation, &manifest, (original, segments), now, now)
+    }
 }
 
 /// What the two checks read of their input.

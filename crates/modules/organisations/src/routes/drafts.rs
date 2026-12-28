@@ -4,34 +4,51 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ws_core::{
-    AppState, HeldImage, PathId, PathIds, Problem, SignedRequest, created, hex, no_query, path_ids,
+    AppState, HeldOriginal, PathId, PathIds, Problem, SignedRequest, created, hex, no_query,
+    path_ids,
 };
 
-use super::bodies::{DraftFile, DraftInput, SharedDraftEntry, SharedDraftList, SharedDraftView};
+use super::bodies::{
+    DraftFile, DraftInput, DraftPlayback, SharedDraftEntry, SharedDraftList, SharedDraftView,
+};
 use super::voice::open;
 use super::{malformed, org_id};
-use crate::drafts::{self, Draft};
+use crate::drafts::{self, Draft, Files, Playback};
 use crate::error::{Code, Failure};
 
 fn number(stored: i32) -> Result<u32, Failure> {
     u32::try_from(stored).map_err(|_| Failure::Internal("a stored number is negative"))
 }
 
-fn view(draft: Draft, images: Vec<HeldImage>) -> Result<SharedDraftView, Failure> {
-    let file = |image: HeldImage| DraftFile {
-        original: image.content_id.to_text(),
-        size: image.size,
-        media_type: image.media_type.to_owned(),
-        locations: image.locations,
-        removed: image.delisted,
+fn view(draft: Draft, files: Files) -> Result<SharedDraftView, Failure> {
+    let file = |file: HeldOriginal| DraftFile {
+        original: file.content_id.to_text(),
+        size: file.size,
+        media_type: file.media_type.to_owned(),
+        locations: file.locations,
+        removed: file.delisted,
+    };
+    let texts = |envelopes: Vec<Vec<u8>>| {
+        let text = |envelope| URL_SAFE_NO_PAD.encode(envelope);
+        envelopes.into_iter().map(text).collect()
+    };
+    let playback = |playback: Playback| DraftPlayback {
+        manifest: URL_SAFE_NO_PAD.encode(playback.manifest),
+        manifest_received_at: playback.received_at.as_secs(),
+        derivation: playback.derivation,
+        key_standings: texts(playback.directory.key_standings),
+        hub_key_certificates: texts(playback.directory.hub_key_certificates),
     };
     Ok(SharedDraftView {
         id: hex(&draft.id),
         version: number(draft.version)?,
         ends_at: draft.ends_at(),
         content: draft.content,
-        files: images.into_iter().map(file).collect(),
+        files: files.originals.into_iter().map(file).collect(),
+        playback: files.playback.map(playback),
         saved_by: draft.saved_by.map(|by| hex(&by)),
         saved_at: draft.saved_at.unix_timestamp(),
     })
@@ -68,18 +85,20 @@ pub(super) async fn list_drafts(
     let org = org_id(path)?;
     no_query::<Code>(&signed)?;
     let found = drafts::list(&state, &signed.caller().account(), &org).await?;
-    let entry = |(id, version, text, paid_partnership, photos, by, at): drafts::Entry| {
-        Ok(SharedDraftEntry {
-            id: hex(&id),
-            version: number(version)?,
-            text,
-            paid_partnership,
-            photos: number(photos)?,
-            saved_by: by.map(|by| hex(&by)),
-            saved_at: at.unix_timestamp(),
-            ends_at: drafts::ends_at(at),
-        })
-    };
+    let entry =
+        |(id, version, text, paid_partnership, photos, recording, by, at): drafts::Entry| {
+            Ok(SharedDraftEntry {
+                id: hex(&id),
+                version: number(version)?,
+                text,
+                paid_partnership,
+                photos: number(photos)?,
+                recording,
+                saved_by: by.map(|by| hex(&by)),
+                saved_at: at.unix_timestamp(),
+                ends_at: drafts::ends_at(at),
+            })
+        };
     let drafts = found
         .into_iter()
         .map(entry)
@@ -89,8 +108,9 @@ pub(super) async fn list_drafts(
 
 /// Read a shared draft.
 ///
-/// Any member reads it, with where its photos are. The draft is unsigned: it is
-/// what the hub holds, and a member who publishes it signs what they see.
+/// Any member reads it, with where its files are and what plays its video or its
+/// sound. The draft is unsigned: it is what the hub holds, and a member who
+/// publishes it signs what they see.
 #[utoipa::path(
     get, path = "/{id}/drafts/{draft}", tag = "organisations",
     params(
@@ -121,8 +141,8 @@ pub(super) async fn get_draft(
     let (org, draft) = path_ids(path)?;
     no_query::<Code>(&signed)?;
     let caller = signed.caller().account();
-    let (found, images) = drafts::read(&state, &caller, &org, &draft).await?;
-    Ok(Json(view(found, images)?))
+    let (found, files) = drafts::read(&state, &caller, &org, &draft).await?;
+    Ok(Json(view(found, files)?))
 }
 
 /// Save a shared draft.
@@ -133,7 +153,7 @@ pub(super) async fn get_draft(
 /// version it replaces. If another one stands, nothing changes, and the caller
 /// reads it with `GET`. A repeat of a save that the hub took answers 200.
 ///
-/// The photos lie in an upload list that an editor, admin or owner registered for
+/// The files lie in an upload list that an editor, admin or owner registered for
 /// the organisation. It stays for as long as the draft names it.
 #[utoipa::path(
     put, path = "/{id}/drafts/{draft}", tag = "organisations",
@@ -189,8 +209,8 @@ pub(super) async fn save_draft(
         &input.content,
     );
     let (saved, new) = saved.await?;
-    let images = drafts::images(&state, &org, &saved).await?;
-    let view = view(saved, images)?;
+    let files = drafts::files(&state, &org, &saved).await?;
+    let view = view(saved, files)?;
     if new {
         created(
             &format!("/organisations/{}/drafts/{}", hex(&org), view.id),

@@ -126,7 +126,7 @@ use crate::{
     limits::MAX_REVOCATION_CANDIDATES,
     post::{
         DeviceKeyStanding, DirectoryAnswers, KeyStatus, PublishedPost, Receipts, SignedPost,
-        VerifiedPost,
+        VerifiedPost, block::MediaUse, payload::check_media,
     },
     story::{PublishedStory, SignedStory, VerifiedStory},
     terms::{Side, SignedTerms, VerifiedTerms},
@@ -1026,6 +1026,45 @@ impl DirectoryState {
         let receipts = Receipts::new(received_at, received);
         let manifest = manifest.map(|(bytes, _)| bytes);
         story.verify_draft(&resolved.answers(), *account, receipts, manifest, now)
+    }
+
+    /// Verifies the upload list of a draft that the members of the organisation
+    /// `account` share, for the `original` of its video, or with `is_sound` of its
+    /// recording. Nobody signed that draft, so the list alone says that the
+    /// organisation chose the file, and a viewer plays what the hub derived from it
+    /// against the list (section 9.2 of `docs/protocol/storage.md`). `received_at`
+    /// is the hub's unsigned word.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ClockWentBack`] if `now` is earlier than the clock floor, then
+    /// the errors of the manifest of a post.
+    pub fn verify_upload_list<'b>(
+        &mut self,
+        manifest: &[u8],
+        received_at: UnixTime,
+        standings: impl IntoIterator<Item = &'b [u8]>,
+        account: &AccountId,
+        (original, is_sound): (ContentId, bool),
+        now: UnixTime,
+    ) -> Result<VerifiedManifest, Error> {
+        let resolved = self.resolve(standings, now)?;
+        let shown_as = if is_sound {
+            MediaUse::Audio
+        } else {
+            MediaUse::Video
+        };
+        let verified = check_media(
+            Some(ContentId::of(manifest)),
+            *account,
+            [(original, shown_as)],
+            false,
+            &resolved.answers(),
+            Some(manifest),
+            Some(received_at),
+            now,
+        )?;
+        verified.ok_or(Error::ManifestMismatch)
     }
 
     /// Verifies a comment for a viewer from the bytes it received: the

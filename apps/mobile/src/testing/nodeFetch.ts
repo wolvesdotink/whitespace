@@ -5,8 +5,10 @@
 import { request } from "node:http";
 import type { FetchFunction } from "@whitespace/api-client";
 
-export const nodeFetch: FetchFunction = (input, init) =>
-  new Promise<Response>((resolve, reject) => {
+export const nodeFetch: FetchFunction = async (input, init) => {
+  // A video or a sound goes as a file.
+  const sent = init.body instanceof Blob ? await init.body.arrayBuffer() : init.body;
+  return new Promise<Response>((resolve, reject) => {
     const url = new URL(input);
     if (url.protocol !== "http:") {
       reject(new TypeError("the test fetch speaks only http"));
@@ -17,11 +19,11 @@ export const nodeFetch: FetchFunction = (input, init) =>
       headers[key] = value;
     });
     const body =
-      init.body === undefined || init.body === null
+      sent === undefined || sent === null
         ? undefined
-        : typeof init.body === "string"
-          ? Buffer.from(init.body)
-          : Buffer.from(init.body as Uint8Array);
+        : typeof sent === "string"
+          ? Buffer.from(sent)
+          : Buffer.from(sent as Uint8Array);
     if (body !== undefined) headers["content-length"] = String(body.length);
     const outgoing = request(
       url,
@@ -51,3 +53,4 @@ export const nodeFetch: FetchFunction = (input, init) =>
     outgoing.on("error", reject);
     outgoing.end(body);
   });
+};

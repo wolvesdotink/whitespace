@@ -9,18 +9,24 @@
 //! `FOR UPDATE`, and a publication holds it `FOR SHARE` before it locks the row
 //! of the draft. An upload list is locked before both, as a publication does it.
 
+use std::num::{NonZeroU16, NonZeroU32};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 use sqlx::{PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
 use utoipa::ToSchema;
 use ws_core::{
-    AppState, HeldImage, LookupError, LookupFuture, ManifestRecords, ManifestReleased, ManifestUse,
-    ManifestUsers, SharedDraft, SharedDraftStanding, SharedDrafts, ShowsImage, begin_read_as,
-    begin_write, hex, lock_caller, publish, publish_all,
+    AppState, DerivationView, HeldOriginal, LookupError, LookupFuture, ManifestRecords,
+    ManifestReleased, ManifestUse, ManifestUsers, SharedDraft, SharedDraftStanding, SharedDrafts,
+    ShowsImage, SignedAnswers, begin_read_as, begin_write, hex, lock_caller, publish, publish_all,
 };
-use ws_protocol::post::{AspectRatio, Block, ImageBlock, LanguageTag, Post, TextBlock};
-use ws_protocol::{AccountId, ContentId, Manifest, SignedManifest, UnixTime};
+use ws_protocol::post::{
+    AspectRatio, AudioBlock, Block, ImageBlock, LanguageTag, Post, TextBlock, VideoBlock,
+};
+use ws_protocol::{AccountId, ContentId, Manifest, SignedDerivation, SignedManifest, UnixTime};
 
 use crate::error::{Code, Failure, unpublished};
 use crate::store::{ROLE_ADMIN, ROLE_EDITOR, id, lock_for_member, not_a_member, require_member};
@@ -52,21 +58,120 @@ pub struct DraftPhoto {
     pub alt_text: String,
 }
 
+/// The video or the sound of a shared draft, as its block in a post states it
+/// (sections 8.6 and 8.7 of docs/protocol/posts.md). Its files are originals of the
+/// upload list, each named by its content id of 66 lowercase hex digits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DraftRecording {
+    /// A video.
+    Video {
+        /// The file.
+        original: String,
+        /// How wide it is shown, in pixels.
+        #[schema(value_type = u16, minimum = 1)]
+        width: NonZeroU16,
+        /// How high it is shown, in pixels.
+        #[schema(value_type = u16, minimum = 1)]
+        height: NonZeroU16,
+        /// How long it plays.
+        #[schema(value_type = u32, minimum = 1)]
+        duration_ms: NonZeroU32,
+        /// The picture that stands for it until it plays.
+        poster: String,
+        /// The description for people who do not see it. Empty without one.
+        alt_text: String,
+    },
+    /// A file of sound.
+    Sound {
+        /// The file.
+        original: String,
+        /// How long it plays.
+        #[schema(value_type = u32, minimum = 1)]
+        duration_ms: NonZeroU32,
+        /// The title.
+        title: String,
+        /// The picture beside it, or null.
+        cover: Option<String>,
+        /// The description of the picture. Empty without one.
+        cover_alt_text: String,
+    },
+}
+
+impl DraftRecording {
+    fn original(&self) -> &str {
+        match self {
+            Self::Video { original, .. } | Self::Sound { original, .. } => original,
+        }
+    }
+
+    /// Whether nothing of it plays once `file` is off the platform: its own file, or
+    /// the poster of a video, which is a frame of it.
+    fn needs(&self, file: &str) -> bool {
+        match self {
+            Self::Video {
+                original, poster, ..
+            } => file == original || file == poster,
+            Self::Sound { original, .. } => file == original,
+        }
+    }
+
+    /// The block that shows it.
+    fn block(&self) -> Result<Block, ws_protocol::Error> {
+        Ok(match self {
+            Self::Video {
+                original,
+                width,
+                height,
+                duration_ms,
+                poster,
+                alt_text,
+            } => Block::Video(VideoBlock::new(
+                ContentId::from_text(original)?,
+                [*width, *height],
+                *duration_ms,
+                Some(ContentId::from_text(poster)?),
+                alt_text,
+            )?),
+            Self::Sound {
+                original,
+                duration_ms,
+                title,
+                cover,
+                cover_alt_text,
+            } => {
+                let sound = AudioBlock::new(ContentId::from_text(original)?, *duration_ms, title)?;
+                Block::Audio(match cover {
+                    Some(cover) => {
+                        sound.with_cover(ContentId::from_text(cover)?, cover_alt_text)?
+                    }
+                    None if cover_alt_text.is_empty() => sound,
+                    None => return Err(ws_protocol::Error::Malformed),
+                })
+            }
+        })
+    }
+}
+
 /// What a shared draft holds: what the post would show.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DraftContent {
     /// The text, by the rules and the limit of a post. It can be empty in a draft
-    /// with photos.
+    /// with photos or a recording.
     pub text: String,
     /// The language of the text, as in a post, or null.
     pub language: Option<String>,
     /// Whether the post would carry the label for paid partnerships.
     pub paid_partnership: bool,
-    /// The photos in their order, at most 32 with the text counted as one.
+    /// The photos in their order, at most 32 with the text and the recording
+    /// counted as one each.
     pub photos: Vec<DraftPhoto>,
-    /// The upload list of the organisation that holds the photos and no other
-    /// file, as its manifest id of 66 lowercase hex digits. Null without photos.
+    /// The video or the sound, or null. It stands before the photos.
+    pub recording: Option<DraftRecording>,
+    /// The upload list of the organisation that holds the files of the photos and of
+    /// the recording and no other, as its manifest id of 66 lowercase hex digits. Null
+    /// without files.
     pub manifest: Option<String>,
 }
 
@@ -77,6 +182,7 @@ type Row = (
     Option<String>,
     bool,
     Json<Vec<DraftPhoto>>,
+    Option<Json<DraftRecording>>,
     Option<Vec<u8>>,
     Option<[u8; 16]>,
     OffsetDateTime,
@@ -95,7 +201,8 @@ pub(crate) struct Draft {
 
 impl Draft {
     fn from_row(id: [u8; 16], row: Row) -> Result<Self, Failure> {
-        let (version, text, language, paid_partnership, photos, manifest, saved_by, saved_at) = row;
+        let (version, text, language, paid_partnership, photos, recording, ..) = row;
+        let (.., manifest, saved_by, saved_at) = row;
         let manifest = manifest.map(|id| stored_id(&id)).transpose()?;
         Ok(Self {
             id,
@@ -105,6 +212,7 @@ impl Draft {
                 language,
                 paid_partnership,
                 photos: photos.0,
+                recording: recording.map(|recording| recording.0),
                 manifest: manifest.map(|id| id.to_text()),
             },
             saved_by,
@@ -154,7 +262,7 @@ fn check(
     manifest_id: Option<ContentId>,
     manifest: Option<&Manifest>,
 ) -> Result<(), Failure> {
-    const BROKEN: &str = "The text, the photos or their descriptions break the rules of a post.";
+    const BROKEN: &str = "The text, the files or their descriptions break the rules of a post.";
     let broken = |_| invalid(BROKEN);
     let mut blocks = Vec::new();
     if !content.text.is_empty() {
@@ -167,6 +275,9 @@ fn check(
         let image = ImageBlock::new(original, frame, &photo.alt_text).map_err(broken)?;
         blocks.push(Block::Image(image));
     }
+    if let Some(recording) = &content.recording {
+        blocks.push(recording.block().map_err(broken)?);
+    }
     let language = content.language.as_deref().map(LanguageTag::parse);
     language.transpose().map_err(broken)?;
     // Whose it is and when changes none of these rules.
@@ -178,8 +289,8 @@ fn check(
 
 /// The upload list `manifest_id` of `org`, which nobody deletes until the end of
 /// the transaction on `conn`. As for a new post, one that is for moderators alone
-/// is a deleted one: a draft brings no withheld photo back.
-async fn lock_photos(
+/// is a deleted one: a draft brings no withheld file back.
+async fn lock_files(
     state: &AppState,
     conn: &mut PgConnection,
     org: &[u8; 16],
@@ -244,7 +355,8 @@ async fn load(
     role: i16,
 ) -> Result<Option<Draft>, Failure> {
     let row: Option<Row> = sqlx::query_as(
-        "SELECT d.version, d.text, d.language, d.paid_partnership, d.photos, d.manifest_id,
+        "SELECT d.version, d.text, d.language, d.paid_partnership, d.photos, d.recording,
+                d.manifest_id,
                 CASE WHEN NOT m.hidden OR $4 OR m.account = $3 THEN d.saved_by END, d.saved_at
          FROM organisations.drafts d
          LEFT JOIN organisations.members m
@@ -290,7 +402,7 @@ pub(crate) async fn save(
         .transpose()
         .map_err(|_| invalid("manifest is not 66 lowercase hex digits."))?;
     let manifest = match &manifest_id {
-        Some(list) => Some(lock_photos(state, &mut tx, org, list).await?),
+        Some(list) => Some(lock_files(state, &mut tx, org, list).await?),
         None => None,
     };
     check(content, manifest_id, manifest.as_ref())?;
@@ -329,13 +441,14 @@ pub(crate) async fn save(
     let list = manifest_id.map(|id| id.to_bytes().to_vec());
     sqlx::query(
         "INSERT INTO organisations.drafts
-             (organisation, id, version, text, language, paid_partnership, photos, manifest_id,
-              saved_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             (organisation, id, version, text, language, paid_partnership, photos, recording,
+              manifest_id, saved_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          ON CONFLICT (organisation, id) DO UPDATE
          SET version = excluded.version, text = excluded.text, language = excluded.language,
              paid_partnership = excluded.paid_partnership, photos = excluded.photos,
-             manifest_id = excluded.manifest_id, saved_by = excluded.saved_by, saved_at = now()",
+             recording = excluded.recording, manifest_id = excluded.manifest_id,
+             saved_by = excluded.saved_by, saved_at = now()",
     )
     .bind(&org[..])
     .bind(&draft[..])
@@ -344,6 +457,7 @@ pub(crate) async fn save(
     .bind(&content.language)
     .bind(content.paid_partnership)
     .bind(Json(&content.photos))
+    .bind(content.recording.as_ref().map(Json))
     .bind(&list)
     .bind(id(caller))
     .execute(&mut *tx)
@@ -413,7 +527,7 @@ async fn lock(
     })
 }
 
-/// Deletes `draft` and lets its photos go, unless something else names them.
+/// Deletes `draft` and lets its files go, unless something else names them.
 async fn end(
     tx: &mut Transaction<'static, Postgres>,
     draft: SharedDraft<'_>,
@@ -430,13 +544,15 @@ async fn end(
 }
 
 /// A draft in the list: its id, version, the beginning of its text, whether it
-/// has the label, how many photos, who saved it last and when.
+/// has the label, how many photos, `video` or `sound` if it has one, who saved it
+/// last and when.
 pub(crate) type Entry = (
     [u8; 16],
     i32,
     String,
     bool,
     i32,
+    Option<String>,
     Option<[u8; 16]>,
     OffsetDateTime,
 );
@@ -452,7 +568,7 @@ pub(crate) async fn list(
     let role = require_member(&mut tx, org, caller).await?;
     Ok(sqlx::query_as(
         "SELECT d.id, d.version, left(d.text, $4), d.paid_partnership,
-                jsonb_array_length(d.photos),
+                jsonb_array_length(d.photos), d.recording->>'kind',
                 CASE WHEN NOT m.hidden OR $3 OR m.account = $2 THEN d.saved_by END, d.saved_at
          FROM organisations.drafts d
          LEFT JOIN organisations.members m
@@ -468,35 +584,99 @@ pub(crate) async fn list(
     .await?)
 }
 
-/// One draft of `org` for a member, with where its photos are.
+/// What a viewer verifies the recording of a draft with and plays it from.
+pub(crate) struct Playback {
+    /// The upload list as the hub accepted it, and when.
+    pub(crate) manifest: Vec<u8>,
+    pub(crate) received_at: UnixTime,
+    pub(crate) derivation: DerivationView,
+    pub(crate) directory: SignedAnswers,
+}
+
+/// The files of a draft as the hub holds them.
+#[derive(Default)]
+pub(crate) struct Files {
+    pub(crate) originals: Vec<HeldOriginal>,
+    /// Of its recording. `None` without one, and for one that the hub does not serve.
+    pub(crate) playback: Option<Playback>,
+}
+
+/// One draft of `org` for a member, with where its files are.
 pub(crate) async fn read(
     state: &AppState,
     caller: &AccountId,
     org: &[u8; 16],
     draft: &[u8; 16],
-) -> Result<(Draft, Vec<HeldImage>), Failure> {
+) -> Result<(Draft, Files), Failure> {
     let mut tx = begin_read_as::<Code>(state.pool(), standing(state)?, caller).await?;
     let role = require_member(&mut tx, org, caller).await?;
     let found = load(&mut tx, org, draft, caller, role).await?;
     tx.commit().await?;
     let found = found.ok_or_else(draft_not_found)?;
-    let images = images(state, org, &found).await?;
-    Ok((found, images))
+    let files = files(state, org, &found).await?;
+    Ok((found, files))
 }
 
-/// The photos of `draft` as the hub holds them.
-pub(crate) async fn images(
+/// The files of `draft` as the hub holds them.
+pub(crate) async fn files(
     state: &AppState,
     org: &[u8; 16],
     draft: &Draft,
-) -> Result<Vec<HeldImage>, Failure> {
+) -> Result<Files, Failure> {
     let Some(list) = &draft.content.manifest else {
-        return Ok(Vec::new());
+        return Ok(Files::default());
     };
     let list = ContentId::from_text(list)
         .map_err(|_| Failure::Internal("a stored manifest id does not parse"))?;
     let organisation = AccountId::from_bytes(*org);
-    Ok(records(state)?.images(state, list, organisation).await?)
+    let originals = records(state)?.originals(state, list, organisation).await?;
+    let is_off = |recording: &DraftRecording| {
+        let mut off = originals.iter().filter(|file| file.delisted);
+        off.any(|file| recording.needs(&file.content_id.to_text()))
+    };
+    let playback = match &draft.content.recording {
+        // The hub serves nothing of a list whose signer was revoked before it came.
+        Some(recording) if !originals.is_empty() && !is_off(recording) => {
+            playback(state, list, recording.original()).await?
+        }
+        _ => None,
+    };
+    Ok(Files {
+        originals,
+        playback,
+    })
+}
+
+/// What plays the file `original` of `list`.
+async fn playback(
+    state: &AppState,
+    list: ContentId,
+    original: &str,
+) -> Result<Option<Playback>, Failure> {
+    let records = records(state)?;
+    let mut conn = state.pool().acquire().await?;
+    let receipt = records.manifests(&mut conn, &[list]).await?.pop();
+    drop(conn);
+    let mut derivations = records.derivations(state, list).await?.into_iter();
+    let derivation = derivations.find(|derivation| derivation.source == original);
+    let (Some((_, receipt)), Some(derivation)) = (receipt, derivation) else {
+        return Ok(None);
+    };
+    let Some(manifest) = receipt.envelope else {
+        return Ok(None);
+    };
+    let bytes = URL_SAFE_NO_PAD.decode(&derivation.derivation).ok();
+    let signed = bytes.and_then(|bytes| SignedDerivation::from_bytes(&bytes).ok());
+    let signed = signed.ok_or(Failure::Internal("a stored derivation does not parse"))?;
+    let hub = state.hub_directory();
+    let hub = hub.ok_or(Failure::Internal("the app has no hub directory"))?;
+    let (signer, media) = ([receipt.signer], [signed.signer_key_id()]);
+    Ok(Some(Playback {
+        manifest,
+        received_at: receipt.received_at,
+        derivation,
+        directory: hub.answers(state, &signer, &media).await?,
+    }))
 }
 
 /// Ends the drafts that nobody saved for [`KEPT_DAYS`] days, in batches.

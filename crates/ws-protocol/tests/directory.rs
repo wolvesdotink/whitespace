@@ -247,6 +247,48 @@ fn standing_is_resolved_at_the_time_of_post_verification() {
 /// The likes and views that the hub signed reach a side of the work through the
 /// keys its device knows, for the post it asked about alone.
 #[test]
+fn an_upload_list_holds_a_file_of_its_account_and_kind_until_its_signer_is_revoked() {
+    let entry = |bytes: &[u8], media_type| {
+        let size = bytes.len() as u64;
+        ObjectEntry::new(
+            ContentId::of(bytes),
+            size,
+            media_type,
+            ObjectRole::Original,
+            vec![],
+        )
+    };
+    let entries = [
+        entry(b"a video", MediaType::Mp4),
+        entry(b"a sound", MediaType::AudioMp4),
+    ];
+    let entries = entries.map(Result::unwrap).to_vec();
+    let list = Manifest::new(account(), t(R - 100), entries).unwrap();
+    let list = list.sign(&dkey("device")).unwrap();
+    let verify = |standing: &[u8], received, of, file: &[u8], is_sound| {
+        let file = (ContentId::of(file), is_sound);
+        let answers = [standing];
+        DirectoryState::new(base_keyring(), pins_both())
+            .verify_upload_list(list.as_bytes(), t(received), answers, &of, file, t(NOW))
+            .map(|verified| verified.content_id())
+    };
+    let active = standing("device", NOW - 60, None);
+    let of_ours = |file: &[u8], is_sound| verify(&active, NOW - 100, account(), file, is_sound);
+    assert_eq!(of_ours(b"a video", false), Ok(list.content_id()));
+    assert_eq!(of_ours(b"a sound", true), Ok(list.content_id()));
+    assert_eq!(of_ours(b"a video", true), Err(Error::MediaMismatch));
+    assert_eq!(of_ours(b"another", false), Err(Error::UnknownSource));
+    let theirs = verify(&active, NOW - 100, other_account(), b"a video", false);
+    assert_eq!(theirs, Err(Error::WrongAccount));
+
+    // The key was revoked at R. What the hub had before stays the account's.
+    let revoked = revoked_with(R, NOW - 60);
+    let at = |received| verify(&revoked, received, account(), b"a video", false);
+    assert_eq!(at(R - 1), Ok(list.content_id()));
+    assert_eq!(at(R + 1), Err(Error::WrongSigner));
+}
+
+#[test]
 fn chain_from_hub_root_to_the_figures_of_a_post() {
     let post = ContentId::of(b"a post");
     let signed_by = |key: &str| {

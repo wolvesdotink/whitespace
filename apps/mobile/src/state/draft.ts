@@ -321,6 +321,9 @@ const EMPTY: Omit<Draft, Held> = {
   publishing: { kind: "open", problem: null },
 };
 
+/** The key of the recording of the last draft among `refused`. */
+export const RECORDING = "recording";
+
 const OPEN: Publishing = { kind: "open", problem: null };
 
 /** Who a draft is by, and in which language. */
@@ -357,7 +360,7 @@ export type DraftToShare = { readonly sharedBy: string };
 
 /** The shared draft as this device knows it. */
 type Shared = Pick<SharedDraftOf, "id" | "version" | "list"> & {
-  /** The content ids of the photos in `list`. */
+  /** The content ids of the files in `list`. */
   readonly files: readonly string[];
 };
 
@@ -465,11 +468,10 @@ export class DraftStore {
   }
 
   /** Fills the form with `draft`, which another member may have saved, as `begin` does. */
-  async take({ id, version, list, shows }: SharedDraft, load: LoadPicture): Promise<void> {
+  async take({ id, version, list, files, shows }: SharedDraft, load: LoadPicture): Promise<void> {
     const left = this.#pending.value;
     // An upload list of the words that go is of no use. One that stays ends by itself.
     if (left !== null) void this.#api.abandonPost({ pending: left, save: async () => true });
-    const files = shows.parts.flatMap((part) => (part.kind === "image" ? part.image.original : []));
     this.#shared = { id, version, list, files };
     await this.begin(shows, load);
   }
@@ -545,10 +547,13 @@ export class DraftStore {
     this.#set({ ...now, publishing: { kind: "published" } });
     const shown = parts.find((part) => part.kind === "recording")?.recording;
     const recording = shown && held && lastRecording(shown, held);
-    /** Says of a picture that did not come that it is missing, and lets go of what cannot be without it. */
-    const settle = async (key: string, came: Promise<boolean>) => {
+    /** Says of a file that did not come that it is missing, and lets go of what cannot be without it. */
+    const settle = async (part: string, came: Promise<boolean>) => {
       if ((await came) || this.#ended) return;
       const { photos, recording, refused } = this.#draft;
+      // A sound stays without its cover.
+      const isCover = part === RECORDING && this.#recording.contentId !== undefined;
+      const key = isCover ? "cover" : part;
       this.#set({
         ...this.#draft,
         photos: photos.filter((photo) => photo.key !== key),
@@ -559,7 +564,11 @@ export class DraftStore {
       if (this.#sharedBy !== null) this.#last = null;
     };
     await Promise.all([
-      recording && settle("recording", this.#recording.takeOver(recording, load)),
+      shown &&
+        settle(
+          RECORDING,
+          recording ? this.#recording.takeOver(recording, load) : Promise.resolve(false),
+        ),
       ...pictures.map(({ key, image, aspect }) =>
         settle(key, this.#takeOver(key, load(image, aspect))),
       ),
@@ -984,11 +993,17 @@ export class DraftStore {
     return this.#send(language, true);
   }
 
-  /** The shared draft as a run takes it. The upload list counts again only while it has the same photos. */
+  /** The content ids of every file that the draft holds. */
+  #files(): string[] {
+    const photos = this.#composed().map(({ contentId }) => contentId);
+    return [...photos, ...(this.#draft.recording === null ? [] : this.#recording.contentIds)];
+  }
+
+  /** The shared draft as a run takes it. The upload list counts again only while it has the same files. */
   #sharedOf(saves: boolean): SharedDraftOf | null {
     if (this.#sharedBy === null) return null;
     const { id, version, list, files } = this.#shared;
-    const now = this.#composed().map(({ contentId }) => contentId);
+    const now = this.#files();
     const isSame = now.length === files.length && now.every((one) => files.includes(one));
     return { id, version, saves, list: saves && isSame ? list : null };
   }
@@ -1003,7 +1018,9 @@ export class DraftStore {
         if (unreadVoice !== null) return false;
         if (unread.organisation !== null || unread.project !== null) return false;
         if (photos.some((photo) => photo.copy.kind === "making")) return false;
-        if (recording !== null && !(recordingReady(recording) && recording.rights)) return false;
+        if (recording !== null && !recordingReady(recording)) return false;
+        if (recording !== null && !(recording.rights || (saves && !isHere(recording))))
+          return false;
         const held = this.#pending.value;
         const goesOn = held !== null && !held.abandoned;
         const { text, paidPartnership, commentsFrom, topic, partnership } = this.#draft;
@@ -1157,8 +1174,7 @@ export class DraftStore {
         // The draft needs its upload list now, so no later run takes it back.
         this.#sent = { ...pending, manifest: null, post: null };
         this.#held = null;
-        const files = this.#composed().map(({ contentId }) => contentId);
-        this.#shared = { id: this.#shared.id, version, list, files };
+        this.#shared = { id: this.#shared.id, version, list, files: this.#files() };
         this.#last = `${this.#shared.id}/${version}`;
         this.#set({ ...this.#draft, refused: [] });
         return this.#published(null);

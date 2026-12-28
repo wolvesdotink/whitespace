@@ -14,9 +14,11 @@ use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::devices::{Device, Setup, hex};
+use common::hub::{list as list_of, unb64};
 use common::organisations::{open_voices, path, tell, verify, with_account};
+use common::recordings::{sound, video, viewer};
 use common::reports::{id, removed};
-use common::storage::{delete_unposted, manifest, register, upload};
+use common::storage::{delete_unposted, grant_body, manifest, register, upload};
 use common::{Reply, get};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -35,7 +37,7 @@ fn content(text: &str, photos: &[&[u8]], list: Option<ContentId>) -> Value {
     let photos: Vec<Value> = photos.iter().map(photo).collect();
     json!({
         "text": text, "language": null, "paid_partnership": false, "photos": photos,
-        "manifest": list.map(|list| list.to_text()),
+        "recording": null, "manifest": list.map(|list| list.to_text()),
     })
 }
 
@@ -67,23 +69,26 @@ async fn uploaded(
         let grant = granted(setup, owner, Some(org), photo).await.json();
         upload(setup, grant["grant"].as_str().unwrap(), photo).await;
     }
-    listed(setup, owner, org, photos, at).await
+    listed(setup, owner, org, &pngs(photos), at).await
 }
 
-/// `owner` registers an upload list of `photos`, which the hub holds already for
+fn pngs<'a>(photos: &[&'a [u8]]) -> Vec<(&'a [u8], MediaType)> {
+    photos
+        .iter()
+        .map(|photo| (*photo, MediaType::Png))
+        .collect()
+}
+
+/// `owner` registers an upload list of `files`, which the hub holds already for
 /// `org`.
 async fn listed(
     setup: &Setup,
     owner: &Device,
     org: &Device,
-    photos: &[&[u8]],
+    files: &[(&[u8], MediaType)],
     at: UnixTime,
 ) -> ContentId {
-    let files: Vec<_> = photos
-        .iter()
-        .map(|photo| (*photo, MediaType::Png))
-        .collect();
-    let (list, body) = manifest(org, &files, at, None);
+    let (list, body) = manifest(org, files, at, None);
     let at = format!(
         "/media/manifests/{}?organisation={}",
         list.to_text(),
@@ -156,7 +161,7 @@ async fn every_member_loads_the_photos_of_a_draft_until_it_lets_them_go(pool: Pg
 
     // The upload list stays for as long as the draft names it, and no longer.
     assert_eq!(delete_unposted(setup).await, 0);
-    let second = listed(setup, owner, &org, &[one], setup.now()).await;
+    let second = listed(setup, owner, &org, &pngs(&[one]), setup.now()).await;
     let fewer = content("", &[one], Some(second));
     let saved = save(setup, owner, (&org, 9), Some(1), &fewer).await;
     assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
@@ -169,7 +174,7 @@ async fn every_member_loads_the_photos_of_a_draft_until_it_lets_them_go(pool: Pg
     // The post has a list of its own over the same file, and keeps the photo when
     // the draft ends.
     let earlier = UnixTime::from_secs(setup.now().as_secs() - 60);
-    let own = listed(setup, owner, &org, &[one], earlier).await;
+    let own = listed(setup, owner, &org, &pngs(&[one]), earlier).await;
     let post = with_photo(setup, &org, one, own);
     let post = put(setup, owner, &from_draft(&post, 9, 2)).await;
     assert_eq!(post.status, StatusCode::CREATED, "{:?}", post.body);
@@ -197,6 +202,105 @@ async fn every_member_loads_the_photos_of_a_draft_until_it_lets_them_go(pool: Pg
         .unwrap();
     site.run_outbox().await;
     assert_eq!(served(two).await, StatusCode::NOT_FOUND);
+}
+
+/// A colleague plays the video and the sound of a draft from what the organisation
+/// and the hub signed, and nobody plays them once the draft is gone.
+#[sqlx::test(migrations = false)]
+async fn every_member_plays_the_video_or_the_sound_of_a_draft(pool: PgPool) {
+    const FILM: &[u8] = include_bytes!("../../../crates/ws-video/tests/fixtures/good.mp4");
+    const SONG: &[u8] = include_bytes!("../../../crates/ws-video/tests/fixtures/sound.m4a");
+    let (site, _hosted, _dir) = storing(&pool, Arc::default()).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let (org, member) = (with_account(&site).await, setup.device().await);
+    join(setup, owner, &member, &path(&org), "member").await;
+    let picture = common::images::png(12_600, 1);
+    let ((film, shows), (song, _)) = (video(FILM, &picture), sound(SONG));
+    let [width, height] = shows.size();
+    let [film_id, song_id, picture_id] =
+        [&film, &song, &picture].map(|file| ContentId::of(file).to_text());
+    let video = json!({
+        "kind": "video", "original": film_id, "width": width, "height": height,
+        "duration_ms": shows.duration_ms(), "poster": picture_id, "alt_text": "Rain.",
+    });
+    let sound = json!({
+        "kind": "sound", "original": song_id, "duration_ms": 1_000, "title": "Rain",
+        "cover": null, "cover_alt_text": "",
+    });
+    let picture = (&picture[..], MediaType::Png);
+    let drafts = [
+        (1, video, vec![(&film[..], MediaType::Mp4), picture]),
+        (2, sound, vec![(&song[..], MediaType::AudioMp4)]),
+    ];
+    for (key, recording, files) in drafts {
+        for (bytes, kind) in &files {
+            let at = as_org("/media/grants", &org);
+            let grant = setup.signed(owner, "POST", &at, &grant_body((bytes, *kind)));
+            let grant = setup.send(grant).await.json();
+            upload(setup, grant["grant"].as_str().unwrap(), bytes).await;
+        }
+        let (file, kind) = files[0];
+        let original = ContentId::of(file);
+        let scan = format!("/media/scans/{}/{}", kind.code(), original.to_text());
+        let scan = setup.call(owner, "PUT", &as_org(&scan, &org)).await;
+        assert!(scan.status.is_success(), "{:?}", scan.body);
+        while matches!(ws_media::scan_next_video(&setup.state).await, Ok(Some(_))) {}
+        let list = listed(setup, owner, &org, &files, setup.now()).await;
+        let mut whole = content("", &[], Some(list));
+        let saved = save(setup, owner, (&org, key), None, &whole).await;
+        refused(&saved, 400, "invalid_draft");
+        whole["recording"] = recording.clone();
+        if recording["kind"] == "sound" {
+            let mut described = whole.clone();
+            described["recording"]["cover_alt_text"] = json!("A cover that is not there.");
+            let saved = save(setup, owner, (&org, key), None, &described).await;
+            refused(&saved, 400, "invalid_draft");
+        }
+        let saved = save(setup, owner, (&org, key), None, &whole).await;
+        assert_eq!(saved.status, StatusCode::CREATED, "{:?}", saved.body);
+
+        let read = site.own(&member, &draft(&org, key)).await;
+        assert_eq!(read["content"], whole);
+        let file = json!([read["files"][0]["original"], read["files"][0]["size"]]);
+        assert_eq!(file, json!([original.to_text(), files[0].0.len()]));
+        let entries = site.own(&member, &format!("{}/drafts", path(&org))).await;
+        assert_eq!(entries["drafts"][0]["recording"], recording["kind"]);
+
+        let playback = &read["playback"];
+        let viewer = viewer(setup, &org, &playback["hub_key_certificates"]).await;
+        let objects = viewer.verify_shared_derivation(
+            &unb64(&playback["manifest"]),
+            playback["manifest_received_at"].as_u64().unwrap(),
+            list_of(&playback["key_standings"]),
+            org.account.as_bytes(),
+            &original.to_bytes(),
+            kind == MediaType::AudioMp4,
+            &unb64(&playback["derivation"]["derivation"]),
+            setup.now().as_secs(),
+        );
+        let object = format!(
+            "/hosted-storage/v1/objects/{}",
+            objects.unwrap()[0].content_id
+        );
+        assert_eq!(setup.send(get(&object)).await.status, StatusCode::OK);
+        // Nothing plays once the file or the poster of the video is off the platform.
+        for (bytes, _) in &files {
+            for (change, playback) in [
+                ("INSERT INTO media.delisted (content_id) VALUES ($1)", false),
+                ("DELETE FROM media.delisted WHERE content_id = $1", true),
+            ] {
+                let change = sqlx::query(change).bind(ContentId::of(bytes).to_bytes());
+                change.execute(&pool).await.unwrap();
+                let read = site.own(&member, &draft(&org, key)).await;
+                assert_eq!(read["playback"].is_object(), playback);
+            }
+        }
+        let gone = format!("{}?version=1", draft(&org, key));
+        let gone = setup.call(owner, "DELETE", &gone).await;
+        assert_eq!(gone.status, StatusCode::NO_CONTENT, "{:?}", gone.body);
+        site.run_outbox().await;
+        assert_eq!(setup.send(get(&object)).await.status, StatusCode::NOT_FOUND);
+    }
 }
 
 /// A removal of a request to work together withholds the files of its drafts, and a

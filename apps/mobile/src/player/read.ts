@@ -36,3 +36,7 @@ export type PostRecording = {
     | { readonly file: () => Promise<Uint8Array | null> }
     | string;
 };
+
+/** The box of a video of this size: its own shape, up to 16 to 9 either way (posts protocol section 8.6). */
+export const videoRatio = (width: number, height: number): number =>
+  Math.min(16 / 9, Math.max(9 / 16, width / height));
