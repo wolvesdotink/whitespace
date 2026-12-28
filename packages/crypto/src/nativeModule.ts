@@ -58,7 +58,7 @@ const nativeLists = new WeakMap<object, native.OpenerList>();
 
 function handleOf<T>(handles: WeakMap<object, T>, made: object): T {
   const handle = handles.get(made);
-  if (handle === undefined) throw new TypeError("an opener of another module");
+  if (handle === undefined) throw new TypeError("a handle of another module");
   return handle;
 }
 
@@ -100,6 +100,59 @@ function openerList(list: native.OpenerList): wasm.OpenerList {
 
 const signedOpeners = ({ envelope, shares }: native.SignedOpenerList): wasm.SignedOpenerList =>
   owned({ envelope, shares: shares.map((share) => owned(share)) });
+
+function newDevice(device: native.NewDevice): wasm.NewDevice {
+  return owned(
+    {
+      code: () => device.code(),
+      boxName: () => device.boxName(),
+      offer: () => device.offer(),
+      digits: (nonce: Uint8Array) => run(() => device.digits(nonce)),
+      openAnswer: (answer: Uint8Array, at: number) => {
+        const approved = run(() => device.openAnswer(answer, BigInt(at)));
+        return owned(
+          {
+            account: () => approved.account(),
+            rootKey: () => approved.rootKey(),
+            certificate: () => approved.certificate(),
+            session: () => session(approved.session()),
+          },
+          approved,
+        );
+      },
+    },
+    device,
+  );
+}
+
+const offeredDevice = (device: native.OfferedDevice): wasm.OfferedDevice =>
+  owned(
+    {
+      approve: (key: wasm.RootKey, account: Uint8Array, at: number) =>
+        run(() => device.approve(handleOf(nativeKeys, key), account, BigInt(at))),
+    },
+    device,
+  );
+
+const unconfirmedDevice = (device: native.UnconfirmedDevice): wasm.UnconfirmedDevice =>
+  owned(
+    {
+      nonce: () => device.nonce(),
+      confirm: (digits: string) => offeredDevice(run(() => device.confirm(digits))),
+    },
+    device,
+  );
+
+const shownApproval = (approval: native.ShownApproval): wasm.ShownApproval =>
+  owned(
+    {
+      code: () => approval.code(),
+      boxName: () => approval.boxName(),
+      takeOffer: (offer: Uint8Array, at: number) =>
+        unconfirmedDevice(run(() => approval.takeOffer(offer, BigInt(at)))),
+    },
+    approval,
+  );
 
 function rootKey(key: native.RootKey): wasm.RootKey {
   const made: wasm.RootKey = owned(
@@ -807,6 +860,17 @@ export const nativeModule: Module = {
   OpenerList: {
     none: (account, hub) => openerList(run(() => native.OpenerList.none(account, hub))),
   },
+  NewDevice: {
+    show: (hub) => newDevice(run(() => native.NewDevice.show(hub))),
+    scan: (code, hub) => newDevice(run(() => native.NewDevice.scan(code, hub))),
+  },
+  OfferedDevice: {
+    fromCode: (code, offer, hub) =>
+      offeredDevice(run(() => native.OfferedDevice.fromCode(code, offer, hub))),
+  },
+  ShownApproval: {
+    show: (hub, at) => shownApproval(run(() => native.ShownApproval.show(hub, BigInt(at)))),
+  },
   StaffKey: { generate: missing, restore: missing },
   ExportRequest: {
     generate: (account, hub) => {
@@ -838,6 +902,9 @@ export const nativeModule: Module = {
     });
   },
   hubAudience: (hub) => run(() => native.hubAudience(hub)),
+  readApprovalCode: (text) => owned(run(() => native.readApprovalCode(text))),
+  drawCode: (text) => run(() => native.drawCode(text)),
+  readCode: (luma, width, height) => native.readCode(luma, width, height),
   mediaTypeCode: native.mediaTypeCode,
   mediaTypeMime: native.mediaTypeMime,
   hubImageTypes: () => Uint16Array.from(native.hubImageTypes()),

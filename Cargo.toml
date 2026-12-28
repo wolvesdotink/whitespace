@@ -75,6 +75,8 @@ miniz_oxide = { version = "0.8.9", default-features = false }
 # ws-imaging decodes PNG and APNG with it. Pure Rust, no unsafe code.
 png = { version = "0.18.1", default-features = false }
 proptest = { version = "1.12.0", default-features = false, features = ["std", "bit-set"] }
+# ws-qr draws the code of an approval with it. No dependency, no unsafe code.
+qrcodegen = "1.8.0"
 # Directory-relative file operations without unsafe code, for the
 # filesystem backend of ws-storage.
 rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"] }
@@ -129,6 +131,7 @@ ws-identity = { path = "crates/modules/identity" }
 ws-imaging = { path = "crates/ws-imaging" }
 ws-transcode-http = { path = "crates/ws-transcode-http" }
 ws-video = { path = "crates/ws-video" }
+ws-qr = { path = "crates/ws-qr" }
 ws-media = { path = "crates/modules/media" }
 ws-profiles = { path = "crates/modules/profiles" }
 ws-social = { path = "crates/modules/social" }

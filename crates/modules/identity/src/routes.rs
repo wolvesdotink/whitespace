@@ -23,6 +23,7 @@ use ws_protocol::identity::{
 };
 use ws_protocol::{AccountId, KeyId, StructureType};
 
+use crate::approval;
 use crate::backup_key;
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
@@ -130,6 +131,18 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(
             LimitClass::KeyDirectory,
             routes!(openers::find_opener),
+        ))
+        .routes(limited(
+            LimitClass::ApprovalRead,
+            routes!(approval::read_approval_box),
+        ))
+        .routes(limited(
+            LimitClass::ApprovalBox,
+            routes!(approval::empty_approval_box),
+        ))
+        .routes(limited(
+            LimitClass::ApprovalBox,
+            routes!(approval::put_approval_message),
         ))
         .layer(Extension(Shared { env }))
 }

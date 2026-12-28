@@ -43,6 +43,7 @@ on:
       - crates/ws-crypto/**
       - crates/ws-protocol/**
       - crates/ws-mls/**
+      - crates/ws-qr/**
       - crates/ws-video/**
       - "!crates/*/tests/**"
       - "!crates/**/*.md"
@@ -78,6 +79,7 @@ on:
       - crates/ws-crypto/**
       - crates/ws-protocol/**
       - crates/ws-mls/**
+      - crates/ws-qr/**
       - crates/ws-video/**
       - "!crates/*/tests/**"
       - "!crates/**/*.md"

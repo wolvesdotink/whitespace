@@ -11,7 +11,8 @@ use ws_core::Problem;
 /// `sign_up_closed`, `invitation_unknown`, `invitation_over`,
 /// `account_deleted`, `not_deleted`, `account_busy`, `export_in_progress`,
 /// `export_busy`, `not_approved`, `voice_key_replaced`, `last_voice_key`,
-/// `organisation_not_found` and `not_a_recipient`.
+/// `organisation_not_found`, `not_a_recipient`, `approval_used` and
+/// `approval_not_found`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Code {
     /// `malformed`
@@ -115,11 +116,17 @@ pub enum Code {
     /// `openers_missing`: the account has openers, and the change of its root
     /// key names none that stay.
     OpenersMissing,
+    /// `approval_used`: another message had this place in the box of an
+    /// approval.
+    ApprovalUsed,
+    /// `approval_not_found`: no open box has this name, or the message before
+    /// this one is missing.
+    ApprovalNotFound,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 42] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -160,6 +167,8 @@ impl Code {
         Self::OpenerNotFound,
         Self::OpenerInUse,
         Self::OpenersMissing,
+        Self::ApprovalUsed,
+        Self::ApprovalNotFound,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -205,6 +214,8 @@ impl Code {
             Self::OpenerNotFound => "opener_not_found",
             Self::OpenerInUse => "opener_in_use",
             Self::OpenersMissing => "openers_missing",
+            Self::ApprovalUsed => "approval_used",
+            Self::ApprovalNotFound => "approval_not_found",
         }
     }
 
@@ -297,14 +308,16 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             | Code::LastVoiceKey
             | Code::NotARecipient
             | Code::OpenerInUse
-            | Code::OpenersMissing,
+            | Code::OpenersMissing
+            | Code::ApprovalUsed,
             _,
         ) => StatusCode::CONFLICT,
         (
             Code::UnknownAccount
             | Code::NotDeleted
             | Code::OrganisationNotFound
-            | Code::OpenerNotFound,
+            | Code::OpenerNotFound
+            | Code::ApprovalNotFound,
             _,
         ) => StatusCode::NOT_FOUND,
         (Code::AccountDeleted, _) => StatusCode::GONE,

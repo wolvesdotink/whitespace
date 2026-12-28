@@ -1617,6 +1617,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity/approval-boxes/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the box of an approval.
+         * @description Each of the two devices asks again until the other one's message is there.
+         *
+         *     Not signed: the hub does not learn whose devices these are. The messages
+         *     are sealed under a key from the QR code, but for the nonce of the second
+         *     place, which says nothing.
+         */
+        get: operations["read_approval_box"];
+        put?: never;
+        post?: never;
+        /**
+         * Empty the box of an approval.
+         * @description The device that read the last message does it, or one that gives up. The
+         *     name stays taken until the box would have expired. A box that does not
+         *     exist gets the same answer.
+         *
+         *     Not signed: the hub does not learn whose devices these are.
+         */
+        delete: operations["empty_approval_box"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/approval-boxes/{name}/messages/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put a message into the box of an approval.
+         * @description A new device and one that is signed in find the same box, whose name both
+         *     know from a QR code (section 22 of the identity protocol). The first
+         *     message makes the box, which then lasts 600 seconds. Each place takes one
+         *     message and never another, also after somebody emptied the box: so whoever
+         *     photographed the code cannot put something else into the place of what one
+         *     of the two devices sent.
+         *
+         *     Not signed: the hub does not learn whose devices these are.
+         */
+        put: operations["put_approval_message"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/identity/backup-key": {
         parameters: {
             query?: never;
@@ -7958,6 +8017,11 @@ export interface components {
              */
             received_at: number;
         };
+        /** @description What lies in a box. */
+        ApprovalBoxView: {
+            /** @description Every message so far in its order, each in base64url without padding. */
+            messages: string[];
+        };
         /** @description A place that a post can be about: a country, a region or a town. */
         AreaView: {
             /**
@@ -11794,6 +11858,14 @@ export interface components {
         NewAppeal: {
             /** @description The comment id, 66 lowercase hex digits. */
             comment_id: string;
+        };
+        /** @description One message for the other device. */
+        NewApprovalMessage: {
+            /**
+             * @description The message, in base64url without padding: at most 4096 bytes for the
+             *     first of a box, and 12288 for each later one.
+             */
+            message: string;
         };
         /** @description A backup key, signed by the account's root key. */
         NewBackupKey: {
@@ -20845,6 +20917,126 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `device_keys`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_approval_box: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the box, 64 lowercase hex digits. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The messages. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["ApprovalBoxView"];
+                };
+            };
+            /** @description `malformed`: the name does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `approval_not_found`: the box does not exist yet, was emptied or expired. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `approval_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    empty_approval_box: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the box, 64 lowercase hex digits. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No message lies in the box. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the name does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `approval_box`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_approval_message: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the box, 64 lowercase hex digits. */
+                name: string;
+                /** @description The place of the message, from 1 to 3. */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewApprovalMessage"];
+            };
+        };
+        responses: {
+            /** @description The same message already lay there. */
+            200: {
+                content?: never;
+            };
+            /** @description The message lies in the box. */
+            201: {
+                content?: never;
+            };
+            /** @description `malformed`: the name, the number or the body does not parse. `over_limit`: the message is too long. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `approval_not_found`: no such box is open, or the message before this one is missing. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `approval_used`: another message had this place. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `approval_box`. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

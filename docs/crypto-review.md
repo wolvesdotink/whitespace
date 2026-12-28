@@ -29,7 +29,7 @@ Our own rules in part 3, which no standard covers and where we expect mistakes f
 - a group that replaces a broken one ([8.10](protocol/messaging.md#810-a-replacement-group));
 - the hub reads the tree and refuses commits, but cannot sign one ([8.7](protocol/messaging.md#87-what-the-hub-checks-on-a-message)).
 
-**To start:** [CONTRIBUTING.md](../CONTRIBUTING.md) says how to build and which tests need a database. The [test vectors](../crates/ws-protocol/tests/vectors/README.md) and eight [fuzz targets](../fuzz/README.md) are there to use. A stored [MLS group](../crates/ws-mls/tests/vectors/README.md) comes with a reader that shares no code with ours.
+**To start:** [CONTRIBUTING.md](../CONTRIBUTING.md) says how to build and which tests need a database. The [test vectors](../crates/ws-protocol/tests/vectors/README.md) and nine [fuzz targets](../fuzz/README.md) are there to use. A stored [MLS group](../crates/ws-mls/tests/vectors/README.md) comes with a reader that shares no code with ours.
 
 ## What we want answered
 

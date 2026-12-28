@@ -221,7 +221,7 @@ fn accepted_bytes(
 }
 
 /// Reads `len` bytes, the first of which is the `ws-crypto` tag `tag`.
-fn read_tagged<'a>(r: &mut Reader<'a>, len: usize, tag: u8) -> Result<&'a [u8], Error> {
+pub(super) fn read_tagged<'a>(r: &mut Reader<'a>, len: usize, tag: u8) -> Result<&'a [u8], Error> {
     let bytes = r.bytes(len)?;
     if bytes.first() == Some(&tag) {
         Ok(bytes)
@@ -230,7 +230,7 @@ fn read_tagged<'a>(r: &mut Reader<'a>, len: usize, tag: u8) -> Result<&'a [u8], 
     }
 }
 
-fn read_root_key(r: &mut Reader<'_>) -> Result<VerifyingKey, Error> {
+pub(super) fn read_root_key(r: &mut Reader<'_>) -> Result<VerifyingKey, Error> {
     let len = ROOT_KEY_ALGORITHM.verifying_key_len();
     let bytes = read_tagged(r, len, ML_DSA_87_VERIFYING_KEY_TAG)?;
     VerifyingKey::from_bytes(bytes).map_err(|_| Error::Malformed)

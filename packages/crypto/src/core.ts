@@ -69,6 +69,9 @@ export type Module = Calls<
     | "hubImageTypes"
     | "hubImageMaxBytes"
     | "errorCodes"
+    | "readApprovalCode"
+    | "drawCode"
+    | "readCode"
   >
 > & {
   readonly RootKey: Calls<Pick<typeof wasm.RootKey, "generate" | "restore" | "fromPhrase">>;
@@ -82,6 +85,9 @@ export type Module = Calls<
   >;
   readonly Opener: Calls<Pick<typeof wasm.Opener, "fromSecret">>;
   readonly OpenerList: Calls<Pick<typeof wasm.OpenerList, "none">>;
+  readonly NewDevice: Calls<Pick<typeof wasm.NewDevice, "show" | "scan">>;
+  readonly OfferedDevice: Calls<Pick<typeof wasm.OfferedDevice, "fromCode">>;
+  readonly ShownApproval: Calls<Pick<typeof wasm.ShownApproval, "show">>;
   readonly StaffKey: Calls<Pick<typeof wasm.StaffKey, "generate" | "restore">>;
   readonly ExportRequest: Calls<Pick<typeof wasm.ExportRequest, "generate">>;
   readonly ViewerState: Calls<Pick<typeof wasm.ViewerState, "restore">> &
@@ -1345,6 +1351,13 @@ export class RootKey {
   }
 
   /**
+   * @internal For `OfferedDevice.approve`.
+   */
+  use<T>(run: (key: wasm.RootKey) => T): T {
+    return call(() => run(this.#key));
+  }
+
+  /**
    * @internal Opens the index of a backup and checks that `deviceKey`, a key
    * that acts or acted for `account`, signed it. The result is for
    * `Messenger.readIndex`. An index sealed to the key of another phrase fails
@@ -2131,6 +2144,220 @@ export class OpenerList {
   }
 }
 
+/** The most pixels of a picture that `readCode` looks at: `MAX_PIXELS` of `crates/ws-qr`. */
+const MAX_CODE_PIXELS = 2 ** 22;
+
+/** What the QR code between two devices says before anybody opens its box. */
+export interface ApprovalCode {
+  /** The box at the hub, as the paths of `/identity/approval-boxes` name it. */
+  readonly boxName: string;
+  /** Whether a new device shows the code. Otherwise one that is signed in does. */
+  readonly shownByNewDevice: boolean;
+}
+
+/** A new device that somebody let in. The hub does not know it yet. */
+export interface ApprovedDevice {
+  /**
+   * The account that the device is in. Whoever photographed the code can answer
+   * with an account of theirs: show the person whose it is, and ask.
+   */
+  readonly account: Uint8Array;
+  /** The root key that signed the certificate. Compare it with that of the key directory. */
+  readonly rootKey: Uint8Array;
+  /** For `Session.addDeviceBody`. */
+  readonly certificate: Uint8Array;
+  readonly session: Session;
+}
+
+/**
+ * A device that wants in (identity protocol section 22), from
+ * `WhitespaceCrypto.newDevice` or `scannedApproval`. It holds the keys it made
+ * and has no stored form: a device that gives up disposes of it.
+ */
+export class NewDevice {
+  #device: wasm.NewDevice;
+  #module: Module;
+
+  /** @internal */
+  constructor(given: symbol, device: wasm.NewDevice, module: Module) {
+    check(given);
+    this.#device = device;
+    this.#module = module;
+  }
+
+  /** The text of the QR code. Whoever reads it can take part, so it goes nowhere but on the screen. */
+  code(): string {
+    return call(() => this.#device.code());
+  }
+
+  get boxName(): string {
+    return call(() => this.#device.boxName());
+  }
+
+  /** The first message for the box. */
+  get offer(): Uint8Array {
+    return call(() => this.#device.offer());
+  }
+
+  /**
+   * The six digits that the person types on the other device, if this one
+   * scanned the code. `nonce` is the second message in the box. One that
+   * somebody else put there fails with `hash_mismatch`.
+   */
+  digits(nonce: Uint8Array): string {
+    return call(() => this.#device.digits(nonce));
+  }
+
+  /**
+   * Opens the last message in the box. One for another device fails with
+   * `bad_signature`, and any one with `hash_mismatch` if this device scanned
+   * the code and `digits` did not read the nonce yet.
+   */
+  openAnswer(answer: Uint8Array, now: UnixSeconds): ApprovedDevice {
+    const time = unixSeconds(now);
+    return freed(
+      call(() => this.#device.openAnswer(answer, time)),
+      (approved) =>
+        Object.freeze({
+          account: approved.account(),
+          rootKey: approved.rootKey(),
+          certificate: approved.certificate(),
+          session: new Session(token, approved.session(), this.#module),
+        }),
+    );
+  }
+
+  dispose(): void {
+    this.#device.free();
+  }
+
+  toJSON(): { readonly type: "NewDevice" } {
+    return { type: "NewDevice" };
+  }
+
+  [inspect](): string {
+    return "NewDevice {}";
+  }
+}
+
+/**
+ * On the device that is signed in: the new device that stands before the
+ * person, from `WhitespaceCrypto.offeredDevice` or `UnconfirmedDevice.confirm`.
+ */
+export class OfferedDevice {
+  #device: wasm.OfferedDevice;
+
+  /** @internal */
+  constructor(given: symbol, device: wasm.OfferedDevice) {
+    check(given);
+    this.#device = device;
+  }
+
+  /**
+   * The last message for the box: it lets the device into `account`, for good
+   * and with everything. Call it only after the person was asked and said yes.
+   */
+  approve(rootKey: RootKey, account: Uint8Array, issuedAt: UnixSeconds): Uint8Array {
+    const time = unixSeconds(issuedAt);
+    return rootKey.use((key) => this.#device.approve(key, account, time));
+  }
+
+  dispose(): void {
+    this.#device.free();
+  }
+
+  toJSON(): { readonly type: "OfferedDevice" } {
+    return { type: "OfferedDevice" };
+  }
+
+  [inspect](): string {
+    return "OfferedDevice {}";
+  }
+}
+
+/** A device that is signed in and shows the code itself, for a computer without a camera. */
+export class ShownApproval {
+  #approval: wasm.ShownApproval;
+  #clock: Clock;
+
+  /** @internal */
+  constructor(given: symbol, approval: wasm.ShownApproval, clock: Clock) {
+    check(given);
+    this.#approval = approval;
+    this.#clock = clock;
+  }
+
+  /** The text of the QR code. Whoever reads it can take part, so it goes nowhere but on the screen. */
+  code(): string {
+    return call(() => this.#approval.code());
+  }
+
+  get boxName(): string {
+    return call(() => this.#approval.boxName());
+  }
+
+  /**
+   * Takes the first message in the box, once. Any later call fails with
+   * `expired`, and so does the first after ten minutes. Then a new code is
+   * needed.
+   */
+  takeOffer(offer: Uint8Array): UnconfirmedDevice {
+    const time = unixSeconds(this.#clock());
+    return new UnconfirmedDevice(
+      token,
+      call(() => this.#approval.takeOffer(offer, time)),
+    );
+  }
+
+  dispose(): void {
+    this.#approval.free();
+  }
+
+  toJSON(): { readonly type: "ShownApproval" } {
+    return { type: "ShownApproval" };
+  }
+
+  [inspect](): string {
+    return "ShownApproval {}";
+  }
+}
+
+/** The one device that answered to a `ShownApproval`, which may be that of somebody who photographed the code. */
+export class UnconfirmedDevice {
+  #device: wasm.UnconfirmedDevice;
+
+  /** @internal */
+  constructor(given: symbol, device: wasm.UnconfirmedDevice) {
+    check(given);
+    this.#device = device;
+  }
+
+  /** The second message for the box. The new device shows its digits once it has this. */
+  get nonce(): Uint8Array {
+    return call(() => this.#device.nonce());
+  }
+
+  /** The device before the person, for the six digits they read on it. Others fail with `hash_mismatch`. */
+  confirm(digits: string): OfferedDevice {
+    return new OfferedDevice(
+      token,
+      call(() => this.#device.confirm(digits)),
+    );
+  }
+
+  dispose(): void {
+    this.#device.free();
+  }
+
+  toJSON(): { readonly type: "UnconfirmedDevice" } {
+    return { type: "UnconfirmedDevice" };
+  }
+
+  [inspect](): string {
+    return "UnconfirmedDevice {}";
+  }
+}
+
 /**
  * What one viewer knows of the key directory of one hub: hub keys, pinned
  * root keys, revocations and a time floor. Store it with
@@ -2905,6 +3132,82 @@ export class WhitespaceCrypto {
       token,
       call(() => this.#module.OpenerList.none(account, hubRootKey)),
     );
+  }
+
+  /** A device that wants in and shows the code itself. */
+  newDevice(hubRootKey: Uint8Array): NewDevice {
+    return new NewDevice(
+      token,
+      call(() => this.#module.NewDevice.show(hubRootKey)),
+      this.#module,
+    );
+  }
+
+  /** A device that wants in and scanned `code` from one that is signed in. */
+  scannedApproval(code: string, hubRootKey: Uint8Array): NewDevice {
+    return new NewDevice(
+      token,
+      call(() => this.#module.NewDevice.scan(wellFormed(code), hubRootKey)),
+      this.#module,
+    );
+  }
+
+  /**
+   * On a device that is signed in: the new device that shows `code`, from the
+   * first message in its box. An offer of any other device fails with
+   * `hash_mismatch`.
+   */
+  offeredDevice(code: string, offer: Uint8Array, hubRootKey: Uint8Array): OfferedDevice {
+    return new OfferedDevice(
+      token,
+      call(() => this.#module.OfferedDevice.fromCode(wellFormed(code), offer, hubRootKey)),
+    );
+  }
+
+  /**
+   * On a device that is signed in and has no camera: a code for the new device
+   * to scan. It counts for ten minutes by `clock`, which is read now and when an
+   * offer is taken.
+   */
+  showApproval(hubRootKey: Uint8Array, clock: Clock = systemClock): ShownApproval {
+    const time = unixSeconds(clock());
+    return new ShownApproval(
+      token,
+      call(() => this.#module.ShownApproval.show(hubRootKey, time)),
+      clock,
+    );
+  }
+
+  /** Reads the text of a scanned code. `malformed` if it is no approval code. */
+  readApprovalCode(text: string): ApprovalCode {
+    return freed(
+      call(() => this.#module.readApprovalCode(wellFormed(text))),
+      ({ boxName, shownByNewDevice }) => Object.freeze({ boxName, shownByNewDevice }),
+    );
+  }
+
+  /**
+   * The QR code of an approval code: 41 rows of 41 modules, 1 for a dark one.
+   * Show it dark on light, with four light modules around it. `invalid_input`
+   * for a text that the code cannot hold.
+   */
+  drawCode(text: string): Uint8Array {
+    return call(() => this.#module.drawCode(wellFormed(text)));
+  }
+
+  /**
+   * The text of such a QR code in the picture of a camera, or `null`. `luma` is
+   * the brightness of each pixel, row by row. It reads no other QR code, and no
+   * picture of another size than `width` times `height` or of more than
+   * 4,194,304 pixels.
+   */
+  readCode(luma: Uint8Array, width: number, height: number): string | null {
+    // Before the call, which copies the picture into memory that never shrinks,
+    // and cuts off what a side is more than a whole number.
+    const whole = [width, height].every((side) => Number.isSafeInteger(side) && side > 0);
+    const sized = luma instanceof Uint8Array && luma.length === width * height;
+    if (!whole || !sized || luma.length > MAX_CODE_PIXELS) return null;
+    return call(() => this.#module.readCode(luma, width, height)) ?? null;
   }
 
   /** Generates a staff key from the platform's secure random source. */

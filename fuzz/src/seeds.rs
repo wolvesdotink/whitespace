@@ -102,7 +102,18 @@ fn main() {
     let lists = strings(&openers, "sign_ins", "openers");
     let lists = lists.filter_map(|list| payload(&unhex(list)));
     identity.extend(lists.map(|list| after(4, &list[1..])));
+    let approval = vectors("identity-approval");
+    let codes = strings(&approval, "exchanges", "code");
+    identity.extend(codes.map(|code| after(5, code.as_bytes())));
     write("identity", identity);
+    // The code inside its light border, at three pixels to a module.
+    let modules = ws_qr::draw(&"WS1N".repeat(33)).expect("a code");
+    let mut code = vec![0u8; 49 * 49 / 8 + 1];
+    for (at, _) in modules.iter().enumerate().filter(|(_, dark)| **dark) {
+        let at = (at / ws_qr::SIDE + 4) * 49 + at % ws_qr::SIDE + 4;
+        code[at / 8] |= 1 << (at % 8);
+    }
+    write("qr", vec![[&[49, 2][..], &code].concat()]);
     let mut directory = of(&[48, 49, 50, 51]);
     // The answers once more, as a device stores one that names a revocation.
     let answers = vectors("directory");

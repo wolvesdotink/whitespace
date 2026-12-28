@@ -60,6 +60,7 @@ test("crypto jobs run only for ws-ffi, its transitive workspace crates, and buil
     ["crates/ws-protocol/src/lib.rs", true],
     ["crates/ws-mls/src/lib.rs", true],
     ["crates/ws-ffi/src/lib.rs", true],
+    ["crates/ws-qr/src/lib.rs", true],
     ["crates/ws-video/src/lib.rs", true],
     ["packages/crypto/src/generated/wasm.ts", true],
     ["packages/crypto/scripts/build-wasm.sh", true],

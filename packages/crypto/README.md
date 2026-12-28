@@ -165,6 +165,10 @@ Calls to `loadCrypto()` share the pending or successful load promise, and a subs
 | `readPhrase(phrase)` | The root key of a recovery phrase, in any case and with any white space, or the first `PhraseFault`. It does not say whether the key is an account's. |
 | `opener(secret)` | The `Opener` with the 32 bytes of a passkey or a key file, see "Openers". |
 | `noOpeners(account, hubRootKey)` | The empty list from which the first one follows. |
+| `newDevice(hubRootKey)`, `scannedApproval(code, hubRootKey)` | A `NewDevice` that wants in, which shows the code itself or scanned it. See "Approving a new device". |
+| `offeredDevice(code, offer, hubRootKey)`, `showApproval(hubRootKey, clock?)` | On a device that is signed in: the `OfferedDevice` that shows `code`, or a `ShownApproval` that shows one itself. |
+| `readApprovalCode(text)` | Whose code it is and the name of its box, or `malformed`. |
+| `drawCode(text)`, `readCode(luma, width, height)` | The QR code as 41 rows of 41 modules, 1 for a dark one, and the text of one in a camera's picture or `null`. |
 | `generateSession(account, hubRootKey)` | A new device key for an account on one hub. |
 | `restoreSession(stored, hubRootKey)` | A session from `Session.exportForDeviceStorage()`. `wrong_hub` if it was made for another hub. |
 | `createViewerState(hubRootKey, clock?)` | An empty directory state for verifying posts. `clock` defaults to `systemClock`. |
@@ -842,6 +846,45 @@ fresh.dispose();
 
 Rejected: one call for each act, "add", "remove" and "replace". A new root key can do all three at once, and each call would have to say what happens to the rest. Rejected: `signIn` as separate steps, of which an app could leave one out.
 
+## Approving a new device
+
+A device that is signed in lets a new one in (identity protocol section 22). One of the two shows a QR code, the other scans it, and their messages lie in a box at the hub: `PUT /identity/approval-boxes/{boxName}/messages/{number}` and `GET /identity/approval-boxes/{boxName}`, unsigned. No screen uses this yet.
+
+The new device shows the code, the usual way:
+
+```ts
+// The new device
+const device = crypto.newDevice(hubRootKey);
+// message 1: device.offer. Then show crypto.drawCode(device.code()).
+
+// The device that is signed in
+const code = crypto.readCode(luma, width, height);
+const offered = crypto.offeredDevice(code, message1, hubRootKey);
+// After the person said yes and touched their opener:
+const answer = offered.approve(rootKey, account, now); // message 2
+
+// The new device
+const { account, rootKey, certificate, session } = device.openAnswer(answer, now);
+```
+
+A computer without a camera shows the code instead, and the person types six digits on it:
+
+```ts
+const shown = crypto.showApproval(hubRootKey);              // the computer shows shown.code()
+const device = crypto.scannedApproval(code, hubRootKey);    // the phone; message 1: device.offer
+const taken = shown.takeOffer(message1);                    // message 2: taken.nonce
+const digits = device.digits(message2);                     // the phone shows them
+const offered = taken.confirm(typed);                       // and approve, message 3
+```
+
+- **Before the new device keeps the account,** it compares `rootKey` with the one of the key directory, enrols with `session.addDeviceBody(certificate, rootKey, now)`, and shows the person the handle that the hub gives for the account. Whoever photographed the code can answer with an account of their own. On a no it signs out.
+- **`takeOffer` works once,** also if it throws, and not after ten minutes. A new code is needed then. That is what keeps a stranger from trying many offers.
+- **The code is a secret** for as long as the box lasts. It goes on the screen and in no log, clipboard or address.
+- The new device's keys are in no store. It keeps `session` once the person said yes, and calls `dispose()` if they give up.
+- `DELETE /identity/approval-boxes/{boxName}` empties the box. The new device calls it once it opened the answer.
+
+Decision: `core.ts` holds the messages and no requests. The app's screens will hold the polling, since only they know when the person gave up.
+
 ## Staff
 
 A staff key is what a staff member of the hub signs staff requests with (`docs/protocol/staff.md`). It is an ML-DSA-65 key like a device key, but a type of its own: `crypto.generateStaffKey()` makes one on the member's device, `verifyingKeyText` is the public key an owner sends to `POST /staff/members` or puts into `WS_STAFF_FIRST_OWNER_KEY`, and `exportForDeviceStorage` and `crypto.restoreStaffKey` store and load it in a stored form with its own kind tag, so it never loads as a session or a root key. The key names no staff id: the hub assigns one at enrolment, and the owner hands it to the member. `crypto.staffKeyIdText(text)` gives the key id of a staff key's text, as `GET /staff/members` lists it.
@@ -933,7 +976,7 @@ The Rust side is tested in `crates/ws-ffi`: against the protocol's test vectors 
 
 ## The interface of ws-ffi
 
-`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey`, `OrganisationKey`, `StaffKey` and the types of openers are immutable, `Session`, `ViewerState`, `ObjectCheck`, `ExportRequest` and `Messenger` protect mutable state with a `Mutex`, and all of them are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock, the storage and, behind the trait `CopyHost`, the two files of a clean copy, whose refusals are a set of their own (`CopyRefusal`). So are the faults of a recovery phrase (`PhraseFault`), one of which carries a position.
+`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey`, `OrganisationKey`, `StaffKey` `NewDevice`, `OfferedDevice` and the types of openers are immutable, `Session`, `ViewerState`, `ObjectCheck`, `ExportRequest`, `ShownApproval` and `Messenger` protect mutable state with a `Mutex`, and all of them are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock, the storage and, behind the trait `CopyHost`, the two files of a clean copy, whose refusals are a set of their own (`CopyRefusal`). So are the faults of a recovery phrase (`PhraseFault`), one of which carries a position.
 
 `Messenger` runs `ws_mls::Messenger` for `src/messages.ts`. Its methods take and return strings, some of them JSON, so `wasm-bindgen` and UniFFI are on the same methods. Rejected: a type for each answer with an adapter for each binding, which would repeat the interface twice.
 

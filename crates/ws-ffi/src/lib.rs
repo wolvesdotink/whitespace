@@ -15,6 +15,9 @@
 //! - [`Opener`]: what the holder of a passkey or a key file has in hand.
 //!   It opens the sealed copy of the root key.
 //! - [`OpenerList`]: the openers of an account, which the root key signs.
+//! - [`NewDevice`], and on the device that lets it in [`OfferedDevice`] and
+//!   [`ShownApproval`]: the approval of a new device, with [`draw_code`] and
+//!   [`read_code`] for the QR code between the two.
 //! - [`StaffKey`]: a staff member's key, bound to no account. Signs staff
 //!   requests and nothing else.
 //! - [`ViewerState`]: what a viewer keeps across restarts to verify what
@@ -86,6 +89,7 @@
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();
 
+mod approval;
 mod backup;
 mod clean;
 mod encoding;
@@ -115,6 +119,10 @@ mod viewer;
 ))]
 mod wasm;
 
+pub use approval::{
+    ApprovedDevice, CODE_SIDE, NewDevice, OfferedDevice, ScannedCode, ShownApproval,
+    UnconfirmedDevice, draw_code, read_approval_code, read_code,
+};
 pub use backup::HeldBackupKey;
 pub use clean::{CleanFile, CleanVideo, CopyHost, CopyRefusal, clean_sound, clean_video};
 pub use error::{ClientError, ErrorCode, Result};

@@ -571,6 +571,29 @@ export const operationTable = {
       }
     }
   },
+  "/identity/approval-boxes/{name}": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    },
+    "delete": {
+      "signed": false,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/identity/approval-boxes/{name}/messages/{number}": {
+    "put": {
+      "signed": false,
+      "success": {
+        "200": "none",
+        "201": "none"
+      }
+    }
+  },
   "/identity/backup-key": {
     "get": {
       "signed": true,

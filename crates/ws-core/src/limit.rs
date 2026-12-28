@@ -114,6 +114,12 @@ classes! {
     /// root key and deleting the account. Also the receiving key a device
     /// names for itself.
     OwnKeys = "own_keys",
+    /// Messages between a new device and one that is signed in and approves
+    /// it. The hub does not learn whose they are, so only the client budget
+    /// applies.
+    ApprovalBox = "approval_box",
+    /// Waiting for such a message.
+    ApprovalRead = "approval_read",
     /// Asking how far the deletion of an account got.
     AccountDeletion = "account_deletion",
     /// The account export.
@@ -258,6 +264,8 @@ impl LimitClass {
             | LimitClass::Other
             | LimitClass::Preflight
             | LimitClass::AccountCreation
+            | LimitClass::ApprovalBox
+            | LimitClass::ApprovalRead
             | LimitClass::AccountDeletion
             | LimitClass::HandleLookup
             | LimitClass::PictureRead
@@ -333,6 +341,8 @@ impl LimitClass {
             | LimitClass::Health
             | LimitClass::Preflight
             | LimitClass::AccountCreation
+            | LimitClass::ApprovalBox
+            | LimitClass::ApprovalRead
             | LimitClass::AccountDeletion
             | LimitClass::HandleLookup
             | LimitClass::PictureRead

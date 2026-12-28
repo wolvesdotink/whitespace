@@ -4,6 +4,7 @@
 
 mod common;
 
+mod approval;
 mod deletion;
 mod directory;
 mod openers;
