@@ -1,0 +1,20 @@
+# The camera app gives the photo back to the composer.
+appId: ink.wolves.whitespace
+---
+- tapOn:
+    id: take-photo
+- tapOn: ${camera_open}
+- tapOn:
+    id: com.android.permissioncontroller:id/permission_allow_foreground_only_button
+- extendedWaitUntil:
+    visible:
+      id: com.android.camera2:id/shutter_button
+    timeout: 60000
+- tapOn:
+    id: com.android.camera2:id/shutter_button
+- tapOn:
+    id: com.android.camera2:id/done_button
+- extendedWaitUntil:
+    visible:
+      id: compose-photo-1
+    timeout: 30000

@@ -1,4 +1,5 @@
 {
   "port": 20080,
+  "web": "https://app.whitespace.test",
   "seed": "cGhvbmUgZmxvd3MgcGhvbmUgZmxvd3MgcGhvbmUgZmw"
 }

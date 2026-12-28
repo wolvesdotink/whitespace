@@ -1,9 +1,11 @@
 appId: ink.wolves.whitespace
 ---
-- tapOn: ${recovery_written}
-- tapOn:
-    id: phrase
-- inputText: ${WORDS}
+# The phone still types when the shell has ended, a slow one for a minute.
+- extendedWaitUntil:
+    visible:
+      id: phrase
+      text: .* ${LAST}
+    timeout: 120000
 - tapOn: ${recovery_finish}
 - extendedWaitUntil:
     visible:

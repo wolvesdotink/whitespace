@@ -1,0 +1,26 @@
+appId: ink.wolves.whitespace
+---
+- tapOn:
+    id: tab-profile
+- extendedWaitUntil:
+    visible: ${messages_title}
+    timeout: 30000
+- tapOn: ${messages_title}
+# The question comes after the chats and moves them away under a finger.
+- extendedWaitUntil:
+    visible:
+      id: backup-question
+    timeout: 30000
+- scrollUntilVisible:
+    element: ${messages_backup_no}
+- tapOn: ${messages_backup_no}
+- extendedWaitUntil:
+    visible:
+      id: backup-said
+    timeout: 30000
+# Of the panel only the name is a link.
+- tapOn: ${NAME}
+- extendedWaitUntil:
+    visible:
+      id: message-text
+    timeout: 30000

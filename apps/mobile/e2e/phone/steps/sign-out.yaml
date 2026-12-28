@@ -1,0 +1,21 @@
+appId: ink.wolves.whitespace
+---
+- tapOn:
+    id: tab-profile
+- extendedWaitUntil:
+    visible: ${ownProfile_account}
+    timeout: 30000
+- tapOn: ${ownProfile_account}
+- extendedWaitUntil:
+    visible: ${account_signOut}
+    timeout: 30000
+- tapOn: ${account_signOut}
+# The question stands above a button with the same words.
+- extendedWaitUntil:
+    visible: ${common_cancel}
+    timeout: 30000
+- tapOn: ${account_signOut}
+- extendedWaitUntil:
+    visible:
+      id: welcome
+    timeout: 60000

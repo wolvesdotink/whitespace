@@ -1,0 +1,20 @@
+# The app says why before Android asks, and what to do after a no.
+appId: ink.wolves.whitespace
+---
+- tapOn:
+    id: tab-create
+- tapOn:
+    id: compose-text
+- inputText: ${WORDS}
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: take-photo
+    centerElement: true
+- tapOn:
+    id: take-photo
+- assertVisible: ${camera_whyPhone}
+- tapOn: ${camera_open}
+- tapOn:
+    id: com.android.permissioncontroller:id/permission_deny_button
+- assertVisible: ${camera_refusedPhone}

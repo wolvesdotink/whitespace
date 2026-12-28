@@ -9,8 +9,13 @@ These flows drive the Android app on an emulator, against a real test hub. They 
 | `typed-words` | Somebody writes a post and makes the text of the phone larger. The post stands on the same screen, which has the new size once the keyboard came. Android ends the app behind others, and the post is still there. |
 | `play-video` | Somebody finds a person and plays the video of their post to its end, in the player of the system. |
 | `post-video` | Somebody picks a video of the phone's gallery with the system's choice of files and posts it. It then plays on their own page. |
+| `leave-form` | The back button and the back gesture both ask before a form with unsent text closes. Somebody stays and keeps the text, then leaves. |
+| `camera` | Somebody refuses the camera, then allows it and posts a photo. Android ends the app while the camera is open, and the photo still arrives. The hub's copy says nothing of the phone or the place. |
+| `shared-link` | A link opens its page in the app, both when the app starts for it and when it is open already. |
+| `message` | Two people write to each other. Android stops the app, and the words of before and a new message are there. |
+| `sign-out` | Somebody signs out. The phone starts at the first screen, and the app has nothing left in its store but the two keys that lock it. |
 
-After each step, the app may hold no permission that Android asks a person for. A flow in which the app gets one has to show the question.
+After each step, the app holds exactly the permissions that a person gave it in the flow. One that nobody was asked for fails the step.
 
 ## How a flow is made
 
@@ -24,7 +29,7 @@ A flow is a Playwright test in `flows/`, without a browser. It runs steps from `
 gh workflow run phone-flows.yml -f flows="sign-up sign-in"
 ```
 
-A run that finds its app in the cache, because only flows changed, builds none. The report, with films of the steps and the phone's log for a flow that failed, is the file `phone-flows-android` of the run for 7 days.
+A run that finds its app in the cache, because only flows changed, builds none. The report, with films of the steps and the phone's log for a flow that failed, is in the files `phone-flows-android-0` and `phone-flows-android-1` of the run for 7 days. All flows run on two phones, half of them on each, and flows that you name run on one.
 
 Here you need Rust, Postgres with `DATABASE_URL`, Maestro, the Android SDK with an x86_64 emulator that runs, and the NDK that `scripts/build-native.sh` names. Then, from the root of the repository:
 
@@ -42,12 +47,15 @@ The app is a release build for the hub at port 20080 of the phone itself, which 
 
 - **Maestro taps, Playwright runs.** Rejected: Detox, which needs its own code in the app it tests; Appium, a server and a driver more to pin; `adb` alone, which knows no element of the screen; and Maestro's own runner, which starts no hub and reads no property of Android.
 - **No second try.** A flow that passes only on the second is a failure to look into. Only the build of the app runs again when it fails, for a download that a server refused. Nothing waits for this workflow until it has been steady for two weeks.
+- **Two phones for a night.** All flows on one phone and the build of the app would take more than the 45 minutes that a night may. Rejected: one flow after another in one app without wiping it, so that a flow that fails would hide those behind it.
 - **Nightly, not on a pull request.** Building the app alone takes about ten minutes, and an emulator fails for reasons of its own.
 - **The image of the phone is not pinned by checksum.** `sdkmanager` compares it with the SHA-1 in Google's index, as Gradle does with the SDK in `android.yml`. Its name fixes the version of Android and not the revision.
 
 ## What they do not show
 
-- Maestro puts text into a field without the keys of the keyboard. So a flow checks what the keyboard is told of the field, and not what a keyboard does with it.
+- `adb` tells Android that the app may open the links of the web address. On a phone, Android asks the web server for that (`assetlinks.json`), and no flow checks the answer.
+- The camera is the emulator's, with a drawn scene.
+- Maestro and `adb` put text into a field without the keys of the keyboard. So a flow checks what the keyboard is told of the field, and not what a keyboard does with it.
 - The flows cannot say what happens on a phone where the app's own view for the words fails.
 - An emulator has no secure hardware. The key store is Android's software one.
 - The build is signed with a key that everybody has, and it is not the one from the store.

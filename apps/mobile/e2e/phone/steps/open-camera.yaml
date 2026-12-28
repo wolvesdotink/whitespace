@@ -1,0 +1,12 @@
+appId: ink.wolves.whitespace
+---
+- scrollUntilVisible:
+    element:
+      id: take-photo
+    centerElement: true
+- tapOn:
+    id: take-photo
+- extendedWaitUntil:
+    visible:
+      id: com.android.camera2:id/shutter_button
+    timeout: 60000

@@ -1,5 +1,6 @@
 appId: ink.wolves.whitespace
 ---
+- runFlow: install.yaml
 - extendedWaitUntil:
     visible: ${welcome_create}
     timeout: 30000
