@@ -13,7 +13,8 @@ use crate::error::{Code, Failure};
 use crate::search::Match;
 use crate::store::{
     EXPORT_PAGE, ROLE_ADMIN, ROLE_OWNER, id, lock_for_member, membership, not_a_member,
-    require_member, require_public, tell_member_changed, tell_role_lowered, with_open_owner,
+    require_member, require_public, tell_member_changed, tell_role_changed, tell_role_lowered,
+    with_open_owner,
 };
 use crate::voice::acting_role;
 
@@ -295,6 +296,9 @@ pub(crate) async fn set_role(
     .await?;
     if role < current {
         tell_role_lowered(&mut tx, org, target, current).await?;
+    }
+    if caller != target {
+        tell_role_changed(&mut tx, org, target.as_bytes()).await?;
     }
     let org = AccountId::from_bytes(*org);
     accounts

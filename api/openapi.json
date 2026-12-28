@@ -17469,7 +17469,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,\n`post_off_organisation`, `post_off_project`, `story_off_project`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `part_live`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_live` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nshare, the role or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,\n`post_off_organisation`, `post_off_project`, `story_off_project`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_role_changed`, `project_passed_on`, `project_archived`,\n`organisation_role_changed`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `part_live`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_live` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nshare, the role or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -36592,6 +36592,100 @@
               "project": {
                 "type": "string",
                 "description": "The project's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Somebody else changed the caller's role in a project, whose page is at\n`GET /projects/{project}`. Nothing says who. Whoever became the owner reads\n`project_owned` instead.",
+            "required": [
+              "project",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "project_role_changed"
+                ]
+              },
+              "project": {
+                "type": "string",
+                "description": "The project's id, 32 lowercase hex digits."
+              },
+              "role": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The role the caller has now, also after later changes: `contributor`\nor `admin`. Absent in the account export."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A project of which the caller is a member has another owner, by a\nhand-over or because the owner's account was deleted. Its members list\nsays who owns it.",
+            "required": [
+              "project",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "project_passed_on"
+                ]
+              },
+              "project": {
+                "type": "string",
+                "description": "The project's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A project of which the caller is a member is archived for good, by its\nowner or because the owner's account was deleted. Nothing says which.",
+            "required": [
+              "project",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "project_archived"
+                ]
+              },
+              "project": {
+                "type": "string",
+                "description": "The project's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Somebody else changed the caller's role in an organisation, or the caller\nbecame its owner because the last owner's account was deleted. Nothing\nsays who or which. The organisation is at `GET /organisations/{id}`.",
+            "required": [
+              "organisation",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "organisation_role_changed"
+                ]
+              },
+              "organisation": {
+                "type": "string",
+                "description": "The organisation's id, 32 lowercase hex digits."
+              },
+              "role": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The role the caller has now, also after later changes: `member`,\n`editor`, `admin` or `owner`. Absent in the account export."
               }
             }
           },

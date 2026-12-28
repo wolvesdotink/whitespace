@@ -56,6 +56,14 @@ const PART_EXPECTED: &str = "project_part_expected";
 /// it. One project makes one, of a member who joined the organisation.
 const PROJECT_NAMED: &str = "project_named";
 
+/// The kinds of a role that somebody else changed, and of a project that got
+/// another owner or was archived. One organisation or project makes one of each,
+/// of who joined it.
+const ORGANISATION_ROLE: &str = "organisation_role_changed";
+const PROJECT_ROLE: &str = "project_role_changed";
+const PASSED_ON: &str = "project_passed_on";
+const ARCHIVED: &str = "project_archived";
+
 /// The kind of a share of a project's money that waits for the yes of the
 /// account. One project makes one, and only of who joined it.
 const SHARE_OFFERED: &str = "share_offered";
@@ -111,7 +119,11 @@ const STORY_OFF_PROJECT: &str = "story_off_project";
 
 /// The kinds under the bound for decisions that a list leaves out once what
 /// they say has ended, or for whoever may not read of it.
-const ENDING: [&str; 26] = [
+const ENDING: [&str; 30] = [
+    ORGANISATION_ROLE,
+    PROJECT_ROLE,
+    PASSED_ON,
+    ARCHIVED,
     POST_OFF_PROJECT,
     STORY_OFF_PROJECT,
     ANNOUNCED,
@@ -250,6 +262,14 @@ pub(crate) enum Subject {
     PayoutFailed([u8; 16]),
     /// A new device of a member got a key of the organisation with this id.
     KeyShared([u8; 16]),
+    /// Somebody else changed the account's role in the organisation with this id.
+    OrganisationRoleChanged([u8; 16]),
+    /// Somebody else changed the account's role in the project with this id.
+    ProjectRoleChanged([u8; 16]),
+    /// The project with this id has another owner, who is not the account.
+    ProjectPassedOn([u8; 16]),
+    /// The project with this id is archived, and somebody else did it.
+    ProjectArchived([u8; 16]),
     /// The root key of the organisation with this id, of which the account was an
     /// owner or admin then, was changed.
     OrganisationKeyChanged([u8; 16]),
@@ -371,6 +391,10 @@ impl Subject {
             Self::MonthlyCommissionChanged(_) => "monthly_commission_changed",
             Self::PayoutFailed(_) => "payout_failed",
             Self::KeyShared(_) => KEY_SHARED,
+            Self::OrganisationRoleChanged(_) => ORGANISATION_ROLE,
+            Self::ProjectRoleChanged(_) => PROJECT_ROLE,
+            Self::ProjectPassedOn(_) => PASSED_ON,
+            Self::ProjectArchived(_) => ARCHIVED,
             Self::OrganisationKeyChanged(_) => "organisation_key_changed",
             Self::OrganisationKeyReplaced(_) => "organisation_key_replaced",
             Self::OrganisationPayoutFailed(_) => PAYOUT_FAILED,
@@ -441,6 +465,10 @@ impl Subject {
             | Self::MonthlyCommissionChanged(id)
             | Self::PayoutFailed(id)
             | Self::KeyShared(id)
+            | Self::OrganisationRoleChanged(id)
+            | Self::ProjectRoleChanged(id)
+            | Self::ProjectPassedOn(id)
+            | Self::ProjectArchived(id)
             | Self::OrganisationKeyChanged(id)
             | Self::OrganisationKeyReplaced(id)
             | Self::OrganisationPayoutFailed(id)
@@ -523,6 +551,10 @@ impl Subject {
             "monthly_commission_changed" => Self::MonthlyCommissionChanged,
             "payout_failed" => Self::PayoutFailed,
             KEY_SHARED => Self::KeyShared,
+            ORGANISATION_ROLE => Self::OrganisationRoleChanged,
+            PROJECT_ROLE => Self::ProjectRoleChanged,
+            PASSED_ON => Self::ProjectPassedOn,
+            ARCHIVED => Self::ProjectArchived,
             "organisation_key_changed" => Self::OrganisationKeyChanged,
             "organisation_key_replaced" => Self::OrganisationKeyReplaced,
             PAYOUT_FAILED => Self::OrganisationPayoutFailed,
@@ -610,7 +642,8 @@ fn stored(rows: Vec<Row>) -> Result<Vec<Stored>, Failure> {
 /// again after its owner called it off, the one of an organisation when
 /// another new device gets a key or its website lacks the code or is taken over
 /// again, the one of a post that is taken off the same page again, the one of
-/// a share that waits for a yes once more, and those
+/// a share that waits for a yes once more, the one of a role that changes again
+/// or of a project that gets another owner once more, and those
 /// of a request for later terms and signatures, or when the account is added to
 /// its thread again. Then removes what is beyond the bounds, [`ACTIVITY_KEPT`] and
 /// [`KEPT`]. A redelivery changes
@@ -685,6 +718,8 @@ async fn add_on(
          ON CONFLICT (account, kind, subject) DO UPDATE SET seq = $2, made_at = $5
          WHERE n.kind IN ('post_commented', 'post_collected', 'comment_decided', 'project_announced',
                           'project_part_expected', 'project_named', 'share_offered',
+                          'organisation_role_changed', 'project_role_changed',
+                          'project_passed_on',
                           'monthly_charge_failed', 'monthly_terms_changed',
                           'monthly_commission_changed', 'key_shared', 'organisation_payout_failed',
                           'organisation_login_open', 'terms_written',

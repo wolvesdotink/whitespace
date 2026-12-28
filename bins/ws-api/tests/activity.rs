@@ -3,6 +3,7 @@
 
 use crate::common;
 
+use std::slice::from_ref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -319,20 +320,28 @@ async fn an_invitation_shows_while_it_is_open_and_no_block_stands(pool: PgPool) 
     }
 }
 
+/// What the notifications of `device` newer than `seen` say, and the id of the
+/// newest, or `seen` if there is none.
+async fn said(setup: &Setup, device: &Device, seen: i64) -> (Vec<Value>, i64) {
+    let shown = told(setup, device, seen).await;
+    let newest = shown.first().map_or(seen, |(id, _)| *id);
+    (shown.into_iter().map(|(_, about)| about).collect(), newest)
+}
+
 #[sqlx::test(migrations = false)]
-async fn a_new_owner_is_told_while_the_project_is_theirs(pool: PgPool) {
+async fn a_new_owner_is_told_while_the_project_is_theirs_and_so_are_the_others(pool: PgPool) {
     let setup = Setup::start(pool).await;
     let (quill, moss) = (setup.device().await, setup.device().await);
-    let wren = setup.device().await;
+    let (wren, finch) = (setup.device().await, setup.device().await);
     let body = json!({"name": "Press", "description": "", "creation_key": "ab".repeat(16)});
     let press = made(&setup, &moss, "/projects", body).await;
     let path = format!("/projects/{press}");
-    for admin in [&quill, &wren] {
-        let body = json!({"account": hex(admin.account.as_bytes()), "role": "admin"});
+    for (member, role) in [(&quill, "admin"), (&wren, "admin"), (&finch, "contributor")] {
+        let body = json!({"account": hex(member.account.as_bytes()), "role": role});
         let invitation = made(&setup, &moss, &format!("{path}/invitations"), body).await;
         let accept = format!("{path}/invitations/{invitation}/accept");
-        ok(&setup, admin, "POST", &accept).await;
-        assert_eq!(told(&setup, admin, 0).await, []);
+        ok(&setup, member, "POST", &accept).await;
+        assert_eq!(told(&setup, member, 0).await, []);
     }
 
     let hand_over = async |from: &Device, to: &Device| {
@@ -342,24 +351,126 @@ async fn a_new_owner_is_told_while_the_project_is_theirs(pool: PgPool) {
         assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
     };
     let about = json!({"kind": "project_owned", "project": press});
+    let passed_on = json!({"kind": "project_passed_on", "project": press});
     hand_over(&moss, &quill).await;
     let shown = told(&setup, &quill, 0).await;
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].1, about);
     // Whoever creates a project is not told, and whoever gets it back is.
     assert_eq!(told(&setup, &moss, 0).await, []);
+    let (others, seen) = said(&setup, &finch, 0).await;
+    assert_eq!(others, from_ref(&passed_on));
+    a_minute_later(&setup).await;
     hand_over(&quill, &moss).await;
+    let (others, seen) = said(&setup, &finch, seen).await;
+    assert_eq!(others, from_ref(&passed_on));
     assert_eq!(told(&setup, &quill, 0).await, []);
     assert_eq!(told(&setup, &moss, 0).await, [(1, about.clone())]);
 
     // The owners' accounts go, and the project passes from admin to admin.
+    a_minute_later(&setup).await;
     deliver(&setup, &AccountDeleted::new(&moss.account)).await;
     assert_eq!(told(&setup, &quill, 0).await, shown);
-    assert_eq!(told(&setup, &wren, 0).await, []);
+    assert_eq!(said(&setup, &finch, seen).await.0, from_ref(&passed_on));
+    let told_wren = told(&setup, &wren, 0).await;
+    assert_eq!(told_wren.len(), 1);
+    assert_eq!(told_wren[0].1, passed_on);
     deliver(&setup, &AccountDeleted::new(&quill.account)).await;
     let told_wren = told(&setup, &wren, 0).await;
     assert_eq!(told_wren.len(), 1);
     assert_eq!(told_wren[0].1, about);
+
+    // The last admin goes, no contributor follows, and the project is archived.
+    assert_eq!(said(&setup, &finch, 0).await.0, from_ref(&passed_on));
+    deliver(&setup, &AccountDeleted::new(&wren.account)).await;
+    let archived = json!({"kind": "project_archived", "project": press});
+    assert_eq!(said(&setup, &finch, 0).await.0, [archived, passed_on]);
+}
+
+/// The role is the one of now, so an entry stays true after a change that
+/// makes none.
+#[sqlx::test(migrations = false)]
+async fn who_gets_another_role_from_somebody_else_reads_which_one_while_a_member(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    for (kind, path, of, roles, own) in [
+        (
+            "organisation_role_changed",
+            "/organisations",
+            "organisation",
+            ["member", "editor", "admin"],
+            "member",
+        ),
+        (
+            "project_role_changed",
+            "/projects",
+            "project",
+            ["admin", "contributor", "admin"],
+            "contributor",
+        ),
+    ] {
+        let (owner, member) = (setup.device().await, setup.device().await);
+        let body = json!({"name": "Press", "description": "", "creation_key": "ab".repeat(16)});
+        let id = made(&setup, &owner, path, body).await;
+        let account = hex(member.account.as_bytes());
+        let body = json!({"account": account, "role": roles[0]});
+        let path = format!("{path}/{id}");
+        let invitation = made(&setup, &owner, &format!("{path}/invitations"), body).await;
+        let accept = format!("{path}/invitations/{invitation}/accept");
+        ok(&setup, &member, "POST", &accept).await;
+        let set = async |by: &Device, role: &str| {
+            let body = json!({"role": role}).to_string();
+            let request = setup.signed(by, "PUT", &format!("{path}/members/{account}"), &body);
+            let reply = setup.send(request).await;
+            assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+        };
+        let about = |role: &str| json!({"kind": kind, of: id, "role": role});
+        set(&owner, roles[1]).await;
+        let (first, seen) = said(&setup, &member, 0).await;
+        assert_eq!(first, [about(roles[1])]);
+        a_minute_later(&setup).await;
+        set(&owner, roles[2]).await;
+        let (second, seen) = said(&setup, &member, seen).await;
+        assert_eq!(second, [about(roles[2])]);
+        a_minute_later(&setup).await;
+        set(&member, own).await;
+        assert_eq!(said(&setup, &member, seen).await.0, [] as [Value; 0]);
+        assert_eq!(said(&setup, &member, 0).await.0, [about(own)]);
+        ok(&setup, &member, "POST", &format!("{path}/leave")).await;
+        assert_eq!(told(&setup, &member, 0).await, [], "{kind}");
+        assert_eq!(told(&setup, &owner, 0).await, [], "{kind}");
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_others_are_told_what_the_owner_ends(pool: PgPool) {
+    let setup = Setup::start(pool).await;
+    let (owner, admin) = (setup.device().await, setup.device().await);
+    let account = hex(admin.account.as_bytes());
+    let mut paths = Vec::new();
+    for path in ["/projects", "/organisations"] {
+        let body = json!({"name": "Press", "description": "", "creation_key": "ab".repeat(16)});
+        let path = format!("{path}/{}", made(&setup, &owner, path, body).await);
+        let body = json!({"account": account, "role": "admin"});
+        let invitation = made(&setup, &owner, &format!("{path}/invitations"), body).await;
+        let accept = format!("{path}/invitations/{invitation}/accept");
+        ok(&setup, &admin, "POST", &accept).await;
+        paths.push(path);
+    }
+    for _ in 0..2 {
+        ok(&setup, &owner, "POST", &format!("{}/archive", paths[0])).await;
+    }
+    let project = paths[0].trim_start_matches("/projects/");
+    let archived = json!({"kind": "project_archived", "project": project});
+    assert_eq!(said(&setup, &admin, 0).await.0, from_ref(&archived));
+    assert_eq!(told(&setup, &owner, 0).await, []);
+
+    // The owner's account goes, and the admin follows in the organisation. In an
+    // archived project nobody does.
+    deliver(&setup, &AccountDeleted::new(&owner.account)).await;
+    let organisation = paths[1].trim_start_matches("/organisations/");
+    let owns = json!({"kind": "organisation_role_changed", "organisation": organisation,
+                      "role": "owner"});
+    assert_eq!(said(&setup, &admin, 0).await.0, [owns, archived]);
 }
 
 /// `setup` publishes no project yet, so the test writes what the projects

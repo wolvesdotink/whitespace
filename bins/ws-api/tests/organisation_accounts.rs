@@ -4815,6 +4815,52 @@ async fn whoever_hides_the_membership_is_in_a_thread_by_their_own_word_alone(poo
     assert_eq!(takes_part(setup, person, &at).await, alone);
 }
 
+/// An editor of it would learn that a private project exists.
+#[sqlx::test(migrations = false)]
+async fn what_becomes_of_a_project_is_told_to_whoever_leads_an_organisation_in_it(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner, creator) = (&site.setup, &site.owner, &site.reporter);
+    let (editor, next) = (setup.device().await, setup.device().await);
+    let org = with_account(&site).await;
+    join(setup, owner, &editor, &path(&org), "editor").await;
+    let new = json!({"name": "Moss Film", "creation_key": "02".repeat(16)});
+    let made = tell(setup, creator, "POST", "/projects", &new).await.json();
+    let project = format!("/projects/{}", made["id"].as_str().unwrap());
+    let place = invited(setup, creator, &org, &project, "admin").await;
+    let accept = as_org(&format!("{place}/accept"), &org);
+    worked(&setup.call(owner, "POST", &accept).await);
+    join(setup, creator, &next, &project, "admin").await;
+    for (who, role) in [(&org, "contributor"), (&next, "owner")] {
+        let member = format!("{project}/members/{}", id(who));
+        worked(&tell(setup, creator, "PUT", &member, &json!({"role": role})).await);
+    }
+    worked(
+        &setup
+            .call(&next, "POST", &format!("{project}/archive"))
+            .await,
+    );
+    site.run_outbox().await;
+    let list = as_org(NOTIFICATIONS, &org);
+    let kinds = async |who: &Device| {
+        let list = setup.call(who, "GET", &list).await.json();
+        let list = list["notifications"].as_array().unwrap().iter();
+        let kinds = list.map(|one| one["about"]["kind"].as_str().unwrap().to_owned());
+        let mut kinds: Vec<_> = kinds.collect();
+        kinds.sort();
+        kinds
+    };
+    let of_project = [
+        "project_archived",
+        "project_passed_on",
+        "project_role_changed",
+    ];
+    assert_eq!(kinds(owner).await, of_project);
+    assert_eq!(kinds(&editor).await, [] as [&str; 0]);
+    let leave = as_org(&format!("{project}/leave"), &org);
+    worked(&setup.call(owner, "POST", &leave).await);
+    assert_eq!(kinds(owner).await, [] as [&str; 0]);
+}
+
 #[sqlx::test(migrations = false)]
 async fn the_project_of_an_organisation_is_run_by_whoever_acts_for_it(pool: PgPool) {
     let site = moderated(pool).await;

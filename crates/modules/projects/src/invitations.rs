@@ -410,9 +410,10 @@ pub(crate) async fn mine(
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PlaceRecords;
 
-/// The project of a member, whether they own it, since when it is public, and the
-/// day before which no paid part takes it public, both in Unix seconds.
-type PlaceRow = ([u8; 16], bool, Option<i64>, Option<i64>);
+/// The project of a member, their role, whether it is archived, since when it is
+/// public, and the day before which no paid part takes it public, both in Unix
+/// seconds.
+type PlaceRow = ([u8; 16], i16, bool, Option<i64>, Option<i64>);
 
 impl ProjectPlaces for PlaceRecords {
     fn project_places<'a>(
@@ -432,7 +433,7 @@ impl ProjectPlaces for PlaceRecords {
             .fetch_all(&mut *conn)
             .await?;
             let member: Vec<PlaceRow> = sqlx::query_as(
-                "SELECT m.project, m.role = $3, floor(extract(epoch FROM p.public_at))::bigint,
+                "SELECT m.project, m.role, p.archived_at IS NOT NULL, floor(extract(epoch FROM p.public_at))::bigint,
                         CASE WHEN p.part_from IS NOT NULL
                                   AND coalesce(p.public_at > now(), p.archived_at IS NULL)
                              THEN floor(extract(epoch FROM least(p.public_at, p.part_from)))::bigint
@@ -442,7 +443,6 @@ impl ProjectPlaces for PlaceRecords {
             )
             .bind(id(account))
             .bind(&ids)
-            .bind(ROLE_OWNER)
             .fetch_all(&mut *conn)
             .await?;
             let named: Vec<([u8; 16], [u8; 16])> = sqlx::query_as(
@@ -461,8 +461,14 @@ impl ProjectPlaces for PlaceRecords {
                 let by = by.map(AccountId::from_bytes);
                 places.push((project, ProjectPlace::Invited(by)));
             }
-            for (project, owns, public_at, part_from) in member {
-                places.extend(owns.then_some((project, ProjectPlace::Owner)));
+            for (project, role, is_archived, public_at, part_from) in member {
+                let role = match role {
+                    ROLE_OWNER => ProjectPlace::Owner,
+                    ROLE_ADMIN => ProjectPlace::Admin,
+                    _ => ProjectPlace::Contributor,
+                };
+                places.push((project, role));
+                places.extend(is_archived.then_some((project, ProjectPlace::Archived)));
                 places.extend(public_at.map(|at| (project, ProjectPlace::Announced(at))));
                 places.extend(part_from.map(|at| (project, ProjectPlace::PartExpected(at))));
             }
