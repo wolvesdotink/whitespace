@@ -49,6 +49,9 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "GET /posts/areas",
     // The account id alone, for a sign-in with the recovery phrase.
     "POST /identity/account-lookups",
+    // The same with an opener: the account id, the root key that only the opener
+    // opens, and the list of openers, which anybody with the hash can read.
+    "POST /identity/opener-lookups",
     "POST /identity/accounts/{account}/sign-outs",
     "POST /identity/reservations",
     // A report without an account, a complaint with its code, and what became

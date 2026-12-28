@@ -6,5 +6,6 @@ mod common;
 
 mod deletion;
 mod directory;
+mod openers;
 mod organisations;
 mod routes;

@@ -221,21 +221,26 @@ async fn a_due_revocation_counts_in_every_step_without_the_worker(pool: PgPool) 
 /// The hub accepted the request of the phone when another device blocks the
 /// phone, and the revocation is due or not when the phone's step runs.
 #[sqlx::test(migrations = false)]
-async fn a_device_paused_meanwhile_revokes_and_deletes_nothing(pool: PgPool) {
+async fn a_device_paused_meanwhile_revokes_adds_and_deletes_nothing(pool: PgPool) {
     let (hub, gates) = gated_hub(pool).await;
     let revokes = Point::RevocationVerified;
     let deletes = Point::DeletionVerified;
+    let adds = Point::OpenersAccepted;
     for (step, passed, status, code) in [
         (revokes, 0, FORBIDDEN, "device_paused"),
         (revokes, NEW_DEVICE_SECS, UNAUTHORIZED, "wrong_signer"),
         (deletes, 0, FORBIDDEN, "device_paused"),
         (deletes, NEW_DEVICE_SECS, UNAUTHORIZED, "wrong_signer"),
+        (adds, 0, FORBIDDEN, "device_paused"),
+        (adds, NEW_DEVICE_SECS, UNAUTHORIZED, "wrong_signer"),
     ] {
         let (account, phone, laptop) = phone_and_laptop(&hub).await;
         let request = if step == revokes {
             let first = key_id(&account.device);
             let envelope = revocation(&account.root, account.id, first, hub.now());
             hub.revocation_request(&account, &envelope, &phone)
+        } else if step == adds {
+            hub.openers_request(&account, &hub.openers(&account, &[7], 1), &phone)
         } else {
             let envelope = deletion(&account.root, account.id, &hub.audience, hub.now());
             hub.deletion_request(&account, &envelope, &phone)
@@ -255,6 +260,64 @@ async fn a_device_paused_meanwhile_revokes_and_deletes_nothing(pool: PgPool) {
         let keys = hub.read_keys(&account, &account.device).await;
         keys.assert_status(StatusCode::OK);
     }
+}
+
+/// A thief with a stolen passkey blocks the owner's device first. The owner
+/// then sees which opener is the thief's, and a new root key leaves it behind.
+#[sqlx::test(migrations = false)]
+async fn a_paused_device_reads_the_openers_and_a_new_root_key_ends_the_thiefs(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let account = hub.create_account().await;
+    hub.put_first_opener(&account).await;
+    let thief = device_key();
+    hub.add_device(&account, &thief).await;
+    let mut added = hub.openers(&account, &[7, 9], 2);
+    // The copy for the opener that was there is not the thief's to send.
+    added["shares"].as_array_mut().unwrap().remove(0);
+    let reply = hub
+        .send(hub.openers_request(&account, &added, &thief))
+        .await;
+    reply.assert_status(StatusCode::NO_CONTENT);
+    let blocked = block(&hub, &account, &thief, &account.device).await;
+    blocked.assert_status(StatusCode::ACCEPTED);
+
+    let read = async || {
+        let path = "/identity/openers";
+        let request = hub.signed_request("GET", path, String::new(), &account.device, account.id);
+        hub.send(request)
+            .await
+            .assert_status(StatusCode::OK)
+            .clone()
+    };
+    let view = read().await;
+    assert_eq!(view["openers"], added["openers"]);
+    let senders = |view: &Value| -> Vec<Value> {
+        let notes = view["notes"].as_array().into_iter().flatten();
+        notes.map(|note| note["taken_by"].clone()).collect()
+    };
+    let (mine, theirs) = (key_id(&account.device), key_id(&thief));
+    let (mine, theirs) = (json!(hex(mine.as_bytes())), json!(hex(theirs.as_bytes())));
+    let mut both = senders(&view);
+    both.sort_by_key(|sender| *sender == theirs);
+    assert_eq!(both, [mine.clone(), theirs]);
+    let alone = hub.openers(&account, &[7], 3);
+    let request = hub.openers_request(&account, &alone, &account.device);
+    hub.send(request)
+        .await
+        .assert_refused(FORBIDDEN, "device_paused");
+
+    let new = root_key();
+    let change = hub.root_key_change(&account, &new, None, &[&account.device], &[&thief]);
+    let owner = Account {
+        id: account.id,
+        root: new,
+        device: device_key(),
+    };
+    let along = json!({"change": b64(&change), "openers": hub.openers(&owner, &[7], 1)});
+    let path = format!("/identity/accounts/{}/root-key-changes", account.hex());
+    let request = hub.signed_post(&path, &along, &account.device, account.id);
+    hub.send(request).await.assert_status(StatusCode::CREATED);
+    assert_eq!(senders(&read().await), [mine]);
 }
 
 #[sqlx::test(migrations = false)]

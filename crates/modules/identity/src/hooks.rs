@@ -50,6 +50,9 @@ mod points {
         /// A backup key passed its verification and is about to be recorded.
         /// It holds no lock.
         BackupKeyVerified,
+        /// A request with a list of openers was accepted and is about to start
+        /// its atomic step. It holds no lock.
+        OpenersAccepted,
         /// A root key change passed its verification and is about to start
         /// its atomic step. It holds no lock.
         ChangeVerified,

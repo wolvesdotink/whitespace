@@ -607,6 +607,36 @@ export const operationTable = {
       }
     }
   },
+  "/identity/opener-lookups": {
+    "post": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/identity/openers": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/identity/openers/opened": {
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/identity/readers": {
     "get": {
       "signed": true,

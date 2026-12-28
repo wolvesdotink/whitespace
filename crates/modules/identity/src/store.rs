@@ -84,7 +84,8 @@
 //! | [`sharing::put_receiving_key`] | | | one `FOR NO KEY UPDATE` | | |
 //! | [`sharing::put_share`] | | `FOR SHARE`, in id order, then the organisation's row in its module | the recipient's `FOR SHARE` | no; then the share | |
 //! | [`record_revocation`] of a device revocation | | `FOR SHARE` first | the revoked one and the one that asks `FOR NO KEY UPDATE`, in key id order | last | |
-//! | [`record_root_key_change`] | | `FOR NO KEY UPDATE` first | every one `FOR NO KEY UPDATE`, in key id order | last | |
+//! | [`record_root_key_change`] | | `FOR NO KEY UPDATE` first | every one `FOR NO KEY UPDATE`, in key id order | last; then the rows of `openers` | |
+//! | [`openers::put`] | | `FOR NO KEY UPDATE` first | the one that asks `FOR SHARE` | last; then the rows of `openers` | |
 //! | [`record_backup_key`], then its row of `backup_keys` | | `FOR SHARE` first | | | |
 //! | [`lock_key_standing`], [`lock_recorded_devices`], for another module | | | one, or several in key id order, `FOR SHARE` | the caller's, last | |
 //! | [`lock_standing`], for another module | | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last | |
@@ -179,7 +180,9 @@ use ws_core::{
 };
 use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::directory::RootKeyStep;
-use ws_protocol::identity::{DeviceState, RootKeyChangeFields, VerifiedBackupKey, VerifiedRequest};
+use ws_protocol::identity::{
+    Audience, DeviceState, RootKeyChangeFields, VerifiedBackupKey, VerifiedRequest,
+};
 use ws_protocol::limits::{
     MAX_CLOCK_SKEW_SECS, MAX_ROOT_KEY_CHANGE_AGE_SECS, MAX_ROOT_KEY_CHANGES, NEW_DEVICE_SECS,
 };
@@ -194,6 +197,7 @@ use crate::terms::Accepted;
 
 use sharing::BOTH;
 
+pub(crate) mod openers;
 pub(crate) mod organisations;
 pub(crate) mod sharing;
 
@@ -1757,6 +1761,7 @@ pub(crate) async fn record_root_key_change(
     pool: &PgPool,
     account: &AccountId,
     change: &RootKeyStep,
+    (audience, new_openers): (&Audience, Option<&openers::NewList>),
     signer: &KeyId,
     env: &Env,
 ) -> Result<(u64, bool), Failure> {
@@ -1795,8 +1800,21 @@ pub(crate) async fn record_root_key_change(
             return Err(refusal);
         }
     };
+    let root_keys = (change.old_root_key(), change.new_root_key());
+    let openers =
+        openers::check_change(&mut tx, account, root_keys, audience, new_openers, clock).await;
+    let openers = match openers {
+        Ok(openers) => openers,
+        Err(refusal) => {
+            tx.commit().await?;
+            return Err(refusal);
+        }
+    };
 
     write_change(&mut tx, account, change, &hash, (number, None), clock).await?;
+    if let Some(openers) = openers {
+        openers.write(&mut tx, signer, clock).await?;
+    }
     // The change lifts the pause of a key it keeps.
     sqlx::query("DELETE FROM identity.waiting_revocations WHERE key_id = ANY($1)")
         .bind(&keys)
@@ -2542,6 +2560,8 @@ async fn erase(
              ORDER BY account FOR UPDATE)",
         "DELETE FROM identity.suspensions WHERE account = $1",
         "DELETE FROM identity.backup_keys WHERE account = $1",
+        "DELETE FROM identity.openers WHERE account = $1",
+        "DELETE FROM identity.opener_lists WHERE account = $1",
         "DELETE FROM identity.root_key_changes WHERE account = $1",
         "DELETE FROM identity.device_keys WHERE account = $1",
         "DELETE FROM identity.terms_acceptances WHERE account = $1",

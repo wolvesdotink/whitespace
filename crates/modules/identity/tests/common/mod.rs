@@ -25,9 +25,9 @@ use ws_identity::{
 use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring};
 use ws_protocol::identity::{
     AccountDeletion, Audience, BackupKey, DeviceCertificate, DeviceRevocation, DeviceState,
-    ExpectedExport, ExportHeader, ExportOpenError, HttpRequest, RequestNonce, RequestSignature,
-    RootKeyChange, RootKeyChangeFields, SignOut, SignedExportHeader, backup_key_pair,
-    open_sealed_export, request_id,
+    ExpectedExport, ExportHeader, ExportOpenError, HttpRequest, Opener, OpenerKind, OpenerShare,
+    Openers, RequestNonce, RequestSignature, RootKeyChange, RootKeyChangeFields, SignOut,
+    SignedExportHeader, backup_key_pair, open_sealed_export, request_id,
 };
 use ws_protocol::{AccountId, KeyId, StructureType, UnixTime};
 
@@ -753,6 +753,55 @@ impl Hub {
             .unwrap_or_else(|err| panic!("{err}"))
             .as_bytes()
             .to_vec()
+    }
+
+    /// The body with the list of `account` that has this `number` and a key file
+    /// for each of `files`, whose bytes are all that one, with a copy for each.
+    pub fn openers(&self, account: &Account, files: &[u8], number: u32) -> Value {
+        let (root, now) = (&account.root, UnixTime::from_secs(self.now()));
+        let entry = |file: &u8| {
+            let kind = OpenerKind::KeyFile;
+            Opener::from_secret(&[*file; 32])
+                .entry(
+                    &self.audience,
+                    account.id,
+                    root.verifying_key(),
+                    kind,
+                    "file",
+                    now,
+                )
+                .unwrap_or_else(|err| panic!("{err}"))
+        };
+        let entries: Vec<_> = files.iter().map(entry).collect();
+        let shares = entries.iter().map(|entry| {
+            let share = OpenerShare::seal(account.id, root, entry.public_key());
+            b64(share.unwrap_or_else(|err| panic!("{err}")).as_bytes())
+        });
+        let shares: Vec<String> = shares.collect();
+        let list = Openers::new(self.audience, account.id, entries, number, now)
+            .and_then(|list| list.sign(root))
+            .unwrap_or_else(|err| panic!("{err}"));
+        json!({"openers": b64(list.as_bytes()), "shares": shares})
+    }
+
+    /// The request with which `device` puts a list of openers.
+    pub fn openers_request(
+        &self,
+        account: &Account,
+        body: &Value,
+        device: &SigningKey,
+    ) -> Request<Body> {
+        let path = "/identity/openers";
+        self.signed_request("PUT", path, body.to_string(), device, account.id)
+    }
+
+    /// Gives `account` its first list of openers. Returns the body it sent.
+    pub async fn put_first_opener(&self, account: &Account) -> Value {
+        let body = self.openers(account, &[7], 1);
+        self.send(self.openers_request(account, &body, &account.device))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        body
     }
 
     /// The request with which a device of `account` sets the backup key.

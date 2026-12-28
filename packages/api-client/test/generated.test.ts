@@ -114,6 +114,7 @@ describe("generated files", () => {
       "get /stories/by-account/{account}",
       "post /identity/account-lookups",
       "post /identity/accounts/{account}/sign-outs",
+      "post /identity/opener-lookups",
       "post /identity/reservations",
       "post /moderation/open-reports",
       "post /moderation/open-reports/complaint",
