@@ -48,7 +48,7 @@ import { RecordingDraft, recordingRefusalText, wordsProblem } from "./RecordingD
 import type { ComposeProblem, PhotoFault } from "./refusals";
 import { altRoomOf, deviceLanguages, roomOf } from "./rules";
 import { useStanding } from "./standing";
-import { UploadBar } from "./UploadBar";
+import { UploadBar, UploadLine } from "./UploadBar";
 import { VoiceChoice } from "./VoiceChoice";
 import { languagesOf } from "./voices";
 
@@ -696,7 +696,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
           )
         );
       })}
-      {upload !== null && <UploadBar upload={upload} />}
+      {upload !== null && <UploadLine report={upload} />}
       {publishing.kind === "sending" && (
         // Not live: the store says once that the post is on its way, and
         // a line read at each upload would talk over the person. Before

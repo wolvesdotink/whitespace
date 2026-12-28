@@ -183,7 +183,8 @@ export function RecordingPlayer({
                 label: altText || nameless,
                 maxHeight,
                 ...(start !== undefined && {
-                  press: { label: "", icon: "play" as const, onPress: start },
+                  // Words over the picture would cover the sign.
+                  press: { label: "", icon: over ? null : ("play" as const), onPress: start },
                 }),
                 ...(testID !== undefined && { testID: `${testID}-picture` }),
               };

@@ -154,6 +154,34 @@ it("takes a video that it uploaded back from Whitespace as the person removes it
   expect(back()).toEqual(["DELETE /media/scans/16/copy", "DELETE /media/scans/16/copy"]);
 });
 
+it("begins the next draft of a part with the files of the last one, and uploads only what is new", async () => {
+  const { api, memory, finish } = setup();
+  const { partDrafts, partStories } = storesFor(api);
+  const part = { request: "1f".repeat(16), number: 1, part: 0, organisation: null, isPaid: false };
+  const uploads = () => memory.requests.filter((sent) => sent.startsWith("POST /v1/uploads"));
+  const post = partDrafts.of("post", part);
+  void post.addRecording(PICKED);
+  await finish();
+  post.setWords("A walk.");
+  post.setRights(true);
+  expect(await post.publish("en")).toBe(true);
+  expect(uploads()).toHaveLength(2);
+  await post.choosePicture(7);
+  // The words and the tick are still there.
+  expect(await post.publish("en")).toBe(true);
+  expect(uploads().slice(2)).toEqual(["POST /v1/uploads picture at 7"]);
+
+  const story = partStories.of("story", part);
+  void story.addVideo(PICKED);
+  await finish();
+  story.setRights(true);
+  const publish = () => story.publish("en", { set: jest.fn() });
+  expect(await publish()).toBe(true);
+  story.setWords({ text: "Dawn" });
+  expect(await publish()).toBe(true);
+  expect(memory.videoStoryRuns.at(-1)?.resumable?.uploads).toEqual({ copy: { step: "held" } });
+});
+
 const NORTH = { id: "a".repeat(32), name: "North", language: null, manages: true };
 it.each([
   [
@@ -509,9 +537,13 @@ it("says of a story's video what is wrong with its description, and that the hub
     return flush();
   });
   const told = { held: 1, total: 2, heldBytes: 500_000, totalBytes: 3_000_000 };
-  const tell = (stage: "uploading" | "publishing") =>
-    act(() => memory.videoStoryRuns.at(-1)?.onProgress({ stage, ...told }));
+  const tell = (stage: "uploading" | "publishing", heldBytes = told.heldBytes) =>
+    act(() => memory.videoStoryRuns.at(-1)?.onProgress({ stage, ...told, heldBytes }));
+  await tell("uploading", 100_000);
+  // A part that arrives moves the bar and leaves the rest of the writer alone.
+  const writer = storyDraft.getSnapshot();
   await tell("uploading");
+  expect(storyDraft.getSnapshot()).toBe(writer);
   const state = "500.0\u00a0KB of 3.0\u00a0MB uploaded";
   const bar = screen.getByRole("progressbar", { name: MESSAGES.en["compose.upload.bar"] });
   expect(bar).toHaveAccessibilityValue({ min: 0, max: 100, now: 16, text: state });
@@ -536,9 +568,11 @@ it("shows how much of a post's video is there while the line is gone, and says t
   draft.setWords("A walk.");
   draft.setRights(true);
   const run = memory.api.publishPost;
+  const composer = new Set();
   memory.api.publishPost = (options) => {
     for (const heldBytes of [0, 40]) {
       options.onProgress?.({ stage: "uploading", held: 0, total: 1, heldBytes, totalBytes: 100 });
+      composer.add(draft.getSnapshot());
     }
     return run({ ...options, onProgress: () => {} });
   };
@@ -549,6 +583,8 @@ it("shows how much of a post's video is there while the line is gone, and says t
   expect(waiting.getByText("40 bytes of 100 bytes uploaded")).toBeOnTheScreen();
   expect(waiting.getByText(MESSAGES.en["compose.upload.gone"])).toBeOnTheScreen();
   expect(storesFor(api).announcer.getSnapshot()?.message).toBe("compose.upload.gone");
+  // The part that arrived is no news for the rest of the composer.
+  expect(composer.size).toBe(1);
   endStores(api);
 });
 

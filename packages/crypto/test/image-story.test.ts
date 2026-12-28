@@ -110,7 +110,7 @@ function runApproved(world: World, content: VerifiedStory["content"]) {
 
 /** The value a next call continues from. */
 function resumable(result: MediaStoryResult) {
-  if (result.kind === "published" || result.kind === "submitted") throw new Error(result.kind);
+  if (result.kind === "published") throw new Error(result.kind);
   return result.resumable;
 }
 
@@ -204,6 +204,35 @@ describe("a video story", () => {
     expect((await runApproved(world, film)).kind).toBe("published");
     expect(world.sent(REGISTER)).toHaveLength(1);
     expect(world.sent(GRANT)).toEqual([]);
+  });
+
+  test("another draft of its part sends what is new, and what the provider lost since", async () => {
+    const world = new StoryWorld(START);
+    const part = { request: "1f".repeat(16), number: 2, part: 1 };
+    const next = async (picture: Uint8Array, resumable?: VideoStoryOptions["resumable"]) => {
+      const before = world.sent(UPLOAD).length;
+      const result = await send(world, [180, 320], {
+        ...{ part, ...(resumable !== undefined && { resumable }) },
+        video: {
+          ...{ contentId: crypto.contentId(file), size: file.length, durationMillis: 1500 },
+          ...{ width: 180, height: 320 },
+          ...{ poster: crypto.contentId(picture), posterSize: picture.length },
+        },
+        bytes: async (id) => (id === crypto.contentIdText(file) ? file : picture),
+      });
+      if (result.kind !== "submitted") throw new Error(outcome(result));
+      return [result.resumable, world.sent(UPLOAD).length - before] as const;
+    };
+    const [first, both] = await next(poster);
+    expect(both).toBe(2);
+    const [second, picture] = await next(new Uint8Array([...poster, 0]), first);
+    expect(picture).toBe(1);
+    world.once(REGISTER, () =>
+      problem(422, "objects_missing", { objects: [crypto.contentIdText(file)] }),
+    );
+    const [, lost] = await next(new Uint8Array([...poster, 0]), second);
+    expect(lost).toBe(1);
+    expect(world.drafts).toHaveLength(3);
   });
 
   test("goes on after a broken line and the hub's check with what the provider does not hold yet", async () => {
