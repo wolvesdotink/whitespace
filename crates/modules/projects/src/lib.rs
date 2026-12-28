@@ -208,6 +208,11 @@ impl Module for Projects {
                 "the search by name",
                 include_str!("../migrations/0009_search.sql"),
             ),
+            Migration::new(
+                10,
+                "the first paid part",
+                include_str!("../migrations/0010_paid_part.sql"),
+            ),
         ]
     }
 

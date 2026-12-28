@@ -748,7 +748,7 @@ Before it publishes a post, the hub MUST, in this order:
    - an audio block: a viewer can play the recording, and the block states its duration, `duration_mismatch`. A cover can have any shape.
 
    A viewer can play a video or a recording when the hub's scan accepted it and the hub signed a derivation of it for this manifest. If the hub refused the file or delisted it, the code is `media_refused`: no post with it is ever published. In every other case, and for an image the hub holds no pixel size of, it is `media_not_scanned`: the author's device registers the manifest again, whose answer says what is missing or waits for the scan, and then sends the same post. A delisted image gets this code too, and there registering again does not help: a client whose registration succeeded and whose post gets the same answer stops.
-7. For a post that is the draft of a part of a collaboration: `draft_not_approved` unless the other side approved it and the terms still agree on it (section 13).
+7. For a post that is the draft of a part of a collaboration: `draft_not_approved` unless the other side approved it and the terms still agree on it (section 13). Before that, if the part has a price and the post is to show in the project of the collaboration, `project_opens_later` while that project has to stay private: the members who were there before a price was agreed have 7 days. In any other project that not everybody reads, `page_not_public`. Both hold too for its author who moves the post while the side that paid can object.
 
 The hub refuses unsupported blocks because it cannot check what it does not know: it scans media and text before publication, and it would publish content it never looked at. Once a hub can check a block type, it accepts it.
 
@@ -999,8 +999,9 @@ The hub refuses a post that verified with these codes, in the `code` member of a
 | Code | Given by |
 |---|---|
 | `page_not_found` | a request to show a post on a page or to take it off: no organisation or project with this id takes that from the caller |
-| `page_not_public` | the post names, or its author attaches it to, an organisation whose website is not verified, whose page a moderator removed, or none of whose owners has an open account |
+| `page_not_public` | the post names, or its author attaches it to, an organisation whose website is not verified, whose page a moderator removed, or none of whose owners has an open account. Or the post is a part with a price for another project than that of its collaboration, which not everybody reads |
 | `draft_not_approved` | the post is a draft of a collaboration ([collaborations protocol](collaborations.md), section 10) that the other side did not approve, or a newer draft or newer terms took its place, or the money for its part is not there |
+| `project_opens_later` | the post is a part with a price for the project of its collaboration, which goes public only from the time in `until` on |
 | `unsupported_block` | a block the hub cannot show, or one that names an original of an unknown media type |
 | `invalid_characters` | a text, title or alt text with a character the publish rule refuses (section 9.2) |
 | `not_normalized` | a text, title or alt text not in NFC |

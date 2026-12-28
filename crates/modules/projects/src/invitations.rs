@@ -403,6 +403,10 @@ pub(crate) async fn mine(
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PlaceRecords;
 
+/// The project of a member, whether they own it, since when it is public, and the
+/// day before which no paid part takes it public, both in Unix seconds.
+type PlaceRow = ([u8; 16], bool, Option<i64>, Option<i64>);
+
 impl ProjectPlaces for PlaceRecords {
     fn project_places<'a>(
         &'a self,
@@ -420,8 +424,12 @@ impl ProjectPlaces for PlaceRecords {
             .bind(&ids)
             .fetch_all(&mut *conn)
             .await?;
-            let member: Vec<([u8; 16], bool, Option<OffsetDateTime>)> = sqlx::query_as(
-                "SELECT m.project, m.role = $3, p.public_at
+            let member: Vec<PlaceRow> = sqlx::query_as(
+                "SELECT m.project, m.role = $3, floor(extract(epoch FROM p.public_at))::bigint,
+                        CASE WHEN p.part_from IS NOT NULL
+                                  AND coalesce(p.public_at > now(), p.archived_at IS NULL)
+                             THEN floor(extract(epoch FROM least(p.public_at, p.part_from)))::bigint
+                        END
                  FROM projects.members m JOIN projects.projects p ON p.id = m.project
                  WHERE m.member = $1 AND m.project = ANY($2)",
             )
@@ -435,10 +443,10 @@ impl ProjectPlaces for PlaceRecords {
                 let by = by.map(AccountId::from_bytes);
                 places.push((project, ProjectPlace::Invited(by)));
             }
-            for (project, owns, public_at) in member {
+            for (project, owns, public_at, part_from) in member {
                 places.extend(owns.then_some((project, ProjectPlace::Owner)));
-                let public_at = public_at.map(OffsetDateTime::unix_timestamp);
                 places.extend(public_at.map(|at| (project, ProjectPlace::Announced(at))));
+                places.extend(part_from.map(|at| (project, ProjectPlace::PartExpected(at))));
             }
             Ok(places)
         })

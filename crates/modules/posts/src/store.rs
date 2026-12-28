@@ -40,9 +40,10 @@
 //!    that names the pages it shows on, the standing of a caller who publishes
 //!    for themselves, then the rows of that organisation and of that project,
 //!    shared ([`places::lock_new`]): a page ends before the publication or
-//!    after it. Then the shared lock on the post's signing key and the manifest's, and for
-//!    an organisation on the key that asked, in
-//!    ascending key id order, through [`KeyDirectory::lock_device_key`],
+//!    after it. With them the project that a paid part takes public
+//!    ([`ws_core::lock_projects_to_publish`]). Then the shared lock on the
+//!    post's signing key and the manifest's, and for an organisation on the key
+//!    that asked, in ascending key id order, through [`KeyDirectory::lock_device_key`],
 //!    which a revocation of either key waits for. An account deletion
 //!    locks its keys in the same order. The publication then uses
 //!    [`HubDirectory::certified_hub_keys`] to check whether a retained hub
@@ -738,7 +739,11 @@ pub(crate) async fn publish(
         {
             return Err(places::page_not_found());
         }
-        places::lock_new(state, &mut tx, &account, wanted, None).await?;
+    }
+    if earlier.is_none() {
+        let shows = wanted.unwrap_or(Places::TIMELINE);
+        let draft = media_key.map(|_| &post_id);
+        places::lock_new(state, &mut tx, &account, shows, None, draft).await?;
     }
     // Read after the pages, since who leaves a project locks it before the
     // collaboration.

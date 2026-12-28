@@ -3260,7 +3260,7 @@ export interface paths {
          *     `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
-         *     `project_owned`, `project_announced`, `key_shared`,
+         *     `project_owned`, `project_announced`, `project_part_expected`, `key_shared`,
          *     `collaboration_requested`, `collaboration_accepted`, `terms_written`,
          *     `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
          *     `draft_answer_due`, `part_paid`, `part_returned`, `support_received`, `support_given_back`,
@@ -4941,7 +4941,7 @@ export interface paths {
          *        unless it is an organisation the caller may publish for, then the rate
          *        limit its members share, and for a new post `page_not_public`. Then for a
          *        new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`,
-         *        and `draft_not_approved`.
+         *        `draft_not_approved` and `project_opens_later`.
          *     5. Steps 4 to 11 of section 11 with the hub's own receipt times for
          *        the post and its manifest, its record of each signing key's
          *        standing and the hub clock: `wrong_signer`, `wrong_structure_type`,
@@ -6575,6 +6575,17 @@ export interface components {
              *     the Unix epoch. Absent in the account export.
              */
             public_at?: number | null;
+        } | {
+            /** @enum {string} */
+            kind: "project_part_expected";
+            /**
+             * Format: int64
+             * @description The day before which it does not go public by that, in seconds since
+             *     the Unix epoch. Absent in the account export.
+             */
+            part_from?: number | null;
+            /** @description The project's id, 32 lowercase hex digits. */
+            project: string;
         } | {
             /** @enum {string} */
             kind: "support_received";
@@ -11729,8 +11740,9 @@ export interface components {
             type: string;
             /**
              * Format: int64
-             * @description When the suspension ends, in seconds since the Unix epoch. An
-             *     extension member, set with the code `account_suspended`.
+             * @description Until when the refusal holds, in seconds since the Unix epoch. An
+             *     extension member, set with the codes `account_suspended`,
+             *     `reports_set_aside` and `project_opens_later`.
              * @example 1767225600
              */
             until?: number | null;
@@ -11921,6 +11933,11 @@ export interface components {
              *     which only members read both.
              */
             public_at?: number | null;
+            /**
+             * @description Whether the first paid part of the collaboration that made it takes it
+             *     public without another notice. False once that part is live.
+             */
+            public_with_part: boolean;
             /** @description The offered role. */
             role: string;
         };
@@ -12022,6 +12039,14 @@ export interface components {
             name: string;
             owner?: components["schemas"]["ProjectOwner"] | null;
             /**
+             * Format: int64
+             * @description The day before which no paid part takes it public, in seconds since the
+             *     Unix epoch, because members were there before a price was agreed. It is
+             *     `public_at` if the owner announced an earlier day. Null if
+             *     that day is over or there was none, and without `public_with_part`.
+             */
+            part_from?: number | null;
+            /**
              * @description The content id of the picture, whose bytes are at
              *     `GET /media/pictures/{id}/{picture}`, for a page that not everyone
              *     reads at `GET /media/member-pictures/{id}/{picture}`. Absent without
@@ -12031,9 +12056,20 @@ export interface components {
             /**
              * Format: int64
              * @description Since when everyone may read it, or from when on, in seconds since the
-             *     Unix epoch. Null unless its owner announced it.
+             *     Unix epoch. Null unless its owner announced it or a paid part went live.
              */
             public_at?: number | null;
+            /**
+             * @description Whether nobody can call `public_at` off any more, because a paid part of
+             *     the collaboration that made the project is live.
+             */
+            public_is_final: boolean;
+            /**
+             * @description Whether the first paid part of the collaboration that made it takes it
+             *     public without another notice: at once, or from `part_from` on. False once
+             *     that part is live.
+             */
+            public_with_part: boolean;
             /**
              * @description The ids of the moderation cases whose decisions removed the page, so
              *     that only members read it whatever `public_at` says. The owner reads
@@ -27518,7 +27554,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
+            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `project_opens_later`: the post is a part with a price, and its project is public only from the time in `until` on. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -27922,7 +27958,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `page_not_public`: the website of the organisation is not verified, a moderator removed its page, or none of its owners has an open account. */
+            /** @description `page_not_public`: the website of the organisation is not verified, a moderator removed its page, or none of its owners has an open account. Or the post is a part with a price, the side that paid can still object, and not everybody reads this project. `project_opens_later`: the same for the project of the collaboration, which is public only from the time in `until` on. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -31545,7 +31581,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not in the private project the story is for, or in a block with whoever publishes. The answer does not say which. `draft_not_approved`: the other side of the collaboration did not approve `draft`, the story shows something else, or the story is a draft itself. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
+            /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not in the private project the story is for, or in a block with whoever publishes. The answer does not say which. `draft_not_approved`: the other side of the collaboration did not approve `draft`, the story shows something else, or the story is a draft itself. `project_opens_later`: the story is a part with a price, and its project is public only from the time in `until` on. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

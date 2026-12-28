@@ -8,7 +8,7 @@ use ws_protocol::post::SignedPost;
 use ws_protocol::story::{MentionOpening, SignedStory};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
-use crate::{AppState, LookupFuture, Problem, SignedRequest};
+use crate::{AppState, LookupError, LookupFuture, PageStanding, Problem, SignedRequest};
 
 /// The checks of a publication for a post that nobody publishes yet. The
 /// posts module implements it, so a draft meets the rules a post meets.
@@ -87,9 +87,31 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
         person: &'a AccountId,
     ) -> LookupFuture<'a, Option<AccountId>>;
 
+    /// The project of the collaboration of `content`, if that is a draft of a part
+    /// with a price whose money may still go back: one that takes the project
+    /// public once it goes live, or that is live while the side that paid can
+    /// object. A part keeps its price while it has a draft, so for one that is not
+    /// live this stays true. Only for the `author` who submitted it: nobody else
+    /// learns that it is one. Locks nothing.
+    fn draft_project<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        content: &'a ContentId,
+        author: &'a AccountId,
+    ) -> LookupFuture<'a, Option<[u8; 16]>>;
+
+    /// Those of `projects` whose two sides agreed to a price, so that the first
+    /// paid part that goes live takes the project public. Locks nothing.
+    fn public_with_part<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        projects: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<[u8; 16]>>;
+
     /// What the post `content` is, which its author publishes now. The answer
-    /// holds until the caller's transaction ends. Call it after the locks of
-    /// accounts and projects, and before those of device keys.
+    /// holds until the caller's transaction ends. Call it after
+    /// [`lock_projects_to_publish`], and before the locks of device keys.
     fn lock_draft<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -109,7 +131,8 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, bool>;
 
     /// Notes that the approved draft `content` is public from `at` on, in the
-    /// transaction that publishes it, or `story`, which shows the same. Call it after
+    /// transaction that publishes it, or `story`, which shows the same. A part with
+    /// a price takes the project of the collaboration public. Call it after
     /// [`lock_draft`](Self::lock_draft) or [`lock_story`](Self::lock_story) and
     /// after the locks of device keys.
     fn draft_goes_live<'a>(
@@ -146,4 +169,87 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
         project: &'a [u8; 16],
         account: Option<&'a AccountId>,
     ) -> LookupFuture<'a, bool>;
+}
+
+/// Whether a project takes a publication, from [`lock_projects_to_publish`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaceToPublish {
+    /// It does, or the publication names none.
+    Open,
+    /// The author may not post there.
+    Closed,
+    /// It is the project that a paid part takes public, and that has to wait for
+    /// this day. Until then only its members would see what was paid for.
+    OpensAt(UnixTime),
+    /// Not everybody reads another project, and what is published there is a paid
+    /// part. Whoever paid for it would wait for readers who cannot come.
+    Hidden,
+}
+
+/// Locks the projects that a publication needs until the caller's transaction
+/// ends: `place`, in which it is to show, and with `draft`, the draft that it
+/// publishes or that its author moves, the project that a paid part takes public.
+/// Answers whether `author` may show it in `place` now.
+///
+/// Call it after the locks of accounts and organisations. It locks in ascending
+/// order of the ids, so that two publications never wait for each other.
+///
+/// # Errors
+///
+/// [`LookupError`] when a lookup fails, or the app has no projects.
+pub async fn lock_projects_to_publish(
+    state: &AppState,
+    conn: &mut PgConnection,
+    author: &AccountId,
+    place: Option<&AccountId>,
+    draft: Option<&ContentId>,
+) -> Result<PlaceToPublish, LookupError> {
+    let opens = match (state.collaboration_drafts(), draft) {
+        (Some(drafts), Some(draft)) => drafts.draft_project(state, conn, draft, author).await?,
+        _ => None,
+    };
+    let is_first = opens.is_some_and(|opens| place.is_none_or(|place| opens <= *place.as_bytes()));
+    let mut opens_at = None;
+    if is_first {
+        opens_at = lock_to_go_public(state, conn, opens).await?;
+    }
+    if let Some(place) = place {
+        let places = state.project_places();
+        let places = places.ok_or(LookupError::Internal("the app has no project places"))?;
+        if !places.may_post(conn, author, place.as_bytes()).await? {
+            return Ok(PlaceToPublish::Closed);
+        }
+    }
+    if !is_first {
+        opens_at = lock_to_go_public(state, conn, opens).await?;
+    }
+    let (Some(place), Some(own)) = (place, opens) else {
+        return Ok(PlaceToPublish::Open);
+    };
+    if own == *place.as_bytes() {
+        return Ok(opens_at.map_or(PlaceToPublish::Open, PlaceToPublish::OpensAt));
+    }
+    // A project that is public stays so.
+    for pages in state.pages() {
+        let known = pages.known(conn, &[*place]).await?;
+        if known.contains(&(*place, PageStanding::Shown)) {
+            return Ok(PlaceToPublish::Open);
+        }
+    }
+    Ok(PlaceToPublish::Hidden)
+}
+
+async fn lock_to_go_public(
+    state: &AppState,
+    conn: &mut PgConnection,
+    project: Option<[u8; 16]>,
+) -> Result<Option<UnixTime>, LookupError> {
+    let Some(project) = project else {
+        return Ok(None);
+    };
+    let projects = state.project_founding();
+    let projects = projects.ok_or(LookupError::Internal("the app makes no projects"))?;
+    let opens_at = projects.lock_to_go_public(conn, &project).await?;
+    let opens_at = opens_at.and_then(|at| u64::try_from(at).ok());
+    Ok(opens_at.map(UnixTime::from_secs))
 }

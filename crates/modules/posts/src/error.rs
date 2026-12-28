@@ -4,6 +4,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use tracing::error;
 use ws_core::{HUB_KEY_UNUSABLE, LookupError, Problem, RateLimited, Suspended};
+use ws_protocol::UnixTime;
 use ws_protocol::post::{PostError, PublishCode, PublishError};
 
 /// A machine-readable error code, the `code` member of a problem.
@@ -104,6 +105,9 @@ pub enum Code {
     /// `draft_not_approved`: the post is a draft of a collaboration that the
     /// other side did not approve, or whose approval counts no longer.
     DraftNotApproved,
+    /// `project_opens_later`: the post is a part with a price, and its project
+    /// has to stay private for some days yet.
+    ProjectOpensLater,
     /// `too_many_highlights`: the author has as many highlights as a profile
     /// shows, [`MAX_HIGHLIGHTS`](crate::MAX_HIGHLIGHTS).
     TooManyHighlights,
@@ -149,7 +153,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 49] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -182,6 +186,7 @@ impl Code {
         Self::PostDeleted,
         Self::PageNotPublic,
         Self::DraftNotApproved,
+        Self::ProjectOpensLater,
         Self::TooManyHighlights,
         Self::PageNotFound,
         Self::PostNotFound,
@@ -235,6 +240,7 @@ impl Code {
             Self::PostDeleted => "post_deleted",
             Self::PageNotPublic => "page_not_public",
             Self::DraftNotApproved => "draft_not_approved",
+            Self::ProjectOpensLater => "project_opens_later",
             Self::TooManyHighlights => "too_many_highlights",
             Self::PageNotFound => "page_not_found",
             Self::PostNotFound => "post_not_found",
@@ -308,6 +314,7 @@ impl Code {
             Self::PostDeleted
             | Self::PageNotPublic
             | Self::DraftNotApproved
+            | Self::ProjectOpensLater
             | Self::TooManyHighlights
             | Self::TopicRemoved
             | Self::AreaRemoved
@@ -406,6 +413,17 @@ impl Failure {
             detail,
             block: None,
         }
+    }
+
+    /// A paid part cannot show in its project before `until`.
+    pub(crate) fn opens_later(until: UnixTime) -> Self {
+        let refused = refusal(
+            Code::ProjectOpensLater,
+            "The project of this paid part is public from the time in until on. Before that only its \
+             members would see it there. Publish it elsewhere, or wait.",
+            None,
+        );
+        Self::Problem(refused.with_until(until))
     }
 
     /// A refusal for a protocol error met while parsing or verifying a

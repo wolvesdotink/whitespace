@@ -4,7 +4,8 @@ use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
     ActingRole, AppState, Caller, ContentCases, GoesLive, HubDirectory, HubRecordSigner,
     KeyDirectory, ManifestReceipt, ManifestRecords, ManifestUse, ObjectHints, PageStanding,
-    Recording, ShowsImage, SignedRequest, Standing, may_act, plays_as_signed, read_as_member,
+    PlaceToPublish, Recording, ShowsImage, SignedRequest, Standing, lock_projects_to_publish,
+    may_act, plays_as_signed, read_as_member,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::limits::STORY_LIFETIME_SECS;
@@ -228,9 +229,13 @@ async fn decide(
     let account = voice.unwrap_or(caller.account());
     let for_members = match (&earlier, project) {
         (None, Some(project)) => {
-            lock_project(conn, state, &caller.account(), voice, project).await?
+            lock_project(conn, state, &caller.account(), voice, project, draft).await?
         }
-        _ => false,
+        (None, None) => {
+            lock_projects_to_publish(state, conn, &account, None, draft).await?;
+            false
+        }
+        (Some(_), _) => false,
     };
     // One that does not parse is refused by the verification below, with its code.
     let drafts = state
@@ -362,6 +367,11 @@ async fn decide(
     let GoesLive::Live { paid_by } = live else {
         return Err(draft_not_approved());
     };
+    // A paid part may have taken the project public.
+    let for_members = match (project, draft) {
+        (Some(project), Some(_)) if for_members => is_private(conn, state, project).await?,
+        _ => for_members,
+    };
     sqlx::query(
         "INSERT INTO stories.stories
              (story_id, account, published_at, envelope, signer_key_id, record, manifest_id,
@@ -469,15 +479,18 @@ async fn voice_of(
 /// # Errors
 ///
 /// `page_not_found` for a project that whoever the story names is not in, or
-/// that is archived.
+/// that is archived. `project_opens_later` for a paid part whose project has to
+/// stay private for some days yet, and `page_not_public` for one in another
+/// project that not everybody reads.
 async fn lock_project(
     conn: &mut PgConnection,
     state: &AppState,
     person: &AccountId,
     voice: Option<AccountId>,
     project: AccountId,
+    draft: Option<&ContentId>,
 ) -> Result<bool, Failure> {
-    let (pages, places) = projects(state)?;
+    projects(state)?;
     let missing = Failure::Internal("the app has no account standing");
     let standing = state.account_standing().ok_or(missing)?;
     let of_person = standing.lock_standing(conn, &[*person]).await?;
@@ -491,10 +504,27 @@ async fn lock_project(
         return Err(page_not_found());
     }
     let author = voice.unwrap_or(*person);
-    if !places.may_post(conn, &author, project.as_bytes()).await? {
-        return Err(page_not_found());
+    match lock_projects_to_publish(state, conn, &author, Some(&project), draft).await? {
+        PlaceToPublish::Open => {}
+        PlaceToPublish::Closed => return Err(page_not_found()),
+        PlaceToPublish::OpensAt(at) => return Err(Failure::opens_later(at)),
+        PlaceToPublish::Hidden => {
+            return Err(Failure::refuse(
+                Code::PageNotPublic,
+                "A paid part shows in no other project than its own that only members read.",
+            ));
+        }
     }
-    // Read under the project's lock.
+    is_private(conn, state, project).await
+}
+
+/// Whether only its members read `project` now. The caller holds its lock.
+async fn is_private(
+    conn: &mut PgConnection,
+    state: &AppState,
+    project: AccountId,
+) -> Result<bool, Failure> {
+    let (pages, _) = projects(state)?;
     let known = pages.known(conn, &[project]).await?;
     Ok(known
         .iter()

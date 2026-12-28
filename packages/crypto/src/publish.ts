@@ -870,6 +870,7 @@ const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.free
   expired: "unknown",
   // The other side of a collaboration may approve the draft meanwhile.
   draft_not_approved: "unknown",
+  project_opens_later: "unknown",
   // Step 6.
   post_deleted: "published",
   // Step 7 comes after step 6, where a published post gets 200.

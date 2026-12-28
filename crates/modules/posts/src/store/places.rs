@@ -7,7 +7,8 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, Area, BlockCheck, PageKind, PageStanding, Pages,
-    ProjectsOpen, Reader, SignedRequest, Standing, Topic, acting_account, read_as_member,
+    PlaceToPublish, ProjectsOpen, Reader, SignedRequest, Standing, Topic, acting_account,
+    lock_projects_to_publish, read_as_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -55,6 +56,15 @@ impl Readers {
 type Standings = HashMap<AccountId, Readers>;
 
 impl Places {
+    /// The place of a post that names none.
+    pub(crate) const TIMELINE: Self = Self {
+        organisation: None,
+        project: None,
+        on_timeline: true,
+        highlight: false,
+        author_left: false,
+    };
+
     /// The place of a highlight.
     pub(crate) const HIGHLIGHT: Self = Self {
         organisation: None,
@@ -329,7 +339,9 @@ pub(super) async fn lock_standing(
 ///
 /// `post_not_found` unless the account is the author of a post that is neither
 /// deleted nor removed, and no highlight. `page_not_found` for a page the caller is no member
-/// of or that ended meanwhile, and `page_not_public` for an organisation they are one of.
+/// of or that ended meanwhile, and `page_not_public` for an organisation they are one of. For a
+/// paid part whose money may still go back also `page_not_public` for a project that not everybody
+/// reads, and `project_opens_later` for its own while that waits.
 pub(crate) async fn place(
     state: &AppState,
     signed: &SignedRequest,
@@ -357,7 +369,9 @@ pub(crate) async fn place(
     if author != caller && wanted.organisation.is_some() {
         return Err(page_not_found());
     }
-    lock_new(state, &mut tx, &author, wanted, Some(now)).await?;
+    // Of a paid part too, while the side that paid can object.
+    let draft = wanted.project.is_some().then_some(post_id);
+    lock_new(state, &mut tx, &author, wanted, Some(now), draft).await?;
     let stays = |page: Option<AccountId>, now| page.filter(|_| page == now);
     let project = stays(wanted.project, now.project);
     let known: Vec<AccountId> = project.into_iter().collect();
@@ -611,14 +625,17 @@ pub(crate) async fn author_left(
 
 /// Refuses the pages of `wanted` that `author`, a person, or an organisation
 /// for a project alone, is no member of and that the post is not on `now`. Locks the rows of the
-/// others, so that they take the post until the transaction ends. The caller
-/// holds the author's standing.
+/// others, so that they take the post until the transaction ends, and with
+/// `draft` the project that this one takes public, which shows no paid part
+/// before its day, as no other project does that is not public. The caller holds
+/// the standing of an author who names pages.
 pub(super) async fn lock_new(
     state: &AppState,
     tx: &mut Transaction<'static, Postgres>,
     author: &AccountId,
     wanted: Places,
     now: Option<Places>,
+    draft: Option<&ContentId>,
 ) -> Result<(), Failure> {
     if let Some(organisation) = wanted.organisation
         && now.and_then(|now| now.organisation) != wanted.organisation
@@ -636,17 +653,21 @@ pub(super) async fn lock_new(
             ));
         }
     }
-    if let Some(project) = wanted.project
-        && now.and_then(|now| now.project) != wanted.project
-    {
-        let projects = open_pages(state, PageKind::Project).and(state.project_places());
-        let projects = projects.ok_or_else(page_not_found)?;
-        let may_post = projects.may_post(tx, author, project.as_bytes());
-        if !may_post.await? {
-            return Err(page_not_found());
-        }
+    let project = wanted.project;
+    let project = project.filter(|_| now.and_then(|now| now.project) != wanted.project);
+    let is_open = open_pages(state, PageKind::Project).and(state.project_places());
+    if project.is_some() && is_open.is_none() {
+        return Err(page_not_found());
     }
-    Ok(())
+    match lock_projects_to_publish(state, tx, author, project.as_ref(), draft).await? {
+        PlaceToPublish::Open => Ok(()),
+        PlaceToPublish::Closed => Err(page_not_found()),
+        PlaceToPublish::OpensAt(at) => Err(Failure::opens_later(at)),
+        PlaceToPublish::Hidden => Err(Failure::refuse(
+            Code::PageNotPublic,
+            "A paid part shows in no other project than its own that only members read.",
+        )),
+    }
 }
 
 /// Takes the post `post_id` off `page`, which the caller of `signed` owns or

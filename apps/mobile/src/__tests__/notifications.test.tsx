@@ -301,8 +301,20 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     [`/project/${CASE}`],
   ],
   [
+    "a project that goes public with its first paid part",
+    { kind: "project_part_expected", project: CASE, part_from: 1_800_000_000 },
+    "notifications.projectPartExpected",
+    [`/project/${CASE}`],
+  ],
+  [
     "a project that goes public without the day",
     { kind: "project_announced", project: CASE },
+    "notifications.unknown",
+    [],
+  ],
+  [
+    "a project that goes public with a paid part, without the day",
+    { kind: "project_part_expected", project: CASE },
     "notifications.unknown",
     [],
   ],
@@ -537,6 +549,13 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
     "project_announced",
     { project: CASE, public_at: 1_800_000_000 },
     /a project the organisation is in/,
+    [PROJECTS],
+  ],
+  [
+    "a project with paid work",
+    "project_part_expected",
+    { project: CASE, part_from: 1_800_000_000 },
+    /a project the organisation is in agreed on paid work/,
     [PROJECTS],
   ],
   [

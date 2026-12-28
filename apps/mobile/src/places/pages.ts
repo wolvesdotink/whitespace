@@ -14,6 +14,8 @@ export type PlacePage = {
   readonly readers: "everyone" | "members" | "nobody";
   /** When a project that only members see goes public, in seconds since the Unix epoch, if its owner announced it. */
   readonly publicAt: number | null;
+  /** Whether the first paid part of its collaboration takes the project public at once. */
+  readonly publicWithPart?: boolean;
   /** Whether the account can put a post there: once it left, or the project is archived, one that stands there only stays. */
   readonly takesPosts: boolean;
   /** Whether the account hides its membership, which a post there tells. */
@@ -89,14 +91,15 @@ export async function readPlacePage(
   if (kind === "project") {
     const answer = await api.projects.read(id);
     if (answer.ok) {
-      const { name, archived, isPrivate, publicAt, pageRemoved } = answer.value;
+      const { name, archived, isPrivate, publicAt, publicWithPart, pageRemoved } = answer.value;
       if (pageRemoved) return found(name, "nobody", !archived);
-      return found(
+      const page = found(
         name,
         isPrivate ? "members" : "everyone",
         !archived,
         isPrivate ? publicAt : null,
       );
+      return { ok: true, value: { ...page.value, publicWithPart } };
     }
     problem = answer.problem;
   } else {

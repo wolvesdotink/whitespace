@@ -77,8 +77,20 @@ pub struct ProjectViewResponse {
     /// Whether only the members may read the project now.
     pub is_private: bool,
     /// Since when everyone may read it, or from when on, in seconds since the
-    /// Unix epoch. Null unless its owner announced it.
+    /// Unix epoch. Null unless its owner announced it or a paid part went live.
     pub public_at: Option<i64>,
+    /// Whether nobody can call `public_at` off any more, because a paid part of
+    /// the collaboration that made the project is live.
+    pub public_is_final: bool,
+    /// Whether the first paid part of the collaboration that made it takes it
+    /// public without another notice: at once, or from `part_from` on. False once
+    /// that part is live.
+    pub public_with_part: bool,
+    /// The day before which no paid part takes it public, in seconds since the
+    /// Unix epoch, because members were there before a price was agreed. It is
+    /// `public_at` if the owner announced an earlier day. Null if
+    /// that day is over or there was none, and without `public_with_part`.
+    pub part_from: Option<i64>,
     /// The ids of the moderation cases whose decisions removed the page, so
     /// that only members read it whatever `public_at` says. The owner reads
     /// why in the statement with the case id at `GET /moderation/statements`.
@@ -171,6 +183,9 @@ pub struct ProjectInvitation {
     /// announced it. It does not say that a moderator removed the page, after
     /// which only members read both.
     pub public_at: Option<i64>,
+    /// Whether the first paid part of the collaboration that made it takes it
+    /// public without another notice. False once that part is live.
+    pub public_with_part: bool,
 }
 
 /// One page of open invitations.

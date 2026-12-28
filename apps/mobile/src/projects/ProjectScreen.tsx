@@ -28,22 +28,30 @@ const HAND_OVER: HandOver<Role> = {
   done: "project.handedOver",
 };
 
-/** Who sees the project, from which day on, and that it is archived. */
-function note({ archived, isPrivate, publicAt, pageRemoved }: Project, intl: IntlShape): string {
+/** Who sees the project, from when on, and that it is archived. */
+function note(
+  { archived, isPrivate, publicAt, publicIsFinal, publicWithPart, partFrom, pageRemoved }: Project,
+  intl: IntlShape,
+): string {
   const seen = pageRemoved
     ? "project.pageRemoved"
     : !isPrivate
       ? "project.isPublic"
-      : publicAt !== null
-        ? "project.announced"
-        : "project.private";
+      : publicAt === null
+        ? "project.private"
+        : publicIsFinal
+          ? "project.announcedFinal"
+          : "project.announced";
   const ids: MessageId[] = !archived
     ? [seen]
     : seen === "project.private"
       ? ["project.archived"]
       : [seen, "project.archived"];
-  if (seen === "project.announced" && PROJECTS_OFFERED) ids.splice(1, 0, "project.announcedPosts");
-  const values = { date: new Date((publicAt ?? 0) * 1000) };
+  const isAnnounced = seen === "project.announced" || seen === "project.announcedFinal";
+  if (isAnnounced && PROJECTS_OFFERED) ids.splice(1, 0, "project.announcedPosts");
+  if (publicWithPart) ids.push(partFrom === null ? "project.withPart" : "project.withPartFrom");
+  const day = (at: number | null) => new Date((at ?? 0) * 1000);
+  const values = { date: day(publicAt), from: day(partFrom) };
   return ids.map((id) => intl.formatMessage({ id }, values)).join(" ");
 }
 
@@ -56,7 +64,16 @@ export function ProjectScreen({ api, id }: { api: AccountApi; id: string }) {
   const intl = useIntl();
   const { projects, announcer } = storesFor(api);
   const actions = (
-    { name, role, archived, isPrivate, publicAt, pageRemoved }: Project,
+    {
+      name,
+      role,
+      archived,
+      isPrivate,
+      publicAt,
+      publicIsFinal,
+      publicWithPart,
+      pageRemoved,
+    }: Project,
     { change, leave, update, edit, toNote, toMembers }: Tools<ProjectEntry, Project>,
   ): readonly AskedAction[] => {
     const label = "project.leave";
@@ -84,13 +101,15 @@ export function ProjectScreen({ api, id }: { api: AccountApi; id: string }) {
     };
     const announced = isPrivate && !pageRemoved && publicAt !== null;
     const publication: readonly AskedAction[] =
-      !isPrivate || pageRemoved
+      !isPrivate || pageRemoved || publicIsFinal
         ? []
         : announced
           ? [
               {
                 label: "project.callOff",
-                question: "project.callOffConfirm",
+                question: publicWithPart
+                  ? "project.callOffWithPartConfirm"
+                  : "project.callOffConfirm",
                 act: () => run(() => api.projects.callOff(id), "project.calledOff"),
               },
             ]
@@ -110,7 +129,9 @@ export function ProjectScreen({ api, id }: { api: AccountApi; id: string }) {
         question: !isPrivate
           ? "project.archivePublicConfirm"
           : announced
-            ? "project.archiveAnnouncedConfirm"
+            ? publicIsFinal
+              ? "project.archiveFinalConfirm"
+              : "project.archiveAnnouncedConfirm"
             : "project.archiveConfirm",
         act: () => run(archive, "project.archivedNow"),
       },

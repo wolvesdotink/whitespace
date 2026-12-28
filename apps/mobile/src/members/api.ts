@@ -21,6 +21,8 @@ export type ReceivedInvitation<R extends string> = Entry<R> & {
   readonly invitedBy: string | null;
   /** When the project goes or went public, in seconds since the Unix epoch, if its owner announced it. */
   readonly publicAt?: number | null;
+  /** Whether the first paid part of its collaboration takes the project public at once. */
+  readonly publicWithPart?: boolean;
 };
 export type Membership<R extends string> = {
   readonly account: string;
@@ -112,6 +114,9 @@ export type SentPage = Omit<SentEntry, "role"> & {
   readonly removed_by_cases?: readonly string[];
   /** Of a project: when it goes or went public, and whether only its members read it now. */
   readonly public_at?: number | null;
+  readonly public_with_part?: boolean;
+  readonly public_is_final?: boolean;
+  readonly part_from?: number | null;
   readonly is_private?: boolean;
 };
 
@@ -227,6 +232,7 @@ export function pagesApi<R extends string, E, P>(
           role,
           invitedBy: entry.invited_by ?? null,
           publicAt: ("public_at" in entry && entry.public_at) || null,
+          publicWithPart: "public_with_part" in entry && entry.public_with_part,
         }),
       ),
     acceptInvitation: async (id, invitation_id) =>

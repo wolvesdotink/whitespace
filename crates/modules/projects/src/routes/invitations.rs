@@ -18,8 +18,16 @@ use crate::acting::Acting;
 use crate::error::{Code, Failure};
 use crate::{invitations, store};
 
-fn invitation_view(inv: invitations::Invitation) -> ProjectInvitation {
-    ProjectInvitation {
+async fn views(
+    state: &AppState,
+    open: Vec<invitations::Invitation>,
+) -> Result<Vec<ProjectInvitation>, Failure> {
+    let mut projects: Vec<[u8; 16]> = open.iter().map(|inv| inv.project).collect();
+    projects.dedup();
+    let mut conn = state.pool().acquire().await?;
+    let with_part = store::public_with_part(state, &mut conn, &projects).await?;
+    let view = |inv: invitations::Invitation| ProjectInvitation {
+        public_with_part: with_part.contains(&inv.project),
         id: hex(&inv.id),
         project: hex(&inv.project),
         name: inv.project_name,
@@ -29,7 +37,8 @@ fn invitation_view(inv: invitations::Invitation) -> ProjectInvitation {
         invited_by: inv.invited_by.map(|by| hex(&by)),
         invited_at: inv.created_at.unix_timestamp(),
         public_at: inv.public_at.map(time::OffsetDateTime::unix_timestamp),
-    }
+    };
+    Ok(open.into_iter().map(view).collect())
 }
 
 /// Invite a person or an organisation to the project.
@@ -79,7 +88,8 @@ pub(super) async fn invite_to_project(
         .ok_or_else(|| Failure::refuse(Code::InvalidRole, "role is contributor or admin."))?;
     let (invitation, new) =
         invitations::invite(&Acting::new(&state, &signed)?, &project, &target, role).await?;
-    let view = invitation_view(invitation);
+    let view = views(&state, vec![invitation]).await?.pop();
+    let view = view.ok_or(Failure::Internal("an invitation has no view"))?;
     if new {
         let path = format!("/projects/{}/invitations/{}", view.project, view.id);
         created(&path, view)
@@ -195,7 +205,7 @@ pub(super) async fn list_my_project_invitations(
     let (after, limit) = organisation_page_query::<Code>(&signed, invitations::CURSOR_MINE)?;
     let page = invitations::mine(&Acting::new(&state, &signed)?, after, limit).await?;
     Ok(Json(ProjectInvitationPage {
-        invitations: page.items.into_iter().map(invitation_view).collect(),
+        invitations: views(&state, page.items).await?,
         next_cursor: page.next,
     }))
 }
@@ -234,7 +244,7 @@ pub(super) async fn list_project_invitations(
     let page =
         invitations::of_project(&Acting::new(&state, &signed)?, &project, after, limit).await?;
     Ok(Json(ProjectInvitationPage {
-        invitations: page.items.into_iter().map(invitation_view).collect(),
+        invitations: views(&state, page.items).await?,
         next_cursor: page.next,
     }))
 }

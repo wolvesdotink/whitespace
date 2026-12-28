@@ -6,18 +6,18 @@ use std::collections::HashMap;
 use sqlx::PgConnection;
 use ws_core::{
     ActingRole, AgreedParts, AppState, BasisPoints, KeyDirectory, LookupFuture, PaidPart,
-    PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay, PartsMoney, SignedRequest,
-    acting_account_on, begin_write,
+    PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay, PartsMoney, ProjectFounding,
+    ProjectsOpen, SignedRequest, acting_account_on, begin_write,
 };
 use ws_crypto::ContentHash;
-use ws_protocol::AccountId;
 use ws_protocol::terms::{Payment, Terms};
+use ws_protocol::{AccountId, ContentId};
 
 use crate::drafts::{DAY, PartKey, keys, part_of};
 use crate::error::{Code, Failure};
 use crate::moderation::lookup;
 use crate::parts::newest_drafts;
-use crate::store::{ACCEPTED, not_found};
+use crate::store::{ACCEPTED, id, not_found};
 use crate::terms::{changed, held, sides, stored};
 
 /// From how many days before its last day a part can be paid. The money of a
@@ -49,12 +49,20 @@ pub(crate) async fn commission(
     }
 }
 
-/// Refuses a price on a hub that is not open for paid work.
+/// Refuses a price on a hub that is not open for paid work, or for public
+/// projects, since a paid part takes its project public.
 pub(crate) fn open(state: &AppState) -> Result<&PaidWorkOpen, Failure> {
-    state.extension::<PaidWorkOpen>().ok_or(Failure::refuse(
-        Code::PaidWorkClosed,
-        "This hub is not open for paid work.",
-    ))
+    let open = state.extension::<PaidWorkOpen>();
+    open.filter(|_| state.extension::<ProjectsOpen>().is_some())
+        .ok_or(Failure::refuse(
+            Code::PaidWorkClosed,
+            "This hub is not open for paid work.",
+        ))
+}
+
+pub(crate) fn projects(state: &AppState) -> Result<&dyn ProjectFounding, Failure> {
+    let projects = state.project_founding();
+    projects.ok_or(Failure::Internal("the app makes no projects"))
 }
 
 fn money(state: &AppState) -> Result<&dyn PartMoney, Failure> {
@@ -79,8 +87,9 @@ pub(crate) async fn stages(
 }
 
 /// Moves the money of the part `key` with the part that goes live, if `terms`
-/// say that it has a price. Answers `false` if the money is not there, and then
-/// nothing changed.
+/// say that it has a price, and takes the project public, as both sides signed: now,
+/// or on the day that its members were told.
+/// Answers `false` if the money is not there, and then nothing changed.
 pub(crate) async fn go_live(
     state: &AppState,
     conn: &mut PgConnection,
@@ -91,8 +100,77 @@ pub(crate) async fn go_live(
         return Ok(true);
     }
     let (money, key) = (money(state)?, key.of_money());
-    let moved = money.move_to(conn, request, &key, PartStage::Live);
-    Ok(moved.await?)
+    if !money.move_to(conn, request, &key, PartStage::Live).await? {
+        return Ok(false);
+    }
+    let project: Option<[u8; 16]> =
+        sqlx::query_scalar("SELECT project FROM collaborations.requests WHERE id = $1")
+            .bind(&request[..])
+            .fetch_one(&mut *conn)
+            .await?;
+    if let Some(project) = project {
+        projects(state)?.go_public(conn, &project).await?;
+    }
+    Ok(true)
+}
+
+/// The request of a draft, its project, and the key of the part.
+type PaidDraftRow = ([u8; 16], Option<[u8; 16]>, [u8; 32], i16);
+
+/// [`ws_core::CollaborationDrafts::draft_project`].
+pub(crate) async fn project_of_paid(
+    state: &AppState,
+    conn: &mut PgConnection,
+    draft: &ContentId,
+    author: &AccountId,
+) -> Result<Option<[u8; 16]>, Failure> {
+    let found: Option<PaidDraftRow> = sqlx::query_as(
+        "SELECT r.id, r.project, d.part, d.nth
+         FROM collaborations.drafts d JOIN collaborations.requests r ON r.id = d.request
+         WHERE d.content_id = $1
+           AND CASE d.side WHEN 1 THEN r.sender ELSE r.recipient END = $2",
+    )
+    .bind(&draft.to_bytes()[..])
+    .bind(id(author))
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((request, project, words, nth)) = found else {
+        return Ok(None);
+    };
+    let Some((_, terms)) = held(conn, &request).await? else {
+        return Ok(None);
+    };
+    let key = PartKey { words, nth };
+    if part_of(&terms, &key).is_none_or(|part| part.price.is_none()) {
+        return Ok(None);
+    }
+    let paid = stages(state, conn, &request, &terms).await?;
+    let stage = paid.get(&key.of_money()).map(|part| part.stage);
+    let is_over = matches!(stage, Some(PartStage::Done | PartStage::Back));
+    Ok(project.filter(|_| !is_over))
+}
+
+/// [`ws_core::CollaborationDrafts::public_with_part`], also while a decision
+/// removes the request: a reversal lets its parts go live again, and nobody
+/// would tell those who joined meanwhile.
+pub(crate) async fn agreed(
+    conn: &mut PgConnection,
+    projects: &[[u8; 16]],
+) -> Result<Vec<[u8; 16]>, Failure> {
+    let ids: Vec<&[u8]> = projects.iter().map(|id| &id[..]).collect();
+    let requests: Vec<([u8; 16], [u8; 16])> =
+        sqlx::query_as("SELECT id, project FROM collaborations.requests WHERE project = ANY($1)")
+            .bind(&ids)
+            .fetch_all(&mut *conn)
+            .await?;
+    let mut agreed = Vec::new();
+    for (request, project) in requests {
+        let terms = held(conn, &request).await?;
+        if terms.is_some_and(|(_, terms)| terms.fields().payment.is_some()) {
+            agreed.push(project);
+        }
+    }
+    Ok(agreed)
 }
 
 /// The side that pays takes the money of the part `part` of the version

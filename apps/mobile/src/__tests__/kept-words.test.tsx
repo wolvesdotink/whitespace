@@ -56,6 +56,7 @@ it("keeps the text of a post and a story, with the language, the label, the page
     name: "",
     readers: "members",
     publicAt: null,
+    publicWithPart: false,
     takesPosts: true,
   } as const;
   first.draft.setPage("project", page);

@@ -17,9 +17,9 @@
 //! ([`ws_core::BlockCheck::lock_blocked_between`]), for one
 //! that names an organisation the accounts of the caller and of the
 //! organisation and then its row, all shared ([`ws_core::may_act`]), for one
-//! in a project the caller's account and that project's row, shared
-//! ([`ws_core::ProjectPlaces::may_post`]), for one that runs an approved draft
-//! the row of that request ([`ws_core::CollaborationDrafts::lock_story`]), the
+//! in a project the caller's account and that project's row, shared, and for
+//! one that runs an approved draft the row of the project that this can take
+//! public ([`ws_core::lock_projects_to_publish`]) and that of its request ([`ws_core::CollaborationDrafts::lock_story`]), the
 //! shared locks on the story's signing key and the manifest's, and for an
 //! organisation on the key that asked, in ascending key id order
 //! ([`KeyDirectory::lock_device_key`]), then
