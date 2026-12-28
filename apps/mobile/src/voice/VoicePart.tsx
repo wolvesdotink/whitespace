@@ -25,6 +25,7 @@ import {
   organisationExportHref,
   organisationFootprintHref,
   organisationInboxHref,
+  organisationKeyHref,
   organisationPostsHref,
   organisationProjectsHref,
   organisationReportsHref,
@@ -33,7 +34,8 @@ import { nameOf } from "../people/PeopleList";
 import type { AccountApi, Outcome } from "../session/controller";
 import { type Byline, bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
-import type { Voice } from "./api";
+import { canShutOut, type Voice } from "./api";
+import { MainKeyQuestion } from "./MainKeyQuestion";
 import { Renew } from "./Renew";
 
 type Shown = Voice & {
@@ -48,6 +50,8 @@ async function readShown(
   api: AccountApi,
   { id, role }: Pick<Organisation, "id" | "role">,
 ): Promise<Outcome<Shown>> {
+  const looked = await api.voice.lookAgain([id]);
+  if (!looked.ok) return looked;
   const voice = await api.voice.read(id);
   if (!voice.ok) return voice;
   const manages = role === "admin" || role === "owner";
@@ -187,7 +191,7 @@ export function VoicePart({
       );
     }
     const can = held.includes("voice");
-    const decides = held.includes("root");
+    const decides = canShutOut(role, value);
     const deciding = value.members
       .flatMap(({ devices }) => devices)
       .filter(({ holds }) => holds.includes("root"));
@@ -246,6 +250,7 @@ export function VoicePart({
         {manages && (
           <>
             <PillButton label={say("voice.seeDevices")} {...linkTo(organisationDevicesHref(id))} />
+            <PillButton label={say("mainKey.title")} {...linkTo(organisationKeyHref(id))} />
             <PillButton
               label={say("projects.voice.title")}
               {...linkTo(organisationProjectsHref(id))}
@@ -283,6 +288,18 @@ export function VoicePart({
   };
   return (
     <Section title={say("voice.title")} start={start}>
+      {shown?.ok && shown.value.asked !== null && (
+        <MainKeyQuestion
+          api={api}
+          id={id}
+          from={from}
+          website={page.website}
+          asked={shown.value.asked}
+          change={change}
+          start={start}
+          onDone={look}
+        />
+      )}
       <Panel gap="md" testID="voice">
         {body()}
       </Panel>

@@ -589,6 +589,18 @@ describe("the public page", () => {
   });
 });
 
+it("shows its members an organisation without a website that it cannot read", async () => {
+  const sent = {
+    id: ID,
+    name: "Studio North",
+    description: "",
+    role: "owner",
+    website: "https://",
+  };
+  const page = await organisationsApi(answering(sent)).read(ID);
+  expect(page).toMatchObject({ ok: true, value: { website: null } });
+});
+
 it("shows no match of a search whose website it cannot read", async () => {
   const hub = answering({ organisations: [{ id: ID, name: "Studio North", website: null }] });
   const found = await organisationsApi(hub).search("studio", null, new AbortController().signal);

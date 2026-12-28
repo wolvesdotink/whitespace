@@ -38,7 +38,7 @@ export function Renew({
 }) {
   const intl = useIntl();
   const { announcer } = storesFor(api);
-  const [overtaken, setOvertaken] = useState(false);
+  const [ended, setEnded] = useState<"done" | "other_owner" | null>(null);
   const { confirming, ask, cancel, close, trigger } = useConfirmation(id);
   // The hub counts the days in UTC.
   const date = intl.formatDate((since ?? 0) * 1000, { dateStyle: "long", timeZone: "UTC" });
@@ -46,7 +46,7 @@ export function Renew({
   const renew = async () => {
     const send = () => api.voice.replace(id);
     const done = await change.run(send, (made) => {
-      setOvertaken(made === "other_owner");
+      setEnded(made);
       if (made === "done") announcer.say("voice.renewed");
       close();
       void onDone();
@@ -54,11 +54,14 @@ export function Renew({
     if (!done) await onDone();
   };
   const label = say(begun ? "voice.renewGoOn" : "voice.renew");
-  const other = overtaken && <Text>{say("voice.renewOther")}</Text>;
-  if (!always && since === null && !begun) return other;
+  // The page that always offers it shows no other sign that it is done.
+  const said = ended !== null && (
+    <Text>{say(ended === "done" ? "voice.renewed" : "voice.renewOther")}</Text>
+  );
+  if (!always && since === null && !begun) return said;
   return (
     <>
-      {other}
+      {said}
       {since !== null && <Text>{say("voice.due")}</Text>}
       {!can && <Text>{say("voice.renewElsewhere")}</Text>}
       {can && begun && <Text>{say("voice.renewBroke")}</Text>}

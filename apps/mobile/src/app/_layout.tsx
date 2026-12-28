@@ -502,6 +502,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "projects.voice.title" }) }}
         />
         <Stack.Screen
+          name="organisation-key/[organisation]"
+          options={{ title: intl.formatMessage({ id: "mainKey.title" }) }}
+        />
+        <Stack.Screen
           name="organisation-devices/[organisation]"
           options={{ title: intl.formatMessage({ id: "voiceDevices.title" }) }}
         />

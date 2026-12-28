@@ -131,7 +131,8 @@ const pageOf = (sent: SentPage & SentEntry, role: Role): Organisation => ({
   links: sent.links ?? [],
   picture: sent.picture ?? null,
   legalNotice: sent.legal_notice ?? null,
-  website: sent.website ?? null,
+  // Whatever the hub sends, a screen can take it apart.
+  website: sent.website && WEBSITE.test(sent.website) ? sent.website : null,
   verifiedAt: sent.verified_at ?? null,
   pageRemoved: isRemoved(sent),
   pageDown: isDown(sent),

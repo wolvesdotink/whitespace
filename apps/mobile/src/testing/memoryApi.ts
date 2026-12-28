@@ -148,7 +148,7 @@ const NO_VOICE: VoiceApi = {
   readDecides: async () => ({ ok: true, value: false }),
   receiveAll: async () => {},
   keepFollow: async () => {},
-  lookAgain: async () => {},
+  lookAgain: async () => ({ ok: true, value: undefined }),
   forget: async () => {},
   read: async () => ({
     ok: true,
@@ -158,6 +158,11 @@ const NO_VOICE: VoiceApi = {
   readDueSince: async () => refused(CLOSED),
   replace: async () => refused(CLOSED),
   readMembers: async () => refused(CLOSED),
+  readNextCode: async () => refused(CLOSED),
+  changeMainKey: async () => refused(CLOSED),
+  readMainKeyChanges: async () => refused(CLOSED),
+  agree: async () => refused(CLOSED),
+  decline: async () => refused(CLOSED),
   confirm: async () => refused(CLOSED),
   share: async () => refused(CLOSED),
 };
