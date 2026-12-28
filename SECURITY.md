@@ -2,17 +2,12 @@
 
 ## Reporting a vulnerability
 
-Please do not open a public issue for a security problem.
+Please put no detail of a security problem into a public issue or pull request.
 
-The repository is private for now, and GitHub offers private vulnerability reporting only on public repositories. Until the repository is public, everyone with access is a collaborator. Report a problem to the maintainers directly through the channel you already share with them.
+1. Open the [Security tab](https://github.com/wolvesdotink/whitespace/security) of this repository. If it offers "Report a vulnerability", use that. Only the maintainers can read the report, and we reply there.
+2. If it does not, open an issue that says only that you have found a security problem and ask for a private channel. Name no part of the code and nothing of what you found. A maintainer answers with a way to send the rest.
 
-Once the repository is public, report through GitHub private vulnerability reporting:
-
-1. Open the [Security tab](https://github.com/wolvesdotink/whitespace/security) of this repository.
-2. Choose "Report a vulnerability".
-3. Describe the problem, the affected code or version, and the steps to reproduce it.
-
-Only the maintainers can read the report. We reply in the same advisory thread.
+In the private report, describe the problem, the affected code or version, and the steps to reproduce it.
 
 ## Supported versions
 

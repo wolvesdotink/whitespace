@@ -247,7 +247,7 @@ Section 11 with the manifest, then section 12.1, with `ws-protocol` doing every 
 3. `Post::check_publishable` with the manifest: each block with its text, title and alt text, the text together, then `unused_media`.
 4. Step 6, for each block in order. An image: the pixel size of its original as the scan found it, after the EXIF orientation, against the block's ratio by `AspectRatio::matches` (section 10.5): `aspect_mismatch`. A video: `poster_missing`, then `media_refused` or `media_not_scanned`, `duration_mismatch`, `aspect_mismatch` for its size, `unsupported_ratio`, and `aspect_mismatch` for the shape of the poster. A recording: the same for its file and its duration alone. An image, a poster or a cover without a pixel size gives `media_not_scanned` in the place of its own check.
 
-A story takes no video yet: ws-stories refuses the block with `unsupported_block`.
+A story takes a video where `WS_API_VIDEO_STORIES` is on: otherwise ws-stories refuses the block with `unsupported_block`.
 
 `media_not_supported` is gone, together with every place that read it.
 
@@ -643,6 +643,5 @@ The tests here use stand-ins for the verifier, the key directory, the follow gra
 - Stories in explore.
 - Alt texts and the titles of recordings in the search.
 - Making posts with video and sound on the phones, and playing them there: they show the fallback card. On the web the composer offers them behind a switch. Build steps 14 to 17 of [the decision](../../../docs/decisions/0004-video-and-audio.md).
-- Previews (section 10.4). `derive` encodes one and the media module drops it: serving it needs storage for derived objects and a route. A viewer draws the blurhash until the original arrives.
-- A composer and rendering of images in the app. The app shows an image block as a placeholder with its alt text.
+- Previews (section 10.4) for readers. The media module keeps one only for an image on a node, for moderators. A viewer draws the blurhash until the original arrives.
 - Signing stored records again. This version does not sign stored publication records again under a current media key, which section 6.4 of the directory protocol allows in place of renewing a retired media key's certificate. Until then a record of a revoked or expired media key is not served.

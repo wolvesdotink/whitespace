@@ -27,7 +27,7 @@ A module that needs another module's records takes a trait from this crate, impl
 | `MessageTagger` | The hub binary (holds the franking keys) |
 | `MessageChecker` | The hub binary (holds the franking keys) |
 | `Conversations` | The messaging module |
-| `PaymentProvider` | No provider yet: only the test double |
+| `PaymentProvider` | `ws-stripe`, on a hub with `WS_STRIPE_KEY` |
 | `CommissionRate` | The costs module (`StoredRate`) |
 | `PaymentCosts` | The payments module (`LedgerTotals`) |
 | `ProjectMembers` | The projects module (`MemberRecords`) |
@@ -48,7 +48,7 @@ The names of regions are CLDR's, so German ones often say what the region is ("K
 
 ## Payment traits
 
-Four traits for money. Three are from steps 1 to 3 of `docs/decisions/0006-money.md`. The payments module uses `CommissionRate` and `PaymentProvider`, and `ProjectMembers` from step 21, which says who a project's money is divided between. No hub has a provider yet.
+Four traits for money. Three are from steps 1 to 3 of `docs/decisions/0006-money.md`. The payments module uses `CommissionRate` and `PaymentProvider`, and `ProjectMembers` from step 21, which says who a project's money is divided between. A hub takes payments only with a provider in its settings.
 
 ### PaymentProvider
 

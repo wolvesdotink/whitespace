@@ -2,7 +2,7 @@
 
 Status: proposed, 23 December 2026. Built and switched off: the fingerprint, in `crates/ws-imaging`, the question to a list, in `crates/modules/media`, the client for Shield, in `crates/ws-shield`, the case about a post, a story or the picture of a page, in `crates/modules/moderation`, and what a moderator sees and decides of it, in `apps/admin`. No hub asks a list until its operator has an access and sets it ([how](../deploy.md#a-list-of-known-pictures-of-child-abuse)). The reading of the law is ours, no lawyer checked it.
 
-The plan says that the hub scans media at publish time (line 418) and that a hit of the scan is a case (line 461). Today the scan reads whether a file is safe to open, not what it shows. This page proposes what looks at the picture, and what the owner has to do for it.
+The plan says that the hub scans media at publish time ("Illegal content") and that a hit of the scan is a case ("Cases"). Today the scan reads whether a file is safe to open, not what it shows. This page proposes what looks at the picture, and what the owner has to do for it.
 
 ## What it does
 

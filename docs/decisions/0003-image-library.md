@@ -6,7 +6,7 @@ Status: proposed, 2026-12-16; JPEG decoding revised the same day (see "JPEG: our
 
 We decode images in pure Rust: JPEG with a baseline decoder of our own in `ws-imaging` that computes exactly what libjpeg-turbo 2.1.5 computes, PNG and APNG with `png` 0.18.1, and WebP with `image-webp` 0.2.5, which also encodes the previews. `jpeg-encoder` 0.7.1 encodes the smaller versions of photos. The crate, both decoders and the encoders forbid unsafe code. `ws-imaging` puts them behind the `MediaProcessor` trait of the plan, so a swap touches one crate.
 
-The plan names libvips. We do not use it now: it is C code that parses bytes from strangers inside the hub, the CI image lacks it, and its output depends on the library versions each host installs.
+The plan first named libvips. We do not use it now: it is C code that parses bytes from strangers inside the hub, the CI image lacks it, and its output depends on the library versions each host installs.
 
 The cost: AVIF and HEIC, two of the five image types of storage section 7.1, have no memory-safe decoder today. `ws-imaging` refuses them with `unsupported_type`. Because the hub must decode an original before it publishes a post (posts section 12.1, step 6), posts with AVIF or HEIC originals cannot be published until that changes. The composer crops and re-encodes every photo before upload (posts section 10.5), so it can write JPEG.
 

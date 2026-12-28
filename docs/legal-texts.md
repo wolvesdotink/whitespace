@@ -147,7 +147,7 @@ A receipt for support holds this text as the name of who took the payment. The t
 
 ## Contact points
 
-- **For users:** an electronic way to reach a person directly, not only a machine.
+- **For users:** an electronic way to reach a person directly, not only a machine. Reports under the [code of conduct](../CODE_OF_CONDUCT.md) of the repository arrive here too.
 - **For authorities,** the European Commission and the European Board for Digital Services: an electronic address, and the languages it takes, at least one of them an official language of the country where the operator sits.
 - For orders to remove terrorist content, which leave one hour: an address that somebody reads at any hour. [The mailbox for authorities](deploy.md#the-mailbox-for-authorities) calls people when a mail arrives there.
 - **Two reports to German authorities, before the hub opens and after each change.** To publish the address is not enough. An operator in Germany sends the address for orders against terrorist content to the Bundeskriminalamt and the Bundesnetzagentur. It also names an addressee for orders for data by Regulation (EU) 2023/1543 to the Bundesamt für Justiz, at the latest six months after the opening. [Decision 0009](decisions/0009-orders-of-authorities.md) names the sources.

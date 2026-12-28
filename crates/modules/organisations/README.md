@@ -97,7 +97,7 @@ The hub opens no transaction and holds no lock during a check. Afterwards the ca
 
 An organisation can speak with a key that its members share ([identity protocol](../../../docs/protocol/identity.md), section 20). The identity module holds the account and its keys. This module says who the owners are: it asks for each decision through `ws_core::OrganisationAccounts`, and answers `ws_core::ActsFor` with `Roles`. Refusals of the identity module go to the caller as they are, such as `voice_key_replaced`, `last_voice_key` and `device_too_new`.
 
-- **Both routes refuse everybody with `voices_closed` until step 18 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md).** They open where the state holds `ws_core::VoicesOpen`, which no hub installs. An organisation keeps its first root key, and no app can pass one on or replace it yet. Rejected: a setting in the environment, with which an operator could open what the other modules do not know yet.
+- **Both routes refuse everybody with `voices_closed`** ([decision 0007](../../../docs/decisions/0007-organisation-voice.md)). They open where the state holds `ws_core::VoicesOpen`, which no hub installs. The app passes the root key of an organisation on to other owners, and nothing replaces a lost or stolen one yet (step 19). Rejected: a setting in the environment, with which an operator could open what the other modules do not know yet.
 - **A device that signed in less than 14 days ago changes no voice key, closes no organisation, makes nobody an owner or an admin, and ends the role of owner for nobody**, its own person included, as it cannot delete its owner's account. Otherwise a thief would give the role to an account of their own, whose device is not new. An admin decides everything in the organisation's projects, so that role is as good as the owner's there. Everything else stays open to a new device. Rejected: letting only the owner of an organisation act in its projects, which stops its admins every day for the sake of a rare theft. This holds for every organisation, also one without a voice, for the owner to confirm. Rejected: only for those with a voice, with which a stolen recovery phrase closes all others at once.
 
 ## Storage
@@ -189,4 +189,4 @@ In an organisation's own export, which its owners ask for, the section holds one
 
 - **A message to the owners when another organisation takes over the website,** one to the others when an owner deletes the organisation, and a way to take a page off the public without naming another website.
 
-Also: a picture or a handle; posts and stories in the organisation's voice; attaching posts; projects; money; invitations by link or by email; a notification of a removal.
+Also: a handle; invitations by link or by email; a notification of a removal.

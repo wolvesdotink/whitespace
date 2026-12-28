@@ -289,7 +289,7 @@ Times that come out are checked against the same range before they get the brand
 - Failure: a call that rejects changed nothing or made its whole change, never part of one. Callers read again before they rely on either.
 - Copies: `get` returns a new array. The store must finish using caller-owned buffers before the operation settles, including on rejection.
 
-`viewer-state` is the name of the form before root key changes. `loadViewerState` reads it while there is no newer one, `saveViewerState` removes it after it stored the new one, and `deleteViewerState` removes both. A new version of the form gets a new name, because a tab that still runs the code from before an update takes a state it cannot read for damaged and writes an empty one in its place. Rejected: one name and only the version inside the bytes, which loses the pins, the clock floor and the known revocations to such a tab; and a new version of the browser's database, which that tab would block or fail on for the account record too. A form whose pins can hold a replacement of a lost root key is a new version by this rule. No app takes one yet; the change with which one does gives the form its new name.
+`viewer-state` is the name of the form before root key changes. `loadViewerState` reads it while there is no newer one, `saveViewerState` removes it after it stored the new one, and `deleteViewerState` removes both. A new version of the form gets a new name, because a tab that still runs the code from before an update takes a state it cannot read for damaged and writes an empty one in its place. Rejected: one name and only the version inside the bytes, which loses the pins, the clock floor and the known revocations to such a tab; and a new version of the browser's database, which that tab would block or fail on for the account record too. A form whose pins can hold a replacement of a lost root key is a new version by this rule. No app takes one: the change with which one does (step 19c of [decision 0007](../../docs/decisions/0007-organisation-voice.md)) gives the form its new name.
 
 The account helpers and viewer-state storage helpers wipe their temporary storage buffers when they finish using them. The caller retains responsibility for wiping its damaged-record snapshot.
 
@@ -542,7 +542,7 @@ Decision: the abandon asks the hub before it gives anything up, as the app's "Ed
 
 Decision: the app's draft store owns `PendingPost`, and the bytes stay with the app, read through `bytes(contentId)`. Rejected: a store of this package, which would be a second owner of the draft, and keeping the bytes in the value, which would copy every image into the draft store. `MemoryPendingStore` is a store the app can hold, not one this package keeps.
 
-Decision: once the composer sends through `publishPost`, `PendingPost` replaces the send states of the app's `Draft` (`sending`, `unknown`, `resending` and `checking` in `apps/mobile/README.md`) for the signed post, and "Edit the post" becomes `abandonPost`. So one owner holds the signed post and whether it may be at the hub. Rejected: keeping both, two copies of one signed post that can drift, such as a `Draft` that says `idle` while `PendingPost` holds a post sent without an answer. That change belongs to the composer, which does not use `publishPost` yet.
+Decision: once the composer sends through `publishPost`, `PendingPost` replaces the send states of the app's `Draft` (`sending`, `unknown`, `resending` and `checking` in `apps/mobile/README.md`) for the signed post, and "Edit the post" becomes `abandonPost`. So one owner holds the signed post and whether it may be at the hub. Rejected: keeping both, two copies of one signed post that can drift, such as a `Draft` that says `idle` while `PendingPost` holds a post sent without an answer.
 
 Decision: abandoning deletes the manifest. Rejected: leaving it, which keeps the objects leased and charged to the account until someone deletes it.
 
@@ -633,7 +633,6 @@ Decisions:
 Decisions:
 
 - A missing answer, of the hub or its directory, fails the whole read. Rejected: showing the versions with those signatures as `failed`, which would call a true signature false for want of a connection.
-- A signature that a member gave for an organisation is `failed`, because no side is an organisation yet. Rejected: accepting it, since nothing here checks that the member may sign.
 
 ## Stories
 
@@ -892,11 +891,10 @@ A script that runs in the app, such as a hostile npm package, can sign and seal 
 - Make the messenger's module smaller. About 1.4 of its 4.1 MB are curves and parameter sizes that our suite does not use. OpenMLS's provider has no feature that leaves them out. A provider that names our suite alone saves 0.6 MB, and one that also calls ML-KEM-1024 without `hpke-rs` about 0.8 MB more.
 - In a debug build each reload of the JavaScript ends the phone app: `@ubjs/react-native` 0.31.0-8 asserts that its root is freed on the JavaScript thread, and Hermes frees it on another. A release build has no such assertion. Start the app again, until a release of the player drops the assertion.
 - On the web, decide whether a session may outlive the page at all. Persisting a key in IndexedDB gives it to any script on the origin.
-- The composer publishes every post, with or without photos, through `preparePost`, `publishPost` and `abandonPost`, and gives a pending post up before a sign-out (`apps/mobile/README.md`). Next: a native picker and encoder behind the app's `pickPhotos` and `encodePhoto`, and a `SavePending` store in IndexedDB if a draft is to outlive the tab, which needs the conformance test below. A manifest registered by a tab that then closed stays registered: a hub route that lists an account's manifests no post names would let the app find and delete it.
+- The composer publishes every post, with or without photos, through `preparePost`, `publishPost` and `abandonPost`, and gives a pending post up before a sign-out (`apps/mobile/README.md`). Next: a `SavePending` store in IndexedDB if a draft is to outlive the tab, which needs the conformance test below. A manifest registered by a tab that then closed stays registered: a hub route that lists an account's manifests no post names would let the app find and delete it.
 - Resume a download that failed part way with `Range` from the byte it reached, so a slow link does not fetch a large image again from the start. The provider serves ranges; `downloadImage` does not ask for them yet.
 - A conformance test that any `SavePending` store can run, for a store shared between tabs (see "One run at a time").
 - Correct the clock: read the hub's `Date` header after an `expired` problem and pass the corrected clock to `signer`.
-- Fetch the key directory once the hub serves signed answers, so the app can verify posts from others. The viewer state is ready for it; the hub tests play the directory role for now.
 - Decide when an account is established from authenticated evidence, such as a hub-signed directory answer that lists the account's root key and device key, and call `finalizeAccount` then. Today the app decides without such evidence.
 - Remove the seed copies that key derivation in `ws-crypto` leaves on the WebAssembly stack (see "Keys and what each platform protects").
 - Move the year-9999 time bound from the WebAssembly adapter and `src/nativeModule.ts` into the Rust core, so that one place checks it.

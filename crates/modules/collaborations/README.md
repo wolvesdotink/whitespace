@@ -82,7 +82,7 @@ The codes of these routes: `not_reachable` (422), `request_open`, `asked_recentl
 
 `not_reachable` stands for every reason alike: the setting, a block in either direction, the caller's own account, and one that is closed, deleted or unknown. It comes before every other refusal of a request, so the rest tell the caller only about their own.
 
-An organisation is one side, whichever of its owners and admins acts: it has one setting, and the limits below count for it, not for them. It sends and is asked while its page is public, which is while it is verified and no decision withholds the page. Otherwise it gets `page_not_public`, and whoever asks it `not_reachable`. `verified_organisations`, the setting of everybody who chose nothing, therefore means every organisation that sends. No hub has accounts of organisations yet ([decision 0007](../../../docs/decisions/0007-organisation-voice.md)), so there the setting reaches nobody.
+An organisation is one side, whichever of its owners and admins acts: it has one setting, and the limits below count for it, not for them. It sends and is asked while its page is public, which is while it is verified and no decision withholds the page. Otherwise it gets `page_not_public`, and whoever asks it `not_reachable`. `verified_organisations`, the setting of everybody who chose nothing, therefore means every organisation that sends. No hub is open for the accounts of organisations ([decision 0007](../../../docs/decisions/0007-organisation-voice.md)), so there the setting reaches nobody.
 
 One request between two accounts is open at a time, whoever asked. After a no the same account asks again in 30 days, and whoever said no may ask at once. Whoever takes a request back asks the same account again in 7 days, and whoever sent one that a moderator removed 30 days after its sending. An account has at most 20 open requests it sent and sends at most 10 in 24 hours, those it took back included.
 
@@ -126,7 +126,7 @@ Behind a block, or once the account of the other side is closed or deleted, neit
 
 ## Prices
 
-A part has a price if the terms name the side that pays. That side is an organisation, and the page of every organisation in the request is public when a version with prices is written and signed. No hub takes one yet: without `ws_core::PaidWorkOpen` and `ws_core::ProjectsOpen` in the `AppState` both answer `paid_work_closed`. It holds the source of the hub's rate, which the hub writes into the terms as the commission. While the terms that hold have a price, every new version keeps their commission.
+A part has a price if the terms name the side that pays. That side is an organisation, and the page of every organisation in the request is public when a version with prices is written and signed. No hub takes one: without `ws_core::PaidWorkOpen` and `ws_core::ProjectsOpen` in the `AppState` both answer `paid_work_closed`. It holds the source of the hub's rate, which the hub writes into the terms as the commission. While the terms that hold have a price, every new version keeps their commission.
 
 The payments module asks `SignedParts` (`ws_core::AgreedParts`) what a part costs, who pays and who delivers it. A part is to pay in the version that holds, from 45 days before its last day until that day is over, and not after a removal of the request. Its key for the payment comes from its words, as for its drafts, and not from its price, so nobody pays it twice under two prices.
 
