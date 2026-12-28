@@ -12,7 +12,7 @@ use crate::organisation_accounts::{
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use common::devices::{Device, Setup, hex, manual_registry_with, request};
 use common::organisations::{b64, key_id, path, tell, with_account};
 use common::{Reply, get, lock_waiters};
@@ -444,6 +444,8 @@ async fn a_device_that_ends_during_the_look_replaces_no_root_key(pool: PgPool) {
             web.finish.add_permits(1);
         });
         refused(&reply, status, code);
+        let sign_again = reply.headers.contains_key(header::WWW_AUTHENTICATE);
+        assert_eq!(sign_again, status == 401);
         for sql in [
             "DELETE FROM identity.waiting_revocations",
             "DELETE FROM identity.suspensions",

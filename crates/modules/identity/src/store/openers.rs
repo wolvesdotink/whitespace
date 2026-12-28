@@ -452,5 +452,15 @@ async fn write(
             ));
         }
     }
+    // Somebody agreed to these.
+    let listed: Vec<&[u8]> = openers
+        .iter()
+        .map(|opener| &opener.as_bytes()[..])
+        .collect();
+    sqlx::query("DELETE FROM identity.opener_requests WHERE account = $1 AND opener = ANY($2)")
+        .bind(bytes)
+        .bind(&listed)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }

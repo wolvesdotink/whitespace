@@ -13,7 +13,7 @@ The crate docs (`cargo doc -p ws-identity --open`) hold the full rules, the erro
 | `GET /identity/accounts/{account}/deletion` | no | 200 deleted, 400, 404 `not_deleted` |
 | `POST /identity/accounts/{account}/export` | yes, by a device key of this account | 200 sealed export, 400, 401, 403, 404, 409, 410, 429, 503 |
 
-Rate limit classes of `ws-api`: reservations and account creation are `account_creation`, limited per client only, since no account exists yet. The lookups of an account by its root key and by an opener are `key_directory`, with the two reads of the directory that a sign-in makes after it. Certificates and sign-outs are `device_keys`; an enrolment spends the account budget once its own signature check passed, and only for a device key the account does not have yet, so a replayed enrolment costs nothing of it, and sign-outs, which the device key signs in the body, have only the client budget, so no budget can delay them. The deletion status is `account_deletion`, limited per client only; the export is `account_export`, and `GET /identity/accounts/{account}/keys`, `POST /identity/accounts/{account}/root-key-changes`, `POST /identity/accounts/{account}/revocations`, `POST /identity/accounts/{account}/deletion` the two routes of `/identity/backup-key` and the three of `/identity/openers` are `own_keys`, which counts each device key for itself, so a stranger who signed in with the recovery phrase cannot use up what the owner needs. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: reservations and account creation are `account_creation`, limited per client only, since no account exists yet. The lookups of an account by its root key and by an opener are `key_directory`, with the two reads of the directory that a sign-in makes after it. Certificates and sign-outs are `device_keys`; an enrolment spends the account budget once its own signature check passed, and only for a device key the account does not have yet, so a replayed enrolment costs nothing of it, and sign-outs, which the device key signs in the body, have only the client budget, so no budget can delay them. The deletion status is `account_deletion`, limited per client only; the export is `account_export`, and `GET /identity/accounts/{account}/keys`, `POST /identity/accounts/{account}/root-key-changes`, `POST /identity/accounts/{account}/revocations`, `POST /identity/accounts/{account}/deletion` the two routes of `/identity/backup-key` the three of `/identity/openers` and the two for opener requests are `own_keys`, which counts each device key for itself, so a stranger who signed in with the recovery phrase cannot use up what the owner needs. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 The routes for certificates, revocations, sign-outs, root key changes and deletions answer 410 `account_deleted` for a deleted account. A request signed by a key of a deleted account gets 401 `wrong_signer`, like a key the hub never knew.
 
@@ -83,10 +83,12 @@ An opener is a passkey or a key file that opens the account's root key ([identit
 | Call | What it does |
 |---|---|
 | `PUT /identity/openers` with `{"openers", "shares"}` | Takes the next list, and a copy for each opener that is new in it. 204 |
-| `GET /identity/openers` | `{"openers", "notes"}`: the last list, and for each opener the day the hub took it, the device that sent it and the day it first opened its copy |
+| `GET /identity/openers` | `{"openers", "notes", "requests"}`: the last list, for each opener the day the hub took it, the device that sent it and the day it first opened its copy, and what devices ask, each with its `device` |
 | `PUT /identity/openers/opened` with `{"opener"}` | Notes that day, once. 204 |
+| `PUT /identity/opener-request` with `{"request"}` | A device without an opener at hand asks the others to take its own into the list. 204 |
+| `DELETE /identity/opener-requests/{device}` | Deletes what that device asked: somebody said no, or it takes it back. 204 |
 | `POST /identity/opener-lookups` with `{"opener"}` | For a sign-in, without a signature: `{"account", "share", "openers"}` |
-| `POST /identity/accounts/{account}/root-key-changes` with `{"change", "openers": {"openers", "shares"}}` | Takes the openers along: the first list of the new root key, and a copy for every opener in it |
+| `POST /identity/accounts/{account}/root-key-changes` with `{"change", "openers": {"openers", "shares"}, "backup_key"}` | Takes the openers along: the first list of the new root key, and a copy for every opener in it. Takes the backup key too, if it is there |
 
 `opener` is the hash of its public key, 64 hex digits. A device that signs in reads the root key statement and its changes from `GET /directory/accounts/{account}/root-key`, as with the recovery phrase.
 
@@ -99,6 +101,10 @@ An opener is a passkey or a key file that opens the account's root key ([identit
 - **Whoever knows the hash of one opener reads the whole list** with the lookup: the names, days and credential ids of all of them. The hash comes from the opener's secret, and the hub knows it. A device needs the list before it has a key of its own (section 21.5), so nothing can seal it.
 - **The first opening is a device's word.** The app says so after the passkey, used anew, opened the copy that the lookup gave out. Rejected: noting a lookup, which anybody with the hash can make and which opens nothing; a field in the signed list, for which a device would sign a list nobody changed.
 - **An opener that comes or goes publishes `identity.account_keys_changed`,** which wakes the account's other devices.
+- **A request changes nothing.** The hub keeps the last one of each device and gives it to the account's devices, until its opener is in a list, somebody deletes it, the device or the root key ends, or 7 days and 300 seconds have passed since it was signed. Rejected: several for each device, which a thief could fill the owner's screen with.
+- **A new request wakes the other devices** with the same event as a new opener, because somebody has to answer it there. A repeat wakes nobody.
+- **A paused device's request shows nowhere,** because somebody blocked that device. It stands again if a new root key keeps the device, and then it names the old one and is gone.
+- **The backup key of the new root key comes with the change,** so that no device seals a backup to a key that nobody can open any more, and none has to bring it afterwards. It is not required: an account need not have backups. Rejected: a request of its own alone, which gets lost if the app ends in between.
 - **The hub checks no copy.** It cannot open one, so a device proves its own (`packages/crypto/README.md`, "Openers").
 
 ## Who may read what an account publishes
@@ -335,6 +341,7 @@ The last line is the end line. A bundle without it is incomplete:
 | `backup_key` (one, or none) | `statement`, the last one the hub took (as received) |
 | `openers` (one, or none) | `list`, the last one the hub took (as received). The sealed copies are left out: only the opener opens one, and it gets it from the hub |
 | `opener` (one per opener of the list) | `opener`, the hash of its public key, `taken_on` and `first_opened_on`, null if never, in days since 1 January 1970, `taken_by`, the key id of the device that sent it |
+| `opener_request` (one per device that asked, also if its time is over) | `device`, its key id, `request` (as received) |
 | `replay_record` (one per accepted request still remembered) | `key_id`, `nonce`, `expires_at` |
 
 The other sections are described in the README of their module: `crates/modules/profiles`, `crates/modules/social`, `crates/modules/posts`, `crates/modules/media` and `crates/modules/costs`.

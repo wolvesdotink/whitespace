@@ -18,6 +18,7 @@ use ws_protocol::identity::{
 use crate::clock::{Clock, SystemClock};
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
+use crate::hooks::hook;
 use crate::store;
 
 /// The identity module's [`RequestVerifier`]. Put it into the app state
@@ -119,6 +120,7 @@ impl IdentityVerifier {
         let verified = self.verify_with_key(&signature, &device_key, &account, &request)?;
         let suspended =
             store::accept_request(pool, &verified, request.open_to_paused, &self.env).await?;
+        hook!(self.env, RequestPassed);
         let caller = Caller::new(verified.account(), verified.key_id()).with_suspension(suspended);
         let open = match suspended {
             None => true,

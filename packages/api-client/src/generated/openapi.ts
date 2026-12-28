@@ -1781,6 +1781,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity/opener-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Ask your other devices to take your opener into the list.
+         * @description For a device that was let in without an opener: it made one, and somebody
+         *     has to agree on a device that has one at hand. It changes nothing until a
+         *     list with the opener comes. The hub keeps one request for each device, the
+         *     last, for 7 days. A repeat of it succeeds and changes nothing.
+         */
+        put: operations["ask"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/opener-requests/{device}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete what a device asked.
+         * @description Any device of the account can, once somebody said no. A device that is new
+         *     takes back its own only. Without a request the answer is the same.
+         */
+        delete: operations["drop_request"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/identity/openers": {
         parameters: {
             query?: never;
@@ -12162,6 +12206,14 @@ export interface components {
              */
             explanation: string;
         };
+        /** @description What a device without an opener at hand asks. */
+        NewOpenerRequest: {
+            /**
+             * @description The request, a signed envelope of structure type 30 in base64url
+             *     without padding.
+             */
+            request: string;
+        };
         /** @description The next list of openers of an account. */
         NewOpeners: {
             /**
@@ -12409,6 +12461,12 @@ export interface components {
         };
         /** @description A root key change. */
         NewRootKeyChange: {
+            /**
+             * @description The first backup key statement that the new root key signs, a signed
+             *     envelope in base64url without padding. Without it the account's devices
+             *     make no backup until one of them brings it.
+             */
+            backup_key?: string | null;
             /**
              * @description The root key change envelope, structure type 20, signed by the
              *     account's root key and accepted by the new one, in base64url without
@@ -12705,6 +12763,16 @@ export interface components {
              */
             taken_on: number;
         };
+        /**
+         * @description A device asks the others to take its opener into the list. The device that
+         *     answers verifies the request before it shows it.
+         */
+        OpenerRequestView: {
+            /** @description The key id of the device that asks, 64 lowercase hex digits. */
+            device: string;
+            /** @description The request, a signed envelope in base64url without padding. */
+            request: string;
+        };
         /** @description The openers of the caller's account. */
         OpenersView: {
             /** @description One note for each opener of the list, in its order. */
@@ -12714,6 +12782,8 @@ export interface components {
              *     padding. Null if the account has none.
              */
             openers?: string | null;
+            /** @description What devices of the account ask, at most one for each. */
+            requests: components["schemas"]["OpenerRequestView"][];
         };
         /** @description An order as the authority wrote it. */
         Order: {
@@ -21333,6 +21403,115 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `key_directory`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    ask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewOpenerRequest"];
+            };
+        };
+        responses: {
+            /** @description The hub has the request. */
+            204: {
+                content?: never;
+            };
+            /** @description The body, the request or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `wrong_signer`, `bad_signature`: another key than the caller's device signed it. `wrong_account`, `wrong_audience`. `opener_mismatch`: the entry names another root key than the account's, so the device makes a new one. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `opener_in_use`: the opener is in a list already. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_yet_valid`: the request is dated more than 300 seconds ahead. `expired`: it is older than 7 days. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    drop_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The key id of the device that asked, 64 lowercase hex digits. */
+                device: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hub has no request of this device for the account. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `device_too_new`: the caller's device is new, and another one asked. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

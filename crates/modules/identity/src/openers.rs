@@ -3,7 +3,7 @@
 //! `docs/protocol/identity.md`.
 
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::{Extension, Json};
@@ -11,13 +11,13 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use ws_core::{AppState, Problem, SignedRequest};
 use ws_protocol::KeyId;
-use ws_protocol::identity::{OpenerShare, SignedOpeners};
+use ws_protocol::identity::{OpenerShare, SignedOpenerRequest, SignedOpeners};
 use ws_protocol::limits::MAX_OPENERS;
 
 use crate::error::{Code, Failure, Place};
-use crate::hooks::hook;
 use crate::routes::{Shared, envelope, json, malformed, refused};
 use crate::store::openers::{self, NewList};
+use crate::store::{opener_requests, peek_hub_clock};
 use crate::text;
 use crate::verifier::IdentityVerifier;
 
@@ -81,6 +81,27 @@ pub struct OpenersView {
     pub openers: Option<String>,
     /// One note for each opener of the list, in its order.
     pub notes: Vec<OpenerNote>,
+    /// What devices of the account ask, at most one for each.
+    pub requests: Vec<OpenerRequestView>,
+}
+
+/// A device asks the others to take its opener into the list. The device that
+/// answers verifies the request before it shows it.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OpenerRequestView {
+    /// The key id of the device that asks, 64 lowercase hex digits.
+    pub device: String,
+    /// The request, a signed envelope in base64url without padding.
+    pub request: String,
+}
+
+/// What a device without an opener at hand asks.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewOpenerRequest {
+    /// The request, a signed envelope of structure type 30 in base64url
+    /// without padding.
+    pub request: String,
 }
 
 /// The opener that a request is about.
@@ -125,6 +146,7 @@ fn opener_id(text: &str) -> Result<KeyId, Failure> {
 )]
 pub(crate) async fn get_openers(
     State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
     signed: SignedRequest,
 ) -> Result<Json<OpenersView>, Problem> {
     // One snapshot, so that the notes fit the list.
@@ -136,6 +158,8 @@ pub(crate) async fn get_openers(
     let account = signed.caller().account();
     let list = openers::list(&mut tx, &account).await?;
     let notes = openers::taken(&mut tx, &account).await?;
+    let clock = peek_hub_clock(&mut tx, &shared.env).await?;
+    let requests = opener_requests::of_account(&mut tx, &account, Some(clock)).await?;
     Ok(Json(OpenersView {
         openers: list.as_deref().map(text::base64),
         notes: (notes.iter())
@@ -144,6 +168,12 @@ pub(crate) async fn get_openers(
                 taken_on: note.taken_on,
                 taken_by: text::hex(&note.taken_by),
                 first_opened_on: note.first_opened_on,
+            })
+            .collect(),
+        requests: (requests.iter())
+            .map(|(device, request)| OpenerRequestView {
+                device: text::hex(device),
+                request: text::base64(request),
             })
             .collect(),
     }))
@@ -210,7 +240,6 @@ async fn take(state: &AppState, shared: &Shared, signed: &SignedRequest) -> Resu
     let new: NewOpeners = json(signed.body())?;
     let new = new.read()?;
     let audience = IdentityVerifier::of(state)?.audience();
-    hook!(shared.env, OpenersAccepted);
     openers::put(state.pool(), &signed.caller(), &audience, &new, &shared.env).await
 }
 
@@ -242,6 +271,101 @@ pub(crate) async fn opened(
     let request: OpenerName = signed.json()?;
     let (account, opener) = (signed.caller().account(), opener_id(&request.opener)?);
     openers::note_opened(state.pool(), &account, &opener, &shared.env).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Ask your other devices to take your opener into the list.
+///
+/// For a device that was let in without an opener: it made one, and somebody
+/// has to agree on a device that has one at hand. It changes nothing until a
+/// list with the opener comes. The hub keeps one request for each device, the
+/// last, for 7 days. A repeat of it succeeds and changes nothing.
+#[utoipa::path(
+    put, path = "/opener-request", tag = "identity",
+    request_body = NewOpenerRequest,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The hub has the request."),
+        (
+            status = 400,
+            description = "The body, the request or the signature header does not parse: \
+                           `malformed`, `over_limit`, `unknown_version`, \
+                           `unknown_critical_extension`, `unsupported_algorithm`, \
+                           `wrong_structure_type`.",
+            body = Problem, content_type = "application/problem+json",
+        ),
+        (status = 401, description = REFUSED, body = Problem, content_type = "application/problem+json"),
+        (
+            status = 403,
+            description = "`wrong_signer`, `bad_signature`: another key than the caller's device \
+                           signed it. `wrong_account`, `wrong_audience`. `opener_mismatch`: the \
+                           entry names another root key than the account's, so the device makes a \
+                           new one.",
+            body = Problem, content_type = "application/problem+json",
+        ),
+        (
+            status = 409,
+            description = "`opener_in_use`: the opener is in a list already.",
+            body = Problem, content_type = "application/problem+json",
+        ),
+        (status = 410, description = DELETED, body = Problem, content_type = "application/problem+json"),
+        (
+            status = 422,
+            description = "`not_yet_valid`: the request is dated more than 300 seconds ahead. \
+                           `expired`: it is older than 7 days.",
+            body = Problem, content_type = "application/problem+json",
+        ),
+    ),
+)]
+pub(crate) async fn ask(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    signed: SignedRequest,
+) -> Result<StatusCode, Response> {
+    let asks = async || {
+        let new: NewOpenerRequest = json(signed.body())?;
+        let request = SignedOpenerRequest::from_bytes(&envelope(&new.request, "opener request")?)
+            .map_err(|err| Failure::protocol(err, Place::Content, "opener request"))?;
+        let audience = IdentityVerifier::of(&state)?.audience();
+        let caller = signed.caller();
+        opener_requests::put(state.pool(), &caller, &audience, &request, &shared.env).await
+    };
+    asks().await.map_err(refused)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Delete what a device asked.
+///
+/// Any device of the account can, once somebody said no. A device that is new
+/// takes back its own only. Without a request the answer is the same.
+#[utoipa::path(
+    delete, path = "/opener-requests/{device}", tag = "identity",
+    params(("device" = String, Path, description = "The key id of the device that asked, 64 lowercase hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The hub has no request of this device for the account."),
+        (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = REFUSED, body = Problem, content_type = "application/problem+json"),
+        (
+            status = 403,
+            description = "`device_too_new`: the caller's device is new, and another one asked.",
+            body = Problem, content_type = "application/problem+json",
+        ),
+        (status = 410, description = DELETED, body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(crate) async fn drop_request(
+    State(state): State<AppState>,
+    Extension(shared): Extension<Shared>,
+    Path(device): Path<String>,
+    signed: SignedRequest,
+) -> Result<StatusCode, Response> {
+    let drops = async || {
+        let device = text::parse_key_id(&device)
+            .ok_or_else(|| malformed("A device is named by 64 lowercase hex digits."))?;
+        opener_requests::delete(state.pool(), &signed.caller(), &device, &shared.env).await
+    };
+    drops().await.map_err(refused)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

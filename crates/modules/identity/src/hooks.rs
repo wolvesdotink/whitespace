@@ -41,6 +41,9 @@ mod points {
         /// The acceptance step recorded the request's nonce and is about to
         /// commit. It holds the lock on the key.
         RequestAccepted,
+        /// The acceptance step committed, and the request's route is about to
+        /// start. It holds no lock.
+        RequestPassed,
         /// A revocation or sign-out passed its verification and is about
         /// to start the transaction that records it. It holds no lock.
         RevocationVerified,
@@ -50,9 +53,6 @@ mod points {
         /// A backup key passed its verification and is about to be recorded.
         /// It holds no lock.
         BackupKeyVerified,
-        /// A request with a list of openers was accepted and is about to start
-        /// its atomic step. It holds no lock.
-        OpenersAccepted,
         /// A root key change passed its verification and is about to start
         /// its atomic step. It holds no lock.
         ChangeVerified,
