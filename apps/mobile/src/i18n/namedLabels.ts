@@ -75,6 +75,8 @@ export const NAMED_LABELS = {
   openTerms: { label: "collaborations.terms.open", name: "collaborations.terms.openName" },
   /** The button that takes back a yes to a person's own computer, with their name in its name. */
   askAboutNode: { label: "node.askAgain", name: "node.askAgainName" },
+  /** The button that opens a payment's receipt, with the amount and the time in its name. */
+  receipt: { label: "money.receipt.title", name: "money.receipt.name" },
   /** The button that stops a monthly support, with its amount and whom it is for in its name. */
   stopMonthly: { label: "money.monthly.stop", name: "money.monthly.stopName" },
   /** The button that takes the giver's name off a list, with whose list it is in its name. */

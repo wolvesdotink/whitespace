@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useIntl } from "react-intl";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
+import { NAMED_LABELS } from "../i18n/namedLabels";
 import { type LegalText, useLegalText } from "../legal/useLegalText";
 import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
@@ -26,10 +27,15 @@ type Props = {
 export function Receipt(props: Props) {
   const intl = useIntl();
   const [open, setOpen] = useState(false);
+  const { amount, paid_at } = props.payment;
   return (
     <>
       <PillButton
-        label={intl.formatMessage({ id: "money.receipt.title" })}
+        label={intl.formatMessage({ id: NAMED_LABELS.receipt.label })}
+        name={intl.formatMessage(
+          { id: NAMED_LABELS.receipt.name },
+          { amount: euros(intl, amount), date: dateOf(paid_at ?? 0) },
+        )}
         expanded={open}
         onPress={() => setOpen(!open)}
       />

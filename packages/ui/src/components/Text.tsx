@@ -40,8 +40,8 @@ export type TextProps = Omit<
  */
 export const OwnWords = createContext<ReadonlySet<string>>(new Set());
 
-/** From twelve letters on, with four before the hyphen and three after it: a short word goes to the next line whole. */
-const HYPHENS: Record<string, unknown> = { hyphens: "auto", hyphenateLimitChars: "12 4 3" };
+/** From eleven letters on, as "advertising" has, with four before the hyphen and three after it: a short word goes to the next line whole. */
+const HYPHENS: Record<string, unknown> = { hyphens: "auto", hyphenateLimitChars: "11 4 3" };
 
 /**
  * Text in a style from the type scale, in the foreground colour of the

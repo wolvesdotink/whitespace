@@ -483,22 +483,24 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   };
   const publish = () => send(draft.publish(language));
   const tryNow = () => send(draft.tryNow());
+  const add = (picked: readonly PickedPhoto[]) => {
+    const before = draft.getSnapshot().photos.length;
+    const adding = draft.addPhotos(picked);
+    lastPick.current = draft
+      .getSnapshot()
+      .photos.slice(before)
+      .map((photo) => photo.key);
+    const first = lastPick.current[0];
+    if (first !== undefined && before + picked.length >= maxPhotos) {
+      setFocusNext(`${first}:alt`);
+    }
+    return adding;
+  };
   const pick = async (choose: () => Promise<readonly PickedPhoto[]>) => {
     if (picking.current) return;
     picking.current = true;
     try {
-      const picked = await choose();
-      const before = draft.getSnapshot().photos.length;
-      const adding = draft.addPhotos(picked);
-      lastPick.current = draft
-        .getSnapshot()
-        .photos.slice(before)
-        .map((photo) => photo.key);
-      const first = lastPick.current[0];
-      if (first !== undefined && before + picked.length >= maxPhotos) {
-        setFocusNext(`${first}:alt`);
-      }
-      await adding;
+      await add(await choose());
     } finally {
       picking.current = false;
     }
@@ -969,7 +971,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
                     camera={kit.camera}
                     use={part === undefined ? "post" : null}
                     disabled={photos.length >= maxPhotos}
-                    onPhoto={(photo) => void pick(async () => [photo])}
+                    onPhoto={(photo) => void add([photo])}
                     buttonRef={focusRef("camera")}
                   />
                 )}

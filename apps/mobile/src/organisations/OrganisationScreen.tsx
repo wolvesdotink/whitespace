@@ -1,7 +1,9 @@
+import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { isolate } from "../i18n/isolate";
 import { managesPage } from "../members/api";
 import { MemberScreen } from "../members/MemberScreen";
 import { VOICES_OFFERED } from "../members/offered";
+import { MESSAGES_OFFERED } from "../messages/offered";
 import { OrganisationMoney } from "../money/ReceiveScreen";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
@@ -43,6 +45,9 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
             : isPublic(page)
               ? ("organisation.shown" as const)
               : ("organisation.willShow" as const),
+          ...(page.hidden && COLLABORATIONS_OFFERED
+            ? ["organisation.hiddenInRequests" as const]
+            : []),
         ]
           .map((id) => intl.formatMessage({ id }))
           .join(" ")
@@ -71,6 +76,10 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
         {
           label: hidden ? "organisation.show" : "organisation.hide",
           question: hidden ? "organisation.showConfirm" : "organisation.hideConfirm",
+          further: async () =>
+            !hidden && COLLABORATIONS_OFFERED && MESSAGES_OFFERED
+              ? "organisation.hideThreads"
+              : null,
           act: () =>
             change.run(
               () => api.organisations.setHidden(id, !hidden),

@@ -490,7 +490,7 @@ export function StoryWriter({
                   camera={kit.camera}
                   use={part === undefined ? "story" : null}
                   disabled={sending}
-                  onPhoto={(shot) => void pick(() => storyDraft.addPhoto(shot))}
+                  onPhoto={(shot) => void storyDraft.addPhoto(shot)}
                   buttonRef={null}
                 />
               )}

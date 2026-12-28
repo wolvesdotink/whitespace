@@ -300,7 +300,7 @@ it("names the organisation in the list of what somebody gave, on its receipt, un
   await waitFor(() => expect(screen.getAllByRole("link", page)).toHaveLength(2));
   const stop = { name: /^Stop €10\.00 each month for .?Studio North/ };
   expect(screen.getByRole("button", stop)).toBeOnTheScreen();
-  await press(en["money.receipt.title"]);
+  await fireEvent.press(screen.getByRole("button", { name: /^Receipt: / }));
   expect(screen.getByText(new RegExp(`A gift to .?Studio North \\(${ID}\\)`))).toBeOnTheScreen();
   expect(await screen.findByText(/^€10\.00 for .?Studio North/)).toBeOnTheScreen();
 });
