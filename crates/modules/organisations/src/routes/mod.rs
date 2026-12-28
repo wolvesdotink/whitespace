@@ -322,7 +322,7 @@ async fn get_one(
 
 /// Change the name, the description and the links.
 ///
-/// An owner replaces them. Without `links` in the body, the links stay as they
+/// An admin or owner replaces them. Without `links` in the body, the links stay as they
 /// are. A verified organisation stays verified, and its page shows the new
 /// words at once. If neither the words named in `replaces` nor the new ones
 /// stand, nothing changes.

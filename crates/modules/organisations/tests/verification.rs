@@ -622,7 +622,6 @@ async fn only_an_owner_verifies_and_every_input_has_its_rule(pool: PgPool) {
     let org = site.org_of(1).await;
     site.join(&org, 2, 2).await;
     for reply in [
-        site.set_words(2, &org, "Other", "").await,
         site.set_notice(2, &org).await,
         site.set_website(2, &org, "https://example.org").await,
         check(&site, 2, &org).await,

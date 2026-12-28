@@ -413,14 +413,17 @@ describe("making the page public", () => {
     expect(memory.count(`PUT /organisations/${ID}/website`)).toBe(0);
   });
 
-  it("offers an admin only the way to a page that is public", async () => {
+  it("offers an admin the words of a public page and the way to it, and nothing that only owners do", async () => {
     const memory = hubWith("admin", "owner", { legalNotice: NOTICE, website: SITE, verifiedAt: 1 });
     await openOrganisation(memory);
     expect(screen.getByRole("link", { name: en["organisation.seePublicPage"] })).toBeOnTheScreen();
     expect(screen.queryByTestId("legal-notice")).toBeNull();
     expect(screen.queryByTestId("organisation-website")).toBeNull();
-    for (const owners of ["organisation.changeWords", "organisation.delete"] as const)
-      expect(screen.queryByRole("button", { name: en[owners] })).toBeNull();
+    expect(screen.queryByRole("button", { name: en["organisation.delete"] })).toBeNull();
+    await press(en["organisation.changeWords"]);
+    await fireEvent.changeText(screen.getByTestId("organisation-name"), "Studio South");
+    await press(en["organisation.saveWords"]);
+    await waitFor(() => expect(stored(memory)).toMatchObject({ name: "Studio South" }));
   });
 
   it.each<[Role, "pageRemoved" | "pageDown"]>([
