@@ -177,8 +177,8 @@ async fn the_photo_of_a_withheld_or_kept_post_is_shown_to_moderators_alone(pool:
     site.reverse(&site.owner, json!({"case_id": cases[0]}), None)
         .await;
     site.run_outbox().await;
-    let renewal = ws_media::renew_leases(&site.setup.state).await;
-    assert!(renewal.is_ok_and(|report| report.failed == 0));
+    let renewal = ws_media::renew_reversed(&site.setup.state).await;
+    assert!(renewal.is_ok_and(|report| report.renewed == 1));
     assert_eq!(public(&photos[0]).await, StatusCode::OK);
 
     let path = format!("/posts/{}", posts[1]);

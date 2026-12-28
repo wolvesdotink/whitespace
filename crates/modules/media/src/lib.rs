@@ -214,7 +214,10 @@ pub use hosted::{
 };
 pub use keys::{GrantKey, parse_grant_verifying_key};
 pub use known::withheld;
-pub use nodes::{NODE_FETCHES, NodeAccess, NodeFuture, Nodes, check_nodes, renew_node_leases};
+pub use nodes::{
+    NODE_FETCHES, NodeAccess, NodeFuture, Nodes, check_nodes, renew_node_leases,
+    renew_reversed_at_nodes,
+};
 pub use photos::{PHOTO_POLL_SECS, make_next_photo_versions};
 pub use records::{Delister, MediaRecords};
 pub use relay::{RELAY_FETCHES, Relay, write_relayed};
@@ -243,6 +246,10 @@ pub use video::{ScanState, VIDEO_SCAN_POLL_SECS, VIDEO_SCAN_SLOTS, scan_next_vid
 /// a lease is due [`RENEW_MARGIN_SECS`] before half its term remains, and
 /// the shortest term is two days.
 pub const RENEW_INTERVAL_SECS: u64 = 600;
+
+/// How long the binary should wait between two calls of [`renew_reversed`],
+/// and of [`renew_reversed_at_nodes`].
+pub const REVERSAL_POLL_SECS: u64 = 2;
 
 /// The media module.
 #[derive(Default)]
@@ -515,6 +522,7 @@ pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
         directory,
         hosted,
         None,
+        store::Due::ByClock,
         RENEW_BATCH,
         &Env::default(),
     )
@@ -532,4 +540,36 @@ pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
         grants_reclaimed,
         ..report
     })
+}
+
+/// Renews the leases at the hosted provider that the reversal of a removal
+/// gives back, so that it serves the photos, videos and sounds again, and no
+/// other lease. One that fails waits for [`renew_leases`]. The binary calls it
+/// every [`REVERSAL_POLL_SECS`]: the handler that learns of the reversal runs
+/// in `ws-worker`, which can sign no lease. Several processes may call it at
+/// once. Renews nothing while hosted storage is off.
+///
+/// # Errors
+///
+/// A [`RenewError`] if the app has no key directory or the database fails
+/// while it reads the leases.
+pub async fn renew_reversed(state: &AppState) -> Result<RenewReport, RenewError> {
+    let failed = |failure: error::Failure| RenewError(format!("{failure:?}"));
+    let Some(hosted) = state.extension::<HostedMedia>() else {
+        return Ok(RenewReport::default());
+    };
+    let directory = routes::directory(state).map_err(failed)?;
+    let env = Env::default();
+    let due = store::Due::by_reversal(state).map_err(failed)?;
+    store::renew_due(
+        state.pool(),
+        directory,
+        hosted,
+        None,
+        due,
+        RENEW_BATCH,
+        &env,
+    )
+    .await
+    .map_err(failed)
 }

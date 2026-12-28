@@ -33,7 +33,7 @@ use crate::hosted::{Fetched, HostedMedia};
 use crate::keys::GrantKey;
 use crate::store::nodes::{self as store, ConnectedNode, DueNode, Found, Start};
 use crate::store::publish::gather;
-use crate::store::{RENEW_BATCH, RenewReport, renew_due};
+use crate::store::{Due, RENEW_BATCH, RenewReport, renew_due};
 use crate::video::VIDEO_TYPES;
 use crate::{RENEW_INTERVAL_SECS, RenewError, text};
 
@@ -518,19 +518,34 @@ fn not_served() -> Failure {
 ///
 /// A [`RenewError`] if the app has no key directory or the database fails.
 pub async fn renew_node_leases(state: &AppState) -> Result<(), RenewError> {
-    run_renewals(state)
+    run_renewals(state, |_| Ok(Due::ByClock))
         .await
         .map_err(|failure| RenewError(format!("{failure:?}")))
 }
 
-async fn run_renewals(state: &AppState) -> Result<(), Failure> {
+/// What [`renew_reversed`](crate::renew_reversed) does, for the leases at
+/// nodes, in a task of its own, since a slow node would hold up the others.
+///
+/// # Errors
+///
+/// As [`renew_node_leases`].
+pub async fn renew_reversed_at_nodes(state: &AppState) -> Result<(), RenewError> {
+    run_renewals(state, Due::by_reversal)
+        .await
+        .map_err(|failure| RenewError(format!("{failure:?}")))
+}
+
+async fn run_renewals(
+    state: &AppState,
+    which: fn(&AppState) -> Result<Due<'_>, Failure>,
+) -> Result<(), Failure> {
     let (Some(nodes), Some(hosted)) =
         (state.extension::<Nodes>(), state.extension::<HostedMedia>())
     else {
         return Ok(());
     };
     let directory = crate::routes::directory(state)?;
-    let due = store::due_leases(state.pool(), directory).await?;
+    let due = store::due_leases(state.pool(), directory, which(state)?).await?;
     let mut due = due.into_iter().map(|(provider, base_url)| Node {
         nodes: nodes.clone(),
         provider,
@@ -551,6 +566,7 @@ async fn run_renewals(state: &AppState) -> Result<(), Failure> {
                     directory,
                     &hosted,
                     Some(&node),
+                    which(&state)?,
                     RENEW_BATCH,
                     &env,
                 );
@@ -569,7 +585,9 @@ async fn run_renewals(state: &AppState) -> Result<(), Failure> {
 }
 
 fn log_pass(node: &Node, report: &RenewReport) {
-    info!(provider = ?node.provider, ?report, "media: renewed the leases at a node");
+    if *report != RenewReport::default() {
+        info!(provider = ?node.provider, ?report, "media: renewed the leases at a node");
+    }
 }
 
 /// The refusal for a node that did not pass, and whether the attempt counts
