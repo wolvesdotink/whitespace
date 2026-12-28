@@ -292,7 +292,13 @@ async fn the_export_holds_every_own_comment_with_its_state_and_reason(pool: sqlx
 
     let records = site.export(ada.account).await;
     let id = |envelope: &[u8]| comment_id(envelope);
-    let published = site.own(ada.account, &id(&sent[0])).await.body;
+    // The answer for one comment also holds what it takes to verify it.
+    let own = async |envelope: &[u8]| {
+        let mut own = site.own(ada.account, &id(envelope)).await.body;
+        own.as_object_mut().unwrap().remove("directory");
+        own
+    };
+    let published = own(&sent[0]).await;
     let record = |kind: &str, data: Value| json!({"kind": kind, "data": data});
     assert_eq!(
         records,
@@ -308,7 +314,7 @@ async fn the_export_holds_every_own_comment_with_its_state_and_reason(pool: sqlx
                     "received_at": START + 1,
                 })
             ),
-            record("comment", site.own(ada.account, &id(&sent[2])).await.body),
+            record("comment", own(&sent[2]).await),
             record(
                 "deleted_comment",
                 json!({
@@ -317,8 +323,8 @@ async fn the_export_holds_every_own_comment_with_its_state_and_reason(pool: sqlx
                     "received_at": START + 3,
                 })
             ),
-            record("comment", site.own(ada.account, &id(&sent[4])).await.body),
-            record("comment", site.own(ada.account, &id(&rephrased)).await.body),
+            record("comment", own(&sent[4]).await),
+            record("comment", own(&rephrased).await),
         ]
     );
     // What the records say, not only that they match the routes.

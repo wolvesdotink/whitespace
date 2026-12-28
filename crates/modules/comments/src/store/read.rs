@@ -36,6 +36,8 @@ pub(crate) struct Page {
     /// The first comment after the page that the hub may serve, if the
     /// list goes on.
     pub(crate) following: Option<Shown>,
+    /// The position after which the next page goes on, if the list does.
+    pub(crate) next: Option<u64>,
     /// The comment the post's author pinned, on the first page of the
     /// published ones, wherever it stands in the list.
     pub(crate) pinned: Option<Shown>,
@@ -238,8 +240,8 @@ macro_rules! page_query {
 /// The largest batch a page reads at once.
 const MAX_BATCH: i64 = 400;
 
-/// After how many comments a list ends for a reader without a pass.
-const MAX_STRANGER_ROWS: i64 = 1000;
+/// After how many comments a page ends, however few of them it holds.
+const MAX_ROWS: i64 = 1000;
 
 type ShownRow = (
     Vec<u8>,
@@ -362,9 +364,10 @@ pub(crate) enum Listed {
 /// A page reads on past comments it may not serve until it holds `limit`
 /// comments and the one after them, or the comments end. So an answer
 /// with a withheld comment equals the answer with that comment deleted,
-/// and a cursor never names a comment the hub did not serve. For a reader
-/// without a pass the comments end after [`MAX_STRANGER_ROWS`], so writers
-/// who keep theirs cannot make one request read them all.
+/// and a cursor names a comment that the page holds. After [`MAX_ROWS`] comments
+/// it ends, so that no request reads them all where thousands may not be
+/// served: the page then can be short or empty, and its cursor holds the
+/// position it came to.
 pub(crate) async fn page(
     pool: &PgPool,
     with: &Readers<'_>,
@@ -458,7 +461,7 @@ pub(crate) async fn page(
     let mut batch = i64::from(limit).saturating_add(1);
     let mut read = 0_i64;
     let mut kept: Vec<Shown> = Vec::with_capacity(take.saturating_add(1));
-    loop {
+    let stopped = loop {
         let rows: Vec<ShownRow> = sqlx::query_as(query)
             .bind(&post_id.to_bytes()[..])
             .bind(above)
@@ -467,18 +470,20 @@ pub(crate) async fn page(
             .fetch_all(&mut *tx)
             .await?;
         read = read.saturating_add(batch);
-        let ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch
-            || (read >= MAX_STRANGER_ROWS && !reader.is_signed_in());
+        let ended = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
         let rows: Vec<Shown> = rows.into_iter().map(shown).collect::<Result<_, _>>()?;
         if let Some(last) = rows.last() {
             above = text::u64_to_db(last.position)?;
         }
         kept.extend(servable(&mut tx, directory, hub, standing, reader, rows).await?);
         if kept.len() > take || ended {
-            break;
+            break None;
+        }
+        if read >= MAX_ROWS {
+            break Some(text::u64_from_db(above)?);
         }
         batch = batch.saturating_mul(2).min(MAX_BATCH);
-    }
+    };
     tx.commit().await?;
     let following = if kept.len() > take {
         kept.truncate(take.saturating_add(1));
@@ -486,7 +491,9 @@ pub(crate) async fn page(
     } else {
         None
     };
+    let last = following.as_ref().and(kept.last());
     Ok(Some(Page {
+        next: last.map(|last| last.position).or(stopped),
         comments: kept,
         following,
         pinned: pinned.pop(),

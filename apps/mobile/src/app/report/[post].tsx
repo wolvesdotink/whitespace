@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from "expo-router";
 import { ReportScreen } from "../../report/ReportScreen";
-import type { Subject } from "../../report/report";
+import { keptReport, type Subject } from "../../report/report";
 import { useAccountApi } from "../../session/SessionProvider";
 
 /**
@@ -19,6 +19,11 @@ export default function ReportRoute() {
   const subject: Subject =
     comment === undefined ? { kind: "post", post } : { kind: "comment", post, comment };
   return (
-    <ReportScreen key={`${api.account}/${post}:${comment ?? ""}`} api={api} subject={subject} />
+    <ReportScreen
+      key={`${api.account}/${post}:${comment ?? ""}`}
+      api={api}
+      subject={subject}
+      kept={keptReport(api, `post:${post}:${comment ?? ""}`)}
+    />
   );
 }

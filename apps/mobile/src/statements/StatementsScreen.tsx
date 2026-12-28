@@ -241,6 +241,7 @@ function StatementPanel({
           storesFor(api).announcer.say("complaint.received");
         }}
         text={text.complaint}
+        kept={storesFor(api).kept.text(`complaint:${entry.id}`)}
       />
       {text.redress.map((line) => (
         <Text key={line.id}>{say(intl, line)}</Text>

@@ -11,7 +11,7 @@ import { CATEGORIES, isCategory, type Subject } from "../report/report";
 import type { AccountApi } from "../session/controller";
 import { bylinesOf, storesFor } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
-import { Complaint } from "../statements/Complaint";
+import { Complaint, type KeptText } from "../statements/Complaint";
 import { DecisionsPage, type DecisionsWords, say } from "../statements/DecisionsPage";
 import type { Lodge, LodgedComplaint } from "../statements/lodgeComplaint";
 import { dateOf } from "../statements/sentences";
@@ -58,7 +58,7 @@ const HEADINGS: Readonly<Record<Subject["kind"], MessageId>> = {
  * where it stands and, once decided, the redress.
  */
 export function ReportsScreen({ api, organisation }: { api: AccountApi; organisation?: string }) {
-  const { reports, announcer } = storesFor(api);
+  const { reports, reportComplaints, announcer } = storesFor(api);
   const [list] = useState(() =>
     organisation === undefined
       ? reports
@@ -77,6 +77,11 @@ export function ReportsScreen({ api, organisation }: { api: AccountApi; organisa
           lodge={(explanation) =>
             api.lodgeComplaint({ report_id: entry.id }, explanation, organisation)
           }
+          kept={{
+            read: () => reportComplaints.get(entry.id) ?? "",
+            write: (text) => reportComplaints.set(entry.id, text),
+            note: "report.stays",
+          }}
           onLodged={(complaint) => {
             list.update(entry.id, (current) => withComplaint(current, complaint));
             announcer.say("complaint.received");
@@ -98,6 +103,7 @@ export function ReportPanel({
   voice = false,
   lodge,
   onLodged,
+  kept,
 }: {
   entry: ReportEntry;
   /** Whether an organisation reported it, for which the reader acts. */
@@ -105,6 +111,8 @@ export function ReportPanel({
   lodge: Lodge;
   /** Puts the confirmed complaint where the page keeps the report. */
   onLodged: (complaint: LodgedComplaint) => void;
+  /** Where the text of a complaint waits, if somebody is signed in. */
+  kept?: KeptText;
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
@@ -160,6 +168,7 @@ export function ReportPanel({
             )}
             onLodged={onLodged}
             text={text.complaint}
+            {...(kept && { kept })}
           />
           {text.redress.map((line) => (
             <Text key={line.id}>{say(intl, line)}</Text>

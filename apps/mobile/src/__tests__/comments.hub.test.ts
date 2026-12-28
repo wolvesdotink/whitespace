@@ -18,10 +18,15 @@ afterAll(async () => {
 /** A signed-in session against a hub whose reviewer gives `verdict`, and a comment it sent on its own post. */
 async function commented(verdict: "pass" | "rephrase", fetch: FetchFunction = nodeFetch) {
   const hub = await startHub({ env: { WS_TEST_HUB_REVIEWER: verdict } });
-  const controller = new SessionController(
-    environmentFor(newDevice(), { fetch, hubRootKey: hub.rootKey, baseUrl: hub.url }),
-  );
-  await controller.start();
+  const device = newDevice();
+  const start = async () => {
+    const controller = new SessionController(
+      environmentFor(device, { fetch, hubRootKey: hub.rootKey, baseUrl: hub.url }),
+    );
+    await controller.start();
+    return controller;
+  };
+  const controller = await start();
   await controller.create();
   const state = controller.getState();
   if (state.status !== "signed_in") throw new Error(state.status);
@@ -33,7 +38,7 @@ async function commented(verdict: "pass" | "rephrase", fetch: FetchFunction = no
   expect(await api.sendComment(signed.comment)).toEqual({ ok: true, value: "waiting" });
   // A lost answer: the same signed bytes name the same comment.
   expect(await api.sendComment(signed.comment)).toMatchObject({ ok: true });
-  return { api, postId, comment: signed.comment, signal };
+  return { api, postId, comment: signed.comment, signal, start };
 }
 
 it("verifies the account's own comment with the root key it holds, without asking the hub for it", async () => {
@@ -42,7 +47,7 @@ it("verifies the account's own comment with the root key it holds, without askin
     paths.push(new URL(input).pathname);
     return nodeFetch(input, init);
   };
-  const { api, postId, comment, signal } = await commented("pass", recording);
+  const { api, postId, comment, signal, start } = await commented("pass", recording);
 
   let tries = 0;
   while (true) {
@@ -63,6 +68,10 @@ it("verifies the account's own comment with the root key it holds, without askin
   const { commentIdText: id } = comment;
   const published = { ok: true, value: { id, text: "Answering myself." } };
   expect(await api.readPublishedComment(id, signal)).toEqual(published);
+  // Also where the hub's directory signs with a key this app has not seen yet, as after its start.
+  const again = (await start()).getState();
+  if (again.status !== "signed_in") throw new Error(again.status);
+  expect(await again.api.readPublishedComment(id, signal)).toEqual(published);
   expect(paths.filter((path) => path.endsWith("/root-key"))).toEqual([]);
   expect(await api.deleteComment(id)).toEqual({ ok: true, value: null });
   expect(await api.readPublishedComment(id, signal)).toEqual({ ok: true, value: null });

@@ -14,6 +14,7 @@ import { type NotificationEntry, readNotificationsPage } from "../notifications/
 import { NewNotifications } from "../notifications/seen";
 import type { OrganisationEntry } from "../organisations/api";
 import { PushStore } from "../push/push";
+import type { ReportDraft } from "../report/report";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
 import type {
   AccountApi,
@@ -116,6 +117,13 @@ export type AccountStores = {
   readonly seen: SeenStore;
   /** What a phone keeps of the words not sent, and what the last run did not finish. */
   readonly kept: KeptWords;
+  /**
+   * What the person wrote in a report and did not send, by what it is about,
+   * and in a complaint about one, by the report's id. It speaks of somebody
+   * else, so it stays in memory, on a phone too.
+   */
+  readonly reportDrafts: Map<string, ReportDraft>;
+  readonly reportComplaints: Map<string, string>;
   readonly draft: DraftStore;
   /** The drafts for parts of a collaboration that the account writes. */
   readonly partDrafts: PartDrafts<Draft, DraftStore>;
@@ -325,6 +333,8 @@ export function storesFor(api: AccountApi): AccountStores {
     storyLikes: new LikeStore(likedStories, announcer),
     seen: new SeenStore(api),
     kept,
+    reportDrafts: new Map(),
+    reportComplaints: new Map(),
     draft,
     partDrafts,
     partStories,

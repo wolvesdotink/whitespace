@@ -5285,6 +5285,26 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "`hub_key_unusable`: the directory cannot serve with its current configuration or key. `busy`: it reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -46226,6 +46246,17 @@
           "comment_id": {
             "type": "string",
             "description": "The comment id, 66 lowercase hex digits."
+          },
+          "directory": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CommentDirectory",
+                "description": "The directory answers for its signing key (section 9.1 of\ndocs/protocol/comments.md), in the answer for one comment."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "post_id": {
             "type": "string",

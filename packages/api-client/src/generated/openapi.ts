@@ -12588,6 +12588,7 @@ export interface components {
             comment: string;
             /** @description The comment id, 66 lowercase hex digits. */
             comment_id: string;
+            directory?: components["schemas"]["CommentDirectory"] | null;
             /** @description The post the comment answers, 66 lowercase hex digits. */
             post_id: string;
             /**
@@ -18822,6 +18823,17 @@ export interface operations {
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key. `busy`: it reached its work limit. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

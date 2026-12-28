@@ -6,8 +6,9 @@
 import type { components } from "@whitespace/api-client";
 import type { MessageId } from "@whitespace/i18n";
 import { complaintRoomOf } from "../compose/rules";
-import type { NewReport, Outcome, ReportReceipt } from "../session/controller";
+import type { AccountApi, NewReport, Outcome, ReportReceipt } from "../session/controller";
 import type { Problem, ReportField } from "../session/problems";
+import { storesFor } from "../state/accountStores";
 
 export type Category = components["schemas"]["ReportCategory"];
 export type Ground = components["schemas"]["Ground"];
@@ -133,7 +134,7 @@ export const categoriesFor = ({ kind }: Subject): readonly Category[] =>
     ? CATEGORY_ORDER
     : CATEGORY_ORDER.filter((category) => category !== "unlabelled_ad");
 
-/** What the person entered, as typed. It lives in the form's memory only. */
+/** What the person entered, as typed. It lives in memory only. */
 export type ReportDraft = {
   readonly category: Category | null;
   readonly ground: Ground | null;
@@ -152,6 +153,29 @@ export const EMPTY_DRAFT: ReportDraft = {
   name: "",
   email: "",
 };
+
+export type KeptReport = {
+  readonly read: () => ReportDraft | undefined;
+  readonly write: (draft: ReportDraft) => void;
+};
+
+/**
+ * Where the report of what `name` says waits until the person comes back.
+ * They tick good faith again, for words they may not have looked at since.
+ */
+export function keptReport(api: AccountApi, name: string): KeptReport {
+  const { reportDrafts } = storesFor(api);
+  return {
+    read: () => {
+      const draft = reportDrafts.get(name);
+      return draft && { ...draft, goodFaith: false };
+    },
+    write: (draft) => {
+      if (draft === EMPTY_DRAFT) reportDrafts.delete(name);
+      else reportDrafts.set(name, draft);
+    },
+  };
+}
 
 /**
  * `draft` after the person changed `patch`. The statement of good faith

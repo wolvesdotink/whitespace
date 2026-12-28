@@ -2136,6 +2136,7 @@
   "report.email": "Your email address",
   "report.emailHint": "One address with an @, up to 254 characters.",
   "report.memory": "What you enter here is kept only while this page is open. Nothing of it is stored on this device.",
+  "report.stays": "What you enter here stays when you leave this page, until you send it, sign out, or close or reload the app. Nothing of it is stored on this device.",
   "report.missing.category": "Choose what is wrong with it to send the report.",
   "report.missing.messages": "Choose the messages you want to report, to send the report.",
   "report.missing.ground": "Choose the law or the guidelines to send the report.",

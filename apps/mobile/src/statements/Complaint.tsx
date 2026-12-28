@@ -1,3 +1,4 @@
+import type { MessageId } from "@whitespace/i18n";
 import { PillButton, Text, TextField, useTheme } from "@whitespace/ui";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -5,7 +6,7 @@ import { View } from "react-native";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COMPLAINT_MAX, complaintRoomOf } from "../compose/rules";
-import { useFormGuard } from "../compose/UnloadGuard";
+import { useFormGuard, useUnloadGuard } from "../compose/UnloadGuard";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { mayHaveArrived, messageOf, type Problem } from "../session/problems";
 import { say, UNKNOWN_LANGUAGE } from "./DecisionsPage";
@@ -25,15 +26,23 @@ type Form =
   /** The hub takes no complaint about this decision from this person. */
   | { readonly kind: "gone" };
 
+/** Where the text waits for the person to come back to the page. */
+export type KeptText = {
+  readonly read: () => string;
+  readonly write: (text: string) => void;
+  /** What the form says about how long it waits. */
+  readonly note?: MessageId;
+};
+
 /** Where focus goes once the form's state changed. */
 type Landing = "button" | "field" | "send" | "sentence" | "gone";
 
 /**
  * Where the complaint to the platform stands, and, while the person can
- * lodge one, the button that opens the form in place under it. The text
- * lives here, in memory, while the page is open: closing the form keeps
- * it, and leaving the page drops it, as the form says before anything is
- * sent.
+ * lodge one, the button that opens the form in place under it. Closing the
+ * form keeps the text. With `kept` so does leaving the page, and the form is
+ * open when the person comes back. Without it the text goes with the page, as
+ * the form says before anything is sent.
  */
 export function Complaint({
   lodge,
@@ -41,6 +50,7 @@ export function Complaint({
   name,
   onLodged,
   text: said,
+  kept,
 }: {
   lodge: Lodge;
   complaint: ComplaintState;
@@ -53,11 +63,18 @@ export function Complaint({
   onLodged: (complaint: LodgedComplaint) => void;
   /** Where the complaint stands in words, or null for a state without words. */
   text: ComplaintText | null;
+  kept?: KeptText;
 }) {
   const intl = useIntl();
   const theme = useTheme();
-  const [text, setText] = useState("");
-  const [form, setForm] = useState<Form>({ kind: "closed" });
+  const [text, setTyped] = useState(() => kept?.read() ?? "");
+  const setText = (next: string) => {
+    setTyped(next);
+    kept?.write(next);
+  };
+  const [form, setForm] = useState<Form>(
+    text === "" ? { kind: "closed" } : { kind: "open", problem: null },
+  );
   const views = useRef<Partial<Record<Landing, FocusTarget | null>>>({});
   const keep = (target: Landing) => (view: FocusTarget | null) => {
     views.current[target] = view;
@@ -99,6 +116,10 @@ export function Complaint({
   };
 
   const possible = complaint.state === "possible";
+  useEffect(() => {
+    // Lodged on another device, or decided: nobody can send this text any more.
+    if (!possible) kept?.write("");
+  }, [possible, kept]);
   return (
     <>
       {said !== null && (
@@ -156,6 +177,8 @@ export function Complaint({
           onCancel={() => move("button", { kind: "closed" })}
           keep={keep}
           gap={theme.space.sm}
+          stays={kept !== undefined}
+          note={kept === undefined ? "complaint.memory" : kept.note}
         />
       )}
     </>
@@ -170,6 +193,8 @@ function ComplaintForm({
   onCancel,
   keep,
   gap,
+  stays,
+  note,
 }: {
   form: Extract<Form, { kind: "open" | "sending" }>;
   text: string;
@@ -178,9 +203,13 @@ function ComplaintForm({
   onCancel: () => void;
   keep: (target: Landing) => (view: FocusTarget | null) => void;
   gap: number;
+  stays: boolean;
+  note: MessageId | undefined;
 }) {
   const intl = useIntl();
-  useFormGuard(text.trim() !== "");
+  const typed = text.trim() !== "";
+  useUnloadGuard(typed);
+  useFormGuard(typed && !stays);
   const sending = form.kind === "sending";
   const problem = form.kind === "open" ? form.problem : null;
   const lost = problem !== null && mayHaveArrived(problem);
@@ -215,9 +244,11 @@ function ComplaintForm({
         <ProblemNotice problem={problem} testID="complaint-problem" />
       )}
       {lost && <Text>{intl.formatMessage({ id: "complaint.lost" })}</Text>}
-      <Text variant="caption" tone="muted">
-        {intl.formatMessage({ id: "complaint.memory" })}
-      </Text>
+      {note !== undefined && (
+        <Text variant="caption" tone="muted">
+          {intl.formatMessage({ id: note })}
+        </Text>
+      )}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap }}>
         <PillButton
           ref={keep("send")}

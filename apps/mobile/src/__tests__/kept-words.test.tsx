@@ -10,11 +10,13 @@ import { Activity } from "react";
 import { Text } from "react-native";
 import { type CommentMode, useCommentMode } from "../comments/CommentWriter";
 import { AccountNotices } from "../devices/AccountNotices";
+import { ReportsScreen } from "../reports/ReportsScreen";
 import type { AccountApi } from "../session/controller";
 import type { SessionEnvironment } from "../session/environment-types";
 import { SessionEnvironmentContext, SessionProvider, useSession } from "../session/SessionProvider";
 import { endStores, storesFor } from "../state/accountStores";
 import { storedWords } from "../state/keptWords";
+import { StatementsScreen } from "../statements/StatementsScreen";
 import { P, press, renderComments, world, write } from "../testing/comments";
 import { fakeHub } from "../testing/fakeHub";
 import { flush } from "../testing/manualClock";
@@ -27,12 +29,12 @@ import { environmentFor, newDevice, startedController } from "../testing/session
 const en = MESSAGES.en;
 
 /** A run of the app on what the run with the storage `before` left on the phone when it ended. */
-function start(before = memoryStorage()) {
+function start(before = memoryStorage(), more: Parameters<typeof memoryApi>[0] = {}) {
   const KEY = "whitespace.unsentWords";
   const storage = memoryStorage();
   storage.setItem(KEY, before.getItem(KEY) ?? "null");
   const kept = storedWords(storage).of(OWN);
-  const memory = memoryApi(world(), { kept, photos: memoryPhotos().kit });
+  const memory = memoryApi({ ...world(), ...more }, { kept, photos: memoryPhotos().kit });
   return { memory, storage, ...storesFor(memory.api) };
 }
 
@@ -179,6 +181,47 @@ it("keeps a comment under its post until it is sent", async () => {
   expect(start(last.storage).kept.read(`comment:${P}`)).toMatchObject(kept);
   await press(en["comments.send"]);
   expect(start(last.storage).kept.read(`comment:${P}`)).toMatchObject({ text: "" });
+});
+
+it("keeps a complaint for the next start, and one about a report, which speaks of somebody else, for this one alone", async () => {
+  const complaint = { state: "possible" } as const;
+  const decision = { decided_at: 1, automated: false, ground: "guideline", complaint } as const;
+  const more: Parameters<typeof start>[1] = {
+    statements: [
+      {
+        ...{ ...decision, case_id: "9".repeat(32), outcome: "removed", rule: "hate", law: null },
+        ...{ reach: "platform", ends_at: null, started_by: "report", media_delisted: false },
+        ...{ content: { kind: "post", author: OWN, post_id: P }, explanation: "Hateful." },
+      },
+    ],
+    reports: [
+      {
+        ...{ report_id: "3".repeat(32), received_at: 1, category: "hate", post_id: P },
+        decision: { ...decision, outcome: "no_action" },
+      },
+    ],
+  };
+  const first = start(undefined, more);
+  const open = async (run: typeof first, page: "statements" | "reports") => {
+    const Page = page === "statements" ? StatementsScreen : ReportsScreen;
+    await renderScreens(run.memory.api, { index: () => <Page api={run.memory.api} /> });
+    await screen.findByTestId("statement-complaint");
+    return screen.queryByLabelText(en["complaint.label"]);
+  };
+  for (const page of ["statements", "reports"] as const) {
+    expect(await open(first, page)).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: /^Complain about/ }));
+    await fireEvent.changeText(screen.getByLabelText(en["complaint.label"]), `Of ${page}`);
+    expect(await open(first, page)).toHaveProp("value", `Of ${page}`);
+  }
+  await turn("background");
+  const next = start(first.storage, more);
+  expect(await open(next, "reports")).toBeNull();
+  expect(await open(next, "statements")).toHaveProp("value", "Of statements");
+  await press(en["complaint.send"]);
+  expect(next.memory.complaints).toMatchObject([{ explanation: "Of statements" }]);
+  await turn("background");
+  expect(await open(start(next.storage, more), "statements")).toBeNull();
 });
 
 type Screens = {
