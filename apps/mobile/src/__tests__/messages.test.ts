@@ -111,6 +111,36 @@ describe("message files", () => {
     expect(wrong).toEqual([]);
   });
 
+  it("calls the platform by its name, never a hub, in every text of the app", () => {
+    const wrong = Object.entries(MESSAGES).flatMap(([locale, messages]) =>
+      Object.entries(messages)
+        .filter(([, text]) => /\bhub\b/i.test(text))
+        .map(([id]) => `${locale} ${id}`),
+    );
+    expect(wrong).toEqual([]);
+  });
+
+  // They say what becomes of what a person published, so whoever published a
+  // video must not read of photos alone.
+  it("names videos beside photos wherever it says who can still open or keep them", () => {
+    const wrong = Object.entries(MESSAGES).flatMap(([locale, messages]) =>
+      (
+        [
+          ...(["readers.limitPhoto", "statements.mediaKept", "postMenu.confirm"] as const),
+          ...(["stories.deleteConfirm", "highlights.takeOffConfirm"] as const),
+          ...(["deleteAccount.goesData", "deleteAccount.goesMedia"] as const),
+          ...(["exportData.body", "exportData.leavesOut"] as const),
+          ...(["exportData.voice.body", "exportData.voice.leavesOut"] as const),
+          ...(["footprint.explain", "footprint.voice.explain"] as const),
+          ...(["footprint.storageNote", "footprint.voice.storageNote"] as const),
+        ] as const
+      )
+        .filter((id) => !/(ph|f)oto[^{}]*video/i.test(messages[id].replace(/other {.*/s, "")))
+        .map((id) => `${locale} ${id}`),
+    );
+    expect(wrong).toEqual([]);
+  });
+
   const locales = Object.entries(apps).flatMap(([app, files]) =>
     Object.entries(files).map(([locale, messages]) => ({
       app,

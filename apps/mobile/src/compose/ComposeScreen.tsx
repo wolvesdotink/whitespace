@@ -369,7 +369,9 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
       : unplaced.some(({ problem }) => problem === null)
         ? "area.placing"
         : nothing
-          ? "compose.blocked.empty"
+          ? api.recordings === undefined
+            ? "compose.blocked.empty"
+            : "compose.blocked.emptyAny"
           : making
             ? "compose.blocked.making"
             : copying

@@ -260,12 +260,16 @@ test.describe("in German", () => {
     // The profile step offers the account screen before there is a profile.
     await page.getByRole("button", { name: text("account.title", undefined, de) }).click();
     await expect(page.getByTestId("account")).toBeVisible();
+    // The page of the devices, where the words are replaced, comes with the profile.
+    await expect(page.getByText(text("account.phraseKept", undefined, de))).toBeVisible();
+    await expect(page.getByText(text("account.phraseSeen", undefined, de))).toHaveCount(0);
     await expectNoHorizontalOverflow(page, "account in German");
     await shoot(page, "account in German");
     await page.getByRole("button", { name: text("common.back", undefined, de) }).click();
     await chooseProfile(page, profile, de);
     await openProfile(page, de);
     await page.getByRole("button", { name: text("ownProfile.account", undefined, de) }).click();
+    await expect(page.getByText(text("account.phraseSeen", undefined, de))).toBeVisible();
 
     await page.getByRole("button", { name: text("account.export", undefined, de) }).click();
     await expect(page.getByTestId("export-data")).toBeVisible();

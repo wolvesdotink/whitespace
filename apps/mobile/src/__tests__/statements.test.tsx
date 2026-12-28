@@ -262,7 +262,7 @@ describe("the sentences of a statement", () => {
     expect(say(text.facts)).toEqual([
       en["statements.startedByReport"],
       "A person decided. No automated means were used, neither to find the story nor to decide.",
-      "If it had a photo, only moderators can see it while the story is removed, unless another post or story still shows the same photo.",
+      "If it had a photo or a video, only moderators can see it while the story is removed, unless another post or story still shows the same one.",
       en["statements.storyNotShown"],
     ]);
     expect(text.complete).toBe(true);
