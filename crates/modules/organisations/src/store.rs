@@ -22,8 +22,8 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
     AccountStanding, Caller, Event, LegalNotice, LookupError, MemberChanged, OrganisationAccounts,
-    OrganisationDeleted, OwnerLeft, Page, Position, begin_read_as, begin_write, begin_write_as,
-    hex, publish, publish_all,
+    OrganisationDeleted, OrganisationRoleChanged, OwnerLeft, Page, Position, begin_read_as,
+    begin_write, begin_write_as, hex, publish, publish_all,
 };
 use ws_protocol::AccountId;
 
@@ -569,6 +569,19 @@ pub(crate) async fn tell_role_lowered(
     tell_member_changed(tx, org, account).await
 }
 
+/// Publishes that `account` has another role in `org`, which it did not choose.
+pub(crate) async fn tell_role_changed(
+    tx: &mut Transaction<'_, Postgres>,
+    org: &[u8; 16],
+    account: &[u8],
+) -> Result<(), Failure> {
+    let changed = OrganisationRoleChanged {
+        organisation: hex(org),
+        account: hex(account),
+    };
+    tell(tx, &changed).await
+}
+
 /// Publishes that `account` holds less in `org`, or hides that it belongs to it.
 pub(crate) async fn tell_member_changed(
     tx: &mut Transaction<'_, Postgres>,
@@ -700,23 +713,25 @@ pub(crate) async fn erase(
         .await?;
         let mut closing = Vec::new();
         for org in &ownerless {
-            let promoted = sqlx::query(
+            let promoted: Option<[u8; 16]> = sqlx::query_scalar(
                 "UPDATE organisations.members SET role = $2
                  WHERE organisation = $1 AND account = (
                      SELECT account FROM organisations.members
                      WHERE organisation = $1 AND role = $3
                      ORDER BY joined_at, account
-                     LIMIT 1)",
+                     LIMIT 1)
+                 RETURNING account",
             )
             .bind(&org[..])
             .bind(ROLE_OWNER)
             .bind(ROLE_ADMIN)
-            .execute(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await?;
-            if promoted.rows_affected() == 0 {
+            let Some(promoted) = promoted else {
                 closing.push(*org);
                 continue;
-            }
+            };
+            tell_role_changed(&mut tx, org, &promoted).await?;
             for sql in [
                 "DELETE FROM organisations.verified_websites WHERE organisation = $1",
                 "UPDATE organisations.organisations

@@ -75,6 +75,11 @@
 //! another organisation has it now, from [`ws_core::WebsiteTaken`].
 //! [`About::OrganisationDeleted`] says that an organisation the account was a
 //! member of is gone, from [`ws_core::OrganisationDeleted`].
+//! [`About::OrganisationRoleChanged`] says that somebody else changed the
+//! account's role in an organisation, from [`ws_core::OrganisationRoleChanged`].
+//! [`About::ProjectRoleChanged`], [`About::ProjectPassedOn`] and
+//! [`About::ProjectArchived`] say the same of a project, that it has another
+//! owner and that it is archived, from [`ws_core::ProjectChanged`].
 //! [`About::PostOffOrganisation`], [`About::PostOffProject`] and
 //! [`About::StoryOffProject`] say that somebody else took a post or story of the
 //! account off a page, from [`ws_core::TakenOffPage`].
@@ -147,11 +152,12 @@ use ws_core::{
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, DataGiven, Followed,
     FormerOwnerLogin, KeyShared, MarkedAsAd, MessagesWarned, Migration, Module,
     MonthlySupportChanged, OrganisationDeleted, OrganisationKeyChanged, OrganisationRemoved,
-    PartLive, PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved,
-    PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectNamed, ProjectPartExpected,
-    ProjectPlaceOffered, ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, ShareOffered,
-    StoryEnded, StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
-    SuspensionEnded, TakenOffPage, Task, WebsiteTaken, WebsiteUnproven,
+    OrganisationRoleChanged, PartLive, PayoutFailed, PictureRemoved, PostAreaRemoved,
+    PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectChanged,
+    ProjectNamed, ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved, RemovalFell,
+    ReportDecided, RequestRemoved, ShareOffered, StoryEnded, StoryMentionChanged, StoryRemoved,
+    Subscription, SupportReceived, SupportWentBack, SuspensionEnded, TakenOffPage, Task,
+    WebsiteTaken, WebsiteUnproven,
 };
 
 pub use messages::{MessageChoice, MessageTargets};
@@ -419,6 +425,11 @@ impl Module for Notifications {
                 "a part that was published",
                 include_str!("../migrations/0051_part_live.sql"),
             ),
+            Migration::new(
+                52,
+                "a role that changed, and a project that was passed on or archived",
+                include_str!("../migrations/0052_roles_and_ends.sql"),
+            ),
         ]
     }
 
@@ -454,6 +465,8 @@ impl Module for Notifications {
             events::notify::<ProjectPlaceOffered>("notify_project_place"),
             events::notify::<ProjectNamed>("notify_project_named"),
             events::notify::<ProjectAnnounced>("notify_project_announced"),
+            events::notify::<ProjectChanged>("notify_project_changed"),
+            events::notify::<OrganisationRoleChanged>("notify_organisation_role"),
             events::notify::<ProjectPartExpected>("notify_project_part_expected"),
             events::notify::<SupportReceived>("notify_support_received"),
             events::notify::<SupportWentBack>("notify_support_went_back"),

@@ -4,6 +4,7 @@
 
 import type { MessageId } from "@whitespace/i18n";
 import type { Href } from "expo-router";
+import type { IntlShape } from "react-intl";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import {
   partsPath,
@@ -13,6 +14,7 @@ import {
   threadHref,
 } from "../collaborations/routes";
 import { OWN_COLLECTIONS_PATH, organisationCollectionsHref } from "../collections/routes";
+import type { RoleWords } from "../members/roles";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import {
   GIVEN_PATH,
@@ -23,6 +25,8 @@ import {
   RECEIVE_PATH,
   RECEIVED_PATH,
 } from "../money/routes";
+import { ROLES as ORGANISATION_ROLES } from "../organisations/api";
+import { ROLE_WORDS as ORGANISATION_ROLE_WORDS } from "../organisations/roles";
 import {
   ORGANISATIONS_PATH,
   organisationDecisionsHref,
@@ -34,6 +38,8 @@ import {
   organisationReportsHref,
 } from "../organisations/routes";
 import { commentsHref, postPagesHref, storiesHref } from "../people/routes";
+import { ROLES as PROJECT_ROLES } from "../projects/api";
+import { ROLE_WORDS as PROJECT_ROLE_WORDS } from "../projects/roles";
 import { PROJECTS_PATH, projectHref } from "../projects/routes";
 import type { AccountApi, Notification, Outcome, Post } from "../session/controller";
 import { type Byline, inBatches } from "../state/accountStores";
@@ -167,11 +173,24 @@ async function readComplaints(
   return said;
 }
 
+type SaidRole = (intl: IntlShape) => { readonly name: string; readonly means: string };
+
+/** Reads a role by the words of its module, or `null` for one this version does not know. */
+const roleOf =
+  <R extends string>(roles: readonly R[], words: RoleWords<R>) =>
+  (value: unknown): SaidRole | null => {
+    const role = roles.find((known) => known === value);
+    if (role === undefined) return null;
+    return (intl) => ({ name: words.name(role, intl), means: words.means(role, intl) });
+  };
+
 /** What an entry says, by message id, and where its links lead. */
 type EntryWords = {
   readonly sentence: MessageId;
   /** The day the sentence names, in seconds since the Unix epoch. */
   readonly since?: number;
+  /** The role the sentence names, and what it allows. */
+  readonly role?: SaidRole;
   readonly links: ReadonlyArray<{ readonly label: MessageId; readonly href: Href }>;
 };
 
@@ -180,13 +199,15 @@ type EntryWords = {
  * and one id, or those of which `id` names the one for the links. A link that
  * needs the id gets it, with the reader's account, or for a person with the member that
  * `organisation` names in its place.
- * `since` names the member that holds the day of the sentence.
+ * `since` names the member that holds the day of the sentence, and `role` reads
+ * the member of that name.
  */
 type KindWords = {
   readonly members: ReadonlySet<string>;
   readonly id?: string;
   readonly organisation?: string;
   readonly since?: string;
+  readonly role?: (value: unknown) => SaidRole | null;
   readonly sentence: MessageId;
   readonly links: KindLinks;
   /** What it says of an organisation, whose id its links get for the reader's. Without it, no organisation gets the kind. */
@@ -706,6 +727,16 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
     },
   ],
   [
+    "organisation_role_changed",
+    {
+      members: new Set(["kind", "organisation", "role"]),
+      id: "organisation",
+      role: roleOf(ORGANISATION_ROLES, ORGANISATION_ROLE_WORDS),
+      sentence: "notifications.organisationRoleChanged",
+      links: [{ label: "notifications.openOrganisation", href: (id) => organisationHref(id) }],
+    },
+  ],
+  [
     "key_shared",
     {
       members: new Set(["kind", "organisation"]),
@@ -823,6 +854,35 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
     },
   ],
   [
+    "project_role_changed",
+    {
+      members: new Set(["kind", "project", "role"]),
+      id: "project",
+      role: roleOf(PROJECT_ROLES, PROJECT_ROLE_WORDS),
+      sentence: "notifications.projectRoleChanged",
+      links: [{ label: "notifications.openProject", href: (project) => projectHref(project) }],
+      voice: { sentence: "notifications.voice.projectRoleChanged", links: VOICE_PROJECTS },
+    },
+  ],
+  [
+    "project_passed_on",
+    {
+      members: new Set(["kind", "project"]),
+      sentence: "notifications.projectPassedOn",
+      links: [{ label: "notifications.openProject", href: (project) => projectHref(project) }],
+      voice: { sentence: "notifications.voice.projectPassedOn", links: VOICE_PROJECTS },
+    },
+  ],
+  [
+    "project_archived",
+    {
+      members: new Set(["kind", "project"]),
+      sentence: "notifications.projectArchived",
+      links: [{ label: "notifications.openProject", href: (project) => projectHref(project) }],
+      voice: { sentence: "notifications.voice.projectArchived", links: VOICE_PROJECTS },
+    },
+  ],
+  [
     "project_named",
     {
       members: new Set(["kind", "project"]),
@@ -894,6 +954,8 @@ export function notificationSentence(
   values.delete("kind");
   const since = words.since === undefined ? undefined : values.get(words.since);
   if (words.since !== undefined && typeof since !== "number") return UNKNOWN;
+  const role = words.role?.(values.get("role"));
+  if (role === null) return UNKNOWN;
   const id = [...values].find(([member]) =>
     words.id === undefined
       ? words.members.has(member) && member !== words.since
@@ -907,5 +969,10 @@ export function notificationSentence(
     label,
     href: typeof href === "function" ? href(id, by) : href,
   }));
-  return { sentence: said.sentence, ...(typeof since === "number" && { since }), links };
+  return {
+    sentence: said.sentence,
+    ...(typeof since === "number" && { since }),
+    ...(role && { role }),
+    links,
+  };
 }

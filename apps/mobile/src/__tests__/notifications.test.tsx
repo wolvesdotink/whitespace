@@ -350,6 +350,36 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     [`/project/${CASE}`],
   ],
   [
+    "another role in a project",
+    { kind: "project_role_changed", project: CASE, role: "admin" },
+    "notifications.projectRoleChanged",
+    [`/project/${CASE}`],
+  ],
+  [
+    "another role in an organisation",
+    { kind: "organisation_role_changed", role: "editor", organisation: CASE },
+    "notifications.organisationRoleChanged",
+    [`/organisation/${CASE}`],
+  ],
+  [
+    "a role that this version does not know",
+    { kind: "organisation_role_changed", organisation: CASE, role: "treasurer" },
+    "notifications.unknown",
+    [],
+  ],
+  [
+    "a project that has another owner",
+    { kind: "project_passed_on", project: CASE },
+    "notifications.projectPassedOn",
+    [`/project/${CASE}`],
+  ],
+  [
+    "a project that is archived",
+    { kind: "project_archived", project: CASE },
+    "notifications.projectArchived",
+    [`/project/${CASE}`],
+  ],
+  [
     "a project in which the account acts for an organisation",
     { kind: "project_named", project: CASE },
     "notifications.projectNamed",
@@ -458,6 +488,25 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     sentence,
     hrefs,
   ]);
+});
+
+it("says which role somebody has now, and what it may do", async () => {
+  const memory = memoryApi({
+    notifications: [
+      notification(2, { kind: "organisation_role_changed", organisation: CASE, role: "editor" }),
+      notification(1, { kind: "project_role_changed", project: CASE, role: "contributor" }),
+    ],
+  });
+  await renderScreens(memory.api, { index: () => <NotificationsScreen api={memory.api} /> });
+  const [organisation, project] = await screen.findAllByTestId("notification");
+  expect(organisation).toHaveTextContent(
+    `Your role in an organisation changed. It is Editor now.${en["organisations.roleMeans.editor"]}`,
+    { exact: false },
+  );
+  expect(project).toHaveTextContent(
+    `Your role in a project changed. It is Contributor now.${en["projects.roleMeans.contributor"]}`,
+    { exact: false },
+  );
 });
 
 it("shows each notification under its time, and links a removal to the statements", async () => {
@@ -629,6 +678,27 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
     "project_part_expected",
     { project: CASE, part_from: 1_800_000_000 },
     /a project the organisation is in agreed on paid work/,
+    [PROJECTS],
+  ],
+  [
+    "another role",
+    "project_role_changed",
+    { project: CASE, role: "admin" },
+    /The organisation's role in a project/,
+    [PROJECTS],
+  ],
+  [
+    "a project with another owner",
+    "project_passed_on",
+    { project: CASE },
+    /project the organisation is in has another owner/,
+    [PROJECTS],
+  ],
+  [
+    "an archived project",
+    "project_archived",
+    { project: CASE },
+    /project the organisation is in is archived/,
     [PROJECTS],
   ],
   [

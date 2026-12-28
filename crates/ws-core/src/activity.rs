@@ -186,6 +186,27 @@ impl Event for OrganisationDeleted {
     }
 }
 
+/// `organisations.role_changed`: `account` has another role in `organisation`,
+/// because somebody else changed it, or because the last owner's account was
+/// deleted. The organisations module publishes it in the transaction that does,
+/// and none for a member who lowers their own role. It names neither the role,
+/// which can change again before anybody reads of it, nor who changed it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganisationRoleChanged {
+    /// The organisation's id, as 32 lowercase hex digits.
+    pub organisation: String,
+    /// The member, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl Event for OrganisationRoleChanged {
+    const TOPIC: &'static str = "organisations.role_changed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
+}
+
 /// `organisations.root_key_changed`: the root key of `organisation` is another
 /// one, and `account` is an owner or admin of it, whoever changed it included.
 /// The organisations module publishes one for each of them in the transaction
@@ -243,6 +264,42 @@ pub struct ProjectNamed {
 
 impl Event for ProjectNamed {
     const TOPIC: &'static str = "projects.named";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
+}
+
+/// What became of a project, for a member who did not do it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectChange {
+    /// An owner or admin gave the member another role. Who becomes the owner
+    /// gets [`ProjectPlaceOffered`] instead.
+    Role,
+    /// It has another owner, by a hand-over or because the owner's account was
+    /// deleted.
+    PassedOn,
+    /// It is archived for good, by its owner or because the owner's account was
+    /// deleted and no admin was there to follow.
+    Archived,
+}
+
+/// `projects.changed`: `change` happened to `project`, of which `account` is a
+/// member. The projects module publishes one for each member it concerns but
+/// whoever did it, in the transaction that does it. It does not name who did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectChanged {
+    /// The project's id, as 32 lowercase hex digits.
+    pub project: String,
+    /// The member, as 32 lowercase hex digits.
+    pub account: String,
+    /// What happened.
+    pub change: ProjectChange,
+}
+
+impl Event for ProjectChanged {
+    const TOPIC: &'static str = "projects.changed";
 
     fn accounts(&self) -> Vec<AccountId> {
         parse_account(&self.account).into_iter().collect()
@@ -612,6 +669,12 @@ pub enum ProjectPlace {
     Invited(Option<AccountId>),
     /// It owns the project.
     Owner,
+    /// It is an admin of the project.
+    Admin,
+    /// It is a contributor to the project.
+    Contributor,
+    /// It is a member, in any role, and the project is archived.
+    Archived,
     /// It is a person whom this organisation named to act for it there, whether
     /// or not they still belong to it.
     Named(AccountId),
