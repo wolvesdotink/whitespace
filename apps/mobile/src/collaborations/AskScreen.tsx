@@ -8,7 +8,7 @@ import { Choices } from "../components/Choices";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useFormGuard } from "../compose/UnloadGuard";
 import { isolate } from "../i18n/isolate";
-import { newCreationKey } from "../members/CreateScreen";
+import { newCreationKey } from "../members/api";
 import { ChangeNotice, useChange } from "../members/useChange";
 import { useRead } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";

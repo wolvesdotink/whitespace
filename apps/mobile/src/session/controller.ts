@@ -48,6 +48,7 @@ import type {
   RootKey,
   SecretStore,
   Session,
+  SharedDraftOf,
   ShownStory,
   SignedComment,
   SignedStory,
@@ -94,6 +95,7 @@ import { PLACES_OFFERED, VOICES_OFFERED } from "../members/offered";
 import { type MoneyApi, moneyApi } from "../money/api";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
+import { type SharedDraftsApi, sharedDraftsApi } from "../organisations/drafts";
 import type { Payer } from "../page/advertising";
 import type { Camera } from "../photos/camera";
 import { PUBLISH_TYPE } from "../photos/plan";
@@ -607,6 +609,8 @@ export type ComposedPost = {
   readonly heldAt?: string | null;
   /** The part of a collaboration it is a draft of, which nobody else reads. */
   readonly part?: PartOfTerms | null;
+  /** The shared draft of `organisation` that it saves, or that a post made of it ends. */
+  readonly shared?: SharedDraftOf | null;
   /** The request whose partnership it counts for. */
   readonly partnership?: string | null;
 };
@@ -754,6 +758,7 @@ export interface AccountApi extends BlocksApi {
   /** The projects of `organisation`, for which this account acts in all of them or in those it was named for. */
   projectsOf(organisation: string): OrganisationProjectsApi;
   readonly collaborations: OwnCollaborationsApi;
+  readonly sharedDrafts: SharedDraftsApi;
   readonly money: MoneyApi;
   /** The account id, 32 lowercase hex digits. */
   readonly account: string;
@@ -3151,6 +3156,15 @@ export class SessionController {
       voice: voices,
       projects: projectsApi(hub),
       projectsOf: (organisation) => projectsOf(hub, organisation),
+      sharedDrafts: sharedDraftsApi(hub, async () => {
+        const viewer = await ownPins();
+        if (viewer === null) return { ok: false, problem: { kind: "unexpected" } };
+        const keys = await hub.get("/directory/hub-keys");
+        if (!keys.ok) return { ok: false, problem: problemOf(keys.error) };
+        const { certificates } = keys.data;
+        addCertificates(env.core, viewer, { directory: { hub_key_certificates: certificates } });
+        return { ok: true, value: lookupOf(viewer) };
+      }),
       collaborations: collaborationsApi(hub, {
         readTerms: (request, organisation) =>
           this.#readTerms(env, crypto, hub, { account, request, organisation }, live, stored),
@@ -4223,6 +4237,7 @@ export class SessionController {
           highlight: post.highlight ?? false,
           heldAt: post.heldAt ?? null,
           part: post.part ?? null,
+          shared: post.shared ?? null,
           partnership: post.partnership ?? null,
         };
         try {

@@ -145,6 +145,12 @@ export const managesPage = ({ role }: Pick<SentPage, "role">) =>
 /** Whether the hub can have a page with this id. */
 export const isPageId = (id: string) => /^[0-9a-f]{32}$/.test(id);
 
+/** 16 random bytes in hex, which name what a form makes. */
+export function newCreationKey(): string {
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /** The page a parameter of an address names, if the hub can have one with this id. */
 export const pageIdOf = (param: unknown) =>
   typeof param === "string" && isPageId(param) ? param : undefined;

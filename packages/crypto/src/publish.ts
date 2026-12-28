@@ -22,6 +22,8 @@ import {
   knownCode,
   type MediaProblemCode,
   mediaProblemCodes,
+  type OrganisationProblemCode,
+  organisationProblemCodes,
   type PostProblemCode,
   postProblemCodes,
 } from "@whitespace/api-client";
@@ -291,6 +293,8 @@ export interface PendingPost {
    * null for none. No signature covers it.
    */
   readonly partnership: string | null;
+  /** The draft of `organisation` that the run saves, or that ends with the post, or null. */
+  readonly shared: SharedDraftOf | null;
   /** The hosted provider the grants name, once the first grant arrived. */
   readonly provider: GrantProvider | null;
   /** By content id, one per original. */
@@ -327,6 +331,22 @@ export interface PartOfTerms {
   readonly part: number;
 }
 
+/** A draft that the members of an organisation share. */
+export interface SharedDraftOf {
+  /** 32 lowercase hex digits. */
+  readonly id: string;
+  /** The version that the person read, or null for a draft that is new. */
+  readonly version: number | null;
+  /** Whether the run saves the draft for the members, and signs and publishes no post. */
+  readonly saves: boolean;
+  /**
+   * The id of the upload list that this version names, if it holds the files
+   * of the pending post and no other. A save then names it again and uploads
+   * nothing, also on a device without the key of the organisation.
+   */
+  readonly list: string | null;
+}
+
 /** What a new post is about, as `PUT /posts/{post_id}` takes it. */
 export type PostTopic = NonNullable<NewPostBody["topic"]>;
 
@@ -342,6 +362,7 @@ export type PostTopic = NonNullable<NewPostBody["topic"]>;
  * that it lacks.
  *
  * With `part` it is a draft of that part, which only the other side reads.
+ * With `shared` it comes from that draft of `organisation`, or is one.
  * With `partnership` it counts for that one: the hub then asks for the label,
  * and takes neither `pages` nor `highlight`.
  */
@@ -354,6 +375,7 @@ export type PlacedDraft = PostDraft & {
   readonly heldAt?: string | null;
   readonly part?: PartOfTerms | null;
   readonly partnership?: string | null;
+  readonly shared?: SharedDraftOf | null;
 };
 
 /** What `preparePost` and `revisePost` return. */
@@ -498,6 +520,7 @@ export function preparePost(crypto: WhitespaceCrypto, draft: PlacedDraft): Prepa
       organisation: draft.organisation ?? null,
       part: draft.part ?? null,
       partnership: draft.partnership ?? null,
+      shared: draft.shared ?? null,
       // Nothing goes to an address before a grant names it.
       provider: heldAt === null ? null : { id: heldAt, baseUrl: "" },
       uploads: Object.freeze(uploads),
@@ -547,6 +570,7 @@ export function revisePost(
     topic: next.topic,
     part: next.part,
     partnership: next.partnership,
+    shared: next.shared,
   };
   if (sameOriginals(originals(pending.blocks), originals(next.blocks))) {
     return { ok: true, pending: Object.freeze(revised) };
@@ -609,11 +633,16 @@ export type RetryReason =
 
 /** A refusal that needs the person or the app to change something. */
 export interface Refusal<
-  C extends string = UploadRefusalCode | PostProblemCode | CollaborationProblemCode,
+  C extends string =
+    | UploadRefusalCode
+    | PostProblemCode
+    | CollaborationProblemCode
+    | OrganisationProblemCode,
 > {
   /**
    * The hub's or the provider's code: the media and posts codes of
-   * `@whitespace/api-client`, those of its collaborations for a draft of a part, the provider codes of storage HTTP binding
+   * `@whitespace/api-client`, those of its collaborations for a draft of a part and of its
+   * organisations for a shared draft, the provider codes of storage HTTP binding
    * section 9, or a code of this module (`LocalCode`).
    */
   readonly code: C;
@@ -691,6 +720,13 @@ export type PublishResult =
     }
   /** The hub keeps the post as a draft of its part, for the other side to answer. */
   | { readonly kind: "submitted"; readonly pending: PendingPost; readonly postId: string }
+  /** The hub keeps the shared draft in this version, with its files in the upload list `list`. */
+  | {
+      readonly kind: "saved";
+      readonly pending: PendingPost;
+      readonly version: number;
+      readonly list: string | null;
+    }
   /**
    * Nothing to change: run `publishPost` again with `pending`, not before
    * `after` seconds if that is set, or once the device is online.
@@ -1853,8 +1889,13 @@ class Run {
 
   /** The stop for a hub call that failed with `error`. */
   failed(error: ApiError): never {
-    const own = this.pending.part === null ? [] : collaborationProblemCodes;
-    this.stop(hubHalt(error, [...postProblemCodes, ...own]));
+    const { part, shared } = this.pending;
+    const own = part === null ? [] : collaborationProblemCodes;
+    // A save is no request of the posts module.
+    const codes = shared?.saves ? organisationProblemCodes : [...postProblemCodes, ...own];
+    this.stop(
+      hubHalt<PostProblemCode | CollaborationProblemCode | OrganisationProblemCode>(error, codes),
+    );
   }
 
   /** What signs the manifest and the post now. */
@@ -1908,7 +1949,11 @@ class Run {
           });
           break;
         case "in_use":
-          this.refuse("manifest_in_use");
+          // A save whose answer was lost: the draft names it until the next one.
+          if (this.pending.shared === null) this.refuse("manifest_in_use");
+          await this.set({
+            retired: Object.freeze(this.pending.retired.filter((other) => other.id !== given.id)),
+          });
           break;
         case "wait":
           this.retry("in_flight", result.after);
@@ -2030,7 +2075,7 @@ class Run {
   async #deliver({ id, envelope }: PendingSignedPost) {
     const { client, signal } = this.#o;
     const { part, organisation, pages, comments, topic, highlight } = this.pending;
-    const { partnership } = this.pending;
+    const { partnership, shared } = this.pending;
     const aborted = signal === undefined ? {} : { signal };
     if (part !== null) {
       const answer = await client.post("/collaborations/requests/{id}/drafts", {
@@ -2050,12 +2095,49 @@ class Run {
         ...(topic !== null && { topic }),
         ...(highlight && { highlight: true }),
         ...(partnership !== null && { partnership }),
+        ...(shared !== null &&
+          shared.version !== null && { shared_draft: { id: shared.id, version: shared.version } }),
       },
       ...aborted,
     });
     if (!answer.ok) return answer;
     const publication = fromBase64(answer.data.publication);
     return { kind: "published" as const, postId: answer.data.post_id, publication };
+  }
+
+  /** Saves the shared draft in place of the version that the person read. A repeat changes nothing. */
+  async save({ id, version, list }: SharedDraftOf): Promise<PublishResult> {
+    this.checkAbort();
+    this.progress("publishing");
+    const { blocks, language, paidPartnership, organisation, manifest } = this.pending;
+    const { signal } = this.#o;
+    const photos = blocks.flatMap((block) => (block.kind === "image" ? [block.image] : []));
+    const named = photos.length === 0 ? null : (list ?? manifest?.id ?? null);
+    const answer = await this.#o.client.put("/organisations/{id}/drafts/{draft}", {
+      path: { id: organisation ?? "", draft: id },
+      body: {
+        content: {
+          text: blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n\n"),
+          language,
+          paid_partnership: paidPartnership,
+          photos: photos.map(({ contentId, aspectRatio, altText }) => ({
+            original: contentId,
+            aspect_ratio: aspectRatio,
+            alt_text: altText,
+          })),
+          manifest: named,
+        },
+        ...(version !== null && { replaces: version }),
+      },
+      ...(signal !== undefined && { signal }),
+    });
+    if (!answer.ok) {
+      // The hub lost the list or withholds it, so the next run signs another.
+      if (answer.error instanceof ApiProblem && answer.error.is("draft_photos_missing"))
+        await this.set({ manifest: null, retired: retire(this.pending) });
+      this.failed(answer.error);
+    }
+    return { kind: "saved", pending: this.pending, version: answer.data.version, list: named };
   }
 
   /** Signs the post once and publishes it, or submits it as a draft. */
@@ -2124,7 +2206,7 @@ class Run {
 /**
  * Publishes `options.pending`, from wherever it stopped: uploads the
  * originals the provider does not hold, registers the manifest, publishes
- * the post. It first stores the value one revision on, so a second run or
+ * the post. For a shared draft it saves instead, and signs no post. It first stores the value one revision on, so a second run or
  * an abandon of the same value ends with `superseded` at its next save. It
  * never waits: a step that must wait ends the run with `retry` and the
  * seconds to wait.
@@ -2135,7 +2217,11 @@ export async function publishPost(options: PublishOptions): Promise<PublishResul
     if (run.pending.abandoned) return { kind: "abandoned" };
     await run.set({});
     await run.deleteRetired();
+    const { shared } = run.pending;
+    if (shared?.saves && shared.list !== null) return await run.save(shared);
     const all = originals(run.pending.blocks);
+    // Nothing goes up that no key here can list.
+    if (all.length > 0 && run.pending.manifest === null) await run.signer();
     // Of an upload in parts the provider says first how much of it is still there.
     const states = Object.values(run.pending.uploads);
     const isResumed = states.some((state) => state.step === "granted" && state.reached);
@@ -2143,7 +2229,7 @@ export async function publishPost(options: PublishOptions): Promise<PublishResul
     // Each original once: a draft shows an original in one block.
     for (const one of all) await run.upload(one);
     if (all.length > 0) await run.register();
-    return await run.publish();
+    return await (shared?.saves ? run.save(shared) : run.publish());
   } catch (error: unknown) {
     if (error instanceof Stop) return error.result;
     if (error instanceof CryptoError) {

@@ -146,6 +146,11 @@ const PAGE_MESSAGES = {
     website_file_wrong: "organisations.error.fileWrong",
     website_check_busy: "organisations.error.checkBusy",
     voices_closed: "organisations.error.voicesClosed",
+    invalid_draft: "organisations.error.draftInvalid",
+    draft_not_found: "organisations.error.draftGone",
+    draft_changed: "organisations.error.draftChanged",
+    draft_limit_reached: "organisations.error.draftLimit",
+    draft_photos_missing: "organisations.error.draftPhotos",
     // The identity module's, which this one passes on or which answers itself
     // for an organisation.
     device_too_new: "organisations.error.deviceTooNew",
@@ -394,6 +399,17 @@ export function collaborationRefusal(code: string): Problem | null {
   return has(COLLABORATION_MESSAGES, code) ? { kind: "collaboration", code } : null;
 }
 
+/**
+ * What a refusal says that only a draft shared in an organisation gets, or null if `code` is none.
+ * One that `saves` it is a request about the organisation, and a post made of it is not.
+ */
+export function sharedDraftRefusal(code: string, saves: boolean): Problem | null {
+  if (code === "shared_draft_changed") return { kind: "organisation", code: "draft_changed" };
+  if (code === "shared_draft_gone") return { kind: "organisation", code: "draft_not_found" };
+  if (saves && code === "voice_key_ended") return { kind: "voice", why: "draft_photos" };
+  return saves && has(PAGE_MESSAGES.organisation, code) ? { kind: "organisation", code } : null;
+}
+
 /** The hub's code of a refusal about an organisation or a project, otherwise null. */
 export function pageRefusal(problem: Problem): OrganisationRefusal | ProjectRefusal | null {
   return problem.kind === "organisation" || problem.kind === "project" ? problem.code : null;
@@ -537,6 +553,7 @@ export type Problem =
       readonly why:
         | "role"
         | "key"
+        | "draft_photos"
         | "not_public"
         | "now_public"
         | "delete"

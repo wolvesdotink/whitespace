@@ -1472,6 +1472,91 @@ describe("a draft of a part", () => {
   });
 });
 
+describe("a shared draft", () => {
+  const organisation = "0e".repeat(16);
+  const id = "0d".repeat(16);
+  const shared = { id, version: null, saves: true, list: null };
+  const words = () => ({ ...draftWith([first, second]), organisation });
+  const voice = async () => {
+    const key = crypto.generateVoiceKey(fromHex(organisation));
+    return { session: key.session(session), createdAt: unixSeconds(now) };
+  };
+  const speaking = () => harness(undefined, undefined, undefined, voice);
+
+  test("is saved with the upload list of its photos, and no post is signed", async () => {
+    const { world, saved, run } = speaking();
+    const result = await run(prepared({ ...words(), shared }));
+    const [list] = world.manifests.keys();
+    expect(result).toMatchObject({ kind: "saved", version: 1, list });
+    const photo = (bytes: Uint8Array) => ({
+      original: crypto.contentIdText(bytes),
+      aspect_ratio: 2,
+      alt_text: "A pattern.",
+    });
+    const content = {
+      text: "Two pictures.",
+      language: "en",
+      paid_partnership: false,
+      photos: [photo(first), photo(second)],
+      manifest: list,
+    };
+    expect(world.drafts).toEqual([
+      { url: `/organisations/${organisation}/drafts/${id}`, body: { content } },
+    ]);
+    expect(world.posts.size).toBe(0);
+    expect(saved.every(({ post }) => post === null)).toBe(true);
+  });
+
+  test("names the list it has while its photos stay, without a key of the organisation", async () => {
+    const { world, run } = harness(undefined, undefined, undefined, async () => null);
+    const list = "1e20".padEnd(66, "0");
+    const result = await run(prepared({ ...words(), shared: { ...shared, version: 3, list } }));
+    expect(result).toMatchObject({ kind: "saved", list });
+    expect(world.drafts[0]?.body).toMatchObject({ content: { manifest: list }, replaces: 3 });
+    expect(world.sent("POST /media/grants").length + world.manifests.size).toBe(0);
+    // With other photos it needs a new one, which only the key can sign.
+    const other = await run(prepared({ ...words(), shared: { ...shared, version: 3 } }));
+    expect(other).toMatchObject({ kind: "refused", refusal: { code: "voice_key_ended" } });
+    expect(world.sent("POST /media/grants")).toEqual([]);
+  });
+
+  test.each(["draft_changed", "draft_not_found", "draft_photos_missing"])(
+    "says that the hub refused a save with %s",
+    async (code) => {
+      const { world, drafts, run } = speaking();
+      world.once("PUT /organisations/", () => problem(409, code));
+      const result = await run(prepared({ ...words(), shared }));
+      expect(result).toMatchObject({ kind: "refused", refusal: { code } });
+      // The next run names another list than the one that the hub does not have.
+      expect(drafts.current().manifest === null).toBe(code === "draft_photos_missing");
+    },
+  );
+
+  test("goes on after a save whose answer was lost, also with other photos", async () => {
+    const { world, drafts, run } = speaking();
+    world.lose("PUT /organisations/");
+    const lost = await run(prepared({ ...words(), shared }));
+    expect(lost).toMatchObject({ kind: "retry", reason: "network" });
+    const next = { ...draftWith([first]), organisation, shared };
+    const revised = revisePost(crypto, drafts.current(), next);
+    if (!revised.ok) throw new Error(revised.fault.code);
+    // The draft arrived and names the first list, so the hub keeps that one.
+    expect(await run(revised.pending)).toMatchObject({ kind: "saved" });
+    expect(drafts.current().retired).toEqual([]);
+    expect(world.manifests.size).toBe(2);
+  });
+
+  test("ends with the post that is made from it, in the version that was read", async () => {
+    const { world, run } = speaking();
+    const from = { ...shared, version: 4, saves: false };
+    expectPublished(await run(prepared({ ...words(), shared: from })));
+    const [sent] = world.sent("PUT /posts/");
+    const body = JSON.parse(new TextDecoder().decode(sent?.body ?? new Uint8Array()));
+    expect(body.shared_draft).toEqual({ id, version: 4 });
+    expect(world.drafts).toEqual([]);
+  });
+});
+
 describe("abandoning", () => {
   test("deletes the manifest and every manifest given up", async () => {
     const { world, drafts, run, abandon } = harness();

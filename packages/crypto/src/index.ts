@@ -234,6 +234,7 @@ export {
   type RetryReason,
   revisePost,
   type SavePending,
+  type SharedDraftOf,
   type UploadRefusalCode,
   type UploadState,
   type Voice,

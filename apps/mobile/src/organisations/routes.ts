@@ -55,6 +55,21 @@ export function organisationPostsHref(id: string): Href {
   return { pathname: "/organisation-posts/[organisation]", params: { organisation: id } };
 }
 
+/** The drafts that the members of an organisation share, by its id. */
+export function organisationDraftsHref(id: string): Href & string {
+  return `/organisation-drafts/${id}`;
+}
+
+/** One of them, by the id of both. */
+export function organisationDraftHref(id: string, draft: string): Href & string {
+  return `/organisation-draft/${id}?draft=${draft}`;
+}
+
+/** The form that writes one, for editors, admins and owners. Without `draft` it is a new one. */
+export function organisationDraftFormHref(id: string, draft: string | null): Href & string {
+  return `/organisation-draft-form/${id}${draft === null ? "" : `?draft=${draft}`}`;
+}
+
 /** The projects of an organisation, for its owners and admins, by id. */
 export function organisationProjectsHref(id: string): Href {
   return { pathname: "/organisation-projects/[organisation]", params: { organisation: id } };

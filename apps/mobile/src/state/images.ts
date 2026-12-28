@@ -306,6 +306,8 @@ export class ImageStore {
     image: PostImage,
   ): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
     const done = this.want(image);
+    // A form that asks again gets another try, as a press on "Try again" does.
+    this.retry(image);
     try {
       const settled = () =>
         this.#ended || !["waiting", "loading"].includes(this.stateOf(image).kind);
