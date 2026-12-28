@@ -142,7 +142,13 @@ export function exportWeb(dir: string, settings: Record<string, string>): Promis
       ["export", "--platform", "web", "--output-dir", dir],
       {
         cwd: appDir,
-        env: { ...process.env, ...settings, EXPO_NO_TELEMETRY: "1", CI: "1" },
+        env: {
+          ...process.env,
+          EXPO_PUBLIC_WEB_APP_URL: "http://localhost",
+          ...settings,
+          EXPO_NO_TELEMETRY: "1",
+          CI: "1",
+        },
         stdio: ["ignore", "pipe", "pipe"],
       },
     );

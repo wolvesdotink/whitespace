@@ -2,10 +2,10 @@
 # Builds one release for one hub: whitespace-<version>.tar.gz, beside it the
 # sources of the ffmpeg in it, as its licence asks, and the checksums of both.
 # Whoever passes the archive on passes the sources on too. The web apps carry
-# the hub's address and root key, so a release belongs to the hub it was built
-# for.
+# the hub's address and root key, and the app its own address, whose host its
+# passkeys belong to. So a release belongs to the hub it was built for.
 #
-#   deploy/release.sh <hub-origin> <root.public> <out-dir>
+#   deploy/release.sh <hub-origin> <app-origin> <root.public> <out-dir>
 #
 # Needs the toolchain of rust-toolchain.toml, Node 24, `pnpm install`, and
 # gcc, make, git and curl for deploy/ffmpeg.sh.
@@ -20,7 +20,9 @@
 # EXPO_PUBLIC_OWN_COMPUTER=open shows the way to connect a computer for photos,
 # once the hub it is for runs with WS_API_STORAGE_NODES=on.
 set -euo pipefail
-hub=${1:?hub origin, such as https://hub.example.org} root=$(realpath "${2:?root.public}") out=$(realpath "${3:?output folder}")
+hub=${1:?hub origin, such as https://hub.example.org} app_origin=${2:?origin of the web app, such as https://app.example.org}
+root=$(realpath "${3:?root.public}") out=$(realpath "${4:?output folder}")
+[[ $app_origin =~ ^https://[a-z0-9.-]+$ ]] || { echo "the origin of the web app has to be https:// and a host, not $app_origin" >&2; exit 1; }
 cd "$(dirname "$0")/.."
 version=$(git show -s --format=%cd --date=format:%Y%m%d HEAD)-$(git rev-parse --short=12 HEAD)
 [ -z "$(git status --porcelain)" ] || version=$version-modified
@@ -46,7 +48,7 @@ install -m 755 "$ffmpeg/ffmpeg" "$to/bin/ffmpeg"
 cp "$ffmpeg/ffmpeg-licence.txt" "$to/"
 
 EXPO_PUBLIC_HUB_ROOT_KEY=$(basenc --base64url -w0 "$root" | tr -d =)
-export EXPO_PUBLIC_HUB_ROOT_KEY EXPO_PUBLIC_HUB_URL=$hub EXPO_PUBLIC_VERSION=$version EXPO_NO_TELEMETRY=1 CI=1
+export EXPO_PUBLIC_HUB_ROOT_KEY EXPO_PUBLIC_HUB_URL=$hub EXPO_PUBLIC_WEB_APP_URL=$app_origin EXPO_PUBLIC_VERSION=$version EXPO_NO_TELEMETRY=1 CI=1
 # --clear: Metro's cache does not know that an EXPO_PUBLIC_ value changed.
 # When CARGO is unset, export both web apps in parallel with isolated TMPDIRs
 # so Metro caches do not collide.

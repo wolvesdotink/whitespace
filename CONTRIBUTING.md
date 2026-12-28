@@ -32,7 +32,7 @@ pnpm check
 pnpm lint
 pnpm typecheck
 pnpm test
-pnpm --filter @whitespace/mobile export:web
+EXPO_PUBLIC_WEB_APP_URL=http://localhost pnpm --filter @whitespace/mobile export:web
 ```
 
 The hub tests and the browser suite need Rust and `DATABASE_URL` as well. The browser suite also needs Chromium, which `pnpm exec playwright install chromium-headless-shell` in `apps/mobile` installs:

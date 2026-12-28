@@ -767,7 +767,7 @@ jobs:
           deploy/keys.sh new "$RUNNER_TEMP/keys"
           deploy/keys.sh certify "$RUNNER_TEMP/keys"
           mkdir "$RUNNER_TEMP/release"
-          deploy/release.sh https://hub.example.org "$RUNNER_TEMP/keys/root/root.public" "$RUNNER_TEMP/release"
+          deploy/release.sh https://hub.example.org https://app.example.org "$RUNNER_TEMP/keys/root/root.public" "$RUNNER_TEMP/release"
           if ! wait "$pw_pid"; then
             cat "$RUNNER_TEMP/playwright-install.log"
             exit 1

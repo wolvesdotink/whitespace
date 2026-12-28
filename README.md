@@ -119,7 +119,7 @@ pnpm install --frozen-lockfile
 pnpm lint
 pnpm typecheck
 pnpm test
-pnpm --filter @whitespace/mobile export:web
+EXPO_PUBLIC_WEB_APP_URL=http://localhost pnpm --filter @whitespace/mobile export:web
 ```
 
 The client tests against a real hub need Rust and `DATABASE_URL`, since each starts its own test hub (`bins/ws-api/examples/test_hub.rs`):

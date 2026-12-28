@@ -143,7 +143,14 @@ async function bundled() {
         ];
         return runAsync("pnpm", args, {
           cwd: join(root, "apps", app),
-          env: { ...process.env, CI: "1", EXPO_NO_TELEMETRY: "1", EXPO_OFFLINE: "1", TMPDIR: tmp },
+          env: {
+            ...process.env,
+            CI: "1",
+            EXPO_NO_TELEMETRY: "1",
+            EXPO_OFFLINE: "1",
+            EXPO_PUBLIC_WEB_APP_URL: "http://localhost",
+            TMPDIR: tmp,
+          },
           stdio: ["ignore", "ignore", "inherit"],
         });
       }),
