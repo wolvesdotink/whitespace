@@ -59,10 +59,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (last === null) return;
       // Android can build the app's screens anew in the same process. From here
       // on the new ones keep the words, and this run sends nothing by itself.
-      const { kept, draft, partDrafts, partStories, storyDraft } = storesFor(last);
+      const { kept, draft, partDrafts, partStories, projectStories, storyDraft } = storesFor(last);
       kept.end();
       for (const post of [draft, ...partDrafts.all()]) post.stop();
-      for (const story of [storyDraft, ...partStories.all()]) story.rest();
+      for (const story of [storyDraft, ...partStories.all(), ...projectStories.all()]) story.rest();
     };
   }, [controller, environment]);
   return <ControllerContext value={controller}>{children}</ControllerContext>;

@@ -1,4 +1,5 @@
 import { isPublic } from "../organisations/api";
+import type { Project } from "../projects/api";
 import type { AccountApi, AskedPlaces, Outcome, Post } from "../session/controller";
 import { type PageKind, pageRefusal } from "../session/problems";
 
@@ -76,6 +77,13 @@ export const placesOf = (
  */
 export const placesOfNew = (pages: ChosenPages) => placesOf(pages, !hidesElsewhere(pages.project));
 
+/** Who sees a post or a story in `project`. */
+export const readersOfProject = ({
+  isPrivate,
+  pageDown,
+}: Pick<Project, "isPrivate" | "pageDown">): PlacePage["readers"] =>
+  pageDown ? "nobody" : isPrivate ? "members" : "everyone";
+
 /** Reads one page as its member, or as everyone does once the account left it. */
 export async function readPlacePage(
   api: AccountApi,
@@ -92,14 +100,10 @@ export async function readPlacePage(
   if (kind === "project") {
     const answer = await api.projects.read(id);
     if (answer.ok) {
-      const { name, archived, isPrivate, publicAt, publicWithPart, pageDown } = answer.value;
-      if (pageDown) return found(name, "nobody", !archived);
-      const page = found(
-        name,
-        isPrivate ? "members" : "everyone",
-        !archived,
-        isPrivate ? publicAt : null,
-      );
+      const { name, archived, publicAt, publicWithPart } = answer.value;
+      const readers = readersOfProject(answer.value);
+      if (readers === "nobody") return found(name, readers, !archived);
+      const page = found(name, readers, !archived, readers === "members" ? publicAt : null);
       return { ok: true, value: { ...page.value, publicWithPart } };
     }
     problem = answer.problem;

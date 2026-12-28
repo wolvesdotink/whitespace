@@ -541,6 +541,8 @@ export type Problem =
     }
   /** The account neither owns nor administers the page it takes a post off (404 `page_not_found`). */
   | { readonly kind: "not_taken_off" }
+  /** The same for a story in a project (404 `page_not_found`). */
+  | { readonly kind: "story_not_taken_off" }
   /** The organisation a report named has no public page (404 `organisation_not_found`). */
   | { readonly kind: "organisation_gone" }
   /** The project a report named has no public page (404 `project_not_found`). */
@@ -633,6 +635,12 @@ export type Problem =
   | { readonly kind: "story_words"; readonly code: PostTextCode }
   /** The hub does not let the story mention the account it names (409 `mention_refused`), and says no more. */
   | { readonly kind: "mention_refused" }
+  /**
+   * The hub takes no story of this author in the project (404 `page_not_found`),
+   * or the project went public after the person read that only its members
+   * would see it (409 `project_public`).
+   */
+  | { readonly kind: "story_not_placed"; readonly why: "no_member" | "now_public" }
   /**
    * The hub refused a story as signed too long ago or ahead of its clock
    * (422 `expired` or `not_yet_valid`, stories protocol section 10). It
@@ -751,6 +759,7 @@ const FINAL_CREATION_REFUSALS: readonly { status: number; code: string }[] = [
  * - `post`: the publication of a post, `PUT /posts/{post_id}`, signed.
  * - `place`: where an own post shows, `PUT /posts/{post_id}/pages`, signed.
  * - `take_off`: taking a post off a page, `DELETE /posts/{post_id}/pages/{page}`, signed.
+ * - `take_story_off`: taking a story off a project, `DELETE /stories/{story_id}/pages/{project}`, signed.
  * - `comment`: the sending of a comment, `PUT /comments/{comment_id}`, signed.
  * - `story`: the publication of a story, `PUT /stories/{story_id}`, signed.
  * - `complaint`: a complaint, `POST /moderation/complaints`, signed.
@@ -766,6 +775,7 @@ export type ProblemContext =
   | "post"
   | "place"
   | "take_off"
+  | "take_story_off"
   | "comment"
   | "story"
   | "complaint"
@@ -863,6 +873,7 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
         (context === "signed" ||
           context === "place" ||
           context === "take_off" ||
+          context === "take_story_off" ||
           context === "complaint" ||
           context === "report" ||
           context === "organisation" ||
@@ -894,6 +905,8 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
         }
         if (code === "page_not_public") return { kind: "voice", why: "not_public" };
         if (code === "mention_refused") return { kind: "mention_refused" };
+        if (code === "page_not_found") return { kind: "story_not_placed", why: "no_member" };
+        if (code === "project_public") return { kind: "story_not_placed", why: "now_public" };
       }
       if (context === "comment" || context === "story") {
         // A comment and a story are signed twice, as a post is.
@@ -953,6 +966,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
         return { kind: "not_placed", why: "opens_later", until: data.until };
       }
       if (context === "take_off" && code === "page_not_found") return { kind: "not_taken_off" };
+      if (context === "take_story_off" && code === "page_not_found") {
+        return { kind: "story_not_taken_off" };
+      }
       if (error.status === 404 && code === "page_not_found") return { kind: "page_gone" };
       if (error.status === 404 && code === "post_not_found") return { kind: "post_gone" };
       if (error.status === 409 && (code === "topic_removed" || code === "area_removed")) {
@@ -1198,6 +1214,8 @@ export function messageOf(problem: Problem): {
       return { id: `compose.error.voice.${problem.why}` };
     case "not_taken_off":
       return { id: "pagePost.notAllowed" };
+    case "story_not_taken_off":
+      return { id: "stories.project.notAllowed" };
     case "organisation_gone":
     case "project_gone":
       return { id: "report.organisationGone" };
@@ -1255,6 +1273,13 @@ export function messageOf(problem: Problem): {
       return storyTextMessage(problem.code);
     case "mention_refused":
       return { id: "storyWriter.mention.refused" };
+    case "story_not_placed":
+      return {
+        id:
+          problem.why === "no_member"
+            ? "storyWriter.error.noMember"
+            : "storyWriter.error.nowPublic",
+      };
     case "story_stale":
       return { id: "storyWriter.error.stale" };
     case "story_over":

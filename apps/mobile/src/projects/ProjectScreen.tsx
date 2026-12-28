@@ -6,19 +6,28 @@ import type { AskedAction } from "../members/AskedActions";
 import { managesPage } from "../members/api";
 import type { HandOver } from "../members/MemberPanel";
 import { MemberScreen, type Tools } from "../members/MemberScreen";
-import { PROJECTS_OFFERED } from "../members/offered";
+import { PROJECTS_OFFERED, VOICES_OFFERED } from "../members/offered";
 import { Section } from "../members/Section";
 import { PageFollowers, WayToPage } from "../members/WayToPage";
 import { ProjectMoney } from "../money/ProjectMoney";
+import { edits } from "../organisations/voiceMenu";
+import { projectStoriesHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { Opening } from "../places/Opening";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
+import { OpenStories, ProjectStoriesLink, useProjectHasStories } from "../stories/StoriesLink";
 import type { Project, ProjectEntry, Role } from "./api";
 import { NamedPeople } from "./NamedPeople";
 import { actingOffers, editsWords, invites, offers, ROLE_WORDS } from "./roles";
-import { membersPostsHref, PROJECTS_PATH, projectPageHref, projectPostsHref } from "./routes";
+import {
+  membersPostsHref,
+  newProjectStoryHref,
+  PROJECTS_PATH,
+  projectPageHref,
+  projectPostsHref,
+} from "./routes";
 
 const WORDS = {
   loading: "project.loading",
@@ -72,6 +81,43 @@ function note(
   const day = (at: number | null) => new Date((at ?? 0) * 1000);
   const values = { date: day(publicAt), from: day(partFrom) };
   return ids.map((id) => intl.formatMessage({ id }, values)).join(" ");
+}
+
+/** The ways to what stands in the project, for whoever acts for `organisation`. Without one there is no heading. */
+function ActingPosts({
+  api,
+  id,
+  organisation,
+  isPrivate,
+  writes,
+}: {
+  api: AccountApi;
+  id: string;
+  organisation: string;
+  isPrivate: boolean;
+  /** Whether the account may send a story there for the organisation. */
+  writes: boolean;
+}) {
+  const intl = useIntl();
+  const hasStories = useProjectHasStories(api, id, true, organisation);
+  if (!isPrivate && !hasStories && !writes) return null;
+  return (
+    <Section title={intl.formatMessage({ id: "project.posts" })}>
+      {isPrivate && (
+        <WayToPage
+          href={membersPostsHref(id, organisation)}
+          label={intl.formatMessage({ id: "membersPosts.title" })}
+        />
+      )}
+      {hasStories && <OpenStories href={projectStoriesHref(id, organisation)} />}
+      {writes && (
+        <WayToPage
+          href={newProjectStoryHref(id, organisation)}
+          label={intl.formatMessage({ id: "storyWriter.title" })}
+        />
+      )}
+    </Section>
+  );
 }
 
 /** One project as its members see it, or as `organisation` does, for which the account acts. */
@@ -131,13 +177,11 @@ function ActingProjectScreen({
           editable={wordsShow}
           part={({ isPrivate, archived }, change) => (
             <>
-              {PROJECTS_OFFERED && isPrivate && (
-                <Section title={intl.formatMessage({ id: "project.posts" })}>
-                  <WayToPage
-                    href={membersPostsHref(id, organisation)}
-                    label={intl.formatMessage({ id: "membersPosts.title" })}
-                  />
-                </Section>
+              {PROJECTS_OFFERED && (
+                <ActingPosts
+                  {...{ api, id, organisation, isPrivate }}
+                  writes={VOICES_OFFERED && edits(page.role) && !archived}
+                />
               )}
               {!isPrivate && (
                 <Section title={intl.formatMessage({ id: "organisation.publicPage" })}>
@@ -257,10 +301,17 @@ function OwnProjectScreen({ api, id }: { api: AccountApi; id: string }) {
       note={note}
       pictured={editsWords}
       editable={wordsShow}
-      part={({ isPrivate }) => (
+      part={({ isPrivate, archived }) => (
         <>
           {PROJECTS_OFFERED && (
             <Section title={intl.formatMessage({ id: "project.posts" })}>
+              {!archived && (
+                <WayToPage
+                  href={newProjectStoryHref(id)}
+                  label={intl.formatMessage({ id: "storyWriter.title" })}
+                />
+              )}
+              <ProjectStoriesLink api={api} project={id} member />
               {isPrivate && (
                 <WayToPage
                   href={membersPostsHref(id)}

@@ -1,11 +1,11 @@
-// The story row above the following feed: the accounts this account follows
-// that have a live story, in the hub's order, with the byline of each one
+// The story row above the following feed: the accounts and projects this account
+// follows that have a live story, in the hub's order, with the name of each one
 // the row shows. The hub's answer is a hint (stories protocol section 15):
 // the viewer reads and verifies an account's stories when the person opens
 // them.
 
 import type { AccountApi, StoryRowAccount } from "../session/controller";
-import type { Byline } from "./accountStores";
+import type { Person } from "./accountStores";
 
 /**
  * How many previews the row shows at first, and how many "More stories"
@@ -14,10 +14,10 @@ import type { Byline } from "./accountStores";
  */
 export const ROW_STEP = 12;
 
-export type StoryRowEntry = StoryRowAccount & { readonly byline: Byline };
+export type StoryRowEntry = StoryRowAccount & { readonly person: Person };
 
 export type StoryRowSnapshot = {
-  /** The previews, in the hub's order, each with its byline. */
+  /** The previews, in the hub's order, each with what names it. */
   readonly shown: readonly StoryRowEntry[];
   /** Which stories were opened when the row was read. */
   readonly opened: ReadonlySet<string>;
@@ -41,16 +41,16 @@ export class StoryRowStore {
   /** The accounts dropped since the last read began: its answer may still name them. */
   readonly #dropped = new Set<string>();
   readonly #readRow: AccountApi["readStoryRow"];
-  readonly #bylines: (accounts: readonly string[]) => Promise<Map<string, Byline>>;
+  readonly #people: (entries: readonly StoryRowAccount[]) => Promise<readonly Person[]>;
   readonly #opened: () => ReadonlySet<string>;
 
   constructor(
     readRow: AccountApi["readStoryRow"],
-    bylines: (accounts: readonly string[]) => Promise<Map<string, Byline>>,
+    people: (entries: readonly StoryRowAccount[]) => Promise<readonly Person[]>,
     opened: () => ReadonlySet<string>,
   ) {
     this.#readRow = readRow;
-    this.#bylines = bylines;
+    this.#people = people;
     this.#opened = opened;
   }
 
@@ -122,11 +122,11 @@ export class StoryRowStore {
   }
 
   async #entries(accounts: readonly StoryRowAccount[]): Promise<StoryRowEntry[]> {
-    const bylines = await this.#bylines(accounts.map(({ account }) => account));
-    return accounts.map((entry) => ({
-      ...entry,
-      byline: bylines.get(entry.account) ?? { kind: "unknown" },
-    }));
+    const people = await this.#people(accounts);
+    return accounts.flatMap((entry, i) => {
+      const person = people[i];
+      return person === undefined ? [] : [{ ...entry, person }];
+    });
   }
 
   #set(snapshot: StoryRowSnapshot): void {

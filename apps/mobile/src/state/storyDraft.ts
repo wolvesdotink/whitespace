@@ -14,8 +14,14 @@ import type { OwnPartnership } from "../collaborations/partners";
 import type { Speaker } from "../compose/voices";
 import { PUBLISH_TYPE } from "../photos/plan";
 import type { PhotoPrep, PickedPhoto, PreparedPhoto } from "../photos/prepare";
+import type { PlacePage } from "../places/pages";
 import type { PickedRecording } from "../recordings/prepare";
-import { type AccountApi, constructText, type MediaStoryOutcome } from "../session/controller";
+import {
+  type AccountApi,
+  type AskedProject,
+  constructText,
+  type MediaStoryOutcome,
+} from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { STORY_ASPECT } from "../stories/localPicture";
 import type { Announcer } from "./announcer";
@@ -48,6 +54,27 @@ type Sending = {
 /** A run stopped and can go on unchanged, as in the composer. */
 type Waiting = Extract<Publishing, { kind: "waiting" }>;
 
+/** A project in which a story is to show, with who would read it as the person saw it. */
+export type StoryProject = {
+  readonly id: string;
+  readonly name: string;
+  readonly readers: PlacePage["readers"];
+};
+
+/** What the hub is asked about the project of a story, by what its writer said. */
+const askedOf = ({ project }: StoryDraft): AskedProject | null =>
+  project && { id: project.id, membersOnly: project.readers === "members" };
+
+/** Where a story for a project goes, and by whom: the person, or the organisation they act for there. */
+export type ProjectToTell = {
+  readonly project: StoryProject;
+  readonly voice: Speaker | null;
+};
+
+/** Names one draft: that of the person or of `organisation` for `project`. */
+export const projectStoryKey = (project: string, organisation: string | null) =>
+  `${project}/${organisation}`;
+
 /** Whom a story is to mention, as the person saw them when they chose. */
 export type Mentioned = {
   readonly account: string;
@@ -73,6 +100,8 @@ type Shared = {
   readonly unreadVoice: string | null;
   /** The partnership it counts for, or `null`, as that of a post. */
   readonly partnership: OwnPartnership | null;
+  /** The project it shows in instead of on its author's page, or `null`. It is the store's own for good. */
+  readonly project: StoryProject | null;
   /**
    * The last story sent may be published: a send of it ended without an
    * answer, and no answer since said the hub does not hold it. With a
@@ -136,6 +165,7 @@ const EMPTY: TextStory = {
   voice: null,
   unreadVoice: null,
   partnership: null,
+  project: null,
   status: OPEN,
   kept: null,
   unanswered: false,
@@ -184,7 +214,7 @@ export function makingOf(draft: StoryDraft): boolean {
 function withoutMedia(draft: MediaStory): TextStory {
   const { text, language, paidPartnership, mention, voice, unreadVoice, unanswered } = draft;
   const shared = { text, language, paidPartnership, mention, voice, unreadVoice, unanswered };
-  return { ...EMPTY, ...shared, partnership: draft.partnership };
+  return { ...EMPTY, ...shared, partnership: draft.partnership, project: draft.project };
 }
 
 /**
@@ -210,6 +240,7 @@ function keepsStory(problem: Problem): boolean {
     case "story_stale":
     case "account_deleted":
     case "device_not_accepted":
+    case "story_not_placed":
       return false;
     case "voice":
       // The hub asks for the role before it looks for an earlier copy.
@@ -279,10 +310,10 @@ export class StoryDraftStore {
     clock: DraftClock = platformClock,
     kept = new KeptWords(),
     archive = new StoryArchive(api.account, api.archiveStore()),
-    /** Set for a draft of a part, which goes to the other side alone. */
-    part: PartToDeliver | null = null,
+    /** Set for a draft of a part, which goes to the other side alone, and for a story in a project. */
+    to: PartToDeliver | ProjectToTell | null = null,
   ) {
-    this.#part = part;
+    this.#part = to !== null && "request" in to ? to : null;
     this.#api = api;
     this.#announcer = announcer;
     this.#clock = clock;
@@ -292,6 +323,7 @@ export class StoryDraftStore {
     const { text, language, paidPartnership, voice: unreadVoice = null } = words;
     const { partnership = null } = words;
     this.#draft = { ...EMPTY, text, language, paidPartnership, unreadVoice, partnership };
+    if (to !== null) this.setPart(to);
     const show = (recording: DraftRecording) => {
       const draft = this.#draft;
       if (draft.kind === "video") this.#set({ ...draft, recording });
@@ -330,9 +362,16 @@ export class StoryDraftStore {
     for (const listener of this.#listeners) listener();
   }
 
-  /** Where the part stands now: a newer version of the terms can move it. */
-  setPart(part: PartToDeliver): void {
-    this.#part = part;
+  /**
+   * Where the part or the project stands now: a newer version of the terms can
+   * move a part, and a project can go public. A story that is on its way, that
+   * waits to be sent again or that is signed keeps the readers its writer was
+   * told of: with others it would go out to them without a press.
+   */
+  setPart(to: PartToDeliver | ProjectToTell): void {
+    if ("request" in to) this.#part = to;
+    else if (this.#open() && this.#draft.status.kind === "open" && !holdsSigned(this.#draft))
+      this.#draft = { ...this.#draft, ...to };
   }
 
   /** Whether the person may change the draft: no request runs, and the session lasts. */
@@ -604,6 +643,7 @@ export class StoryDraftStore {
     }
     const answer = await this.#api.publishStory(
       ...([story, by, this.#stop.signal, this.#part, draft.partnership?.id ?? null] as const),
+      askedOf(draft),
     );
     if (this.#stop.signal.aborted) return null;
     if (!answer.ok) {
@@ -617,7 +657,9 @@ export class StoryDraftStore {
       return this.#fail({ ...draft, kept, unanswered: mayHold }, problem);
     }
     const keeping = await this.#keep(story.storyIdText, draft, language);
-    this.#set(this.#part === null ? EMPTY : { ...draft, kept: null, submitted: true });
+    const { voice, project } = draft;
+    const empty = project === null ? EMPTY : { ...EMPTY, voice, project };
+    this.#set(this.#part === null ? empty : { ...draft, kept: null, submitted: true });
     return keeping;
   }
 
@@ -664,7 +706,8 @@ export class StoryDraftStore {
           // author were the photo's or the video's.
           this.#set({
             ...withoutMedia(draft),
-            ...(draft.voice !== null && { voice: null, language: undefined }),
+            ...(draft.voice !== null &&
+              draft.project === null && { voice: null, language: undefined }),
             paidPartnership: false,
             mention: null,
             partnership: null,
@@ -723,6 +766,7 @@ export class StoryDraftStore {
       organisation: this.#organisationOf(draft),
       part: this.#part,
       partnership: draft.partnership?.id ?? null,
+      project: askedOf(draft),
     };
     const shared = { ...by, language, paidPartnership, mention, words };
     const run = { ...shared, resumable, signal, onProgress };
@@ -751,7 +795,14 @@ export class StoryDraftStore {
     });
   }
 
-  #fail(draft: StoryDraft, problem: Problem): null {
+  #fail(failed: StoryDraft, problem: Problem): null {
+    const { project } = failed;
+    const wentPublic = problem.kind === "story_not_placed" && problem.why === "now_public";
+    // What the writer says of the project from now on, and what the next press sends.
+    const draft: StoryDraft =
+      project !== null && wentPublic
+        ? { ...failed, project: { ...project, readers: "everyone" } }
+        : failed;
     this.#set({ ...draft, status: { kind: "open", problem } });
     const { id, values } = messageOf(problem);
     // A writer on screen shows it as an alert, which says it.

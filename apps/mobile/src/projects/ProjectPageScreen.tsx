@@ -5,6 +5,7 @@ import { View } from "react-native";
 import { PagedEntries } from "../components/PagedEntries";
 import { isolate } from "../i18n/isolate";
 import { MEMBER_WORDS, withNames } from "../members/MemberScreen";
+import { PROJECTS_OFFERED } from "../members/offered";
 import { PublicPage } from "../members/PublicPage";
 import { Section } from "../members/Section";
 import { supportProjectHref } from "../money/routes";
@@ -18,6 +19,7 @@ import { ReportPageLink } from "../report/ReportLink";
 import type { AccountApi } from "../session/controller";
 import { useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
+import { ProjectStoriesLink } from "../stories/StoriesLink";
 import { ROLE_WORDS } from "./roles";
 import { reportProjectHref } from "./routes";
 
@@ -37,6 +39,7 @@ export function ProjectPageScreen({ api, id }: { api: AccountApi; id: string }) 
     >
       {({ name, archived }) => (
         <>
+          {PROJECTS_OFFERED && <ProjectStoriesLink api={api} project={id} member={false} />}
           <SupportLink api={api} of={id} project href={supportProjectHref(id)} />
           <SupportersLink api={api} account={id} />
           {archived && (

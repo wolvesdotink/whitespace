@@ -15,7 +15,7 @@ import {
   type StoryProblemCode,
   storyProblemCodes,
 } from "@whitespace/api-client";
-import { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
+import { claimedAccount, fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 import type {
   DerivedObject,
   DraftBlock,
@@ -51,6 +51,9 @@ import {
   type UploadState,
 } from "./publish.ts";
 
+/** The structure type of a story's envelope (stories protocol section 5). */
+const STORY_TYPE = 34;
+
 /** A verified story with the hub's metadata for its media. */
 export interface ShownStory {
   readonly story: VerifiedStory;
@@ -64,6 +67,8 @@ export interface ShownStory {
   readonly markedAsAd: boolean;
   /** The organisation that paid for it, hex, by the hub's word, unsigned: a public page. */
   readonly paidBy: string | null;
+  /** Whether it was taken off its project, so that its author alone reads it: the hub's word, unsigned. */
+  readonly takenOff: boolean;
   /** What a player may load for a video story, and the provider ids to load it from. */
   readonly playback: {
     readonly objects: readonly DerivedObject[];
@@ -87,8 +92,18 @@ export type StoryList =
     }
   | { readonly ok: false; readonly error: ApiError };
 
-/** Where a story goes: to everybody, or as a draft to the other side of a collaboration alone. */
+/** Where a story goes: to its account's page or a project, or as a draft to the other side of a collaboration alone. */
 export interface StoryPlace {
+  /**
+   * The project it shows in instead of on its account's page, hex. Sent while
+   * the project is private, only its members read it until it ends.
+   */
+  readonly project?: string | null;
+  /**
+   * Whether the author read that only the members of `project` will see it. The
+   * hub then refuses one that is public, with `project_public`.
+   */
+  readonly membersOnly?: boolean;
   /** The part it is a draft of. The other side approves it, and nobody publishes it. */
   readonly part?: PartOfTerms | null;
   /** The organisation that delivers the part, or `null` for the person. */
@@ -124,6 +139,8 @@ async function sendStory(
     organisation,
     approved,
     partnership = null,
+    project = null,
+    membersOnly = false,
   }: StoryPlace & {
     readonly client: ApiClient;
     readonly signal?: AbortSignal | undefined;
@@ -149,6 +166,7 @@ async function sendStory(
       ...story.body,
       ...(approved !== undefined && { draft: approved }),
       ...(partnership !== null && { partnership }),
+      ...(project !== null && { project, ...(membersOnly && { members_only: true }) }),
     },
     ...aborted,
   });
@@ -227,31 +245,80 @@ export async function readAccountStories(options: {
   readonly account: string;
   readonly signal?: AbortSignal;
 }): Promise<StoryList> {
-  const { client, viewer } = options;
   const signal = options.signal !== undefined && { signal: options.signal };
-  const answer = await client.get("/stories/by-account/{account}", {
+  const answer = await options.client.get("/stories/by-account/{account}", {
     path: { account: options.account },
     ...signal,
   });
   if (!answer.ok) return { ok: false, error: answer.error };
-  const list = answer.data;
-  const account = fromHex(options.account);
+  return checkPage(options, answer.data, () => options.account);
+}
+
+/**
+ * Reads the live stories in `project` (hex), which come from several accounts,
+ * and verifies each as `readAccountStories` does, against the account that
+ * its own envelope names. One that fails leaves the others. The hub alone says
+ * that a story is in the project: no signature holds it.
+ *
+ * A `member` of the project also reads what was sent for its members, in a
+ * signed request, and their own that was taken off it. Everybody else reads what
+ * everyone does.
+ */
+export async function readProjectStories(options: {
+  readonly client: ApiClient;
+  readonly viewer: ViewerState;
+  readonly project: string;
+  readonly member: boolean;
+  readonly signal?: AbortSignal;
+}): Promise<StoryList> {
+  const { client, project } = options;
+  const signal = options.signal !== undefined && { signal: options.signal };
+  const answer = options.member
+    ? await client.get("/stories/by-project/{project}", { path: { project }, ...signal })
+    : await client.get("/stories/by-account/{account}", { path: { account: project }, ...signal });
+  if (!answer.ok) return { ok: false, error: answer.error };
+  return checkPage(options, answer.data, ({ story }) => {
+    try {
+      return claimedAccount(fromBase64(story), STORY_TYPE);
+    } catch {
+      // Not base64url: the story fails on its own.
+      return null;
+    }
+  });
+}
+
+type StoryPage = components["schemas"]["StoryPage"];
+
+/** Pins who wrote the stories of `list`, as `authorOf` says, and checks each against them. */
+async function checkPage(
+  options: {
+    readonly client: ApiClient;
+    readonly viewer: ViewerState;
+    readonly signal?: AbortSignal;
+  },
+  list: StoryPage,
+  authorOf: (entry: StoryPage["stories"][number]) => string | null,
+): Promise<StoryList> {
+  const { client, viewer } = options;
   addCertificates(viewer, list.directory.hub_key_certificates);
-  if (list.stories.length > 0) {
-    const error = await pinAccounts(client, viewer, [options.account], options.signal);
+  const authors = list.stories.map(authorOf);
+  const known = new Set(authors.filter((author) => author !== null));
+  if (known.size > 0) {
+    const error = await pinAccounts(client, viewer, known, options.signal);
     // An abort is the caller's answer, not stories that failed.
     if (error?.kind === "network" && error.aborted) return { ok: false, error };
   }
   return checkWithPins(client, viewer, options.signal, (wrong) =>
-    checkStories(viewer, account, list, (error) => wrong(options.account, error)),
+    checkStories(viewer, authors, list, wrong),
   );
 }
 
+/** `authors` has the account that each story of `list` has to be of, in its order. */
 function checkStories(
   viewer: ViewerState,
-  account: Uint8Array,
-  list: components["schemas"]["StoryPage"],
-  wrong: (error: unknown) => void,
+  authors: readonly (string | null)[],
+  list: StoryPage,
+  wrong: (author: string, error: unknown) => void,
 ): StoryList {
   const stories: ShownStory[] = [];
   const seen = new Set<string>();
@@ -259,8 +326,10 @@ function checkStories(
   let delistedCount = 0;
   const unsupported: string[] = [];
   let standings: Uint8Array[] | undefined;
-  for (const entry of list.stories) {
+  for (const [i, entry] of list.stories.entries()) {
+    const author = authors[i] ?? null;
     try {
+      if (author === null) throw new Error("no story");
       if (seen.has(entry.story_id)) throw new Error("a repeated story");
       seen.add(entry.story_id);
       standings ??= list.directory.key_standings.map(fromBase64);
@@ -268,7 +337,7 @@ function checkStories(
         record: fromBase64(entry.publication),
         story: fromBase64(entry.story),
         standings,
-        requestedAccount: account,
+        requestedAccount: fromHex(author),
         ...(entry.mention != null && { mention: fromBase64(entry.mention) }),
       };
       const manifest = entry.manifest == null ? undefined : fromBase64(entry.manifest);
@@ -325,6 +394,7 @@ function checkStories(
           ),
           markedAsAd: entry.marked_as_ad === true,
           paidBy: isHexString(entry.paid_by) ? entry.paid_by : null,
+          takenOff: entry.taken_off === true,
           playback,
         }),
       );
@@ -332,7 +402,7 @@ function checkStories(
       const code = error instanceof CryptoError ? error.code : null;
       if (code === "unsupported_block") unsupported.push(entry.story_id);
       else if (code !== "expired") failed++;
-      wrong(error);
+      if (author !== null) wrong(author, error);
     }
   }
   return {
@@ -346,6 +416,8 @@ function checkStories(
 
 /** A followed account with a live story, as the hub names it (stories protocol section 15). */
 export type FollowedStory = {
+  /** Whether `account` is the id of a project, whose stories `readProjectStories` reads. */
+  readonly isProject: boolean;
   /** Hex. */
   readonly account: string;
   /** Hex: the id of the account's newest live story. */
@@ -372,7 +444,11 @@ export async function readFollowedStories(options: {
   if (!answer.ok) return { ok: false, error: answer.error };
   const accounts = answer.data.accounts.map(
     (entry): FollowedStory =>
-      Object.freeze({ account: entry.account, newestStoryId: entry.newest_story_id }),
+      Object.freeze({
+        isProject: entry.kind === "project",
+        account: entry.account,
+        newestStoryId: entry.newest_story_id,
+      }),
   );
   return { ok: true, accounts: Object.freeze(accounts) };
 }

@@ -146,6 +146,20 @@ export class BlockStore {
   }
 
   /**
+   * Waits until it is known which accounts this one blocks, and answers why
+   * it is not. Without an answer no list may show what `has` would leave out.
+   */
+  async known(): Promise<Problem | null> {
+    const problem = await (this.#reading ?? (this.#blocked === null ? this.readAll() : null));
+    return this.#blocked === null ? problem : null;
+  }
+
+  /** Whether this account blocks `account`, once that is `known`. */
+  has(account: string): boolean {
+    return this.#blocked?.has(account) === true;
+  }
+
+  /**
    * `read` without the items of the accounts this one blocks. While those
    * are not known it answers the problem instead, so none shows by mistake.
    * A read of them ends first: beside the unsigned `read`, the signed one
@@ -154,14 +168,14 @@ export class BlockStore {
    */
   leaveOut<T, M>(authorOf: (item: T) => string | null, read: PageReader<T, M>): PageReader<T, M> {
     return async (cursor) => {
-      const problem = await (this.#reading ?? (this.#blocked === null ? this.readAll() : null));
-      if (this.#blocked === null && problem !== null) return { ok: false, problem };
+      const problem = await this.known();
+      if (problem !== null) return { ok: false, problem };
       let page = await read(cursor);
       while (page.ok) {
         const { nextCursor } = page.value;
         const items = page.value.items.filter((item) => {
           const author = authorOf(item);
-          return author === null || this.#blocked?.has(author) !== true;
+          return author === null || !this.has(author);
         });
         if (items.length > 0 || nextCursor === null) {
           return { ok: true, value: { ...page.value, items } };
