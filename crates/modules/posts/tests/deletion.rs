@@ -246,6 +246,7 @@ async fn the_export_holds_every_stored_field(pool: sqlx::PgPool) {
     assert_eq!(data["seq"], 1);
     assert_eq!(data["received_at"], received);
     assert_eq!(data["published_at"], published);
+    assert_eq!(data["words"], json!(["Kept."]));
     assert_eq!(unb64(data["envelope"].as_str().unwrap_or_default()), first);
     assert_eq!(unb64(data["record"].as_str().unwrap_or_default()), record);
     assert_eq!(data["signer_key_id"], json!(hex(quill.key_id().as_bytes())));
@@ -263,7 +264,13 @@ async fn the_export_holds_every_stored_field(pool: sqlx::PgPool) {
     let id = post_id(&second);
     assert_eq!(data["post_id"], json!(id));
     assert_eq!(data["seq"], 2);
-    for gone in ["envelope", "record", "signer_key_id", "media_key_id"] {
+    for gone in [
+        "words",
+        "envelope",
+        "record",
+        "signer_key_id",
+        "media_key_id",
+    ] {
         assert!(data[gone].is_null(), "{gone}: {data}");
     }
     assert_eq!(data["request"], request(&id, &body(&second), false));

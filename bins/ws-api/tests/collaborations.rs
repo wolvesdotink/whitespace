@@ -1002,6 +1002,11 @@ async fn a_photo_story_runs_as_its_draft_showed_it(pool: PgPool) {
     let reported = RequestRecords.reported_request(&mut conn, &request, &first.account, false);
     let words = reported.await.unwrap().unwrap().words;
     assert_eq!(words.drafts, ["The harbour.\nAt dawn."]);
+    // Its author finds them beside the signed bytes, of the draft and the story.
+    let (_, bundle) = setup.export(&second).await;
+    let bundle = String::from_utf8(bundle.unwrap()).unwrap();
+    let said = bundle.matches(r#""words":["The harbour.","At dawn."]"#);
+    assert_eq!(said.count(), 2);
 }
 
 /// The photo of a story that staff removed is not served through its draft

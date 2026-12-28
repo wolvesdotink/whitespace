@@ -311,6 +311,13 @@ impl Story {
         self.words.as_ref()
     }
 
+    /// Everything the story says in words: its text or the description of its
+    /// image or video, then the words on the picture.
+    pub fn said(&self) -> Vec<String> {
+        let words = self.words.iter().map(|words| words.text().to_owned());
+        self.content.block().said().chain(words).collect()
+    }
+
     /// Whether this story shows what `draft` shows: the same account, block,
     /// words, language and label, and both or neither with a mention. Whom each
     /// mentions only its opening says. The times, the manifests and the
