@@ -3,11 +3,18 @@
 #[path = "../../crates/ws-mls/tests/support/mod.rs"]
 pub mod support;
 
+/// The fixed keys and the envelope builder of the vectors, so that a stored
+/// input names the keys that the targets sign with.
+#[path = "../../crates/ws-protocol/tests/support/mod.rs"]
+pub mod protocol;
+
 use openmls::prelude::Extensions;
+use protocol::EnvelopeSpec;
 use support::hub::{commit, group_info, message, package, removal, start, tree};
 use support::{CertifiedClient, NOW, account, lookup_for, serialize_key_package};
+use ws_crypto::SigningKey;
 use ws_mls::{HubGroup, capabilities};
-use ws_protocol::{ENVELOPE_MAGIC, ENVELOPE_VERSION};
+use ws_protocol::{ENVELOPE_MAGIC, ENVELOPE_VERSION, Error, StructureType};
 
 /// The bytes before the signature of an envelope of the structure `code`.
 pub fn unsigned_envelope(code: u8, signer: &[u8; 32], payload: &[u8]) -> Vec<u8> {
@@ -21,6 +28,22 @@ pub fn unsigned_envelope(code: u8, signer: &[u8; 32], payload: &[u8]) -> Vec<u8>
         payload,
     ]
     .concat()
+}
+
+/// Gives `read` an envelope of `structure` with `payload`, signed by `key`.
+/// If it verifies, `read` returns what it read as payload bytes again. Each
+/// value has one encoding, so these are the ones of the input.
+pub fn check(
+    structure: StructureType,
+    key: &SigningKey,
+    payload: &[u8],
+    read: impl FnOnce(&[u8]) -> Result<Result<Vec<u8>, Error>, Error>,
+) {
+    let envelope = EnvelopeSpec::new(structure, payload.to_vec(), key).build();
+    if let Ok(again) = read(&envelope) {
+        let again = again.expect("what was read can be written");
+        assert!(again == payload, "written otherwise than read");
+    }
 }
 
 /// A group of two devices on the hub, and what one of them sends. The keys

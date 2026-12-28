@@ -415,17 +415,51 @@ fn attachment(key: u8, size: usize, sealed: &[u8]) -> Attachment {
     .unwrap()
 }
 
-#[test]
-fn an_attachment_opens_as_its_sender_sealed_it_and_not_otherwise() {
-    let sealed = unhex(SEALED);
-    let named = attachment(0x40, FILE.len(), &sealed);
-    assert_eq!(named.open(&sealed).as_deref(), Ok(FILE));
-    assert_eq!(named.open(&sealed[1..]), Err(Error::HashMismatch));
-    let other_key = attachment(0x41, FILE.len(), &sealed);
-    assert_eq!(other_key.open(&sealed), Err(Error::Malformed));
-    let other_size = attachment(0x40, FILE.len() + 1, &sealed);
-    assert_eq!(other_size.open(&sealed), Err(Error::SizeMismatch));
+/// What the attachment that a case names is made of the bytes it holds.
+fn attachment_outcome(case: &Value) -> Result<Value, Error> {
+    let bytes = |field: &str| unhex(case[field].as_str().unwrap());
+    let key = <[u8; 32]>::try_from(bytes("key")).unwrap();
+    let named = Attachment::new(
+        ContentId::from_bytes(&bytes("content_id"))?,
+        SymmetricKey::from_random_bytes(&key),
+        case["size"].as_u64().unwrap(),
+        MediaType::Jpeg,
+        Vec::new(),
+    )?;
+    Ok(json!({ "file": hex(&named.open(&bytes("sealed"))?) }))
+}
 
+/// The seal of an attachment, which names it by its content id, and what a
+/// device makes of others.
+fn attachments() -> Vec<Value> {
+    let sealed = unhex(SEALED);
+    let case = |name: &str, key: u8, size: usize, bytes: &[u8]| {
+        let named = attachment(key, size, &sealed);
+        let mut case = json!({
+            "name": name,
+            "content_id": hex(&named.object().to_bytes()),
+            "key": hex(named.key().export_bytes()),
+            "size": named.size(),
+            "sealed": hex(bytes),
+        });
+        case["expected"] = expected_json(&attachment_outcome(&case));
+        case
+    };
+    vec![
+        case("sealed-file", 0x40, FILE.len(), &sealed),
+        case(
+            "bytes-of-another-content-id",
+            0x40,
+            FILE.len(),
+            &sealed[1..],
+        ),
+        case("other-key", 0x41, FILE.len(), &sealed),
+        case("other-size", 0x40, FILE.len() + 1, &sealed),
+    ]
+}
+
+#[test]
+fn an_attachment_opens_with_the_key_its_sender_made() {
     let (key, sealed) = seal_attachment(FILE).unwrap();
     let id = ContentId::of(&sealed);
     let made = Attachment::new(id, key, 13, MediaType::Jpeg, Vec::new()).unwrap();
@@ -653,13 +687,14 @@ fn generate() -> String {
     }
 
     let file = json!({
-        "about": "Test vectors of the Whitespace messaging protocol, version 1: the MLS key certificate (docs/protocol/messaging.md, section 5.2), the application data of a message with its franking commitment (sections 9 and 12.2), and the hub's tag on a message, with the check of a report (sections 12.2 and 12.4).",
+        "about": "Test vectors of the Whitespace messaging protocol, version 1: the MLS key certificate (docs/protocol/messaging.md, section 5.2), the application data of a message with its franking commitment (sections 9 and 12.2), the hub's tag on a message, with the check of a report (sections 12.2 and 12.4), and the seal of an attachment (section 10.1).",
         "regenerate": REGENERATE,
         "keys": keys_map,
         "accounts": { "account": ACCOUNT_HEX, "other-account": OTHER_ACCOUNT_HEX },
         "envelopes": envelopes,
         "tags": tags(),
         "messages": messages(),
+        "attachments": attachments(),
     });
     let mut text = serde_json::to_string_pretty(&file).unwrap();
     text.push('\n');
@@ -755,6 +790,18 @@ fn committed_vectors_pass() {
         let name = &case["name"];
         assert_eq!(expected_json(&result), case["expected"], "case {name}");
     }
+    let of_attachments = file["attachments"].as_array().unwrap().iter().map(|case| {
+        let result = attachment_outcome(case);
+        assert_eq!(expected_json(&result), case["expected"], "case {case}");
+        result.err()
+    });
+    let intended = [
+        None,
+        Some(Error::HashMismatch),
+        Some(Error::Malformed),
+        Some(Error::SizeMismatch),
+    ];
+    assert!(of_attachments.eq(intended));
 
     let mut seen = std::collections::BTreeSet::new();
     for case in file["envelopes"].as_array().unwrap() {

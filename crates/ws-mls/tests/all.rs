@@ -11,6 +11,7 @@ mod hub_group;
 mod key_package;
 mod leaf;
 mod messenger;
+mod passive_client;
 mod post_quantum;
 mod signer;
 mod sizes;

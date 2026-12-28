@@ -1,9 +1,55 @@
 {
-  "about": "Test vectors of the Whitespace messaging protocol, version 1: the MLS key certificate (docs/protocol/messaging.md, section 5.2), the application data of a message with its franking commitment (sections 9 and 12.2), and the hub's tag on a message, with the check of a report (sections 12.2 and 12.4).",
+  "about": "Test vectors of the Whitespace messaging protocol, version 1: the MLS key certificate (docs/protocol/messaging.md, section 5.2), the application data of a message with its franking commitment (sections 9 and 12.2), the hub's tag on a message, with the check of a report (sections 12.2 and 12.4), and the seal of an attachment (section 10.1).",
   "accounts": {
     "account": "acacacacacacacacacacacacacacacac",
     "other-account": "bdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbd"
   },
+  "attachments": [
+    {
+      "content_id": "014c588664705caa6386b719d0340e708c15d15e2cfa97ba17a915407168f5c72b",
+      "expected": {
+        "file": "6120736d616c6c2070686f746f",
+        "result": "ok"
+      },
+      "key": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "name": "sealed-file",
+      "sealed": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7fdf8120e0d792aff5b4741dc9c9d932a58337f22f4032312ff76c273c7",
+      "size": 13
+    },
+    {
+      "content_id": "014c588664705caa6386b719d0340e708c15d15e2cfa97ba17a915407168f5c72b",
+      "expected": {
+        "code": "hash_mismatch",
+        "result": "error"
+      },
+      "key": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "name": "bytes-of-another-content-id",
+      "sealed": "9192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7fdf8120e0d792aff5b4741dc9c9d932a58337f22f4032312ff76c273c7",
+      "size": 13
+    },
+    {
+      "content_id": "014c588664705caa6386b719d0340e708c15d15e2cfa97ba17a915407168f5c72b",
+      "expected": {
+        "code": "malformed",
+        "result": "error"
+      },
+      "key": "4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60",
+      "name": "other-key",
+      "sealed": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7fdf8120e0d792aff5b4741dc9c9d932a58337f22f4032312ff76c273c7",
+      "size": 13
+    },
+    {
+      "content_id": "014c588664705caa6386b719d0340e708c15d15e2cfa97ba17a915407168f5c72b",
+      "expected": {
+        "code": "size_mismatch",
+        "result": "error"
+      },
+      "key": "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+      "name": "other-size",
+      "sealed": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7fdf8120e0d792aff5b4741dc9c9d932a58337f22f4032312ff76c273c7",
+      "size": 14
+    }
+  ],
   "envelopes": [
     {
       "account": "account",

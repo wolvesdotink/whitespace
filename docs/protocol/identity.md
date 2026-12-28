@@ -1061,7 +1061,7 @@ These are undecided. None of them blocks version 1 of the formats. Each lists th
 8. Certificate expiry. Certificates do not expire (section 8). An expiry would limit how long a forgotten key acts, but a device cannot renew its own certificate, because it does not hold the root key (section 6.2): the holder would type the phrase for each renewal. It would come as a critical extension or a new payload version.
 9. Signing more of a request. `Content-Type` and other headers are not signed, and section 10.6 makes servers ignore them for meaning. If an endpoint ever needs a header to decide what to do, the canonical form must grow a field for it.
 10. Storage providers that verify requests. The audience already allows it (section 10.2). Version 1 of the storage HTTP binding signs no request to a provider, see section 5.7 of `docs/protocol/storage-http.md`.
-11. A cargo-fuzz target for the identity parsers and the query canonicalisation, which this version covers with property tests.
+11. A cargo-fuzz target for the identity parsers and the query canonicalisation. Done: [`identity`](../../fuzz/README.md).
 12. The concrete limits in section 14 need checking against real API usage before version 1 is frozen.
 
 ## 19. The order of building root key changes

@@ -4,6 +4,9 @@
 
 | Target | What it reads |
 | --- | --- |
+| `backup` | The key, the index and the parts of a message backup, and the messages in it, by `ws-protocol` |
+| `directory` | Hub key certificates, key standings, root key statements, provider entries, stored revocations and sealed exports, by `ws-protocol` |
+| `identity` | Device and MLS key certificates, revocations, sign-outs, deletions, receiving keys, root key changes, key shares, signed requests and query strings, by `ws-protocol` |
 | `image` | Photos, by `ws-imaging` |
 | `mls` | Key packages, the start of a group, commits, leaves and messages, as the hub reads them with `ws-mls` |
 | `post` | Posts, stories and comments, by `ws-protocol` |
@@ -22,6 +25,6 @@ A finding is a security problem until somebody knows better: [SECURITY.md](../SE
 
 ## Decisions
 
-- **`storage` signs each input,** because the parser runs behind the signature. That costs most of its speed. Rejected: a build of `ws-crypto` that skips the check, one wrong flag away from a hub that accepts everything.
+- **`storage`, `identity`, `directory` and `backup` sign each input,** because the parser runs behind the signature. That costs most of its speed. Rejected: a build of `ws-crypto` that skips the check, one wrong flag away from a hub that accepts everything.
 - **An `mls` message is refused at its signature,** since no input can hold a right one. So what follows the signature is not covered; the tests of `ws-mls` cover it with real messages.
 - **The inputs a run found are not kept for the next.** Rejected: a cache of them, in which a finding would lie open.

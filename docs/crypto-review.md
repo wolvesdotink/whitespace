@@ -29,7 +29,7 @@ Our own rules in part 3, which no standard covers and where we expect mistakes f
 - a group that replaces a broken one ([8.10](protocol/messaging.md#810-a-replacement-group));
 - the hub reads the tree and refuses commits, but cannot sign one ([8.7](protocol/messaging.md#87-what-the-hub-checks-on-a-message)).
 
-**To start:** [CONTRIBUTING.md](../CONTRIBUTING.md) says how to build and which tests need a database. The [test vectors](../crates/ws-protocol/tests/vectors/README.md) and five [fuzz targets](../fuzz/README.md) are there to use.
+**To start:** [CONTRIBUTING.md](../CONTRIBUTING.md) says how to build and which tests need a database. The [test vectors](../crates/ws-protocol/tests/vectors/README.md) and eight [fuzz targets](../fuzz/README.md) are there to use. A stored [MLS group](../crates/ws-mls/tests/vectors/README.md) comes with a reader that shares no code with ours.
 
 ## What we want answered
 
@@ -56,12 +56,12 @@ Our own rules in part 3, which no standard covers and where we expect mistakes f
 - Whoever meets an account for the first time believes the hub about its root key, and nobody sees if the hub tells two people two things ([directory, 8.4](protocol/directory.md#84-what-pinning-protects-and-what-it-does-not)).
 - The hub can hide that a device was blocked, hold messages back and decide who may change a group ([messaging, section 4](protocol/messaging.md#a-malicious-hub)). No check shows a fork ([8.8](protocol/messaging.md#88-forks)).
 - libcrux has no independent audit and does not wipe what ML-DSA computes with, and nobody checked compiled code for constant time ([decision 0001](decisions/0001-crypto-library.md#gaps-we-accept)).
-- OpenMLS is a release candidate, the suite is a draft, and no other library has it to test against ([decision 0002](decisions/0002-mls.md#answers)).
+- OpenMLS is a release candidate, the suite is a draft, and no other library has it to test against, only our own reader of one stored group ([decision 0002](decisions/0002-mls.md#answers)).
 - No rule says how often a device renews its leaf key ([messaging, section 17](protocol/messaging.md#17-open-questions), question 2).
 - A key is in the memory of the process when it signs, and a hostile script in the app can use it ([`packages/crypto`](../packages/crypto/README.md#keys-and-what-each-platform-protects)). On the web the code is as trustworthy as the TLS that brings it ([the plan](PLAN.md#cryptography)).
 - Whoever left an organisation still knows its keys. The hub keeps them out until the keys change ([decision 0007](decisions/0007-organisation-voice.md#rotation-loss-and-handover)).
 - The hub's answers about an account, such as how far a deletion is, are not signed ([identity, section 18](protocol/identity.md#18-open-questions), question 5).
-- Some [test vectors](protocol/messaging.md#16-test-vectors-to-produce) are missing. Fuzzing does not reach the identity and directory parsers, nor what follows a signature in MLS ([decisions](../fuzz/README.md#decisions)).
+- The deletion of a message is described but not built, so it has no [test vector](protocol/messaging.md#16-test-vectors). Fuzzing does not reach what follows a signature in MLS ([decisions](../fuzz/README.md#decisions)), nor some records that the hub signs, such as those of posts, leases and derivations, which have property tests.
 
 ## What is out of scope
 
