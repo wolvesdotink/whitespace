@@ -429,9 +429,7 @@ pub(crate) enum Which<'a> {
     One(&'a [u8; 16]),
 }
 
-/// The orders `which` names, the one entered last first, at most [`PAGE`]. What
-/// became of a piece is what its case decided, or the removal that a complaint
-/// against that decision made.
+/// The orders `which` names, the one entered last first, at most [`PAGE`].
 pub(crate) async fn orders(
     conn: &mut PgConnection,
     which: Which<'_>,
@@ -469,6 +467,8 @@ pub(crate) async fn orders(
                                         ELSE 'removed' END)
                                     ORDER BY n.named::text)
                                 FROM moderation.ordered n
+                                -- By its case, or by the removal that a complaint
+                                -- against that decision made.
                                 LEFT JOIN LATERAL (
                                     SELECT d.* FROM moderation.decisions d
                                     WHERE d.case_id = n.case_id OR d.case_id IN (

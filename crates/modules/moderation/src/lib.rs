@@ -488,7 +488,7 @@ closed_set! {
 closed_set! {
     /// Some of what a transparency report asks for and the hub does not count.
     NotCounted {
-        /// Orders of authorities, which the hub takes and does not count yet.
+        /// Orders of authorities, in a year published before the hub counted them.
         AuthorityOrders = "authority_orders",
         /// Pictures, videos and sounds the hub's own check refused.
         MediaChecks = "media_checks",

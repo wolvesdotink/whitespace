@@ -42,6 +42,21 @@ impl Tally {
         });
         self
     }
+
+    /// The tally of orders of authorities, or of reports to the police, which
+    /// shows a small total too: the law asks for the number, also for none, and
+    /// it names nobody. What it was about and how long it took stays out then.
+    /// The time is rounded up to whole minutes, since an order can leave an hour.
+    fn published_of_orders(mut self) -> Self {
+        if self.total.is_none_or(|total| total < SMALLEST_SHOWN) {
+            (self.kinds, self.median_seconds) = (BTreeMap::new(), None);
+        }
+        self.median_seconds = self.median_seconds.map(|seconds| {
+            let minutes = seconds.saturating_add(59).saturating_div(60);
+            minutes.saturating_mul(60)
+        });
+        self
+    }
 }
 
 /// What moderators and the comment reviewer did in one UTC year. Section 9 of
@@ -74,6 +89,32 @@ pub struct TransparencyNumbers {
     pub appeal_decisions: Tally,
     /// The verdicts of the reviewer on comments, which no person made.
     pub reviewer: Tally,
+    /// The orders that authorities sent, by what they are about. One that
+    /// forbade to tell of it counts in the year that ended. The total of this
+    /// tally and of the six after it is null in a year published before the hub
+    /// counted them, and never because it is small.
+    #[serde(default)]
+    pub orders: Tally,
+    /// The same orders by the country of the authority.
+    #[serde(default)]
+    pub order_countries: Tally,
+    /// What became of each piece of content that an order names, and of each
+    /// order for information. The time is that from the receipt of the order.
+    #[serde(default)]
+    pub order_effects: Tally,
+    /// The orders that got their answer, by what they are about, with the time
+    /// from their receipt.
+    #[serde(default)]
+    pub order_answers: Tally,
+    /// The orders that no longer hold, and why.
+    #[serde(default)]
+    pub orders_ended: Tally,
+    /// The removals that fell with such an order. It has no kinds.
+    #[serde(default)]
+    pub content_back: Tally,
+    /// The cases that moderators reported to the police. It has no kinds.
+    #[serde(default)]
+    pub crime_reports: Tally,
     /// The first day of the year that `reviewer` counts, `YYYY-MM-DD`. The
     /// other numbers count from 1 January.
     pub reviewer_counted_from: String,
@@ -96,6 +137,13 @@ impl TransparencyNumbers {
             appeals: self.appeals.published(),
             appeal_decisions: self.appeal_decisions.published(),
             reviewer: self.reviewer.published(),
+            orders: self.orders.published_of_orders(),
+            order_countries: self.order_countries.published_of_orders(),
+            order_effects: self.order_effects.published_of_orders(),
+            order_answers: self.order_answers.published_of_orders(),
+            orders_ended: self.orders_ended.published_of_orders(),
+            content_back: self.content_back.published_of_orders(),
+            crime_reports: self.crime_reports.published_of_orders(),
             ..self
         }
     }
@@ -127,6 +175,20 @@ mod tests {
             );
         }
         assert_eq!(tally(4, &[1, 3], 60).published(), Tally::default());
+    }
+
+    #[test]
+    fn a_small_number_of_orders_is_shown_without_what_they_were_about() {
+        let published =
+            |total, counts: &[i64], median| tally(total, counts, median).published_of_orders();
+        for few in [0, 1, 4] {
+            let none = Tally {
+                total: Some(few),
+                ..Tally::default()
+            };
+            assert_eq!(published(few, &[few], 61), none);
+        }
+        assert_eq!(published(5, &[1, 4], 61), tally(5, &[1, 4], 120));
     }
 
     fn tally(total: i64, counts: &[i64], median: i64) -> Tally {

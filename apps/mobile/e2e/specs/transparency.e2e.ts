@@ -24,8 +24,15 @@ const NUMBERS = {
   appeals: tally(40, { comment: 40 }),
   appeal_decisions: tally(40, { stands: 30, reversed: 10 }, 176_400),
   reviewer: tally(91_840, { published: 91_200, rephrase_demeaning_language: 640 }),
+  orders: tally(6, { terrorist: 1, content_hate: 4, information: 1 }),
+  order_countries: tally(6, { DE: 5, FR: 1 }),
+  order_effects: tally(5, { removed: 4, not_removed_unclear: 1 }, 2_400),
+  order_answers: tally(2),
+  orders_ended: tally(0),
+  content_back: tally(0),
+  crime_reports: tally(1),
   reviewer_counted_from: "2027-01-01",
-  not_counted: ["authority_orders", "trusted_flaggers"],
+  not_counted: ["trusted_flaggers"],
 };
 const YEARS = [2028, 2027].map((year) => ({ year, published_at: 1_862_640_000, numbers: NUMBERS }));
 

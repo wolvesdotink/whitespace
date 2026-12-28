@@ -2,7 +2,8 @@
 // numbers (docs/protocol/moderation.md, section 9).
 
 /** The kinds that name a category, a rule or a reason after a prefix. */
-const NAMED = /^(illegal|guideline|removed_guideline|warned_guideline|rephrase|held)_(.+)$/;
+const NAMED =
+  /^(illegal|guideline|removed_guideline|warned_guideline|rephrase|held|content|not_removed)_(.+)$/;
 
 /** A tally's kinds, the largest first, each apart from the category, rule or reason it names. */
 export function kindsOf(kinds: Readonly<Record<string, number>>) {
@@ -11,6 +12,15 @@ export function kindsOf(kinds: Readonly<Record<string, number>>) {
     const [, kind = id, what = ""] = NAMED.exec(id) ?? [];
     return { id, kind, what, number };
   });
+}
+
+/** The name of the country `code` in the language `locale`, or the code where the engine cannot name it. */
+export function countryName(code: string, locale: string): string {
+  try {
+    return new Intl.DisplayNames([locale], { type: "region" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
 }
 
 const SECONDS = { minutes: 60, hours: 3_600, days: 86_400 };
