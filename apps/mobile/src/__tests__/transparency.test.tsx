@@ -139,7 +139,7 @@ it("tells the newest year in words, and another one a press away", async () => {
     "Not removed: it was not there or not public",
   ]);
   for (const sentence of [
-    "5 things that orders asked for were decided. Half of what was removed or given was removed or given within 40 minutes of the arrival of the order.",
+    "5 decisions were made on orders. Half of what was removed or given was removed or given within 40 minutes of the arrival of the order.",
     "2 orders were answered. How they divide up is left out, because there were fewer than 5.",
     "No order was dropped later.",
     "Whitespace reported 1 case to the police by itself.",
