@@ -42087,6 +42087,7 @@
           "location_id",
           "base_url",
           "own_node",
+          "parts",
           "expires_at"
         ],
         "properties": {
@@ -42115,6 +42116,10 @@
           "own_node": {
             "type": "boolean",
             "description": "Whether `provider_id` is the account's own storage node."
+          },
+          "parts": {
+            "type": "boolean",
+            "description": "Whether that provider takes the object in parts (section 5.8 of\ndocs/protocol/storage-http.md)."
           },
           "provider_id": {
             "type": "string",

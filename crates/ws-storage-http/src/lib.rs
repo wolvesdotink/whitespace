@@ -39,6 +39,9 @@
 //!   that receives no byte for [`Limits::upload_idle_timeout`] gives
 //!   `408 request_timeout`. An upload that runs past its grant's completion
 //!   deadline gives `403 expired`.
+//! - An upload in parts (section 5.8) lives in memory, in the process that
+//!   began it. Rejected: one that survives a restart, which needs staged
+//!   files that open again and a second read of them for the hash.
 //! - More connections, uploads, downloads or lease batches than [`Limits`]
 //!   allows at once give `503 unavailable` with `Retry-After`. Per-account
 //!   limits come from the provider's [`ws_storage::UploadPolicy`] and give
@@ -103,6 +106,7 @@
 mod client;
 mod conditional;
 mod config;
+mod parts;
 mod poller;
 mod problem;
 mod range;
@@ -120,7 +124,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use ws_protocol::http::ProviderDescription;
-use ws_storage::{KeySource, Provider, StateStore, StorageBackend, SystemClock};
+use ws_storage::{KeySource, Provider, StateStore, StorageBackend, SystemClock, Upload};
 
 pub use client::HttpDelistSource;
 pub use config::{
@@ -139,11 +143,18 @@ pub use serve::{
 pub const PROTOCOL_VERSIONS: [u8; 1] = [1];
 
 /// What the router's handlers share.
-pub(crate) struct Shared<B, S, K, C> {
+pub(crate) struct Shared<B, S, K, C>
+where
+    B: StorageBackend,
+    S: StateStore,
+    K: KeySource,
+    C: SystemClock,
+{
     pub(crate) provider: Provider<B, S, K, C>,
     pub(crate) limits: Limits,
     pub(crate) description: Bytes,
     pub(crate) uploads: Arc<Semaphore>,
+    pub(crate) parts: Arc<parts::Parts<Upload<B, S, K, C>>>,
     pub(crate) downloads: Arc<Semaphore>,
     pub(crate) lease_batches: Arc<Semaphore>,
     pub(crate) counters: Arc<Counters>,
@@ -157,7 +168,13 @@ pub(crate) struct Counters {
 }
 
 /// A provider's HTTP API and its background tasks.
-pub struct StorageHttp<B, S, K, C> {
+pub struct StorageHttp<B, S, K, C>
+where
+    B: StorageBackend,
+    S: StateStore,
+    K: KeySource,
+    C: SystemClock,
+{
     shared: Arc<Shared<B, S, K, C>>,
     config: Config,
     source: Option<Arc<dyn DelistSource>>,
@@ -225,6 +242,7 @@ where
             limits,
             description: Bytes::from(description),
             uploads: Arc::new(Semaphore::new(limits.max_concurrent_uploads)),
+            parts: Arc::new(parts::Parts::new(limits)),
             downloads: Arc::new(Semaphore::new(limits.max_concurrent_downloads)),
             lease_batches: Arc::new(Semaphore::new(limits.max_concurrent_lease_batches)),
             counters: Arc::default(),
@@ -358,7 +376,13 @@ where
     }
 }
 
-impl<B, S, K, C> std::fmt::Debug for StorageHttp<B, S, K, C> {
+impl<B, S, K, C> std::fmt::Debug for StorageHttp<B, S, K, C>
+where
+    B: StorageBackend,
+    S: StateStore,
+    K: KeySource,
+    C: SystemClock,
+{
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StorageHttp")
             .field("config", &self.config)

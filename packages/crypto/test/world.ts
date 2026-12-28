@@ -12,6 +12,8 @@ export const hubUrl = "https://hub.test";
 export const providerUrl = "https://provider.test/storage";
 export const providerId = "9e".repeat(32);
 
+const OFFSET = "Whitespace-Upload-Offset";
+
 export interface Request {
   readonly method: string;
   /** The URL without the origin of the hub or the provider. */
@@ -74,6 +76,12 @@ export class World {
    * then goes to the hub, under `/storage`, which sends it on.
    */
   ownNode = false;
+  /** Whether the provider takes uploads in parts, as a hub that knows them says. */
+  parts = false;
+  /** The unfinished uploads in parts, by their grant. */
+  readonly unfinished = new Map<string, Uint8Array>();
+  /** For each part to come, after how many of its bytes the line breaks, or null. */
+  readonly cuts: (number | null)[] = [];
   /**
    * Manifests a published post names. The fake reads no envelope, so a
    * post counts as naming every manifest the hub held when it took it: a
@@ -132,6 +140,27 @@ export class World {
     return response;
   };
 
+  /** A part of `size` bytes in all, by section 5.8 of the binding. */
+  #part(grant: string, id: string, size: number, offset: number, part: Uint8Array): Response {
+    const before = this.unfinished.get(grant) ?? new Uint8Array();
+    if (offset !== before.length) {
+      return problem(409, "offset_mismatch", {}, { [OFFSET]: String(before.length) });
+    }
+    const cut = this.cuts.shift() ?? null;
+    const arrived = part.subarray(0, cut ?? part.length);
+    const bytes = new Uint8Array(before.length + arrived.length);
+    bytes.set(before);
+    bytes.set(arrived, before.length);
+    if (bytes.length === size) {
+      this.unfinished.delete(grant);
+      this.objects.set(id, bytes);
+      return new Response(null, { status: 204 });
+    }
+    this.unfinished.set(grant, bytes);
+    if (cut !== null) throw new TypeError("the connection broke");
+    return new Response(null, { status: 202, headers: { [OFFSET]: String(bytes.length) } });
+  }
+
   answer(request: Request): Response {
     const { method, init } = request;
     // Whom a media request acts for changes no answer here.
@@ -142,19 +171,23 @@ export class World {
       const body = JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array())) as {
         content_id: string;
         media_type: number;
+        size: number;
       };
       const relayed = this.ownNode && [16, 20].includes(body.media_type);
       // A real hub limits grants per account: a loop ends here, not in a hung test.
       if (this.#grants >= 50) return problem(429, "rate_limited");
       this.#grants += 1;
       return json(200, {
-        // The fake provider reads the content id from its grants.
-        grant: toBase64Url(new TextEncoder().encode(`grant-${this.#grants}-${body.content_id}`)),
+        // The fake provider reads the content id and the size from its grants.
+        grant: toBase64Url(
+          new TextEncoder().encode(`grant-${this.#grants}-${body.content_id}-${body.size}`),
+        ),
         grant_id: this.#grants.toString(16).padStart(32, "0"),
         provider_id: relayed ? "cd".repeat(32) : providerId,
         location_id: providerId,
         base_url: relayed ? `${hubUrl}/storage` : providerUrl,
         own_node: this.ownNode && !relayed,
+        parts: this.parts,
         expires_at: this.now + 900,
       });
     }
@@ -163,8 +196,20 @@ export class World {
       const text = new TextDecoder().decode(
         Uint8Array.from(atob(grant.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)),
       );
-      const id = text.split("-")[2] ?? "";
-      this.objects.set(id, request.body ?? new Uint8Array());
+      const [, , id = "", size] = text.split("-");
+      const body = request.body ?? new Uint8Array();
+      const offset = new Headers(init.headers).get(OFFSET);
+      if (offset !== null) return this.#part(grant, id, Number(size), Number(offset), body);
+      this.objects.set(id, body);
+      return new Response(null, { status: 204 });
+    }
+    if (method === "HEAD" && url === "provider:/v1/uploads") {
+      const grant = new Headers(init.headers).get("Whitespace-Grant") ?? "";
+      const reached = this.unfinished.get(grant)?.length ?? 0;
+      return new Response(null, { status: 204, headers: { [OFFSET]: String(reached) } });
+    }
+    if (method === "DELETE" && url === "provider:/v1/uploads") {
+      this.unfinished.delete(new Headers(init.headers).get("Whitespace-Grant") ?? "");
       return new Response(null, { status: 204 });
     }
     const object = url.match(/^provider:\/v1\/objects\/([0-9a-f]{66})$/);

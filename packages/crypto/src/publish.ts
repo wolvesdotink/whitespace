@@ -52,6 +52,18 @@ const SOUND = "audio/mp4";
 /** The media type codes of the files that the hub scans on request (storage protocol section 7.1). */
 const SCANNED: Readonly<Record<string, number>> = { [VIDEO]: 16, [SOUND]: 20 };
 
+/**
+ * The size of one part of a video or a file of sound (binding section 5.8).
+ * What arrived of a part that broke off stays, so its size costs nothing
+ * after a cut. It decides how often the person sees how far the upload is.
+ */
+const PART_BYTES = 4 * 1024 * 1024;
+
+/** The headers and the type of an upload (binding sections 5.2 and 5.8). */
+const GRANT = "Whitespace-Grant";
+const UPLOAD_OFFSET = "Whitespace-Upload-Offset";
+const OCTETS = "application/octet-stream";
+
 /** Upload rounds of `grant_in_use` then `404` before a new grant (binding section 5.5). */
 const MAX_ROUNDS = 3;
 
@@ -181,7 +193,9 @@ export type UploadState =
    * of sending the bytes again. `rounds` counts `grant_in_use` answers
    * followed by `404`. `via` is the address to upload to if it is not that of
    * the provider: Whitespace, which sends a video or a file of sound on to the
-   * person's own storage node.
+   * person's own storage node. With `parts` a video or a file of sound goes in
+   * parts, and the provider has at least its first `reached` bytes, unless it
+   * let go of them.
    */
   | {
       readonly step: "granted";
@@ -192,9 +206,13 @@ export type UploadState =
       readonly sent: boolean;
       readonly rounds: number;
       readonly altered: number;
+      readonly parts?: true;
+      readonly reached?: number;
     }
   /** The provider holds the object. */
   | { readonly step: "held" };
+
+type Granted = Extract<UploadState, { step: "granted" }>;
 
 /**
  * A signed manifest, and what the hub may know of it.
@@ -703,7 +721,7 @@ export interface PublishProgress {
   /** Originals the provider holds. */
   readonly held: number;
   readonly total: number;
-  /** Bytes of the originals the provider holds, of `totalBytes`. */
+  /** Bytes the provider has, of `totalBytes`, those of an upload in parts included. */
   readonly heldBytes: number;
   readonly totalBytes: number;
 }
@@ -715,11 +733,15 @@ export function progressOf(
   uploads: Readonly<Record<string, UploadState>>,
 ): PublishProgress {
   const held = all.filter(({ contentId }) => uploads[contentId]?.step === "held");
+  const arrived = all.map(({ contentId, size }) => {
+    const state = uploads[contentId];
+    return state?.step === "held" ? size : state?.step === "granted" ? (state.reached ?? 0) : 0;
+  });
   return {
     stage,
     held: held.length,
     total: all.length,
-    heldBytes: held.reduce((sum, { size }) => sum + size, 0),
+    heldBytes: arrived.reduce((sum, bytes) => sum + bytes, 0),
     totalBytes: all.reduce((sum, { size }) => sum + size, 0),
   };
 }
@@ -1008,6 +1030,13 @@ function retryAfter(headers: Headers | null): number {
   const seconds =
     value !== null && value !== undefined && /^\d+$/.test(value) ? Number(value) : NaN;
   return Number.isFinite(seconds) ? Math.min(Math.max(seconds, 1), MAX_WAIT) : DEFAULT_WAIT;
+}
+
+/** The bytes of an upload in parts that the provider says it has (binding section 5.8), or null. */
+function offsetOf(response: Response): number | null {
+  const value = response.headers.get(UPLOAD_OFFSET) ?? "";
+  const offset = Number(value);
+  return /^[0-9]+$/.test(value) && Number.isSafeInteger(offset) ? offset : null;
 }
 
 /** A provider's problem code, read from at most 4 KiB of the body (binding section 8.6). */
@@ -1314,6 +1343,23 @@ export function hubHalt<C extends string>(
 }
 
 /**
+ * Gives up what a provider holds of the unfinished upload of `contentId`
+ * (binding section 5.8), so that it frees the bytes at once. Without this
+ * request, or if it fails, they go ten minutes after the last one arrived.
+ */
+export async function dropUpload(
+  send: FetchFunction,
+  { uploads, provider }: Pick<PendingPost, "uploads" | "provider">,
+  contentId: string,
+): Promise<void> {
+  const state = uploads[contentId];
+  if (state?.step !== "granted" || !state.sent || state.parts !== true) return;
+  const url = `${state.via ?? provider?.baseUrl ?? ""}/v1/uploads`;
+  const headers = { [GRANT]: state.grant };
+  await send(url, { ...providerRequest, method: "DELETE", headers }).catch(() => undefined);
+}
+
+/**
  * One original to upload. The caller owns `state` and `provider` and keeps
  * each new value; a callback that throws ends the run with its error.
  */
@@ -1378,10 +1424,16 @@ export class OriginalUpload {
       } else {
         // The provider refuses an upload under an expired grant; a new one
         // costs one round trip to the hub (binding section 5.5).
-        await this.#o.setState({ step: "needs_grant", altered: state.altered });
+        await this.#restart(state);
       }
       if (halt !== null) return halt;
     }
+  }
+
+  /** Begins again under a new grant: nothing that arrived counts any more. */
+  async #restart({ altered }: Granted): Promise<void> {
+    await this.#o.setState({ step: "needs_grant", altered });
+    this.#o.onProgress?.();
   }
 
   async #grant(altered: number): Promise<Halt<UploadRefusalCode> | null> {
@@ -1433,6 +1485,7 @@ export class OriginalUpload {
       sent: false,
       rounds: 0,
       altered,
+      ...(grant.parts && { parts: true }),
     });
     return null;
   }
@@ -1477,6 +1530,11 @@ export class OriginalUpload {
       return "held";
     }
     if (response.status === 404) return "missing";
+    return this.#unusable(response);
+  }
+
+  /** The halt for an answer to `HEAD` that says nothing of the object or the upload. */
+  #unusable(response: Response): Halt<never> {
     if (response.status === 429) return retry("rate_limited", retryAfter(response.headers));
     // The answer has no code. A provider names a wait with each 503, and a
     // proxy before a node that is off does not. A 500 is the node's own.
@@ -1485,44 +1543,103 @@ export class OriginalUpload {
     return retry(this.#own && response.status === 500 ? "unavailable" : "network");
   }
 
+  /**
+   * Asks how many bytes of the upload in parts the provider has. That ends
+   * the request that sent them, if it still seems to run. 0 if the provider
+   * has none, takes no parts any more, or names as many as the whole has: a
+   * whole object is no unfinished upload.
+   */
+  async #askParts(grant: string): Promise<number | Halt<never>> {
+    const headers = { [GRANT]: grant };
+    const response = await this.#provider("/v1/uploads", { method: "HEAD", headers });
+    if ("kind" in response) return response;
+    if (response.status === 429 || response.status >= 500) return this.#unusable(response);
+    const reached = offsetOf(response) ?? 0;
+    return reached < this.#o.size ? reached : 0;
+  }
+
+  /**
+   * Sends the rest of `body` in parts, by binding section 5.8. It gives the
+   * first answer after which no more bytes arrive, the last one included, and
+   * the state then. After a cut it goes on at once, as long as bytes arrive.
+   */
+  async #sendParts(
+    given: Granted,
+    body: Blob | Uint8Array<ArrayBuffer>,
+  ): Promise<{ readonly response: Response | Halt<never>; readonly state: Granted }> {
+    const { size, onProgress } = this.#o;
+    let state = given;
+    for (;;) {
+      const from = state.reached ?? 0;
+      const response = await this.#provider("/v1/uploads", {
+        method: "POST",
+        headers: { [GRANT]: state.grant, "Content-Type": OCTETS, [UPLOAD_OFFSET]: String(from) },
+        body: body.slice(from, from + PART_BYTES),
+      });
+      let reached: number | null;
+      if ("kind" in response) {
+        if (response.kind === "aborted") return { response, state };
+        const asked = await this.#askParts(state.grant);
+        if (typeof asked !== "number") return { response: asked, state };
+        reached = asked;
+      } else {
+        reached = offsetOf(response);
+      }
+      if (reached === null || reached <= from || reached >= size) return { response, state };
+      state = { ...state, reached };
+      await this.#o.setState(state);
+      onProgress?.();
+    }
+  }
+
   /** One upload attempt under `state`, by binding sections 5.4 and 5.5: null to go on from the new state. */
-  async #send(
-    state: Extract<UploadState, { step: "granted" }>,
-  ): Promise<Halt<UploadRefusalCode> | null> {
+  async #send(given: Granted): Promise<Halt<UploadRefusalCode> | null> {
     const { contentId: id, size, mediaType, onProgress } = this.#o;
     const recording = mediaType === VIDEO || mediaType === SOUND;
+    const parts = recording && given.parts === true;
+    let state = given;
     if (state.sent) {
+      const reached = parts ? await this.#askParts(state.grant) : 0;
+      if (typeof reached !== "number") return reached;
       // An earlier attempt may have completed: ask before sending again.
-      const asked = await this.#ask();
+      const asked = reached > 0 ? "missing" : await this.#ask();
       if (asked !== "missing") return asked === "held" ? null : asked;
-      if (recording) {
+      if (reached > 0) {
+        state = { ...state, reached };
+        await this.#o.setState(state);
+      } else if (recording) {
         // It starts again from its first byte and may need all the time of a grant.
-        await this.#o.setState({ step: "needs_grant", altered: state.altered });
+        await this.#restart(state);
         return null;
       }
     }
-    const given = await this.#o.bytes(id);
+    const file = await this.#o.bytes(id);
     let body: Blob | Uint8Array<ArrayBuffer>;
-    if (recording && given instanceof Blob) {
-      if (given.size !== size) return refused("bytes_changed", [id]);
-      body = given;
+    if (recording && file instanceof Blob) {
+      if (file.size !== size) return refused("bytes_changed", [id]);
+      body = file;
     } else {
       // A copy of the original's bytes, checked against the draft.
-      body = new Uint8Array(given instanceof Uint8Array ? given : await given.arrayBuffer());
+      body = new Uint8Array(file instanceof Uint8Array ? file : await file.arrayBuffer());
       if (body.length !== size || this.#o.crypto.contentIdText(body) !== id) {
         return refused("bytes_changed", [id]);
       }
     }
-    if (!state.sent) await this.#o.setState({ ...state, sent: true });
+    if (!state.sent) {
+      state = { ...state, sent: true };
+      await this.#o.setState(state);
+    }
     onProgress?.();
-    const response = await this.#provider("/v1/uploads", {
-      method: "POST",
-      headers: { "Whitespace-Grant": state.grant, "Content-Type": "application/octet-stream" },
-      body,
-    });
+    let response: Response | Halt<never>;
+    if (parts) ({ response, state } = await this.#sendParts(state, body));
+    else {
+      const headers = { [GRANT]: state.grant, "Content-Type": OCTETS };
+      response = await this.#provider("/v1/uploads", { method: "POST", headers, body });
+    }
     const late = recording && this.#o.clock() >= state.expiresAt;
     if ("kind" in response) {
-      if (response.kind === "aborted") return response;
+      // The provider asked for a wait when asked how far the upload came.
+      if (response.kind !== "retry" || response.reason !== "network") return response;
       // No answer. The provider may have stored the bytes: ask it.
       const asked = await this.#ask();
       if (asked === "held") return null;
@@ -1545,6 +1662,14 @@ export class OriginalUpload {
         if (rounds >= MAX_ROUNDS) break;
         await this.#o.setState({ ...state, sent: true, rounds });
         return retry("upload_running", DEFAULT_WAIT);
+      }
+      case "offset_mismatch": {
+        // The next run asks where to go on. With nothing there, the upload
+        // completed before, or the provider let go of it.
+        if (offsetOf(response) !== 0) return retry("unexpected");
+        const asked = await this.#ask();
+        if (asked !== "missing") return asked === "held" ? null : asked;
+        break;
       }
       case "rate_limited":
       case "unavailable": {
@@ -1581,7 +1706,7 @@ export class OriginalUpload {
         if (response.status >= 500) return retry("unavailable", retryAfter(response.headers));
         if (late || (recording && code === "expired")) return refused("upload_too_slow", [id]);
     }
-    await this.#o.setState({ step: "needs_grant", altered: state.altered });
+    await this.#restart(state);
     return null;
   }
 }
@@ -1974,7 +2099,10 @@ export async function publishPost(options: PublishOptions): Promise<PublishResul
     await run.set({});
     await run.deleteRetired();
     const all = originals(run.pending.blocks);
-    run.progress("uploading");
+    // Of an upload in parts the provider says first how much of it is still there.
+    const states = Object.values(run.pending.uploads);
+    const isResumed = states.some((state) => state.step === "granted" && state.reached);
+    if (!isResumed && states.some(({ step }) => step !== "held")) run.progress("uploading");
     // Each original once: a draft shows an original in one block.
     for (const one of all) await run.upload(one);
     if (all.length > 0) await run.register();

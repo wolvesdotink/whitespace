@@ -631,10 +631,10 @@ mod large_last_chunk {
 mod storage_stalls {
     use super::*;
     use common::gate::gated;
-    use common::stall::{Stall, StallingBackend};
+    use common::stall::{Stall, stalling_provider};
     use common::wire::Conn;
     use tokio::io::AsyncWriteExt;
-    use ws_storage::{CHUNK_LEN, HubKeys, PgStateStore, Provider, ProviderOptions};
+    use ws_storage::CHUNK_LEN;
     use ws_storage_http::StorageHttp;
 
     #[sqlx::test(migrations = false)]
@@ -645,25 +645,8 @@ mod storage_stalls {
         let witness = put_large(&f, &object(15, 1 << 20)).await;
         // The same provider, over a backend that holds the read of the
         // second chunk.
-        f.close_provider().await;
         let stall = Stall::at(CHUNK_LEN as u64);
-        let provider = Provider::with_options(
-            f.provider_id,
-            StallingBackend {
-                inner: f.backend.clone(),
-                stall: stall.clone(),
-            },
-            PgStateStore::new(f.pool.clone()),
-            HubKeys::new(f.hub.verifying_key().clone()),
-            f.clock.clone(),
-            ProviderOptions {
-                uploads: UploadPolicy::new(),
-                watch: WATCH,
-                ..ProviderOptions::default()
-            },
-        )
-        .unwrap();
-        provider.recover().await.unwrap();
+        let provider = stalling_provider(&mut f, &stall).await;
         let mut lim = limits();
         lim.download_write_timeout = Duration::from_millis(100);
         let http = StorageHttp::new(provider, config(lim)).unwrap();

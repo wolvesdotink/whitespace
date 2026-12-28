@@ -26,6 +26,7 @@ import { mayHaveArrived, type PageKind, type Problem, problemOf } from "../sessi
 import type { Topic } from "../topics/topics";
 import { KeptWords, type PageIds } from "./keptWords";
 import { type DraftRecording, RecordingFiles, recordingReady, takeBack } from "./recording";
+import { type Upload, UploadReport } from "./uploadReport";
 
 /**
  * The most photos a post holds: the posts protocol allows 32 blocks
@@ -118,13 +119,20 @@ export type Publishing =
       readonly kind: "sending";
       readonly progress: PublishProgress | null;
       readonly checking: boolean;
+      /** The upload of a video or a sound, while it lasts. */
+      readonly upload: Upload | null;
     }
   /**
    * A run stopped and can go on unchanged. The store starts the next one
    * by itself at `dueAt` (milliseconds of its clock), or, once `dueAt` is
    * `null`, when the person asks.
    */
-  | { readonly kind: "waiting"; readonly reason: RetryReason; readonly dueAt: number | null }
+  | {
+      readonly kind: "waiting";
+      readonly reason: RetryReason;
+      readonly dueAt: number | null;
+      readonly upload: Upload | null;
+    }
   /**
    * The hub refused, or the person stopped, while it may hold the signed
    * post: only sending the same post again or giving it up goes on.
@@ -340,6 +348,8 @@ export class DraftStore {
   #cancelTimer: (() => void) | null = null;
   /** Automatic runs in a row since the person last acted. */
   #streak = 0;
+  /** Follows the runs of one post. */
+  #report: UploadReport;
   /** A sign-out is giving the pending post up: nothing new may start. */
   #signingOut = false;
   #ended = false;
@@ -355,6 +365,7 @@ export class DraftStore {
   ) {
     this.#api = api;
     this.#events = events;
+    this.#report = new UploadReport(events.say, false);
     this.#pending = pending;
     this.#clock = clock;
     this.#kept = kept;
@@ -820,6 +831,7 @@ export class DraftStore {
           return false;
         }
         this.#set({ ...this.#draft, language });
+        this.#report = new UploadReport(this.#events.say, recording !== null);
         break;
       }
       case "waiting":
@@ -862,7 +874,8 @@ export class DraftStore {
     this.#stopTimer();
     const controller = new AbortController();
     this.#abort = controller;
-    this.#publishing({ kind: "sending", progress: null, checking });
+    const report = this.#report;
+    this.#publishing({ kind: "sending", progress: null, checking, upload: report.upload });
     const run = this.#api.publishPost({
       pending,
       save: this.#pending.save,
@@ -870,7 +883,8 @@ export class DraftStore {
       signal: controller.signal,
       onProgress: (progress) => {
         if (this.#abort === controller && !this.#ended) {
-          this.#publishing({ kind: "sending", progress, checking });
+          if (report.told(progress)) this.#streak = 0;
+          this.#publishing({ kind: "sending", progress, checking, upload: report.upload });
         }
       },
     });
@@ -910,7 +924,7 @@ export class DraftStore {
           if (publishing.kind !== "sending" || !publishing.checking) {
             this.#events.say("compose.wait.scan");
           }
-          this.#publishing({ kind: "sending", progress: null, checking: true });
+          this.#publishing({ kind: "sending", progress: null, checking: true, upload: null });
           // Still the same try of the person: it ends when the check does.
           return new Promise((resolve) => {
             const cancel = this.#clock.after((result.after ?? 5) * 1000, () => {
@@ -926,7 +940,9 @@ export class DraftStore {
         if (result.pending.post !== null) this.#events.mayHold();
         this.#streak += 1;
         const wait = autoWait(this.#streak, result.after);
-        if (this.#streak === 1) this.#events.say("compose.paused");
+        if (this.#streak === 1 && !this.#report.pause(result.reason)) {
+          this.#events.say("compose.paused");
+        }
         const dueAt = wait === null ? null : this.#clock.now() + wait;
         if (wait !== null) {
           this.#cancelTimer = this.#clock.after(wait, () => {
@@ -934,7 +950,8 @@ export class DraftStore {
             if (this.#draft.publishing.kind === "waiting") void this.#run();
           });
         }
-        this.#publishing({ kind: "waiting", reason: result.reason, dueAt });
+        const { upload } = this.#report;
+        this.#publishing({ kind: "waiting", reason: result.reason, dueAt, upload });
         return false;
       }
       case "refused": {

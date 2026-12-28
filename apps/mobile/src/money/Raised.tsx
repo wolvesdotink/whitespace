@@ -1,7 +1,7 @@
-import { Panel, Text, useSurface, useTheme } from "@whitespace/ui";
+import { Panel, Text } from "@whitespace/ui";
 import { useCallback } from "react";
 import { useIntl } from "react-intl";
-import { View } from "react-native";
+import { ProgressBar } from "../components/ProgressBar";
 import type { ReaderApi } from "../session/controller";
 import { euros } from "./amount";
 import type { Raised } from "./api";
@@ -38,7 +38,11 @@ export function RaisedView({
       {goal && state && (
         <>
           <Text>{goal.words}</Text>
-          <Bar percent={goal.percent} state={state} />
+          <ProgressBar
+            label={intl.formatMessage({ id: "money.raised.bar" })}
+            percent={goal.percent}
+            state={state}
+          />
           <Text>{state}</Text>
         </>
       )}
@@ -51,32 +55,5 @@ export function RaisedView({
         {intl.formatMessage({ id: "money.raised.asOf" })}
       </Text>
     </Panel>
-  );
-}
-
-/** Inside the panel, whose colours it takes. */
-function Bar({ percent, state }: { percent: number; state: string }) {
-  const intl = useIntl();
-  const theme = useTheme();
-  const { foreground } = useSurface();
-  return (
-    <View
-      accessible
-      role="progressbar"
-      aria-label={intl.formatMessage({ id: "money.raised.bar" })}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={percent}
-      aria-valuetext={state}
-      style={{
-        height: theme.space.md,
-        borderRadius: theme.radius.pill,
-        borderWidth: theme.borderWidth.thin,
-        borderColor: foreground,
-        overflow: "hidden",
-      }}
-    >
-      <View style={{ height: "100%", width: `${percent}%`, backgroundColor: foreground }} />
-    </View>
   );
 }

@@ -193,12 +193,36 @@ describe("the schedule after a retry", () => {
       kind: "waiting",
       reason: "network",
       dueAt: null,
+      upload: null,
     });
     expect(time.pending()).toEqual([]);
     // Said once, at the first stop, not at each run.
     expect(said.filter((message) => message === "compose.paused")).toHaveLength(1);
     // The person's try starts a new streak.
     expect(await draft.tryNow()).toBe(true);
+  });
+
+  it("counts anew once more bytes are at the provider", async () => {
+    const { memory, draft, time } = setup();
+    const lost: PublishStep = { kind: "retry", reason: "network", after: null };
+    memory.publishSteps(lost, lost, lost, lost);
+    const arrived = [[0], [40], [40, 80], [80]];
+    const run = memory.api.publishPost;
+    memory.api.publishPost = (options) => {
+      for (const heldBytes of arrived.shift() ?? []) {
+        options.onProgress?.({ stage: "uploading", held: 0, total: 1, heldBytes, totalBytes: 120 });
+      }
+      // The fake reports no bytes of its own.
+      return run({ ...options, onProgress: () => {} });
+    };
+    draft.setText("A bad line");
+    await draft.publish(null);
+    const waits: (number | undefined)[] = [];
+    for (let run = 1; run <= 4; run += 1) {
+      waits.push(time.pending()[0]);
+      await time.advance(waits.at(-1) ?? 0);
+    }
+    expect(waits).toEqual([5_000, 5_000, 5_000, 10_000]);
   });
 
   it("asks the person again when the project of a waiting post went public, and sends nothing to everyone before", async () => {

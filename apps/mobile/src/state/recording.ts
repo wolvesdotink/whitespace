@@ -51,6 +51,9 @@ export function recordingReady({ copy }: DraftRecording): boolean {
   return copy.kind === "ready" && !copy.drawing;
 }
 
+/** What a run uploaded, where, and for whom. */
+export type UploadedBy = Pick<PendingPost, "uploads" | "provider" | "organisation">;
+
 /**
  * As `recording` leaves a draft: takes back what a run for the account or
  * organisation of `run` uploaded of it.
@@ -59,12 +62,12 @@ export function takeBack(
   api: Pick<AccountApi, "takeBackRecording">,
   { contentId }: RecordingFiles,
   { copy }: DraftRecording,
-  run: Pick<PendingPost, "uploads" | "organisation"> | null,
+  run: UploadedBy | null,
 ): void {
   if (contentId === undefined || copy.kind !== "ready") return;
   // A run lists its files before it sends them. The hub takes back what never came as well.
   if (run?.uploads[contentId] === undefined) return;
-  api.takeBackRecording(contentId, copy.poster === null, run.organisation);
+  api.takeBackRecording(contentId, copy.poster === null, run);
 }
 
 /** The draft that holds the recording. */

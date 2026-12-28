@@ -7,5 +7,6 @@ mod common;
 mod api;
 mod conformance;
 mod errors;
+mod parts;
 mod poller;
 mod streams;

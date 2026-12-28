@@ -9,12 +9,14 @@ import {
   type Abandoned,
   abandonPost,
   type Clock,
+  dropUpload,
   fromBase64,
   fromHex,
   loadCrypto,
   MemoryPendingStore,
   type PendingPost,
   type PostDraft,
+  type PublishProgress,
   type PublishResult,
   preparePost,
   publishPost,
@@ -85,6 +87,8 @@ function prepared(draft: PlacedDraft = draftWith([first, second])): PendingPost 
 
 interface Harness {
   world: World;
+  /** What the runs reported, in order. */
+  progress: readonly PublishProgress[];
   drafts: Drafts;
   /** Every value the store kept, in order. */
   saved: PendingPost[];
@@ -112,6 +116,7 @@ function harness(
 ): Harness {
   const world = new World(hubClock);
   const drafts = new Drafts();
+  const progress: PublishProgress[] = [];
   let time: number = now;
   const device: Clock = () => unixSeconds(time);
   const client = createApiClient({
@@ -130,11 +135,13 @@ function harness(
       pending,
       bytes: async (id) => byId.get(id) ?? file ?? new Uint8Array(),
       save,
+      onProgress: (told) => progress.push(told),
       ...(signal !== undefined && { signal }),
       ...(voice !== undefined && { voice }),
     });
   return {
     world,
+    progress,
     drafts,
     saved: drafts.saved,
     run: (pending, signal) => publish(drafts.put(pending), signal),
@@ -262,7 +269,7 @@ describe("a video and a sound", () => {
   const uploads = (world: World) => world.sent("POST provider:/v1/uploads");
 
   test("the file goes as it lies on the disk, and nothing goes twice while the hub checks it", async () => {
-    const { world, run, again } = harness([first, tone, cover], now, film);
+    const { world, run, again, progress } = harness([first, tone, cover], now, film);
     world.once("PUT /media/manifests/", () =>
       problem(409, "scan_pending", {}, { "Retry-After": "4" }),
     );
@@ -272,7 +279,9 @@ describe("a video and a sound", () => {
       after: 4,
       pending: { manifest: { registered: false, sentAt: null } },
     });
+    const before = progress.length;
     expectPublished(await again());
+    expect(progress.slice(before).map(({ stage }) => stage)).toEqual(["registering", "publishing"]);
     expect(uploads(world)).toHaveLength(4);
     expect(uploads(world)[0]?.init.body).toBe(film);
     expect(world.objects.get(crypto.contentIdText(cover))).toEqual(cover);
@@ -339,6 +348,151 @@ describe("a video and a sound", () => {
       refusal: { code: "upload_too_slow" },
     });
     expect(uploads(world)).toHaveLength(1);
+  });
+});
+
+describe("a video in parts", () => {
+  const mib = 1 << 20;
+  const film = new Uint8Array(9 * mib).map((_, i) => (i * 31 + (i >> 12)) % 251);
+  const start = () => {
+    const h = harness([first, film]);
+    h.world.parts = true;
+    const video = {
+      contentId: crypto.contentId(film),
+      size: film.length,
+      width: 1280,
+      height: 720,
+      durationMillis: 1500,
+      altText: "A harbour.",
+      poster: crypto.contentId(first),
+      posterSize: first.length,
+    };
+    const pending = prepared({ blocks: [{ kind: "video", video }] });
+    /** Where each part of the film began, in MiB, and under which grant. */
+    const parts = () =>
+      h.world.sent("POST provider:/v1/uploads").flatMap(({ init }) => {
+        const headers = new Headers(init.headers);
+        const offset = headers.get("whitespace-upload-offset");
+        return offset === null
+          ? []
+          : [{ at: Number(offset) / mib, grant: headers.get("whitespace-grant") }];
+      });
+    const arrived = () => h.world.objects.get(crypto.contentIdText(film)) ?? new Uint8Array();
+    return { ...h, pending, parts, arrived };
+  };
+  const at = (parts: readonly { at: number }[]) => parts.map((part) => part.at);
+  const grants = (parts: readonly { grant: string | null }[]) =>
+    new Set(parts.map(({ grant }) => grant)).size;
+
+  test("goes on after a cut from the last byte that arrived, and the photo goes in one request", async () => {
+    const { world, run, pending, parts, arrived, progress } = start();
+    world.cuts.push(null, mib);
+    expectPublished(await run(pending));
+    expect(at(parts())).toEqual([0, 4, 5]);
+    expect(grants(parts())).toBe(1);
+    expect(Buffer.from(arrived()).equals(film)).toBe(true);
+    expect(world.sent("POST provider:/v1/uploads")).toHaveLength(4);
+    const told = [0, 4 * mib, 5 * mib, 9 * mib, 9 * mib + first.length];
+    expect([...new Set(progress.map(({ heldBytes }) => heldBytes))]).toEqual(told);
+  });
+
+  test("goes on in the next run if the line stays away", async () => {
+    const { world, run, again, pending, parts, arrived } = start();
+    world.cuts.push(null, mib);
+    const away = () => Promise.reject(new TypeError("offline"));
+    world.once("HEAD provider:/v1/uploads", away);
+    world.once("HEAD provider:/v1/objects", away);
+    expect(await run(pending)).toMatchObject({ kind: "retry", reason: "network" });
+    expectPublished(await again());
+    expect(at(parts())).toEqual([0, 4, 5]);
+    expect(Buffer.from(arrived()).equals(film)).toBe(true);
+  });
+
+  test("waits as long as the provider asks when it is asked how far the upload came", async () => {
+    const { world, run, pending } = start();
+    world.cuts.push(mib);
+    world.once("HEAD provider:/v1/uploads", () =>
+      problem(429, "rate_limited", {}, { "Retry-After": "7" }),
+    );
+    expect(await run(pending)).toMatchObject({ kind: "retry", reason: "rate_limited", after: 7 });
+  });
+
+  test("goes on from the offset that a refused part names", async () => {
+    const { world, run, pending, parts, arrived } = start();
+    world.once("POST provider:/v1/uploads", (request) => {
+      const grant = new Headers(request.init.headers).get("Whitespace-Grant") ?? "";
+      world.unfinished.set(grant, film.slice(0, 5 * mib));
+      return world.answer(request);
+    });
+    expectPublished(await run(pending));
+    expect(at(parts())).toEqual([0, 5]);
+    expect(Buffer.from(arrived()).equals(film)).toBe(true);
+  });
+
+  test("begins again if the provider names all bytes as unfinished", async () => {
+    const { world, run, again, pending, parts, arrived } = start();
+    world.cuts.push(mib);
+    const all = { "Whitespace-Upload-Offset": String(film.length) };
+    const claims = () => new Response(null, { status: 204, headers: all });
+    world.once("HEAD provider:/v1/uploads", claims);
+    world.once("HEAD provider:/v1/uploads", claims);
+    expect(await run(pending)).toMatchObject({ kind: "retry", reason: "network" });
+    expectPublished(await again());
+    expect(at(parts())).toEqual([0, 0, 4, 8]);
+    expect(Buffer.from(arrived()).equals(film)).toBe(true);
+  });
+
+  test("gives up what the provider holds of it, and asks nothing for a file that is there whole", async () => {
+    const { world, run, pending, drafts } = start();
+    world.cuts.push(mib);
+    const away = () => Promise.reject(new TypeError("offline"));
+    world.once("HEAD provider:/v1/uploads", away);
+    await run(pending);
+    expect(world.unfinished.size).toBe(1);
+    const ids = [film, first].map((bytes) => crypto.contentIdText(bytes));
+    await dropUpload(world.fetch, drafts.current(), ids[0] ?? "");
+    expect(world.unfinished.size).toBe(0);
+    expectPublished(await run(drafts.current()));
+    for (const id of ids) await dropUpload(world.fetch, drafts.current(), id);
+    expect(world.sent("DELETE provider:")).toHaveLength(1);
+  });
+
+  test("sends nothing again once only the last answer was lost", async () => {
+    const { world, run, pending, parts } = start();
+    world.once("POST provider:/v1/uploads", (request) => {
+      world.lose("POST provider:/v1/uploads");
+      world.lose("POST provider:/v1/uploads");
+      return world.answer(request);
+    });
+    expectPublished(await run(pending));
+    // The second part and the last one came without an answer.
+    expect(at(parts())).toEqual([0, 4, 8]);
+  });
+
+  test("begins again under a new grant once the provider let go of it", async () => {
+    const { world, run, again, pending, parts, arrived, progress } = start();
+    world.once("POST provider:/v1/uploads", (request) => {
+      const answer = world.answer(request);
+      world.unfinished.clear();
+      return answer;
+    });
+    world.cuts.push(null, null, mib);
+    const away = () => Promise.reject(new TypeError("offline"));
+    world.once("HEAD provider:/v1/objects", (request) => world.answer(request));
+    world.once("HEAD provider:/v1/objects", away);
+    world.once("HEAD provider:/v1/uploads", away);
+    // While it sends, and while it waits.
+    expect(await run(pending)).toMatchObject({ kind: "retry" });
+    world.unfinished.clear();
+    // Nobody is told of bytes that are gone, also while there is no new grant.
+    const before = progress.length;
+    world.once("POST /media/grants", away);
+    expect(await again()).toMatchObject({ kind: "retry", reason: "network" });
+    expect(progress.slice(before)).toMatchObject([{ stage: "uploading", heldBytes: 0 }]);
+    expectPublished(await again());
+    expect(at(parts())).toEqual([0, 4, 0, 4, 0, 4, 8]);
+    expect(grants(parts())).toBe(3);
+    expect(Buffer.from(arrived()).equals(film)).toBe(true);
   });
 });
 

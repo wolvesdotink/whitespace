@@ -115,6 +115,7 @@ import type { RecordingCopy, RecordingKit } from "../recordings/prepare";
 import type { ImageGate, ReadImage, ReadPreview, RecordingWay, RelayImage } from "../state/images";
 import type { Kept } from "../state/keptWords";
 import type { PagePicture } from "../state/pictures";
+import type { UploadedBy } from "../state/recording";
 import { eraseStoryArchive } from "../state/storyArchive";
 import type { OpenedStorage } from "../stories/opened";
 import { isTopic, type Topic } from "../topics/topics";
@@ -1178,7 +1179,7 @@ export interface AccountApi extends BlocksApi {
    * `organisation` or the account itself. The hub drops one that no post
    * names some hours later anyway, so nobody hears of a failure.
    */
-  takeBackRecording(contentId: string, isSound: boolean, organisation: string | null): void;
+  takeBackRecording(contentId: string, isSound: boolean, run: UploadedBy): void;
   /** Gives a pending post up at the hub (`abandonPost`). */
   abandonPost(run: AbandonRun): Promise<Abandoned>;
   /** The content id of a photo's bytes, hex (`contentIdText` of `@whitespace/crypto`). */
@@ -4197,10 +4198,11 @@ export class SessionController {
           voice,
         });
       },
-      takeBackRecording: (contentId, isSound, organisation) => {
+      takeBackRecording: (contentId, isSound, run) => {
+        void env.core.dropUpload(env.fetch, run, contentId);
         void hub.delete("/media/scans/{media_type}/{content_id}", {
           path: { media_type: isSound ? 20 : 16, content_id: contentId },
-          ...askedFor(organisation ?? undefined),
+          ...askedFor(run.organisation ?? undefined),
         });
       },
       abandonPost: (run) => env.core.abandonPost({ ...run, client: hub, clock: this.#clock(env) }),

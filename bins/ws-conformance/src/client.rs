@@ -107,7 +107,7 @@ impl Client {
         self.request(Method::OPTIONS, path, None, &headers).await
     }
 
-    async fn request(
+    pub(crate) async fn request(
         &self,
         method: Method,
         path: &str,

@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { png } from "@whitespace/crypto/test-png";
-import { expect, test } from "../fixtures";
+import { expect, type Guard, test } from "../fixtures";
 import { appDir } from "../harness/paths";
 import { openComposer, openTab, postButton, signedInAccount } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
@@ -91,6 +91,90 @@ test("a picked video gets a picture and a description, and is published once the
   await expect(timeline.getByText("A video of mine.")).toBeVisible({ timeout: 60_000 });
   await expect(timeline.getByRole("img", { name: "A test pattern moves." })).toBeVisible();
   expect(sent).toHaveLength(2);
+});
+
+/** Nothing went wrong but the broken line, and the provider's answers that it holds no such file. */
+async function onlyMissing(guard: Guard): Promise<void> {
+  const { consoleErrors, foreign, scriptErrors } = await guard.settle();
+  expect([foreign, scriptErrors]).toEqual([[], []]);
+  const expected = /ERR_CONNECTION_RESET|status of 404/;
+  expect(consoleErrors.filter((line) => !expected.test(line))).toEqual([]);
+}
+
+/** After the event `line-cut` the line breaks in the middle of the next upload, and is dead until `line-mended`. */
+function cutter(): void {
+  const send = window.fetch;
+  let line: "whole" | "cut" | "dead" = "whole";
+  window.addEventListener("line-cut", () => {
+    line = "cut";
+  });
+  window.addEventListener("line-mended", () => {
+    line = "whole";
+  });
+  window.fetch = async (input, init) => {
+    if (line === "whole" || !String(input).endsWith("/v1/uploads")) return send(input, init);
+    if (line === "cut") {
+      if (!(init?.body instanceof Blob)) return send(input, init);
+      line = "dead";
+      await send(input, { ...init, body: init.body.slice(0, Math.floor(init.body.size / 2)) });
+    }
+    throw new TypeError("offline");
+  };
+}
+
+test("an upload whose line broke goes on from there, and one that the person takes out frees its bytes", async ({
+  page,
+  shoot,
+  guard,
+}) => {
+  await page.addInitScript(cutter);
+  await signedInAccount(page);
+  await openComposer(page);
+  const asked: [method: string, from: string | undefined, status: number][] = [];
+  page.on("response", (response) => {
+    const request = response.request();
+    if (!request.url().endsWith("/v1/uploads") || request.method() === "OPTIONS") return;
+    const from = request.headers()["whitespace-upload-offset"];
+    asked.push([request.method(), from, response.status()]);
+  });
+  const line = (event: "line-cut" | "line-mended") =>
+    page.evaluate((name) => void window.dispatchEvent(new Event(name)), event);
+  const bar = page.getByRole("progressbar", { name: text("compose.upload.bar") });
+
+  const breakOff = async () => {
+    await pick(page, "with_udta.mp4");
+    await words(page).fill("A test pattern moves.");
+    await rights(page).click();
+    await line("line-cut");
+    await postButton(page).click();
+    await expect(page.getByTestId("compose-waiting")).toBeVisible();
+    await line("line-mended");
+  };
+  await breakOff();
+  await page.getByRole("button", { name: text("compose.stop"), exact: true }).click();
+  await card(page)
+    .getByRole("button", { name: /^Remove/ })
+    .click();
+  await expect.poll(() => asked).toContainEqual(["DELETE", undefined, 204]);
+
+  asked.length = 0;
+  await breakOff();
+  await shoot(page, "composer with an upload that waits");
+  await expectAccessible(page, "composer with an upload that waits");
+  await expect(bar).toBeVisible();
+  await page.getByRole("button", { name: text("compose.tryNow") }).click();
+  const timeline = page.getByTestId("own-timeline");
+  await expect(timeline.getByRole("img", { name: "A test pattern moves." })).toBeVisible({
+    timeout: 60_000,
+  });
+  // The same file asks for its old upload first, and finds none.
+  expect(asked.slice(0, 4)).toEqual([
+    ["HEAD", undefined, 204],
+    ["POST", "0", 202],
+    ["HEAD", undefined, 204],
+    ["POST", expect.stringMatching(/^[1-9]/), 204],
+  ]);
+  await onlyMissing(guard);
 });
 
 test("files the hub refuses are refused before the upload, and a sound needs a title", async ({
@@ -177,9 +261,5 @@ test("a broken upload and a stopped one keep the video and its words, and a relo
     timeout: 60_000,
   });
 
-  // The broken line, and the provider's answers that it holds no such file.
-  const { consoleErrors, foreign, scriptErrors } = await guard.settle();
-  expect([foreign, scriptErrors]).toEqual([[], []]);
-  const expected = /ERR_CONNECTION_RESET|status of 404/;
-  expect(consoleErrors.filter((line) => !expected.test(line))).toEqual([]);
+  await onlyMissing(guard);
 });

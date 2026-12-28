@@ -10449,6 +10449,11 @@ export interface components {
             /** @description Whether `provider_id` is the account's own storage node. */
             own_node: boolean;
             /**
+             * @description Whether that provider takes the object in parts (section 5.8 of
+             *     docs/protocol/storage-http.md).
+             */
+            parts: boolean;
+            /**
              * @description The provider to upload to, the account's own storage node or the
              *     hosted one, and the only one that accepts the grant, 64 lowercase hex
              *     digits.
