@@ -848,42 +848,50 @@ Rejected: one call for each act, "add", "remove" and "replace". A new root key c
 
 ## Approving a new device
 
-A device that is signed in lets a new one in (identity protocol section 22). One of the two shows a QR code, the other scans it, and their messages lie in a box at the hub: `PUT /identity/approval-boxes/{boxName}/messages/{number}` and `GET /identity/approval-boxes/{boxName}`, unsigned. No screen uses this yet.
-
-The new device shows the code, the usual way:
+A device that is signed in lets a new one in (identity protocol section 22). One of the two shows a QR code, the other scans it, and their messages lie in a box at the hub. No screen uses this yet.
 
 ```ts
-// The new device
-const device = crypto.newDevice(hubRootKey);
-// message 1: device.offer. Then show crypto.drawCode(device.code()).
+// The new device. It shows a code, or gets the one it scanned.
+const result = await signInByApproval(crypto, {
+  baseUrl, hubRootKey, store, signal,
+  code: null,
+  showCode: ({ text, until }) => show(crypto.drawCode(text), until),
+  showDigits: (digits) => show(digits),              // only if it scanned the code
+  confirm: ({ account, handle }) => ask(handle),     // "Is this your account?"
+});
 
-// The device that is signed in
-const code = crypto.readCode(luma, width, height);
-const offered = crypto.offeredDevice(code, message1, hubRootKey);
-// After the person said yes and touched their opener:
-const answer = offered.approve(rootKey, account, now); // message 2
-
-// The new device
-const { account, rootKey, certificate, session } = device.openAnswer(answer, now);
+// The device that is signed in, with what crypto.readCode found in the camera's picture.
+const result = await approveDevice(crypto, {
+  baseUrl, hubRootKey, account, signal,
+  code: scanned,
+  showCode, askDigits: (again) => typed(again),      // only with `code: null`
+  openRootKey: () => askAndTouch(),                  // a RootKey, or null on a no
+});
 ```
 
-A computer without a camera shows the code instead, and the person types six digits on it:
+- **Both calls wait for the other device:** they ask the hub every two seconds, up to every 30 while it cannot be reached, and never sooner than its `Retry-After` says. `onTrouble` says when a request did not get through, and `null` once one did. Abort `signal` when the person leaves the page.
+- **`confirm` decides.** Whoever photographed the code can answer with an account of their own, so the person has to see whose it is. Until their yes the new device keeps its keys in memory alone. On a no, or if the call ends any other way after the enrolment, it signs out.
+- **`openRootKey` asks first.** "Sign in a new device? It can read and write everything as you." The call disposes of the key.
+- **The code is a secret** as long as it counts. It goes on the screen and in no log, clipboard or address.
+- `crypto.readCode` reads our code alone, so anything else a camera sees is `null`. `crypto.drawCode` gives the modules without the light border of four, which the screen has to leave.
 
-```ts
-const shown = crypto.showApproval(hubRootKey);              // the computer shows shown.code()
-const device = crypto.scannedApproval(code, hubRootKey);    // the phone; message 1: device.offer
-const taken = shown.takeOffer(message1);                    // message 2: taken.nonce
-const digits = device.digits(message2);                     // the phone shows them
-const offered = taken.confirm(typed);                       // and approve, message 3
-```
+| Result (`step`) | Meaning |
+|---|---|
+| `ok: true` | The new device is signed in, with a `finalized` record. For `approveDevice`: the answer is in the box, and the new device asks its person. |
+| `code` | The text is not for this side. `fault` is `not_a_code`, `newer` for one of a later version of the app, or `same_side` if both devices want the same. |
+| `refused` | The person said no on this device. |
+| `ended` | The other device gave up, or ten minutes passed. A new code is needed. |
+| `used` | Another device was faster with this code. |
+| `digits` | Three times other digits. |
+| `unverified` | What the other device or the hub sent does not hold. `code` is what failed, `root_key_replaced` if the device that approved has an old root key. |
+| `read` | The hub refused a request, or answered with a redirect or something unreadable. |
+| `stopped` | `signal` was aborted. |
 
-- **Before the new device keeps the account,** it compares `rootKey` with the one of the key directory, enrols with `session.addDeviceBody(certificate, rootKey, now)`, and shows the person the handle that the hub gives for the account. Whoever photographed the code can answer with an account of their own. On a no it signs out.
-- **`takeOffer` works once,** also if it throws, and not after ten minutes. A new code is needed then. That is what keeps a stranger from trying many offers.
-- **The code is a secret** for as long as the box lasts. It goes on the screen and in no log, clipboard or address.
-- The new device's keys are in no store. It keeps `session` once the person said yes, and calls `dispose()` if they give up.
-- `DELETE /identity/approval-boxes/{boxName}` empties the box. The new device calls it once it opened the answer.
+### Decisions
 
-Decision: `core.ts` holds the messages and no requests. The app's screens will hold the polling, since only they know when the person gave up.
+- The record is written after the person's yes and not before the enrolment, as for the other sign-ins. A stored one is finished at the next start, which would skip the question. If the app ends in between, the account's list of devices shows one whose key nobody has. Rejected: a state "unconfirmed" in the record, which every reader of it would have to know.
+- The handle comes from a signed read after the enrolment. Rejected: the public read before it, which refuses accounts that show themselves only to people who are signed in.
+- After `used` the device that comes second leaves the box as it is. It holds the answer of the first one.
 
 ## Staff
 
