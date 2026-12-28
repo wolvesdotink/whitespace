@@ -3,13 +3,20 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
-import type { PostRecording } from "../player/read";
 import type { Post, Story, StoryContent } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { HighlightKeeper } from "../state/highlights";
 import { KeptStoriesScreen } from "../stories/KeptStories";
 import { StoriesScreen } from "../stories/StoriesScreen";
-import { imagePost, memoryApi, OWN, photo, profileOf } from "../testing/memoryApi";
+import {
+  imagePost,
+  memoryApi,
+  OWN,
+  photo,
+  profileOf,
+  refused,
+  videoOf,
+} from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
@@ -54,9 +61,7 @@ it("makes a post of a live story after a question, without sending the photo aga
   await screen.findByTestId("story-image-bytes");
   await press(en["highlights.keep"]);
   expect(screen.getByTestId("confirm-question")).toHaveTextContent(
-    [en["highlights.keepConfirm"], en["highlights.keepWords"], en["highlights.keepMention"]].join(
-      " ",
-    ),
+    `${en["highlights.keepConfirm"]} The words over the photo then stand below it. ${en["highlights.keepMention"]}`,
   );
   expect(madeOf(memory)).toEqual([]);
   await sure(en["highlights.keep"]);
@@ -116,20 +121,48 @@ it("says that the profile is full", async () => {
   expect(await screen.findByText(en["highlights.full"])).toBeOnTheScreen();
 });
 
-it("says of a video story that it cannot stay yet", async () => {
-  const recording: PostRecording = {
-    medium: "video",
-    title: "",
-    altText: "The tide.",
-    picture: null,
-    ratio: 9 / 16,
-    seconds: 5,
-    removed: false,
-    open: "",
+describe("a live video story", () => {
+  const TIDE: StoryContent = {
+    ...{ kind: "video", recording: videoOf("v1", "The tide."), words },
+    signed: { manifest: "m1", durationMillis: 5000, width: 1080, height: 1920 },
   };
-  await viewer(memoryWith(own({ kind: "video", recording, words: null })));
-  expect(await screen.findByText(en["highlights.noVideo"])).toBeOnTheScreen();
-  expect(screen.queryByRole("button", { name: en["highlights.keep"] })).toBeNull();
+
+  it("becomes a post of the same video once the person read what that takes, and sends nothing again", async () => {
+    const memory = memoryWith(own(TIDE));
+    memory.queue("readVideoSize", { ok: true, value: 9_000_000 });
+    await viewer(memory);
+    await press(en["highlights.keep"]);
+    expect(screen.getByTestId("confirm-question")).toHaveTextContent(
+      `${en["highlights.keepConfirm"]} ${en["highlights.keepRights"]} The words over the video then stand below it.`,
+    );
+    await sure(en["highlights.keep"]);
+    expect(await screen.findByTestId("is-highlight")).toBeOnTheScreen();
+    expect(memory.requests).toContain("GET /media/manifests/m1");
+    expect(memory.prepared.at(-1)?.blocks).toMatchObject([
+      {
+        video: {
+          ...{ contentId: "v1", size: 9_000_000, durationMillis: 5000, altText: "The tide." },
+          ...{ width: 1080, height: 1920, poster: "poster-v1", posterSize: 4096 },
+        },
+      },
+      { kind: "text", text: "Up here." },
+    ]);
+    expect(uploads(memory)).toEqual([]);
+    // Known again by its video and its words, by whoever opens the viewer next.
+    await screen.unmount();
+    await viewer(memory);
+    expect(await screen.findByTestId("is-highlight")).toBeOnTheScreen();
+  });
+
+  it("stays a story when it ended before the person pressed", async () => {
+    const memory = memoryWith(own(TIDE));
+    memory.queue("readVideoSize", refused({ kind: "highlight", why: "over" }));
+    await viewer(memory);
+    await press(en["highlights.keep"]);
+    await sure(en["highlights.keep"]);
+    expect(await screen.findByText(en["highlights.over"])).toBeOnTheScreen();
+    expect(madeOf(memory)).toEqual([]);
+  });
 });
 
 it("waits while the person's own computer checks the photo, then goes on", async () => {
@@ -177,6 +210,32 @@ describe("a copy that this device keeps", () => {
       { highlight: true, parts: [{ kind: "image" }, { kind: "text", text: "Up here." }] },
     ]);
     await waitFor(() => expect(uploads(memory)).toHaveLength(1));
+  });
+
+  it("becomes a post with its video and its picture sent again, after a question that says so", async () => {
+    const memory = memoryApi();
+    const { archive } = storesFor(memory.api);
+    await archive.turn(true);
+    const photo = { size: png.length, mediaType: "image/png", altText: "The tide.", words };
+    const video = { contentId: "f1", size: 4, durationMillis: 5000, width: 9, height: 16 };
+    const story = { id: "s1", at: NOW, language: "en", paidPartnership: false, text: "" };
+    const film = Uint8Array.of(1, 2, 3, 4);
+    await archive.keep({ ...story, photo, video }, async (part) => (part === "video" ? film : png));
+    const index = () => <KeptStoriesScreen api={memory.api} />;
+    await renderScreens(memory.api, { index }, "/");
+    await press(en["highlights.keep"]);
+    expect(screen.getByTestId("confirm-question")).toHaveTextContent(
+      new RegExp(`${en["highlights.keepRights"]} ${en["highlights.keepSends"]}`),
+    );
+    await sure(en["highlights.keep"]);
+    expect(await screen.findByTestId("is-highlight")).toBeOnTheScreen();
+    expect(memory.uploaded).toEqual([
+      { contentId: "f1", bytes: film },
+      { contentId: `content-${png.length}`, bytes: png },
+    ]);
+    expect(madeOf(memory)).toMatchObject([
+      { highlight: true, parts: [{ recording: { original: "f1" } }, { text: "Up here." }] },
+    ]);
   });
 
   it("makes no second highlight of a story that is one", async () => {

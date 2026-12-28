@@ -133,9 +133,15 @@ function Preview({
   const intl = useIntl();
   const theme = useTheme();
   const linkTo = useLinkTo();
-  const image = post.parts.find((part) => part.kind === "image")?.image ?? null;
+  const media = post.parts.find((part) => part.kind === "image" || part.kind === "recording");
+  // A video stands as its poster and plays on its page, so a profile plays nothing by itself.
+  const recording = media?.kind === "recording" ? media.recording : null;
+  const poster = typeof recording?.picture === "string" ? null : (recording?.picture ?? null);
+  const image = media?.kind === "image" ? media.image : poster;
   const texts = post.parts.flatMap((part) => (part.kind === "text" ? part.text : []));
-  const what = excerptOf(image?.altText || texts.join(" "), EXCERPT);
+  const video = recording?.medium === "video";
+  const described = (media?.kind === "image" ? media.image : recording)?.altText;
+  const what = excerptOf(described || texts.join(" "), EXCERPT);
   const date = intl.formatDate(new Date(post.publishedAt * 1000), { dateStyle: "medium" });
   const words = (
     <View
@@ -161,7 +167,7 @@ function Preview({
       {...linkPressable(linkTo(commentsHref(post.id, post.author)))}
       aria-label={intl.formatMessage(
         { id: what === "" ? "highlights.openUnnamed" : "highlights.open" },
-        { what, date },
+        { what, date, video: `${video}` },
       )}
       style={{ width: WIDTH }}
     >
@@ -171,6 +177,11 @@ function Preview({
         <PhotoPreview image={image} images={images} active={active}>
           {words}
         </PhotoPreview>
+      )}
+      {video && (
+        <Text variant="caption" tone="muted" aria-hidden>
+          {intl.formatMessage({ id: "highlights.video" })}
+        </Text>
       )}
     </Pressable>
   );

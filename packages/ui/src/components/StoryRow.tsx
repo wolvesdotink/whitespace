@@ -23,6 +23,12 @@ export type StoryRowProps = {
   onOpen: (key: string) => void;
   /** Names the list for screen readers, already translated. */
   label: string;
+  /**
+   * A tile before the previews to write a story of one's own, both already
+   * translated: `name` shows below its plus, short enough for one line, and
+   * `label` holds it and says what the tile does.
+   */
+  add?: { name: string; label: string; onPress: () => void };
   /** A button after the previews that shows more of them, such as "More stories". */
   more?: { label: string; onPress: () => void; disabled: boolean };
   testID?: string;
@@ -30,12 +36,13 @@ export type StoryRowProps = {
 
 /**
  * A row of story previews of one size that scrolls sideways. It is a list
- * whose previews are its items, and it takes no room without any. Each
- * preview's ring shows the state the item gives.
+ * whose previews are its items, and it takes no room without any and without
+ * `add`, which is no preview and stands before the list. Each preview's ring
+ * shows the state the item gives.
  */
-export function StoryRow({ items, onOpen, label, more, testID }: StoryRowProps) {
+export function StoryRow({ items, onOpen, label, add, more, testID }: StoryRowProps) {
   const theme = useTheme();
-  if (items.length === 0) return null;
+  if (items.length === 0 && add === undefined) return null;
   return (
     <ScrollView
       testID={testID}
@@ -43,20 +50,32 @@ export function StoryRow({ items, onOpen, label, more, testID }: StoryRowProps) 
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={{ gap: theme.space.xs, alignItems: "center" }}
     >
-      <View role="list" aria-label={label} style={{ flexDirection: "row", gap: theme.space.xs }}>
-        {items.map((item) => (
-          <View key={item.key} role="listitem">
-            <StoryRing
-              testID={`story-${item.key}`}
-              name={item.name}
-              {...(item.uri !== undefined && { uri: item.uri })}
-              state={item.state}
-              label={item.label}
-              onPress={() => onOpen(item.key)}
-            />
-          </View>
-        ))}
-      </View>
+      {add !== undefined && (
+        <StoryRing
+          testID="story-add"
+          name={add.name}
+          label={add.label}
+          state="none"
+          add
+          onPress={add.onPress}
+        />
+      )}
+      {items.length > 0 && (
+        <View role="list" aria-label={label} style={{ flexDirection: "row", gap: theme.space.xs }}>
+          {items.map((item) => (
+            <View key={item.key} role="listitem">
+              <StoryRing
+                testID={`story-${item.key}`}
+                name={item.name}
+                {...(item.uri !== undefined && { uri: item.uri })}
+                state={item.state}
+                label={item.label}
+                onPress={() => onOpen(item.key)}
+              />
+            </View>
+          ))}
+        </View>
+      )}
       {more !== undefined && <PillButton {...more} />}
     </ScrollView>
   );

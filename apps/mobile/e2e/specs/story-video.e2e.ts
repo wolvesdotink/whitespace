@@ -2,7 +2,9 @@
 // moves on when it ends, waits for a press where the system asks for
 // stillness, and loses its next piece once its author deleted it. That author
 // publishes in the test's process. And the way from a picked file through the
-// writer, with "Stop", to the viewer of the author and of somebody else.
+// writer, with "Stop", to the viewer of the author and of somebody else, who
+// also plays it on the author's profile once the story itself is gone. The
+// author's device keeps a copy meanwhile, and plays it from there.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,7 +16,8 @@ import { appDir } from "../harness/paths";
 import {
   newProfile,
   openAccountPage,
-  openProfile,
+  openApp,
+  openStoryWriter,
   secondAccount,
   signedInAccount,
 } from "../support/app";
@@ -158,8 +161,11 @@ test("a person publishes a video as a story, and somebody else sees it", async (
   const reader = await secondAccount(newContext, newProfile("Rita Reader"));
   const profile = await signedInAccount(page, newProfile("Ada Author"));
   for (const one of [page, reader.page]) await one.emulateMedia({ reducedMotion: "reduce" });
-  await openProfile(page);
-  await page.getByRole("button", { name: text("ownProfile.newStory") }).click();
+  await openApp(page, "/kept-stories");
+  await page.getByRole("button", { name: text("keptStories.on") }).click();
+  await expect(page.getByTestId("keeping-now")).toHaveText(text("keptStories.nowOn"));
+  await openApp(page, "/profile");
+  await openStoryWriter(page);
   const pick = async (name: string) => {
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("story-add-video").press("Enter");
@@ -243,6 +249,47 @@ test("a person publishes a video as a story, and somebody else sees it", async (
   if (over === null || under === null) throw new Error("the video is not laid out");
   expect(over.y + over.height).toBeLessThanOrEqual(under.y + under.height + 1);
   await expect(reader.page.getByTestId("story-words")).toHaveText(OVER);
+
+  // The author keeps it. The hub makes the new post from the video it has, and the story goes.
+  const sure = (on: Page, id: Parameters<typeof text>[0]) =>
+    on
+      .getByTestId("confirm")
+      .getByRole("button", { name: text(id) })
+      .click();
+  await page.getByRole("button", { name: text("highlights.keep") }).click();
+  await expect(page.getByTestId("confirm-question")).toContainText(text("highlights.keepRights"));
+  await expectNoHorizontalOverflow(page, "keeping a video story");
+  await shoot(page, "keeping a video story");
+  await expectAccessible(page, "keeping a video story");
+  await sure(page, "highlights.keep");
+  await expect(page.getByTestId("is-highlight")).toBeVisible();
+  expect(uploads).toHaveLength(3);
+
+  const play = async (on: Page) => {
+    await on.getByRole("button", { name: text("recording.play"), exact: true }).click();
+    const at = () => on.locator("video").evaluate((video: HTMLVideoElement) => video.currentTime);
+    await expect.poll(at).toBeGreaterThan(0);
+  };
+  await openApp(page, "/kept-stories");
+  await play(page);
+  await expectNoHorizontalOverflow(page, "a kept video");
+  await shoot(page, "a kept video");
+  await expectAccessible(page, "a kept video");
+
+  await openApp(page, "/profile");
+  await page.getByRole("link", { name: text("stories.open") }).click();
+  await page.getByRole("button", { name: text("stories.delete") }).click();
+  await sure(page, "stories.delete");
+  await expect(page.getByTestId("story-deleted")).toBeVisible();
+  await openAccountPage(reader.page, profile.handle);
+  await expect(reader.page.getByRole("link", { name: text("stories.open") })).toHaveCount(0);
+  const tile = reader.page.getByTestId("highlights").getByRole("link");
+  await expect(tile).toHaveAccessibleName(new RegExp(FILM.altText));
+  await shoot(reader.page, "a page with a video as a highlight");
+  await expectAccessible(reader.page, "a page with a video as a highlight");
+  await tile.click();
+  await expect(reader.page.getByTestId("highlight-notice")).toHaveText(text("highlights.page"));
+  await play(reader.page);
   // After the stopped upload the app asks the storage whether it arrived.
   const { consoleErrors, foreign, scriptErrors } = await guard.settle();
   expect({ consoleErrors, foreign, scriptErrors }).toEqual({

@@ -461,23 +461,18 @@ export function StoriesScreen({
                   label={intl.formatMessage({ id: "storyLikers.open" })}
                   onPress={() => router.push(storyLikersHref(story.id))}
                 />
-                {story.content.kind === "video" ? (
-                  <Text variant="caption" tone="muted">
-                    {intl.formatMessage({ id: "highlights.noVideo" })}
-                  </Text>
-                ) : (
-                  <View style={{ maxWidth: "100%", justifyContent: "center" }}>
-                    <KeepStep
-                      key={`keep-${story.id}`}
-                      api={api}
-                      is={isHighlight}
-                      words={story.content.kind === "image" && story.content.words !== null}
-                      mention={story.mentioned !== null}
-                      onAsk={() => setPlaying(false)}
-                      keep={() => keeper.keepLive(story)}
-                    />
-                  </View>
-                )}
+                <View style={{ maxWidth: "100%", justifyContent: "center" }}>
+                  <KeepStep
+                    key={`keep-${story.id}`}
+                    api={api}
+                    is={isHighlight}
+                    video={story.content.kind === "video"}
+                    words={story.content.kind !== "text" && story.content.words !== null}
+                    mention={story.mentioned !== null}
+                    onAsk={() => setPlaying(false)}
+                    keep={() => keeper.keepLive(story)}
+                  />
+                </View>
               </View>
             )}
             <AskedStep

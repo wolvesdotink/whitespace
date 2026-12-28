@@ -10,10 +10,10 @@ import { formatBytes } from "../footprint/format";
 import { KeepStep } from "../highlights/KeepStep";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { useLeave } from "../people/useLeave";
-import type { AccountApi, Outcome } from "../session/controller";
+import type { AccountApi, Outcome, StoryContent } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
-import { ARCHIVE_MAX_BYTES, type KeptStory } from "../state/storyArchive";
+import { ARCHIVE_MAX_BYTES, type KeptStory, type StoryArchive } from "../state/storyArchive";
 import { AskedStep } from "./AskedStep";
 import { localPicture } from "./localPicture";
 import { PREVIEW_HEIGHT, StoryFrame } from "./StoryFrame";
@@ -145,7 +145,28 @@ export function KeptStoriesScreen({ api }: { api: AccountApi }) {
   );
 }
 
-/** What of a story is text: its own, or the words over its photo and the description. */
+const VIDEO = "video/mp4";
+/** The height of the frame of a video, which leaves its slider room between the other controls. */
+const VIDEO_HEIGHT = 560;
+
+/** A kept story as the frame shows it. Its video is read once somebody plays it. */
+function contentOf({ id, text, photo, video }: KeptStory, archive: StoryArchive): StoryContent {
+  if (photo === null) return { kind: "text", text };
+  const { words, altText } = photo;
+  const picture = localPicture(id, photo);
+  if (!video) return { kind: "image", words, image: picture };
+  const file = async () => {
+    const bytes = await archive.video(id);
+    return bytes === null ? null : new Blob([new Uint8Array(bytes)], { type: VIDEO });
+  };
+  const recording = {
+    ...{ medium: "video" as const, original: null, title: "", altText, picture },
+    ...{ ratio: 9 / 16, seconds: video.durationMillis / 1000, removed: false, open: { file } },
+  };
+  return { kind: "video", words, recording, signed: null };
+}
+
+/** What of a story is text: its own, or the words over its photo or video and the description. */
 const textOf = ({ text, photo }: KeptStory): string =>
   (photo === null ? [text] : [photo.words?.text ?? "", photo.altText])
     .filter((part) => part !== "")
@@ -164,23 +185,24 @@ function KeptStoryEntry({
   const theme = useTheme();
   const { archive, keptImages, keeper } = storesFor(api);
   const [problem, setProblem] = useState<Problem | null>(null);
-  const { photo } = story;
+  const { photo, video } = story;
   const text = textOf(story);
   const at = new Date(story.at * 1000);
   const date = intl.formatDate(at, { dateStyle: "long", timeStyle: "short" });
   const { saveFile } = api;
-  const save = async (part: "photo" | "text") => {
+  const save = async (part: "photo" | "video" | "text") => {
     setProblem(null);
     try {
       const bytes =
-        part === "text" ? new TextEncoder().encode(`${text}\n`) : await archive.photo(story.id);
-      if (bytes === null) throw new Error("the photo is gone");
-      const name = `whitespace-story-${at.toISOString().slice(0, 10)}`;
-      const file =
-        part === "text"
-          ? { name: `${name}.txt`, mediaType: "text/plain" }
-          : { name: `${name}.jpg`, mediaType: photo?.mediaType ?? "image/jpeg" };
-      await saveFile?.({ ...file, bytes });
+        part === "text" ? new TextEncoder().encode(`${text}\n`) : await archive[part](story.id);
+      if (bytes === null) throw new Error("the file is gone");
+      const [ending, mediaType] = {
+        text: ["txt", "text/plain"] as const,
+        photo: ["jpg", photo?.mediaType ?? "image/jpeg"] as const,
+        video: ["mp4", VIDEO] as const,
+      }[part];
+      const name = `whitespace-story-${at.toISOString().slice(0, 10)}.${ending}`;
+      await saveFile?.({ name, mediaType, bytes });
     } catch {
       setProblem({ kind: "storage" });
     }
@@ -192,14 +214,10 @@ function KeptStoryEntry({
       testID="kept-story"
       style={{ gap: theme.space.sm }}
     >
-      <View style={{ height: PREVIEW_HEIGHT }}>
+      <View style={{ height: video ? VIDEO_HEIGHT : PREVIEW_HEIGHT }}>
         <StoryFrame
           store={keptImages}
-          content={
-            photo === null
-              ? { kind: "text", text }
-              : { kind: "image", words: photo.words, image: localPicture(story.id, photo) }
-          }
+          content={contentOf(story, archive)}
           advertised={story}
           caption={date}
           label={intl.formatMessage({ id: "keptStories.of" }, { date })}
@@ -210,8 +228,10 @@ function KeptStoryEntry({
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
         {saveFile !== undefined && photo !== null && (
           <PillButton
-            label={intl.formatMessage({ id: "keptStories.savePhoto" })}
-            onPress={() => void save("photo")}
+            label={intl.formatMessage({
+              id: video ? "keptStories.saveVideo" : "keptStories.savePhoto",
+            })}
+            onPress={() => void save(video ? "video" : "photo")}
           />
         )}
         {saveFile !== undefined && text !== "" && (
@@ -223,6 +243,8 @@ function KeptStoryEntry({
       </View>
       <KeepStep
         api={api}
+        video={video !== undefined}
+        copied
         words={photo !== null && photo.words !== null}
         keep={() => keeper.keepCopy(story)}
       />

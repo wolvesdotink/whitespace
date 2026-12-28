@@ -138,6 +138,11 @@ export function FeedScreen({ api }: { api: AccountApi }) {
               };
             })}
             onOpen={(account) => router.push(storiesHref(account))}
+            add={{
+              name: intl.formatMessage({ id: "storyRow.add" }),
+              label: intl.formatMessage({ id: "ownProfile.newStory" }),
+              onPress: () => router.push("/new-story"),
+            }}
             {...(row.rest.length > 0 && {
               more: {
                 label: intl.formatMessage({ id: "storyRow.more" }),

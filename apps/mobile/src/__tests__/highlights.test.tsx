@@ -15,6 +15,7 @@ import {
   profileOf,
   refused,
   textPost,
+  videoOf,
 } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
@@ -70,6 +71,21 @@ it("stand in a row of their own, and lead to a page that says what they are", as
   await fireEvent.press(screen.getByRole("link", { name: /^“Fog over/ }));
   expect(await screen.findByTestId("highlight-notice")).toHaveTextContent(en["highlights.page"]);
   expect(screen.queryByRole("button", { name: en["highlights.menu"] })).toBeNull();
+});
+
+it("shows a video by its poster, and says that it is one", async () => {
+  const memory = open(B, "/u/noa");
+  const recording = videoOf("v1", "The tide.");
+  const tide = imagePost("tide", B, [{ kind: "recording", recording }, "Up here."], AT);
+  memory.queue("readHighlights", { ok: true, value: [tide] });
+  await memory.shown();
+  await screen.findByTestId("highlights");
+  expect(names()).toHaveLength(1);
+  expect(names()[0]).toHaveAccessibleName("“The tide.”, highlight with a video of Dec 23, 2026");
+  // Whoever looks reads the same word.
+  expect(names()[0]).toHaveTextContent(en["highlights.video"]);
+  await waitFor(() => expect(memory.requests).toContain("GET /v1/objects/poster-v1"));
+  expect(within(screen.getByTestId("highlights")).queryByRole("button")).toBeNull();
 });
 
 it("leave the page of an account while the reader blocks it", async () => {
