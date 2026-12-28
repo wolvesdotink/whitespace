@@ -3,7 +3,7 @@
 
 import type { WhitespaceCrypto } from "@whitespace/crypto";
 import type * as CleanCopies from "@whitespace/crypto/clean-copy";
-import { pickFiles, writeJpeg } from "../photos/webPhotos";
+import { pickFiles, takesFromCamera, writeJpeg } from "../photos/webPhotos";
 import { MAX_SECONDS, type RecordingKit, refusalOfCopy, shapeFits } from "./prepare";
 
 const VIDEO = "video/mp4,video/quicktime,.mp4,.m4v,.mov";
@@ -22,6 +22,9 @@ export const webRecordings = (
 ): RecordingKit => ({
   stories,
   pick: async (use) => (await pickFiles(ACCEPT[use], false))[0] ?? null,
+  ...(takesFromCamera() && {
+    film: async () => (await pickFiles("video/*", false, true))[0] ?? null,
+  }),
   copy: async (source, use, signal, onProgress) => {
     // How every MP4, MOV and M4A file starts.
     if ((await source.slice(4, 8).text()) !== "ftyp") return "format";

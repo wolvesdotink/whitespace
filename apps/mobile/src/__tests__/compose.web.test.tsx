@@ -2,6 +2,7 @@
 // does: the browser's file picker, focus after a photo moves or leaves, and
 // the question before the tab closes while a form holds unsent words.
 
+import type { WhitespaceCrypto } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { ThemeProvider } from "@whitespace/ui";
 import { ExpoRoot } from "expo-router";
@@ -18,6 +19,7 @@ import { cropFor } from "../photos/plan";
 import type { PhotoPrep } from "../photos/prepare";
 import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
 import { ProfileForm } from "../profile/ProfileForm";
+import { webRecordings } from "../recordings/webRecordings";
 import { ReportScreen } from "../report/ReportScreen";
 import type { AccountApi, PhotoKit } from "../session/controller";
 import { endStores, storesFor } from "../state/accountStores";
@@ -118,6 +120,22 @@ async function press(element: HTMLElement) {
 }
 
 describe("the browser's file picker", () => {
+  it("opens the camera for a video where the browser of a phone can, and nowhere else", async () => {
+    const kit = () => webRecordings(jest.fn(), {} as WhitespaceCrypto, true);
+    expect(kit().film).toBeUndefined();
+    Object.defineProperty(HTMLInputElement.prototype, "capture", {
+      configurable: true,
+      value: "",
+    });
+    const filming = kit().film?.();
+    Reflect.deleteProperty(HTMLInputElement.prototype, "capture");
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(input?.accept).toBe("video/*");
+    expect(input?.getAttribute("capture")).toBe("environment");
+    input?.dispatchEvent(new Event("cancel"));
+    expect(await filming).toBeNull();
+  });
+
   it("offers the types the composer decodes, more than one at once, and answers the files", async () => {
     const picking = webPickPhotos();
     const input = document.querySelector<HTMLInputElement>('input[type="file"]');

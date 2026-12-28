@@ -23,19 +23,28 @@ export function webPickPhotos(multiple = true): Promise<readonly PickedPhoto[]> 
 /** A picked file, which the browser reads from the disk only as the page asks for its bytes. */
 type PickedFile = { readonly name: string; readonly blob: File };
 
+/** Whether a file input can open the camera of this device, as the browsers of phones do. */
+export const takesFromCamera = () => "capture" in HTMLInputElement.prototype;
+
 /**
  * Opens the browser's file picker for the types `accept` names, and resolves the files chosen, in their order, or none when the
  * person cancels. The input
  * is attached while it is open, since some browsers open no picker for a
- * detached one, and removed once it answered.
+ * detached one, and removed once it answered. With `capture` the browser of a
+ * phone opens the camera instead (`takesFromCamera`).
  */
-export function pickFiles(accept: string, multiple: boolean): Promise<readonly PickedFile[]> {
+export function pickFiles(
+  accept: string,
+  multiple: boolean,
+  capture = false,
+): Promise<readonly PickedFile[]> {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = accept;
     input.multiple = multiple;
     input.hidden = true;
+    if (capture) input.setAttribute("capture", "environment");
     const done = (files: readonly PickedFile[]) => {
       input.remove();
       resolve(files);

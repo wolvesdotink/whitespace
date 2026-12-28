@@ -93,6 +93,7 @@ import { type MoneyApi, moneyApi } from "../money/api";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import type { Payer } from "../page/advertising";
+import type { Camera } from "../photos/camera";
 import { PUBLISH_TYPE } from "../photos/plan";
 import {
   type FileBytes,
@@ -679,6 +680,8 @@ export type MediaStoryOutcome =
 
 /** Picking photos and writing the copies a post or a story publishes, on a platform that can. */
 export type PhotoKit = {
+  /** The camera, where the platform gives the app one. */
+  readonly camera?: Camera;
   /** The platform's picker, for one file with `multiple` false: the files chosen, in their order, or none. */
   pick(multiple?: boolean): Promise<readonly PickedPhoto[]>;
   /** The copy of a picked file in the frame `aspect`, or in the nearest one, its longer side at most `longSide` (`preparePhoto`). */
@@ -4429,7 +4432,10 @@ export class SessionController {
       },
       ...(env.pickPhotos !== undefined &&
         env.encodePhoto !== undefined && {
-          photos: photoKit(env.pickPhotos, env.encodePhoto, (bytes) => crypto.contentIdText(bytes)),
+          photos: {
+            ...photoKit(env.pickPhotos, env.encodePhoto, (bytes) => crypto.contentIdText(bytes)),
+            ...(env.camera !== undefined && { camera: env.camera }),
+          },
         }),
       ...(env.recordings !== undefined && { recordings: env.recordings(crypto) }),
       readImage: (image, signal, gate) =>
