@@ -252,8 +252,7 @@ mod tests {
     #[tokio::test]
     async fn the_worker_can_read_a_list_of_notifications() {
         let pool = PgPool::connect_lazy_with(PgConnectOptions::new());
-        // Without the voices it leaves out the pages of organisations.
-        let state = super::handler_state(pool).with_extension(ws_core::VoicesOpen);
+        let state = super::handler_state(pool);
         assert!(state.follow_graph().is_some());
         assert!(state.published_comments().is_some());
         assert!(state.acts_for().is_some());

@@ -365,3 +365,20 @@ pub struct VoiceKeyRevoked {
     /// clock, in seconds since the Unix epoch.
     pub recorded_at: u64,
 }
+
+/// The body of `POST /organisations/{id}/root-key-changes`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct RootKeyChangeInput {
+    /// The envelope, in base64url without padding: a root key change, which
+    /// the old and the new root key signed, or a replacement, which the new
+    /// one signed alone.
+    pub change: String,
+}
+
+/// A recorded change of an organisation's root key.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RootKeyRecorded {
+    /// When the hub first recorded it, by the hub clock, in seconds since the
+    /// Unix epoch.
+    pub recorded_at: u64,
+}

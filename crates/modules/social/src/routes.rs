@@ -559,7 +559,7 @@ async fn put_following(
         match store::follow(
             state.pool(),
             standing(&state)?,
-            &state.pages(),
+            &state.open_pages(),
             &follower,
             &followee,
             &shared.env,
@@ -1015,7 +1015,7 @@ async fn get_page(
     let follower_count = store::page_followers(
         state.pool(),
         standing(&state)?,
-        &state.pages(),
+        &state.open_pages(),
         &member,
         &page,
     )

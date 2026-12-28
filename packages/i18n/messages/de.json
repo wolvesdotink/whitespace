@@ -2195,6 +2195,8 @@
   "organisations.error.websiteMissing": "Gib zuerst die Website an.",
   "organisations.error.websiteChanged": "Die Website oder das Impressum wurde inzwischen geändert. Sieh dir an, was jetzt hier steht, und versuche es dann noch einmal.",
   "organisations.error.websiteHeld": "Diese Website kann hier zurzeit nicht verwendet werden. Der Code liegt auf ihr, an deiner Datei ist nichts falsch. Zurzeit kann aber keine Organisation mit dieser Website verifiziert werden.",
+  "organisations.error.websiteUnproven": "Die Organisation ist gerade nicht durch ihre Website verifiziert, deshalb kann die Website keinen neuen Schlüssel bestätigen. Lass die Website zuerst prüfen.",
+  "organisations.error.websiteTooNew": "Whitespace kennt diese Website seit weniger als 14 Tagen als die der Organisation. Bis dahin kann sie keinen neuen Schlüssel bestätigen, damit niemand mit einem gestohlenen Gerät eine eigene Website dafür verwendet.",
   "organisations.error.websiteUnreachable": "Whitespace konnte die Website nicht erreichen. Prüfe, ob die Adresse stimmt, ob sich die Seite über https mit gültigem Zertifikat und TLS 1.3 öffnet und ob sie in wenigen Sekunden antwortet. Einen DNS-Eintrag mit dem Code hat Whitespace auch nicht gefunden.",
   "organisations.error.websiteRedirects": "Die Website leitet zu einer anderen Adresse weiter, und Whitespace folgt ihr nicht. Gib die Adresse an, unter der die Datei selbst liegt, zum Beispiel die mit www. Einen DNS-Eintrag mit dem Code hat Whitespace auch nicht gefunden.",
   "organisations.error.fileMissing": "Auf der Website liegt keine Datei unter der Adresse, die unter dem Code steht. Prüfe die Namen von Ordner und Datei und ob alle sie öffnen können. Einen DNS-Eintrag mit dem Code hat Whitespace auch nicht gefunden.",

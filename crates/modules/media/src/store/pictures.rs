@@ -47,7 +47,7 @@ async fn lock_editor(
     if caller == *page {
         return Ok(());
     }
-    for pages in state.all_pages() {
+    for pages in state.pages() {
         if pages.edited_by(conn, page, &caller).await? {
             return Ok(());
         }
@@ -238,7 +238,7 @@ pub(crate) async fn access(
     if member == Some(page) {
         return Ok(Access::Open(size));
     }
-    for pages in state.all_pages() {
+    for pages in state.pages() {
         let known = pages.known(&mut conn, &[*page]).await?;
         let Some((_, standing)) = known.first() else {
             continue;

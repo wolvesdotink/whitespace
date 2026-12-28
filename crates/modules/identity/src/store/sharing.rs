@@ -199,6 +199,21 @@ pub(crate) async fn current_keys(
     Ok((key_id(&voice)?, KeyId::of(&root)))
 }
 
+/// The key ids of the voice keys of `organisation` that no root key change
+/// ended, in hex.
+pub(crate) async fn open_voice_keys(
+    conn: &mut PgConnection,
+    organisation: &AccountId,
+) -> Result<Vec<String>, Failure> {
+    Ok(sqlx::query_scalar(
+        "SELECT encode(key_id, 'hex') FROM identity.device_keys
+         WHERE account = $1 AND left_out IS NULL ORDER BY key_id",
+    )
+    .bind(&organisation.as_bytes()[..])
+    .fetch_all(conn)
+    .await?)
+}
+
 /// Stores `share` for `device`, in place of an earlier one of the same key. An
 /// admin or owner passes on the voice key, to whoever publishes in the voice,
 /// and an owner the root key, to an owner. Tells the owners and admins when a new

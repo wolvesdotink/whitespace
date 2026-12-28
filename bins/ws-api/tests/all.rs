@@ -28,6 +28,7 @@ mod metering;
 mod openapi;
 mod organisation_accounts;
 mod organisation_reports;
+mod organisation_root_key;
 mod pictures;
 mod posts;
 mod process;

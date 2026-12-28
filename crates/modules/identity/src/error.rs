@@ -341,6 +341,9 @@ pub(crate) enum Failure {
     /// The account's rate limit budget for the route is spent. 429 with
     /// `Retry-After`, see [`ws_core::RateLimited`].
     RateLimited(ws_core::RateLimited),
+    /// A moderator suspended or closed the account while the hub worked on its
+    /// request. 403, see [`ws_core::Suspended`].
+    Suspended(ws_core::Suspended),
 }
 
 impl Failure {
@@ -380,6 +383,7 @@ impl From<Failure> for Problem {
                 Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
             }
             Failure::RateLimited(limited) => limited.problem(),
+            Failure::Suspended(suspended) => suspended.into(),
             Failure::HubKeyUnusable(why) => {
                 error!(why, "identity: a hub key is unusable");
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)

@@ -93,6 +93,11 @@ pub const MAX_ROOT_KEY_CHANGE_DEVICES: usize = 1024;
 /// it before it records a change, and a verifier when it reads the changes.
 pub const MAX_ROOT_KEY_CHANGES: usize = 32;
 
+/// How many root key changes an organisation has at most for the hub to take
+/// a planned one, so that a thief leaves places for a replacement. Section
+/// 20.6 of `docs/protocol/identity.md`.
+pub const MAX_PLANNED_ROOT_KEY_CHANGES: usize = 24;
+
 /// How long after its signed at the hub records a root key change, in
 /// seconds, before the clock skew: 24 hours. Not a parser limit.
 pub const MAX_ROOT_KEY_CHANGE_AGE_SECS: u64 = 86_400;

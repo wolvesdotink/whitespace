@@ -16,6 +16,7 @@ use ws_core::{
     open_to_paused, signature_rejection,
 };
 use ws_crypto::{ContentHash, VerifyingKey};
+use ws_protocol::directory::RootKeyStep;
 use ws_protocol::identity::{
     ROOT_KEY_ALGORITHM, SignedAccountDeletion, SignedDeviceCertificate, SignedDeviceRevocation,
     SignedRootKeyChange, SignedSignOut, VerifiedDeviceCertificate, VerifiedRequest,
@@ -109,6 +110,10 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(
             LimitClass::AccountRead,
             routes!(sharing::voice_key),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(sharing::root_key_changes),
         ))
         .routes(limited(
             LimitClass::OwnKeys,
@@ -1466,6 +1471,7 @@ async fn replace_root_key(
             let change = SignedRootKeyChange::from_bytes(&bytes)
                 .and_then(|c| c.verify(&root_key, &account, &audience, shared.env.now()))
                 .map_err(|err| Failure::protocol(err, Place::Content, "root key change"))?;
+            let change = RootKeyStep::Change(change);
             store::record_root_key_change(state.pool(), &account, &change, &signer, &shared.env)
                 .await?
         }

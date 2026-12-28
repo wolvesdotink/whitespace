@@ -2195,6 +2195,8 @@
   "organisations.error.websiteMissing": "Name the website first.",
   "organisations.error.websiteChanged": "The website or the legal notice was changed in the meantime. Look at what stands here now, then try again.",
   "organisations.error.websiteHeld": "This website cannot be used here at the moment. The code is on it, and nothing is wrong with your file. But no organisation can be verified with this website now.",
+  "organisations.error.websiteUnproven": "The organisation is not verified by its website right now, so the website cannot confirm a new key. Have the website checked first.",
+  "organisations.error.websiteTooNew": "Whitespace has known this website as the organisation's for less than 14 days. Until then it cannot confirm a new key, so that nobody with a stolen device can use a website of their own.",
   "organisations.error.websiteUnreachable": "Whitespace could not reach the website. Check that the address is right, that the site opens over https with a valid certificate and TLS 1.3, and that it answers within seconds. Whitespace found no DNS record with the code either.",
   "organisations.error.websiteRedirects": "The website leads on to another address, which Whitespace does not follow. Name the address that serves the file itself, for example the one with www. Whitespace found no DNS record with the code either.",
   "organisations.error.fileMissing": "The website has no file at the address that stands below the code. Check the names of the folder and the file, and that anyone can open it. Whitespace found no DNS record with the code either.",

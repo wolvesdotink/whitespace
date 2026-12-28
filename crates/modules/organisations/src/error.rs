@@ -95,6 +95,10 @@ pub enum Code {
     /// `website_held`: the hub verifies no organisation with this website now,
     /// because a moderator removed the page of one. The answer does not say so.
     WebsiteHeld,
+    /// `website_unproven`: the website does not verify the organisation now.
+    WebsiteUnproven,
+    /// `website_too_new`: the hub has not known the website for long enough.
+    WebsiteTooNew,
     /// `website_unreachable`: the hub got no answer from the website.
     WebsiteUnreachable,
     /// `website_redirects`: the website answers with a redirect.
@@ -151,6 +155,8 @@ impl RefusalCode for Code {
             Self::WebsiteMissing => "website_missing",
             Self::WebsiteChanged => "website_changed",
             Self::WebsiteHeld => "website_held",
+            Self::WebsiteUnproven => "website_unproven",
+            Self::WebsiteTooNew => "website_too_new",
             Self::WebsiteUnreachable => "website_unreachable",
             Self::WebsiteRedirects => "website_redirects",
             Self::WebsiteFileMissing => "website_file_missing",
@@ -197,7 +203,9 @@ impl RefusalCode for Code {
             | Self::WordsChanged
             | Self::WebsiteMissing
             | Self::WebsiteChanged
-            | Self::WebsiteHeld => StatusCode::CONFLICT,
+            | Self::WebsiteHeld
+            | Self::WebsiteUnproven
+            | Self::WebsiteTooNew => StatusCode::CONFLICT,
             Self::WebsiteCheckBusy => StatusCode::SERVICE_UNAVAILABLE,
         }
     }

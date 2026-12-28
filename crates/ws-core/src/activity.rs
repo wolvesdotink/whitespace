@@ -139,6 +139,29 @@ impl Event for WebsiteUnproven {
     }
 }
 
+/// `organisations.root_key_changed`: the root key of `organisation` is another
+/// one, and `account` is an owner or admin of it, whoever changed it included.
+/// The organisations module publishes one for each of them in the transaction
+/// that records the change. It does not name who changed it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganisationKeyChanged {
+    /// The organisation's id, as 32 lowercase hex digits.
+    pub organisation: String,
+    /// The owner or admin, as 32 lowercase hex digits.
+    pub account: String,
+    /// Whether the new root key took the place of a lost one without its
+    /// signature, so that everybody who follows the organisation is asked.
+    pub replaced: bool,
+}
+
+impl Event for OrganisationKeyChanged {
+    const TOPIC: &'static str = "organisations.root_key_changed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
+}
+
 /// `projects.place_offered`: `project` invited `account`, or made it the
 /// owner, by a hand-over or because the owner's account was deleted. The
 /// projects module publishes it in the transaction that writes either, and

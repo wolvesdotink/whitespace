@@ -14,11 +14,11 @@ use ws_core::{
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Delivery, DeviceRevoked,
     Event, ExportError, ExportFuture, ExportSink, Followed, FormerOwnerLogin, HandlerError,
     KeyShared, MarkedAsAd, MessagesWarned, MonthlyChange, MonthlySupportChanged,
-    OrganisationRemoved, PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved,
-    PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectNamed, ProjectPartExpected,
-    ProjectPlaceOffered, ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, StoryEnded,
-    StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
-    SuspensionEnded, WebsiteUnproven, parse_hex,
+    OrganisationKeyChanged, OrganisationRemoved, PayoutFailed, PictureRemoved, PostAreaRemoved,
+    PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectNamed,
+    ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved, RemovalFell, ReportDecided,
+    RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription, SupportReceived,
+    SupportWentBack, SuspensionEnded, WebsiteUnproven, parse_hex,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -109,6 +109,18 @@ impl Notice for CollaborationChanged {
         };
         let request = parse_hex(self.request.as_bytes())?;
         Some((account(&self.account)?, subject(request)))
+    }
+}
+
+impl Notice for OrganisationKeyChanged {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let subject = if self.replaced {
+            Subject::OrganisationKeyReplaced
+        } else {
+            Subject::OrganisationKeyChanged
+        };
+        let organisation = parse_hex(self.organisation.as_bytes())?;
+        Some((account(&self.account)?, subject(organisation)))
     }
 }
 
@@ -471,7 +483,22 @@ pub(crate) fn wake_on_changed_keys() -> Subscription {
         |state: AppState, delivery: Delivery<AccountKeysChanged>| async move {
             let ids = delivery.event.ids();
             let (account, device) = ids.ok_or("the event names no device")?;
-            push::mark(state.pool(), &account, &device)
+            push::mark(state.pool(), &account, Some(&device))
+                .await
+                .map_err(|err| handler_error(&err.into()))
+        },
+    )
+}
+
+/// The handler of `organisations.root_key_changed`: marks every device of the
+/// owner or admin to be woken, as for a sign-in. No device is left out: the one
+/// that changed the key can be a thief's, and the hub does not say which it was.
+pub(crate) fn wake_on_organisation_key() -> Subscription {
+    Subscription::new(
+        "wake_for_organisation_key",
+        |state: AppState, delivery: Delivery<OrganisationKeyChanged>| async move {
+            let account = account(&delivery.event.account).ok_or("the event names no account")?;
+            push::mark(state.pool(), &account, None)
                 .await
                 .map_err(|err| handler_error(&err.into()))
         },

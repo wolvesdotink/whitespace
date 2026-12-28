@@ -3,6 +3,7 @@
 
 import {
   CryptoError,
+  compareCode,
   loadCrypto,
   type Session,
   type ViewerState,
@@ -68,4 +69,12 @@ test("a share goes to a device that the pinned root key certified, with its own 
   );
   const receivingKey = device.receivingKey(f.now);
   expect(codeOf(() => voice.shareWith({ ...input, receivingKey }))).toBe("wrong_signer");
+});
+
+// `crates/modules/identity/src/store/organisations.rs` has the same example: the
+// hub looks for this code at the website of an organisation.
+test("the code of a root key is the one the hub looks for", () => {
+  expect(compareCode(crypto, new Uint8Array(2593).fill(0x41))).toBe(
+    "35204 06941 07146 24773 09301 81368",
+  );
 });

@@ -332,8 +332,8 @@ pub async fn begin_reading<C: RefusalCode>(
     Ok((tx, account))
 }
 
-/// Those of `accounts` that are organisations whose page everybody reads now.
-/// Locks nothing.
+/// Those of `accounts` that are organisations whose page everybody reads now,
+/// and which may so begin something: none without [`VoicesOpen`]. Locks nothing.
 ///
 /// # Errors
 ///
@@ -344,7 +344,7 @@ pub async fn public_organisations(
     accounts: &[AccountId],
 ) -> Result<Vec<AccountId>, LookupError> {
     let mut public = Vec::new();
-    for pages in state.pages() {
+    for pages in state.open_pages() {
         if pages.kind() == PageKind::Organisation {
             let known = pages.known(conn, accounts).await?;
             let shown = known.iter().filter(|(_, s)| *s == PageStanding::Shown);
@@ -408,6 +408,19 @@ pub struct VoicesOpen;
 /// not commit.
 pub type OrganisationFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Problem>> + Send + 'a>>;
 
+/// What [`OrganisationAccounts::change_root_key`] recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootKeyChanged {
+    /// When the hub first recorded the change.
+    pub recorded_at: UnixTime,
+    /// Whether this call recorded it.
+    pub new: bool,
+    /// For a replacement, which the new root key signed alone, the code of the
+    /// new root key (section 20.5 of the identity protocol). `None` for a
+    /// planned change, which the old one signed too.
+    pub replacement: Option<String>,
+}
+
 /// The accounts of organisations, which the identity module holds.
 ///
 /// Every method runs in the caller's transaction, at `READ COMMITTED`. The
@@ -416,7 +429,8 @@ pub type OrganisationFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Probl
 /// person's account. An approval ends with the device that `owner` signed with.
 ///
 /// [`reserve`](Self::reserve), [`approve`](Self::approve),
-/// [`revoke`](Self::revoke) and [`end`](Self::end) read the hub clock, whose
+/// [`revoke`](Self::revoke), [`change_root_key`](Self::change_root_key) and
+/// [`end`](Self::end) read the hub clock, whose
 /// lock is the last of a transaction: the caller takes all of its own first.
 ///
 /// A deleted account is refused with `account_deleted`, apart from
@@ -491,6 +505,24 @@ pub trait OrganisationAccounts: Any + Send + Sync + 'static {
         organisation: &'a AccountId,
         envelope: &'a [u8],
     ) -> OrganisationFuture<'a, UnixTime>;
+
+    /// Records `envelope`, a root key change or a replacement of the root key of
+    /// `organisation`, for `owner`. A repeat answers with the first time.
+    ///
+    /// The caller answers for what the envelope cannot show: that the
+    /// website of the organisation holds the code of a replacement.
+    ///
+    /// Refuses with the codes of sections 9.6 and 20.6 of the identity
+    /// protocol, and with `voice_key_replaced` if the change does not keep the
+    /// current voice key alone or does not name every other one.
+    fn change_root_key<'a>(
+        &'a self,
+        state: &'a AppState,
+        tx: &'a mut Transaction<'static, Postgres>,
+        organisation: &'a AccountId,
+        envelope: &'a [u8],
+        owner: &'a Caller,
+    ) -> OrganisationFuture<'a, RootKeyChanged>;
 
     /// Ends `organisation`: deletes its account and what was reserved, and
     /// publishes [`AccountDeleted`](crate::AccountDeleted), so every module

@@ -208,10 +208,11 @@ mod views;
 pub use activity::{
     AccountInvited, CollaborationChange, CollaborationChanged, CollaborationRequests,
     CommentDecided, CommentPublished, Followed, FormerOwnerLogin, HeldRequest, KeyShared,
-    MemberChanged, MonthlyChange, MonthlySupportChanged, OpenInvitations, OwnerLeft, PayoutFailed,
-    ProjectAnnounced, ProjectNamed, ProjectPartExpected, ProjectPlace, ProjectPlaceOffered,
-    ProjectPlaces, ReportedRequest, RequestPlace, RequestTermsWords, RequestWords, SupportReceived,
-    SupportWentBack, ThreadPeople, ThreadPeopleChanged, WebsiteUnproven,
+    MemberChanged, MonthlyChange, MonthlySupportChanged, OpenInvitations, OrganisationKeyChanged,
+    OwnerLeft, PayoutFailed, ProjectAnnounced, ProjectNamed, ProjectPartExpected, ProjectPlace,
+    ProjectPlaceOffered, ProjectPlaces, ReportedRequest, RequestPlace, RequestTermsWords,
+    RequestWords, SupportReceived, SupportWentBack, ThreadPeople, ThreadPeopleChanged,
+    WebsiteUnproven,
 };
 pub use area::{Area, AreaView, InBothLanguages};
 pub use auth::{
@@ -258,10 +259,10 @@ pub use module::{AppState, Module, ModuleRegistry};
 pub use months::{MonthMoney, MonthsMoney, NextMonth, PaidMonth, PaidMonths};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
 pub use organisations::{
-    ActingRole, ActsFor, OrganisationAccounts, OrganisationFuture, OrganisationMember, VoicesOpen,
-    acting_account, acting_account_on, acts_for_none, acts_in, begin_acting_on, begin_reading,
-    begin_taking_back_on, contesting_account, may_act, public_organisations, reading_account,
-    reading_member,
+    ActingRole, ActsFor, OrganisationAccounts, OrganisationFuture, OrganisationMember,
+    RootKeyChanged, VoicesOpen, acting_account, acting_account_on, acts_for_none, acts_in,
+    begin_acting_on, begin_reading, begin_taking_back_on, contesting_account, may_act,
+    public_organisations, reading_account, reading_member,
 };
 pub use page::{
     DEFAULT_PAGE_LIMIT, FilteredPage, MAX_PAGE_LIMIT, Page, Position, SearchOrder,
