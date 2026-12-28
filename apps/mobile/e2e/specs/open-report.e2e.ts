@@ -1,14 +1,30 @@
 // A person without an account reports a post by its address: an address of
-// elsewhere is refused, and the code of the hub's answer reads the state.
+// elsewhere is refused, and the code of the hub's answer reads the state. The
+// address of a story, which shows them nothing, leads to its report too.
 
-import { expect, test } from "../fixtures";
+import { loadCrypto, publishStory, type StaffKey, systemClock } from "@whitespace/crypto";
+import { imageAuthor } from "@whitespace/crypto/test-author";
+import { test as base, expect } from "../fixtures";
 import { expectWelcome, newProfile, openApp, secondAccount, writePost } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
-import { hubAccountOf, hubPostIds, recordHubRequests } from "../support/hub";
+import { hubAccountOf, hubPostIds, ownerOf, recordHubRequests } from "../support/hub";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
 import { showScheme } from "../support/scheme";
 import { stored } from "../support/storage";
+
+/** A hub of this file's own, whose first owner, a key made here, decides the case. */
+const test = base.extend<object, { ownerKey: StaffKey }>({
+  ownerKey: [
+    // biome-ignore lint/correctness/noEmptyPattern: Playwright reads what a fixture needs from this pattern.
+    async ({}, use) => use((await loadCrypto()).generateStaffKey()),
+    { scope: "worker" },
+  ],
+  hubEnv: [
+    async ({ ownerKey }, use) => use({ WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText }),
+    { scope: "worker" },
+  ],
+});
 
 test("a stranger reports a post by its address and reads its state with the code", async ({
   page,
@@ -72,4 +88,71 @@ test("a stranger reports a post by its address and reads its state with the code
   await look("state of a report");
   const kept = JSON.stringify(await stored(page));
   for (const secret of [code, "rae@example.org"]) expect(kept).not.toContain(secret);
+});
+
+test("a stranger reports a story by its shared address and reads its removal with the code", async ({
+  page,
+  newContext,
+  stack,
+  ownerKey,
+  shoot,
+}) => {
+  const hub = { url: stack.hubUrl, rootKey: Buffer.from(stack.hubRootKey, "base64url") };
+  const author = await imageAuthor(await loadCrypto(), hub, newProfile("Ada Author"));
+  const sign = (words: string) =>
+    author.session.signStory(words, { language: "en", createdAt: systemClock() });
+  const reported = sign("Send me money.");
+  for (const story of [sign("Fog over the harbour."), reported]) {
+    expect(await publishStory({ client: author.client, story })).toEqual({ ok: true });
+  }
+  const reader = await secondAccount(newContext, newProfile("Rita Reader"));
+  await reader.page.emulateMedia({ reducedMotion: "reduce" });
+  await reader.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openApp(reader.page, `/account-stories/${author.account}`);
+  await expect(reader.page.getByTestId("story")).toBeVisible();
+  if (!(await reader.page.getByText("Send me money.", { exact: true }).isVisible())) {
+    await reader.page.getByRole("button", { name: text("stories.next") }).click();
+  }
+  const share = reader.page.getByRole("button", { name: text("share.story") });
+  await share.click();
+  await expect(reader.page.getByTestId("share-said")).toHaveText(text("share.closed"));
+  await expectNoHorizontalOverflow(reader.page, "sharing a story");
+  await shoot(reader.page, "sharing a story");
+  await expectAccessible(reader.page, "sharing a story");
+  await share.click();
+  await expect(reader.page.getByTestId("share-said")).toHaveText(text("organisation.copied"));
+  const address = await reader.page.evaluate(() => navigator.clipboard.readText());
+
+  await openApp(page, address);
+  await expect(page.getByText(text("welcome.pageNeedsAccount"))).toBeVisible();
+  await expectNoHorizontalOverflow(page, "welcome with a report");
+  await shoot(page, "welcome with a report");
+  await walkScreen(page, "welcome with a report");
+  await expectAccessible(page, "welcome with a report");
+  await page.getByRole("link", { name: text("visitor.report") }).click();
+  await expect(page.getByLabel(text("openReport.address"))).toHaveValue(address);
+  await page.getByRole("button", { name: text("openReport.addressSend") }).click();
+  const form = page.getByTestId("report");
+  await form.getByRole("button", { name: text("report.category.fraud") }).click();
+  await form.getByRole("button", { name: text("report.ground.guideline") }).click();
+  await form.getByLabel(text("report.explanation")).fill("It promises money for money.");
+  await form.getByRole("button", { name: text("report.send") }).click();
+  const code = (await form.getByTestId("report-code").textContent()) ?? "";
+
+  const { owner } = ownerOf(stack, ownerKey);
+  const queue = await owner.cases();
+  if (!queue.ok) throw new Error(queue.error.message);
+  const about = queue.data.cases.find(({ content }) => content.story_id === reported.storyIdText);
+  const decided = await owner.decide(about?.case_id ?? "", {
+    outcome: "removed",
+    ground: "guideline",
+    rule: "fraud",
+    explanation: "It promises money for money.",
+  });
+  if (!decided.ok) throw new Error(decided.error.message);
+  await form.getByRole("button", { name: text("common.back") }).click();
+  await page.getByLabel(text("openReport.code")).fill(code);
+  await page.getByRole("button", { name: text("openReport.codeSend") }).click();
+  await expect(page.getByText(/decided to remove the story/)).toBeVisible();
+  await shoot(page, "removal of a story read with the code");
 });

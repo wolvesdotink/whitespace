@@ -12,6 +12,7 @@ import type { ReportEntry } from "../reports/reports";
 import {
   type ComplaintReceived,
   complaintOutcome,
+  isAccountId,
   isPostId,
   type NewReport,
   type Outcome,
@@ -70,12 +71,11 @@ export async function isClosedToVisitors(
 const NO_HUB = { ok: false, problem: { kind: "unexpected" } } as const;
 
 /**
- * What an address reports without an account: a story has none of its own, the
- * page of an organisation or a project shows only to people who are signed in,
- * a request to work together only to its two sides, and messages only to those
- * who got them.
+ * What an address reports without an account: not a request to work together,
+ * which only its two sides know, and no messages, which only those have who
+ * got them.
  */
-export type Addressed = Extract<Subject, { kind: "post" | "comment" | "profile" }>;
+export type Addressed = Exclude<Subject, { kind: "request" | "messages" }>;
 
 /** The content the address of one of the app's pages names, or null. */
 export function namedBy(
@@ -96,6 +96,14 @@ export function namedBy(
     const handle = handleOf(id);
     return checkHandle(handle) === null ? { kind: "handle", handle } : null;
   }
+  if (page === "organisation-page" && isAccountId(id)) {
+    return { kind: "organisation", organisation: id };
+  }
+  if (page === "project-page" && isAccountId(id)) return { kind: "project", project: id };
+  if (page === "account-stories") {
+    const [story = "", ...more] = url.searchParams.getAll("story");
+    return isPostId(story) && more.length === 0 ? { kind: "story", story } : null;
+  }
   if (!["post-comments", "likes", "report"].includes(page ?? "") || !isPostId(id)) return null;
   if (comment === undefined) return { kind: "post", post: id };
   return isPostId(comment) ? { kind: "comment", post: id, comment } : null;
@@ -103,14 +111,18 @@ export function namedBy(
 
 /**
  * What `address` names, or null when that is nothing the hub publishes. No
- * route reads one comment by its id, so for that the hub says so when it
- * gets the report. A post its author shows to signed-in people only can be
+ * route reads a comment, a story or the page of an organisation or a project
+ * for a stranger by its id, so for those the hub says so when it gets the
+ * report. A post its author shows to signed-in people only can be
  * reported too, by its id. A profile cannot: a report names the account, and
  * the hub does not say which one it is.
  */
 export async function findContent(address: string): Promise<Outcome<Addressed | null>> {
   const named = namedBy(address);
   if (named === null) return { ok: true, value: named };
+  if (named.kind !== "handle" && named.kind !== "post" && named.kind !== "comment") {
+    return { ok: true, value: named };
+  }
   const hub = openHub();
   if (hub === null) return NO_HUB;
   if (named.kind === "handle") {
@@ -159,14 +171,16 @@ export async function readOpenReport(typed: string): Promise<Outcome<CodedReport
   const answer = await hub.post("/moderation/open-reports/state", { body: { code } });
   if (!answer.ok) return nothing(answer.error);
   const { reports, comment_reports, story_reports, profile_reports } = answer.data;
-  // A hub from before reports of organisations sends no such list.
+  // A hub from before reports of organisations or of projects sends no such list.
   const ofOrganisations: readonly OwnReport[] = answer.data.organisation_reports ?? [];
+  const ofProjects: readonly OwnReport[] = answer.data.project_reports ?? [];
   const [report] = [
     ...reports,
     ...comment_reports,
     ...story_reports,
     ...profile_reports,
     ...ofOrganisations,
+    ...ofProjects,
   ];
   return report === undefined
     ? { ok: false, problem: { kind: "server" } }

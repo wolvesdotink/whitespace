@@ -183,9 +183,23 @@ it.each([
   expect(screen).toHavePathname(url);
 });
 
+it.each([
+  `/organisation-page/${"0f".repeat(16)}`,
+  `/project-page/${"0f".repeat(16)}`,
+  `/account-stories/${AUTHOR}?story=01${"ab".repeat(32)}`,
+])("offers a stranger the report of %s, with its address filled in", async (url) => {
+  Object.assign(process.env, { EXPO_PUBLIC_WEB_APP_URL: "https://app.example.org" });
+  await open(url);
+  await press("link", en["visitor.report"]);
+  expect(await screen.findByLabelText(en["openReport.address"])).toHaveDisplayValue(
+    `https://app.example.org${url}`,
+  );
+});
+
 it("says that the deletion needs an account, promises no way there, and leads home", async () => {
   await open("/delete-account");
   expect(await screen.findByText(en["welcome.formNeedsAccount"])).toBeOnTheScreen();
+  expect(screen.queryByRole("link", { name: en["visitor.report"] })).toBeNull();
   await createAccount(en);
   await fillProfile(en, "quill", "Quill");
   expect(await screen.findByText(en["feed.emptyTitle"])).toBeOnTheScreen();

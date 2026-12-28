@@ -17,6 +17,7 @@ jest.mock("../session/config", () => ({
 
 const { en } = MESSAGES;
 const POST = `01${"ab".repeat(32)}`;
+const GROUP = "0f".repeat(16);
 const COMMENT = `01${"cd".repeat(32)}`;
 const AT = "https://app.example";
 const CODE = "0123456789abcdef".repeat(2);
@@ -70,8 +71,12 @@ it.each([
   [`${AT}/u/@Ada`, { kind: "handle", handle: "ada" }],
   [`${AT}/post-comments/${COMMENT.slice(1)}`, null],
   [`${AT}/explore/${POST}`, null],
-  // Its page shows only to people who are signed in.
-  [`${AT}/organisation-page/${"0f".repeat(16)}`, null],
+  [`${AT}/organisation-page/${GROUP}`, { kind: "organisation", organisation: GROUP }],
+  [`${AT}/project-page/${GROUP}`, { kind: "project", project: GROUP }],
+  [`${AT}/account-stories/${GROUP}?role=editor&story=${POST}`, { kind: "story", story: POST }],
+  // Without the story it names an account's stories, and not which one.
+  [`${AT}/account-stories/${GROUP}`, null],
+  [`${AT}/project-page/${POST}`, null],
   ["ada", null],
 ])("%s names %j", (address, named) => {
   expect(namedBy(address)).toEqual(named);
@@ -144,16 +149,31 @@ it("says that a profile is for signed-in people only, and opens no form for it",
   expect(screen.getByLabelText(en["openReport.address"])).toBeOnTheScreen();
 });
 
+it("asks the hub about a page a stranger cannot read only with the report", async () => {
+  const sent = hub(problem(404, "project_not_found"));
+  await open(`/report-content?address=${encodeURIComponent(`${AT}/project-page/${GROUP}`)}`);
+  await press(en["openReport.addressSend"]);
+  expect(await screen.findByText(en["report.projectTitle"])).toBeOnTheScreen();
+  expect(sent).toEqual([]);
+  await press(en["report.category.spam"]);
+  await press(en["report.ground.guideline"]);
+  await fireEvent.changeText(screen.getByLabelText(en["report.explanation"]), "Sells followers.");
+  await press(en["report.send"]);
+  expect(await screen.findByText(en["report.organisationGone"])).toBeOnTheScreen();
+  expect(sent[0]?.body).toMatchObject({ project_id: GROUP, category: "spam" });
+});
+
 it.each([
   ["profile", /decided to remove something from the profile/],
   ["organisation", /decided to remove the organisation's page/],
+  ["project", /decided to remove the project's page/],
 ])(
   "shows what became of the report of a code of %s, however it is typed, and says when there is none",
   async (kind, removed) => {
     const complaint = { state: "possible" };
     const decision = { decided_at: 1, outcome: "removed", ground: "illegal", complaint };
     const lists = { reports: [], comment_reports: [], story_reports: [], profile_reports: [] };
-    const named = kind === "profile" ? { account: null } : { organisation_id: "0f".repeat(16) };
+    const named = kind === "profile" ? { account: null } : { [`${kind}_id`]: GROUP };
     const body = { ...lists, [`${kind}_reports`]: [{ ...RECEIVED, ...named, decision }] };
     const sent = hub({ status: 200, body }, problem(404, "report_not_found"));
     await open();
