@@ -5104,8 +5104,14 @@ async fn what_was_commented_in_a_private_project_stays_with_its_members(pool: Pg
         let read = setup.send(common::get(&public)).await.json();
         assert_eq!(read["comments"].as_array().unwrap().len(), 1);
         assert_eq!(read["pinned"], Value::Null);
-        let pinned = site.own(owner, &there).await["pinned"].clone();
-        assert_eq!(pinned["comment_id"], json!(written[0]));
+        assert_eq!(read["comments"][0]["members_only"], Value::Null);
+        let page = site.own(owner, &there).await;
+        assert_eq!(page["pinned"]["comment_id"], json!(written[0]));
+        let marks = page["comments"].as_array().unwrap().iter();
+        let marks: Vec<_> = marks
+            .map(|one| one["members_only"] == json!(true))
+            .collect();
+        assert_eq!(marks, [true, true, true, false]);
     }
     let named = json!({"post_id": post, "comment_id": written[0]});
     let unseen = site.report_of(stranger, named.clone()).await;

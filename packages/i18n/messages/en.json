@@ -1373,6 +1373,7 @@
   "comments.notFound": "Whitespace found no such comment under this post. It may have been deleted or removed.",
   "comments.hiddenPostGone": "This post is no longer on Whitespace, or its comments are not yours to manage.",
   "comments.membersOnly": "Only the members of the project see this post and its comments.",
+  "comments.forMembers": "Only the members of the project see this comment. It was written while the project was private.",
   "comments.closed": "The author turned comments off for this post.",
   "comments.closedWaiting": "Your comment waits until the author turns comments on again.",
   "comments.unsent": "Your comment was not sent.",

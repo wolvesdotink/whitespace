@@ -175,6 +175,11 @@ pub struct PublishedComment {
     /// Hub data, outside every signature: when the hub published the
     /// comment, by the hub clock, in seconds since the Unix epoch.
     pub published_at: u64,
+    /// Whether the comment was sent while the post stood in a private project.
+    /// Then only the members of that project read it, also once the project is
+    /// public.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub members_only: bool,
 }
 
 /// The key directory's answers a viewer needs to verify the comments of a
@@ -257,5 +262,6 @@ pub(super) fn published_view(shown: &Shown) -> PublishedComment {
         comment: text::base64(&shown.envelope),
         record: text::base64(&shown.record),
         published_at: shown.published_at.as_secs(),
+        members_only: shown.members_only,
     }
 }

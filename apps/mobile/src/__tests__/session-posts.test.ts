@@ -203,6 +203,10 @@ describe("posts of other accounts", () => {
       value: { comments: [] },
     });
     expect(inProject()).toMatchObject([{ signed: true }, { signed: true }]);
+    hub.queue("GET /comments/by-post/{post_id}/in-project", { status: 200, body: page });
+    const before = hub.requests.length;
+    expect(await api.readComments(post.post_id, null, signal, true)).toMatchObject({ ok: true });
+    expect(hub.requests.slice(before)).toMatchObject([{ signed: true }]);
 
     const listed = async (membersOnly: boolean) => {
       hub.queue("GET /posts/by-project/{account}", { status: 200, body: signedPage() });

@@ -28,6 +28,19 @@ export function newestFirst<T>(
   return lists.flat().sort((a, b) => at(b) - at(a) || (id(a) < id(b) ? 1 : id(a) > id(b) ? -1 : 0));
 }
 
+/** Every item of `list`, or `null` if a page of it cannot be read. */
+export async function readAll<T>(list: (cursor: string | null) => Promise<Outcome<Page<T>>>) {
+  const all: T[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: Outcome<Page<T>> = await list(cursor);
+    if (!page.ok) return null;
+    all.push(...page.value.items);
+    cursor = page.value.nextCursor;
+  } while (cursor !== null);
+  return all;
+}
+
 /** Reads one page. `null` asks for the first. */
 export type PageReader<T, M = undefined> = (cursor: string | null) => Promise<Outcome<Page<T, M>>>;
 

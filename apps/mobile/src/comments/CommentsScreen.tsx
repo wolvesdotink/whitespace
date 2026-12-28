@@ -9,6 +9,7 @@ import { type FocusTarget, focus } from "../components/focus";
 import { useSystemBack } from "../components/systemBack";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
+import { PROJECTS_OFFERED } from "../members/offered";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { useLatest } from "../page/LikeControl";
 import { listMore, listStatus } from "../page/lists";
@@ -65,6 +66,8 @@ type CommentRow = {
   readonly kind: "comment";
   readonly comment: PostComment;
   readonly pinned: boolean;
+  /** Everybody reads the post by now, and this comment only the members of its project. */
+  readonly forMembers: boolean;
 };
 type FailedRow = { readonly id: string; readonly kind: "failed" };
 
@@ -95,15 +98,25 @@ type CommentsMeta = { readonly from: CommentsFrom; readonly above?: FeedEntry | 
  * second time at its place. With `post`, the first page reads that post
  * too, so what the screen shows of both loads, fails and refreshes as one.
  * With `blocks` it leaves out what blocked accounts wrote, that post included.
+ *
+ * What was written while the post stood in a private project is for its members,
+ * and only a signed read answers it. So where a public post names a project,
+ * `isMember` says whether the account is in it, and the comments are read again
+ * as a member. Asking so under each post would tell the hub who reads what.
  */
 export function commentList(
   api: Pick<AccountApi, "readPost"> & NameReader,
-  read: (cursor: string | null) => Promise<Outcome<CommentsPage | null>>,
-  post?: { readonly id: string; readonly signal: AbortSignal },
+  read: (cursor: string | null, asMember: boolean) => Promise<Outcome<CommentsPage | null>>,
+  post?: {
+    readonly id: string;
+    readonly signal: AbortSignal;
+    readonly isMember?: (project: string) => Promise<boolean>;
+  },
   blocks?: BlockStore,
 ) {
+  let asMember = false;
   const readRows: PageReader<CommentRow | FailedRow, CommentsMeta> = async (cursor) => {
-    const answer = await read(cursor);
+    const answer = await read(cursor, asMember);
     if (!answer.ok) return answer;
     if (answer.value === null) return { ok: false, problem: { kind: "post_gone" } };
     const { comments, pinned, failed, nextCursor, commentsFrom = "everyone" } = answer.value;
@@ -120,6 +133,7 @@ export function commentList(
           kind: "comment",
           comment,
           pinned: comment.id === pinned?.id,
+          forMembers: asMember && comment.membersOnly === true,
         }) as const,
     );
     return {
@@ -157,11 +171,19 @@ export function commentList(
     return page;
   };
   const list: PagedList<Entry, CommentsMeta> = new PagedList(async (cursor) => {
-    const [top, answer] = await Promise.all([
+    // Another read can change it while this one waits.
+    const before = asMember;
+    let [top, answer] = await Promise.all([
       cursor === null && post !== undefined ? readPost(post) : null,
       readShown(cursor),
     ]);
     if (top?.ok === false) return top;
+    const shown = top?.value.items[0];
+    if (shown?.kind === "text") {
+      const project = shown.readers === "project" ? null : (shown.places?.project ?? null);
+      asMember = project !== null && (await post?.isMember?.(project)) === true;
+      if (asMember && !before) answer = await readShown(cursor);
+    }
     if (!answer.ok) return answer;
     // A writer the list already names costs no request, on a next page or a refresh.
     const known = new Map<string, Byline>();
@@ -170,7 +192,6 @@ export function commentList(
         known.set(entry.comment.writer, entry.byline);
       }
     }
-    const shown = top?.value.items[0];
     const author = shown === undefined ? null : authorOf(shown);
     const bylines = await bylinesOf(
       api,
@@ -210,11 +231,13 @@ type RowAction = (comment: PostComment, writer: string, pinned: boolean) => Reac
 const CommentRow = memo(function CommentRow({
   comment,
   pinned,
+  forMembers,
   byline,
   action,
 }: {
   comment: PostComment;
   pinned: boolean;
+  forMembers: boolean;
   byline: Byline;
   action: RowAction;
 }) {
@@ -245,6 +268,11 @@ const CommentRow = memo(function CommentRow({
         </View>
         {action(comment, line.name, pinned)}
       </View>
+      {forMembers && (
+        <Text variant="caption" tone="muted" testID="comment-members-only">
+          {intl.formatMessage({ id: "comments.forMembers" })}
+        </Text>
+      )}
       <Text variant="body">{comment.text}</Text>
     </Panel>
   );
@@ -269,6 +297,7 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
             <CommentRow
               comment={entry.comment}
               pinned={entry.pinned}
+              forMembers={entry.forMembers}
               byline={entry.byline}
               action={action}
             />
@@ -312,15 +341,19 @@ export function CommentsScreen({
   const intl = useIntl();
   const theme = useTheme();
   const leave = useLeave();
-  const { announcer, images, likes, blockStore } = storesFor(api);
+  const { announcer, images, likes, blockStore, projects } = storesFor(api);
   const [stop] = useState(() => new AbortController());
   useEffect(() => () => stop.abort(), [stop]);
   const start = useRef<FocusTarget>(null);
   const [list] = useState(() =>
     commentList(
       api,
-      (cursor) => api.readComments(post, cursor, stop.signal),
-      { id: post, signal: stop.signal },
+      (cursor, asMember) => api.readComments(post, cursor, stop.signal, asMember),
+      {
+        id: post,
+        signal: stop.signal,
+        ...(PROJECTS_OFFERED && { isMember: (project) => projects.includes(project) }),
+      },
       blockStore,
     ),
   );

@@ -1,7 +1,8 @@
-import type { EntryLists } from "../members/api";
+import { type EntryLists, managesPage } from "../members/api";
+import type { OrganisationEntry } from "../organisations/api";
 import type { ProjectEntry, Role } from "../projects/api";
 import type { AccountApi } from "../session/controller";
-import { PagedList } from "./pagedList";
+import { PagedList, readAll } from "./pagedList";
 
 /** A project in which an organisation named the account, with the name of that organisation if it could be read. */
 export type ActingEntry = Omit<ProjectEntry, "id"> & {
@@ -25,8 +26,10 @@ export class ProjectLists implements EntryLists<Role, ProjectEntry> {
   readonly named: PagedList<ActingEntry>;
   readonly #of = new Map<string, PagedList<ProjectEntry>>();
   readonly #api: AccountApi;
+  /** The ids of all those projects, until one of the lists changes. */
+  #all: Promise<ReadonlySet<string> | null> | null = null;
 
-  constructor(api: AccountApi) {
+  constructor(api: AccountApi, organisations: PagedList<OrganisationEntry>) {
     this.#api = api;
     this.own = new PagedList((cursor) => api.projects.list(cursor));
     this.named = new PagedList(async (cursor) => {
@@ -46,12 +49,48 @@ export class ProjectLists implements EntryLists<Role, ProjectEntry> {
       }));
       return { ok: true, value: { items: named, nextCursor } };
     });
+    for (const list of [this.own, this.named, organisations]) list.subscribe(this.changed);
+  }
+
+  /**
+   * The account may be in other projects now. A list that nobody opened says
+   * nothing of a change, so whoever makes one calls this.
+   */
+  readonly changed = (): void => {
+    this.#all = null;
+  };
+
+  /**
+   * Whether the account is in `project`, itself or for an organisation. A list
+   * that cannot be read is asked again the next time, and is a no until then.
+   */
+  async includes(project: string): Promise<boolean> {
+    this.#all ??= this.#readAll();
+    const all = await this.#all;
+    if (all === null) this.#all = null;
+    return all?.has(project) === true;
+  }
+
+  async #readAll(): Promise<ReadonlySet<string> | null> {
+    const { projects, organisations, projectsOf } = this.#api;
+    const [own, named, pages] = await Promise.all([
+      readAll(projects.list),
+      readAll(projects.listNamed),
+      readAll(organisations.list),
+    ]);
+    const managed = pages?.filter(managesPage) ?? [];
+    const theirs = await Promise.all(managed.map(({ id }) => readAll(projectsOf(id).list)));
+    const all = [own, named, pages && [], ...theirs];
+    if (all.includes(null)) return null;
+    return new Set(all.flatMap((entries) => entries ?? []).map(({ id }) => id));
   }
 
   /** The projects of an organisation that the account acts for. */
   of(organisation: string): PagedList<ProjectEntry> {
-    const list =
-      this.#of.get(organisation) ?? new PagedList(this.#api.projectsOf(organisation).list);
+    const held = this.#of.get(organisation);
+    if (held !== undefined) return held;
+    const list = new PagedList(this.#api.projectsOf(organisation).list);
+    list.subscribe(this.changed);
     this.#of.set(organisation, list);
     return list;
   }
@@ -66,6 +105,7 @@ export class ProjectLists implements EntryLists<Role, ProjectEntry> {
   }
 
   member(id: string, account: string, role: Role | null): void {
+    this.changed();
     const list = account === this.#api.account ? this.own : this.#of.get(account);
     if (role === null) {
       list?.filter((entry) => entry.id !== id);
@@ -80,6 +120,7 @@ export class ProjectLists implements EntryLists<Role, ProjectEntry> {
 
   /** The account no longer acts for `organisation` in the project. */
   stopped(project: string, organisation: string): void {
+    this.changed();
     this.named.filter((entry) => entry.id !== rowOf(project, organisation));
   }
 }
