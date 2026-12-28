@@ -267,7 +267,9 @@ describe("the sentences of a statement", () => {
     ]);
     expect(text.complete).toBe(true);
     const reversed = statementText(statement({ content: STORY_REF, ...REVERSED }));
-    expect(say(reversed.decision)[1]).toMatch(/^If your story had not reached its end by then, /);
+    expect(say(reversed.decision)[1]).toMatch(
+      /^This removal no longer keeps your story off Whitespace\./,
+    );
     expect(allIds(reversed)).not.toContain("statements.storyEnd");
     expect(allIds(reversed)).not.toContain("statements.storyNotShown");
     expect(reversed.complete).toBe(true);
@@ -718,7 +720,7 @@ describe("the page", () => {
     expect(says(/decided to remove your page's picture\. It was already gone/)).toEqual([0, 1, 0]);
     expect(says(/^The page, as it was reported: \W*Fern Works/)).toEqual([1, 1, 1]);
     expect(says(en["statements.pictureWayBack"])).toEqual([1, 0, 0]);
-    expect(says(/^The reversal showed the picture again/)).toEqual([0, 0, 1]);
+    expect(says(/^This removal no longer hides the picture\./)).toEqual([0, 0, 1]);
     expect(says(en["statements.organisationWayBack"])).toEqual([0, 0, 0]);
     expect(says(ABOUT_PAGE.organisation.description)).toEqual([0, 0, 0]);
     expect(says(en["statements.incomplete"])).toEqual([0, 0, 0]);

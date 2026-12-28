@@ -1216,6 +1216,7 @@ impl ws_core::PublishedStories for TestStories {
         _: &'a mut sqlx::Transaction<'static, sqlx::Postgres>,
         _: &'a ContentId,
         _: [u8; 16],
+        _: Option<[u8; 16]>,
     ) -> ws_core::LookupFuture<'a, ()> {
         Box::pin(async { Err(ws_core::LookupError::Internal("these tests decide no case")) })
     }
@@ -1376,6 +1377,7 @@ impl ws_core::PublishedPosts for TestPosts {
         _tx: &'a mut sqlx::Transaction<'static, sqlx::Postgres>,
         _post_id: &'a ContentId,
         _case_id: [u8; 16],
+        _next: Option<[u8; 16]>,
     ) -> ws_core::LookupFuture<'a, ()> {
         Box::pin(async {
             Err(ws_core::LookupError::Internal(

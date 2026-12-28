@@ -453,6 +453,146 @@ async fn a_reversal_removes_nothing_that_waits_for_a_known_picture(pool: PgPool)
     assert_eq!(queue(&site).await.len(), 1);
 }
 
+/// Removes `content`, which `named` reports, for a reason of its own, and then a
+/// list knows its picture `photo`. Returns the case of the removal and the one
+/// that waits for a person.
+async fn removed_then_known(site: &Site, named: Value, photo: &[u8]) -> (String, String) {
+    let mut content = named.clone();
+    let kind = if named["post_id"].is_string() {
+        "post"
+    } else {
+        "story"
+    };
+    (content["kind"], content["author"]) = (json!(kind), json!(account_id(&site.owner)));
+    let case = site.case_of(named, content).await;
+    site.decide(&case, removed()).await;
+    know(site.setup.state.pool(), photo).await;
+    pass(site).await;
+    let waits = queue(site).await.last().map(|case| text(&case["case_id"]));
+    (case, waits.unwrap_or_default())
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_removal_that_ends_shows_nothing_that_waits_for_a_known_picture(pool: PgPool) {
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    let photos = [png(SQUARE, 1), png(PORTRAIT, 2)];
+    let post = photo_post(&site.setup, &site.owner, &photos[0]).await;
+    let story = id(&photo_story(&site, &photos[1]).await);
+    let shown = async || {
+        [
+            served(&site, &format!("/posts/{post}")).await,
+            ids(&live(&site.setup, &site.owner).await).contains(&story),
+        ]
+    };
+    let named = [json!({ "post_id": post }), json!({ "story_id": story })];
+    let mut cases = Vec::new();
+    for (named, photo) in named.into_iter().zip(&photos) {
+        cases.push(removed_then_known(&site, named, photo).await);
+    }
+    for (case, _) in &cases {
+        site.reverse(&site.owner, json!({ "case_id": case }), None)
+            .await;
+    }
+    assert_eq!(shown().await, [false; 2]);
+    let mut both = [post.clone(), story.clone()];
+    both.sort();
+    assert_eq!(waiting(&site).await, both);
+    for ((_, waits), photo) in cases.iter().zip(&photos) {
+        site.decide(waits, about(photo, no_action())).await;
+    }
+    assert_eq!(shown().await, [true; 2]);
+}
+
+/// The second removal, of the known picture or for another reason, holds the post.
+#[sqlx::test(migrations = false)]
+async fn a_removal_that_ends_leaves_the_post_to_the_removal_of_its_picture(pool: PgPool) {
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    for (seed, matched) in [(1, false), (2, true)] {
+        let photo = png(SQUARE, seed);
+        let post = photo_post(&site.setup, &site.owner, &photo).await;
+        let (case, second) = removed_then_known(&site, json!({ "post_id": post }), &photo).await;
+        site.decide(&second, about(&photo, illegal(matched))).await;
+        site.reverse(&site.owner, json!({ "case_id": case }), None)
+            .await;
+        assert!(!served(&site, &format!("/posts/{post}")).await);
+
+        // The author reads the reasons of the second, once they may.
+        let list = site.own(&site.owner, "/moderation/statements").await;
+        let list = list["statements"].as_array().into_iter().flatten();
+        let told = list.filter(|told| told["case_id"] == json!(second)).count();
+        assert_eq!(told, usize::from(!matched));
+        let withheld = format!("/posts/withheld/{post}");
+        let withheld = site.setup.call(&site.owner, "GET", &withheld).await;
+        assert_eq!(withheld.status == StatusCode::OK, !matched);
+        assert_eq!(waiting(&site).await.contains(&post), matched);
+    }
+}
+
+/// The pass has the post and did not write its case yet when the reversal starts.
+#[sqlx::test(migrations = false)]
+async fn a_removal_that_ends_while_its_picture_gets_known_does_not_show_the_post(pool: PgPool) {
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    let photo = png(SQUARE, 1);
+    let post = photo_post(&site.setup, &site.owner, &photo).await;
+    let content = json!({"kind": "post", "post_id": post, "author": account_id(&site.owner)});
+    let case = site.case_of(json!({ "post_id": post }), content).await;
+    site.decide(&case, removed()).await;
+    let complaint = site.contest(&site.owner, json!({ "case_id": case })).await;
+    know(site.setup.state.pool(), &photo).await;
+    let reverse = || site.try_staff("POST", &complaint, Some(reversed(None)));
+    let pool = site.setup.state.pool();
+    let ((), (status, _)) =
+        common::while_under_way(pool, "moderation.known_images", pass(&site), reverse()).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(reverse().await.0.is_success());
+    assert!(!served(&site, &format!("/posts/{post}")).await);
+    assert_eq!(waiting(&site).await, [post]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn two_removals_of_a_story_that_end_at_once_show_it_again(pool: PgPool) {
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    let photo = png(PORTRAIT, 1);
+    let story = id(&photo_story(&site, &photo).await);
+    let (case, second) = removed_then_known(&site, json!({ "story_id": story }), &photo).await;
+    site.decide(&second, about(&photo, illegal(false))).await;
+    let first = site.contest(&site.owner, json!({ "case_id": case })).await;
+    let second = site
+        .contest(&site.owner, json!({ "case_id": second }))
+        .await;
+    let reverse = |path| site.try_staff("POST", path, Some(reversed(None)));
+    let ((ended, _), (busy, _)) =
+        common::while_under_way(&pool, "staff.log", reverse(&first), reverse(&second)).await;
+    assert_eq!(
+        (ended, busy),
+        (StatusCode::CREATED, StatusCode::SERVICE_UNAVAILABLE)
+    );
+    assert!(reverse(&second).await.0.is_success());
+    assert!(ids(&live(&site.setup, &site.owner).await).contains(&story));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_removal_that_ends_leaves_a_deleted_post_to_who_decides_about_its_picture(pool: PgPool) {
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    let photo = png(SQUARE, 1);
+    let post = photo_post(&site.setup, &site.owner, &photo).await;
+    let (case, waits) = removed_then_known(&site, json!({ "post_id": post }), &photo).await;
+    let path = format!("/posts/{post}");
+    let deletion = site.setup.call(&site.owner, "DELETE", &path).await;
+    assert_eq!(deletion.status, StatusCode::NO_CONTENT);
+    site.reverse(&site.owner, json!({ "case_id": case }), None)
+        .await;
+    let state = async || {
+        let path = format!("/moderation/cases/{waits}/post");
+        site.staff("GET", &path, None).await["state"].clone()
+    };
+    assert_eq!(state().await, "withheld_deleted");
+    assert_eq!(waiting(&site).await, Vec::<String>::new());
+    site.decide(&waits, about(&photo, no_action())).await;
+    assert_eq!(state().await, "gone");
+    assert!(!served(&site, &path).await);
+}
+
 /// The moderator had one known picture before them, and a list knows another.
 #[sqlx::test(migrations = false)]
 async fn a_match_that_joins_a_case_stops_a_decision_that_does_not_name_it(pool: PgPool) {

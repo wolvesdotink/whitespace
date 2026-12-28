@@ -273,14 +273,16 @@ impl PublishedPosts for Posts {
         tx: &'a mut sqlx::Transaction<'static, sqlx::Postgres>,
         post_id: &'a ContentId,
         case_id: [u8; 16],
+        next: Option<[u8; 16]>,
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move {
             sqlx::query(
-                "UPDATE test_posts.posts SET withheld_by = NULL
+                "UPDATE test_posts.posts SET withheld_by = $3
                  WHERE post_id = $1 AND withheld_by = $2",
             )
             .bind(&post_id.to_bytes()[..])
             .bind(&case_id[..])
+            .bind(next.as_ref().map(|next| &next[..]))
             .execute(&mut **tx)
             .await?;
             Ok(())
@@ -496,6 +498,7 @@ impl PublishedStories for NoStories {
         _: &'a mut Transaction<'static, Postgres>,
         _: &'a ContentId,
         _: [u8; 16],
+        _: Option<[u8; 16]>,
     ) -> LookupFuture<'a, ()> {
         Box::pin(async { Ok(()) })
     }

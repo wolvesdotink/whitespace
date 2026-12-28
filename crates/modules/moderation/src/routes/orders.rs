@@ -376,7 +376,7 @@ pub(super) async fn enter_order(
         (status = 404, description = "`order_not_found`: no order has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`order_undecided`: a case of the order is open.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_order` at `/not_an_order`: the signer entered the order, or it ended.", body = Problem, content_type = PROBLEM),
-        (status = 503, description = "`busy`: somebody decided a case of the order meanwhile, or entered another order for it. Send it again.", body = Problem, content_type = PROBLEM),
+        (status = 503, description = "`busy`: somebody decided a case of the order meanwhile, or entered another order for it, or another case of its post or story opened or ended. Send it again.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn answer_order(
@@ -471,7 +471,7 @@ pub(super) async fn set_silence(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`order_not_found`: no order has this id.", body = Problem, content_type = PROBLEM),
         (status = 422, description = "`invalid_order` at `/ended`: somebody said that no authority ordered this.", body = Problem, content_type = PROBLEM),
-        (status = 503, description = "`busy`: somebody decided a case of the order meanwhile, or entered another order for it. Send it again.", body = Problem, content_type = PROBLEM),
+        (status = 503, description = "`busy`: somebody decided a case of the order meanwhile, or entered another order for it, or another case of its post or story opened or ended. Send it again.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn end_order(

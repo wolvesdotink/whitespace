@@ -316,15 +316,23 @@ impl PublishedStories for StoryRecords {
         tx: &'a mut Transaction<'static, Postgres>,
         story_id: &'a ContentId,
         case_id: [u8; 16],
+        next: Option<[u8; 16]>,
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move {
+            // Also while another case withholds it, so that of two lifts at
+            // once the later one sees what the first left.
+            sqlx::query("SELECT 1 FROM stories.stories WHERE story_id = $1 FOR UPDATE")
+                .bind(&story_id.to_bytes()[..])
+                .execute(&mut **tx)
+                .await?;
             let lifted: Option<Named> = sqlx::query_as(
-                "UPDATE stories.stories SET withheld_by = NULL
+                "UPDATE stories.stories SET withheld_by = $3
                  WHERE story_id = $1 AND withheld_by = $2 AND NOT author_deleted
                  RETURNING account, manifest_id",
             )
             .bind(&story_id.to_bytes()[..])
             .bind(&case_id[..])
+            .bind(next.as_ref().map(|next| &next[..]))
             .fetch_optional(&mut **tx)
             .await?;
             if let Some((account, manifest)) = lifted {

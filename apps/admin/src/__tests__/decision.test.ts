@@ -685,6 +685,11 @@ test.each<[string, ApiError, Sent<Field>]>([
     { kind: "refused", refusal: "decide.known_meanwhile", certain: true },
   ],
   [
+    "busy, for another case that opened or ended",
+    problem(503, "busy"),
+    { kind: "refused", refusal: "decide.busy", certain: true },
+  ],
+  [
     "invalid_decision at /topic, for a post whose topic changed",
     problem(422, "invalid_decision", "/topic"),
     { kind: "refused", refusal: "decide.topic_changed", certain: true },
@@ -1440,7 +1445,7 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     decision({ outcome: "removed", withheld: true, suspended_until: NOW }),
     true,
     [
-      "A complaint reversed this decision: it no longer applies, and the hub serves the story again until its end, if it still exists.",
+      "A complaint reversed this decision: it no longer applies, and the hub serves the story again until its end, if it still exists and no other case withholds it.",
       "With this decision the hub had suspended the account of the story's author until Thursday, January 1, 2026, 12:00 AM. The reversal ended that suspension.",
     ],
     "story",
@@ -1455,7 +1460,7 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     }),
     true,
     [
-      "A complaint reversed this decision: it no longer applies, and the hub serves the story again until its end, if it still exists.",
+      "A complaint reversed this decision: it no longer applies, and the hub serves the story again until its end, if it still exists and no other case withholds it.",
       "With this decision the hub had suspended the account of the story's author until Friday, January 2, 2026, 12:00 AM. A moderator ended that suspension early, on Thursday, January 1, 2026, 12:00 AM.",
     ],
     "story",
@@ -1548,7 +1553,7 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     decision({ outcome: "removed", withheld: true, delist_media: true }),
     true,
     [
-      "A complaint reversed this decision: it no longer applies, and the hub serves the post again if it still exists.",
+      "A complaint reversed this decision: it no longer applies, and the hub serves the post again if it still exists and no other case withholds it.",
       "The decision orders the post's media taken off the platform (delisted). This cannot be undone.",
     ],
   ],
@@ -1586,7 +1591,7 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     decision({ outcome: "removed", withheld: true, suspended_until: NOW, fell_at: NOW }),
     true,
     [
-      "The order that this decision rested on no longer holds, so the hub reversed the decision: what it removed is shown again, as far as it still exists and no other decision withholds it.",
+      "The order that this decision rested on no longer holds, so the hub reversed the decision: what it removed is shown again, as far as it still exists and no other case withholds it.",
       expect.stringMatching(
         /^With this decision the hub had suspended .* The reversal ended that suspension\.$/,
       ),
@@ -1843,7 +1848,7 @@ test.each<[string, Parameters<typeof complaintBodyOf>, ReturnType<typeof complai
 });
 
 const reversal =
-  "The case's decision no longer applies: the hub serves the post to everyone again at once, with its likes and comments, if it still exists. Images the removal took off the platform stay off. The author reads your reasons.";
+  "The case's decision no longer applies: the hub serves the post to everyone again at once, with its likes and comments, if it still exists and no other case withholds it. Images the removal took off the platform stay off. The author reads your reasons.";
 const yours =
   "You made the case's decision yourself. The hub records that you decide this complaint about it too.";
 const once = "A complaint is decided once: this page cannot change the decision afterwards.";
@@ -1922,7 +1927,7 @@ test.each<[string, NewComplaintDecision, Party, Reversal, boolean, string, Kind?
     "author",
     "lift",
     false,
-    `The case's decision no longer applies: the hub serves the story to everyone again at once, until its end, if it still exists. If the story has ended, this corrects the record and serves nothing again. A picture the removal took off the platform stays off. The author reads your reasons. ${once}`,
+    `The case's decision no longer applies: the hub serves the story to everyone again at once, until its end, if it still exists and no other case withholds it. If the story has ended, this corrects the record and serves nothing again. A picture the removal took off the platform stays off. The author reads your reasons. ${once}`,
     "story",
   ],
   [
@@ -2129,7 +2134,12 @@ test.each<Answer>([
     "repeat",
     { kind: "refused", refusal: "complaint.not_built_reversed" },
   ],
-  ["busy", problem(503, "busy"), "remove", { kind: "refused", refusal: "complaint.busy" }],
+  [
+    "busy",
+    problem(503, "busy"),
+    "remove",
+    { kind: "refused", refusal: "complaint.busy", certain: true },
+  ],
 ])(
   "the hub's %s means this for the complaint's form",
   async (...[, error, kind, expected, now]: Answer) => {
@@ -2175,7 +2185,7 @@ test.each<[string, ApiError, Reversal, string, Reversal?]>([
     "busy",
     problem(503, "busy"),
     "remove",
-    "The comment's open case changed while the hub decided, so nothing changed. Try again.",
+    "Another case about the comment opened, changed or ended while the hub decided, so nothing changed. Try again.",
   ],
 ])(
   "on a comment's case, the hub's %s says so of the comment",
