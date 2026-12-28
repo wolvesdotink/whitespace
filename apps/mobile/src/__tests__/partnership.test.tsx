@@ -243,7 +243,22 @@ it.each<[string, Partial<Partnership>, Role | null, number, RegExp, boolean]>([
     /on its way\..*counts for the next month once that is paid/,
     true,
   ],
-  ["a charge failed", { ...running, state: "waiting" }, "admin", 30, /did not go through/, true],
+  [
+    "a charge failed",
+    { ...running, state: "waiting" },
+    "admin",
+    30,
+    /did not go through.*To pay with another card, wait.*an owner can pay here again/,
+    true,
+  ],
+  [
+    "a charge of the other side failed",
+    { ...running, state: "waiting" },
+    null,
+    30,
+    /did not go through(?!.*card)/,
+    true,
+  ],
   [
     "the paid month ended meanwhile",
     { ...running, state: "waiting" },
@@ -319,6 +334,13 @@ it("lets an admin of the payer confirm a month that is over, after a question", 
   expect(screen.queryByRole("button", { name: CONFIRM })).toBeNull();
 });
 
+it("does not wait for posts to a month whose money went back before its last day", async () => {
+  onDay(10);
+  await open(hub({ ...running, state: "over", months: [month({ money: "returned" })] }));
+  const panel = await screen.findByTestId("partnership-month");
+  expect(panel).toHaveTextContent(/went back to .*Nothing was published for this month\./);
+});
+
 it("says why a month was not confirmed, and reads the page again", async () => {
   onDay(33);
   const memory = hub({ ...running, months: [over()] });
@@ -380,7 +402,7 @@ it.each<[Partial<PartnershipMonth>, Role | null, RegExp]>([
   [{ confirm_by: START + 38 * DAY }, null, /goes to your side, unless .*Studio North.* objects/],
   [{ money: "disputed" }, null, /bank of the side that paid/],
   [{ money: "disputed" }, "admin", /bank of your side/],
-  [{ money: "released" }, null, /goes to your side/],
+  [{ money: "released" }, null, /goes to the account of your side.*goes on to the bank/],
   [{ money: "returned" }, null, /went back to .*Studio North/],
   [{ ends_at: null }, null, /Since March 1, 2027/],
 ])("says to both sides where the money of a month is: %j %s", async (now, role, words) => {

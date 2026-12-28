@@ -40,6 +40,7 @@ const DECISIONS = `/organisation-decisions/${NORTH}`;
 const REPORTS = `/organisation-reports/${NORTH}`;
 const PROJECTS = `/organisation-projects/${NORTH}`;
 const TERMS = `/request-terms/${CASE}?organisation=${NORTH}`;
+const SUPPORT = `/organisation-support/${NORTH}`;
 const PARTS = `/request-parts/${CASE}?organisation=${NORTH}`;
 const HIDDEN = { includeHiddenElements: true };
 
@@ -674,6 +675,8 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
     /took a story of the organisation off/,
     [PROJECTS],
   ],
+  ["support", "support_received", { payment: CASE }, /^Somebody supported the organis/, [SUPPORT]],
+  ["support that went", "support_taken_back", { payment: CASE }, /went back to them/, [SUPPORT]],
   ["what no organisation gets", "followed", { account: ADA }, /this version of the app/, []],
 ])(
   "an entry of an organisation for %s does not speak of the reader",
@@ -735,6 +738,7 @@ it("shows an organisation its posts and the outcome of its complaints, and leave
   });
   expect(await screen.findByText(`The post: ${isolate("Fog over the pier.")}`)).toBeOnTheScreen();
   expect(screen.getByText(en["notifications.voice.intro"])).toBeOnTheScreen();
+  expect(screen.getByText(en["notifications.voice.work"])).toBeOnTheScreen();
   expect(screen.getByText(en["notifications.voice.complaintUpheld"])).toBeOnTheScreen();
   expect(screen.getByText(en["notifications.voice.complaintReversed"])).toBeOnTheScreen();
   expect(mark.getSnapshot()).toBe(true);
