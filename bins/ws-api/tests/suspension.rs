@@ -7,12 +7,11 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
-use common::Reply;
 use common::comments::{self, publish};
 use common::devices::{Device, Setup, hex, now};
 use common::hub::{certificates, settings};
 use common::staff::{enrolled_owner, staff_call};
-use common::stories;
+use common::{Reply, lock_waiters, stories, while_under_way};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use utoipa::openapi::security::SecurityRequirement;
@@ -232,38 +231,6 @@ impl Site {
 
 fn ok<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
     result.unwrap_or_else(|err| panic!("{err}"))
-}
-
-/// Returns once `n` transactions wait for a lock.
-async fn waiting(pool: &PgPool, n: i64) {
-    let waiting = "SELECT count(*) FROM pg_stat_activity
-                   WHERE datname = current_database() AND wait_event_type = 'Lock'";
-    while ok(sqlx::query_scalar::<_, i64>(waiting).fetch_one(pool).await) < n {
-        tokio::task::yield_now().await;
-    }
-}
-
-/// Runs `first` up to its write to `table`, which the test holds, then
-/// `second` until it waits too, and lets both finish.
-async fn while_under_way<A, B>(
-    pool: &PgPool,
-    table: &str,
-    first: impl Future<Output = A>,
-    second: impl Future<Output = B>,
-) -> (A, B) {
-    let mut held = ok(pool.begin().await);
-    let lock = sqlx::AssertSqlSafe(format!("LOCK TABLE {table} IN EXCLUSIVE MODE"));
-    ok(sqlx::query(lock).execute(&mut *held).await);
-    let second = async {
-        waiting(pool, 1).await;
-        second.await
-    };
-    let release = async {
-        waiting(pool, 2).await;
-        ok(held.commit().await);
-    };
-    let (first, second, ()) = tokio::join!(first, second, release);
-    (first, second)
 }
 
 fn id(device: &Device) -> String {
@@ -566,7 +533,7 @@ async fn a_publication_under_way_fails_after_the_decision(pool: PgPool) {
     let configuration = sqlx::query("SELECT 1 FROM directory.configuration FOR UPDATE");
     ok(configuration.execute(&mut *held).await);
     let decision = async {
-        waiting(&pool, 2).await;
+        lock_waiters(&pool, 2).await;
         site.suspend(&pool, Some(DAY)).await;
         ok(held.commit().await);
     };

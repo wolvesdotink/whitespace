@@ -4,12 +4,12 @@
 use crate::common;
 
 use axum::http::StatusCode;
-use common::Reply;
 use common::devices::{Device, request};
 use common::images::{jpeg, png};
 use common::reports::{Site, id, removed, text};
 use common::staff::staff_reply;
 use common::storage::{TempDir, set_picture};
+use common::{Reply, while_under_way};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_api::config::Limits;
@@ -565,4 +565,25 @@ async fn a_picture_that_is_none_the_list_knows_stays_when_other_parts_go(pool: P
     let decided = site.decide(&case, removal).await;
     assert_eq!(decided["withheld_fields"], json!(["display_name"]));
     assert!(site.shows(&page, &picture).await);
+}
+
+/// The deletion waits for the picture, so it finds it and takes the account off it.
+#[sqlx::test(migrations = false)]
+async fn a_page_forgets_an_admin_deleted_while_they_set_its_picture(pool: PgPool) {
+    let (site, _hosted, _dir) = start(&pool).await;
+    let page = site.page("/organisations").await;
+    let admin = &site.reporter;
+    site.joins(IN_ORGANISATION, &page, &id(admin), 2).await;
+    let picture = jpeg(64, 64, 1);
+    let set = set_picture(&site.setup, admin, &page, &picture);
+    let deletion = site.setup.send(site.setup.deletion(admin));
+    let (set, deleted) = while_under_way(&pool, "media.pictures", set, deletion).await;
+    assert_eq!(set.status, StatusCode::OK, "{:?}", set.body);
+    assert_eq!(deleted.status, StatusCode::ACCEPTED, "{:?}", deleted.body);
+    site.run_outbox().await;
+    let left: Vec<Option<Vec<u8>>> = sqlx::query_scalar("SELECT set_by FROM media.pictures")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, [None]);
 }

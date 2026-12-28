@@ -48,6 +48,8 @@ test("a post in a feed and a story count as viewed, and only their author reads 
   const story = session.signStory("Boats are out.", { language: "en", createdAt: systemClock() });
   expect(await publishStory({ client, story })).toEqual({ ok: true });
 
+  // With reduced motion a story waits, so none ends while the test goes on.
+  for (const one of [page, ada.page]) await one.emulateMedia({ reducedMotion: "reduce" });
   const sent = recordHubRequests(page);
   const reports = () =>
     sent

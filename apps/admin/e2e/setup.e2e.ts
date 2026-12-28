@@ -2391,7 +2391,7 @@ test("an owner reads a year's numbers beside the public ones and publishes them 
   const none = tally(0);
   const reported = { reports: none, decisions: none, measures: none, complaint_decisions: none };
   // Decided after the year was published.
-  const later = tally(1, { no_action: 1 }, 60);
+  const later = tally(2, { no_action: 1, topic_removed_guideline_spam: 1 }, 60);
   const reviewer = { appeals: none, reviewer: none, reviewer_counted_from: "2027-01-01" };
   const rest = { ...reported, ...reviewer, not_counted: [] };
   const numbers = {
@@ -2438,6 +2438,7 @@ test("an owner reads a year's numbers beside the public ones and publishes them 
   await expectAnnounced(page, "announcement", en["transparency.shown"]);
   for (const line of [
     "Half of them decided: within 1 minute. Everybody reads: nothing.",
+    "Only the topic taken off as against the guideline, spam: 1. Everybody reads: 0.",
     "In all: 12. Everybody reads: 12.",
     "By the reporter: 1. Everybody reads: left out.",
     "In all: 1. Everybody reads: fewer than 5.",

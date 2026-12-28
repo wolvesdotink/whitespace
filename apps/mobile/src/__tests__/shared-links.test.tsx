@@ -30,6 +30,10 @@ import {
   TEXT,
 } from "../testing/signedPosts";
 
+// Each test walks the whole app through many screens: under two seconds on
+// a quiet machine, and close to Jest's limit of five beside other work.
+jest.setTimeout(20_000);
+
 jest.mock("expo-localization", () => ({ useLocales: () => [{ languageTag: "en-US" }] }));
 jest.mock("../collaborations/offered", () => ({ COLLABORATIONS_OFFERED: true }));
 jest.mock("../legal/useLegalText", () => ({

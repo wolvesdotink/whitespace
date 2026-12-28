@@ -26,11 +26,12 @@ use common::hub::{TempDir, root};
 use common::scan::{every_column, places, scan};
 use common::staff::{enrolled_owner, staff_call};
 use common::storage::{grant, start_hosted, upload_and_register};
-use common::{Reply, database_url, get, lock_waiters, run_outbox, stories};
+use common::{Reply, database_url, get, lock_waiters, run_outbox, stories, while_under_way};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_api::config::STORAGE_PATH;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
+use ws_identity::IdentityDirectory;
 use ws_protocol::post::{Block, Post, TextBlock};
 use ws_protocol::story::{Story, StoryContent};
 use ws_protocol::{ContentId, KeyId};
@@ -1183,6 +1184,44 @@ async fn an_export_for_an_authority_holds_what_its_order_asks_for_and_nobody_is_
     run_outbox(&pool).await;
     let (_, list) = staff_call(&setup, by, "GET", orders, None).await;
     assert_eq!(list["orders"][0]["given"][0]["account"], Value::Null);
+}
+
+/// The export for an authority notes the account while it is deleted. The
+/// deletion waits for the note, so it finds it and takes the account off it.
+#[sqlx::test(migrations = false)]
+async fn no_order_keeps_an_account_deleted_while_its_export_was_noted(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let gone = setup.device().await;
+    let order = [7; 16];
+    let entered = sqlx::query(
+        "INSERT INTO moderation.information_orders (order_id, authority, country, reference,
+             legal_basis, received_at, redress, staff, entered_at)
+         VALUES ($1, 'Office', 'DE', 'StA-1', 'A law', 1, 'A court', $1, 2)",
+    );
+    let entered = entered.bind(&order[..]).execute(&pool).await;
+    entered.unwrap_or_else(|err| panic!("{err}"));
+    let noted = async {
+        let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+        let standing = IdentityDirectory::new();
+        let sections = ["identity"];
+        let gave =
+            ws_moderation::information::gave(&mut tx, &standing, order, &gone.account, &sections);
+        let gave = gave.await.unwrap_or_else(|err| panic!("{err}"));
+        tx.commit().await.unwrap_or_else(|err| panic!("{err}"));
+        gave
+    };
+    let deletion = setup.send(setup.deletion(&gone));
+    let given = "moderation.information_given";
+    let (noted, deleted) = while_under_way(&pool, given, noted, deletion).await;
+    assert!(noted);
+    assert_status(&deleted, StatusCode::ACCEPTED);
+    run_outbox(&pool).await;
+    let left: Vec<Option<Vec<u8>>> =
+        sqlx::query_scalar("SELECT account FROM moderation.information_given")
+            .fetch_all(&pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(left, [None]);
 }
 
 /// The bundle of one account: a header naming every module, records of
