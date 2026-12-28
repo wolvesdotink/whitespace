@@ -34,18 +34,23 @@ export function CreateScreen({
   requests,
   list,
   hrefOf,
+  owner = "",
+  back = LIST_PATHS[kind],
 }: {
   api: AccountApi;
   requests: Pick<PagesApi<string, unknown, Entry<string>>, "create">;
   kind: PageKind;
   words: Readonly<Record<"title" | "intro" | "create" | "lost", MessageId>>;
-  /** The account's list, which `storesFor` owns: it reads again to hold the new one. */
+  /** The list of the owner to be, which `storesFor` owns: it reads again to hold the new one. */
   list: { readonly refresh: () => Promise<void> };
   hrefOf: (id: string) => Href;
+  /** The name that `intro` takes, for one that an organisation is to own. */
+  owner?: string;
+  back?: Href & string;
 }) {
   const intl = useIntl();
   const router = useRouter();
-  const leave = useLeave(LIST_PATHS[kind]);
+  const leave = useLeave(back);
   const { announcer } = storesFor(api);
   const [creationKey] = useState(newCreationKey);
   const [typed, setTyped] = useState<NameWords>({ name: "", description: "" });
@@ -98,7 +103,9 @@ export function CreateScreen({
         <Text variant="title" level={1}>
           {intl.formatMessage({ id: words.title })}
         </Text>
-        <Text tone="muted">{intl.formatMessage({ id: words.intro })}</Text>
+        <Text tone="muted">
+          {intl.formatMessage({ id: words.intro }, { owner: isolate(owner) })}
+        </Text>
         <WordsFields kind={kind} words={typed} setWords={setTyped} change={change} locked={lost} />
         {lost && <Text>{intl.formatMessage({ id: words.lost })}</Text>}
       </Panel>

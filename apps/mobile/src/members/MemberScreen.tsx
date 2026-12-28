@@ -20,7 +20,7 @@ import { bylinesOf, storesFor, useSnapshot } from "../state/accountStores";
 import { type ListSnapshot, type Page, PagedList } from "../state/pagedList";
 import { pictureOf } from "../state/pictures";
 import { type AskedAction, AskedActions } from "./AskedActions";
-import type { Entry, Membership, PagesApi, Pictured, Words } from "./api";
+import type { Entry, EntryLists, Membership, PagesApi, Pictured, Words } from "./api";
 import { InvitationsPart, type Named } from "./InvitationsPart";
 import { type HandOver, MemberPanel } from "./MemberPanel";
 import type { Offers, RoleWords } from "./roles";
@@ -83,7 +83,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   kind,
   requests,
   acting,
-  entries,
+  lists,
   words,
   roles,
   invites,
@@ -103,8 +103,8 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   requests: PagesApi<R, E, P>;
   /** The organisation that is the member, if the person acts for one. Its own row then has no menu. */
   acting?: { readonly account: string; readonly name: string } | undefined;
-  /** The account's list, which `storesFor` owns: it follows what the page learns. */
-  entries: PagedList<E>;
+  /** The lists that `storesFor` owns: they hear of all that the page learns. The same object while the screen is open. */
+  lists: EntryLists<R, E>;
   /** `left` takes the name. */
   words: Readonly<Record<"loading" | "gone" | "left", MessageId>>;
   roles: RoleWords<R>;
@@ -134,6 +134,8 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   const linkTo = useLinkTo();
   const back = useLeave(LIST_PATHS[kind]);
   const { announcer } = storesFor(api);
+  // The member that the person is here, or acts for.
+  const own = acting?.account ?? api.account;
   // A list of one: `PagedList` drops an answer that a newer read overtook,
   // and keeps a role changed here through a read that was under way.
   const [page] = useState(
@@ -163,13 +165,13 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   const read = useCallback(async () => {
     await page.refresh();
     const { first, items } = page.getSnapshot();
-    if (isGone(first)) entries.filter((entry) => entry.id !== id);
+    if (isGone(first)) lists.member(id, own, null);
     const now = items[0];
     if (first.kind !== "ready" || now === undefined) return;
-    entries.update(id, () => now);
+    lists.saw(own, now);
     void members.refresh();
     if (invites(now).length > 0) void invitations.refresh();
-  }, [id, page, entries, members, invitations, invites]);
+  }, [id, own, page, lists, members, invitations, invites]);
   useEffect(() => void read(), [read]);
   const change = useChange(read);
 
@@ -206,12 +208,17 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
     );
   }
 
-  const byline = (named: Named<R>) =>
-    bylineOf(named.byline, intl, (handle) => linkTo(pageHref(handle, named.account)));
+  // Two organisations can have one name, so the website stands with it.
+  const byline = (named: Named<R>) => ({
+    ...bylineOf(named.byline, intl, (handle) => linkTo(pageHref(handle, named.account))),
+    ...(named.byline.kind === "organisation" &&
+      named.byline.website !== null && { handle: named.byline.website }),
+  });
   const edit: Tools<E, P>["edit"] = (edit) => page.update(id, edit);
   const update: Tools<E, P>["update"] = (edit) => {
     page.update(id, edit);
-    entries.update(id, edit);
+    const now = page.getSnapshot().items[0];
+    if (now !== undefined) lists.saw(own, now);
   };
   const setRole = (member: Named<R>, role: R) =>
     change.run(
@@ -219,16 +226,17 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
       () => {
         const to = (account: string, given: R) => {
           members.update(account, (current) => ({ ...current, role: given }));
-          if (account === api.account) update((current) => ({ ...current, role: given }));
+          if (account === own) page.update(id, (current) => ({ ...current, role: given }));
+          lists.member(id, account, given);
         };
         const label = roles.name(role, intl);
         const name = isolate(byline(member).name);
         to(member.account, role);
         if (role === handOver?.role) {
-          to(api.account, handOver.leaves);
+          to(own, handOver.leaves);
           focus(membersStart.current);
           announcer.say(handOver.done, { name });
-        } else if (member.account === api.account) {
+        } else if (member.account === own) {
           // The menu may leave with the rights.
           focus(membersStart.current);
           announcer.say("organisation.ownRoleChanged", { role: label });
@@ -240,13 +248,14 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
       () => requests.removeMember(id, member.account),
       () => {
         members.filter((item) => item.id !== member.id);
+        lists.member(id, member.account, null);
         focus(membersStart.current);
         announcer.say("organisation.removed", { name: isolate(byline(member).name) });
       },
     );
   const end: Tools<E, P>["end"] = (send, said) =>
     void change.run(send, () => {
-      entries.filter((entry) => entry.id !== id);
+      lists.member(id, own, null);
       setEnded(said);
     });
   const said = note(shown, intl);
@@ -315,7 +324,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
           send={(words, replaced) => requests.setWords(id, words, replaced)}
           saved={(now) => {
             page.update(id, () => now);
-            entries.update(id, () => now);
+            lists.saw(own, now);
             announcer.say("organisation.wordsSaved");
           }}
         />
@@ -338,7 +347,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
       <Section title={intl.formatMessage({ id: "organisation.members" })} start={membersStart}>
         <PagedEntries list={members} words={MEMBER_WORDS} testID="members">
           {(member) => {
-            const self = member.account === (acting?.account ?? api.account);
+            const self = member.account === own;
             return (
               <MemberPanel
                 key={member.id}
@@ -346,7 +355,8 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
                 role={member.role}
                 hidden={member.hidden === true}
                 own={shown.role}
-                self={self}
+                website={member.byline.kind === "organisation" ? member.byline.website : null}
+                self={acting === undefined && self}
                 offered={offers(shown, member.role, self)}
                 words={roles}
                 from={shown.name}

@@ -59,6 +59,8 @@ export const NAMED_LABELS = {
   unnameForProject: { label: "projects.named.takeBack", name: "projects.named.takeBackName" },
   /** The link from an organisation's projects to the shares of one, with the project in its name. */
   moneyOfProject: { label: "money.shares.title", name: "money.shares.titleName" },
+  /** The button that chooses a found organisation to invite, with its name and website in its name. */
+  chooseOrganisation: { label: "projects.invite.choose", name: "projects.invite.chooseName" },
   /** The button that withdraws an invitation, with the invited person in its name. */
   withdrawInvitation: { label: "organisation.withdraw", name: "organisation.withdrawName" },
   /** The link to the form that asks somebody to work together, with their name in its name. */

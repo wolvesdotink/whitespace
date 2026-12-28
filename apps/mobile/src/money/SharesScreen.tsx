@@ -63,8 +63,8 @@ async function readShares(
     // Without a public page only its members read its name, and the reader is one.
     const own = await api.organisations.read(account);
     if (own.ok) {
-      const { name, picture } = own.value;
-      names.set(account, { kind: "organisation", id: account, name, picture });
+      const { name, website, picture } = own.value;
+      names.set(account, { kind: "organisation", id: account, name, website, picture });
     }
   }
   const { name, role } = page.value;

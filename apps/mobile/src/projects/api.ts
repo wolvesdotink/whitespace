@@ -53,23 +53,27 @@ export type FoundProject = {
 /** A project in which `organisation` named the account to act for it, with the role it acts with. */
 export type NamedProject = ProjectEntry & { readonly organisation: string };
 
-/** The projects of an organisation, for whoever acts for it there. */
-export interface OrganisationProjectsApi extends PagesApi<Role, ProjectEntry, Project> {
-  /** Whom the organisation named to act for it in the project, beside its owners and admins. */
-  readNamed(id: string): Promise<Outcome<readonly string[]>>;
-  /** Names a member of the organisation, or takes that back. Doing either twice is safe. */
-  setNamed(id: string, person: string, acts: boolean): Promise<Outcome<null>>;
-}
-
-export interface ProjectsApi extends PagesApi<Role, ProjectEntry, Project> {
-  /** One page of the projects in which an organisation named the account, newest first. */
-  listNamed(cursor: string | null): Promise<Outcome<Page<NamedProject>>>;
+/** What only the owner does with a project, or for an organisation that owns it, its owners and admins. */
+export interface OwnersActs {
   /** Archives a project for good. Doing it twice is safe. */
   archive(id: string): Promise<Outcome<null>>;
   /** Announces that the project goes public in 7 days, for good. Doing it twice is safe. */
   announce(id: string): Promise<Outcome<Project>>;
   /** Calls that off. Doing it twice is safe, until the project is public. */
   callOff(id: string): Promise<Outcome<Project>>;
+}
+
+/** The projects of an organisation, for whoever acts for it there. */
+export interface OrganisationProjectsApi extends PagesApi<Role, ProjectEntry, Project>, OwnersActs {
+  /** Whom the organisation named to act for it in the project, beside its owners and admins. */
+  readNamed(id: string): Promise<Outcome<readonly string[]>>;
+  /** Names a member of the organisation, or takes that back. Doing either twice is safe. */
+  setNamed(id: string, person: string, acts: boolean): Promise<Outcome<null>>;
+}
+
+export interface ProjectsApi extends PagesApi<Role, ProjectEntry, Project>, OwnersActs {
+  /** One page of the projects in which an organisation named the account, newest first. */
+  listNamed(cursor: string | null): Promise<Outcome<Page<NamedProject>>>;
   /** Reads the public page. One that is not public is gone, also for a member. */
   readPublicPage(id: string): Promise<Outcome<PublicProject>>;
   /**
@@ -105,11 +109,35 @@ const pageOf = (sent: SentPage & SentEntry, role: Role): Project => ({
   pageDown: isDown(sent),
 });
 
+const ownersActs = (hub: ApiClient, query: { readonly organisation?: string }): OwnersActs => ({
+  archive: async (id) => {
+    const answer = await hub.post("/projects/{id}/archive", { path: { id }, query });
+    return answer.ok
+      ? { ok: true, value: null }
+      : { ok: false, problem: problemOf(answer.error, "project") };
+  },
+  announce: async (id) =>
+    pageFrom(
+      await hub.put("/projects/{id}/publication", { path: { id }, query }),
+      "project",
+      ROLES,
+      pageOf,
+    ),
+  callOff: async (id) =>
+    pageFrom(
+      await hub.delete("/projects/{id}/publication", { path: { id }, query }),
+      "project",
+      ROLES,
+      pageOf,
+    ),
+});
+
 /** The projects of `organisation`, for whoever acts for it. */
 export function projectsOf(hub: ApiClient, organisation: string): OrganisationProjectsApi {
   const query = { organisation };
   return {
     ...pagesApi(hub, "project", ROLES, entryOf, pageOf, query),
+    ...ownersActs(hub, query),
     readNamed: async (id) => {
       const answer = await hub.get("/projects/{id}/named", { path: { id }, query });
       return answer.ok
@@ -131,6 +159,7 @@ export function projectsOf(hub: ApiClient, organisation: string): OrganisationPr
 export function projectsApi(hub: ApiClient): ProjectsApi {
   return {
     ...pagesApi(hub, "project", ROLES, entryOf, pageOf),
+    ...ownersActs(hub, {}),
     listNamed: async (cursor) => {
       const answer = await hub.get("/projects/named", {
         query: cursor === null ? {} : { cursor },
@@ -144,26 +173,6 @@ export function projectsApi(hub: ApiClient): ProjectsApi {
       }
       return { ok: true, value: { items, nextCursor: answer.data.next_cursor ?? null } };
     },
-    archive: async (id) => {
-      const answer = await hub.post("/projects/{id}/archive", { path: { id } });
-      return answer.ok
-        ? { ok: true, value: null }
-        : { ok: false, problem: problemOf(answer.error, "project") };
-    },
-    announce: async (id) =>
-      pageFrom(
-        await hub.put("/projects/{id}/publication", { path: { id } }),
-        "project",
-        ROLES,
-        pageOf,
-      ),
-    callOff: async (id) =>
-      pageFrom(
-        await hub.delete("/projects/{id}/publication", { path: { id } }),
-        "project",
-        ROLES,
-        pageOf,
-      ),
     readPublicPage: async (id) => {
       const gone = { ok: false, problem: { kind: "project", code: "not_found" } } as const;
       if (!isPageId(id)) return gone;

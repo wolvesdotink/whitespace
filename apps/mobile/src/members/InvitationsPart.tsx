@@ -1,6 +1,6 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, TextField, useTheme } from "@whitespace/ui";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { Choices } from "../components/Choices";
@@ -9,6 +9,8 @@ import { PagedEntries } from "../components/PagedEntries";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useConfirmation } from "../onboarding/Confirm";
+import type { FoundOrganisation } from "../organisations/api";
+import { PickOrganisation } from "../organisations/PickOrganisation";
 import { BylineView, type TimelineByline } from "../page/Timeline";
 import { nameOf } from "../people/PeopleList";
 import { profileByHandle } from "../people/resolvePage";
@@ -17,6 +19,7 @@ import type { PageKind } from "../session/problems";
 import { type Byline, storesFor } from "../state/accountStores";
 import type { PagedList } from "../state/pagedList";
 import type { PagesApi, SentInvitation } from "./api";
+import { VOICES_OFFERED } from "./offered";
 import type { RoleWords } from "./roles";
 import { Section } from "./Section";
 import { type Change, HANDLE_REFUSALS, useEntered, useRefusedField } from "./useChange";
@@ -65,10 +68,15 @@ export function InvitationsPart<R extends string>({
   const start = useRef<FocusTarget>(null);
   // The form takes the place of its button, as a question does.
   const { confirming: inviting, ask, cancel, trigger } = useConfirmation();
-  const invite = (typed: string, role: R) =>
+  /** Invites the person with a handle, or an organisation. */
+  const invite = (whom: string | FoundOrganisation, role: R) =>
     change.run(
       async (): Promise<Outcome<string>> => {
-        const found = await profileByHandle(api, typed, kind);
+        if (typeof whom !== "string") {
+          const sent = await requests.invite(id, whom.id, role);
+          return sent.ok ? { ok: true, value: whom.name } : sent;
+        }
+        const found = await profileByHandle(api, whom, kind);
         if (!found.ok) return found;
         const profile = found.value;
         const sent = await requests.invite(id, profile.account, role);
@@ -93,11 +101,13 @@ export function InvitationsPart<R extends string>({
     <Section title={intl.formatMessage({ id: "organisations.invitations" })} start={start}>
       {inviting ? (
         <InviteForm
+          api={api}
+          organisations={kind === "project" && VOICES_OFFERED}
           offered={offered}
           note={note}
           words={words}
           change={change}
-          send={(handle, role) => void invite(handle, role)}
+          send={(whom, role) => void invite(whom, role)}
           cancel={() => {
             change.clear();
             cancel();
@@ -125,6 +135,9 @@ export function InvitationsPart<R extends string>({
                   { role: words.name(invitation.role, intl) },
                 )}
               </Text>
+              {invitation.byline.kind === "organisation" && (
+                <Text>{intl.formatMessage({ id: "projects.invite.answers" })}</Text>
+              )}
               <View style={{ flexDirection: "row" }}>
                 <PillButton
                   label={intl.formatMessage({ id: NAMED_LABELS.withdrawInvitation.label })}
@@ -144,7 +157,15 @@ export function InvitationsPart<R extends string>({
   );
 }
 
+/** Whom an invitation can go to, each with the label of its button. */
+const WHOM = [
+  ["person", "projects.invite.person"],
+  ["organisation", "projects.invite.organisation"],
+] as const;
+
 function InviteForm<R extends string>({
+  api,
+  organisations,
   offered,
   note,
   words,
@@ -152,39 +173,73 @@ function InviteForm<R extends string>({
   send,
   cancel,
 }: {
+  api: AccountApi;
+  /** Whether an organisation can be invited too. */
+  organisations: boolean;
   offered: readonly R[];
   note: MessageId | null;
   words: RoleWords<R>;
   change: Change;
-  send: (handle: string, role: R) => void;
+  send: (whom: string | FoundOrganisation, role: R) => void;
   cancel: () => void;
 }) {
   const intl = useIntl();
   const theme = useTheme();
   const [handle, setHandle] = useEntered(change, "");
   const [chosen, setChosen] = useEntered(change, offered[0]);
+  const [kind, setKind] = useState<(typeof WHOM)[number][0]>("person");
+  const [organisation, setOrganisation] = useEntered<FoundOrganisation | null>(change, null);
   const { ref, ...field } = useRefusedField(change, HANDLE_REFUSALS);
-  useEffect(() => focus(ref.current), [ref]);
+  const first = useRef<FocusTarget>(null);
+  useEffect(() => focus(first.current ?? ref.current), [ref]);
+  const whom = kind === "person" ? handle : organisation;
   // What the own role may offer can shrink while the form is open.
   const role = offered.find((option) => option === chosen) ?? offered.at(-1);
   const { busy } = change;
   if (role === undefined) return null;
   return (
     <Panel gap="lg" testID="invite-form">
-      <TextField
-        {...field}
-        ref={ref}
-        testID="invite-handle"
-        label={intl.formatMessage({ id: "organisation.inviteHandle" })}
-        hint={intl.formatMessage({ id: "organisation.inviteHint" })}
-        value={handle}
-        onChangeText={setHandle}
-        autoCapitalize="none"
-        autoCorrect={false}
-        spellCheck={false}
-        autoComplete="off"
-        disabled={busy}
-      />
+      {organisations && (
+        <Choices testID="invite-whom" question={intl.formatMessage({ id: "projects.invite.whom" })}>
+          {WHOM.map(([option, label], at) => (
+            <PillButton
+              key={option}
+              ref={at === 0 ? first : null}
+              variant={option === kind ? "primary" : "outline"}
+              active={option === kind}
+              label={intl.formatMessage({ id: label })}
+              onPress={() => {
+                setKind(option);
+                setOrganisation(null);
+              }}
+              disabled={busy}
+            />
+          ))}
+        </Choices>
+      )}
+      {kind === "organisation" ? (
+        <PickOrganisation
+          api={api}
+          change={change}
+          chosen={organisation}
+          choose={setOrganisation}
+        />
+      ) : (
+        <TextField
+          {...field}
+          ref={ref}
+          testID="invite-handle"
+          label={intl.formatMessage({ id: "organisation.inviteHandle" })}
+          hint={intl.formatMessage({ id: "organisation.inviteHint" })}
+          value={handle}
+          onChangeText={setHandle}
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          autoComplete="off"
+          disabled={busy}
+        />
+      )}
       <Choices
         testID="invite-role"
         question={intl.formatMessage({ id: "organisation.inviteRole" })}
@@ -210,8 +265,8 @@ function InviteForm<R extends string>({
         />
         <PillButton
           label={intl.formatMessage({ id: "organisation.sendInvitation" })}
-          onPress={() => send(handle, role)}
-          disabled={busy}
+          onPress={() => whom !== null && send(whom, role)}
+          disabled={busy || whom === null}
         />
       </View>
     </Panel>

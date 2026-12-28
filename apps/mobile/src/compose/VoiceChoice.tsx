@@ -37,7 +37,7 @@ export function VoiceChoice({
   /** The id of the organisation picked, now or before the app ended, until it is read. */
   unread: string | null;
   /** Who reads it as whose, and who learns who published it. */
-  means: "compose.voiceMeans" | "storyWriter.voiceMeans";
+  means: "compose.voiceMeans" | "compose.voiceMeansMembers" | "storyWriter.voiceMeans";
   /** Those of a post. The copy for a story is cut anew, so it is no photo posted before. */
   photos?: readonly DraftPhoto[];
   editable: boolean;

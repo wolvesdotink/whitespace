@@ -1,6 +1,6 @@
 import { Panel } from "@whitespace/ui";
 import { useIsFocused } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { type FocusTarget, refocus } from "../components/focus";
 import { type EntriesWords, PagedEntries } from "../components/PagedEntries";
@@ -30,6 +30,25 @@ const WORDS: EntriesWords = {
 /** The organisations with a public page whose name matches `search`. */
 export function FoundOrganisations({ api, search }: { api: AccountApi; search: SearchText }) {
   const intl = useIntl();
+  return (
+    <Section title={intl.formatMessage({ id: "organisations.title" })}>
+      <FoundList api={api} search={search}>
+        {(found) => <FoundPanel {...found} />}
+      </FoundList>
+    </Section>
+  );
+}
+
+/** The same list, with `children` for each organisation. */
+export function FoundList({
+  api,
+  search,
+  children,
+}: {
+  api: AccountApi;
+  search: SearchText;
+  children: (found: FoundOrganisation) => ReactNode;
+}) {
   const make = useCallback(
     (signal: AbortSignal) =>
       new PagedList<FoundOrganisation>((cursor) =>
@@ -39,11 +58,9 @@ export function FoundOrganisations({ api, search }: { api: AccountApi; search: S
   );
   const list = useFoundList(storesFor(api).announcer, make, SAID);
   return (
-    <Section title={intl.formatMessage({ id: "organisations.title" })}>
-      <PagedEntries list={list} words={WORDS} testID="found-organisations">
-        {(found) => <FoundPanel {...found} />}
-      </PagedEntries>
-    </Section>
+    <PagedEntries list={list} words={WORDS} testID="found-organisations">
+      {children}
+    </PagedEntries>
   );
 }
 

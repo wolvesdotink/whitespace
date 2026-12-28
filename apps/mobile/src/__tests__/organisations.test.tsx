@@ -9,6 +9,7 @@ import { NewOrganisationScreen } from "../organisations/NewOrganisationScreen";
 import { OrganisationScreen } from "../organisations/OrganisationScreen";
 import { OrganisationsScreen } from "../organisations/OrganisationsScreen";
 import { PublicPageScreen } from "../organisations/PublicPageScreen";
+import { storesFor } from "../state/accountStores";
 import { answering } from "../testing/answering";
 import { inSentence } from "../testing/fixtures";
 import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
@@ -446,6 +447,24 @@ describe("making the page public", () => {
       expect(screen.queryByTestId("website-warning")).toBeNull();
     },
   );
+});
+
+it("changes the person's own list with what they do on its page", async () => {
+  const memory = hubWith("owner", "owner");
+  const { organisations } = storesFor(memory.api);
+  await organisations.load();
+  const shown = () => organisations.getSnapshot().items.map(({ name, role }) => [name, role]);
+  await openOrganisation(memory);
+  await press(en["organisation.changeWords"]);
+  await fireEvent.changeText(screen.getByTestId("organisation-name"), "Studio South");
+  await press(en["organisation.saveWords"]);
+  await waitFor(() => expect(shown()).toEqual([["Studio South", "owner"]]));
+  await press(menuOf("Quill"));
+  await press(en["organisations.role.admin"]);
+  await confirm(en["organisation.changeRole"]);
+  await waitFor(() => expect(shown()).toEqual([["Studio South", "admin"]]));
+  await leave();
+  await waitFor(() => expect(shown()).toEqual([]));
 });
 
 it("lets a member hide the membership after a question that says who still sees it, and show it again", async () => {

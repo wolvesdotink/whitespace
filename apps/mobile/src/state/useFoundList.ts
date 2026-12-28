@@ -6,6 +6,14 @@ import type { PagedList } from "./pagedList";
 /** What a person searched for. Each press of the button makes a new one, also for the same words. */
 export type SearchText = { readonly query: string };
 
+/** What the hub is asked for `typed`, or why it is not asked: a name has 2 to 100 characters. */
+export function searchFor(typed: string): { readonly query: string; readonly wrong?: MessageId } {
+  const query = typed.trim().replace(/^@/, "").trim().normalize("NFC");
+  const { length } = [...query];
+  if (length < 2) return { query, wrong: "search.error.tooShort" };
+  return length > 100 ? { query, wrong: "search.error.malformed" } : { query };
+}
+
 /**
  * The list that `make` makes, read at once and announced, or while `on` is
  * false a list that nothing reads. When `make` changes or the screen goes,

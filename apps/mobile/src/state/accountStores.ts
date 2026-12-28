@@ -13,7 +13,6 @@ import { ConversationStore } from "../messages/store";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
 import type { OrganisationEntry } from "../organisations/api";
-import type { ProjectEntry } from "../projects/api";
 import { PushStore } from "../push/push";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
 import type {
@@ -43,6 +42,7 @@ import { NodeChoices } from "./nodeChoices";
 import { type Page, PagedList, type PageReader } from "./pagedList";
 import { PartDrafts } from "./partDrafts";
 import { picturesFor } from "./pictures";
+import { ProjectLists } from "./projectLists";
 import { SeenStore } from "./seen";
 import { StoryArchive } from "./storyArchive";
 import {
@@ -61,6 +61,8 @@ export type Byline =
       readonly kind: "organisation";
       readonly id: string;
       readonly name: string;
+      /** Or null for one whose name only its members read. */
+      readonly website: string | null;
       readonly picture: string | null;
     }
   /** The hub serves neither a profile nor a public page for the account. */
@@ -134,8 +136,8 @@ export type AccountStores = {
    * Leaving one, or lowering the own role, changes it without a read.
    */
   readonly organisations: PagedList<OrganisationEntry>;
-  /** The same for projects, and whether each is archived. */
-  readonly projects: PagedList<ProjectEntry>;
+  /** The same for projects, also those of each organisation that the account acts for. */
+  readonly projects: ProjectLists;
   /** The requests to work together of the account, and of each organisation it acted for. */
   readonly requests: RequestLists;
   /** Whether the hub holds a notification newer than the highest this device showed. */
@@ -325,7 +327,7 @@ export function storesFor(api: AccountApi): AccountStores {
       ),
     ),
     organisations: new PagedList((cursor) => api.organisations.list(cursor)),
-    projects: new PagedList((cursor) => api.projects.list(cursor)),
+    projects: new ProjectLists(api),
     requests: new RequestLists(api),
     newNotifications,
     newNotificationsOf: (organisation) => {
@@ -490,8 +492,8 @@ export async function readByline(
   if (!organisations || api.account === null) return { ok: true, value: { kind: "none" } };
   const page = await api.organisations.readFound(account);
   if (page.ok) {
-    const { name, picture = null } = page.value;
-    return { ok: true, value: { kind: "organisation", id: account, name, picture } };
+    const { name, website, picture = null } = page.value;
+    return { ok: true, value: { kind: "organisation", id: account, name, website, picture } };
   }
   return pageRefusal(page.problem) === "not_found" ? { ok: true, value: { kind: "none" } } : page;
 }
