@@ -1251,7 +1251,7 @@ Decision: a type of its own, with the fields of a change. Rejected alternatives:
 
 ## 21. Openers
 
-[Decision 0016](../decisions/0016-sign-in.md) replaces the recovery phrase of section 6.1 with passkeys and key files. This section defines what a hub stores for them and what a device checks. No app uses it yet, and sections 6.1 to 6.5 hold until the app drops the phrase.
+[Decision 0016](../decisions/0016-sign-in.md) replaces the recovery phrase of section 6.1 with passkeys and key files. This section defines what a hub stores for them and what a device checks. The app gives an account a passkey beside the phrase, and sections 6.1 to 6.5 hold until it drops the phrase.
 
 The **root secret** is the 32-byte FIPS 204 seed of a person's root key. The hub keeps it sealed, once for each **opener** of the account, and can open none of the copies. An organisation has no openers: its root key is passed on by section 20.
 

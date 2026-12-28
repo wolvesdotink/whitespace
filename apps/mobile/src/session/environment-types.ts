@@ -5,6 +5,7 @@
 import type { FetchFunction } from "@whitespace/api-client";
 import type * as Core from "@whitespace/crypto";
 import type { MessageStore, SecretStore } from "@whitespace/crypto";
+import type { Passkeys } from "@whitespace/crypto/passkey";
 import type { ImageDecoder } from "../images/read";
 import type { DeviceSeen } from "../notifications/seen";
 import type { Camera } from "../photos/camera";
@@ -24,6 +25,11 @@ export type CryptoCore = Pick<
   | "loadCrypto"
   | "createAccount"
   | "signInWithPhrase"
+  | "signInWithPasskey"
+  | "readOpeners"
+  | "signPasskey"
+  | "sendOpeners"
+  | "provePasskey"
   | "resumeAccount"
   | "finalizeAccount"
   | "discardPendingAccount"
@@ -156,6 +162,8 @@ export type SessionEnvironment =
       /** How this device takes a push. Without it, it takes none. */
       readonly push?: PushPlatform;
       readonly hub: HubConfig;
+      /** The passkeys of this device or browser. Without them the app offers the recovery phrase alone. */
+      readonly passkeys?: Passkeys;
       /** The transport for every hub request, with a timeout. */
       readonly fetch: FetchFunction;
       /**

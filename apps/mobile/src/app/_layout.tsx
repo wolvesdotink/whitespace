@@ -364,7 +364,7 @@ function Routes({
   signedIn: boolean;
   withAccount: boolean;
   loading: boolean;
-  /** This device still has the recovery phrase to show. */
+  /** This device still holds the root key, for a passkey or for the recovery phrase. */
   withPhrase: boolean;
   /** This device holds no account, so one can sign in. */
   empty: boolean;
@@ -729,6 +729,10 @@ function Routes({
           step after signing in shows there. */}
       <Stack.Protected guard={empty} redirectTo="welcome">
         <Stack.Screen
+          name="sign-in"
+          options={{ title: intl.formatMessage({ id: "signIn.title" }) }}
+        />
+        <Stack.Screen
           name="sign-in-with-phrase"
           options={{ title: intl.formatMessage({ id: "signIn.title" }) }}
         />
@@ -736,7 +740,7 @@ function Routes({
       <Stack.Protected guard={withPhrase}>
         <Stack.Screen
           name="recovery-phrase"
-          options={{ title: intl.formatMessage({ id: "recovery.title" }) }}
+          options={{ title: intl.formatMessage({ id: "account.keepTitle" }) }}
         />
       </Stack.Protected>
       {/* Any signed-in device can sign out, also during onboarding: a hub

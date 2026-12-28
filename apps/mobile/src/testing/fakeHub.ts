@@ -438,6 +438,16 @@ export function fakeHub(
       // No key of an organisation is shared with a device.
       case "GET /identity/key-shares":
         return answer(200, { shares: [] });
+      case "GET /identity/openers": {
+        const list = openers.get(signer.account) ?? null;
+        return answer(200, { openers: list, notes: [] });
+      }
+      case "PUT /identity/openers": {
+        if (next !== undefined) return answer(0, null);
+        const sent: { openers: string } = JSON.parse(body);
+        openers.set(signer.account, sent.openers);
+        return new Response(null, { status: 204 });
+      }
       case "PUT /identity/receiving-key":
         return new Response(null, { status: 204 });
       case "GET /costs/usage":
@@ -447,6 +457,8 @@ export function fakeHub(
     throw new Error(`the fake hub has no route ${route}`);
   };
   const signedKeys = new Map<string, Set<string>>();
+  /** The list of openers that the hub has of each account. */
+  const openers = new Map<string, string>();
   let newUntil: number | null = null;
   let pausedUntil: number | null = null;
 
@@ -463,6 +475,7 @@ export function fakeHub(
     created,
     invitations,
     deleted,
+    openers,
     /** Lists the device that asks as new until `at`. */
     countAsNewUntil(at: number) {
       newUntil = at;

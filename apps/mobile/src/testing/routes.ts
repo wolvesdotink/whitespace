@@ -83,7 +83,8 @@ import ThreadScreen from "../app/request-messages/[request]";
 import ObjectionScreen from "../app/request-objection/[request]";
 import PartsScreen from "../app/request-parts/[request]";
 import TermsScreen from "../app/request-terms/[request]";
-import SignInScreen from "../app/sign-in-with-phrase";
+import SignInScreen from "../app/sign-in";
+import SignInWithPhraseScreen from "../app/sign-in-with-phrase";
 import StoryLikersScreen from "../app/story-likes/[story]";
 import SupportersScreen from "../app/supporters/[account]";
 import TopicRoute from "../app/topic/[topic]";
@@ -189,7 +190,8 @@ export const ROUTES = {
   inbox: NotificationsScreen,
   "delete-account": DeleteAccountScreen,
   "recovery-phrase": RecoveryPhraseScreen,
-  "sign-in-with-phrase": SignInScreen,
+  "sign-in": SignInScreen,
+  "sign-in-with-phrase": SignInWithPhraseScreen,
   welcome: WelcomeScreen,
   "+not-found": NotFoundScreen,
 };

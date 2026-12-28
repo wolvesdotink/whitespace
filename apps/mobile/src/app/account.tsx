@@ -121,7 +121,7 @@ function SignedInDevice({
   const asks: MessageId[] = ["account.confirm"];
   if (MESSAGES_OFFERED) asks.push("account.confirmMessages");
   if (holdsKept) asks.push("account.confirmKept");
-  if (state.phraseDue) asks.push("account.confirmDue");
+  if (state.phraseDue && !state.passkeySaved) asks.push("account.confirmDue");
   if (atStake) asks.push("account.confirmUnsent");
   const { confirming, askAfter, further, cancel, trigger } = useConfirmation(asks.join());
   if (further !== null) asks.push(further);
@@ -223,17 +223,17 @@ function SignedInDevice({
       </Panel>
       <Panel gap="lg">
         <Text variant="title" level={2}>
-          {intl.formatMessage({ id: "recovery.title" })}
+          {intl.formatMessage({ id: "account.keepTitle" })}
         </Text>
-        <Text>
-          {intl.formatMessage({ id: state.phraseDue ? "account.phraseDue" : "account.phraseKept" })}
-        </Text>
+        <Text>{intl.formatMessage({ id: wayBackOf(state) })}</Text>
         {!state.phraseDue && !needsOnboarding(state) && (
           <Text>{intl.formatMessage({ id: "account.phraseSeen" })}</Text>
         )}
         {state.phraseDue && (
           <PillButton
-            label={intl.formatMessage({ id: "account.phraseWrite" })}
+            label={intl.formatMessage({
+              id: state.passkeySaved ? "passkey.check.title" : "account.keep",
+            })}
             {...linkTo("/recovery-phrase")}
             disabled={busy}
           />
@@ -339,4 +339,13 @@ function SignedInDevice({
       {!needsOnboarding(state) && <MoneyPanel api={state.api} disabled={busy} />}
     </ActionScreen>
   );
+}
+
+/** What the page says of the way back into the account. */
+function wayBackOf(state: {
+  readonly phraseDue: boolean;
+  readonly passkeySaved?: true;
+}): MessageId {
+  if (!state.phraseDue) return "account.phraseKept";
+  return state.passkeySaved ? "account.passkeySaved" : "account.phraseDue";
 }

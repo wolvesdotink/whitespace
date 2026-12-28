@@ -47,6 +47,8 @@ export type Restore = {
   readonly earlier: boolean;
   /** Whether no device of the account wrote one of them as it is. */
   readonly unverified: boolean;
+  /** Whether nobody looked for them: this device signed in, and what the others hold did not come along. */
+  readonly leftBehind?: true;
 };
 
 const RUNNING: Restore = {
@@ -204,6 +206,11 @@ export class BackupStore {
       earlier: has("other_phrase"),
       unverified: has("unverified"),
     };
+  }
+
+  /** Says that this device signed in without the messages of the others. */
+  leftBehind(): void {
+    this.#set({ restore: { ...RUNNING, running: false, leftBehind: true } });
   }
 
   /** The person read what came back. */

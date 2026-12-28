@@ -37,6 +37,7 @@ import type {
   Messages,
   OrganisationKeys,
   PartOfTerms,
+  PasskeySignInResult,
   PendingPost,
   PostBlock,
   ProviderAddresses,
@@ -134,6 +135,7 @@ import {
 import type { HubConfig } from "./config";
 import type { AccountValue } from "./deviceValue";
 import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-types";
+import { PasskeySetup } from "./passkeySetup";
 import {
   collaborationRefusal,
   isCommentTextCode,
@@ -144,6 +146,8 @@ import {
   problemOf,
   problemOfDeletion,
   problemOfExport,
+  problemOfOpening,
+  problemOfPasskey,
   problemOfSignIn,
   problemOfThrown,
   searchProblemOf,
@@ -188,6 +192,8 @@ export type PostPlaces = {
  * a project that went public meanwhile.
  */
 export type AskedPlaces = PostPlaces & { readonly membersOnly?: true };
+
+const NO_PASSKEYS = { ok: false, reason: "unsupported" } as const;
 
 const placesBody = ({ organisation, project, onTimeline, membersOnly }: AskedPlaces) => ({
   organisation,
@@ -1437,7 +1443,12 @@ export type SessionState =
    * No account on this device. `busy` while a creation runs. `ended` says,
    * until the next start, that an account was here and how it left.
    */
-  | ({ readonly status: "none"; readonly ended?: Ended } & Busy)
+  | ({
+      readonly status: "none";
+      readonly ended?: Ended;
+      /** The sign-in with a passkey, from the first press on. Its page shows it, and `busy` holds, too. */
+      readonly passkey?: { readonly problem: Problem | null };
+    } & Busy)
   /**
    * A creation or a sign-in began and its outcome is not known. The keys are kept.
    * `attempts` says whether a request may have reached the hub. `record` is
@@ -1468,12 +1479,18 @@ export type SessionState =
       readonly record: string;
       readonly account: string;
       /**
-       * `recovery` once the account has its profile and while this device has the
-       * recovery phrase, until the person puts it off.
+       * `recovery` once the account has its profile and while this device holds the
+       * root key, until the person gave the account a passkey, kept the recovery
+       * phrase or put both off.
        */
       readonly step: "recovery" | OnboardingStep;
       /** Whether this device still has the recovery phrase, which the person then has to write down. */
       readonly phraseDue: boolean;
+      /**
+       * The hub has a passkey, as far as this start knows, and nobody saw it open
+       * the account: this device keeps the root key, and the next start asks for it.
+       */
+      readonly passkeySaved?: true;
       readonly api: AccountApi;
       /**
        * Whether the browser agreed to keep the site's storage: `null` until
@@ -1555,6 +1572,8 @@ export class SessionController {
   #kept: { readonly record: string; readonly value: boolean | null } | undefined;
   /** The record whose recovery phrase the person put off, until the next start. */
   #putOff: string | undefined;
+  /** What `passkeySetup` hands out, for the record it was made for. */
+  #setup: { readonly record: string; readonly setup: PasskeySetup } | undefined;
 
   constructor(environment: SessionEnvironment) {
     this.#environment = environment;
@@ -1856,6 +1875,47 @@ export class SessionController {
     return problem;
   }
 
+  /** Whether this device can use a passkey at all. */
+  hasPasskeys(): boolean {
+    return this.#ready?.passkeys !== undefined;
+  }
+
+  /**
+   * Signs in to the account that a passkey opens. The system's sheet opens in
+   * the same moment, so call it from a press. Why nobody was signed in goes to
+   * the state's `passkey`. Once the enrolment is stored, it is as after `signIn`.
+   */
+  signInWithPasskey(): Promise<void> {
+    return this.#action("none", async (env, crypto) => {
+      const { ended } = this.#state.status === "none" ? this.#state : {};
+      const show = (busy: boolean, problem: Problem | null) =>
+        this.#set({
+          ...{ status: "none", busy, problem: null, passkey: { problem } },
+          ...(ended !== undefined && { ended }),
+        });
+      show(true, null);
+      let result: PasskeySignInResult;
+      try {
+        const used = await (env.passkeys?.open() ?? NO_PASSKEYS);
+        if (!used.ok) return show(false, problemOfPasskey(used));
+        result = await env.core.signInWithPasskey(crypto, {
+          ...this.#options(env),
+          passkey: used,
+        });
+      } catch (error: unknown) {
+        const problem = raceOrProblem(error);
+        await this.#settle({ problem, resumePending: false });
+        if (problem !== null && this.#state.status === "none") show(false, problem);
+        return;
+      }
+      if (!result.ok && result.step === "deleted") return show(false, problemOfSignIn(result));
+      if (!result.ok && result.step !== "account") return show(false, problemOfOpening(result));
+      // As in `create`: this call holds the record slot now.
+      await forgetViewerState(env);
+      await this.#afterCreation(env, crypto, result);
+    });
+  }
+
   /** Sends the stored registration again, for a creation or a sign-in whose outcome is not known. */
   resume(): Promise<void> {
     return this.#action("pending", async (env, crypto) => {
@@ -2030,6 +2090,47 @@ export class SessionController {
       }
     });
     return problem;
+  }
+
+  /**
+   * The way to a passkey for the signed-in account, or `null` where this device
+   * has none to offer or holds no root key. One for the time the record is here,
+   * so what one press left is there for the next.
+   */
+  passkeySetup(): PasskeySetup | null {
+    const env = this.#ready;
+    const crypto = this.#crypto;
+    const state = this.#state;
+    if (state.status !== "signed_in" || !state.phraseDue) return null;
+    if (env?.passkeys === undefined || crypto === undefined) return null;
+    if (this.#setup?.record !== state.record) {
+      const { api } = state;
+      const setup = new PasskeySetup({
+        core: env.core,
+        crypto,
+        settings: this.#options(env),
+        passkeys: env.passkeys,
+        account: env.core.fromHex(state.account),
+        handle: async () => {
+          const read = await api.readProfile();
+          return read.ok ? { ok: true, value: read.value?.handle ?? null } : read;
+        },
+        onListed: (listed) => this.#passkeyIs(state.record, listed),
+      });
+      this.#setup = { record: state.record, setup };
+    }
+    return this.#setup.setup;
+  }
+
+  /** Follows `passkeySetup` once it says that the passkey is `saved` or `kept`. */
+  passkeyDone(how: "saved" | "kept"): void {
+    if (how === "saved") {
+      this.putPhraseOff();
+      return;
+    }
+    this.#setup = undefined;
+    this.#phraseIs(false);
+    this.#ready?.channel?.post();
   }
 
   /** The person goes on without the recovery phrase. The next start asks again. */
@@ -2375,7 +2476,10 @@ export class SessionController {
     return "profile";
   }
 
-  /** `step`, or before the app opens the one for a way back into the account. */
+  /**
+   * `step`, or before the app opens the one for a way back into the account.
+   * It comes after the profile, because a passkey carries the handle.
+   */
   #stepAfter(
     record: string,
     phraseDue: boolean,
@@ -2596,7 +2700,16 @@ export class SessionController {
     const state = this.#state;
     if (state.status !== "signed_in" || state.phraseDue === phraseDue) return;
     const step = state.step === "recovery" ? this.#stepOf(state.account) : state.step;
-    this.#set({ ...state, step, phraseDue });
+    const { passkeySaved: _, ...rest } = state;
+    this.#set({ ...rest, step, phraseDue });
+  }
+
+  /** Whether the hub has a passkey of the account of `record`, while this device holds the root key. */
+  #passkeyIs(record: string, listed: boolean): void {
+    const state = this.#state;
+    if (state.status !== "signed_in" || state.record !== record || !state.phraseDue) return;
+    const { passkeySaved = false, ...rest } = state;
+    if (passkeySaved !== listed) this.#set({ ...rest, ...(listed && { passkeySaved: true }) });
   }
 
   /** Whether the state still describes `record`. */

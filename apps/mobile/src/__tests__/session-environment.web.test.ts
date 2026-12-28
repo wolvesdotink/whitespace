@@ -54,6 +54,21 @@ it("uses the page's own origin for a hub at /, which the dev server forwards", (
   });
 });
 
+it.each([
+  ["on the host of its passkeys", "http://localhost", true, true],
+  ["on another host, where a browser refuses each one", "https://app.example.org", true, false],
+  ["in a browser without any", "http://localhost", false, false],
+])("offers passkeys %s: %s, %s", (_, url, knows, offered) => {
+  Object.assign(process.env, { EXPO_PUBLIC_WEB_APP_URL: url });
+  Object.assign(globalThis, {
+    indexedDB: new IDBFactory(),
+    PublicKeyCredential: knows ? class {} : undefined,
+  });
+  mockSettings = { url: "/", rootKey: hubRootKey };
+  const environment = defaultEnvironment();
+  expect(environment.kind === "available" && environment.passkeys !== undefined).toBe(offered);
+});
+
 it("offers videos and sound in a post only in a build that asks for it", () => {
   (globalThis as { indexedDB?: unknown }).indexedDB = new IDBFactory();
   mockSettings = { url: "/", rootKey: hubRootKey };

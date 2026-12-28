@@ -31,7 +31,7 @@ export function RestoreState({ store, linked }: { store: BackupStore; linked: bo
     was.current = running;
   }, [running]);
   if (restore === null) return null;
-  const { upto, missing, earlier, unverified } = restore;
+  const { upto, missing, earlier, unverified, leftBehind = false } = restore;
   const say = (id: MessageId) => <Text>{intl.formatMessage({ id })}</Text>;
   return (
     <Panel gap="md" testID="restore">
@@ -47,6 +47,7 @@ export function RestoreState({ store, linked }: { store: BackupStore; linked: bo
           </Text>
         )}
         {missing !== null && say("messages.restore.missing")}
+        {leftBehind && say("messages.restore.leftBehind")}
       </View>
       {missing !== null && missing !== "parts" && <ProblemNotice problem={missing} />}
       {unverified && say("messages.restore.unverified")}

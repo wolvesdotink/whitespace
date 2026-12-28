@@ -18,6 +18,7 @@ const PASSED_BY = [
   "invitation",
   "+not-found",
   "welcome",
+  "sign-in",
   "sign-in-with-phrase",
   "recovery-phrase",
 ];

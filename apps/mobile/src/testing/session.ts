@@ -65,6 +65,7 @@ export type EnvironmentExtras = Partial<
     | "loadCore"
     | "pickPhotos"
     | "encodePhoto"
+    | "passkeys"
   >
 >;
 

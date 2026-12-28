@@ -92,7 +92,7 @@ test("the export downloads one checked file and keeps nothing in the browser", a
     text("notifications.title"),
     text("account.devicesTitle"),
     text("account.deviceTitle"),
-    text("recovery.title"),
+    text("account.keepTitle"),
     text("readers.title"),
     text("collections.mine.title"),
     text("keptStories.title"),

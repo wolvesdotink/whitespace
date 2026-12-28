@@ -1,6 +1,7 @@
 // The session environment of the web build: the WebAssembly client core,
 // IndexedDB for the keys and the hub named by the build.
 
+import { browserPasskeys, type Passkeys, passkeyHost } from "@whitespace/crypto/passkey";
 import { webDecoder } from "@whitespace/crypto/web-decoder";
 import { download } from "@whitespace/ui";
 import { storedDismissed } from "../devices/devices";
@@ -15,7 +16,7 @@ import { RECORDINGS_OFFERED, VIDEO_STORIES_OFFERED } from "../recordings/offered
 import { removeCopies, webRecordings } from "../recordings/webRecordings";
 import { storedNodes } from "../state/nodeChoices";
 import { storedOpened } from "../stories/opened";
-import { buildHubSettings, readHubConfig } from "./config";
+import { buildHubSettings, buildWebUrl, readHubConfig } from "./config";
 import type { SessionChannel, SessionEnvironment } from "./environment-types";
 import { IndexedDbMessageStore } from "./indexedDbMessages";
 import { IndexedDbSecretStore } from "./indexedDbStore";
@@ -51,6 +52,7 @@ export function defaultEnvironment(): SessionEnvironment {
     pushChoice: storedPushChoice(storage),
     payment: storedPayment(storage),
     hub: hub.config,
+    ...pagePasskeys(),
     fetch: timedFetch(),
     ...(typeof location !== "undefined" && { reload: () => location.reload() }),
     persist: () => askToPersist(typeof navigator === "undefined" ? undefined : navigator.storage),
@@ -86,6 +88,14 @@ export async function askToPersist(
   } catch {
     return null;
   }
+}
+
+/** None where the browser would refuse each one: without WebAuthn, or on another host than theirs. */
+function pagePasskeys(): { passkeys?: Passkeys } {
+  if (typeof PublicKeyCredential === "undefined" || typeof location === "undefined") return {};
+  const host = passkeyHost(buildWebUrl());
+  const here = location.hostname;
+  return here === host || here.endsWith(`.${host}`) ? { passkeys: browserPasskeys(host) } : {};
 }
 
 /** A `BroadcastChannel` between the tabs of this origin, where the browser has one. */

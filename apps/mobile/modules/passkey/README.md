@@ -1,6 +1,6 @@
 # Passkeys on phones
 
-The native module `WhitespacePasskey`. It shows the system's sheet for a passkey and gives the 32 bytes that the passkey's PRF makes. [Decision 0016](../../../../docs/decisions/0016-sign-in.md) says what they are for. Nothing in the app calls it yet.
+The native module `WhitespacePasskey`. It shows the system's sheet for a passkey and gives the 32 bytes that the passkey's PRF makes. [Decision 0016](../../../../docs/decisions/0016-sign-in.md) says what they are for. `src/session/environment.native.ts` hands it to the session.
 
 ## Using it
 

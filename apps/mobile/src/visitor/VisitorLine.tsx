@@ -10,7 +10,7 @@ import { openReportHref } from "../report/openReport";
 export function VisitorLine({ page }: { page?: Href }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const link = (href: "/welcome" | "/sign-in-with-phrase") => (words: ReactNode[]) => (
+  const link = (href: "/welcome" | "/sign-in") => (words: ReactNode[]) => (
     <TextLink key={href} {...linkTo(href)}>
       {words.join("")}
     </TextLink>
@@ -20,7 +20,7 @@ export function VisitorLine({ page }: { page?: Href }) {
       <Text testID="visitor-line">
         {intl.formatMessage(
           { id: "visitor.line" },
-          { create: link("/welcome"), signIn: link("/sign-in-with-phrase") },
+          { create: link("/welcome"), signIn: link("/sign-in") },
         )}
       </Text>
       {page !== undefined && (

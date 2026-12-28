@@ -18,13 +18,17 @@ import type { AccountApi, Outcome, SessionController, SessionState } from "../se
 import { messageOf, type Problem } from "../session/problems";
 import type { Ended, GoneReason } from "../session/progress";
 import { Confirm, useConfirmation } from "./Confirm";
+import { KeepAccount } from "./KeepAccount";
 import { KeepPhrase } from "./KeepPhrase";
+import { signInWithPasskey } from "./signInWithPasskey";
 import { useSignUp } from "./useSignUp";
 
 type Actions = SessionController;
 
 /** The onboarding screen for the session's state. */
 export function Onboarding({ state, actions }: { state: SessionState; actions: Actions }) {
+  // The button that saved the profile said that the passkey comes next.
+  const [named, setNamed] = useState(false);
   switch (state.status) {
     case "store_failed":
       return (
@@ -41,6 +45,7 @@ export function Onboarding({ state, actions }: { state: SessionState; actions: A
           {...(state.ended !== undefined && { ended: state.ended })}
           problem={state.problem}
           onCreate={(terms, invitation) => void actions.create(terms, invitation)}
+          {...(actions.hasPasskeys() && { onSignIn: () => void signInWithPasskey(actions) })}
         />
       );
     case "pending":
@@ -65,13 +70,13 @@ export function Onboarding({ state, actions }: { state: SessionState; actions: A
       );
     case "signed_in":
       return state.step === "recovery" ? (
-        <KeepPhrase
+        <KeepAccount
           key={state.record}
-          read={() => actions.readPhrase()}
+          actions={actions}
           storageKept={state.storageKept}
-          onKept={() => actions.forgetPhrase()}
-          onLater={() => actions.putPhraseOff()}
+          pressed={named}
           askLater
+          onLater={() => actions.putPhraseOff()}
         />
       ) : (
         // Keyed by the account, so the answer for one account never shows
@@ -79,7 +84,11 @@ export function Onboarding({ state, actions }: { state: SessionState; actions: A
         <ProfileSetup
           key={state.record}
           api={state.api}
-          onDone={() => actions.finishOnboarding()}
+          passkeyNext={actions.passkeySetup() !== null}
+          onDone={(saved) => {
+            setNamed(saved);
+            actions.finishOnboarding();
+          }}
         />
       );
     case "signed_out":
@@ -125,6 +134,7 @@ export function Welcome({
   ended,
   problem,
   onCreate,
+  onSignIn,
 }: {
   busy: boolean;
   /** How the account that was here until now left this device. */
@@ -135,9 +145,15 @@ export function Welcome({
    * publishes none, and the invitation code if there is one to send.
    */
   onCreate: (terms?: LegalText, invitation?: string) => void;
+  /**
+   * Opens the system's sheet for a passkey. The page behind it opens by itself.
+   * Without it, the button leads to the 24 words.
+   */
+  onSignIn?: () => void;
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
+  const signIn = linkTo(onSignIn === undefined ? "/sign-in-with-phrase" : "/sign-in");
   const pageNeedsAccount = useContext(PageNeedsAccount);
   const { state: terms, retry } = useLegalText("terms");
   const read = useSignUp(terms.kind !== "error");
@@ -165,7 +181,11 @@ export function Welcome({
         <>
           <PillButton
             label={intl.formatMessage({ id: "welcome.signIn" })}
-            {...linkTo("/sign-in-with-phrase")}
+            {...signIn}
+            onPress={() => {
+              onSignIn?.();
+              signIn.onPress();
+            }}
             disabled={busy}
           />
           {!closed && <Agreement terms={terms} />}
@@ -460,7 +480,17 @@ export function StoreFailed({
  * If the hub no longer accepts this device's key, nothing here can work,
  * so the notice offers the account screen, which signs out.
  */
-export function ProfileSetup({ api, onDone }: { api: AccountApi; onDone: () => void }) {
+export function ProfileSetup({
+  api,
+  passkeyNext = false,
+  onDone,
+}: {
+  api: AccountApi;
+  /** Whether saving goes on to the system's sheet for a passkey. */
+  passkeyNext?: boolean;
+  /** `saved`: the person pressed the button just now, and did not have a profile before. */
+  onDone: (saved: boolean) => void;
+}) {
   const intl = useIntl();
   const router = useRouter();
   const done = useRef(onDone);
@@ -476,7 +506,7 @@ export function ProfileSetup({ api, onDone }: { api: AccountApi; onDone: () => v
       (answer) => {
         if (!live) return;
         // A profile exists: onboarding ends, and the line stays until it does.
-        if (answer.ok && answer.value !== null) done.current();
+        if (answer.ok && answer.value !== null) done.current(false);
         else if (answer.ok) setRead({ kind: "none" });
         else setRead({ kind: "failed", problem: answer.problem });
       },
@@ -531,15 +561,19 @@ export function ProfileSetup({ api, onDone }: { api: AccountApi; onDone: () => v
       api={api}
       withBio={false}
       title={intl.formatMessage({ id: "profileSetup.title" })}
-      intro={intl.formatMessage({ id: "profileSetup.body" })}
-      submitLabel={intl.formatMessage({ id: "profileSetup.save" })}
+      intro={intl.formatMessage({
+        id: passkeyNext ? "profileSetup.bodyPasskey" : "profileSetup.body",
+      })}
+      submitLabel={intl.formatMessage({
+        id: passkeyNext ? "profileSetup.savePasskey" : "profileSetup.save",
+      })}
       // The account exists from here on, so its export and deletion are a tap away.
       secondary={{
         label: intl.formatMessage({ id: "account.title" }),
         onPress: () => router.push("/account"),
       }}
       problemAction={(problem) => (problem.kind === "device_not_accepted" ? signOut : undefined)}
-      onSaved={onDone}
+      onSaved={() => onDone(true)}
     />
   );
 }
