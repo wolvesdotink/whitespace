@@ -50,16 +50,23 @@ pub fn this_program(name: &'static str, open_parts: Vec<&'static str>) -> Progra
 /// Fails only on a programming mistake in a module, such as a duplicate
 /// name or a malformed migration list, so callers treat an error as fatal.
 pub fn registry() -> Result<ModuleRegistry, ws_core::Error> {
-    registry_with_costs(ws_costs::Costs::new())
+    registry_with(
+        ws_costs::Costs::new(),
+        ws_organisations::Organisations::new(),
+    )
 }
 
 /// [`registry`] with `costs` as the costs module, such as one on a test
-/// clock.
+/// clock, and `organisations` as that of the organisations, such as one that
+/// contacts no website.
 ///
 /// # Errors
 ///
 /// As [`registry`].
-pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_core::Error> {
+pub fn registry_with(
+    costs: ws_costs::Costs,
+    organisations: ws_organisations::Organisations,
+) -> Result<ModuleRegistry, ws_core::Error> {
     let mut registry = ModuleRegistry::new();
 
     // Register each feature module here, one `register` call per module.
@@ -77,7 +84,7 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
     registry.register(ws_stories::Stories::new())?;
     registry.register(moderation())?;
     registry.register(ws_notifications::Notifications::new())?;
-    registry.register(ws_organisations::Organisations::new())?;
+    registry.register(organisations)?;
     registry.register(ws_projects::Projects::new())?;
     registry.register(ws_messaging::Messaging::new())?;
     registry.register(ws_payments::Payments::new())?;

@@ -14,7 +14,7 @@ import { type Kept, NO_WORDS, storedWords } from "../state/keptWords";
 import { storedFlag } from "../stories/publishedHere";
 import { StoryWriter } from "../stories/StoryWriter";
 import { inSentence } from "../testing/fixtures";
-import { memoryApi, OWN, refused, textPost } from "../testing/memoryApi";
+import { memoryApi, NOT_ASKED, OWN, refused, textPost } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { memoryStorage } from "../testing/memoryStorage";
 import { renderScreens } from "../testing/screens";
@@ -49,7 +49,7 @@ async function open(kept?: AccountValue<Kept>, problem: Problem | null = null) {
     { photos: memoryPhotos().kit, ...(kept && { kept }) },
   );
   const held: readonly KeyKind[] = ["voice"];
-  const value = { held, damaged: [], unfinished: false, replacing: false, exists: true };
+  const value = { held, ...NOT_ASKED, damaged: [], exists: true };
   const keys = { problem };
   const read = async () =>
     keys.problem === null ? ({ ok: true, value } as const) : refused(keys.problem);

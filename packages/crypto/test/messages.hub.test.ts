@@ -1102,6 +1102,7 @@ async function workTogether(person: Device, member: Device, on = hub) {
     store: new MemorySecretStore(),
     clientOf: (by) => clientOf(on, by),
     session: first.session,
+    hubRootKey: on.rootKey,
     viewer: async () => viewer,
   });
   expect(await keys.setUp(id)).toBe("done");

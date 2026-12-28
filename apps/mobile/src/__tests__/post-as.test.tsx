@@ -13,7 +13,15 @@ import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 import { type Kept, NO_WORDS, storedWords } from "../state/keptWords";
 import { inSentence } from "../testing/fixtures";
-import { imagePost, memoryApi, OWN, photo, refused, textPost } from "../testing/memoryApi";
+import {
+  imagePost,
+  memoryApi,
+  NOT_ASKED,
+  OWN,
+  photo,
+  refused,
+  textPost,
+} from "../testing/memoryApi";
 import type { StoredOrganisation, StoredProject } from "../testing/memoryPages";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { memoryStorage } from "../testing/memoryStorage";
@@ -98,7 +106,7 @@ async function open({
   );
   const held: readonly KeyKind[] = ["voice"];
   const world = { studio, held, problem };
-  const rest = { damaged: [], unfinished: false, replacing: false, exists: true };
+  const rest = { ...NOT_ASKED, damaged: [], exists: true };
   const read = async () =>
     world.problem === null
       ? ({ ok: true, value: { ...rest, held: world.held } } as const)

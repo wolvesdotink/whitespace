@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import type { FetchFunction } from "@whitespace/api-client";
 import {
   compareCode,
+  type KeyKind,
   loadCrypto,
   MemorySecretStore,
   OrganisationKeys,
@@ -58,6 +59,7 @@ async function person(): Promise<Person> {
         store: kept,
         clientOf: (by) => clientOf(hub, by, fetch),
         session,
+        hubRootKey: hub.rootKey,
         viewer: async () => {
           const own = crypto.createViewerState(hub.rootKey);
           own.pinOwnRootKey(account, rootKey);
@@ -96,6 +98,45 @@ async function join(id: string, owner: Person, member: Person, role: "editor" | 
       path: { ...path, invitation_id: invited.id },
     }),
   );
+}
+
+/** Gives `id` a public page. The test hub counts its website as proven for two weeks. */
+async function nameWebsite(id: string, owner: Person) {
+  const path = { id };
+  const legal_notice = { entity: "North", address: "1 Hill Road", contact: "mail@north.example" };
+  const website = `https://n${id.slice(0, 8)}.example`;
+  done(await owner.client.put("/organisations/{id}/legal-notice", { path, body: legal_notice }));
+  done(await owner.client.put("/organisations/{id}/website", { path, body: { website } }));
+}
+
+/** Lets `other` speak, and with `root` also shut others out. */
+async function trust(
+  org: string,
+  owner: Person,
+  other: Person,
+  kinds: readonly KeyKind[] = ["voice", "root"],
+) {
+  const keys = owner.keys();
+  await other.keys().receive(org);
+  await keys.confirm(org, other.account, other.code, "root");
+  const listed = (await keys.members(org)).find(({ account }) => account === other.account);
+  for (const kind of kinds) {
+    expect(await keys.share(org, kind, listed?.devices ?? [])).toBe("shared");
+  }
+}
+
+/** The code of the root key that counts for this device, or `null` if it keeps none. */
+async function codeOf(keys: OrganisationKeys, org: string) {
+  const rootKey = (await keys.rootKeys()).get(org);
+  return rootKey === undefined ? null : compareCode(crypto, rootKey);
+}
+
+/** A reading state that is in use, in which `rootKey` counts, and the code that counts there later. */
+function reading(org: string, rootKey: Uint8Array) {
+  const state = crypto.createViewerState(hub.rootKey);
+  const id = Buffer.from(org, "hex");
+  state.pinOwnRootKey(id, rootKey);
+  return { inUse: () => state, code: () => compareCode(crypto, state.pinnedRootKey(id) ?? id) };
 }
 
 /** The hub's answer to a device for which it keeps no share. */
@@ -186,11 +227,7 @@ test("an editor's device publishes a photo with the voice of the organisation", 
   const [owner, editor] = [await person(), await person()];
   const org = await organisation(owner, editor, "editor");
   // Only an organisation with a public page publishes.
-  const path = { id: org };
-  const legal_notice = { entity: "North", address: "1 Hill Road", contact: "mail@north.example" };
-  const website = `https://n${org.slice(0, 8)}.example`;
-  done(await owner.client.put("/organisations/{id}/legal-notice", { path, body: legal_notice }));
-  done(await owner.client.put("/organisations/{id}/website", { path, body: { website } }));
+  await nameWebsite(org, owner);
   const keys = owner.keys();
   await keys.setUp(org);
   await keys.confirm(org, editor.account, editor.code, "voice");
@@ -305,6 +342,8 @@ test("a set-up that breaks off goes on with the same keys", async () => {
     damaged: [],
     unfinished: false,
     replacing: false,
+    asked: null,
+    changing: false,
   });
   expect(JSON.parse(await kept()).organisations[org].rootKey).toBe(first);
 }, 60_000);
@@ -312,6 +351,7 @@ test("a set-up that breaks off goes on with the same keys", async () => {
 test("of two owners who set up at once, the second one's keys go and the first one lets them in", async () => {
   const [first, second] = [await person(), await person()];
   const org = await organisation(first, second, "owner");
+  for (const why of ["follow", "member"] as const) await second.keys().keep([org], why);
   const overtaken = once("/identity/accounts", async (send) => {
     expect(await first.keys().setUp(org)).toBe("done");
     return send();
@@ -334,6 +374,9 @@ test("of two owners who set up at once, the second one's keys go and the first o
   await keys.confirm(org, second.account, second.code, "root");
   expect(await keys.share(org, "root", devices)).toBe("shared");
   expect((await second.keys().receive(org)).held).toEqual(["voice", "root"]);
+  // They still follow it after they left.
+  await second.keys().forget(org, "member");
+  expect(await codeOf(second.keys(), org)).toBe(await codeOf(keys, org));
 }, 60_000);
 
 test("after somebody left, an owner replaces the voice key for those they confirmed", async () => {
@@ -388,10 +431,7 @@ test("of two owners who replace the voice key at once, the second one's goes", a
   const org = await organisation(first, second, "owner");
   const keys = first.keys();
   await keys.setUp(org);
-  await second.keys().receive(org);
-  await keys.confirm(org, second.account, second.code, "root");
-  const listed = (await keys.members(org)).find(({ account }) => account === second.account);
-  for (const kind of ["voice", "root"] as const) await keys.share(org, kind, listed?.devices ?? []);
+  await trust(org, first, second);
   await second.keys().receive(org);
   const overtaken = once("/voice-key/approval", async (send) => {
     expect(await first.keys().replace(org)).toBe("done");
@@ -424,10 +464,266 @@ test("a device says that a key did not open, and gets it again", async () => {
     const body = JSON.stringify({ shares: [shares[0].slice(0, -4).concat("AAAA")] });
     return new Response(body, { headers: { "Content-Type": "application/json" } });
   });
-  const damaged = { held: [], damaged: ["voice"], unfinished: false, replacing: false };
-  expect(await editor.keys(altered).receive(org)).toEqual(damaged);
+  const damaged = { held: [], damaged: ["voice"] };
+  expect(await editor.keys(altered).receive(org)).toMatchObject(damaged);
   // Also after a new start, until it comes again.
-  expect(await editor.keys().receive(org)).toEqual(damaged);
+  expect(await editor.keys().receive(org)).toMatchObject(damaged);
   await share();
   expect(await editor.keys().receive(org)).toMatchObject({ held: ["voice"], damaged: [] });
+}, 60_000);
+
+test("the devices of owners, members and followers follow a planned change of the root key", async () => {
+  const [owner, other, reader] = [await person(), await person(), await person()];
+  const org = await organisation(owner, other, "owner");
+  // While nobody set the organisation up, there is nothing to keep.
+  await reader.keys().keep([org], "follow");
+  expect(await codeOf(reader.keys(), org)).toBeNull();
+  const keys = owner.keys();
+  await keys.setUp(org);
+  await reader.keys().keep([org], "member");
+  const first = await codeOf(keys, org);
+  expect(await codeOf(reader.keys(), org)).toBe(first);
+  await trust(org, owner, other);
+  await other.keys().receive(org);
+
+  const next = await keys.nextCode(org);
+  expect(next).not.toBe(first);
+  // It is the same after a new start of the app.
+  expect(await owner.keys().nextCode(org)).toBe(next);
+  expect(await keys.changeRootKey(org, "planned")).toBe("done");
+  expect(await codeOf(keys, org)).toBe(next);
+  expect(await keys.receive(org)).toMatchObject({ held: ["voice", "root"], changing: false });
+  expect((await keys.voice(org))?.session.accountText).toBe(org);
+
+  // The other owner had the old root key, with which nobody signs any more.
+  expect(await other.keys().receive(org)).toMatchObject({ held: ["voice"], damaged: [] });
+  expect(await codeOf(other.keys(), org)).toBe(next);
+  expect(await other.keys().changeRootKey(org, "planned")).toBe("other_owner");
+  await trust(org, owner, other);
+  expect((await other.keys().receive(org)).held).toEqual(["voice", "root"]);
+  expect(await other.keys().changeRootKey(org, "planned")).toBe("done");
+
+  // Both changes at once, and nobody is asked.
+  await reader.keys().refresh(org);
+  const last = await codeOf(other.keys(), org);
+  expect(last).not.toBe(next);
+  expect(await codeOf(reader.keys(), org)).toBe(last);
+  expect((await reader.keys().read(org)).asked).toBeNull();
+}, 60_000);
+
+test("an owner takes the root key back from a thief, and everybody else is asked once", async () => {
+  const [owner, thief, other, reader] = [
+    await person(),
+    await person(),
+    await person(),
+    await person(),
+  ];
+  const org = await organisation(owner, thief, "owner");
+  await join(org, owner, other, "owner");
+  await nameWebsite(org, owner);
+  await owner.keys().setUp(org);
+  for (const { keys } of [thief, other]) await keys().receive(org);
+  await trust(org, owner, thief);
+  await trust(org, owner, other);
+  for (const { keys } of [thief, other]) await keys().receive(org);
+  await reader.keys().keep([org], "follow");
+  expect(await thief.keys().changeRootKey(org, "planned")).toBe("done");
+  await reader.keys().refresh(org);
+  await other.keys().receive(org);
+  const stolen = await codeOf(thief.keys(), org);
+  expect(await codeOf(reader.keys(), org)).toBe(stolen);
+
+  const code = await owner.keys().nextCode(org);
+  expect(await owner.keys().changeRootKey(org, "planned")).toBe("other_owner");
+  // The hub takes the change, and the answer is lost.
+  const lost = once("/root-key-changes", async (send) => {
+    expect((await send()).status).toBe(201);
+    throw new TypeError("lost");
+  });
+  const breaks = owner.keys(lost).changeRootKey(org, "lost");
+  await expect(breaks).rejects.toMatchObject({ kind: "network" });
+  expect(await owner.keys().read(org)).toMatchObject({ changing: true, asked: null });
+  // The next start finds that it is through.
+  const taken = { held: ["voice", "root"], changing: false, asked: null };
+  const posts = reading(org, (await owner.keys().rootKeys()).get(org) ?? new Uint8Array());
+  expect(await owner.keys().receive(org, posts.inUse)).toMatchObject(taken);
+  expect(posts.code()).toBe(code);
+  expect(await codeOf(owner.keys(), org)).toBe(code);
+
+  // Until the person compared the code, the root key before counts.
+  await reader.keys().refresh(org);
+  expect((await reader.keys().read(org)).asked).toEqual({
+    code,
+    declined: false,
+    replacedAt: expect.any(Number),
+  });
+  expect(await codeOf(reader.keys(), org)).toBe(stolen);
+  await reader.keys().decline(org);
+  await reader.keys().refresh(org);
+  expect((await reader.keys().read(org)).asked).toMatchObject({ code, declined: true });
+  expect(await reader.keys().agree(org, stolen ?? "")).toBe(false);
+  expect(await reader.keys().agree(org, code)).toBe(true);
+  await reader.keys().refresh(org);
+  expect((await reader.keys().read(org)).asked).toBeNull();
+  expect(await codeOf(reader.keys(), org)).toBe(code);
+
+  // So it is for the owners, whose new share waits meanwhile.
+  await trust(org, owner, other);
+  const asked = { code, declined: false };
+  expect(await other.keys().receive(org)).toMatchObject({ asked, damaged: [] });
+  await expect(other.keys().changeRootKey(org, "planned")).rejects.toMatchObject({
+    code: "root_key_replaced",
+  });
+  expect(await other.keys().agree(org, code)).toBe(true);
+  expect((await other.keys().read(org)).held).toEqual(["voice"]);
+  expect((await other.keys().receive(org)).held).toEqual(["voice", "root"]);
+
+  // Whoever comes now has nothing to compare it with.
+  const newcomer = await person();
+  await newcomer.keys().keep([org], "follow");
+  expect((await newcomer.keys().read(org)).asked).toBeNull();
+  expect(await codeOf(newcomer.keys(), org)).toBe(code);
+}, 60_000);
+
+test("an owner who said no to a replacement makes another one, which followers are asked about", async () => {
+  const [owner, thief, reader] = [await person(), await person(), await person()];
+  const org = await organisation(owner, thief, "owner");
+  await nameWebsite(org, owner);
+  await owner.keys().setUp(org);
+  // A page of the hub can name one twice.
+  expect([...(await reader.keys().keep([org, org], "follow"))]).toEqual([org]);
+  const path = `/directory/accounts/${org}/root-key`;
+  const earlier = await (await fetch(hub.url + path)).text();
+  const first = (await owner.keys().rootKeys()).get(org) ?? new Uint8Array();
+  // From a device that never asked for a share.
+  expect(await thief.keys().changeRootKey(org, "lost")).toBe("done");
+  const stolen = (await thief.keys().rootKeys()).get(org) ?? new Uint8Array();
+  const code = await owner.keys().nextCode(org);
+  await expect(owner.keys().changeRootKey(org, "lost")).rejects.toMatchObject({
+    code: "root_key_replaced",
+  });
+  await owner.keys().decline(org);
+  // The new key takes the place of the one that the directory shows, whichever it is.
+  const sent: Buffer[] = [];
+  const before: FetchFunction = async (input, init) => {
+    const request = new Request(input, init);
+    if (request.url.endsWith(path))
+      return new Response(earlier, { headers: { "Content-Type": "application/json" } });
+    if (!request.url.endsWith("/root-key-changes")) return fetch(request);
+    sent.push(Buffer.from((await request.json()).change, "base64url"));
+    throw new TypeError("offline");
+  };
+  await expect(owner.keys(before).changeRootKey(org, "lost")).rejects.toMatchObject({
+    kind: "network",
+  });
+  expect([first, stolen].map((key) => sent[0]?.includes(Buffer.from(key)))).toEqual([true, false]);
+  const posts = reading(org, first);
+  expect(await owner.keys().changeRootKey(org, "lost", posts.inUse)).toBe("done");
+  expect(posts.code()).toBe(code);
+  expect(await owner.keys().receive(org)).toMatchObject({ held: ["voice", "root"], asked: null });
+  await reader.keys().refresh(org);
+  expect((await reader.keys().read(org)).asked).toMatchObject({ code, declined: false });
+}, 60_000);
+
+test("whoever comes after a change of the root key gets the voice key that went on", async () => {
+  const [owner, late] = [await person(), await person()];
+  const org = await organisation(owner, late, "editor");
+  await nameWebsite(org, owner);
+  await owner.keys().setUp(org);
+  expect(await owner.keys().changeRootKey(org, "planned")).toBe("done");
+  await trust(org, owner, late, ["voice"]);
+  expect(await late.keys().receive(org)).toMatchObject({ held: ["voice"], damaged: [] });
+}, 60_000);
+
+test("the own account is no organisation, whatever the hub lists", async () => {
+  const own = await person();
+  for (const call of [() => own.keys().refresh(own.account), () => own.keys().setUp(own.account)]) {
+    await expect(call()).rejects.toMatchObject({ code: "invalid_input" });
+  }
+  expect((await own.keys().keep([own.account, "none"], "follow")).size).toBe(0);
+  expect(await own.store.get("organisation-keys")).toBeNull();
+}, 60_000);
+
+test("a set-up that broke off ends once another owner's root key was replaced", async () => {
+  const [first, second] = [await person(), await person()];
+  const org = await organisation(first, second, "owner");
+  await nameWebsite(org, first);
+  const offline = once("/identity/accounts", () => Promise.reject(new TypeError("offline")));
+  await expect(second.keys(offline).setUp(org)).rejects.toMatchObject({ kind: "network" });
+  await first.keys().setUp(org);
+  expect(await first.keys().changeRootKey(org, "lost")).toBe("done");
+  expect(await second.keys().setUp(org)).toBe("other_owner");
+  expect(await second.keys().read(org)).toMatchObject({ held: [], unfinished: false });
+}, 60_000);
+
+test("an owner makes another root key once the one made here was replaced", async () => {
+  const [owner, other] = [await person(), await person()];
+  const org = await organisation(owner, other, "owner");
+  await nameWebsite(org, owner);
+  await owner.keys().setUp(org);
+  const past = await owner.keys().nextCode(org);
+  // The hub has the change, and the device does not hear that it is through.
+  const cut = once("/identity/receiving-key", () => Promise.reject(new TypeError("cut")));
+  await expect(owner.keys(cut).changeRootKey(org, "planned")).rejects.toMatchObject({
+    kind: "network",
+  });
+  expect(await other.keys().changeRootKey(org, "lost")).toBe("done");
+  await owner.keys().refresh(org);
+  expect(await owner.keys().read(org)).toMatchObject({ changing: false });
+  await owner.keys().decline(org);
+  expect(await owner.keys().nextCode(org)).not.toBe(past);
+  expect(await owner.keys().changeRootKey(org, "lost")).toBe("done");
+}, 60_000);
+
+test("a damaged entry is lost, and one that the store cannot read stays", async () => {
+  const [owner, editor] = [await person(), await person()];
+  const org = await organisation(owner, editor, "editor");
+  await owner.keys().setUp(org);
+  await editor.keys().keep([org], "member");
+  const name = "organisation-keys";
+  const whole = await editor.store.get(name);
+  const failing: SecretStore = {
+    get: () => Promise.reject(new Error("busy")),
+    set: (...at) => editor.store.set(...at),
+    delete: (...at) => editor.store.delete(...at),
+    replace: (...at) => editor.store.replace(...at),
+  };
+  const busy = editor.keys(undefined, undefined, failing);
+  await expect(busy.keep([org], "follow")).rejects.toThrow("busy");
+  expect(await editor.store.get(name)).toEqual(whole);
+
+  const { device, organisations } = JSON.parse(new TextDecoder().decode(whole ?? undefined));
+  const beside = (entry: object) =>
+    JSON.stringify({ device, organisations: { ...organisations, ["0".repeat(32)]: entry } });
+  for (const [text, left] of [
+    [beside({ keys: 1 }), [org]],
+    [beside({ ...organisations[org], rootKey: "?" }), [org]],
+    ["{", []],
+    ["null", []],
+  ] as const) {
+    await editor.store.set(name, new TextEncoder().encode(text));
+    expect([...(await editor.keys().rootKeys()).keys()]).toEqual(left);
+  }
+}, 60_000);
+
+test("a device forgets the root key once the person neither follows nor belongs to the organisation", async () => {
+  const [owner, editor] = [await person(), await person()];
+  const org = await organisation(owner, editor, "editor");
+  const code = async () => codeOf(editor.keys(), org);
+  await owner.keys().setUp(org);
+  await trust(org, owner, editor, ["voice"]);
+  for (const why of ["follow", "member"] as const) await editor.keys().keep([org], why);
+  expect((await editor.keys().receive(org)).held).toEqual(["voice"]);
+  const known = await code();
+  expect(known).not.toBeNull();
+  await editor.keys().forget(org, "member");
+  expect((await editor.keys().read(org)).held).toEqual([]);
+  expect(await code()).toBe(known);
+  await editor.keys().forget(org, "follow");
+  expect(await code()).toBeNull();
+
+  // Whoever belongs to it keeps it without a follow.
+  for (const why of ["follow", "member"] as const) await editor.keys().keep([org], why);
+  await editor.keys().forget(org, "follow");
+  expect(await code()).toBe(known);
 }, 60_000);

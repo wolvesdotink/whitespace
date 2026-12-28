@@ -217,7 +217,7 @@ function Found<P extends PublicWords>({
       <BottomBar testID="page-actions">
         {followable && <StateNotice store={followStore} account={id} />}
         <IconButton icon="back" label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
-        {followable && <FollowControl api={api} account={id} name={name} />}
+        {followable && <FollowControl api={api} account={id} name={name} page={kind} />}
       </BottomBar>
     </View>
   );
