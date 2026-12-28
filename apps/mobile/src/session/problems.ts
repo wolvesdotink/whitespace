@@ -537,6 +537,7 @@ export type Problem =
         | "comments"
         | "topic"
         | "area"
+        | "place"
         | "collections"
         | "blocks"
         | "decisions"

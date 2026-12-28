@@ -17439,7 +17439,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`,\n`post_off_organisation`, `post_off_project`, `story_off_project`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_gone` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nshare, the role or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,\n`post_off_organisation`, `post_off_project`, `story_off_project`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_gone` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nshare, the role or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -20799,6 +20799,115 @@
           }
         ],
         "x-whitespace-limit-class": "website_check"
+      }
+    },
+    "/organisations/{id}/website/verification": {
+      "delete": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Take the page off the public.",
+        "description": "An owner ends the verification. The page is its members' alone from then on,\nas after a verification that ended because the code was gone. The website and\nits code stay, so a check of the website brings the page back. Changes nothing\nif the organisation is not verified.",
+        "operationId": "end_verification",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The organisation after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `organisation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "organisation_write"
       }
     },
     "/payments/books/{month}": {
@@ -36880,6 +36989,26 @@
               "organisation": {
                 "type": "string",
                 "description": "The id of the caller's organisation, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An organisation that the caller was a member of is deleted. Its name went\nwith it, and nothing says who deleted it.",
+            "required": [
+              "organisation",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "organisation_deleted"
+                ]
+              },
+              "organisation": {
+                "type": "string",
+                "description": "The id it had, 32 lowercase hex digits."
               }
             }
           },

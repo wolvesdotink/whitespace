@@ -313,6 +313,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     [`/organisation/${CASE}`],
   ],
   [
+    "an organisation that was deleted",
+    { kind: "organisation_deleted", organisation: CASE },
+    "notifications.organisationDeleted",
+    ["/your-organisations"],
+  ],
+  [
     "a post taken off an organisation's page",
     { kind: "post_off_organisation", post_id: POST, organisation: CASE },
     "notifications.postOffOrganisation",

@@ -3,8 +3,10 @@
 // in one project.
 
 import { MESSAGES } from "@whitespace/i18n";
+import { Stack } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { ComposeScreen } from "../compose/ComposeScreen";
+import { OrganisationPosts } from "../organisations/OrganisationPosts";
 import { PostPlacesScreen } from "../places/PostPlacesScreen";
 import { ProjectPostsScreen } from "../places/ProjectPostsScreen";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
@@ -313,6 +315,86 @@ it("reads again after a failed read, and says when the post is gone", async () =
   await press(en["common.tryAgain"]);
   expect(await screen.findByText(en["problem.postGone"])).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: en["common.tryAgain"] })).toBeNull();
+});
+
+describe("a post in the voice of an organisation", () => {
+  const ATLAS = "c1".repeat(16);
+  const putVoice = (places: AskedPlaces) =>
+    `PUT /posts/${POST}/pages?organisation=${STUDIO} ${JSON.stringify(places)}`;
+
+  /**
+   * A post by the organisation at `places`, for a member of it with `role`. It is in a private
+   * project, for which it named them if they are an editor, and in a public one, for which not.
+   */
+  async function openVoice(role: "admin" | "editor" | "member", places: PostPlaces) {
+    const { memory, studio, shift } = hub();
+    const { world, api } = memory;
+    const post = { ...textPost(POST, STUDIO, "Doors open at eight", 1), places, readers: null };
+    world.posts.set(STUDIO, [post]);
+    world.organisations.set(STUDIO, { ...studio, members: [{ account: OWN, role }] });
+    const members = [{ account: STUDIO, role: "contributor" as const }];
+    const named = { [STUDIO]: role === "editor" ? [OWN] : [] };
+    world.projects.set(SHIFT, { ...shift, members, named });
+    world.projects.set(ATLAS, { ...shift, name: "Atlas", members, isPublic: true });
+    await renderScreens(api, {
+      // The list stays below the choice, as in the app.
+      _layout: () => <Stack screenOptions={{ headerShown: false }} />,
+      index: () => <OrganisationPosts api={api} organisation={STUDIO} />,
+      "post-pages/[post]": () => <PostPlacesScreen api={api} id={POST} organisation={STUDIO} />,
+    });
+    await press(en["postMenu.label"]);
+    return memory;
+  }
+  const lead = async () =>
+    fireEvent.press(await screen.findByRole("link", { name: en["places.title"] }));
+  const onPage = () => screen.queryByRole("checkbox", { name: /On the page of.*Studio North/ });
+
+  it("goes to another of its projects by an admin, who reads first who sees it, and its list says so", async () => {
+    const memory = await openVoice("admin", { ...PROFILE, project: ATLAS });
+    await lead();
+    await press(en["places.changeProject"]);
+    await press("Night Shift");
+    expect(await meaning("project")).toHaveTextContent(/Only the members of.*Night Shift.*as one/);
+    expect(onPage()).toBeChecked();
+    expect(screen.queryByRole("button", { name: en["places.changeOrganisation"] })).toBeNull();
+    await save();
+    expect(await screen.findByText("In a project.")).toBeOnTheScreen();
+    const places = { ...PROFILE, project: SHIFT, membersOnly: true as const };
+    expect(memory.requests.filter((request) => request.startsWith("PUT"))).toEqual([
+      putVoice(places),
+    ]);
+    const lists = memory.requests.filter((request) => request.startsWith("GET /posts/own"));
+    // As it opened, for the choice, and after the move.
+    expect(lists).toHaveLength(3);
+  });
+
+  it("is taken out by an editor of the project it named them for, who decides nothing about its page", async () => {
+    const memory = await openVoice("editor", { ...PROFILE, project: SHIFT, onTimeline: false });
+    await lead();
+    // Read as the organisation: the editor is no member of the project themselves.
+    expect(await meaning("project")).toHaveTextContent(/Only the members of.*Night Shift/);
+    await press(en["places.changeProject"]);
+    expect(screen.queryByRole("button", { name: "Atlas" })).toBeNull();
+    await press(en["places.none"]);
+    expect(onPage()).toBeNull();
+    expect(screen.getByText(en["places.voiceNowhere"])).toBeOnTheScreen();
+    await save();
+    const places = { ...PROFILE, onTimeline: false };
+    await waitFor(() => expect(memory.requests).toContain(putVoice(places)));
+  });
+
+  it("stays where it is for an editor whom it did not name for its project, who reads who decides", async () => {
+    const memory = await openVoice("editor", { ...PROFILE, project: ATLAS });
+    memory.queue("projects.read", refused({ kind: "project", code: "organisation_not_found" }));
+    await lead();
+    expect(await screen.findByText(en["compose.error.voice.place"])).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["places.save"] })).toBeNull();
+  });
+
+  it("offers a member without a say no way to move it", async () => {
+    await openVoice("member", PROFILE);
+    expect(screen.queryByRole("link", { name: en["places.title"] })).toBeNull();
+  });
 });
 
 describe("a new post", () => {

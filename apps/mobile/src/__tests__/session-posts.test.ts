@@ -608,12 +608,13 @@ describe("a post by an organisation", () => {
     }
   });
 
-  it("has its topic and its place set for the organisation, and says so once the account may not", async () => {
+  it("has its topic, its place and where it shows set for the organisation, and says so once the account may not", async () => {
     const { hub, api } = await signedIn();
     const done = { status: 204, body: null };
     for (const [route, set, why] of [
       ["topic", () => api.setTopic(IMAGE_POST_ID, "music", B), "topic"],
       ["area", () => api.setArea(IMAGE_POST_ID, "q2079", B), "area"],
+      ["pages", () => api.placePost(IMAGE_POST_ID, ON_PROFILE, B), "place"],
     ] as const) {
       hub.queue(`PUT /posts/{post_id}/${route}`, done, problem(404, "organisation_not_found"));
       expect(await set()).toEqual({ ok: true, value: null });

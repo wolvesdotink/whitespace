@@ -11,6 +11,7 @@ import type { AccountApi, Post } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import type { DraftPhoto } from "../state/draft";
 import type { ListSnapshot } from "../state/pagedList";
+import type { DraftRecording } from "../state/recording";
 import { readSpeaker, type Speaker } from "./voices";
 
 const NO_PHOTOS: readonly DraftPhoto[] = [];
@@ -18,7 +19,8 @@ const NO_PHOTOS: readonly DraftPhoto[] = [];
 /**
  * Who the post or the story being written is from: the person, or an organisation in which
  * they are an editor or more. Under it stands who learns that they published
- * it, before anything is sent, and which of its photos can give them away.
+ * it, before anything is sent, and which of its photos, or that its video or
+ * sound, can give them away.
  * Shows nothing for a member of none.
  */
 export function VoiceChoice({
@@ -27,6 +29,7 @@ export function VoiceChoice({
   unread,
   means,
   photos = NO_PHOTOS,
+  recording = null,
   editable,
   onPick,
   onChoose,
@@ -40,6 +43,8 @@ export function VoiceChoice({
   means: "compose.voiceMeans" | "compose.voiceMeansMembers" | "storyWriter.voiceMeans";
   /** Those of a post. The copy for a story is cut anew, so it is no photo posted before. */
   photos?: readonly DraftPhoto[];
+  /** The video or the sound of a post. */
+  recording?: DraftRecording | null;
   editable: boolean;
   onPick: (id: string) => void;
   onChoose: (voice: Speaker | null) => void;
@@ -48,15 +53,16 @@ export function VoiceChoice({
   const intl = useIntl();
   const { organisations, ownPosts } = storesFor(api);
   const own = useSnapshot<ListSnapshot<Post>>(ownPosts).items;
-  const compares = voice !== null && photos.length > 0;
+  const compares = voice !== null && (photos.length > 0 || recording !== null);
   useEffect(() => {
     if (compares) void ownPosts.load();
   }, [compares, ownPosts]);
   const say = (id: MessageId, values?: Record<string, string>) =>
     intl.formatMessage({ id }, values);
   const posted = photos.flatMap(({ copy }, index) =>
-    copy.kind === "ready" && showsPhoto(own, copy.contentId) ? [String(index + 1)] : [],
+    copy.kind === "ready" && shows(own, copy.contentId) ? [String(index + 1)] : [],
   );
+  const again = recording?.copy.kind === "ready" && shows(own, recording.copy.contentId);
   return (
     <PagePick
       list={organisations}
@@ -89,15 +95,25 @@ export function VoiceChoice({
               {say("compose.voicePhotos", { photos: intl.formatList(posted) })}
             </Text>
           )}
+          {again && (
+            <Text variant="caption">
+              {say(recording.copy.poster === null ? "compose.voiceSound" : "compose.voiceVideo")}
+            </Text>
+          )}
         </View>
       )}
     </PagePick>
   );
 }
 
-const showsPhoto = (posts: readonly Post[], original: string) =>
+/** Whether one of `posts` shows the photo or plays the file `original`. */
+const shows = (posts: readonly Post[], original: string) =>
   posts.some(
     (post) =>
       post.kind === "text" &&
-      post.parts.some((part) => part.kind === "image" && part.image.original === original),
+      post.parts.some(
+        (part) =>
+          (part.kind === "image" && part.image.original === original) ||
+          (part.kind === "recording" && part.recording.original === original),
+      ),
   );

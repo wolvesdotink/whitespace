@@ -369,6 +369,38 @@ async fn a_verification_ends_after_two_weeks_of_looks_without_the_code(pool: PgP
     get(&site, 9, &org).await.assert_status(StatusCode::OK);
 }
 
+/// The code stays where it is meanwhile.
+#[sqlx::test]
+async fn an_owner_takes_the_page_off_the_public_and_brings_it_back(pool: PgPool) {
+    let (site, web) = Web::start(pool).await;
+    let org = verified(&site, &web, 1).await;
+    site.join(&org, 2, 2).await;
+    site.person(9).await;
+    let path = format!("/{org}/website/verification");
+    let off = async |caller| site.ask("DELETE", account(caller), &path).await;
+    off(2)
+        .await
+        .assert_refused(StatusCode::FORBIDDEN, "forbidden");
+    get(&site, 9, &org).await.assert_status(StatusCode::OK);
+
+    for _ in 0..2 {
+        let own = off(1).await;
+        let own = own.assert_status(StatusCode::OK);
+        assert_eq!(
+            (&own["verified"], &own["website"], &own["legal_notice"]),
+            (&json!(false), &json!("https://example.org"), &notice())
+        );
+    }
+    let public = get(&site, 9, &org).await;
+    public.assert_refused(StatusCode::NOT_FOUND, "not_found");
+    off(9)
+        .await
+        .assert_refused(StatusCode::NOT_FOUND, "not_found");
+
+    check(&site, 1, &org).await.assert_status(StatusCode::OK);
+    get(&site, 9, &org).await.assert_status(StatusCode::OK);
+}
+
 /// Two organisations name one website. Each code counts for its own, and
 /// the website is verified for the one whose code it held last.
 #[sqlx::test]

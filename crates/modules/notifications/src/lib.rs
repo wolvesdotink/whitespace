@@ -73,6 +73,8 @@
 //! website of an organisation the account owns does not hold its code any
 //! more, from [`ws_core::WebsiteUnproven`], and [`About::WebsiteTaken`] that
 //! another organisation has it now, from [`ws_core::WebsiteTaken`].
+//! [`About::OrganisationDeleted`] says that an organisation the account was a
+//! member of is gone, from [`ws_core::OrganisationDeleted`].
 //! [`About::PostOffOrganisation`], [`About::PostOffProject`] and
 //! [`About::StoryOffProject`] say that somebody else took a post or story of the
 //! account off a page, from [`ws_core::TakenOffPage`].
@@ -144,12 +146,12 @@ use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CollaborationChanged,
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, DataGiven, Followed,
     FormerOwnerLogin, KeyShared, MarkedAsAd, MessagesWarned, Migration, Module,
-    MonthlySupportChanged, OrganisationKeyChanged, OrganisationRemoved, PayoutFailed,
-    PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved,
-    ProjectAnnounced, ProjectNamed, ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved,
-    RemovalFell, ReportDecided, RequestRemoved, ShareOffered, StoryEnded, StoryMentionChanged,
-    StoryRemoved, Subscription, SupportReceived, SupportWentBack, SuspensionEnded, TakenOffPage,
-    Task, WebsiteTaken, WebsiteUnproven,
+    MonthlySupportChanged, OrganisationDeleted, OrganisationKeyChanged, OrganisationRemoved,
+    PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved, PostTopicRemoved,
+    ProfileRemoved, ProjectAnnounced, ProjectNamed, ProjectPartExpected, ProjectPlaceOffered,
+    ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, ShareOffered, StoryEnded,
+    StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
+    SuspensionEnded, TakenOffPage, Task, WebsiteTaken, WebsiteUnproven,
 };
 
 pub use messages::{MessageChoice, MessageTargets};
@@ -407,6 +409,11 @@ impl Module for Notifications {
                 "a website, a post or a story that was taken",
                 include_str!("../migrations/0049_taken.sql"),
             ),
+            Migration::new(
+                50,
+                "an organisation that was deleted",
+                include_str!("../migrations/0050_organisation_deleted.sql"),
+            ),
         ]
     }
 
@@ -454,6 +461,7 @@ impl Module for Notifications {
             events::notify::<CollaborationChanged>("notify_collaboration"),
             events::notify::<WebsiteUnproven>("notify_website_unproven"),
             events::notify::<WebsiteTaken>("notify_website_taken"),
+            events::notify::<OrganisationDeleted>("notify_organisation_deleted"),
             events::notify::<TakenOffPage>("notify_taken_off_page"),
             events::follow_mention::<StoryMentionChanged>("follow_mention"),
             events::follow_mention::<StoryEnded>("end_mention"),

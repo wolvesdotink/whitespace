@@ -754,6 +754,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
             unread={unreadVoice}
             means={hidden ? "compose.voiceMeansMembers" : "compose.voiceMeans"}
             photos={photos}
+            recording={recording}
             editable={editable}
             onPick={(id) => {
               draft.pickVoice(id);

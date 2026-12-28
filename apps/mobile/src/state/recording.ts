@@ -31,6 +31,8 @@ export type DraftRecording = {
     | { readonly kind: "making"; readonly percent: number }
     | {
         readonly kind: "ready";
+        /** The content id of the copy. The same file gets the same one again. */
+        readonly contentId: string;
         readonly size: number;
         readonly durationMillis: number;
         /** As `RecordingCopy` says. */
@@ -148,8 +150,8 @@ export class RecordingFiles {
     }
     if (typeof made === "string") return { key, why: made };
     this.#files = { copy: made, poster, cover: null };
-    const { size, durationMillis, hiddenStart, uri } = made;
-    const facts = { size, durationMillis, hiddenStart, uri, poster };
+    const { contentId, size, durationMillis, hiddenStart, uri } = made;
+    const facts = { contentId, size, durationMillis, hiddenStart, uri, poster };
     const copy = { kind: "ready", ...facts, drawing: false } as const;
     show({ ...NEW, key, name, copy });
     say("compose.recording.ready");

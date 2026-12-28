@@ -1278,8 +1278,11 @@ export interface AccountApi extends BlocksApi {
   readonly photos?: PhotoKit;
   /** Picking a video or a sound and writing its copy, where the platform can and the build offers it. */
   readonly recordings?: RecordingKit;
-  /** Says where one of the account's posts shows from now on, and nowhere else. Doing it twice is safe. */
-  placePost(postId: string, places: AskedPlaces): Promise<Outcome<null>>;
+  /**
+   * Says where one of the account's posts shows from now on, and nowhere else,
+   * or with `organisation` one in its voice. Doing it twice is safe.
+   */
+  placePost(postId: string, places: AskedPlaces, organisation?: string): Promise<Outcome<null>>;
   /**
    * Says what one of the account's posts is about, or with `organisation` one
    * in its voice. Doing it twice is safe.
@@ -4441,14 +4444,18 @@ export class SessionController {
       pushChoice: () => whileLive(env.pushChoice.of(account)),
       keptWords: () => (env.kept === undefined ? null : whileLive(env.kept.of(account))),
       push: env.push ?? NO_PUSH,
-      placePost: async (postId, places) => {
+      placePost: async (postId, places, organisation) => {
         const answer = await hub.put("/posts/{post_id}/pages", {
           path: { post_id: postId },
           body: placesBody(places),
+          ...(organisation !== undefined && { query: { organisation } }),
         });
-        return answer.ok
-          ? { ok: true, value: null }
-          : { ok: false, problem: problemOf(answer.error, "place") };
+        if (answer.ok) return { ok: true, value: null };
+        const { error } = answer;
+        const problem: Problem = lostRole(error)
+          ? { kind: "voice", why: "place" }
+          : problemOf(error, "place");
+        return { ok: false, problem };
       },
       setTopic: async (postId, topic, organisation) => {
         const answer = await hub.put("/posts/{post_id}/topic", {

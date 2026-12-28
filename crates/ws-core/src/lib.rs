@@ -210,10 +210,11 @@ pub use activity::{
     AccountInvited, CollaborationChange, CollaborationChanged, CollaborationRequests,
     CommentDecided, CommentPublished, Followed, FormerOwnerLogin, HeldRequest, KeyShared,
     MemberChanged, MonthlyChange, MonthlySupportChanged, OfferedShares, OpenInvitations,
-    OrganisationKeyChanged, OwnerLeft, PayoutFailed, ProjectAnnounced, ProjectNamed,
-    ProjectPartExpected, ProjectPlace, ProjectPlaceOffered, ProjectPlaces, ReportedRequest,
-    RequestPlace, RequestTermsWords, RequestWords, ShareOffered, ShareOffers, SupportReceived,
-    SupportWentBack, ThreadPeople, ThreadPeopleChanged, WebsiteTaken, WebsiteUnproven,
+    OrganisationDeleted, OrganisationKeyChanged, OwnerLeft, PayoutFailed, ProjectAnnounced,
+    ProjectNamed, ProjectPartExpected, ProjectPlace, ProjectPlaceOffered, ProjectPlaces,
+    ReportedRequest, RequestPlace, RequestTermsWords, RequestWords, ShareOffered, ShareOffers,
+    SupportReceived, SupportWentBack, ThreadPeople, ThreadPeopleChanged, WebsiteTaken,
+    WebsiteUnproven,
 };
 pub use area::{Area, AreaView, InBothLanguages};
 pub use auth::{

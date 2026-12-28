@@ -23,6 +23,7 @@ import { OrganisationScreen } from "../organisations/OrganisationScreen";
 import type { AccountApi, HeldEntry, Notification, SessionState } from "../session/controller";
 import { inSentence } from "../testing/fixtures";
 import { deferred, memoryApi, NOT_ASKED, OWN, profileOf } from "../testing/memoryApi";
+import type { StoredOrganisation } from "../testing/memoryPages";
 import { renderScreens } from "../testing/screens";
 import type { Voice, VoiceApi } from "../voice/api";
 import { VoiceDevicesScreen } from "../voice/VoiceDevicesScreen";
@@ -90,6 +91,8 @@ interface Opened {
   readonly notifications?: Notification[];
   /** What waits for a person's check. */
   readonly held?: readonly HeldEntry[];
+  /** What else the hub holds of the organisation. */
+  readonly page?: Partial<StoredOrganisation>;
 }
 
 const DECIDES = holding(["voice", "root"]);
@@ -106,6 +109,7 @@ async function open(
     notifications = [],
     held = [],
     answers = true,
+    page = {},
   }: Opened = {},
 ) {
   const memory = memoryApi({
@@ -125,6 +129,7 @@ async function open(
             { account: OWN, role },
           ],
           invitations: [],
+          ...page,
         },
       ],
     ]),
@@ -515,6 +520,25 @@ it.each([
   if (link === null) throw new Error("no way there");
   await fireEvent.press(link);
   expect(await screen.findByText(en[there])).toBeOnTheScreen();
+});
+
+it("takes the page off the public once the owner read what stops, and has it back by a check", async () => {
+  const legalNotice = { entity: "Mira North", address: "1 Quay Street", contact: "+49 421 555" };
+  const page = { legalNotice, website: "https://north.example", verifiedAt: 1 };
+  const { memory } = await open("owner", holding(VOICE), [], undefined, { page });
+  await press(en["organisation.takeOff"]);
+  const stops = ["Confirm", "Voice", "Support"] as const;
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(
+    stops.map((what) => words(`organisation.takeOff${what}`)).join("\n\n"),
+  );
+  expect(memory.count("DELETE /organisations")).toBe(0);
+  await answer(en["organisation.takeOff"]);
+  expect(await screen.findByText(en["organisation.missingCheck"])).toBeOnTheScreen();
+  expect(screen.queryByText(en["organisation.missingWebsite"])).toBeNull();
+  expect(screen.queryByRole("button", { name: en["organisation.takeOff"] })).toBeNull();
+  await press(en["organisation.check"]);
+  expect(await screen.findByText(en["organisation.isPublic"])).toBeOnTheScreen();
+  expect(memory.count(`PUT /organisations/${ID}/website`)).toBe(0);
 });
 
 it("offers an editor no way to what takes managing the organisation", async () => {

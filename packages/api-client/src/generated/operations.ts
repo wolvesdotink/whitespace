@@ -1547,6 +1547,14 @@ export const operationTable = {
       }
     }
   },
+  "/organisations/{id}/website/verification": {
+    "delete": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/payments/books/{month}": {
     "get": {
       "signed": true,
