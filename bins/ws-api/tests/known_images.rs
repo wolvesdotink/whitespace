@@ -7,7 +7,7 @@ use crate::common;
 
 use axum::http::StatusCode;
 use common::comments::publish;
-use common::images::png;
+use common::images::{know, png};
 use common::lock_waiters;
 use common::reports::{Site, id as account_id, removal, removed, reversed, text};
 use common::staff::staff_reply;
@@ -23,18 +23,6 @@ use ws_protocol::{ContentId, UnixTime};
 const SQUARE: usize = 83 + 64 * 193 + 5;
 /// The length at which [`png`] gives a photo of 9:16.
 const PORTRAIT: usize = 22_090;
-
-/// The list knows `photo` from now on.
-async fn know(pool: &PgPool, photo: &[u8]) {
-    sqlx::query(
-        "INSERT INTO media.known_images (content_id, state, list, category, exact)
-         VALUES ($1, 'match', 'test list', 'test', true)",
-    )
-    .bind(ContentId::of(photo).to_bytes().to_vec())
-    .execute(pool)
-    .await
-    .unwrap_or_else(|err| panic!("{err}"));
-}
 
 /// Publishes a story of the site's owner that shows `photo`. Returns its envelope.
 async fn photo_story(site: &Site, photo: &[u8]) -> Vec<u8> {

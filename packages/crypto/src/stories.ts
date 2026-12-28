@@ -673,7 +673,8 @@ async function runMedia(
   const codes = [...storyProblemCodes, ...(part === null ? [] : collaborationProblemCodes)];
   // A run uploads again once, and signs anew once before and once after that, so it ends.
   let renewed = false;
-  let uploadedAgain = false;
+  // What the other side approved never goes up again: this device may not have its files.
+  let uploadedAgain = options.approved !== undefined;
   /** Gives up what was signed: null to sign anew in this run, or the end of the run. */
   const renew = (): MediaStoryResult | null => {
     set({ manifest: null, story: null });
@@ -835,8 +836,10 @@ async function runMedia(
 /**
  * Publishes what the other side of a collaboration approved: a story signed
  * now that shows the same as `approved`, a draft that `verifyStoryDraft` gave.
- * The provider holds its picture since the draft was submitted, so no bytes
- * are needed and any device of its author can do it. After a lost answer a
+ * The provider holds its files since the draft was submitted, so no bytes
+ * are needed and any device of its author can do it. If it lost one, or the
+ * account uploads elsewhere now, the refusal says so (`objects_missing`,
+ * `unsupported_location`): only another draft helps then. After a lost answer a
  * second call is refused with `draft_not_approved`, because the part is live:
  * read the part again then.
  */
@@ -852,7 +855,6 @@ export async function publishApprovedStory(
     ...(mentioned !== null && { mention: mentioned }),
     paidPartnership,
   };
-  if (content.kind === "video") return refused("unsupported_block");
   if (content.kind === "text") {
     const author = new Author(options, organisation);
     try {
@@ -869,11 +871,53 @@ export async function publishApprovedStory(
   }
   const { imageOriginal: contentId, imageSize: size, imageMediaType: mediaType } = content;
   const [id] = content.imageLocations;
-  if (id === undefined || mediaType === null) return refused("unsupported_block");
-  return publishImageStory({
+  if (id === undefined || contentId === null || size === null || mediaType === null) {
+    return refused("unsupported_block");
+  }
+  const held = (originals: readonly string[]) => ({
     ...options,
     ...beside,
     approved,
+    bytes: () => Promise.reject(new Error("the provider lost a file of an approved draft")),
+    resumable: {
+      contentId: originals.join(""),
+      signer: organisation ?? toHex(session.deviceKeyId),
+      uploads: Object.fromEntries(originals.map((one) => [one, { step: "held" as const }])),
+      provider: { id, baseUrl: "" },
+      manifest: null,
+      story: null,
+    },
+  });
+  const altText = content.altText !== null && { altText: content.altText };
+  if (content.kind === "video") {
+    const { recordingOriginal, recordingSize, durationMs, width, height } = content;
+    if (
+      recordingOriginal === null ||
+      recordingSize === null ||
+      durationMs === null ||
+      width === null ||
+      height === null ||
+      // `publishVideoStory` states no other type for a poster.
+      mediaType !== "image/jpeg"
+    ) {
+      return refused("unsupported_block");
+    }
+    return publishVideoStory({
+      ...held([recordingOriginal, contentId]),
+      video: {
+        contentId: fromHex(recordingOriginal),
+        size: recordingSize,
+        width,
+        height,
+        durationMillis: durationMs,
+        ...altText,
+        poster: fromHex(contentId),
+        posterSize: size,
+      },
+    });
+  }
+  return publishImageStory({
+    ...held([contentId]),
     image: {
       contentId: fromHex(contentId),
       size,
@@ -882,16 +926,7 @@ export async function publishApprovedStory(
       width: 9,
       height: 16,
       aspectRatio: STORY_RATIO,
-      ...(content.altText !== null && { altText: content.altText }),
-    },
-    bytes: () => Promise.reject(new Error("the provider lost the picture of an approved draft")),
-    resumable: {
-      contentId,
-      signer: organisation ?? toHex(session.deviceKeyId),
-      uploads: { [contentId]: { step: "held" } },
-      provider: { id, baseUrl: "" },
-      manifest: null,
-      story: null,
+      ...altText,
     },
   });
 }

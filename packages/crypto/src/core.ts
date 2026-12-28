@@ -663,6 +663,8 @@ export interface PostBlock {
   readonly imageLocations: readonly string[];
   /** The content id of a video's or a recording's original, hex. */
   readonly recordingOriginal: string | null;
+  /** The size in bytes of that original, from the verified manifest. */
+  readonly recordingSize: number | null;
   /** How long a video or a recording plays, as its creator signed it. */
   readonly durationMs: number | null;
   /** The size a video is shown at. */
@@ -1089,6 +1091,7 @@ function postBlock(module: Module, block: wasm.PostBlock): PostBlock {
       imageMediaType: mediaType === undefined ? null : (module.mediaTypeMime(mediaType) ?? null),
       imageLocations: Object.freeze([...block.imageLocations]),
       recordingOriginal: block.recordingOriginal ?? null,
+      recordingSize: block.recordingSize ?? null,
       durationMs: block.durationMs ?? null,
       width: block.width ?? null,
       height: block.height ?? null,
@@ -2235,6 +2238,37 @@ export class ViewerState {
       ),
     );
     return verifiedStory(this.#module, made);
+  }
+
+  /**
+   * Verifies the derivation the hub signed for `original`, hex, a video or a
+   * recording of the draft of `input`, as `verifyDerivation` does for a post.
+   */
+  verifyDraftDerivation(
+    input: (DraftToVerify | StoryDraftToVerify) & Required<Pick<GivenDraft, "manifest">>,
+    original: string,
+    derivation: Uint8Array,
+  ): readonly DerivedObject[] {
+    const isStory = "story" in input;
+    const receivedAt = unixSeconds(input.receivedAt);
+    const manifestAt = unixSeconds(input.manifest.receivedAt);
+    const now = this.#now();
+    const made = call(() =>
+      this.#state.verifyDraftDerivation(
+        isStory ? input.story : input.post,
+        isStory,
+        input.manifest.envelope,
+        manifestAt,
+        [...input.standings],
+        isStory ? input.requestedStory : input.requestedPost,
+        input.account,
+        receivedAt,
+        fromHex(original),
+        derivation,
+        now,
+      ),
+    );
+    return derivedObjects(made);
   }
 
   /**

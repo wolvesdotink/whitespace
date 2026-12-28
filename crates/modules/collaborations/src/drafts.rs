@@ -6,17 +6,19 @@
 
 use std::collections::HashMap;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
-    ActingRole, AppState, CollaborationChange, CollaborationDrafts, ContentCases, DraftStanding,
-    ForPartnership, GoesLive, LookupError, LookupFuture, ManifestReleased, ManifestUse,
-    ManifestUsers, PaidPart, PartStage, ShowsImage, SignedAnswers, SignedRequest, Standing,
-    begin_write, hex, publish,
+    ActingRole, AppState, CollaborationChange, CollaborationDrafts, ContentCases, DerivationView,
+    DraftStanding, ForPartnership, GoesLive, LookupError, LookupFuture, ManifestRecords,
+    ManifestReleased, ManifestUse, ManifestUsers, PaidPart, PartStage, ShowsImage, SignedAnswers,
+    SignedRequest, Standing, begin_write, hex, publish,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::story::SignedStory;
 use ws_protocol::terms::{Part, Side, Terms};
-use ws_protocol::{AccountId, ContentId, Error, KeyId, UnixTime};
+use ws_protocol::{AccountId, ContentId, Error, KeyId, SignedDerivation, UnixTime};
 
 use crate::answers::Answer;
 use crate::error::{Code, Failure, unverified};
@@ -105,10 +107,7 @@ pub(crate) async fn submit(
     // Before the accounts, as a publication locks it. From here to the commit
     // nobody deletes the manifest, and after it the draft names it.
     if let Some(manifest) = &manifest {
-        let records = state
-            .manifest_records()
-            .ok_or(Failure::Internal("the app has no manifest records"))?;
-        let receipt = records.lock_manifest(&mut tx, manifest).await?;
+        let receipt = records(state)?.lock_manifest(&mut tx, manifest).await?;
         if receipt.is_none_or(|receipt| receipt.is_deleted()) {
             // It went since the check, which says so when asked again.
             return Err(Failure::Busy);
@@ -513,6 +512,8 @@ pub(crate) struct Whole {
     pub(crate) content: Submitted,
     pub(crate) submitted_at: i64,
     pub(crate) manifest: Option<DraftManifest>,
+    /// What plays its videos and sounds.
+    pub(crate) derivations: Vec<DerivationView>,
     pub(crate) directory: SignedAnswers,
 }
 
@@ -554,15 +555,26 @@ pub(crate) async fn read_one(
     let (side, kind, envelope, mention, submitted_at, manifest) = row;
     let content = Submitted::stored(kind, &envelope, mention.as_deref())?;
     let mut signers = vec![content.signer()];
-    let mut found = None;
+    let (mut found, mut plays) = (None, None);
     if let Some(id) = manifest {
         let id = read_id(&id)?;
         let own = read_side(side)? == versions.side;
         let (manifest, signer) = manifest_of(state, &mut tx, &id, own).await?;
         signers.push(signer);
+        // The other side reads the same of a picture that a list knows and of an
+        // object that staff delisted.
+        plays = (own || manifest.delisted.is_empty()).then_some(id);
         found = Some(manifest);
     }
     tx.commit().await?;
+    let derivations = match plays {
+        Some(id) => records(state)?.derivations(state, id).await?,
+        None => Vec::new(),
+    };
+    let media = derivations
+        .iter()
+        .map(signed_by)
+        .collect::<Result<Vec<_>, _>>()?;
     let hub = state
         .hub_directory()
         .ok_or(Failure::Internal("the app has no hub directory"))?;
@@ -570,22 +582,34 @@ pub(crate) async fn read_one(
         content,
         submitted_at,
         manifest: found,
-        directory: hub.answers(state, &signers, &[]).await?,
+        derivations,
+        directory: hub.answers(state, &signers, &media).await?,
     })
 }
 
-/// The manifest `id` of a draft, and the key that signed it. For the other side
-/// a picture that a list of known pictures knows is delisted: the hub serves it
-/// to nobody, but cannot stop somebody's own computer that holds it.
+/// The hub media key that signed a derivation, whose certificate a viewer needs.
+fn signed_by(of: &DerivationView) -> Result<KeyId, Failure> {
+    let bytes = URL_SAFE_NO_PAD.decode(&of.derivation).ok();
+    let signed = bytes.and_then(|bytes| SignedDerivation::from_bytes(&bytes).ok());
+    let signed = signed.ok_or(Failure::Internal("a stored derivation does not parse"))?;
+    Ok(signed.signer_key_id())
+}
+
+fn records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
+    let records = state.manifest_records();
+    records.ok_or(Failure::Internal("the app has no manifest records"))
+}
+
+/// The manifest `id` of a draft and the key that signed it. For the other side a
+/// picture that a list of known pictures knows is delisted: the hub serves it to
+/// nobody, but cannot stop somebody's own computer that holds it.
 async fn manifest_of(
     state: &AppState,
     conn: &mut PgConnection,
     id: &ContentId,
     own: bool,
 ) -> Result<(DraftManifest, KeyId), Failure> {
-    let records = state
-        .manifest_records()
-        .ok_or(Failure::Internal("the app has no manifest records"))?;
+    let records = records(state)?;
     let ids = std::slice::from_ref(id);
     let receipt = records.manifests(conn, ids).await?.pop();
     let missing = Failure::Internal("the manifest of a draft is gone");
@@ -598,6 +622,9 @@ async fn manifest_of(
         let known = records.matched_images(conn, id).await?;
         delisted.extend(known.into_iter().map(|picture| picture.content_id));
     }
+    // Neither the place of an object nor a repeat says why it is there.
+    delisted.sort_unstable();
+    delisted.dedup();
     let manifest = DraftManifest {
         envelope,
         received_at: stamp(receipt.received_at)?,
@@ -691,6 +718,17 @@ impl CollaborationDrafts for DraftRecords {
     ) -> LookupFuture<'a, bool> {
         Box::pin(async move {
             let changed = parts::story_removal_changed(tx, story);
+            changed.await.map_err(lookup)
+        })
+    }
+
+    fn request_removal_changed<'a>(
+        &'a self,
+        tx: &'a mut Transaction<'static, Postgres>,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            let changed = parts::request_removal_changed(tx, request);
             changed.await.map_err(lookup)
         })
     }
@@ -850,8 +888,9 @@ pub(crate) fn read_id(stored: &[u8]) -> Result<ContentId, Failure> {
 
 /// The module's word on top of `P`, the answers of the posts module, to the
 /// media module: a draft that the hub holds needs its manifest as a post does,
-/// and as a withheld one while `C`, the answers of the moderation module, say
-/// that a removal of the story that ran it stands. The app wraps the posts
+/// and as a withheld one while a removal of its request stands, or while `C`,
+/// the answers of the moderation module, say that one of the story that ran it
+/// does. The app wraps the posts
 /// module's answers in it.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct DraftManifests<P, C>(pub P, pub C);
@@ -863,15 +902,18 @@ impl<P: ManifestUsers, C: ContentCases> ManifestUsers for DraftManifests<P, C> {
         manifest_id: &'a ContentId,
     ) -> LookupFuture<'a, ManifestUse> {
         Box::pin(async move {
-            let drafts: Vec<Option<Vec<u8>>> = sqlx::query_scalar(
-                "SELECT story_id FROM collaborations.drafts WHERE manifest_id = $1",
+            let drafts: Vec<(bool, Option<Vec<u8>>)> = sqlx::query_as(
+                "SELECT r.removed_by <> '{}', d.story_id
+                 FROM collaborations.drafts d JOIN collaborations.requests r ON r.id = d.request
+                 WHERE d.manifest_id = $1",
             )
             .bind(&manifest_id.to_bytes()[..])
             .fetch_all(&mut *conn)
             .await?;
             let mut needed = self.0.manifest_use(conn, manifest_id).await?;
-            for story in drafts {
-                needed = needed.max(if parts::is_removed(conn, &self.1, story).await? {
+            for (is_removed, story) in drafts {
+                let withheld = is_removed || parts::is_removed(conn, &self.1, story).await?;
+                needed = needed.max(if withheld {
                     ManifestUse::Withheld
                 } else {
                     ManifestUse::Served

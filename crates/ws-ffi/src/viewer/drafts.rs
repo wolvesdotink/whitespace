@@ -1,8 +1,11 @@
 //! Verifying the draft of a part of a collaboration.
 
-use ws_protocol::{AccountId, ContentId, UnixTime};
+use ws_protocol::story::StoryContent;
+use ws_protocol::{AccountId, ContentId, MediaType, UnixTime};
 
-use super::{VerifiedPost, VerifiedStory, ViewerState, post_view, story_view};
+use super::{
+    DerivedObject, VerifiedPost, VerifiedStory, ViewerState, post_view, segments_of, story_view,
+};
 use crate::encoding;
 use crate::error::{ErrorCode, Result};
 
@@ -100,6 +103,73 @@ impl ViewerState {
         let manifest = manifest.as_ref().map(|manifest| manifest.contents());
         let shown = (given.requested, story.contents());
         story_view(shown, manifest, [received_at; 3], mention.as_deref())
+    }
+
+    /// Verifies the `derivation` that the hub signed for `original`, 33 bytes, a
+    /// video or a recording of the draft `requested`, and returns what a player
+    /// may load for it (storage section 9.2). It verifies the draft again, as
+    /// [`verify_draft`](Self::verify_draft) does, or with `is_story` as
+    /// [`verify_story_draft`](Self::verify_story_draft).
+    ///
+    /// # Errors
+    ///
+    /// Those of these two, then those of
+    /// [`verify_derivation`](Self::verify_derivation) after its post.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inputs of collaborations section 10 and of storage section 9.2"
+    )]
+    pub fn verify_draft_derivation(
+        &self,
+        draft: &[u8],
+        is_story: bool,
+        manifest: &[u8],
+        manifest_received_at: u64,
+        standings: Vec<Vec<u8>>,
+        requested: &[u8],
+        account: &[u8],
+        received_at: u64,
+        original: &[u8],
+        derivation: &[u8],
+        system_time: u64,
+    ) -> Result<Vec<DerivedObject>> {
+        let manifest_at = Some(manifest_received_at);
+        let given = Given::read(Some(manifest), manifest_at, requested, account)?;
+        let original = ContentId::from_bytes(original).map_err(|_| ErrorCode::InvalidInput)?;
+        let received_at = UnixTime::from_secs(received_at);
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        let answers = standings.iter().map(Vec::as_slice);
+        let (id, account) = (&given.requested, &given.account);
+        let (state, manifest) = (&mut inner.state, given.manifest);
+        let (segments, manifest) = if is_story {
+            let (story, manifest) = state.verify_story_draft(
+                draft,
+                manifest,
+                answers,
+                id,
+                account,
+                received_at,
+                now,
+            )?;
+            let segments = match story.contents().content() {
+                StoryContent::Video { video, .. } if video.original() == original => {
+                    Some(MediaType::Mp4)
+                }
+                StoryContent::Video { .. } | StoryContent::Image { .. } | StoryContent::Text(_) => {
+                    None
+                }
+            };
+            (segments, manifest)
+        } else {
+            let (post, manifest) =
+                state.verify_draft(draft, manifest, answers, id, account, received_at, now)?;
+            (segments_of(post.contents().blocks(), original), manifest)
+        };
+        let (Some(segments), Some(manifest)) = (segments, manifest) else {
+            return Err(ErrorCode::UnknownSource.into());
+        };
+        inner.playable(derivation, &manifest, (original, segments), now, now)
     }
 }
 

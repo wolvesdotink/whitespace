@@ -591,8 +591,26 @@ fn a_derivation_says_what_to_play_only_for_its_own_original_and_signer() {
             NOW,
         )
     };
+    // The same post, as the hub serves it while it is a draft.
+    let play_draft = |original: ContentId, derivation: &[u8]| {
+        state.verify_draft_derivation(
+            &r.published.post,
+            false,
+            r.published.manifest.as_ref().unwrap(),
+            NOW,
+            vec![r.published.standing.clone()],
+            &r.published.post_id.to_bytes(),
+            Fixture::build().account.as_bytes(),
+            NOW,
+            &original.to_bytes(),
+            derivation,
+            NOW,
+        )
+    };
     let [of_video, of_audio, _] = &r.derivations;
     let objects = [play(r.video, of_video), play(r.audio, of_audio)].map(Result::unwrap);
+    let of_drafts = [play_draft(r.video, of_video), play_draft(r.audio, of_audio)];
+    assert_eq!(of_drafts.map(Result::unwrap), objects);
     // Two segments and two playlists of each, after the poster.
     let listed = objects.iter().flatten().map(|object| {
         assert!(object.locations.is_empty());
@@ -608,25 +626,24 @@ fn a_derivation_says_what_to_play_only_for_its_own_original_and_signer() {
     let mut altered = of_video.clone();
     altered[200] ^= 1;
     let poster = ContentId::of(&r.objects[0]);
-    for (what, result, expected) in [
+    for (what, original, derivation, expected) in [
         (
             "of another original",
-            play(r.video, of_audio),
+            r.video,
+            of_audio,
             ErrorCode::UnknownSource,
         ),
-        (
-            "for a poster",
-            play(poster, of_video),
-            ErrorCode::UnknownSource,
-        ),
+        ("for a poster", poster, of_video, ErrorCode::UnknownSource),
         (
             "by another key",
-            play(r.video, &r.by_another_key),
+            r.video,
+            &r.by_another_key,
             ErrorCode::WrongSigner,
         ),
-        ("altered", play(r.video, &altered), ErrorCode::BadSignature),
+        ("altered", r.video, &altered, ErrorCode::BadSignature),
     ] {
-        assert_eq!(code(result), expected, "{what}");
+        assert_eq!(code(play(original, derivation)), expected, "{what}");
+        assert_eq!(code(play_draft(original, derivation)), expected, "{what}");
     }
 }
 

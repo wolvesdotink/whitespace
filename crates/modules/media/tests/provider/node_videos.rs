@@ -168,6 +168,15 @@ async fn a_video_and_a_sound_go_to_the_node_through_the_hub(pool: PgPool) {
     let again = quill.manifest_with(&items[1..2], HOLD_ENDS, None);
     let again = world.site.register(&quill, &again).await;
     again.assert_status(StatusCode::CREATED);
+    // Neither does a story that runs once the other side of a collaboration
+    // approved its draft, whose manifest is another one that expires.
+    let story = quill.manifest_with(&items[..2], HOLD_ENDS, Some(HOLD_ENDS + 86_400));
+    let runs = world.site.register(&quill, &story).await;
+    runs.assert_status(StatusCode::CREATED);
+    assert!(matches!(
+        world.recording(&story).await,
+        Recording::Playable { .. }
+    ));
     assert!(world.took().is_empty());
     assert_eq!(world.usage(quill.account).await.stored_bytes, 0);
     assert!(!world.derived_is_served().await);

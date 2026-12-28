@@ -1088,6 +1088,14 @@ export class PostBlock {
         return v1;
     }
     /**
+     * The size in bytes of the original of a video or a recording.
+     * @returns {number | undefined}
+     */
+    get recordingSize() {
+        const ret = wasm.postblock_recordingSize(this.__wbg_ptr);
+        return ret[0] === 0 ? undefined : ret[1];
+    }
+    /**
      * The text of a text block.
      * @returns {string | undefined}
      */
@@ -3978,6 +3986,60 @@ export class ViewerState {
         var v9 = getArrayJsValueFromWasm0(ret[0], ret[1]);
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v9;
+    }
+    /**
+     * Verifies the derivation of a video or a recording of a draft.
+     * @param {Uint8Array | number[]} draft
+     * @param {boolean} is_story
+     * @param {Uint8Array | number[]} manifest
+     * @param {number} manifest_received_at
+     * @param {Uint8Array[]} standings
+     * @param {Uint8Array | number[]} requested
+     * @param {Uint8Array | number[]} account
+     * @param {number} received_at
+     * @param {Uint8Array | number[]} original
+     * @param {Uint8Array | number[]} derivation
+     * @param {number} system_time
+     * @returns {DerivedObject[]}
+     */
+    verifyDraftDerivation(draft, is_story, manifest, manifest_received_at, standings, requested, account, received_at, original, derivation, system_time) {
+        const val8 = +is_story;
+        const val9 = +manifest_received_at;
+        const val10 = +received_at;
+        const val11 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6;
+        try {
+            ptr0 = passArray8ToWasm0(draft, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(manifest, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArrayJsValueToWasm0(standings, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+            ptr3 = passArray8ToWasm0(requested, wasm.__wbindgen_malloc);
+            len3 = WASM_VECTOR_LEN;
+            ptr4 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len4 = WASM_VECTOR_LEN;
+            ptr5 = passArray8ToWasm0(original, wasm.__wbindgen_malloc);
+            len5 = WASM_VECTOR_LEN;
+            ptr6 = passArray8ToWasm0(derivation, wasm.__wbindgen_malloc);
+            len6 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr6) { wasm.__wbindgen_free(ptr6, len6 * 1, 1); }
+            if (ptr5) { wasm.__wbindgen_free(ptr5, len5 * 1, 1); }
+            if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
+            if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+            if (ptr2) { wasm.__externref_drop_slice(ptr2, len2); wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyDraftDerivation(this.__wbg_ptr, ptr0, len0, val8, ptr1, len1, val9, ptr2, len2, ptr3, len3, ptr4, len4, val10, ptr5, len5, ptr6, len6, val11);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v12 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v12;
     }
     /**
      * Verifies the draft of a part of a collaboration.

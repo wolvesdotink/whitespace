@@ -8412,7 +8412,13 @@ export interface components {
              *     that nobody shows, as in `GET /posts/{post_id}`.
              */
             delisted: string[];
-            /** @description The answers that verify it and its manifest. */
+            /**
+             * @description What plays its videos and sounds, one for each, as in
+             *     `GET /posts/{post_id}`. Empty for the other side while `delisted`
+             *     names an object.
+             */
+            derivations: components["schemas"]["DerivationView"][];
+            /** @description The answers that verify it, its manifest and its derivations. */
             directory: components["schemas"]["CollaborationDraftDirectory"];
             /**
              * @description The media manifest envelope that it names, in base64url without padding.
@@ -8446,7 +8452,8 @@ export interface components {
         CollaborationDraftDirectory: {
             /**
              * @description The hub key certificate envelopes (structure type 48) of the hub
-             *     directory key, in base64url without padding.
+             *     directory key and of the hub media key that signed a derivation, in
+             *     base64url without padding.
              */
             hub_key_certificates: string[];
             /**

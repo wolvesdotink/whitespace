@@ -124,6 +124,20 @@ impl Inner {
     }
 }
 
+/// The media type of the segments that play `original`, or `None` if no video or
+/// audio block of `blocks` names it.
+fn segments_of(blocks: &[Block], original: ContentId) -> Option<MediaType> {
+    blocks.iter().find_map(|block| match block {
+        Block::Video(video) if video.original() == original => Some(MediaType::Mp4),
+        Block::Audio(audio) if audio.original() == original => Some(MediaType::AudioMp4),
+        Block::Video(_)
+        | Block::Audio(_)
+        | Block::Text(_)
+        | Block::Image(_)
+        | Block::Unsupported(_) => None,
+    })
+}
+
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 impl ViewerState {
     /// A new state for the hub whose root key is `hub_root_key`: no hub
@@ -716,16 +730,7 @@ impl ViewerState {
             None,
             now,
         )?;
-        let mut blocks = published.post().contents().blocks().iter();
-        let segments = blocks.find_map(|block| match block {
-            Block::Video(video) if video.original() == original => Some(MediaType::Mp4),
-            Block::Audio(audio) if audio.original() == original => Some(MediaType::AudioMp4),
-            Block::Video(_)
-            | Block::Audio(_)
-            | Block::Text(_)
-            | Block::Image(_)
-            | Block::Unsupported(_) => None,
-        });
+        let segments = segments_of(published.post().contents().blocks(), original);
         let (Some(segments), Some(manifest)) = (segments, published.manifest()) else {
             return Err(ErrorCode::UnknownSource.into());
         };
@@ -1207,6 +1212,7 @@ fn block_view(block: &Block, manifest: Option<&Manifest>) -> PostBlock {
         image_media_type: None,
         image_locations: Vec::new(),
         recording_original: None,
+        recording_size: None,
         duration_ms: None,
         width: None,
         height: None,
@@ -1246,6 +1252,7 @@ fn block_view(block: &Block, manifest: Option<&Manifest>) -> PostBlock {
             PostBlock {
                 kind: BlockKind::Video,
                 recording_original: Some(video.original().to_text()),
+                recording_size: entry(&video.original()).map(ObjectEntry::size),
                 duration_ms: Some(video.duration_ms().get()),
                 width,
                 height,
@@ -1256,6 +1263,7 @@ fn block_view(block: &Block, manifest: Option<&Manifest>) -> PostBlock {
         Block::Audio(audio) if known([Some(audio.original()), audio.cover()]) => PostBlock {
             kind: BlockKind::Audio,
             recording_original: Some(audio.original().to_text()),
+            recording_size: entry(&audio.original()).map(ObjectEntry::size),
             duration_ms: Some(audio.duration_ms().get()),
             title: Some(audio.title().to_owned()),
             alt_text: audio.alt_text().map(str::to_owned),

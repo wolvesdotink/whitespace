@@ -370,6 +370,8 @@ pub struct PostBlock {
     /// The content id of the original of a video or a recording, 66 hex
     /// digits. [`ViewerState::verify_derivation`] says what to play for it.
     pub recording_original: Option<String>,
+    /// The size in bytes of that original, from the verified manifest.
+    pub recording_size: Option<u64>,
     /// How long a video or a recording plays, in milliseconds, as the
     /// creator signed it.
     pub duration_ms: Option<u32>,
