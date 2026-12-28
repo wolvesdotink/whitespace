@@ -14,6 +14,7 @@ use ws_core::{
 use ws_protocol::{AccountId, ContentId};
 
 use super::complaints::{ComplaintDecided, complaint_decided, left_to};
+use super::crime::crime_reports;
 use super::decisions::{Decided, account_ids, decision_of};
 use super::earlier::{Earlier, earlier};
 use super::known::matched;
@@ -24,7 +25,10 @@ use super::{
     content_columns, id16, messages, started_by,
 };
 use crate::error::{Code, Failure};
-use crate::{CaseState, Category, Ground, OrderView, Party, ReporterRecord, StartedBy, Unfounded};
+use crate::{
+    CaseState, Category, CrimeReportView, Ground, OrderView, Party, ReporterRecord, StartedBy,
+    Unfounded,
+};
 
 /// A case as the queue lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +175,8 @@ pub(crate) struct Case {
     pub(crate) author_organisation: Option<String>,
     /// The orders that name the content.
     pub(crate) orders: Vec<OrderView>,
+    /// What moderators told the police.
+    pub(crate) crime_reports: Vec<CrimeReportView>,
     /// The pictures of the content that a list of known pictures knows.
     pub(crate) known_images: Vec<MatchedImage>,
     /// See [`removals_by_owners`]; 0 for a closed case and an appeal.
@@ -282,6 +288,7 @@ pub(crate) async fn read_case(
         earlier: None,
         author_organisation: None,
         orders: orders(&mut tx, Which::OfCase(&case_id)).await?,
+        crime_reports: crime_reports(&mut tx, case_id).await?,
         known_images: matched(&mut tx, case_id).await?,
         owner_removals: 0,
         complaints_left_to: Vec::new(),

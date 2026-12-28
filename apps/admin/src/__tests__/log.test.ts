@@ -91,6 +91,7 @@ test.each([
     A,
     `Member ${A} noted that order ${R} no longer holds. The page "Orders of authorities" says why. What was removed for it alone is shown again.`,
   ],
+  ["crime_report", A, `Member ${A} noted what the police were told about case ${R}.`],
   [
     "information_enter",
     A,

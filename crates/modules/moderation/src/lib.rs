@@ -72,6 +72,7 @@
 //! | `POST /moderation/complaints` | The author or a reporter contests a decision |
 //! | `GET /moderation/complaints` | The open complaints, oldest first |
 //! | `POST /moderation/complaints/{complaint_id}/decision` | Decides a complaint |
+//! | `POST /moderation/cases/{case_id}/crime-reports` | Notes that the police were told of a case |
 //! | `POST /moderation/orders` | Enters an order of an authority against content |
 //! | `GET /moderation/orders` | The orders, the one entered last first |
 //! | `POST /moderation/orders/{order_id}/end` | Says that an order no longer holds |
@@ -135,17 +136,17 @@ pub use routes::{
     CasePostState, CaseProfile, CaseProfileState, CaseProfileWords, CaseProject, CaseRequest,
     CaseRequestState, CaseStory, CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView,
     ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView, Contact, ContentRef,
-    CountedRemoval, DecisionView, Disclosure, DisclosureList, EXPLANATION_MAX_CHARS, HeldEntry,
-    HeldList, InformationGiven, InformationOrder, InformationOrderList, InformationOrderView,
-    KnownImageView, NamedContent, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision,
-    NewInformationOrder, NewOpenComplaint, NewOrder, NewOrderEnd, NewRemoval, NewReport,
-    NewSilence, NewSuspensionEnd, Order, OrderAnswer, OrderList, OrderView, OrderedContent,
-    OtherRead, OwnMessagesReport, OwnOrganisationReport, OwnProfileReport, OwnProjectReport,
-    OwnReport, OwnReportDecision, OwnReportList, OwnRequestReport, OwnStoryReport,
-    ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReportedMessage, ReporterRecord,
-    ReviewStatement, Statement, StatementList, StatementMessage, StatementOrder,
-    StatementOrganisation, StatementProject, StatementReview, SuspensionEnd, TransparencyDraft,
-    TransparencyYear, TransparencyYears, Unfounded,
+    CountedRemoval, CrimeReport, CrimeReportView, DecisionView, Disclosure, DisclosureList,
+    EXPLANATION_MAX_CHARS, HeldEntry, HeldList, InformationGiven, InformationOrder,
+    InformationOrderList, InformationOrderView, KnownImageView, NamedContent, NewAppeal,
+    NewComplaint, NewComplaintDecision, NewDecision, NewInformationOrder, NewOpenComplaint,
+    NewOrder, NewOrderEnd, NewRemoval, NewReport, NewSilence, NewSuspensionEnd, Order, OrderAnswer,
+    OrderList, OrderView, OrderedContent, OtherRead, OwnMessagesReport, OwnOrganisationReport,
+    OwnProfileReport, OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList,
+    OwnRequestReport, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
+    ReportedMessage, ReporterRecord, ReviewStatement, Statement, StatementList, StatementMessage,
+    StatementOrder, StatementOrganisation, StatementProject, StatementReview, SuspensionEnd,
+    TransparencyDraft, TransparencyYear, TransparencyYears, Unfounded,
 };
 pub use transparency::{SMALLEST_SHOWN, Tally, TransparencyNumbers};
 
@@ -965,6 +966,11 @@ impl Module for Moderation {
                 52,
                 "orders of authorities for information",
                 include_str!("../migrations/0052_information_orders.sql"),
+            ),
+            Migration::new(
+                53,
+                "reports to the police",
+                include_str!("../migrations/0053_crime_reports.sql"),
             ),
         ]
     }

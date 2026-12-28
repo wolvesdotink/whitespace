@@ -3,6 +3,7 @@
 //! routes under `/moderation`, which require the permission `moderate`.
 
 mod bodies;
+mod crime;
 mod information;
 mod open;
 mod orders;
@@ -41,6 +42,7 @@ pub use bodies::{
     ReviewStatement, Statement, StatementList, StatementMessage, StatementOrder,
     StatementOrganisation, StatementProject, StatementReview, SuspensionEnd, Unfounded,
 };
+pub use crime::{CrimeReport, CrimeReportView};
 pub use information::{
     Disclosure, DisclosureList, InformationGiven, InformationOrder, InformationOrderList,
     InformationOrderView, NewInformationOrder,
@@ -136,6 +138,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::Staff, routes!(orders::answer_order)))
         .routes(limited(LimitClass::Staff, routes!(orders::set_silence)))
         .routes(limited(LimitClass::Staff, routes!(orders::end_order)))
+        .routes(limited(
+            LimitClass::Staff,
+            routes!(crime::note_crime_report),
+        ))
         .routes(limited(
             LimitClass::Staff,
             routes!(
