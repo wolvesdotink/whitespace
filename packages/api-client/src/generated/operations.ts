@@ -1601,7 +1601,7 @@ export const operationTable = {
       }
     }
   },
-  "/payments/goals/{account}": {
+  "/payments/goals/{recipient}": {
     "get": {
       "signed": false,
       "pass": true,
@@ -1687,6 +1687,20 @@ export const operationTable = {
   "/payments/platform": {
     "get": {
       "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/payments/projects/{id}/goal": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
       "success": {
         "200": "json"
       }

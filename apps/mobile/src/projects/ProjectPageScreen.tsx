@@ -8,6 +8,7 @@ import { MEMBER_WORDS, withNames } from "../members/MemberScreen";
 import { PROJECTS_OFFERED } from "../members/offered";
 import { PublicPage } from "../members/PublicPage";
 import { Section } from "../members/Section";
+import { RaisedPanel } from "../money/Raised";
 import { supportProjectHref } from "../money/routes";
 import { SupportersLink } from "../money/Supporters";
 import { SupportLink } from "../money/SupportScreen";
@@ -41,6 +42,7 @@ export function ProjectPageScreen({ api, id }: { api: AccountApi; id: string }) 
         <>
           {PROJECTS_OFFERED && <ProjectStoriesLink api={api} project={id} member={false} />}
           <SupportLink api={api} of={id} project href={supportProjectHref(id)} />
+          <RaisedPanel api={api} account={id} />
           <SupportersLink api={api} account={id} />
           {archived && (
             <Text tone="muted">{intl.formatMessage({ id: "projectPage.archived" })}</Text>

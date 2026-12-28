@@ -148,9 +148,9 @@ export function ReceiveScreen({
   const [asking, setAsking] = useState(false);
   // What the button led to, for as long as the hub gives the same state.
   const [failed, setFailed] = useState<{ problem: Problem; at: string | null } | null>(null);
-  const { state, countries, own, supporters } = answer?.ok
+  const { state, countries, own, supporters, isHidden } = answer?.ok
     ? answer.value
-    : { state: null, countries: [], own: null, supporters: null };
+    : { state: null, countries: [], own: null, supporters: null, isHidden: false };
   const problem = failed?.at === state ? failed?.problem : undefined;
   const ready = country !== null && adult && notice;
   const words = organisation === undefined ? "money.receive" : "money.organisation";
@@ -282,7 +282,11 @@ export function ReceiveScreen({
             disabled={asking}
             onProvider={() => void go(money.continueReceiving)}
           />
-          {organisation === undefined && <GoalPanel api={api} able={state === "enabled"} />}
+          <GoalPanel
+            api={money}
+            of={organisation === undefined ? "person" : "organisation"}
+            able={state === "enabled" && !isHidden}
+          />
           {supporters !== null && (
             <SupportersPanel
               {...{ api, again }}

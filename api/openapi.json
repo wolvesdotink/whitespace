@@ -21288,8 +21288,19 @@
         "tags": [
           "payments"
         ],
-        "summary": "Read what the caller raises.",
+        "summary": "Read what the caller raises, or an organisation they own.",
         "operationId": "read_own",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "An organisation the caller owns, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The goal and the total.",
@@ -21321,8 +21332,18 @@
               }
             }
           },
+          "404": {
+            "description": "`organisation_not_found`: the caller owns no such organisation, or it\nhas no voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "`not_started`: the caller has made no statement.",
+            "description": "`not_started`: nobody has made the statement.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21383,9 +21404,20 @@
         "tags": [
           "payments"
         ],
-        "summary": "Set, change or end the caller's goal, and choose what others see.",
-        "description": "A repeat changes nothing. The payments to a goal that ended stay with the\ncaller, and monthly support for it goes on without a goal.",
+        "summary": "Set, change or end the goal of the caller or of an organisation they own,\nand choose what others see.",
+        "description": "A repeat changes nothing. The payments to a goal that ended stay with who\ngot them, and monthly support for it goes on without a goal.",
         "operationId": "set",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "An organisation the caller owns, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -21427,8 +21459,18 @@
               }
             }
           },
+          "404": {
+            "description": "`organisation_not_found`: the caller owns no such organisation, or it\nhas no voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "`not_started`: the caller has made no statement. `goal_open`: another goal is open, end it first. `goal_ended`: this one ended, set a new one. `goal_words_removed`: a moderator's decision removed these words. `cannot_receive`: the caller cannot receive money now, so they set no new goal.",
+            "description": "`not_started`: nobody has made the statement. `goal_open`: another goal is open, end it first. `goal_ended`: this one ended, set a new one. `goal_words_removed`: a moderator's decision removed these words. `cannot_receive`: no money can arrive now, so there is no new goal.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21496,19 +21538,19 @@
         "x-whitespace-limit-class": "profile_write"
       }
     },
-    "/payments/goals/{account}": {
+    "/payments/goals/{recipient}": {
       "get": {
         "tags": [
           "payments"
         ],
-        "summary": "Read what an account raises.",
+        "summary": "Read what a person, an organisation or a project raises.",
         "description": "As of the start of the day in UTC, and in steps. It does not say how many\npeople gave, or who. With few of them a step tells roughly how much came\nin about a week before, and somebody who gives small sums can work out a\nlone gift to the cent.",
         "operationId": "read_shown",
         "parameters": [
           {
-            "name": "account",
+            "name": "recipient",
             "in": "path",
-            "description": "The account id, 32 lowercase hex digits.",
+            "description": "The account or the project, 32 lowercase hex digits.",
             "required": true,
             "schema": {
               "type": "string"
@@ -21517,7 +21559,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The goal and the total, as far as the account shows them.",
+            "description": "The goal and the total, as far as others see them.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21547,7 +21589,7 @@
             }
           },
           "404": {
-            "description": "`nothing_shown`: the account shows neither, there is no such account, or it can receive no money now. The hub does not say which.",
+            "description": "`nothing_shown`: others see neither, there is no such recipient, or it can receive no money now. The hub does not say which.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22841,6 +22883,280 @@
           }
         },
         "x-whitespace-limit-class": "cost_read"
+      }
+    },
+    "/payments/projects/{id}/goal": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Read what a project raises.",
+        "description": "Its members read it, and of the organisations in it the owners of the one\nthat owns the project. Whoever left it does not.",
+        "operationId": "read_of_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "An organisation the caller owns, which owns the project, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The goal and the total.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Raising"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project_not_found`: the caller is in no such project.\n`organisation_not_found`: they own no organisation that the query names,\non a route that takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider, or, for the split, is not\nopen for support to projects.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "payments"
+        ],
+        "summary": "Set, change or end the goal of a project, and choose what others see.",
+        "description": "Its owner does. The goal stays with the project when it gets another owner.\nOtherwise as `PUT /payments/goal`.",
+        "operationId": "set_of_project",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The project, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "An organisation the caller owns, which owns the project, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RaisingInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Raising"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`not_the_owner`: only the project's owner does.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`project_not_found`: the caller is in no such project.\n`organisation_not_found`: they own no organisation that the query names,\non a route that takes one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`goal_open`: another goal is open, end it first. `goal_ended`: this one ended, set a new one. `cannot_receive`: the project takes no money now, so it gets no new goal.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`amount_too_small`. `goal_words_invalid`: the words break a rule of a description, or there are none.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `profile_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`payments_off`: the hub has no payment provider, or the goal is a new one and the hub is not open for goals.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "profile_write"
       }
     },
     "/payments/projects/{id}/received": {
@@ -46362,14 +46678,14 @@
           },
           "removed": {
             "type": "boolean",
-            "description": "Whether a moderator's decision removed the words. Others do not see\nthe goal until it has other words."
+            "description": "Whether a moderator's decision removed the words. Others do not see\nthe goal until it has other words. Always `false` for an organisation\nand a project, whose page a decision removes as a whole."
           },
           "words": {
             "type": [
               "string",
               "null"
             ],
-            "description": "What it is for. `null` once the profile is deleted."
+            "description": "What it is for. `null` once the profile or the page is deleted."
           }
         }
       },
@@ -46971,6 +47287,10 @@
           "fund": {
             "$ref": "#/components/schemas/FundRecord",
             "description": "What the owner says of the project's fund, which stands beside the\nsplit of its money. Absent when they said nothing."
+          },
+          "goal": {
+            "type": "string",
+            "description": "What the page collects money for, if others may see it."
           },
           "legal_notice": {
             "oneOf": [
@@ -48769,7 +49089,7 @@
       },
       "Raising": {
         "type": "object",
-        "description": "What an account raises, as only its owner reads it.",
+        "description": "What somebody raises, to the cent: for the person, for the owners of the\norganisation, or for the members of the project.",
         "required": [
           "goals_open",
           "total"
@@ -48788,7 +49108,7 @@
           },
           "goals_open": {
             "type": "boolean",
-            "description": "Whether the hub is open for goals. If not, the owner sets no new one\nand nobody else sees the open one."
+            "description": "Whether the hub is open for goals. If not, nobody sets a new one, and\nnobody else sees the open one."
           },
           "shown": {
             "oneOf": [
@@ -48804,14 +49124,14 @@
           "total": {
             "type": "integer",
             "format": "int64",
-            "description": "Everything people gave that arrived, less what went back, in euro\ncents. Shares of a project's money are not in it."
+            "description": "Everything people gave that arrived, less what went back, in euro\ncents. The shares of its members are in that of a project alone."
           },
           "total_public": {
             "type": [
               "boolean",
               "null"
             ],
-            "description": "Whether others see the total. `null`, and then they do not, until the\nowner first says so with `PUT /payments/goal`."
+            "description": "Whether others see the total. `null`, and then they do not, until an\nowner first says so."
           }
         }
       },
@@ -50167,7 +50487,7 @@
       },
       "ShownRaising": {
         "type": "object",
-        "description": "What everybody reads of what an account raises.",
+        "description": "What everybody reads of what somebody raises.",
         "properties": {
           "goal": {
             "oneOf": [
@@ -51167,7 +51487,7 @@
               "string",
               "null"
             ],
-            "description": "The recipient's open goal to give towards, from\n`GET /payments/goals/{account}`. The payment is counted for it, and\ngoes to the recipient like any other, whether or not it is reached."
+            "description": "The recipient's open goal to give towards, from\n`GET /payments/goals/{recipient}`. The payment is counted for it, and\ngoes to the recipient like any other, whether or not it is reached."
           },
           "id": {
             "type": "string",

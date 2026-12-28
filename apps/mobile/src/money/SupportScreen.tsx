@@ -68,7 +68,7 @@ export function SupportLink({
   );
 }
 
-/** Who gets a gift. Only a person has a goal. */
+/** Who gets a gift. The platform has no goal. */
 type Kind = "person" | "organisation" | "project" | "platform";
 /** The platform has the app's own name for it, so none here. */
 type Payee = { readonly to: Receiver; readonly name: string | null; readonly kind: Kind };
@@ -120,10 +120,11 @@ export function SupportScreen({
     if (payee.value === null) return NOTHING;
     const { to } = payee.value;
     const account = accountOf(to);
+    const raiser = "project" in to ? to.project : account;
     const [terms, legal, raised] = await Promise.all([
       "project" in to ? readDivided(api, to.project) : api.money.readTerms(account),
       readLegalText("support", language),
-      kind === "person" && account !== null ? api.money.readRaised(account) : NOTHING,
+      raiser !== null ? api.money.readRaised(raiser) : NOTHING,
     ]);
     if (!terms.ok) return terms;
     if (legal.kind === "error") return { ok: false as const, problem: legal.problem };

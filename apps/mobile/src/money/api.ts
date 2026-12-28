@@ -80,7 +80,7 @@ export type ReceivedYear = components["schemas"]["ReceivedYear"];
 /** What the hub says of a support this account gives each month. */
 export type MonthlySupport = components["schemas"]["MonthlyView"];
 
-/** What an account raises, as its owner reads it, and as everybody does. */
+/** What somebody raises, as those read it whose money it is, and as everybody does. */
 export type Raising = components["schemas"]["Raising"];
 export type Raised = components["schemas"]["ShownRaising"];
 
@@ -95,8 +95,16 @@ type Device = {
   readonly saveFile?: ((file: ExportFile) => Promise<unknown>) | undefined;
 };
 
+/** What this account, an organisation that it owns or a project collects money for, and how much came. */
+export interface RaisingApi {
+  /** To the cent, for those who read the money itself. */
+  readRaising(): Promise<Outcome<Raising>>;
+  /** Sets, changes or ends the goal, and says what others see. A repeat changes nothing. */
+  raise(wish: components["schemas"]["RaisingInput"]): Promise<Outcome<Raising>>;
+}
+
 /** The money that one payee gets: this account, or an organisation that it owns. */
-export interface ReceivingApi {
+export interface ReceivingApi extends RaisingApi {
   readReceiving(): Promise<Outcome<Receiving>>;
   /**
    * States what the form says, once, and answers the provider's page to open.
@@ -113,6 +121,8 @@ export interface ReceivingApi {
 
 /** How the money of a project is divided, and what its fund is for. */
 export interface SplitApi {
+  /** What a project raises, for its members. Its owner alone changes it. */
+  raisingOf(project: string): RaisingApi;
   readSplit(project: string): Promise<Outcome<ProjectSplit>>;
   /** Says what the project's fund is for, by its owner, in place of what `replaces` says. */
   sayPurpose(project: string, purpose: string, replaces: string): Promise<Outcome<FundRecord>>;
@@ -177,11 +187,8 @@ export interface MoneyApi extends Device, ReceivingApi, SplitApi {
   readAgreed(id: string): Promise<Outcome<LegalText>>;
   /** Agrees to the version `terms` for the months to come, and answers how the support stands then. */
   agreeMonthly(id: string, terms: string): Promise<Outcome<MonthlySupport>>;
-  readRaising(): Promise<Outcome<Raising>>;
-  /** Sets, changes or ends the own goal, and says what others see. A repeat changes nothing. */
-  raise(wish: components["schemas"]["RaisingInput"]): Promise<Outcome<Raising>>;
-  /** What everybody reads of what `account` raises, or `null` if that is nothing. Unsigned. */
-  readRaised(account: string): Promise<Outcome<Raised | null>>;
+  /** What everybody reads of what `of`, an account or a project, raises, or `null` if that is nothing. Unsigned. */
+  readRaised(of: string): Promise<Outcome<Raised | null>>;
   /** Who supports `of`, an account or a project, and lets everybody know, by id. Nobody where the hub shows no list. Unsigned. */
   readSupporters(of: string, cursor: string | null): Promise<Outcome<Page<Supporter>>>;
   /** Lets everybody read who supports `of`, which this account is or owns, or nobody. A repeat changes nothing. */
@@ -258,12 +265,36 @@ function termsOf(
   return { ok: true, value: can_receive ? terms : null };
 }
 
+/** What a hub answers about the goal and the total behind the two requests. */
+function raisingApi(
+  read: () => Promise<ApiFailure | { ok: true; data: Raising }>,
+  set: (
+    body: components["schemas"]["RaisingInput"],
+  ) => Promise<ApiFailure | { ok: true; data: Raising }>,
+): RaisingApi {
+  return {
+    readRaising: async () => answered(await read()),
+    raise: async (wish) => {
+      const answer = answered(await set(wish));
+      const { problem } = answer.ok ? { problem: null } : answer;
+      // The words for this code are those for a giver.
+      return problem?.kind === "payment" && problem.code === "cannot_receive"
+        ? failed({ kind: "payment", code: "no_goal" })
+        : answer;
+    },
+  };
+}
+
 const after = (cursor: string | null) => (cursor === null ? {} : { query: { cursor } });
 
 /** What `organisation` gets, or without one the account that signs. */
 function receivingApi(hub: ApiClient, organisation?: string): ReceivingApi {
   const query = organisation === undefined ? {} : { organisation };
   return {
+    ...raisingApi(
+      () => hub.get("/payments/goal", { query }),
+      (body) => hub.put("/payments/goal", { query, body }),
+    ),
     readReceiving: async () => {
       const answer = await hub.get("/payments/onboarding", { query });
       if (answer.ok) {
@@ -312,6 +343,11 @@ function receivingApi(hub: ApiClient, organisation?: string): ReceivingApi {
 function splitApi(hub: ApiClient, organisation?: string): SplitApi {
   const query = organisation === undefined ? {} : { organisation };
   return {
+    raisingOf: (id) =>
+      raisingApi(
+        () => hub.get("/payments/projects/{id}/goal", { path: { id }, query }),
+        (body) => hub.put("/payments/projects/{id}/goal", { path: { id }, query, body }),
+      ),
     readSplit: async (id) =>
       answered(await hub.get("/payments/projects/{id}/split", { path: { id }, query })),
     declareSplit: async (id, body) =>
@@ -434,17 +470,8 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
       answered(await hub.get("/payments/monthly/{id}/terms", { path: { id } })),
     agreeMonthly: async (id, terms) =>
       answered(await hub.put("/payments/monthly/{id}/terms", { path: { id }, body: { terms } })),
-    readRaising: async () => answered(await hub.get("/payments/goal")),
-    raise: async (wish) => {
-      const answer = await hub.put("/payments/goal", { body: wish });
-      if (answer.ok) return { ok: true, value: answer.data };
-      const problem = problemOf(answer.error, "payment");
-      // The words for this code are those for a giver.
-      const unable = problem.kind === "payment" && problem.code === "cannot_receive";
-      return failed(unable ? { kind: "payment", code: "no_goal" } : problem);
-    },
-    readRaised: async (account) => {
-      const answer = await hub.get("/payments/goals/{account}", { path: { account } });
+    readRaised: async (recipient) => {
+      const answer = await hub.get("/payments/goals/{recipient}", { path: { recipient } });
       return !answer.ok && showsNothing(answer) ? { ok: true, value: null } : answered(answer);
     },
     readSupporters: async (recipient, cursor) => {

@@ -39,6 +39,8 @@ async function open(role: "owner" | "contributor", ...splits: ProjectSplit[]) {
       ],
     ]),
   });
+  const raising = { goal: null, goals_open: true, total: 0, total_public: null, shown: null };
+  memory.queue("readRaising", answer(raising));
   memory.queue("readSplit", ...splits.map(answer));
   await renderScreens(memory.api, {
     index: () => <SharesScreen api={memory.api} project={ID} />,

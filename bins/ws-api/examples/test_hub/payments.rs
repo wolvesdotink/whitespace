@@ -141,7 +141,7 @@ impl Provider {
                 provider: double.clone(),
                 rates: Arc::new(ws_costs::StoredRate),
                 projects: Arc::new(ws_projects::MemberRecords),
-                goal_words: Arc::new(ws_profiles::ProfileRecords::new(ws_moderation::Cases)),
+                goal_words: ws_app::payments::goal_words(),
                 onboarding_page: format!("{app}/from-provider/receiving"),
                 support_page: format!("{app}/from-provider/support"),
                 giver_cap: 25_000,

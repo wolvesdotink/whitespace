@@ -11,6 +11,7 @@ import { MEMBER_WORDS } from "../members/MemberScreen";
 import { VOICES_OFFERED } from "../members/offered";
 import { PublicPage } from "../members/PublicPage";
 import { Section } from "../members/Section";
+import { RaisedPanel } from "../money/Raised";
 import { supportOrganisationHref } from "../money/routes";
 import { SupportersLink } from "../money/Supporters";
 import { SupportLink } from "../money/SupportScreen";
@@ -59,6 +60,7 @@ export function PublicPageScreen({ api, id }: { api: AccountApi; id: string }) {
             <ReplacedMainKey api={api} id={id} page={{ name, website }} onAgreed={refresh} />
           )}
           <SupportLink api={api} of={id} href={supportOrganisationHref(id)} />
+          <RaisedPanel api={api} account={id} />
           <SupportersLink api={api} account={id} />
           <WebsiteMark website={website} verifiedAt={verifiedAt} />
           <Panel testID="organisation-notice">

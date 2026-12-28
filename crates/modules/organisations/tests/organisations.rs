@@ -283,6 +283,7 @@ async fn the_export_holds_the_memberships(pool: PgPool) {
         "hidden": true,
         "website": null,
         "legal_notice": null,
+        "goal": null,
     });
     assert_eq!(records[0]["data"], data);
 }

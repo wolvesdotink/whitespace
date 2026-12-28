@@ -1027,7 +1027,7 @@ const entries = [
   { ...row, id: "01", words: "Two brushes" },
   { ...row, id: "02", words: null },
 ];
-const funded = { ...words, fund: { purpose: "Paint", entries } };
+const funded = { ...words, goal: "A press.", fund: { purpose: "Paint", entries } };
 const withholds = /^Removing hides the page at once .+ It suspends nobody and closes no account/;
 test.each<[string, OrganisationRead, PageWords | null, RegExp, boolean]>([
   ["with the reported words", organisation("shown", { ...words }), null, withholds, false],
@@ -1051,8 +1051,9 @@ test.each<[string, OrganisationRead, PageWords | null, RegExp, boolean]>([
   expect(unseenOf(t, content) !== null).toBe(unseen);
 });
 
-test("a moderator reads what a project says of its fund, without what was taken back", () => {
+test("a moderator reads what a project says of its goal and its fund, without what was taken back", () => {
   expect(pageRows("project", funded).slice(2)).toEqual([
+    ["case.profile_goal", "A press."],
     ["case.project_fund", "Paint"],
     ["case.project_spent", "2026-05-31: Two brushes"],
   ]);

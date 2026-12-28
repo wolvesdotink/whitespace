@@ -6,8 +6,8 @@ use std::collections::hash_map::Entry;
 
 use sqlx::PgConnection;
 use ws_core::{
-    ActingRole, ActsFor, FundRecord, HeldPage, LookupError, LookupFuture, PageKind, PageStanding,
-    PageWords, Pages, PublishedPages,
+    ActingRole, ActsFor, FundRecord, HeldPage, LookupError, LookupFuture, PageGoals, PageKind,
+    PageStanding, PageWords, Pages, PublishedPages,
 };
 use ws_protocol::AccountId;
 
@@ -29,6 +29,9 @@ pub(crate) async fn role_of(
         Err(_) => Err(LookupError::Internal("a membership could not be read")),
     }
 }
+
+/// The words of the goals of projects, for the payment service.
+pub const GOALS: PageGoals = PageGoals("projects.projects");
 
 /// The pages of projects, with who acts for the organisations in them.
 pub struct ProjectPages(pub Box<dyn ActsFor>);
@@ -191,8 +194,12 @@ impl Pages for ProjectPages {
     }
 }
 
-fn words((name, description, links): (String, String, Vec<String>), fund: FundRecord) -> PageWords {
+/// The name, the description, the links and the goal that others may see.
+type Said = (String, String, Vec<String>, Option<String>);
+
+fn words((name, description, links, goal): Said, fund: FundRecord) -> PageWords {
     PageWords {
+        goal,
         fund: (fund != FundRecord::default()).then_some(fund),
         name,
         description,
@@ -209,8 +216,10 @@ impl PublishedPages for PlaceRecords {
         project: &'a [u8; 16],
     ) -> LookupFuture<'a, Option<PageWords>> {
         Box::pin(async move {
-            let found: Option<(String, String, Vec<String>)> = sqlx::query_as(
-                "SELECT name, description, links FROM projects.projects
+            let found: Option<Said> = sqlx::query_as(
+                "SELECT name, description, links,
+                        CASE WHEN goal_public AND archived_at IS NULL THEN goal END
+                 FROM projects.projects
                  WHERE id = $1 AND public_at <= now() AND removed_by = '{}' FOR SHARE",
             )
             .bind(&project[..])
@@ -227,20 +236,22 @@ impl PublishedPages for PlaceRecords {
         project: &'a [u8; 16],
     ) -> LookupFuture<'a, Option<HeldPage>> {
         Box::pin(async move {
-            let found: Option<(String, String, Vec<String>, bool, bool)> = sqlx::query_as(
-                "SELECT name, description, links, removed_by <> '{}',
+            type Row = (String, String, Vec<String>, Option<String>, bool, bool);
+            let found: Option<Row> = sqlx::query_as(
+                "SELECT name, description, links,
+                        CASE WHEN goal_public AND archived_at IS NULL THEN goal END, removed_by <> '{}',
                         coalesce(public_at <= now(), FALSE)
                  FROM projects.projects WHERE id = $1",
             )
             .bind(&project[..])
             .fetch_optional(&mut *conn)
             .await?;
-            let Some((name, description, links, removed, is_public)) = found else {
+            let Some((name, description, links, goal, removed, is_public)) = found else {
                 return Ok(None);
             };
             let fund = fund::read(conn, project).await?;
             Ok(Some(HeldPage {
-                words: words((name, description, links), fund),
+                words: words((name, description, links, goal), fund),
                 standing: match (removed, is_public) {
                     (true, _) => PageStanding::Withheld,
                     (false, true) => PageStanding::Shown,

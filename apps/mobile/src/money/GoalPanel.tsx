@@ -9,27 +9,37 @@ import { newCreationKey } from "../members/CreateScreen";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { checkBio } from "../profile/rules";
-import type { AccountApi } from "../session/controller";
 import type { Problem } from "../session/problems";
 import { centsOf, euros } from "./amount";
-import type { MoneyApi, Raising } from "./api";
+import type { Raising, RaisingApi } from "./api";
 import { RaisedView } from "./Raised";
 import { useRead } from "./useRead";
 
 /** The smallest goal the hub takes, in euro cents. */
 const SMALLEST = 10_000;
 
-type Wish = Parameters<MoneyApi["raise"]>[0];
+type Wish = Parameters<RaisingApi["raise"]>[0];
+
+type Props = {
+  api: RaisingApi;
+  /** Whose money it is. */
+  of: "person" | "organisation" | "project";
+  /** Whether they can receive money now. */
+  able: boolean;
+  /** Whether the reader sets the goal. The other members of a project read it. */
+  isOwner?: boolean;
+};
 
 /**
- * What a person collects money for, and what others see of it and of the
- * total. Who cannot receive money now (`able`) can still change or end a goal
- * and take back a yes to the total, and so can people on a hub that is not open
- * for goals.
+ * What a person, an organisation or a project collects money for, and what
+ * others see of it and of the total. Who cannot receive money now can still
+ * change or end a goal and take back a yes to the total, and so can people on a
+ * hub that is not open for goals.
  */
-export function GoalPanel({ api, able }: { api: AccountApi; able: boolean }) {
+export function GoalPanel(props: Props) {
+  const { api, of, able, isOwner = true } = props;
   const intl = useIntl();
-  const [answer, again] = useRead(api.money.readRaising);
+  const [answer, again] = useRead(api.readRaising);
   if (answer === null) return null;
   if (!answer.ok) {
     const action = {
@@ -42,17 +52,20 @@ export function GoalPanel({ api, able }: { api: AccountApi; able: boolean }) {
       </Panel>
     );
   }
-  return <Raise {...{ api, able, again }} raising={answer.value} />;
+  const { goal, total } = answer.value;
+  // A project that nobody can give to yet has nothing to say here.
+  if (of === "project" && !goal && total === 0 && !(isOwner && able)) return null;
+  return <Raise {...{ api, of, able, isOwner, again }} raising={answer.value} />;
 }
 
 function Raise({
   api,
+  of: whose,
   able,
+  isOwner,
   raising,
   again,
-}: {
-  api: AccountApi;
-  able: boolean;
+}: Required<Props> & {
   raising: Raising;
   again: () => Promise<unknown>;
 }) {
@@ -85,7 +98,7 @@ function Raise({
   ) => {
     setAsking(true);
     setProblem(null);
-    const now = await api.money.readRaising();
+    const now = await api.readRaising();
     const wish = now.ok ? change(now.value) : null;
     if (wish === "changed") {
       await again();
@@ -94,7 +107,7 @@ function Raise({
     }
     const saved =
       now.ok && wish
-        ? await api.money.raise({ total_public: now.value.total_public ?? false, ...wish })
+        ? await api.raise({ total_public: now.value.total_public ?? false, ...wish })
         : now;
     const code = !saved.ok && saved.problem.kind === "payment" ? saved.problem.code : null;
     // On another device it ended, or another one began: the form is about neither.
@@ -112,20 +125,23 @@ function Raise({
   const say = (id: "raised" | "sum", cents: number) =>
     intl.formatMessage(
       { id: `money.goal.${id}` },
-      { raised: euros(intl, cents), amount: euros(intl, goal?.amount ?? 0) },
+      { of: whose, raised: euros(intl, cents), amount: euros(intl, goal?.amount ?? 0) },
     );
+  const own = (
+    id: "title" | "none" | "hidden" | "unable" | "endConfirm" | "sumMeans" | "counts" | "less",
+  ) => intl.formatMessage({ id: `money.goal.${id}` }, { of: whose });
 
   return (
     <>
-      {((able && raising.goals_open) || goal) && (
+      {((isOwner && able && raising.goals_open) || goal) && (
         <Panel gap="lg" testID="goal">
           <View ref={heading} tabIndex={-1}>
             <Text variant="title" level={2}>
-              {intl.formatMessage({ id: "money.goal.title" })}
+              {own("title")}
             </Text>
           </View>
           {goal === null ? (
-            <Text>{intl.formatMessage({ id: "money.goal.none" })}</Text>
+            <Text>{own("none")}</Text>
           ) : (
             <>
               {goal.words != null && <Text>{goal.words}</Text>}
@@ -139,10 +155,8 @@ function Raise({
                   />
                 </>
               )}
-              {!goal.public && <Text>{intl.formatMessage({ id: "money.goal.hidden" })}</Text>}
-              {goal.public && !able && (
-                <Text>{intl.formatMessage({ id: "money.goal.unable" })}</Text>
-              )}
+              {!goal.public && <Text>{own("hidden")}</Text>}
+              {goal.public && !able && <Text>{own("unable")}</Text>}
               {goal.public && able && !raising.goals_open && (
                 <Text>{intl.formatMessage({ id: "money.goal.closed" })}</Text>
               )}
@@ -152,7 +166,7 @@ function Raise({
           {editing ? (
             <GoalForm
               key={goal?.id}
-              {...{ goal, asking }}
+              {...{ goal, asking, whose }}
               onSave={(wish, touched) =>
                 void save("goal", ({ goal }) => {
                   const theirs = goal?.id === wish.id ? goal.words : null;
@@ -171,17 +185,19 @@ function Raise({
               }}
             />
           ) : (
-            <PillButton
-              label={intl.formatMessage({ id: goal ? "money.goal.change" : "money.goal.set" })}
-              disabled={asking || confirming}
-              onPress={() => {
-                setProblem(null);
-                known.current = [goal?.words];
-                setEditing(true);
-              }}
-            />
+            isOwner && (
+              <PillButton
+                label={intl.formatMessage({ id: goal ? "money.goal.change" : "money.goal.set" })}
+                disabled={asking || confirming}
+                onPress={() => {
+                  setProblem(null);
+                  known.current = [goal?.words];
+                  setEditing(true);
+                }}
+              />
+            )
           )}
-          {goal !== null && !editing && !confirming && (
+          {isOwner && goal !== null && !editing && !confirming && (
             <PillButton
               ref={trigger}
               label={intl.formatMessage({ id: "money.goal.end" })}
@@ -191,7 +207,7 @@ function Raise({
           )}
           {confirming && (
             <Confirm
-              question={intl.formatMessage({ id: "money.goal.endConfirm" })}
+              question={own("endConfirm")}
               confirmLabel={intl.formatMessage({ id: "money.goal.end" })}
               cancelLabel={intl.formatMessage({ id: "common.back" })}
               onConfirm={() =>
@@ -211,31 +227,33 @@ function Raise({
           {intl.formatMessage({ id: "money.goal.sumTitle" })}
         </Text>
         <Text>{say("sum", raising.total)}</Text>
-        <Choices
-          testID="total"
-          question={intl.formatMessage({ id: "money.goal.sumQuestion" })}
-          description={[intl.formatMessage({ id: "money.goal.sumMeans" })]}
-        >
-          {[true, false].map((shown) => (
-            <PillButton
-              key={`${shown}`}
-              label={intl.formatMessage({ id: shown ? "money.yes" : "money.no" })}
-              variant={raising.total_public === shown ? "primary" : "outline"}
-              active={raising.total_public === shown}
-              disabled={asking}
-              onPress={() =>
-                void save("total", ({ goal }) => ({
-                  goal: goal ? { id: goal.id, amount: goal.amount, public: goal.public } : null,
-                  total_public: shown,
-                }))
-              }
-            />
-          ))}
-        </Choices>
+        {isOwner && (
+          <Choices
+            testID="total"
+            question={intl.formatMessage({ id: "money.goal.sumQuestion" })}
+            description={[own("sumMeans")]}
+          >
+            {[true, false].map((shown) => (
+              <PillButton
+                key={`${shown}`}
+                label={intl.formatMessage({ id: shown ? "money.yes" : "money.no" })}
+                variant={raising.total_public === shown ? "primary" : "outline"}
+                active={raising.total_public === shown}
+                disabled={asking}
+                onPress={() =>
+                  void save("total", ({ goal }) => ({
+                    goal: goal ? { id: goal.id, amount: goal.amount, public: goal.public } : null,
+                    total_public: shown,
+                  }))
+                }
+              />
+            ))}
+          </Choices>
+        )}
         {notice("total")}
         {(["counts", "less"] as const).map((id) => (
           <Text key={id} variant="caption" tone="muted">
-            {intl.formatMessage({ id: `money.goal.${id}` })}
+            {own(id)}
           </Text>
         ))}
       </Panel>
@@ -247,11 +265,13 @@ function Raise({
 /** Sets a goal, or changes the words of `goal` and whether others see it. */
 function GoalForm({
   goal,
+  whose,
   asking,
   onSave,
   onCancel,
 }: {
   goal: Raising["goal"] | null;
+  whose: Props["of"];
   asking: boolean;
   /** `touched`: the person changed whether others see it. */
   onSave: (goal: NonNullable<Wish["goal"]>, touched: boolean) => void;
@@ -274,7 +294,7 @@ function GoalForm({
   const least = { amount: euros(intl, SMALLEST) };
   return (
     <>
-      {!goal && <Text>{intl.formatMessage({ id: "money.goal.less" })}</Text>}
+      {!goal && <Text>{intl.formatMessage({ id: "money.goal.less" }, { of: whose })}</Text>}
       {!goal && (
         <TextField
           testID="goal-amount"
@@ -302,12 +322,14 @@ function GoalForm({
         disabled={asking}
       />
       <Checkbox
-        label={intl.formatMessage({ id: "money.goal.public" })}
+        label={intl.formatMessage({ id: "money.goal.public" }, { of: whose })}
         checked={shown}
         onChange={(on) => setChosen(on === before ? null : on)}
         disabled={asking}
       />
-      {shown && !goal?.public && <Text>{intl.formatMessage({ id: "money.goal.means" })}</Text>}
+      {shown && !goal?.public && (
+        <Text>{intl.formatMessage({ id: "money.goal.means" }, { of: whose })}</Text>
+      )}
       <PillButton
         variant="primary"
         label={intl.formatMessage({ id: "money.goal.save" })}

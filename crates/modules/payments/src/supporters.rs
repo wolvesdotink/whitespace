@@ -25,7 +25,8 @@ use crate::recipients::{open_to, owned_by};
 use crate::store::{clock, seconds};
 use crate::{PaymentService, Recipient, SupportKind};
 
-const NOT_A_RECIPIENT: &str = "An account or a project is 32 lowercase hex digits.";
+/// What the hub says of a path that names no recipient.
+pub(crate) const NOT_A_RECIPIENT: &str = "An account or a project is 32 lowercase hex digits.";
 
 pub(crate) fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::default()

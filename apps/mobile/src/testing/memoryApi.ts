@@ -819,6 +819,7 @@ export function memoryApi(
       // A test queues what the hub answers, about the one or the other.
       receivingOf: () => api.money,
       splitOf: () => api.money,
+      raisingOf: () => api.money,
       receivedBy: () => async () =>
         (await queued<Page<ReceivedPayment>>("receivedBy")) ?? { ok: true, value: page([], null) },
       readReceiving: async () =>
