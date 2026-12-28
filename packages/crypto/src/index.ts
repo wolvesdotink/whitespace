@@ -224,6 +224,7 @@ export {
   type Voice,
 } from "./publish.ts";
 export {
+  type CandidateRead,
   type CaseCommentRead,
   type CasePostRead,
   type CaseStoryRead,

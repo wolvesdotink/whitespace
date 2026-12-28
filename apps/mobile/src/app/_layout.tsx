@@ -422,6 +422,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "places.title" }) }}
         />
         <Stack.Screen
+          name="collection/[id]"
+          options={{ title: intl.formatMessage({ id: "collections.one" }) }}
+        />
+        <Stack.Screen
           name="topic/[topic]"
           options={{ title: intl.formatMessage({ id: "topic.title" }) }}
         />
@@ -448,6 +452,10 @@ function Routes({
         <Stack.Screen
           name="organisation-blocks/[organisation]"
           options={{ title: intl.formatMessage({ id: "block.listTitle" }) }}
+        />
+        <Stack.Screen
+          name="organisation-collections/[organisation]"
+          options={{ title: intl.formatMessage({ id: "collections.voice.title" }) }}
         />
         <Stack.Screen
           name="organisation-decisions/[organisation]"
@@ -727,6 +735,10 @@ function Routes({
         <Stack.Screen
           name="who-can-see"
           options={{ title: intl.formatMessage({ id: "readers.title" }) }}
+        />
+        <Stack.Screen
+          name="in-collections"
+          options={{ title: intl.formatMessage({ id: "collections.mine.title" }) }}
         />
         <Stack.Screen
           name="kept-stories"

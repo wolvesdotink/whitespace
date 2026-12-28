@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { requestsPath } from "../collaborations/routes";
+import { organisationCollectionsHref } from "../collections/routes";
 import type { FocusTarget } from "../components/focus";
 import { focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
@@ -234,6 +235,10 @@ export function VoicePart({
         {can && manages && <Text tone="muted">{say("voice.missing")}</Text>}
         <PillButton label={say("voicePosts.title")} {...linkTo(organisationPostsHref(id))} />
         <InboxLink api={api} organisation={id} />
+        <PillButton
+          label={say("collections.voice.title")}
+          {...linkTo(organisationCollectionsHref(id))}
+        />
         <PillButton
           label={say("statements.voice.title")}
           {...linkTo(organisationDecisionsHref(id))}

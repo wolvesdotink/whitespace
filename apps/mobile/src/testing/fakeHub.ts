@@ -205,6 +205,10 @@ export function fakeHub(
       // Reading posts, profiles and root keys needs no signature.
       case "GET /posts/explore":
         return answer(200, pages.get("explore") ?? EMPTY_PAGE);
+      case "GET /posts/collections":
+        return answer(200, { collections: [] });
+      case "GET /posts/collections/{account}":
+        return answer(404, problem(404, "collection_not_found").body);
       // A search and a topic hold nothing, unless a test queues a page.
       case "GET /posts/by-topic/music":
       case "GET /posts/search":

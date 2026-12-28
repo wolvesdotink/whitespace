@@ -610,7 +610,6 @@ The tests here use stand-ins for the verifier, the key directory, the follow gra
 ## Not here yet
 
 - Places in explore, and a filter by topic in the search.
-- The collections in the apps: no screen opens these routes yet.
 - An account's choice to stay out of explore: needs an owner decision on how to present the opt-out.
 - Stories in explore.
 - Alt texts and the titles of recordings in the search.

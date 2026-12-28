@@ -1,6 +1,6 @@
 # 0012: Explore, collections and places
 
-Status: proposed, 2026-12-24. Built so far, by the table of section 5: steps 1 to 4. We build what it recommends, and the owner confirms the questions of section 7 later.
+Status: proposed, 2026-12-24. Built so far, by the table of section 5: steps 1 to 7. We build what it recommends, and the owner confirms the questions of section 7 later.
 
 The [plan](../PLAN.md) says that Explore "mixes editorial collections, topic and place browsing, and a random sample". The sample and the topics are built. This is about the other two.
 
@@ -10,7 +10,7 @@ Marks: **[code]** read in this repository on 2026-12-24, **[law]** read in a pub
 
 **A collection** is a short list of public posts with a title and a sentence, chosen and ordered by staff with a role of its own, for 30 days at most. Its authors are told and can leave with one tap. It holds no advertising.
 
-**A place** is a country, a region or a town of a fixed list that ships with the hub. An author can say that a post is about it. Nothing suggests one, and taking it off leaves no trace in the hub's tables. The list holds no region or town with fewer than 100,000 people.
+**A place** is a country, a region or a town of a fixed list that ships with the hub. An author can say that a post is about it. Nothing suggests one, and taking it off leaves no trace in the hub's tables. The list holds no region or town with fewer than 100,000 people, except Nicosia, the capital of Cyprus.
 
 Both are the same for every reader. The sample of recent posts stays as it is and asks for neither.
 
@@ -24,7 +24,7 @@ Both are the same for every reader. The sample of recent posts stays as it is an
 | The first publication request is kept with its body until the post is deleted, so the first topic stays there and in the export after a change **[code]** | An area is personal data, so it must not be in that request. It has a request of its own, which the hub does not keep |
 | An ordering function gets an `OrderingInput` with public attributes, follows and a seed (plan) | The order of a collection is none of these. It is a stored position, as the drawn sample is, under a rule with a name of its own. The plan gets a sentence |
 | The staff log never holds content (plan) | It names the collection and the post by id. Titles and sentences are not in it |
-| The admin app sends only signed requests, with listed exceptions (`AGENTS.md`) | The curator's reads are signed staff routes, so the list of exceptions stays as it is |
+| The admin app sends only signed requests, with listed exceptions (`AGENTS.md`) | The curator's reads are signed staff routes. To verify a post, the app also reads the root key of its author unsigned, as for a reported one, so the list of exceptions names that read for a curator's post too |
 | The posts README lists "an account's choice to stay out of explore" as open | This decides it for collections only, not for the sample |
 
 ## 2. Collections
@@ -86,9 +86,9 @@ Nobody is told when a curator takes a post out or a collection ends. Rejected: a
 
 | Kind | Which | Entries |
 |---|---|---|
-| Country | Every country | about 250 **[?]** |
-| Region | The first level of division, from 100,000 people, in 32 European countries: the EU, the EEA, Switzerland and the United Kingdom | about 370 **[data]** |
-| Town | From 100,000 people, in the same 32 countries | about 550 **[data]** |
+| Country | Every country and territory with an ISO code | 250 |
+| Region | The first level of division, from 100,000 people, in 32 European countries: the EU, the EEA, Switzerland and the United Kingdom | 372 |
+| Town | From 100,000 people in the town or in the municipality of its name, in the same 32 countries. Nicosia is in as a capital, although its municipality alone has fewer | 516 |
 
 A town that is its own region, such as Berlin or Wien, stands once, as a region.
 
@@ -185,7 +185,7 @@ The plan (role table, Explore, the sentence about `OrderingInput`), the staff pr
 2. **Are authors told and can leave, or asked first?** Recommendation: told. If the lawyer says otherwise, step 4 becomes a question to the author.
 3. **Is advertising kept out of collections, although it is labelled?** Recommendation: yes.
 4. **Are the limits right:** 6 at once, 20 posts, one for each account, 30 days? Recommendation: start so. They are constants.
-5. **Is 100,000 people the smallest place?** Recommendation: yes. A lower limit can follow, a higher one takes places off posts.
+5. **Is 100,000 people the smallest place?** Recommendation: yes. A lower limit can follow, a higher one takes places off posts. It holds for regions and towns, Nicosia apart, and not for countries: the list has the Pitcairn Islands, Tokelau, Niue and Vatican City, where a place can point at a person, and territories where nobody lives for good, such as Bouvet Island.
 6. **Europe in detail and the rest of the world by country at first?** Recommendation: yes.
 7. **No place on stories and on pages?** Recommendation: yes, for the reasons in section 3.
 8. **May the app say which places have posts?** Recommendation: yes, as yes or no.

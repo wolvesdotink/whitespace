@@ -1,6 +1,7 @@
 import { Checkbox, Notice, Panel, PillButton, Text } from "@whitespace/ui";
 import { useCallback, useState } from "react";
 import { useIntl } from "react-intl";
+import { PostCollections } from "../collections/OwnCollections";
 import { ActionScreen } from "../components/ActionScreen";
 import { isolate } from "../i18n/isolate";
 import { ChangeNotice, useChange, useEntered } from "../members/useChange";
@@ -184,6 +185,7 @@ function PlacesForm({
           if (stands.ok) setTopic(stands.value.post.topic ?? null);
         }}
       />
+      <PostCollections api={api} post={post.id} />
     </ActionScreen>
   );
 }

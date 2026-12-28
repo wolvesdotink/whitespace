@@ -116,7 +116,7 @@ interface CaseImages {
  * a sound, work until then. Both ask the hub for what `ofCase` names, if
  * given, and else the providers.
  */
-function readContent<T>(
+export function readContent<T>(
   hub: Hub,
   read: (tools: Tools) => Promise<T>,
   land: (answer: T, open: Open, load: LoadObject) => void,

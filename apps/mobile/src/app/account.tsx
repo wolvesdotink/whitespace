@@ -6,6 +6,7 @@ import { useIntl } from "react-intl";
 import { ReadersPanel } from "../account/Readers";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { REQUESTS_PATH } from "../collaborations/routes";
+import { CollectionsPanel } from "../collections/OwnCollections";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
@@ -249,6 +250,7 @@ function SignedInDevice({
         </Panel>
       )}
       <ReadersPanel disabled={busy} />
+      <CollectionsPanel disabled={busy} />
       <KeptStoriesPanel disabled={busy} />
       <PhotoComputerPanel disabled={busy} />
       {nodeAccounts.length > 0 && (

@@ -77,7 +77,7 @@ A receipt for support holds this text as the name of who took the payment. The t
 
 - Who runs the server: name, legal form, address, who represents it, register and number, VAT id where there is one.
 - An email address and a second fast way to reach the operator.
-- Who answers for editorial content, where the law asks for a person.
+- Who answers for editorial content, where the law asks for a person. The collections in Explore may be such content: the operator's staff choose the posts, order them and write a title. So the text names a person before the first collection opens, unless the lawyer says that it need not.
 
 ## Privacy statement
 
@@ -113,6 +113,10 @@ A receipt for support holds this text as the name of who took the payment. The t
   - Posts, profiles, stories and the public pages of organisations are not reviewed before they show. A moderator looks at them after a report and decides.
   - A removed post, comment, story, profile or public page of an organisation comes with a statement of reasons, in the app. For the page of an organisation every owner reads it.
   - The hub cannot take a private message back. After a report a moderator can warn whoever sent it. The person reads the messages at fault and the reasons, and that a report started it.
+- **How the app orders what it shows.** Article 27 of the Digital Services Act asks for the main parameters of a recommender system in the terms. The app says the same beside each list. In Explore everyone sees the same, and neither likes nor views nor what a person did before play a part:
+  - The sample draws posts of the last 24 hours at random, equally from every topic and at most three of each account. While there are few, it draws from the newest of any age.
+  - The operator's staff choose the posts of a collection by hand, and their order. A collection runs for 30 days at most, nobody can pay for a place in it, and it takes no post that is marked as advertising.
+- **That staff can choose a public post for a collection** and show it under a title of theirs. The author is told as it happens, and can take the post out or keep all of theirs out, in the app.
 - **How a complaint works.** The person affected, and the person who reported, can contest a decision in the app, free of charge. Whoever reported without an account does so with the code of the report, at `/report-content`. A person decides, not a model. The code sets no last day for it. The law may ask for at least six months, so the terms must not promise less.
 - **What happens to an account that breaks the terms.** The code holds two measures for what a person publishes, and the terms must name both, the numbers below and when each comes. For each, what the person sent before a measure is no breach after it: only content sent after the removal, the warning or the suspension it rests on can lead to the next one. In what follows a warning for private messages counts as a removal does.
   - A suspension for 1 to 184 days for illegal content, after an earlier removal of illegal content that stands, or after two earlier removals that count as in the next point.
@@ -161,6 +165,7 @@ A receipt for support holds this text as the name of who took the payment. The t
 9. Somebody who lost their keys asks for a copy of an account's data or for its deletion. The hub knows no name and no address of theirs. What proof is enough, may the operator refuse without it, and what do a parent, an heir and an authority have to show? [The guide](deploy.md#when-somebody-who-cannot-sign-in-asks) says what can be checked.
 10. **Is a notice enough when the terms change?** Article 14(2) of the Digital Services Act asks to inform the users of a significant change. The app shows the notice at the next start and does not record who saw or dismissed it. Does a change also need a new consent, a time before it holds, or a record of the notice?
 11. **May the export be silent about a deleted post, comment or story that the hub still keeps for a case?** To the person, the export shows it as deleted, like every other, and leaves out a story that ended and a comment that went with its post. If it showed the content, or said that something is missing, the author would learn that somebody reported them. Is article 15(4) of the GDPR, the rights of others, a sufficient reason, and is it enough that the question before the deletion, the privacy statement and nothing else says that this can happen?
+12. **What follows from collections in Explore?** The operator's staff choose, order and praise posts of others. [Decision 0012](decisions/0012-explore-collections-and-places.md#8-questions-for-the-lawyer) asks whether the operator then answers for these posts as for its own, who must be named, and whether telling the author is enough.
 
 ## Decisions
 

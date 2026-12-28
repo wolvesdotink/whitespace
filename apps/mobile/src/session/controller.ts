@@ -149,6 +149,10 @@ export type ProfileInput = components["schemas"]["ProfileInput"];
 /** The account's own numbers, which only it may see. */
 /** Who can see what an account publishes: `everybody`, or people who are `signed_in`. */
 export type Readers = components["schemas"]["Readers"];
+/** What readers find above the posts of a collection in Explore. */
+export type Collection = components["schemas"]["CollectionView"];
+/** A running collection in Explore with a post of the account, or of an organisation it acts for. */
+export type OwnCollection = components["schemas"]["OwnCollection"];
 export type OwnNumbers = components["schemas"]["CountsView"];
 
 /** A profile as anyone sees it. */
@@ -793,6 +797,10 @@ export interface AccountApi extends BlocksApi {
   readExplore(cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of everybody's posts with the topic, newest first. Unsigned. */
   readTopic(topic: Topic, cursor: string | null): Promise<Outcome<PostsPage>>;
+  /** The running collections in Explore, the same for everyone. Unsigned. */
+  readCollections(): Promise<Outcome<readonly Collection[]>>;
+  /** One collection with all its posts, in the order the team gave them, and no next page. Unsigned. */
+  readCollection(id: string): Promise<Outcome<PostsPage & { readonly meta: Collection }>>;
   /** One page of the following feed, newest first. */
   readFeed(cursor: string | null): Promise<Outcome<PostsPage>>;
   /**
@@ -1172,6 +1180,21 @@ export interface AccountApi extends BlocksApi {
    * in its voice. Doing it twice is safe.
    */
   setTopic(postId: string, topic: Topic | null, organisation?: string): Promise<Outcome<null>>;
+  /**
+   * The collections in Explore that show a post of the account, and whether it
+   * keeps all its posts out of them, or with `organisation` those of the organisation. Signed.
+   */
+  readOwnCollections(
+    organisation?: string,
+  ): Promise<
+    Outcome<{ readonly keptOut: boolean; readonly collections: readonly OwnCollection[] }>
+  >;
+  /** Keeps all posts of the account out of collections, or lets the team choose them again. Doing it twice is safe. */
+  keepAllOut(keptOut: boolean, organisation?: string): Promise<Outcome<null>>;
+  /** Whether the account keeps one of its posts out of collections. Signed. */
+  readKeptOut(postId: string): Promise<Outcome<boolean>>;
+  /** The same as `keepAllOut` for one post. */
+  keepOut(postId: string, keptOut: boolean, organisation?: string): Promise<Outcome<null>>;
   /** Takes somebody's post off a page the account owns or administers. Doing it twice is safe. */
   takeOffPage(postId: string, page: string): Promise<Outcome<null>>;
   /**
@@ -3269,6 +3292,23 @@ export class SessionController {
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
         return verifyOthers(answer.data, null);
       },
+      readCollections: async () => {
+        const answer = await hub.get("/posts/collections");
+        return answer.ok
+          ? { ok: true, value: answer.data.collections }
+          : { ok: false, problem: problemOf(answer.error) };
+      },
+      readCollection: async (id) => {
+        const answer = await hub.get("/posts/collections/{id}", { path: { id } });
+        if (!answer.ok) {
+          const { error } = answer;
+          const gone = error.kind === "problem" && error.is("collection_not_found");
+          return { ok: false, problem: gone ? { kind: "collection_gone" } : problemOf(error) };
+        }
+        const { posts, directory, rule: _, ...meta } = answer.data;
+        const page = await verifyOthers({ posts, directory }, null);
+        return page.ok ? { ok: true, value: { ...page.value, meta } } : page;
+      },
       readFeed: async (cursor) => {
         const answer = await hub.get("/posts/feed", {
           query: cursor === null ? {} : { cursor },
@@ -4086,6 +4126,39 @@ export class SessionController {
           ? { kind: "voice", why: "topic" }
           : problemOf(error, "signed");
         return { ok: false, problem };
+      },
+      readOwnCollections: async (organisation) => {
+        const answer = await hub.get("/posts/collections/mine", {
+          ...(organisation !== undefined && { query: { organisation } }),
+        });
+        if (!answer.ok) return { ok: false, problem: collectionsProblem(answer.error) };
+        const { kept_out, collections } = answer.data;
+        return { ok: true, value: { keptOut: kept_out, collections } };
+      },
+      keepAllOut: async (kept_out, organisation) => {
+        const answer = await hub.put("/posts/collections/mine", {
+          body: { kept_out },
+          ...(organisation !== undefined && { query: { organisation } }),
+        });
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: collectionsProblem(answer.error) };
+      },
+      readKeptOut: async (postId) => {
+        const answer = await hub.get("/posts/{post_id}/collections", { path: { post_id: postId } });
+        return answer.ok
+          ? { ok: true, value: answer.data.kept_out }
+          : { ok: false, problem: collectionsProblem(answer.error) };
+      },
+      keepOut: async (postId, kept_out, organisation) => {
+        const answer = await hub.put("/posts/{post_id}/collections", {
+          path: { post_id: postId },
+          body: { kept_out },
+          ...(organisation !== undefined && { query: { organisation } }),
+        });
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: collectionsProblem(answer.error) };
       },
       takeOffPage: async (postId, page) => {
         const answer = await hub.delete("/posts/{post_id}/pages/{page}", {
@@ -4924,6 +4997,10 @@ const askedFor = (organisation: string | undefined) =>
 /** Whether the account may not act for the organisation that the request named, or no longer. */
 const lostRole = (error: ApiError) =>
   error.kind === "problem" && error.is("organisation_not_found");
+
+/** Why the hub took no word of an author about the collections in Explore. */
+const collectionsProblem = (error: ApiError): Problem =>
+  lostRole(error) ? { kind: "voice", why: "collections" } : problemOf(error, "signed");
 
 /** The account reads or contests the decisions about an organisation no more. */
 const DECISIONS_LOST = { kind: "voice", why: "decisions" } as const;

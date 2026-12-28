@@ -152,6 +152,7 @@
 )]
 
 mod activity;
+mod area;
 mod auth;
 mod commission;
 mod dispatch;
@@ -206,6 +207,7 @@ pub use activity::{
     RequestPlace, RequestTermsWords, RequestWords, SupportReceived, SupportWentBack, ThreadPeople,
     ThreadPeopleChanged, WebsiteUnproven,
 };
+pub use area::Area;
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME,
     SIGNED_REQUEST_HEADERS, SignableRequest, SignedParts, SignedRequest, Suspended,

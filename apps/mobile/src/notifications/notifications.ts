@@ -12,6 +12,7 @@ import {
   termsHref,
   threadHref,
 } from "../collaborations/routes";
+import { OWN_COLLECTIONS_PATH, organisationCollectionsHref } from "../collections/routes";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import {
   GIVEN_PATH,
@@ -450,6 +451,24 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
           {
             label: "comments.open",
             href: (post, organisation) => commentsHref(post, organisation, undefined, organisation),
+          },
+        ],
+      },
+    },
+  ],
+  // Leads to the page that says until when, and lets the author take the post out.
+  [
+    "post_collected",
+    {
+      members: new Set(["kind", "post_id"]),
+      sentence: "notifications.postCollected",
+      links: [{ label: "collections.mine.title", href: OWN_COLLECTIONS_PATH }],
+      voice: {
+        sentence: "notifications.voice.postCollected",
+        links: [
+          {
+            label: "collections.voice.title",
+            href: (_, organisation) => organisationCollectionsHref(organisation),
           },
         ],
       },

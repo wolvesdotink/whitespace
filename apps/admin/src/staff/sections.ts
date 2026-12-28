@@ -18,7 +18,8 @@ export interface Section {
     | "/transparency"
     | "/infrastructure"
     | "/costs"
-    | "/payments";
+    | "/payments"
+    | "/collections";
   readonly label: AdminMessageId;
   /** The permission of the hub (crates/modules/staff/README.md, "Roles") the section needs. */
   readonly requires: Permission;
@@ -32,6 +33,7 @@ export const SECTIONS: readonly Section[] = [
   { href: "/infrastructure", label: "infra.title", requires: "operate_infrastructure" },
   { href: "/costs", label: "costs.title", requires: "enter_costs" },
   { href: "/payments", label: "payments.title", requires: "enter_costs" },
+  { href: "/collections", label: "collections.title", requires: "curate" },
 ];
 
 /** The sections a member with `permissions` may open, in the order of `SECTIONS`. */
