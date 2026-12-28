@@ -5,7 +5,7 @@ import { View } from "react-native";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COMPLAINT_MAX, complaintRoomOf } from "../compose/rules";
-import { useUnloadGuard } from "../compose/UnloadGuard";
+import { useFormGuard } from "../compose/UnloadGuard";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { mayHaveArrived, messageOf, type Problem } from "../session/problems";
 import { say, UNKNOWN_LANGUAGE } from "./DecisionsPage";
@@ -180,7 +180,7 @@ function ComplaintForm({
   gap: number;
 }) {
   const intl = useIntl();
-  useUnloadGuard(text.trim() !== "");
+  useFormGuard(text.trim() !== "");
   const sending = form.kind === "sending";
   const problem = form.kind === "open" ? form.problem : null;
   const lost = problem !== null && mayHaveArrived(problem);

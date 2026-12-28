@@ -8,7 +8,7 @@ import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useSystemBack } from "../components/systemBack";
-import { useUnloadGuard } from "../compose/UnloadGuard";
+import { useFormGuard, useUnloadGuard } from "../compose/UnloadGuard";
 import { isolate } from "../i18n/isolate";
 import { type Change, ChangeNotice, useChange } from "../members/useChange";
 import { MESSAGES_OFFERED } from "../messages/offered";
@@ -133,7 +133,10 @@ export function TermsScreen({
   // A draft for a request that was removed meanwhile has nowhere to go.
   const isRemoved = answer?.ok === true && answer.value.removed;
   const writing = opened && !isRemoved;
-  useUnloadGuard(draft !== null && !isRemoved);
+  const isUnsent = draft !== null && !isRemoved;
+  // Going back from the form only closes it.
+  useUnloadGuard(isUnsent && writing);
+  useFormGuard(isUnsent && !writing);
   const top = useRef<FocusTarget>(null);
   const close = () => {
     change.clear();

@@ -6,7 +6,7 @@ import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { Choices } from "../components/Choices";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { useUnloadGuard } from "../compose/UnloadGuard";
+import { useFormGuard } from "../compose/UnloadGuard";
 import { isolate } from "../i18n/isolate";
 import { newCreationKey } from "../members/CreateScreen";
 import { ChangeNotice, useChange } from "../members/useChange";
@@ -119,7 +119,7 @@ function AskForm({
   const [creationKey] = useState(newCreationKey);
   const [typed, setTyped] = useState({ title: "", brief: "" });
   const [figures, setFigures] = useState(NO_FIGURES);
-  useUnloadGuard(typed.title !== "" || typed.brief !== "");
+  const letGo = useFormGuard(typed.title !== "" || typed.brief !== "");
   // The answer can arrive after the person went back. Then it opens nothing.
   const open = useRef(false);
   useEffect(() => {
@@ -143,6 +143,7 @@ function AskForm({
           .sendRequest({ account, ...typed, figures, creationKey }),
       () => {
         announcer.say("collaborations.ask.said", { name });
+        letGo();
         // The page it opens reads the list itself.
         if (open.current) router.replace(requestsPath(by.organisation));
         else void requests.of(by.organisation).sent.refresh();

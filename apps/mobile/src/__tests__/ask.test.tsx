@@ -3,6 +3,7 @@
 import { MESSAGES } from "@whitespace/i18n";
 import { router, useLocalSearchParams } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { Alert } from "react-native";
 import { AskScreen } from "../collaborations/AskScreen";
 import { inSentence } from "../testing/fixtures";
 import {
@@ -170,7 +171,9 @@ it("opens nothing when the answer comes after the person went back", async () =>
   await type("title", "Night Shift");
   await type("brief", "A series about the harbour.");
   await fireEvent.press(button(en["collaborations.ask.send"]));
+  const question = jest.spyOn(Alert, "alert").mockImplementation(() => {});
   await act(async () => router.back());
+  await act(async () => question.mock.lastCall?.[2]?.at(-1)?.onPress?.());
   expect(screen).toHavePathname("/u/mira");
   await act(async () => late.resolve({ ok: true, value: null }));
   expect(await screen.findByText(`You asked ${inSentence("Mira")} to work together.`)).toBeTruthy();

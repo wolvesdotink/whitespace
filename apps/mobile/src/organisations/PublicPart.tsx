@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { type FocusTarget, focus } from "../components/focus";
-import { useUnloadGuard } from "../compose/UnloadGuard";
+import { useFormGuard } from "../compose/UnloadGuard";
 import { FormButtons, Warning } from "../members/form";
 import { VOICES_OFFERED } from "../members/offered";
 import { Section } from "../members/Section";
@@ -137,7 +137,7 @@ function NoticeForm({
 }) {
   const intl = useIntl();
   const [typed, setTyped] = useEntered(change, notice);
-  useUnloadGuard(
+  useFormGuard(
     typed.entity !== notice.entity ||
       typed.address !== notice.address ||
       typed.contact !== notice.contact,
@@ -349,7 +349,7 @@ function WebsiteForm({
 }) {
   const intl = useIntl();
   const [typed, setTyped] = useEntered(change, "");
-  useUnloadGuard(typed !== "");
+  useFormGuard(typed !== "");
   const { ref, ...field } = useRefusedField(change, ["invalid_website"]);
   useEffect(() => {
     if (!shown) focus(ref.current);

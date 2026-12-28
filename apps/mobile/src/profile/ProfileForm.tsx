@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { useUnloadGuard } from "../compose/UnloadGuard";
+import { useFormGuard } from "../compose/UnloadGuard";
 import { LinksField, linesOf, linksFrom } from "../page/links";
 import { PicturePart } from "../page/PicturePart";
 import type { AccountApi, OwnProfile } from "../session/controller";
@@ -79,7 +79,7 @@ export function ProfileForm({
   const [errors, setErrors] = useState<Errors>({});
   const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
-  useUnloadGuard(
+  const letGo = useFormGuard(
     handle !== before.handle ||
       name !== before.display_name ||
       bio !== before.bio ||
@@ -126,6 +126,7 @@ export function ProfileForm({
     });
     setBusy(false);
     if (saved.ok) {
+      letGo();
       onSaved(saved.value);
       return;
     }
