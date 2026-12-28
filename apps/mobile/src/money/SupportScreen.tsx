@@ -119,7 +119,7 @@ export function SupportScreen({
     if (!payee.ok) return payee;
     if (payee.value === null) return NOTHING;
     const { to } = payee.value;
-    const account = "recipient" in to ? to.recipient : null;
+    const account = accountOf(to);
     const [terms, legal, raised] = await Promise.all([
       "project" in to ? readDivided(api, to.project) : api.money.readTerms(account),
       readLegalText("support", language),
@@ -231,6 +231,60 @@ function Support({
       )}
       {id !== null && <PaymentPart api={api} id={id} />}
     </ActionScreen>
+  );
+}
+
+/** More pages than one person's monthly support fills; a hub that sends more is broken. */
+const MOST_PAGES = 50;
+
+/** What this account gives `to` each month by now, in euro cents. */
+async function givenMonthly(api: AccountApi, to: Receiver): Promise<Outcome<number>> {
+  let cents = 0;
+  let cursor: string | null = null;
+  for (let pages = 0; pages < MOST_PAGES; pages += 1) {
+    const page: Awaited<ReturnType<typeof api.money.readMonthly>> =
+      await api.money.readMonthly(cursor);
+    if (!page.ok) return page;
+    for (const { amount, state, recipient, project } of page.value.items) {
+      const isSame = "project" in to ? project === to.project : recipient === accountOf(to);
+      if (isSame && (state === "active" || state === "charge_failed")) cents += amount;
+    }
+    cursor = page.value.nextCursor;
+    if (cursor === null) return { ok: true, value: cents };
+  }
+  return { ok: false, problem: { kind: "server" } };
+}
+
+const accountOf = (to: Receiver) => ("recipient" in to ? to.recipient : null);
+
+/** Says that a monthly support for the same one runs, since another adds to it and replaces nothing. */
+function RunningAlready({ api, to, name }: { api: AccountApi; to: Receiver; name: string }) {
+  const intl = useIntl();
+  const linkTo = useLinkTo();
+  const read = useCallback(() => givenMonthly(api, to), [api, to]);
+  const [cents, again] = useRead(read, false);
+  if (cents === null) return null;
+  if (!cents.ok) {
+    const action = {
+      label: intl.formatMessage({ id: "common.tryAgain" }),
+      onPress: () => void again(),
+    };
+    return <ProblemNotice problem={cents.problem} action={action} />;
+  }
+  if (cents.value === 0) return null;
+  return (
+    <View testID="runs-already" style={{ alignItems: "flex-start" }}>
+      <Text>
+        {intl.formatMessage(
+          { id: "money.give.runsAlready" },
+          { name, price: euros(intl, cents.value) },
+        )}
+      </Text>
+      <PillButton
+        label={intl.formatMessage({ id: "money.monthly.title" })}
+        {...linkTo("/support-monthly")}
+      />
+    </View>
   );
 }
 
@@ -414,6 +468,7 @@ function GiveForm({
             )}
           </Text>
         )}
+        {monthly && !("platform" in to) && <RunningAlready {...{ api, to, name }} />}
         {goal && (
           <Choices
             testID="towards"

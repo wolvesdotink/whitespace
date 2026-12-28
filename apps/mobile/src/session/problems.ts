@@ -243,6 +243,7 @@ type OwnRefusal =
   | "no_goal"
   | "no_page"
   | "not_kept"
+  | "goal_changed"
   | "part_closed";
 
 /** The refusals of a request about money that a person can meet. */
@@ -276,6 +277,7 @@ const PAYMENT_MESSAGES = {
   no_goal: "money.error.noGoal",
   no_page: "money.give.noPage",
   not_kept: "money.give.notKept",
+  goal_changed: "money.error.goalChanged",
   part_closed: "money.error.partClosed",
 } as const satisfies Partial<
   Record<PaymentProblemCode | OrganisationMoney | OwnRefusal, MessageId>

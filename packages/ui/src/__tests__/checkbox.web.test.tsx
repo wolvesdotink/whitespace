@@ -47,7 +47,7 @@ function Controlled({
         setChecked(next);
       }}
       disabled={disabled}
-      hint="You need it later."
+      hint={["You need it later.", "Nobody else has it."]}
       testID="box"
     />
   );
@@ -92,7 +92,7 @@ describe("Checkbox on the web", () => {
     expect(box.getAttribute("aria-label")).toBe("I saved it");
     expect(box.getAttribute("aria-checked")).toBe("false");
     const hint = document.getElementById(box.getAttribute("aria-describedby") ?? "");
-    expect(hint?.textContent).toBe("You need it later.");
+    expect(hint?.textContent).toBe("You need it later.Nobody else has it.");
   });
 
   it("toggles once while Space is held, and keeps the page from scrolling on every repeat", async () => {

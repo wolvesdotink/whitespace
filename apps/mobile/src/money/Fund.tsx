@@ -334,7 +334,7 @@ function TakeBack({
     <Confirm
       question={intl.formatMessage({ id: "money.fund.takeBackConfirm" })}
       confirmLabel={label}
-      cancelLabel={intl.formatMessage({ id: "common.back" })}
+      cancelLabel={intl.formatMessage({ id: "common.cancel" })}
       onConfirm={onTake}
       onCancel={cancel}
       busy={asking}

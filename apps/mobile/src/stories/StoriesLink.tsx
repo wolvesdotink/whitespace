@@ -66,7 +66,7 @@ export function useProjectHasStories(
     () => storesFor(api).projectStories.has(projectStoryKey(project, organisation)),
     [api, project, organisation],
   );
-  return useHasStories(api, read, again);
+  return useHasStories(api, read, again, storesFor(api).blockStore);
 }
 
 export function OpenStories({ href }: { href: Href }) {
