@@ -15,9 +15,10 @@ use utoipa_axum::routes;
 use uuid::Uuid;
 use ws_core::{
     AccountStanding, ActingRole, AgreedParts, Agreements, AppState, CheckoutId, CheckoutState,
-    Currency, LimitClass, LookupError, LookupFuture, Money, Page, PaidWorkOpen, PartMoney,
-    PartName, PartStage, PartToPay, Position, Problem, SignedRequest, Standing, begin_acting_on,
-    begin_read_as, hex, limited, one_more, organisation_page_query, organisation_query, parse_hex,
+    Currency, LimitClass, LookupError, LookupFuture, Money, Page, PaidPart, PaidWorkOpen,
+    PartMoney, PartName, PartStage, PartToPay, Position, Problem, SignedRequest, Standing,
+    begin_acting_on, begin_read_as, hex, limited, one_more, organisation_page_query,
+    organisation_query, parse_hex,
 };
 use ws_protocol::limits::{MAX_TERMS_PRICE, MIN_TERMS_PRICE};
 use ws_protocol::{AccountId, UnixTime};
@@ -589,14 +590,11 @@ pub async fn move_part(
         return Ok(to == PartStage::Back);
     };
     let moved = change_in(conn, id, now, |book, now| book.move_part(to, now)).await?;
-    if moved {
+    if moved && to == PartStage::Back {
         // The page of one that nobody paid yet ends.
-        let store = "UPDATE payments.parts SET stage = $2::jsonb #>> '{}', \
-                         next_try = CASE WHEN $3 AND charge_id IS NULL THEN 0 ELSE next_try END \
-                     FROM payments.payments WHERE id = payment AND payment = $1";
-        let store = sqlx::query(store).bind(id).bind(Jsonb(to));
-        let store = store.bind(to == PartStage::Back);
-        store.execute(conn).await?;
+        let end = "UPDATE payments.parts SET next_try = 0 FROM payments.payments \
+                   WHERE id = payment AND payment = $1 AND charge_id IS NULL";
+        sqlx::query(end).bind(id).execute(conn).await?;
     }
     Ok(moved)
 }
@@ -610,12 +608,23 @@ impl PartMoney for PartPayments {
         &'a self,
         conn: &'a mut PgConnection,
         request: &'a [u8; 16],
-    ) -> LookupFuture<'a, Vec<[u8; 32]>> {
+    ) -> LookupFuture<'a, Vec<PaidPart>> {
         Box::pin(async move {
-            let paid = "SELECT part FROM payments.parts JOIN payments.payments ON id = payment \
+            let paid = "SELECT part, payment FROM payments.parts \
+                        JOIN payments.payments ON id = payment \
                         WHERE request = $1 AND charge_id IS NOT NULL AND NOT ended";
-            let paid = sqlx::query_scalar(paid).bind(&request[..]);
-            Ok(paid.fetch_all(conn).await?)
+            let paid = sqlx::query_as(paid).bind(&request[..]);
+            let paid: Vec<([u8; 32], Uuid)> = paid.fetch_all(&mut *conn).await?;
+            let mut parts = Vec::new();
+            for (key, payment) in paid {
+                let stage = store::book(&mut *conn, payment).await?.part_stage();
+                parts.extend(stage.map(|(stage, is_disputed)| PaidPart {
+                    key,
+                    stage,
+                    is_disputed,
+                }));
+            }
+            Ok(parts)
         })
     }
 
@@ -637,9 +646,10 @@ impl PartMoney for PartPayments {
     }
 }
 
-/// Looks at the money of the part that has waited longest, and gives it back
-/// if nothing let it go in time. Answers `false` if none waits. `now` is the
-/// database's time when the step begins.
+/// Looks at the money of the part that has waited longest. Lets it go seven days
+/// after the part went live, and gives it back if nothing let it go in time.
+/// Answers `false` if none waits. `now` is the database's time when the step
+/// begins.
 pub async fn part_step(pool: &PgPool, now: UnixTime) -> Result<bool, Error> {
     let claimed: Option<Uuid> = sqlx::query_scalar(
         "UPDATE payments.transfer_intents SET next_try = $1 + $2 WHERE id = ( \
@@ -654,7 +664,7 @@ pub async fn part_step(pool: &PgPool, now: UnixTime) -> Result<bool, Error> {
     .fetch_optional(pool)
     .await?;
     if let Some(payment) = claimed {
-        change(pool, payment, now, |book, now| book.return_part(now)).await?;
+        change(pool, payment, now, |book, now| book.look_at_part(now)).await?;
     }
     Ok(claimed.is_some())
 }

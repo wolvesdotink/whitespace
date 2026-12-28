@@ -256,7 +256,8 @@ function memorySide(
     },
     readParts: async (request) => {
       hub.requests.push(`GET /collaborations/requests/${request}/parts`);
-      const none = { holds: terms.get(request)?.holds ?? null, parts: [] };
+      const holds = terms.get(request)?.holds ?? null;
+      const none = { paid_work_open: false, holds, parts: [] };
       const stand = structuredClone(parts.get(request) ?? none);
       return (await hub.queued<PartsStand>("readParts")) ?? { ok: true, value: stand };
     },

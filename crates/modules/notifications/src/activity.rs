@@ -98,7 +98,9 @@ async fn ended(
             | Subject::DraftSubmitted(id)
             | Subject::DraftApproved(id)
             | Subject::DraftChangesAsked(id)
-            | Subject::DraftAnswerDue(id) => requests.push(id),
+            | Subject::DraftAnswerDue(id)
+            | Subject::PartPaid(id)
+            | Subject::PartReturned(id) => requests.push(id),
             Subject::ThreadOffered(id) => threads.push(id),
             // What a person got stays theirs to read of, also when it went back.
             Subject::SupportReceived(_) => stands.push((row.subject, None)),
@@ -218,6 +220,8 @@ async fn ended(
                     (Subject::DraftApproved(id), None),
                     (Subject::DraftChangesAsked(id), None),
                     (Subject::DraftAnswerDue(id), None),
+                    (Subject::PartPaid(id), None),
+                    (Subject::PartReturned(id), None),
                 ]),
             }
         }

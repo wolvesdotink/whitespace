@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use sqlx::PgConnection;
 use ws_core::{
     ActingRole, AppState, CollaborationChange, CollaborationDrafts, DraftStanding, LookupError,
-    LookupFuture, ManifestReleased, ManifestUse, ManifestUsers, ShowsImage, SignedAnswers,
-    SignedRequest, Standing, begin_write, hex, publish,
+    LookupFuture, ManifestReleased, ManifestUse, ManifestUsers, PaidPart, PartStage, ShowsImage,
+    SignedAnswers, SignedRequest, Standing, begin_write, hex, publish,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::story::SignedStory;
@@ -21,6 +21,7 @@ use crate::answers::Answer;
 use crate::error::{Code, Failure, unverified};
 use crate::moderation::lookup;
 use crate::parts;
+use crate::prices;
 use crate::store::{Others, id, published, reading};
 use crate::submitted::Submitted;
 use crate::terms::{Party, changed, last_day_passed, read_side, stored, versions};
@@ -51,6 +52,12 @@ pub(crate) fn keys(terms: &Terms) -> Vec<PartKey> {
         PartKey { words, nth }
     };
     terms.fields().parts.iter().map(key).collect()
+}
+
+/// The part of `terms` that `key` names.
+pub(crate) fn part_of<'a>(terms: &'a Terms, key: &PartKey) -> Option<&'a Part> {
+    let mut parts = keys(terms).into_iter().zip(&terms.fields().parts);
+    parts.find(|(k, _)| k == key).map(|(_, part)| part)
 }
 
 fn part_not_found() -> Failure {
@@ -158,6 +165,21 @@ pub(crate) async fn submit(
             Code::DraftWaits,
             "A draft of this part waits for the answer of the other side.",
         ));
+    }
+    if agreed.price.is_some() {
+        let stages = prices::stages(state, &mut party.tx, request, &terms).await?;
+        let paid = stages.get(&key.of_money());
+        let paid = paid.filter(|paid| paid.stage == PartStage::Waits);
+        let paid = paid.ok_or(Failure::refuse(
+            Code::PartNotPaid,
+            "The money for this part is not there.",
+        ))?;
+        if paid.is_disputed {
+            return Err(Failure::refuse(
+                Code::PartDisputed,
+                "The bank of whoever paid asks for the money for this part, and has not decided yet.",
+            ));
+        }
     }
     let answer_days = u64::from(terms.fields().answer_days);
     let answer_by = now.saturating_add(answer_days.saturating_mul(DAY));
@@ -291,44 +313,65 @@ impl Draft {
     }
 }
 
-/// The parts of the terms that hold, each with its drafts.
+/// The parts of the terms that hold.
 pub(crate) struct Parts {
-    /// The number of the version that holds.
-    pub(crate) number: u32,
-    /// In the order of the terms, each with its drafts, the newest first.
-    pub(crate) drafts: Vec<Vec<Draft>>,
+    /// The number of the version that holds, if one does.
+    pub(crate) holds: Option<u32>,
+    /// In the order of the terms.
+    pub(crate) parts: Vec<PartNow>,
+    /// The commission that a new version would state, on a hub that is open for
+    /// paid work.
+    pub(crate) commission: Option<u16>,
 }
 
-/// The parts of `request` for the side that `signed` acts for, or `None`
-/// without terms that hold. Of a request that a decision withholds nobody
-/// reads drafts, and those of a
-/// side that the hub deleted are gone at once.
+/// Where one part stands.
+pub(crate) struct PartNow {
+    /// The newest first.
+    pub(crate) drafts: Vec<Draft>,
+    /// Where its money is, if it has a price: `Some(None)` before somebody paid.
+    pub(crate) money: Option<Option<PaidPart>>,
+}
+
+/// The parts of `request` for the side that `signed` acts for. Of a request that
+/// a decision withholds nobody reads drafts, and those of a side that the hub
+/// deleted are gone at once. Both sides read where the money is.
 pub(crate) async fn read(
     state: &AppState,
     signed: &SignedRequest,
     request: &[u8; 16],
-) -> Result<Option<Parts>, Failure> {
+) -> Result<Parts, Failure> {
     let standing = Others::of(state)?.standing;
     let (mut tx, account) = reading(state, signed).await?;
     let versions = versions(&mut tx, standing, &account, request, false).await?;
-    let holds = versions.versions.iter();
-    let holds = holds.clone().find(|v| versions.holds == Some(v.number));
-    let Some(version) = holds else {
-        return Ok(None);
-    };
-    let mut drafts = if versions.removed {
-        HashMap::new()
+    let mut shown = versions.versions.iter();
+    let held = shown.find(|version| versions.holds == Some(version.number));
+    let terms = held.map(|version| stored(&version.terms)).transpose()?;
+    let commission = if prices::open(state).is_ok() {
+        Some(prices::commission(state, &mut tx, terms.as_ref()).await?)
     } else {
-        let only = versions.other_gone.then_some(versions.side);
-        drafts_of(&mut tx, request, only).await?
+        None
     };
-    let keys = keys(&stored(&version.terms)?).into_iter();
-    Ok(Some(Parts {
-        number: version.number,
-        drafts: keys
-            .map(|key| drafts.remove(&key).unwrap_or_default())
-            .collect(),
-    }))
+    let mut parts = Vec::new();
+    if let Some(terms) = &terms {
+        let mut drafts = if versions.removed {
+            HashMap::new()
+        } else {
+            let only = versions.other_gone.then_some(versions.side);
+            drafts_of(&mut tx, request, only).await?
+        };
+        let stages = prices::stages(state, &mut tx, request, terms).await?;
+        for (key, part) in keys(terms).into_iter().zip(&terms.fields().parts) {
+            parts.push(PartNow {
+                drafts: drafts.remove(&key).unwrap_or_default(),
+                money: part.price.map(|_| stages.get(&key.of_money()).copied()),
+            });
+        }
+    }
+    Ok(Parts {
+        holds: held.map(|version| version.number),
+        parts,
+        commission,
+    })
 }
 
 /// The columns of a [`PartKey`], then those of a [`Draft`].
@@ -503,13 +546,17 @@ impl CollaborationDrafts for DraftRecords {
         })
     }
 
-    fn draft_went_live<'a>(
+    fn draft_goes_live<'a>(
         &'a self,
+        state: &'a AppState,
         conn: &'a mut PgConnection,
         content: &'a ContentId,
         at: UnixTime,
-    ) -> LookupFuture<'a, ()> {
-        Box::pin(async move { parts::went_live(conn, content, at).await.map_err(lookup) })
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let live = parts::go_live(state, conn, content, at);
+            live.await.map_err(lookup)
+        })
     }
 
     fn has_open_part<'a>(

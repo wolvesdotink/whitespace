@@ -345,7 +345,7 @@ async fn read_collaboration_terms(
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`paid_work_closed`: the hub takes no prices.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`request_not_found`, `organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`terms_changed`, `version_limit_reached`, `request_removed`, `page_not_public`, `price_fixed`: a part that is paid or has a draft has another price.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`terms_changed`, `version_limit_reached`, `request_removed`, `page_not_public`, `price_fixed`: a part that is paid or has a draft has another price, or one that somebody paid or drafted before comes back with a price.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`not_reachable`, `last_day_passed`.", body = Problem, content_type = "application/problem+json"),

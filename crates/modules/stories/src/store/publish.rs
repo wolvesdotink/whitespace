@@ -101,9 +101,10 @@ pub(crate) async fn publish(
         }
         hold_matched(&mut tx, state, hub, signed).await?;
     }
-    // The new row and its event are the last writes, so a refusal has written
-    // the clock reading and nothing else.
-    if !matches!(outcome, Err(Failure::Database(_))) {
+    // The money of a part, the new row and its event are the last writes, and
+    // nothing refuses after them. So a refusal has written the clock reading and
+    // nothing else.
+    if !matches!(outcome, Err(Failure::Database(_) | Failure::Internal(_))) {
         tx.commit().await?;
     }
     outcome
@@ -129,6 +130,13 @@ async fn hold_matched(
     let story = ShowsImage::Story(signed.content_id());
     let held = cases(state)?.hold(state, tx, story, &account, &matched);
     Ok(held.await?)
+}
+
+fn draft_not_approved() -> Failure {
+    Failure::refuse(
+        Code::DraftNotApproved,
+        "The other side of the collaboration has not approved what this story shows, or the money for its part is not there.",
+    )
 }
 
 fn cases(state: &AppState) -> Result<&dyn ContentCases, Failure> {
@@ -232,10 +240,7 @@ async fn decide(
         let mentioned = mention.map(MentionOpening::account);
         let may_run = drafts.lock_story(conn, signed, mentioned.as_ref(), draft);
         if !may_run.await? {
-            return Err(Failure::refuse(
-                Code::DraftNotApproved,
-                "The other side of the collaboration has not approved what this story shows.",
-            ));
+            return Err(draft_not_approved());
         }
     }
     let signer = signed.signer_key_id();
@@ -344,6 +349,14 @@ async fn decide(
     };
     let named = manifest_id.map(|id| (id, received));
     let record = sign(media_key, story_id, account, named, now)?;
+    let at = time_to_db(now)?;
+    // After everything that can refuse, and before the row of the story, since
+    // a refusal commits.
+    if let Some((drafts, draft)) = drafts.zip(draft)
+        && !drafts.draft_goes_live(state, conn, draft, now).await?
+    {
+        return Err(draft_not_approved());
+    }
     sqlx::query(
         "INSERT INTO stories.stories
              (story_id, account, published_at, envelope, signer_key_id, record, manifest_id,
@@ -352,7 +365,7 @@ async fn decide(
     )
     .bind(&story_id.to_bytes()[..])
     .bind(&account.as_bytes()[..])
-    .bind(time_to_db(now)?)
+    .bind(at)
     .bind(signed.as_bytes())
     .bind(&signer.as_bytes()[..])
     .bind(&record)
@@ -363,9 +376,6 @@ async fn decide(
     .bind(mention.map(|opening| opening.to_bytes().to_vec()))
     .execute(&mut *conn)
     .await?;
-    if let Some((drafts, draft)) = drafts.zip(draft) {
-        drafts.draft_went_live(conn, draft, now).await?;
-    }
     sqlx::query("INSERT INTO stories.views (story_id) VALUES ($1)")
         .bind(&story_id.to_bytes()[..])
         .execute(&mut *conn)

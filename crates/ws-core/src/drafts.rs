@@ -94,14 +94,19 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
         draft: Option<&'a ContentId>,
     ) -> LookupFuture<'a, bool>;
 
-    /// Notes that the approved draft `content` is public since `at`, in the
-    /// transaction that publishes it, or the story that shows the same.
-    fn draft_went_live<'a>(
+    /// Notes that the approved draft `content` is public from `at` on, in the
+    /// transaction that publishes it, or the story that shows the same. Answers
+    /// `false` if its part has a price and the money is not there: then nothing
+    /// changed, and the caller publishes nothing. Call it after
+    /// [`lock_draft`](Self::lock_draft) or [`lock_story`](Self::lock_story) and
+    /// after the locks of device keys.
+    fn draft_goes_live<'a>(
         &'a self,
+        state: &'a AppState,
         conn: &'a mut PgConnection,
         content: &'a ContentId,
         at: UnixTime,
-    ) -> LookupFuture<'a, ()>;
+    ) -> LookupFuture<'a, bool>;
 
     /// Whether the collaboration of `project` has an open part, so nobody
     /// archives the project, and with `account` whether that is one of its two

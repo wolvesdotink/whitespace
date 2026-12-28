@@ -95,6 +95,13 @@ pub enum Code {
     /// `price_fixed`: a part that is paid or has a draft would get another
     /// price.
     PriceFixed,
+    /// `part_not_paid`: a part with a price takes no draft without its money.
+    PartNotPaid,
+    /// `part_disputed`: a part takes no draft while the payer's bank asks for its
+    /// money.
+    PartDisputed,
+    /// `part_open`: the part can still come, so its money stays.
+    PartOpen,
     /// The code of section 8 of `docs/protocol/collaborations.md` for a
     /// signature that does not verify.
     Unverified(Error),
@@ -142,6 +149,9 @@ impl RefusalCode for Code {
             Self::ThreadPeopleLimitReached => "thread_people_limit_reached",
             Self::PaidWorkClosed => "paid_work_closed",
             Self::PriceFixed => "price_fixed",
+            Self::PartNotPaid => "part_not_paid",
+            Self::PartDisputed => "part_disputed",
+            Self::PartOpen => "part_open",
             Self::Unverified(error) => error.code(),
         }
     }
@@ -170,6 +180,9 @@ impl RefusalCode for Code {
             | Self::DraftUsed
             | Self::ThreadPeopleLimitReached
             | Self::PriceFixed
+            | Self::PartNotPaid
+            | Self::PartDisputed
+            | Self::PartOpen
             | Self::PageNotPublic => StatusCode::CONFLICT,
             Self::RequestNotFound
             | Self::PartNotFound

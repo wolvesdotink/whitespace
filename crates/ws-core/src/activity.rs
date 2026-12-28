@@ -344,8 +344,9 @@ impl Event for PayoutFailed {
 /// something that `account` has to know of. The collaborations module publishes
 /// it in the transaction that stores the change, and none for a repeat, for a
 /// request that was declined or for one that was taken back. It does not name
-/// the other side. The one exception is [`CollaborationChange::ThreadOffered`],
-/// which comes from the own side of `account`.
+/// the other side. The exceptions are [`CollaborationChange::ThreadOffered`],
+/// which comes from the own side of `account`, and the two of the money of a
+/// part, which the payments module publishes once its ledger has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CollaborationChanged {
     /// The request's id, as 32 lowercase hex digits.
@@ -380,6 +381,12 @@ pub enum CollaborationChange {
     /// An organisation added `account`, who hides being its member, to the
     /// thread. They belong to it once they say so themselves.
     ThreadOffered,
+    /// The money for a part that `account` delivers is there.
+    PartPaid,
+    /// The money for a part went back to the side that pays. Both sides hear of
+    /// it, unless it came for a part that nobody was to pay any more: then only
+    /// the side that pays.
+    PartReturned,
 }
 
 impl Event for CollaborationChanged {

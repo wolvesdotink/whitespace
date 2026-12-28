@@ -255,7 +255,8 @@ pub use page::{
 };
 pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen, read_as_member};
 pub use parts::{
-    AgreedParts, Agreements, PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay, PartsMoney,
+    AgreedParts, Agreements, PaidPart, PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay,
+    PartsMoney,
 };
 pub use pictures::{HeldPicture, PagePictures, shown_pictures};
 pub use posts::{ManifestReleased, PostDeleted, StoryEnded, StoryMentionChanged};
