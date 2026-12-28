@@ -78,6 +78,7 @@
 #![forbid(unsafe_code)]
 
 mod baseline;
+mod edges;
 mod entropy;
 mod error;
 mod exif;
@@ -135,7 +136,7 @@ pub struct Derived {
     /// The small preview for the feed.
     pub preview: Preview,
     /// What a list of known pictures is asked with, see "Fingerprints" in the
-    /// crate README: at most two, and none for a picture too flat or too narrow
+    /// crate README: at most four, and none for a picture too flat or too narrow
     /// to compare. Each is a PDQ hash, its first byte the first two digits of
     /// the hash as PDQ writes it.
     pub fingerprints: Vec<[u8; 32]>,

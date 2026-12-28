@@ -28,8 +28,9 @@ async fn hub(pool: &PgPool, storage: &Arc<FakeStorage>, list: Option<&Arc<TestLi
     Site::build_with(pool.clone(), |media| media, Some(hosted), storage.clone()).await
 }
 
+/// The last fingerprint of `picture`, which a match does not need to be alone.
 fn fingerprint(picture: &[u8]) -> [u8; 32] {
-    test_shown(picture).fingerprints[0]
+    test_shown(picture).fingerprints[3]
 }
 
 /// Publishes a picture's manifest, which no answer of a list may refuse.

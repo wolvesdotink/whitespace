@@ -166,7 +166,7 @@ The hub cannot see that pictures are false. What limits the damage: the original
 
 - A video posted while the service is away, or before an operator had one, is converted later, with nothing to repair.
 - Under too much load new videos come first, and old ones wait. Rejected: oldest first, where a story would be over before its turn.
-- The job starts after the publication. Rejected: before it, which would convert what nobody publishes and make the post wait.
+- The job starts after the publication. Rejected: before it, which would convert what nobody publishes and make the post wait. A job that looks for known pictures, once there is one, may see a video before the publication, so that a match withholds the post from the first moment ([0010](0010-known-images.md#pictures-inside-videos)).
 - A second post with the same original gets the finished renditions when it is registered.
 - `ws-api` runs the jobs, as the scan. `ws-worker` has neither the media key nor hosted storage.
 - The renditions count towards the storage of the account, as all derived objects. If it is full, the job stops and the original stays.

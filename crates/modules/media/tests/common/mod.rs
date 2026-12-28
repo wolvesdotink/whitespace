@@ -716,7 +716,7 @@ impl ws_core::DerivationSigner for TestMediaKey {
 }
 
 /// What the test scanners derive from `bytes`: the same hints each time, and a
-/// preview and a fingerprint of its own.
+/// preview and fingerprints of its own, as many as a picture has at most.
 pub fn test_shown(bytes: &[u8]) -> Shown {
     let [_, fingerprint @ ..] = ContentId::of(bytes).to_bytes();
     let preview = Preview {
@@ -728,7 +728,7 @@ pub fn test_shown(bytes: &[u8]) -> Shown {
     Shown {
         hints: test_hints(),
         preview,
-        fingerprints: vec![fingerprint],
+        fingerprints: (0..4).map(|n| fingerprint.map(|byte| byte ^ n)).collect(),
     }
 }
 

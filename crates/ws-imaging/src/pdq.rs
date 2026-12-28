@@ -7,11 +7,12 @@
 //! is in `licenses/pdq`, so a picture of at most [`MAX_SIDE`] pixels on its
 //! longer side gets the bits the C++ gives it.
 
+use std::iter;
 use std::num::NonZeroU32;
 
 use crate::hints::cos_pi_ratio;
 use crate::raster::{self, Frame, Working};
-use crate::{DeriveError, Orientation};
+use crate::{DeriveError, Orientation, edges};
 
 /// The longer side a larger picture is scaled to first.
 const MAX_SIDE: u32 = 512;
@@ -26,22 +27,25 @@ const WAVES: u64 = 16;
 /// it from others. PDQ calls it a quality of 50, a ninetieth.
 const MIN_STEPS: f32 = 50.0 * 90.0;
 
-/// The fingerprints of the frame as shown: over white and, if a part of it is
-/// transparent, over black too, since a picture drawn in transparency alone
+/// The fingerprints of the frame as shown and of the [picture](edges::picture)
+/// inside its plain edges, if it has any. Each over white and, if a part of it
+/// is transparent, over black too, since a picture drawn in transparency alone
 /// may show over one of them only. Without those too flat to compare, so there
 /// may be none.
 pub(crate) fn fingerprints(
     frame: &Frame<'_>,
     orientation: Orientation,
 ) -> Result<Vec<[u8; 32]>, DeriveError> {
-    let image = raster::downscale(frame, orientation, MAX_SIDE)?;
     let mut found = Vec::new();
-    if image.width.min(image.height) < MIN_SIDE {
-        return Ok(found);
-    }
-    found.extend(over(&image, u8::MAX)?);
-    if image.pixels.iter().any(|&[.., alpha]| alpha < u8::MAX) {
-        found.extend(over(&image, 0)?);
+    for part in iter::once(frame.window()).chain(edges::picture(frame)) {
+        let image = raster::downscale_part(frame, part, orientation, MAX_SIDE)?;
+        if image.width.min(image.height) < MIN_SIDE {
+            continue;
+        }
+        found.extend(over(&image, u8::MAX)?);
+        if image.pixels.iter().any(|&[.., alpha]| alpha < u8::MAX) {
+            found.extend(over(&image, 0)?);
+        }
     }
     Ok(found)
 }
