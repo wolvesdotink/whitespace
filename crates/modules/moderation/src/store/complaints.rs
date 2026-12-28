@@ -12,12 +12,12 @@ use super::decisions::{
     Decision, Restrictions, decision_of, log_decision, refuse_delisting, refuse_fields,
     refuse_warning,
 };
-use super::known::{matched, refute};
 use super::reversal::{Removed, Reversal, remove_on_reversal};
+use super::taken_back::give_back;
 use super::unfounded::lift;
 use super::{
-    Content, Named, PAGE, PageSources, Person, Written, begin, content, content_columns, db_now,
-    id16, lock_active, pages_of, random_id,
+    Content, PAGE, PageSources, Person, Written, begin, content, content_columns, db_now, id16,
+    lock_active, pages_of, random_id,
 };
 use crate::error::{Code, Failure};
 use crate::{ComplaintOutcome, Outcome, Party, hex};
@@ -179,6 +179,20 @@ async fn lodge(
     .fetch_optional(&mut *tx)
     .await?;
     if let Some((id, received_at)) = inserted {
+        // Whoever takes the decision back holds its row, which the insert waited
+        // for, or waits for it and finds the complaint.
+        let taken_back: bool = sqlx::query_scalar(
+            "SELECT taken_back_at IS NOT NULL FROM moderation.decisions WHERE case_id = $1",
+        )
+        .bind(&case_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if taken_back && party == Party::Author {
+            return Err(Failure::refuse(
+                Code::DecisionTakenBack,
+                "Staff took this decision back, so it restricts nothing any more.",
+            ));
+        }
         tx.commit().await?;
         return Ok(Written::New(Lodged {
             complaint_id: id16(id)?,
@@ -393,39 +407,11 @@ async fn decide_complaint_once(
                 Removed::Changed => return Ok(None),
             }
         }
-        (ComplaintOutcome::Reversed, Party::Author, Outcome::TopicRemoved, None) => {
-            let made = decision_of(&mut tx, case_id).await?;
-            let topic = made.as_ref().and_then(|m| m.decision.ruling.topic());
-            if let (Named::Post(id), Some(topic)) = (&content.named, topic) {
-                with.posts.give_topic(&mut tx, id, topic).await?;
-            }
-            None
-        }
-        (ComplaintOutcome::Reversed, Party::Author, Outcome::AreaRemoved, None) => {
-            let made = decision_of(&mut tx, case_id).await?;
-            let area = made.as_ref().and_then(|m| m.decision.ruling.area());
-            if let (Named::Post(id), Some(area)) = (&content.named, area) {
-                with.posts.give_area(&mut tx, id, area).await?;
-            }
-            None
-        }
-        (ComplaintOutcome::Reversed, Party::Author, Outcome::MarkedAsAd, None) => {
-            with.mark_as_ad(&mut tx, &content, false).await?;
-            None
-        }
-        // An author's complaint is against a removal that withheld the
-        // content, suspended them or closed their account, or both: each lift undoes what there is.
         // The suspension comes below, after the complaint's row.
         (ComplaintOutcome::Reversed, Party::Author, _, None) => {
-            with.lift(&mut tx, &content, case_id).await?;
-            // An order that finds the removal standing starts the keeping under
-            // this row.
-            sqlx::query("SELECT 1 FROM moderation.cases WHERE case_id = $1 FOR UPDATE")
-                .bind(&case_id[..])
-                .execute(&mut *tx)
-                .await?;
-            let known = matched(&mut tx, case_id).await?;
-            refute(&mut tx, with, case_id, &known).await?;
+            if let Some(made) = decision_of(&mut tx, case_id).await? {
+                give_back(&mut tx, with, &content, case_id, &made.decision.ruling).await?;
+            }
             None
         }
         (ComplaintOutcome::Upheld | ComplaintOutcome::UnfoundedLifted, _, _, Some(_))

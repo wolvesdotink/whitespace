@@ -769,6 +769,19 @@ export class StaffClient {
     });
   }
 
+  /** `POST /moderation/cases/{case_id}/take-back`. The same reasons again get the same answer. */
+  takeBack(
+    caseId: string,
+    taken: components["schemas"]["NewTakeBack"],
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/cases/{case_id}/take-back"> {
+    return this.#client.post("/moderation/cases/{case_id}/take-back", {
+      path: { case_id: caseId },
+      body: taken,
+      ...withSignal(signal),
+    });
+  }
+
   /**
    * `GET /moderation/complaints`: a page of the open complaints, oldest
    * first, after the page whose `next_cursor` is `cursor`, if given. It

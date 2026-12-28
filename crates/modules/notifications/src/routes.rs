@@ -169,6 +169,12 @@ pub enum About {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
+    /// Staff took back a decision about the caller's content, so it restricts
+    /// nothing any more. The statement with this `case_id` gives the reasons.
+    DecisionTakenBack {
+        /// The case id, 32 lowercase hex digits.
+        case_id: String,
+    },
     /// The hub gave an authority data of the caller, for the order with this
     /// `order_id`. `GET /moderation/disclosures` says who asked, on what basis
     /// and what was given.
@@ -680,6 +686,9 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::RemovalFell(case) => About::RemovalFell {
             case_id: hex(&case),
         },
+        Subject::DecisionTakenBack(case) => About::DecisionTakenBack {
+            case_id: hex(&case),
+        },
         Subject::DataGiven(order) => About::DataGiven {
             order_id: hex(&order),
         },
@@ -941,7 +950,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `project_removed`, `request_removed`,
 /// `picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
-/// `suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,
+/// `suspension_ended`, `removal_fell`, `decision_taken_back`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,
 /// `post_off_organisation`, `post_off_project`, `story_off_project`,
 /// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,

@@ -82,6 +82,10 @@ pub struct TransparencyNumbers {
     /// Complaints decided: the decision contested `stands` or is
     /// `reversed`, or stands with `unfounded_lifted`.
     pub complaint_decisions: Tally,
+    /// The decisions that staff took back without a complaint. It has no kinds. The
+    /// total is null too in a year published before the hub counted them.
+    #[serde(default)]
+    pub taken_back: Tally,
     /// Appeals received about comments that the review did not publish.
     pub appeals: Tally,
     /// Appeals decided by a moderator: the comment stays unpublished,
@@ -134,6 +138,7 @@ impl TransparencyNumbers {
             measures: self.measures.published(),
             complaints: self.complaints.published(),
             complaint_decisions: self.complaint_decisions.published(),
+            taken_back: self.taken_back.published(),
             appeals: self.appeals.published(),
             appeal_decisions: self.appeal_decisions.published(),
             reviewer: self.reviewer.published(),

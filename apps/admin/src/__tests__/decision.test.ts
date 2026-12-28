@@ -64,6 +64,7 @@ import {
   unseenOf,
 } from "../moderation/decision";
 import type { Stage } from "../moderation/form";
+import { takeBackQuestionOf, takeBackSentOf, takesBack } from "../moderation/takeBack";
 import {
   answersOf,
   type CaseView,
@@ -627,7 +628,7 @@ test.each<[string, NewDecision, string, Kind?]>([
   ],
 ])("the question before %s repeats it and says it is final", (_, body, decision, kind = "post") => {
   expect(questionOf(t, body, kind, "9")).toBe(
-    `${decision} A case is decided once: this version of the admin app cannot change or lift a decision.`,
+    `${decision} A case is decided once: nobody can change the decision afterwards. What it does to somebody can only be taken back.`,
   );
 });
 
@@ -1477,7 +1478,7 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     false,
     [
       "The decision hides from everyone but the profile's owner: Bio.",
-      "With this decision the hub closed the account of the profile's owner, because the moderator held the content to be so grave that no warning was due. It stays closed unless a complaint reverses this decision.",
+      "With this decision the hub closed the account of the profile's owner, because the moderator held the content to be so grave that no warning was due. It stays closed unless a complaint reverses this decision or staff take it back.",
     ],
     "profile",
   ],
@@ -1487,7 +1488,7 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     false,
     [
       "The decision withholds the post: the hub no longer serves it.",
-      "With this decision the hub closed the account of the post's author, after an earlier suspension. It stays closed unless a complaint reverses this decision.",
+      "With this decision the hub closed the account of the post's author, after an earlier suspension. It stays closed unless a complaint reverses this decision or staff take it back.",
     ],
     "post",
   ],
@@ -1597,6 +1598,17 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
       ),
     ],
     "post",
+  ],
+  [
+    "a topic taken off, which staff took back",
+    decision({
+      ...{ outcome: "topic_removed", topic: "music" },
+      taken_back: { taken_back_at: NOW, reasons: why },
+    }),
+    true,
+    [
+      "Staff took this decision back: the post has this topic again, unless its author chose another or deleted the post: Music.",
+    ],
   ],
 ])("a decision of %s says what it did", (_, given, reversed, expected, kind = "post") => {
   expect(
@@ -2045,8 +2057,64 @@ test("the page offers to end a suspension only while it runs", () => {
   expect(runs({})).toBe(false);
   expect(runs({ suspended_until: NOW })).toBe(false);
   expect(runs({ suspended_until }, "reversed")).toBe(false);
+  expect(runs({ suspended_until, taken_back: { taken_back_at: NOW, reasons: why } })).toBe(false);
   expect(runs({ suspended_until, suspension_end: { ended_at: NOW, reasons: why } })).toBe(false);
 });
+
+const me = "7d".repeat(16);
+const author = (outcome: string | null) => ({ party: "author", decision: outcome && { outcome } });
+const standing = (fields: object, complaints: object[] = [], more: object = {}) =>
+  ({
+    ...{ content: content("post"), complaints, orders: [], reports: [{}], ...more },
+    decision: decision({ outcome: "removed", withheld: true, staff: me, ...fields }),
+  }) as unknown as CaseView;
+
+test.each<[string, CaseView, boolean, boolean]>([
+  ["a removal", standing({}), true, true],
+  ["the warning of another", standing({ outcome: "warned", staff: "x" }), false, true],
+  ["terrorist content", standing({ terrorist: true }), false, true],
+  ["a known picture", standing({ matched: true }), false, true],
+  ["a removal that a complaint left standing", standing({}, [author("upheld")]), false, true],
+  ["a removal under an open complaint", standing({}, [author(null)]), false, false],
+  ["one that a complaint reversed", standing({}, [author("reversed")]), false, false],
+  ["one that an order names", standing({}, [], { orders: [{}] }), false, false],
+  ["one that an order named", standing({}, [], { orders: [{ ended: "withdrawn" }] }), true, true],
+  ["no action", standing({ outcome: "no_action", withheld: false }), false, false],
+  ["a removal of what was gone", standing({ withheld: false }), false, false],
+])("whether who decided %s, and an owner, can take it back", (_, view, decider, owner) => {
+  expect(takesBack(view, { staff: me, owner: false })).toBe(decider);
+  expect(takesBack(view, { staff: "other", owner: true })).toBe(owner);
+  expect(takesBack(view, { staff: "other", owner: false })).toBe(false);
+});
+
+test("the question before a decision is taken back names what ends and who has to hear of it", () => {
+  const ask = (view: CaseView) => takeBackQuestionOf(t, view, "post", (at) => `<${at}>`);
+  expect(ask(standing({ outcome: "marked_as_ad" }))).toBe(
+    "The case's decision no longer applies: the mark goes off the post at once. The author reads your reasons. Whoever reported this reads that the decision was reversed, without your reasons. This page cannot bring the decision back.",
+  );
+  const crime_reports = [1, 3, 2].map((reported_at) => ({ report: { reported_at } }));
+  const grave = { matched: true, account_closed: "grave", untold_until: 9, silent: true };
+  const question = ask(standing(grave, [], { crime_reports }));
+  expect(question).toContain("Images the removal took off the platform stay off.");
+  expect(question).toContain("This also opens the account of the post's author");
+  expect(question).toContain("at the latest on <9>. The copy that the hub keeps");
+  expect(question).toContain("The police were told of this case, last on <3>");
+  expect(question).not.toContain("Whoever reported this");
+});
+
+test.each([
+  ["nothing_to_take_back", 409],
+  ["complaint_open", 409],
+  ["order_holds", 409],
+  ["owner_only", 403],
+  ["busy", 503],
+] as const)(
+  "%s says that nothing was taken back, also on a retry after a lost answer",
+  (code, status) => {
+    const refused = { kind: "refused", refusal: `take_back.${code}`, certain: true };
+    expect(takeBackSentOf(problem(status, code))).toEqual(refused);
+  },
+);
 
 test("a suspension that no longer runs says so, also on a retry after a lost answer", () => {
   expect(endSentOf(problem(409, "suspension_not_running"))).toEqual({

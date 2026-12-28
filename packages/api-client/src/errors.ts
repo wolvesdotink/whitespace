@@ -765,6 +765,11 @@ export const moderationProblemCodes = [
   "known_image",
   "conversation_not_found",
   "messages_not_found",
+  "nothing_to_take_back",
+  "complaint_open",
+  "order_holds",
+  "owner_only",
+  "decision_taken_back",
 ] as const;
 
 /**

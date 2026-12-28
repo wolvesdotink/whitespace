@@ -289,7 +289,8 @@ pub(crate) async fn held(
          FROM moderation.cases c JOIN moderation.known_images k USING (case_id)
          WHERE (c.author = $1 OR c.organisation = $1)
            AND (c.state = 'open' OR EXISTS (SELECT FROM moderation.decisions d
-                                            WHERE d.case_id = c.case_id AND d.untold AND d.matched))
+                                            WHERE d.case_id = c.case_id AND d.untold AND d.matched
+                                              AND d.taken_back_at IS NULL))
            AND ($2::bytea[] IS NULL OR c.content_id = ANY($2))
          GROUP BY c.case_id ORDER BY held_at DESC, c.case_id LIMIT $3",
     )

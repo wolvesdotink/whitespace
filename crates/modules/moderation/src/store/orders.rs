@@ -3,7 +3,7 @@
 
 use axum::http::StatusCode;
 use sqlx::types::Json;
-use sqlx::{PgConnection, PgPool, Postgres, Transaction};
+use sqlx::{Connection, PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{StaffAction, StaffCaller, StaffLog, StaffLogEntry, StaffResource};
 
 use super::decisions::{Basis, Restrictions, Ruling};
@@ -168,10 +168,11 @@ pub(crate) async fn enter_order(
 
 /// The case of what an order of `kind` names as `reported`: content that is
 /// shown to people opens one or joins the open one, by the check of a report.
-/// Of other content it is the open case that withholds it for a known picture
-/// ([`super::hold`]), or the case whose removal withholds it and stands, if
-/// one does, and an order against terrorist content starts the keeping there if
-/// it does not run ([`preserve`]).
+/// Of other content it is the case that withholds it ([`withheld_by`]).
+///
+/// A look at content that is withheld locks nothing, so the end of its removal
+/// can commit before the cases are read. It is shown then, and the second look
+/// finds it.
 async fn case_of(
     tx: &mut Transaction<'static, Postgres>,
     with: &Reporting<'_>,
@@ -179,16 +180,34 @@ async fn case_of(
     kind: OrderKind,
     reported: &Reported,
 ) -> Result<Option<[u8; 16]>, Failure> {
-    match shown(tx, with, None, reported).await {
-        Ok((content, sent_at, _)) => {
-            let (id, by) = (random_id()?, StartedBy::Order);
-            return open_case(tx, id, &content, by, None, sent_at)
-                .await
-                .map(Some);
+    for _ in 0..2 {
+        match shown(tx, with, None, reported).await {
+            Ok((content, sent_at, _)) => {
+                let (id, by) = (random_id()?, StartedBy::Order);
+                return open_case(tx, id, &content, by, None, sent_at)
+                    .await
+                    .map(Some);
+            }
+            Err(Failure::Refused { code, .. }) if code.status() == StatusCode::NOT_FOUND => {}
+            Err(error) => return Err(error),
         }
-        Err(Failure::Refused { code, .. }) if code.status() == StatusCode::NOT_FOUND => {}
-        Err(error) => return Err(error),
+        if let Some(case_id) = withheld_by(tx, keep, kind, reported).await? {
+            return Ok(Some(case_id));
+        }
     }
+    Ok(None)
+}
+
+/// The open case that withholds what `reported` names for a known picture
+/// ([`super::hold`]), or the case whose removal withholds it and stands, if one
+/// does, and an order against terrorist content starts the keeping there if it
+/// does not run ([`preserve`]). Without one it keeps no lock.
+async fn withheld_by(
+    tx: &mut Transaction<'static, Postgres>,
+    keep: &Restrictions<'_>,
+    kind: OrderKind,
+    reported: &Reported,
+) -> Result<Option<[u8; 16]>, Failure> {
     let (of, id) = match *reported {
         Reported::Post(id) => (ContentKind::Post, id.to_bytes().to_vec()),
         Reported::Comment { comment_id, .. } => {
@@ -202,6 +221,8 @@ async fn case_of(
             return Err(Failure::Internal("an order names no request or messages"));
         }
     };
+    // Its end gives the locks back, so that whoever looks again takes them in order.
+    let mut locks = tx.begin().await?;
     let waits: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT case_id FROM moderation.cases c
          WHERE kind = $1 AND content_id = $2 AND state = 'open'
@@ -210,9 +231,10 @@ async fn case_of(
     )
     .bind(of.as_str())
     .bind(&id)
-    .fetch_optional(&mut **tx)
+    .fetch_optional(&mut *locks)
     .await?;
     if let Some(case_id) = waits {
+        locks.commit().await?;
         return id16(case_id).map(Some);
     }
     // A reversal and another order wait for these rows, or committed before the
@@ -227,7 +249,7 @@ async fn case_of(
     let cases: Vec<Vec<u8>> = sqlx::query_scalar(named)
         .bind(of.as_str())
         .bind(id)
-        .fetch_all(&mut **tx)
+        .fetch_all(&mut *locks)
         .await?;
     // The first of several is the one that withholds the content. A removal
     // that names fields hides nothing else, unless it is the handle.
@@ -242,11 +264,13 @@ async fn case_of(
          ORDER BY d.decided_at, d.case_id LIMIT 1",
     )
     .bind(cases)
-    .fetch_optional(&mut **tx)
+    .fetch_optional(&mut *locks)
     .await?;
     let Some((case_id, decided_at, kept)) = stands else {
+        locks.rollback().await?;
         return Ok(None);
     };
+    locks.commit().await?;
     let case_id = id16(case_id)?;
     if kind == OrderKind::Terrorist && !kept {
         let (content, _) = case_content(tx, case_id).await?;

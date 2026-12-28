@@ -237,6 +237,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "messages",
   "complaint",
   "reversed_at",
+  "taken_back",
   "orders",
   "review",
 ]);
@@ -314,6 +315,18 @@ function askedText(complaint: ComplaintState): Line | null {
   return null;
 }
 
+/** Where the complaint about `statement` stands. Nobody complains about a decision that staff took back. */
+const complaintOf = (statement: Statement): ComplaintText | null =>
+  statement.taken_back != null && statement.complaint.state === "not_available"
+    ? { lines: [{ id: "statements.complaintTakenBack" }], reasons: null, after: [] }
+    : complaintText(statement.complaint, statement.reversed_at ?? null);
+
+/** That staff took the decision back by themselves, and why. */
+const takenBack = ({ taken_back }: Statement): readonly Line[] =>
+  taken_back == null
+    ? []
+    : [{ id: "statements.takenBack", values: { reasons: isolate(taken_back.reasons) } }];
+
 /** What the review had decided before a person looked, or null for a value without words. */
 function reviewedText({ outcome, reason, decided_at }: ReviewStatement["review"]): Line | null {
   const why = outcome === "unreviewable" ? outcome : (reason ?? "");
@@ -326,7 +339,8 @@ function reviewedText({ outcome, reason, decided_at }: ReviewStatement["review"]
  * out and marks the text incomplete; it never stands for another value.
  *
  * A reversed removal (section 6, `reversed_at`) says first that it was
- * reversed and no longer applies. It does not say that others see the content:
+ * reversed and no longer applies, and the reasons of the staff if they took it
+ * back by themselves. It does not say that others see the content:
  * its author may have deleted it, or another case may hold it, which the read
  * does not tell. Then it says what the decision was: what stays true keeps
  * its words, its reach turns
@@ -409,6 +423,7 @@ export function statementText(statement: Statement): StatementText {
     const removedSome = content === "profile" ? parts.length > 0 : !nothing;
     if (reversedAt !== null) {
       decision.push({ id: "statements.reversed", values: { date: dateOf(reversedAt), content } });
+      decision.push(...takenBack(statement));
       if (removedSome) decision.push({ id: "statements.reversedPost", values: { content } });
     }
     const date = dateOf(statement.decided_at);
@@ -540,7 +555,7 @@ export function statementText(statement: Statement): StatementText {
       facts.push({ id, values: { date: dateOf(keptUntil) } });
     }
   }
-  const complaint = complaintText(statement.complaint, reversedAt);
+  const complaint = complaintOf(statement);
   known.push(complaint !== null);
   return {
     decision,
@@ -634,7 +649,7 @@ function stayingText(
 ): StatementText {
   const reversedAt = statement.reversed_at ?? null;
   const rule = statement.rule ?? null;
-  const complaint = complaintText(statement.complaint, reversedAt);
+  const complaint = complaintOf(statement);
   const known = [whole, complaint !== null, rule !== null];
   // Read as a string: a newer hub can say another word.
   const startedBy: string = statement.started_by;
@@ -644,6 +659,7 @@ function stayingText(
       ...(reversedAt === null
         ? []
         : [{ id: words.reversed, values: { date: dateOf(reversedAt), content } }]),
+      ...takenBack(statement),
       { id: words.decided, values: { date: dateOf(statement.decided_at), content } },
       ...(reversedAt === null
         ? [{ id: words.stays, values: { content } }, { id: "statements.topicReach" } as const]

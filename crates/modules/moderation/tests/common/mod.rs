@@ -198,7 +198,7 @@ impl StaffLog for Log {
     }
 
     /// The rows of `test_staff.moderators`, which is empty until a test
-    /// writes one: the hub then has one moderator.
+    /// writes one: the hub then has one moderator. The owner is [`SECOND`].
     fn others_with<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -206,6 +206,9 @@ impl StaffLog for Log {
         permission: ws_core::Permission,
     ) -> LookupFuture<'a, Vec<StaffId>> {
         Box::pin(async move {
+            if permission == ws_core::Permission::ManageStaff {
+                return Ok(vec![StaffId::from_bytes(SECOND)]);
+            }
             assert_eq!(permission, ws_core::Permission::Moderate);
             let others: Vec<[u8; 16]> =
                 sqlx::query_scalar("SELECT staff FROM test_staff.moderators WHERE staff <> $1")

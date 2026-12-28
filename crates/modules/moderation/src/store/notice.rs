@@ -14,6 +14,7 @@ use super::cases::COMPLAINT_SECS;
 use super::decisions::{Restrictions, decision_of, tell_reporters};
 use super::fallen::tell_fallen;
 use super::orders::one;
+use super::taken_back::tell_taken_back;
 use super::unfounded::lift_of_removed;
 use super::{Content, Named, PageOf, Which, begin, case_content, db_now, id16, orders};
 use crate::error::{Code, Failure};
@@ -167,7 +168,7 @@ pub(crate) async fn set_silence(
 /// told them of: for the owner `by`, whom the staff log names, and only one of
 /// a known picture, or since the time is over. Its reporters read then what an
 /// authority kept from them, and what an earlier decision said of unfounded
-/// reports of the content is lifted, unless the removal fell. What the case keeps stays from now on for as long
+/// reports of the content is lifted, unless the removal no longer holds. What the case keeps stays from now on for as long
 /// as they can contest it. Changes nothing if they read it already. While an
 /// authority forbids it, an owner is refused, and the end of the time does
 /// nothing.
@@ -217,8 +218,11 @@ pub(crate) async fn tell(
         .bind(told_at.saturating_add(COMPLAINT_SECS))
         .execute(&mut *tx)
         .await?;
+    let taken_back = decided.taken_back.is_some();
     if fell {
         tell_fallen(&mut tx, with, case_id, &content).await?;
+    } else if taken_back {
+        tell_taken_back(&mut tx, with, case_id, &content, &decided).await?;
     } else if decided.withheld.any {
         let told = match &content.named {
             Named::Page { of, id, .. } => with.whom_to_tell(&mut tx, *of, id).await?,
@@ -243,7 +247,7 @@ pub(crate) async fn tell(
         }
     }
     if silent {
-        if !fell {
+        if !fell && !taken_back {
             lift_of_removed(&mut tx, &case_id).await?;
         }
         tell_reporters(&mut tx, case_id).await?;

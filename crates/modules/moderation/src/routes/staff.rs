@@ -19,7 +19,7 @@ use super::bodies::{
     CaseProfile, CaseProfileState, CaseProject, CaseRequest, CaseRequestState, CaseStory,
     CaseStoryState, CaseSummary, CaseView, ComplaintDecisionView, ComplaintList, ComplaintSummary,
     ComplaintView, Contact, CountedRemoval, DecisionView, KnownImageView, NewComplaintDecision,
-    NewDecision, NewSuspensionEnd, OtherRead, ReportView,
+    NewDecision, NewSuspensionEnd, NewTakeBack, OtherRead, ReportView,
 };
 use super::parse::{
     EXPLANATION_MAX_CHARS, bounded, case_id_of, cursor, invalid_cursor, malformed, next_cursor,
@@ -35,6 +35,7 @@ use crate::hex;
 use crate::store::{self, AFTER_URGENT, Decided, Earlier, NO_DEADLINE, NO_ORDER, PageOf};
 
 fn decision_view(decided: Decided) -> DecisionView {
+    let (taken_back, taken_back_by) = decided.taken_back.unzip();
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
     let (suspended_until, account_closed) = decided.decision.ruling.sanction_columns();
     DecisionView {
@@ -64,6 +65,8 @@ fn decision_view(decided: Decided) -> DecisionView {
         untold_until: decided.untold_until,
         silent: decided.silent,
         fell_at: decided.fell_at,
+        taken_back,
+        taken_back_by: taken_back_by.map(|staff| hex(staff.as_bytes())),
         staff: hex(decided.staff.as_bytes()),
         decided_at: decided.decided_at,
     }
@@ -1022,8 +1025,8 @@ pub(super) async fn get_case_message_photo(
 /// `topic_removed` takes the `topic` off a post, by a rule of the guidelines, and
 /// leaves the post: it answers `withheld` false, warns nobody and does nothing
 /// to the account. The author cannot give the post this topic again until a
-/// complaint reverses the decision, which gives it back unless the post has
-/// another by then.
+/// complaint reverses the decision or staff take it back, which gives it back
+/// unless the post has another by then.
 ///
 /// `area_removed` does the same with the place that a post is about, its `area`.
 ///
@@ -1042,11 +1045,11 @@ pub(super) async fn get_case_message_photo(
 /// earlier removals warned them, until then: the hub refuses what would publish, follow or
 /// upload, while the account reads, exports, contests and deletes as before.
 /// What the author published stays. The suspension ends by itself, or at once
-/// when their complaint reverses the decision. A removal with `close_account`
+/// when their complaint reverses the decision or staff take it back. A removal with `close_account`
 /// closes the author's account instead: nobody is shown its profile, posts,
 /// comments and stories, and the account only signs in, reads and contests its
 /// decisions, exports its data and is deleted, until a complaint reverses the
-/// decision, which shows everything again. Each decision writes an entry
+/// decision or staff take it back, which shows everything again. Each decision writes an entry
 /// `case_decide` to the staff log, one that delists the media of content it
 /// withheld also `media_delist`, one that suspends `account_suspend`, one that closes an account
 /// `account_close` or, as grave, `account_close_grave`, and one
@@ -1132,6 +1135,49 @@ pub(super) async fn end_suspension(
     let (with, log) = (restrictions(&state)?, staff_log(&state)?);
     let written =
         store::end_suspension(state.pool(), &with, log, staff.caller(), case_id, reasons).await?;
+    Ok(answer(written, decision_view))
+}
+
+/// Take a decision back without a complaint. Requires `moderate`.
+///
+/// Its author gets back what the decision took, as after a complaint that was
+/// right, with a notification, and reads the reasons in the statement; of a
+/// decision that they may not read yet, both later. Delisted media stays
+/// delisted. The member who decided can take it back while the author did not
+/// complain, and an owner every decision; one about terrorist content or a known
+/// picture only an owner, and also one that a complaint left standing. Writes
+/// `decision_take_back` to the staff log. The same member sending the same
+/// reasons again gets the same answer.
+#[utoipa::path(
+    post,
+    path = "/cases/{case_id}/take-back",
+    tag = "moderation",
+    params(("case_id" = String, Path, description = "The case id, 32 lowercase hex digits.")),
+    request_body = NewTakeBack,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 201, description = "The decision holds no longer: the case's decision.", body = DecisionView),
+        (status = 200, description = "The caller took it back before with these reasons: the case's decision, unchanged.", body = DecisionView),
+        (status = 400, description = "`malformed`: the case id does not parse, or the body is not JSON of this shape.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`. `owner_only`: only an owner can take this decision back.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`case_not_found`: no decided case has this id.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`nothing_to_take_back`: the decision restricts nothing or no longer holds. `complaint_open`: the author complained, and nobody decided that yet. `order_holds`: an order of an authority names the content and holds.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_decision` at `/reasons`: the reasons are empty, too long or hold control characters.", body = Problem, content_type = PROBLEM),
+        (status = 503, description = "`busy`: another case of the post or the story opened or ended meanwhile; ask again after `Retry-After`.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn take_back(
+    State(state): State<AppState>,
+    case_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Response, Failure> {
+    let case_id = case_id_of(case_id)?;
+    let NewTakeBack { reasons } = staff.json()?;
+    check_reasons(&reasons)?;
+    let (with, log) = (restrictions(&state)?, staff_log(&state)?);
+    let written =
+        store::take_back(state.pool(), &with, log, staff.caller(), case_id, reasons).await?;
     Ok(answer(written, decision_view))
 }
 

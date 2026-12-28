@@ -13795,7 +13795,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname, bio, goal, title or legal notice and removed links are shown to their\nowner alone, with the handle in place of the name, and with a removed handle\nthe whole profile is, until its owner saves\nanother value. A removed picture is shown to nobody, and its page does not\ntake the same bytes again. A removal of a page of an organisation or a\nproject with `picture` in `fields` removes the picture and leaves the page. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted. A story that was a part of a\ncollaboration withholds the photo or video of its draft too, also after its\nend: then `withheld` is true.\n\n`topic_removed` takes the `topic` off a post, by a rule of the guidelines, and\nleaves the post: it answers `withheld` false, warns nobody and does nothing\nto the account. The author cannot give the post this topic again until a\ncomplaint reverses the decision, which gives it back unless the post has\nanother by then.\n\n`area_removed` does the same with the place that a post is about, its `area`.\n\n`marked_as_ad` leaves a post or a story and marks it as an advertisement\nwithout its author's label, by the rule `unlabelled_ad`. Every read of it says\nso, as the platform's word. It answers `withheld` false, warns nobody and\ndoes nothing to the account. A complaint that reverses the decision takes the\nmark off.\n\nA case of messages takes `warned` in place of `removed`: the hub cannot take\na message back, and tells its author which of them, those named in\n`messages`, broke the law or a rule. A warning suspends, closes and counts\nas a removal does.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove`, `bio_remove`,\n`goal_remove`, `links_remove`, `title_remove` or `legal_notice_remove` for each\nfield it withheld. A decision of no action can call reports manifestly\nunfounded, with what follows for their reporters, and one that sets their\nreports aside writes `reports_set_aside`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname, bio, goal, title or legal notice and removed links are shown to their\nowner alone, with the handle in place of the name, and with a removed handle\nthe whole profile is, until its owner saves\nanother value. A removed picture is shown to nobody, and its page does not\ntake the same bytes again. A removal of a page of an organisation or a\nproject with `picture` in `fields` removes the picture and leaves the page. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted. A story that was a part of a\ncollaboration withholds the photo or video of its draft too, also after its\nend: then `withheld` is true.\n\n`topic_removed` takes the `topic` off a post, by a rule of the guidelines, and\nleaves the post: it answers `withheld` false, warns nobody and does nothing\nto the account. The author cannot give the post this topic again until a\ncomplaint reverses the decision or staff take it back, which gives it back\nunless the post has another by then.\n\n`area_removed` does the same with the place that a post is about, its `area`.\n\n`marked_as_ad` leaves a post or a story and marks it as an advertisement\nwithout its author's label, by the rule `unlabelled_ad`. Every read of it says\nso, as the platform's word. It answers `withheld` false, warns nobody and\ndoes nothing to the account. A complaint that reverses the decision takes the\nmark off.\n\nA case of messages takes `warned` in place of `removed`: the hub cannot take\na message back, and tells its author which of them, those named in\n`messages`, broke the law or a rule. A warning suspends, closes and counts\nas a removal does.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision or staff take it back. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision or staff take it back, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove`, `bio_remove`,\n`goal_remove`, `links_remove`, `title_remove` or `legal_notice_remove` for each\nfield it withheld. A decision of no action can call reports manifestly\nunfounded, with what follows for their reporters, and one that sets their\nreports aside writes `reports_set_aside`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -15139,6 +15139,145 @@
         "x-whitespace-limit-class": "staff"
       }
     },
+    "/moderation/cases/{case_id}/take-back": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Take a decision back without a complaint. Requires `moderate`.",
+        "description": "Its author gets back what the decision took, as after a complaint that was\nright, with a notification, and reads the reasons in the statement; of a\ndecision that they may not read yet, both later. Delisted media stays\ndelisted. The member who decided can take it back while the author did not\ncomplain, and an owner every decision; one about terrorist content or a known\npicture only an owner, and also one that a complaint left standing. Writes\n`decision_take_back` to the staff log. The same member sending the same\nreasons again gets the same answer.",
+        "operationId": "take_back",
+        "parameters": [
+          {
+            "name": "case_id",
+            "in": "path",
+            "description": "The case id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTakeBack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The caller took it back before with these reasons: the case's decision, unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The decision holds no longer: the case's decision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DecisionView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the case id does not parse, or the body is not JSON of this shape.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `moderate`. `owner_only`: only an owner can take this decision back.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`case_not_found`: no decided case has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`nothing_to_take_back`: the decision restricts nothing or no longer holds. `complaint_open`: the author complained, and nobody decided that yet. `order_holds`: an order of an authority names the content and holds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_decision` at `/reasons`: the reasons are empty, too long or hold control characters.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`busy`: another case of the post or the story opened or ended meanwhile; ask again after `Retry-After`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
     "/moderation/complaints": {
       "get": {
         "tags": [
@@ -15288,6 +15427,16 @@
           },
           "404": {
             "description": "`decision_not_found`: no decision with this id is the caller's to contest. The same for an id that does not exist, an undecided case, and a decision of someone else. `organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`decision_taken_back`: staff took the author's decision back, so nothing is left to contest.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16474,7 +16623,7 @@
           "moderation"
         ],
         "summary": "Enter an order of an authority against content. Requires `moderate`.",
-        "description": "The hub cannot tell whether the order is real: the entry and who made it\nare in `GET /moderation/orders` and, as `order_enter`, in the staff log.\nContent that is shown to people opens a case, or the order joins the open\none, by the check of a report. Content that a removal withholds has the case\nof that removal, and an order against terrorist content starts the keeping\nthere. An order removes nothing by itself: a moderator decides each case. The\nsame order again gets the first, and a case for each piece that had none or\nwhose removal a complaint reversed, if it is public now. A piece whose case\nwas decided otherwise keeps it: a new order opens another. With\n`silent_until` nobody but staff reads until then that the hub removed the\ncontent: to its author and to everybody it is not found, and a report of it is\nnot decided yet. The hub tells them by itself within the hour after that time.",
+        "description": "The hub cannot tell whether the order is real: the entry and who made it\nare in `GET /moderation/orders` and, as `order_enter`, in the staff log.\nContent that is shown to people opens a case, or the order joins the open\none, by the check of a report. Content that a removal withholds has the case\nof that removal, and an order against terrorist content starts the keeping\nthere. An order removes nothing by itself: a moderator decides each case. The\nsame order again gets the first, and a case for each piece that had none or\nwhose removal holds no longer, if it is public now. A piece whose case\nwas decided otherwise keeps it: a new order opens another. With\n`silent_until` nobody but staff reads until then that the hub removed the\ncontent: to its author and to everybody it is not found, and a report of it is\nnot decided yet. The hub tells them by itself within the hour after that time.",
         "operationId": "enter_order",
         "requestBody": {
           "content": {
@@ -17469,7 +17618,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,\n`post_off_organisation`, `post_off_project`, `story_off_project`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_role_changed`, `project_passed_on`, `project_archived`,\n`organisation_role_changed`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `part_live`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_live` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nshare, the role or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `removal_fell`, `decision_taken_back`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,\n`post_off_organisation`, `post_off_project`, `story_off_project`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_role_changed`, `project_passed_on`, `project_archived`,\n`organisation_role_changed`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `part_live`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_live` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nshare, the role or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -36343,6 +36492,26 @@
           },
           {
             "type": "object",
+            "description": "Staff took back a decision about the caller's content, so it restricts\nnothing any more. The statement with this `case_id` gives the reasons.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "decision_taken_back"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The hub gave an authority data of the caller, for the order with this\n`order_id`. `GET /moderation/disclosures` says who asked, on what basis\nand what was given.",
             "required": [
               "order_id",
@@ -41701,7 +41870,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Closing",
-                "description": "What closing the account of the content's author rests on. Absent for a\ndecision that closes none. The account is closed until a complaint\nreverses the decision, not until `ends_at`."
+                "description": "What closing the account of the content's author rests on. Absent for a\ndecision that closes none. The account is closed until the decision no\nlonger holds, not until `ends_at`."
               },
               {
                 "type": "null"
@@ -41758,7 +41927,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Since when the decision no longer holds because no order of an authority\ndoes that it rested on, in seconds since the Unix epoch. Absent for\nevery other decision, also for one that a complaint reversed."
+            "description": "Since when the decision no longer holds because no order of an authority\ndoes that it rested on, in seconds since the Unix epoch. Absent for\nevery other decision, also for one that a complaint reversed or staff took back."
           },
           "fields": {
             "type": "array",
@@ -41848,7 +42017,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Until when the decision suspends the content's author, in seconds\nsince the Unix epoch. Absent for a decision that suspends nobody.\nOnce a complaint reversed the decision, the suspension is over."
+            "description": "Until when the decision suspends the content's author, in seconds\nsince the Unix epoch. Absent for a decision that suspends nobody.\nOnce the decision no longer holds, the suspension is over."
           },
           "suspension_end": {
             "oneOf": [
@@ -41860,6 +42029,24 @@
                 "type": "null"
               }
             ]
+          },
+          "taken_back": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TakenBack",
+                "description": "When and why staff took the decision back, if they did: it no longer\nholds since."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taken_back_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The staff id of who took it back, 32 lowercase hex digits. Absent when\nnobody did."
           },
           "terrorist": {
             "type": "boolean",
@@ -44995,7 +45182,7 @@
           },
           "terrorist": {
             "type": "boolean",
-            "description": "For `removed` with the ground `illegal` only: it is terrorist content (article 2(7) of\nRegulation (EU) 2021/784). The hub then keeps what it removes for 184\ndays, for nobody but an authority or a court, also when the author\ndeletes it or their account, until a complaint reverses the decision.\nAbsent means false."
+            "description": "For `removed` with the ground `illegal` only: it is terrorist content (article 2(7) of\nRegulation (EU) 2021/784). The hub then keeps what it removes for 184\ndays, for nobody but an authority or a court, also when the author\ndeletes it or their account, until the decision holds no longer.\nAbsent means false."
           },
           "topic": {
             "type": [
@@ -45683,6 +45870,20 @@
           "reasons": {
             "type": "string",
             "description": "Why, for the person who was suspended, by the rules of `explanation`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewTakeBack": {
+        "type": "object",
+        "description": "The end of a decision that staff take back without a complaint.",
+        "required": [
+          "reasons"
+        ],
+        "properties": {
+          "reasons": {
+            "type": "string",
+            "description": "Why, for the person whom the decision restricted, by the rules of\n`explanation`."
           }
         },
         "additionalProperties": false
@@ -47183,7 +47384,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "When a moderator reversed the decision on a complaint, in seconds\nsince the Unix epoch, or null while it stands. It never says who\ncomplained."
+            "description": "Since when the decision no longer holds, in seconds since the Unix\nepoch, or null while it stands. It never says why, nor who complained."
           },
           "unfounded": {
             "oneOf": [
@@ -49770,7 +49971,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "When a moderator reversed the removal on the author's complaint, in\nseconds since the Unix epoch, or null while it stands."
+            "description": "Since when the removal no longer holds, in seconds since the Unix\nepoch, or null while it stands."
           }
         }
       },
@@ -50750,6 +50951,7 @@
           "media_delist",
           "account_suspend",
           "suspension_end",
+          "decision_take_back",
           "reports_set_aside",
           "account_close",
           "account_close_grave",
@@ -50828,7 +51030,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Closing",
-                "description": "What closing the account of the content's author rests on. Absent for a\ndecision that closes none. The account is closed until a complaint\nreverses the decision, not until `ends_at`."
+                "description": "What closing the account of the content's author rests on. Absent for a\ndecision that closes none. The account is closed until the decision no\nlonger holds, not until `ends_at`."
               },
               {
                 "type": "null"
@@ -50904,7 +51106,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Until when the hub keeps a copy of what it removed as terrorist content,\nwhat an authority ordered removed as such, or what shows a known picture\nof child abuse, or longer if an authority\nor a court asks for that, in seconds since the Unix epoch. Never says\nwhether one asked for longer. Absent after that time and when it keeps\nnone, also once a complaint reversed the decision."
+            "description": "Until when the hub keeps a copy of what it removed as terrorist content,\nwhat an authority ordered removed as such, or what shows a known picture\nof child abuse, or longer if an authority\nor a court asks for that, in seconds since the Unix epoch. Never says\nwhether one asked for longer. Absent after that time and when it keeps\nnone, also once the decision holds no longer."
           },
           "law": {
             "type": [
@@ -50997,7 +51199,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Since when the decision no longer holds, in seconds since the Unix\nepoch, or null while it stands: a moderator reversed it on a complaint,\nor no order of an authority holds any more that it rested on. A reversed\nremoval no longer withholds the content; media it delisted stays delisted."
+            "description": "Since when the decision no longer holds, in seconds since the Unix\nepoch, or null while it stands: a moderator reversed it on a complaint,\nstaff took it back, or no order of an authority holds any more that it\nrested on. A reversed removal no longer withholds the content; media it\ndelisted stays delisted."
           },
           "review": {
             "oneOf": [
@@ -51031,13 +51233,24 @@
               "null"
             ],
             "format": "int64",
-            "description": "Until when the decision suspends the content's author, in seconds\nsince the Unix epoch. Absent for a decision that suspends nobody.\nOnce a complaint reversed the decision, the suspension is over."
+            "description": "Until when the decision suspends the content's author, in seconds\nsince the Unix epoch. Absent for a decision that suspends nobody.\nOnce the decision no longer holds, the suspension is over."
           },
           "suspension_end": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/SuspensionEnd",
                 "description": "How a moderator ended the suspension before that time, if one did."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "taken_back": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TakenBack",
+                "description": "When and why staff took the decision back without a complaint, if they\ndid. `reversed_at` has the same time then."
               },
               {
                 "type": "null"
@@ -52020,6 +52233,25 @@
           }
         }
       },
+      "TakenBack": {
+        "type": "object",
+        "description": "How a member of staff took a decision back.",
+        "required": [
+          "taken_back_at",
+          "reasons"
+        ],
+        "properties": {
+          "reasons": {
+            "type": "string",
+            "description": "Their reasons."
+          },
+          "taken_back_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When, in seconds since the Unix epoch."
+          }
+        }
+      },
       "Tally": {
         "type": "object",
         "description": "How often something happened in a year, in all and by kind.",
@@ -52223,6 +52455,10 @@
           "reviewer_counted_from": {
             "type": "string",
             "description": "The first day of the year that `reviewer` counts, `YYYY-MM-DD`. The\nother numbers count from 1 January."
+          },
+          "taken_back": {
+            "$ref": "#/components/schemas/Tally",
+            "description": "The decisions that staff took back without a complaint. It has no kinds. The\ntotal is null too in a year published before the hub counted them."
           }
         }
       },

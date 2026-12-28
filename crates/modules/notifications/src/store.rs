@@ -208,6 +208,8 @@ pub(crate) enum Subject {
     SuspensionEnded([u8; 16]),
     /// A removal that no order of an authority carries any more, by its case id.
     RemovalFell([u8; 16]),
+    /// A decision that staff took back, by its case id.
+    DecisionTakenBack([u8; 16]),
     /// Data of the account that an authority got, by the id of its order.
     DataGiven([u8; 16]),
     /// Another account commented under the account's post with this id.
@@ -369,6 +371,7 @@ impl Subject {
             Self::AccountClosed(_) => "account_closed",
             Self::SuspensionEnded(_) => "suspension_ended",
             Self::RemovalFell(_) => "removal_fell",
+            Self::DecisionTakenBack(_) => "decision_taken_back",
             Self::DataGiven(_) => "data_given",
             Self::PostCommented(_) => "post_commented",
             Self::PostCollected(_) => COLLECTED,
@@ -447,6 +450,7 @@ impl Subject {
             | Self::AccountClosed(id)
             | Self::SuspensionEnded(id)
             | Self::RemovalFell(id)
+            | Self::DecisionTakenBack(id)
             | Self::DataGiven(id)
             | Self::Followed(id)
             | Self::OrganisationInvited(id)
@@ -533,6 +537,7 @@ impl Subject {
             "account_closed" => Self::AccountClosed,
             "suspension_ended" => Self::SuspensionEnded,
             "removal_fell" => Self::RemovalFell,
+            "decision_taken_back" => Self::DecisionTakenBack,
             "data_given" => Self::DataGiven,
             "followed" => Self::Followed,
             "organisation_invited" => Self::OrganisationInvited,

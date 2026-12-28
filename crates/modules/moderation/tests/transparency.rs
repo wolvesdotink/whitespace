@@ -117,6 +117,7 @@ async fn a_year_counts_each_thing_once_in_the_year_it_happened(pool: PgPool) {
         "order_answers": tally(json!({}), None),
         "orders_ended": tally(json!({}), None),
         "content_back": tally(json!({}), None),
+        "taken_back": tally(json!({}), None),
         "crime_reports": tally(json!({}), None),
         "reviewer_counted_from": "2025-03-01",
         "not_counted": null,

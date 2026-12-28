@@ -690,6 +690,29 @@ async fn what_was_removed_for_an_order_alone_is_shown_again_once_it_falls(pool: 
 
 /// The migration reads it from the times of what was decided before it.
 #[sqlx::test(migrations = false)]
+async fn staff_take_back_nothing_that_an_order_names_while_it_holds(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let id = post("before the order");
+    site.publish(id, account(1)).await;
+    site.report(account(10), &illegal(id)).await;
+    let case_id = site.first_case().await;
+    site.decide(&case_id, "staff moderate", &removal()).await;
+    let (_, order) = enter(&site, "staff moderate", &against("AO-1", &[id], None)).await;
+    let take_back = async || {
+        let path = format!("/moderation/cases/{case_id}/take-back");
+        let body = json!({"reasons": "It is satire."}).to_string().into_bytes();
+        site.send("POST", &path, "staff moderate", body).await
+    };
+    assert_eq!(take_back().await.1["code"], "order_holds");
+    assert!(site.withheld(id).await.is_some());
+    end(&site, &order, json!({"ended": "withdrawn"})).await;
+    // It did not rest on the order.
+    assert!(site.withheld(id).await.is_some());
+    assert_eq!(take_back().await.0, StatusCode::CREATED);
+    assert_eq!(site.withheld(id).await, None);
+}
+
+#[sqlx::test(migrations = false)]
 async fn what_was_removed_for_an_order_before_the_migration_falls_with_it_too(pool: PgPool) {
     const MIGRATION: &str = include_str!("../migrations/0051_ended_orders.sql");
     let site = Site::start(pool).await;

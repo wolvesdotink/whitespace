@@ -1118,6 +1118,15 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/cases/{case_id}/take-back": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
   "/moderation/complaints": {
     "get": {
       "signed": true,

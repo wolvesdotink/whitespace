@@ -30,6 +30,7 @@ test.each([
     `A decision of member ${A} suspended the author of the content of case ${R}.`,
   ],
   ["suspension_end", A, `Member ${A} ended the suspension by the decision of case ${R} early.`],
+  ["decision_take_back", A, `Member ${A} took back the decision of case ${R}.`],
   [
     "account_close",
     A,

@@ -39,10 +39,13 @@ export function KnownImages({ view }: { view: CaseView }) {
 export function NoticeForm({
   client,
   caseId,
+  takenBack,
   onTold,
 }: {
   client: StaffClient;
   caseId: string;
+  /** Whether staff took the decision back, which its author then reads with it. */
+  takenBack: boolean;
   onTold: () => void;
 }) {
   const t = useText();
@@ -60,7 +63,7 @@ export function NoticeForm({
       <Text>{t("notice.when")}</Text>
       <SendControls
         sending={sending}
-        question={() => t("notice.question")}
+        question={() => t("notice.question", { takenBack: takenBack ? "yes" : "no" })}
         words={{
           submit: "notice.title",
           confirm: "notice.confirm",
