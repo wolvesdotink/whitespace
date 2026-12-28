@@ -134,14 +134,25 @@ const ofOrganisation = (id?: string) => (id === undefined ? "" : `?organisation=
 const OFF = { kind: "payment", code: "payments_off" } as const;
 const CLOSED = { kind: "organisation", code: "voices_closed" } as const;
 
+/** An organisation whose keys do not change. */
+export const NOT_ASKED = {
+  unfinished: false,
+  replacing: false,
+  asked: null,
+  changing: false,
+} as const;
+
 /** A hub on which no organisation posts in its own name. */
 const NO_VOICE: VoiceApi = {
   readOwnCode: async () => ({ ok: true, value: null }),
   readDecides: async () => ({ ok: true, value: false }),
   receiveAll: async () => {},
+  keepFollow: async () => {},
+  lookAgain: async () => {},
+  forget: async () => {},
   read: async () => ({
     ok: true,
-    value: { held: [], damaged: [], unfinished: false, replacing: false, exists: false },
+    value: { ...NOT_ASKED, held: [], damaged: [], exists: false },
   }),
   setUp: async () => refused(CLOSED),
   readDueSince: async () => refused(CLOSED),

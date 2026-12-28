@@ -16,7 +16,8 @@ import type { Clock, ViewerState, WhitespaceCrypto } from "./core.ts";
  *   update. A page of the app from before the update replaces a state it
  *   cannot read, so a new version of the form gets a new name.
  * - `organisation-keys` holds the keys of organisations, sealed to the device
- *   key of the session (`OrganisationKeys`).
+ *   key of the session, and the public root key of each organisation that the
+ *   person follows or belongs to (`OrganisationKeys`).
  * - Names that begin with `story-archive` are the app's, for the stories the
  *   person keeps on the device. This package reads and writes none of them.
  */

@@ -14,7 +14,7 @@ import { ProjectScreen } from "../projects/ProjectScreen";
 import { storesFor } from "../state/accountStores";
 import { ProjectStoryWriter } from "../stories/ProjectStoryWriter";
 import { inSentence } from "../testing/fixtures";
-import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
+import { memoryApi, NOT_ASKED, OWN, profileOf, refused } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { renderScreens } from "../testing/screens";
 
@@ -68,7 +68,7 @@ async function open(shape: Shape = {}, acting: Role | null = null) {
     { photos: memoryPhotos().kit },
   );
   const held: readonly KeyKind[] = ["voice"];
-  const value = { held, damaged: [], unfinished: false, replacing: false, exists: true };
+  const value = { held, ...NOT_ASKED, damaged: [], exists: true };
   const read = async () => ({ ok: true, value }) as const;
   const api = { ...memory.api, voice: { ...memory.api.voice, read } };
   const organisation = acting === null ? null : NORTH;

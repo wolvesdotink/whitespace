@@ -1,5 +1,13 @@
-import { type ApiError, isApiError } from "@whitespace/api-client";
-import type { HeldKeys, KeyDevice, KeyKind, KeyMember, OrganisationKeys } from "@whitespace/crypto";
+import { type ApiClient, type ApiError, isApiError } from "@whitespace/api-client";
+import type {
+  HeldKeys,
+  KeepsFor,
+  KeyDevice,
+  KeyKind,
+  KeyMember,
+  OrganisationKeys,
+  ViewerInUse,
+} from "@whitespace/crypto";
 import type { OrganisationsApi } from "../organisations/api";
 import type { Outcome } from "../session/controller";
 import { problemOf, problemOfThrown } from "../session/problems";
@@ -24,9 +32,19 @@ export interface VoiceApi {
    * Fetches what the owners and admins passed on to this device, in each
    * organisation in whose name the account may post. The app calls it when it
    * starts and when it comes to the front, so that they find the device without
-   * a visit of the page.
+   * a visit of the page. The first time it also keeps the root key of each
+   * organisation that the person follows or belongs to.
    */
   receiveAll(): Promise<void>;
+  /** Keeps the root key of an organisation that the person followed on this device. */
+  keepFollow(organisation: string): Promise<void>;
+  /**
+   * Asks the directory which root key counts now, of those among
+   * `organisations` whose root key the device keeps.
+   */
+  lookAgain(organisations: Iterable<string>): Promise<void>;
+  /** Erases what the device keeps of `organisation`, once the person left it or ended the follow. */
+  forget(organisation: string, why: KeepsFor): Promise<void>;
   /** The same for one organisation, and what the device can do then. */
   read(organisation: string): Promise<Outcome<Voice>>;
   /** For an owner. Repeating it is safe. */
@@ -54,10 +72,16 @@ export interface VoiceApi {
   share(organisation: string, kind: KeyKind, devices: readonly KeyDevice[]): Promise<Outcome<null>>;
 }
 
-/** `keys` makes the client core's handle, or `null` once the session is over. */
+/**
+ * `keys` makes the client core's handle, or `null` once the session is over.
+ * `pins` answers the state that verifies what others wrote, so that it follows
+ * what the device keeps and forgets.
+ */
 export function voiceApi(
   keys: () => Promise<OrganisationKeys | null>,
   organisations: OrganisationsApi,
+  hub: ApiClient,
+  pins: ViewerInUse,
 ): VoiceApi {
   const run = async <T>(
     ask: (keys: OrganisationKeys) => Promise<T>,
@@ -80,12 +104,40 @@ export function voiceApi(
   };
   const read = (organisation: string) =>
     run<Voice>(
-      async (keys) => ({ ...(await keys.receive(organisation)), exists: true }),
+      async (keys) => ({ ...(await keys.receive(organisation, pins)), exists: true }),
       (error, keys) =>
         error.kind === "problem" && error.is("organisation_not_found")
           ? keys.read(organisation).then((held) => ({ ...held, exists: false }))
           : null,
     );
+  const kept = new Set<string>();
+  /** The followed organisations that have no root key yet. */
+  const waiting = new Set<string>();
+  /** Whether the hub answered for all of `organisations`. */
+  const keep = async (organisations: readonly string[], why: KeepsFor) => {
+    const left = organisations.filter((id) => !kept.has(`${why} ${id}`));
+    if (left.length === 0) return true;
+    const answer = await run((keys) => keys.keep(left, why, pins));
+    if (!answer.ok) return false;
+    for (const id of left) {
+      const has = answer.value.has(id);
+      if (has) kept.add(`${why} ${id}`);
+      if (why === "follow") waiting[has ? "delete" : "add"](id);
+    }
+    return true;
+  };
+  const keepPage = async (cursor: string | null) => {
+    const query = { limit: 100, ...(cursor !== null && { cursor }) };
+    const page = await hub.get("/social/following", { query });
+    if (!page.ok) return null;
+    const listed = page.data.accounts.filter(({ kind }) => kind === "organisation");
+    const ok = await keep(
+      listed.map(({ account }) => account),
+      "follow",
+    );
+    return { ok, next: page.data.next_cursor ?? null };
+  };
+  let followedKept = false;
   return {
     readDecides: (organisation) => run((keys) => keys.holdsRootKey(organisation)),
     readOwnCode: () => run((keys) => keys.ownCode()),
@@ -95,9 +147,42 @@ export function voiceApi(
         const page: Awaited<ReturnType<OrganisationsApi["list"]>> =
           await organisations.list(cursor);
         if (!page.ok) return;
-        for (const { id, role } of page.value.items) if (role !== "member") await read(id);
+        const { items } = page.value;
+        await keep(
+          items.map(({ id }) => id),
+          "member",
+        );
+        for (const { id, role } of items) {
+          if (role !== "member") await read(id);
+        }
         cursor = page.value.nextCursor;
       } while (cursor !== null);
+      if (followedKept) {
+        await keep([...waiting], "follow");
+        return;
+      }
+      let all = true;
+      do {
+        const page: Awaited<ReturnType<typeof keepPage>> = await keepPage(cursor);
+        if (page === null) return;
+        all &&= page.ok;
+        cursor = page.next;
+      } while (cursor !== null);
+      followedKept = all;
+    },
+    keepFollow: async (organisation) => {
+      await keep([organisation], "follow");
+    },
+    lookAgain: async (organisations) => {
+      await run(async (keys) => {
+        const known = await keys.rootKeys();
+        for (const id of organisations) if (known.has(id)) await keys.refresh(id, pins);
+      });
+    },
+    forget: async (organisation, why) => {
+      kept.delete(`${why} ${organisation}`);
+      if (why === "follow") waiting.delete(organisation);
+      await run((keys) => keys.forget(organisation, why, pins));
     },
     read,
     setUp: (organisation) => run((keys) => keys.setUp(organisation)),

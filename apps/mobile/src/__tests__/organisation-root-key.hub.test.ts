@@ -1,0 +1,291 @@
+// The root keys of organisations that the app keeps, against the real hub:
+// what a follower and a member see once an organisation replaced one it lost.
+// Run with `pnpm test:hub`.
+
+import { createApiClient } from "@whitespace/api-client";
+import * as core from "@whitespace/crypto";
+import { imageAuthor } from "@whitespace/crypto/test-author";
+import { startHub, stopAllHubs, type TestHub } from "@whitespace/crypto/test-hub";
+import { IDBFactory } from "fake-indexeddb";
+import { SessionController } from "../session/controller";
+import { nodeFetch } from "../testing/nodeFetch";
+
+jest.mock("../members/offered", () => ({ PLACES_OFFERED: true, VOICES_OFFERED: true }));
+
+// This project runs with the native preset, which would pick
+// environment.native.ts. The web build's file is named in full.
+const { defaultEnvironment } = jest.requireActual<typeof import("../session/environment")>(
+  "../session/environment.ts",
+);
+
+let mockSettings: { url?: string; rootKey?: string } = {};
+jest.mock("../session/config", () => ({
+  ...jest.requireActual("../session/config"),
+  buildHubSettings: () => mockSettings,
+}));
+
+let hub: TestHub;
+/** What the hub answers in the place of the truth, by path. */
+const lies = new Map<string, object>();
+afterEach(() => lies.clear());
+
+const globals = globalThis as { indexedDB?: unknown; fetch?: unknown; BroadcastChannel?: unknown };
+const original = { ...globals };
+
+beforeAll(async () => {
+  hub = await startHub({ env: { WS_TEST_HUB_VOICES: "yes", WS_TEST_HUB_PROVES_WEBSITES: "yes" } });
+  mockSettings = { url: hub.url, rootKey: Buffer.from(hub.rootKey).toString("base64url") };
+  globals.fetch = ((input, init) => {
+    const lie = lies.get(new URL(String(input)).pathname);
+    const headers = { "Content-Type": "application/json" };
+    return lie === undefined
+      ? nodeFetch(String(input), init ?? {})
+      : Promise.resolve(new Response(JSON.stringify(lie), { headers }));
+  }) satisfies typeof fetch;
+  globals.BroadcastChannel = undefined;
+});
+
+afterAll(async () => {
+  Object.assign(globals, original);
+  await stopAllHubs();
+});
+
+function done<T>(answer: { ok: true; data: T } | { ok: false; error: Error }): T {
+  if (!answer.ok) throw answer.error;
+  return answer.data;
+}
+
+/** An organisation with a public page, the keys of its owner, and with `setUp` one post. */
+async function organisation(crypto: core.WhitespaceCrypto, handle: string, setUp = true) {
+  const owner = await imageAuthor(crypto, hub, { handle, name: "Owner" });
+  const { client, session } = owner;
+  const creation = { creation_key: "0".repeat(32), name: "North" };
+  const { id } = done(await client.post("/organisations", { body: creation }));
+  const path = { id };
+  const legal_notice = { entity: "North", address: "1 Hill Road", contact: "mail@north.example" };
+  done(await client.put("/organisations/{id}/legal-notice", { path, body: legal_notice }));
+  const body = { website: `https://${handle}.example` };
+  done(await client.put("/organisations/{id}/website", { path, body }));
+  const keys = new core.OrganisationKeys({
+    crypto,
+    store: new core.MemorySecretStore(),
+    clientOf: (by) =>
+      createApiClient({ baseUrl: hub.url, allowCleartextSigning: true, signer: by.signer() }),
+    session,
+    hubRootKey: hub.rootKey,
+    viewer: async () => crypto.createViewerState(hub.rootKey),
+  });
+  const post = async (text: string) => {
+    const blocks = [{ kind: "text", text }] as const;
+    const draft = core.preparePost(crypto, { organisation: id, blocks, language: "en" });
+    if (!draft.ok) throw new Error(draft.fault.code);
+    const pending = new core.MemoryPendingStore();
+    const published = await core.publishPost({
+      crypto,
+      session,
+      client,
+      voice: (of) => keys.voice(of),
+      clock: core.systemClock,
+      pending: pending.put(draft.pending),
+      bytes: async () => new Uint8Array(),
+      save: (next) => pending.save(next),
+    });
+    expect(published).toMatchObject({ kind: "published" });
+  };
+  if (setUp) {
+    expect(await keys.setUp(id)).toBe("done");
+    await post("North opens.");
+  }
+  const story = async (text: string) => {
+    const voice = await keys.voice(id);
+    if (voice === null) throw new Error("no voice");
+    const { createdAt } = voice;
+    const signed = voice.session.signStory(text, { language: "en", createdAt });
+    voice.session.dispose();
+    const sent = await core.publishStory({ client, story: signed, organisation: id });
+    expect(sent).toEqual({ ok: true });
+  };
+  return { id, client, session, keys, post, story };
+}
+
+/** A browser profile, in which the app can start again and again. */
+async function browser() {
+  globals.indexedDB = new IDBFactory();
+  const env = defaultEnvironment();
+  if (env.kind !== "available") throw new Error(`the environment is ${env.reason}`);
+  const start = async () => {
+    const session = new SessionController({ ...env, loadCore: async () => core });
+    await session.start();
+    if (session.getState().status === "none") await session.create();
+    const state = session.getState();
+    if (state.status !== "signed_in") throw new Error(state.status);
+    return state.api;
+  };
+  /** What the device keeps of organisations, by their ids. */
+  const kept = async () => {
+    const bytes = await env.store.get("organisation-keys");
+    return bytes === null ? {} : JSON.parse(new TextDecoder().decode(bytes)).organisations;
+  };
+  return { start, kept, store: env.store };
+}
+
+it("shows a follower no post under a root key that nobody asked them about", async () => {
+  const crypto = await core.loadCrypto();
+  const north = await organisation(crypto, "north");
+  const { start, kept, store } = await browser();
+  /** The newest post: the hub leaves out one that came in the second in which its key ended. */
+  const newest = async (api: Awaited<ReturnType<typeof start>>) => {
+    const page = await api.readPostsOf(north.id, null);
+    return page.ok ? page.value.posts[0]?.kind : page.problem;
+  };
+  let api = await start();
+  expect(await api.setFollow(north.id, true, "organisation")).toMatchObject({ ok: true });
+  expect(await newest(api)).toBe("text");
+  // A browser can drop what it stores, and a follow can come from another device.
+  await store.delete("organisation-keys");
+  api = await start();
+  await api.voice.receiveAll();
+  expect(await kept()).toMatchObject({ [north.id]: { keptFor: ["follow"] } });
+
+  await north.keys.nextCode(north.id);
+  expect(await north.keys.changeRootKey(north.id, "lost")).toBe("done");
+  expect(await newest(await start())).toBe("text");
+  expect(await north.keys.replace(north.id)).toBe("done");
+  await north.post("North is back.");
+  api = await start();
+  expect(await newest(api)).toBe("unverified");
+  expect(await kept()).toMatchObject({ [north.id]: { asked: { declined: false } } });
+
+  // Without the follow nothing stays, so who follows again has nothing to compare.
+  expect(await api.setFollow(north.id, false)).toMatchObject({ ok: true });
+  expect(await kept()).toEqual({});
+  expect(await newest(api)).toBe("text");
+  api = await start();
+  // Known limit until step 19e: a reader who does not follow it.
+  expect(await newest(api)).toBe("unverified");
+  expect(await api.setFollow(north.id, true, "organisation")).toMatchObject({ ok: true });
+  expect(await newest(api)).toBe("text");
+
+  // A member's device keeps it as well, until they leave.
+  expect(await api.setFollow(north.id, false)).toMatchObject({ ok: true });
+  const invited = done(
+    await north.client.post("/organisations/{id}/invitations", {
+      path: { id: north.id },
+      body: { account: api.account, role: "member" },
+    }),
+  );
+  await api.organisations.acceptInvitation(north.id, invited.id);
+  await api.voice.receiveAll();
+  expect(await kept()).toMatchObject({ [north.id]: { keptFor: ["member"] } });
+  expect(await api.organisations.leave(north.id)).toMatchObject({ ok: true });
+  expect(await kept()).toEqual({});
+});
+
+it("reads on under the root key a follow kept, also when nothing else was read", async () => {
+  const early = await organisation(await core.loadCrypto(), "early");
+  await early.keys.nextCode(early.id);
+  expect(await early.keys.changeRootKey(early.id, "lost")).toBe("done");
+  expect(await early.keys.replace(early.id)).toBe("done");
+  await early.post("Early is back.");
+  const { start } = await browser();
+  const api = await start();
+  // An empty page brings the reading state no key of the hub.
+  expect(await api.readFeed(null)).toMatchObject({ ok: true, value: { posts: [] } });
+  expect(await api.setFollow(early.id, true, "organisation")).toMatchObject({ ok: true });
+  const page = await api.readPostsOf(early.id, null);
+  expect(page.ok && page.value.posts[0]?.kind).toBe("text");
+}, 60_000);
+
+let over = false;
+beforeEach(() => {
+  over = false;
+});
+afterEach(() => {
+  over = true;
+});
+/** Waits until the device asks which root key counts, or the test ran out of time. */
+async function question(kept: () => Promise<Record<string, { asked?: unknown }>>, id: string) {
+  while (!over && (await kept())[id]?.asked === undefined) {
+    // Lets the requests and the test's time limit have their turn.
+    await new Promise((next) => setTimeout(next));
+  }
+}
+
+it("asks about a replaced root key once the person opens the page", async () => {
+  const east = await organisation(await core.loadCrypto(), "east");
+  const { start, kept } = await browser();
+  const api = await start();
+  expect(await api.setFollow(east.id, true, "organisation")).toMatchObject({ ok: true });
+  await east.keys.nextCode(east.id);
+  expect(await east.keys.changeRootKey(east.id, "lost")).toBe("done");
+  expect(await api.organisations.readPublicPage(east.id)).toMatchObject({ ok: true });
+  await question(kept, east.id);
+}, 60_000);
+
+it("asks about a replaced root key once a story needs it", async () => {
+  const south = await organisation(await core.loadCrypto(), "south");
+  const { start, kept } = await browser();
+  const api = await start();
+  expect(await api.setFollow(south.id, true, "organisation")).toMatchObject({ ok: true });
+  await south.keys.nextCode(south.id);
+  expect(await south.keys.changeRootKey(south.id, "lost")).toBe("done");
+  expect(await south.keys.replace(south.id)).toBe("done");
+  await south.story("South tells.");
+  const { signal } = new AbortController();
+  expect(await api.readStories(south.id, signal)).toMatchObject({ ok: true });
+  await question(kept, south.id);
+}, 60_000);
+
+it("keeps no root key of a person or of itself on the word of the hub, and reads on", async () => {
+  const west = await organisation(await core.loadCrypto(), "west");
+  const { start, kept, store } = await browser();
+  const api = await start();
+  const person = west.session.accountText;
+  const listed = [person, api.account].map((account) => ({ account, kind: "organisation" }));
+  lies.set("/social/following", { accounts: listed, next_cursor: null });
+  expect(await api.setFollow(person, true)).toMatchObject({ ok: true });
+  expect(await kept()).toEqual({});
+  await api.voice.receiveAll();
+  // Known limit: for a follow that this device did not see, the hub names the kind.
+  expect(Object.keys(await kept())).toEqual([person]);
+
+  const read = async () => {
+    const page = await (await start()).readPostsOf(west.id, null);
+    return page.ok ? page.value.posts.map(({ kind }) => kind) : page.problem;
+  };
+  const write = (text: string) => store.set("organisation-keys", new TextEncoder().encode(text));
+  const bytes = await store.get("organisation-keys");
+  const { device, organisations } = JSON.parse(new TextDecoder().decode(bytes ?? undefined));
+  await write(JSON.stringify({ device, organisations: { [api.account]: organisations[person] } }));
+  expect(await read()).toEqual(["text"]);
+  await write("{");
+  expect(await read()).toEqual(["text"]);
+});
+
+it("keeps the root key of a followed organisation once it has one, until the organisation ends", async () => {
+  const late = await organisation(await core.loadCrypto(), "late", false);
+  const { start, kept } = await browser();
+  const api = await start();
+  expect(await api.setFollow(late.id, true, "organisation")).toMatchObject({ ok: true });
+  await api.voice.receiveAll();
+  expect(await kept()).toMatchObject({ [late.id]: { rootKey: null } });
+  expect(await late.keys.setUp(late.id)).toBe("done");
+  await api.voice.receiveAll();
+  expect(await kept()).toMatchObject({ [late.id]: { rootKey: expect.any(String) } });
+  expect(await api.setFollow(late.id, false)).toMatchObject({ ok: true });
+
+  const own = await api.organisations.create({
+    creationKey: "1".repeat(32),
+    name: "Own",
+    description: "",
+  });
+  if (!own.ok) throw new Error("no organisation");
+  const notice = { entity: "Own", address: "1 Hill Road", contact: "mail@own.example" };
+  await api.organisations.setLegalNotice(own.value.id, notice);
+  await api.organisations.setWebsite(own.value.id, "https://own.example");
+  await api.voice.receiveAll();
+  expect(await api.setFollow(own.value.id, true, "organisation")).toMatchObject({ ok: true });
+  expect(await kept()).toMatchObject({ [own.value.id]: { keptFor: ["member", "follow"] } });
+  expect(await api.organisations.delete(own.value.id)).toMatchObject({ ok: true });
+  expect(await kept()).toEqual({});
+});

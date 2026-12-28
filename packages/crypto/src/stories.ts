@@ -244,6 +244,8 @@ export async function readAccountStories(options: {
   readonly viewer: ViewerState;
   readonly account: string;
   readonly signal?: AbortSignal;
+  /** Hears of each account whose root key does not vouch for a story of its own. */
+  readonly refused?: (account: string) => void;
 }): Promise<StoryList> {
   const signal = options.signal !== undefined && { signal: options.signal };
   const answer = await options.client.get("/stories/by-account/{account}", {
@@ -270,6 +272,7 @@ export async function readProjectStories(options: {
   readonly project: string;
   readonly member: boolean;
   readonly signal?: AbortSignal;
+  readonly refused?: (account: string) => void;
 }): Promise<StoryList> {
   const { client, project } = options;
   const signal = options.signal !== undefined && { signal: options.signal };
@@ -295,6 +298,7 @@ async function checkPage(
     readonly client: ApiClient;
     readonly viewer: ViewerState;
     readonly signal?: AbortSignal;
+    readonly refused?: (account: string) => void;
   },
   list: StoryPage,
   authorOf: (entry: StoryPage["stories"][number]) => string | null,
@@ -308,9 +312,16 @@ async function checkPage(
     // An abort is the caller's answer, not stories that failed.
     if (error?.kind === "network" && error.aborted) return { ok: false, error };
   }
-  return checkWithPins(client, viewer, options.signal, (wrong) =>
-    checkStories(viewer, authors, list, wrong),
-  );
+  const refused = new Set<string>();
+  const checked = await checkWithPins(client, viewer, options.signal, (wrong) => {
+    refused.clear();
+    return checkStories(viewer, authors, list, (author, error) => {
+      if (error instanceof CryptoError && error.code === "wrong_signer") refused.add(author);
+      wrong(author, error);
+    });
+  });
+  for (const author of refused) options.refused?.(author);
+  return checked;
 }
 
 /** `authors` has the account that each story of `list` has to be of, in its order. */
