@@ -2,9 +2,9 @@
 
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
-    ActingRole, AppState, Caller, ContentCases, HubDirectory, HubRecordSigner, KeyDirectory,
-    ManifestReceipt, ManifestRecords, ManifestUse, ObjectHints, PageStanding, Recording,
-    ShowsImage, SignedRequest, Standing, may_act, plays_as_signed, read_as_member,
+    ActingRole, AppState, Caller, ContentCases, GoesLive, HubDirectory, HubRecordSigner,
+    KeyDirectory, ManifestReceipt, ManifestRecords, ManifestUse, ObjectHints, PageStanding,
+    Recording, ShowsImage, SignedRequest, Standing, may_act, plays_as_signed, read_as_member,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::limits::STORY_LIFETIME_SECS;
@@ -16,7 +16,7 @@ use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ObjectRole, UnixTime};
 
 use super::{
     account_deleted, begin, lock_story, manifest_use, media_key_of, mention_changed,
-    page_not_found, projects, time_from_db, time_to_db,
+    page_not_found, paid, projects, time_from_db, time_to_db,
 };
 use crate::VideoStories;
 use crate::error::{Code, Failure};
@@ -352,11 +352,13 @@ async fn decide(
     let at = time_to_db(now)?;
     // After everything that can refuse, and before the row of the story, since
     // a refusal commits.
-    if let Some((drafts, draft)) = drafts.zip(draft)
-        && !drafts.draft_goes_live(state, conn, draft, now).await?
-    {
+    let live = match drafts.zip(draft) {
+        Some((drafts, draft)) => drafts.draft_goes_live(state, conn, draft, now).await?,
+        None => GoesLive::Live { paid_by: None },
+    };
+    let GoesLive::Live { paid_by } = live else {
         return Err(draft_not_approved());
-    }
+    };
     sqlx::query(
         "INSERT INTO stories.stories
              (story_id, account, published_at, envelope, signer_key_id, record, manifest_id,
@@ -380,6 +382,9 @@ async fn decide(
         .bind(&story_id.to_bytes()[..])
         .execute(&mut *conn)
         .await?;
+    if let Some(payer) = paid_by {
+        paid::note(state, conn, &story_id, &payer).await?;
+    }
     Ok(Outcome::Published(record))
 }
 

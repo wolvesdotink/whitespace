@@ -73,6 +73,13 @@ pub struct StoryView {
     /// as the platform's word, never as the author's. Absent for every other.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub marked_as_ad: bool,
+    /// Hub data, outside every signature: the id of the organisation that paid
+    /// for the story as a part of a collaboration, 32 lowercase hex digits. A
+    /// viewer names it beside its author's label. Absent for every other story,
+    /// and while not everyone reads the page of the organisation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub paid_by: Option<String>,
     /// The opening of the story's mention, as the author's app sent it. Absent
     /// for a story without one, and once the name was taken out of it: a viewer
     /// says nothing about either.

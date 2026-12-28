@@ -68,6 +68,7 @@ macro_rules! author_sees {
     };
 }
 
+mod paid;
 mod publish;
 mod read;
 pub(crate) mod views;
@@ -298,6 +299,10 @@ async fn drop_bytes(conn: &mut PgConnection, stories: &[Vec<u8>]) -> Result<(), 
     .bind(stories)
     .execute(&mut *conn)
     .await?;
+    sqlx::query("DELETE FROM stories.paid WHERE story_id = ANY($1)")
+        .bind(stories)
+        .execute(conn)
+        .await?;
     Ok(())
 }
 
@@ -603,7 +608,8 @@ async fn end_mentions(
 }
 
 /// Removes every row of `account`, which the hub deleted, its name from
-/// what it published for an organisation, and every mention of it, in
+/// what it published for an organisation, every mention of it and what it paid
+/// for ([`paid::forget`]), in
 /// transactions of at most [`BATCH`] rows. Idempotent.
 pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Failure> {
     end_mentions(pool, Some(account), None).await?;
@@ -633,7 +639,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
             }
         }
     }
-    Ok(())
+    paid::forget(pool, account).await
 }
 
 /// A story that mentions somebody, as their export holds it: its id and P.
@@ -712,7 +718,7 @@ pub(crate) async fn voice_page(
 /// story its author did not delete its envelope, its record and the member who
 /// published it for an organisation, until that member is erased, its project,
 /// whether it is for the members alone and whether it was taken off, and the
-/// opening of its mention.
+/// opening of its mention. Last whether it has the hub's mark, and who paid.
 pub(crate) type ExportRow = (
     Vec<u8>,
     i64,
@@ -724,6 +730,7 @@ pub(crate) type ExportRow = (
     bool,
     Option<Vec<u8>>,
     bool,
+    Option<Vec<u8>>,
 );
 
 /// The rows of `account` its author learns of after `after`, a publication
@@ -738,8 +745,9 @@ pub(crate) async fn export_page(
                 CASE WHEN NOT author_deleted THEN record END,
                 CASE WHEN NOT author_deleted THEN published_by END,
                 project, for_members, taken_off,
-                CASE WHEN NOT author_deleted THEN mention END, marked_as_ad
-         FROM stories.stories
+                CASE WHEN NOT author_deleted THEN mention END, marked_as_ad,
+                CASE WHEN NOT author_deleted THEN paid_by END
+         FROM stories.stories LEFT JOIN stories.paid USING (story_id)
          WHERE account = $1 AND (published_at, story_id) > ($2, $3) AND ",
         author_sees!(),
         " ORDER BY published_at, story_id LIMIT $4",

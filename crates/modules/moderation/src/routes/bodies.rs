@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use ws_core::{DerivationView, PageWords, ProfileField, RequestWords};
+use ws_core::{AreaView, DerivationView, PageWords, ProfileField, RequestWords};
 
 use super::orders::OrderView;
 use crate::{
@@ -420,9 +420,19 @@ pub struct CasePost {
     /// Absent for a post without one, deleted or withheld.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// The place its author said it is about, which `area_removed` can take off.
+    /// Absent as the topic is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<AreaView>,
     /// `true` if it has the hub's mark of `marked_as_ad`. Absent otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub marked_as_ad: bool,
+    /// The id of the organisation that paid for the post as a part of a
+    /// collaboration, 32 lowercase hex digits, whoever reads its page. Absent
+    /// for every other post, and once that account is deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub paid_by: Option<String>,
     /// The post envelope in base64url without padding, null when gone.
     pub post: Option<String>,
     /// The publication record in base64url without padding, null when gone.
@@ -476,6 +486,12 @@ pub struct CaseStory {
     /// As in `CasePost`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub marked_as_ad: bool,
+    /// The id of the organisation that paid for the story as a part of a
+    /// collaboration, 32 lowercase hex digits, whoever reads its page. Absent
+    /// for every other story, and once that account is deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub paid_by: Option<String>,
     /// The story envelope in base64url without padding, null when gone.
     pub story: Option<String>,
     /// The publication record in base64url without padding, null when gone.
@@ -1002,9 +1018,9 @@ pub struct ComplaintReceived {
 pub struct NewDecision {
     /// What the moderator decides.
     pub outcome: Outcome,
-    /// For `removed`, `warned`, `topic_removed` and `marked_as_ad` only, and then
-    /// required: whether the content is illegal or breaks the guideline. For a
-    /// topic and for the mark only `guideline`.
+    /// For `removed`, `warned`, `topic_removed`, `area_removed` and `marked_as_ad`
+    /// only, and then required: whether the content is illegal or breaks the
+    /// guideline. For a topic, a place and the mark only `guideline`.
     #[serde(default)]
     pub ground: Option<Ground>,
     /// For the ground `illegal` only, and then required: the law the
@@ -1065,6 +1081,10 @@ pub struct NewDecision {
     /// the case shows it. Refused if the post has another one by now.
     #[serde(default)]
     pub topic: Option<String>,
+    /// For `area_removed` only, and then required: the id of the place to take
+    /// off, as the case shows it. Refused if the post is about another by now.
+    #[serde(default)]
+    pub area: Option<String>,
     /// For `no_action` only: the reports that are manifestly unfounded, by
     /// report id, 32 lowercase hex digits, each with what follows for its
     /// reporter, of the `measures` its `reporter_record` offers.
@@ -1134,6 +1154,10 @@ pub struct DecisionView {
     /// For `topic_removed`, the topic. Absent for every other decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// For `area_removed`, the place. Absent for every other decision, and for a
+    /// place that left the list since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<AreaView>,
     /// The moderator's explanation.
     pub explanation: String,
     /// What started the case.
@@ -1250,6 +1274,11 @@ pub struct Statement {
     /// stays. Absent for every other decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// For `area_removed`, the place the decision took off the post, which
+    /// stays. Absent for every other decision, and for a place that left the
+    /// list since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<AreaView>,
     /// What was decided.
     pub outcome: Outcome,
     /// How far the decision reaches.
@@ -1463,8 +1492,8 @@ pub struct OwnReportDecision {
     /// What was decided.
     pub outcome: Outcome,
     /// For `removed` and `warned`, whether the content is illegal or against
-    /// the guideline, and `guideline` for `topic_removed` and
-    /// `marked_as_ad`; otherwise null.
+    /// the guideline, and `guideline` for `topic_removed`,
+    /// `area_removed` and `marked_as_ad`; otherwise null.
     pub ground: Option<Ground>,
     /// Whether automated means decided. Always false: a person decides.
     pub automated: bool,

@@ -209,8 +209,11 @@ export function fakeHub(
         return answer(200, { collections: [] });
       case "GET /posts/collections/{account}":
         return answer(404, problem(404, "collection_not_found").body);
-      // A search and a topic hold nothing, unless a test queues a page.
+      case "GET /posts/areas":
+        return answer(200, { areas: [], with_posts: [] });
+      // A search, a topic and a place hold nothing, unless a test queues a page.
       case "GET /posts/by-topic/music":
+      case "GET /posts/by-area/de-sn":
       case "GET /posts/search":
         return answer(200, EMPTY_PAGE);
       case "GET /projects/search":

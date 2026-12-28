@@ -68,6 +68,9 @@ const WITHIN = {
   q200036: "gr-e",
 };
 
+/** What the name of a region says besides, or of a town, where another place of its country has it too. */
+const KINDS = { region: ["region", "Region"], town: ["town", "Stadt"] };
+
 const Q = (url) => url.slice(url.lastIndexOf("/") + 1).toLowerCase();
 const saved = (dir, name) => fs.readFileSync(join(dir, name), "utf8");
 const savedAs = (path) => `${path.replace("/", "-")}.xml`;
@@ -160,6 +163,32 @@ function countries(xml) {
   });
 }
 
+/**
+ * Says of a region that shares its name with a town or its country that it is
+ * the region, and of a town that shares it with its country that it is the
+ * town. A post shows the name alone.
+ */
+function tellApart(lines) {
+  const places = [...lines.values()].map((line) => line.split("\t"));
+  const countryOf = ([id, within]) =>
+    within === "" ? id : countryOf(places.find(([around]) => around === within));
+  for (const at of [2, 3]) {
+    // Without accents: the region is "Zürich" in English, and its town "Zurich".
+    const plain = (place) => place[at].normalize("NFD").replace(/\p{M}/gu, "");
+    const sharing = Map.groupBy(places, (place) => `${countryOf(place)} ${plain(place)}`);
+    for (const [first, ...others] of sharing.values()) {
+      if (others.length === 0) continue;
+      const isCountry = first[1] === "";
+      for (const place of isCountry ? others : [first, ...others]) {
+        const isTown = /^q\d/.test(place[0]);
+        if (isTown && !isCountry) continue;
+        place[at] += ` (${KINDS[isTown ? "town" : "region"][at - 2]})`;
+      }
+    }
+  }
+  for (const place of places) lines.set(place[0], place.join("\t"));
+}
+
 function write(dir) {
   const cldr = (path) => saved(dir, savedAs(path));
   const before = listed();
@@ -232,6 +261,8 @@ function write(dir) {
     }
     add(id, region, row.en?.value ?? row.mul?.value, row.de?.value ?? row.mul?.value);
   }
+
+  tellApart(lines);
 
   const order = (id) => {
     const [, parent = "", name] = lines.get(id).split("\t");

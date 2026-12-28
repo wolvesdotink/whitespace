@@ -2,6 +2,7 @@ import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { View } from "react-native";
+import { inWords } from "../collections/words";
 import { CommentAction } from "../comments/CommentAction";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
@@ -141,9 +142,9 @@ function StatementPanel({
   const removed = removedContent(entry.statement);
   const ofComment = removed === "comment";
   const page = entry.statement.organisation ?? entry.statement.project;
-  const { topic, content } = entry.statement;
+  const { topic, area, outcome, content } = entry.statement;
   const post = content.post_id;
-  const marked = entry.statement.outcome === "marked_as_ad";
+  const stays = ["topic_removed", "area_removed", "marked_as_ad"].includes(outcome);
   return (
     <Panel gap="md" testID="statement">
       <Text variant="title" level={2}>
@@ -186,7 +187,12 @@ function StatementPanel({
           )}
         </Text>
       )}
-      {(topic != null || marked) && post != null && (
+      {area != null && (
+        <Text>
+          {intl.formatMessage({ id: "area.is" }, { place: inWords(area.name, intl.locale) })}
+        </Text>
+      )}
+      {stays && post != null && (
         <PillButton
           label={intl.formatMessage({ id: "reports.openPost" })}
           {...linkTo(commentsHref(post))}

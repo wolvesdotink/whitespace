@@ -9,8 +9,8 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::text::parse_line;
 use ws_core::{
-    ActingRole, AppState, LimitClass, Problem, Reader, SignedRequest, StaffRequest, limited,
-    open_to_suspended, reading_account, require,
+    ActingRole, AppState, InBothLanguages, LimitClass, Problem, Reader, SignedRequest,
+    StaffRequest, limited, open_to_suspended, reading_account, require,
 };
 
 use super::{
@@ -20,7 +20,7 @@ use super::{
 };
 use crate::error::Code;
 use crate::ordering::Rule;
-use crate::store::collections::{self, Collection, Face, InBothLanguages, Unfit, Wanted};
+use crate::store::collections::{self, Collection, Face, Unfit, Wanted};
 use crate::text;
 
 /// How many characters a title has at most.

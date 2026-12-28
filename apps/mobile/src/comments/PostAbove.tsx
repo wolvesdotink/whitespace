@@ -1,6 +1,8 @@
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { areaHref } from "../areas/areas";
+import { inWords } from "../collections/words";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { organisationPageHref } from "../organisations/routes";
 import { LikeControl, useShown } from "../page/LikeControl";
@@ -20,8 +22,8 @@ import { useSeen } from "../views/useSeen";
 
 /**
  * The post its comments stand under, under a heading of its own: whole, or
- * `null` for one whose author the reader blocks, which it says instead. A
- * link leads to the other posts of its topic. With
+ * `null` for one whose author the reader blocks, which it says instead. Links
+ * lead to the other posts of its topic and of its place. With
  * the `api` of a signed-in reader, another account's post has the like and
  * the report too, as in the feed. An own highlight has its menu, since no list
  * of posts holds it.
@@ -64,6 +66,7 @@ function WholePost({
   api: AccountApi | undefined;
 }) {
   const intl = useIntl();
+  const theme = useTheme();
   const linkTo = useLinkTo();
   const { post } = entry;
   // An author without a profile has the stand-in name here, as in the feed.
@@ -91,6 +94,7 @@ function WholePost({
     ),
   });
   const topic = post.kind === "text" ? (post.topic ?? null) : null;
+  const area = post.kind === "text" ? (post.area ?? null) : null;
   return item.kind === "text" || item.kind === "post" ? (
     <>
       {membersOnly && (
@@ -104,15 +108,26 @@ function WholePost({
         </Text>
       )}
       <SinglePost item={item} images={images} />
-      {topic !== null && (
-        <View style={{ flexDirection: "row" }}>
-          <PillButton
-            label={intl.formatMessage(
-              { id: "topic.is" },
-              { topic: intl.formatMessage({ id: TOPIC_NAMES[topic] }) },
-            )}
-            {...linkTo(topicHref(topic))}
-          />
+      {(topic !== null || area !== null) && (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
+          {topic !== null && (
+            <PillButton
+              label={intl.formatMessage(
+                { id: "topic.is" },
+                { topic: intl.formatMessage({ id: TOPIC_NAMES[topic] }) },
+              )}
+              {...linkTo(topicHref(topic))}
+            />
+          )}
+          {area !== null && (
+            <PillButton
+              label={intl.formatMessage(
+                { id: "area.is" },
+                { place: inWords(area.name, intl.locale) },
+              )}
+              {...linkTo(areaHref(area.id))}
+            />
+          )}
         </View>
       )}
     </>

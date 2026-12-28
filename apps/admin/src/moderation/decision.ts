@@ -14,6 +14,7 @@ import {
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { refusalOf } from "../staff/refusal";
 import {
+  type AreaView,
   fieldValues,
   type Kind,
   numbersOf,
@@ -78,6 +79,8 @@ export const RULES = [
   "unlabelled_ad",
   "other",
 ] as const satisfies readonly Rule[];
+/** The rules a place can be taken off by: it says of somebody else where they are, or it does not fit. */
+export const AREA_RULES = ["other", "privacy"] as const satisfies readonly Rule[];
 
 /**
  * The hub's limits of section 4, counted in characters (code points) as
@@ -246,30 +249,39 @@ export function explanationFits(text: string): boolean {
 
 /**
  * The outcomes the form offers for a case that `startedBy` started, or none
- * for an unknown kind; `topic` says that the decision can take one off, and
- * `unlabelled` that it can mark the content as an advertisement.
+ * for an unknown kind. `lesser` are those of `lesserOutcomesOf`, where no
+ * order of an authority names the content.
  */
 export function caseOutcomesFor(
   startedBy: string,
   kind: string | null = null,
-  topic = false,
-  unlabelled = false,
+  lesser: readonly Outcome[] = [],
 ): readonly Outcome[] {
   if (startedBy === "appeal") return kind === "comment" ? APPEAL_OUTCOMES : [];
   if (["report", "order", "scan"].includes(startedBy)) {
     if (kind === "messages") return MESSAGES_OUTCOMES;
-    return [
-      ...REPORT_OUTCOMES,
-      ...(topic ? (["topic_removed"] as const) : []),
-      ...(unlabelled ? (["marked_as_ad"] as const) : []),
-    ];
+    return [...REPORT_OUTCOMES, ...lesser];
   }
   return [];
+}
+
+/** The outcomes that leave `content` up: its topic or its place taken off, or the mark of an advertisement. */
+export function lesserOutcomesOf(content: Shown): readonly Outcome[] {
+  return [
+    ...(topicOf(content) !== null ? (["topic_removed"] as const) : []),
+    ...(areaOf(content) !== null ? (["area_removed"] as const) : []),
+    ...(lacksLabel(content) ? (["marked_as_ad"] as const) : []),
+  ];
 }
 
 /** The topic of `content` that a decision can take off, or `null` for a post without one and for anything else. */
 export function topicOf(content: Shown): string | null {
   return content.kind === "post" ? (content.topic ?? null) : null;
+}
+
+/** The place of `content` that a decision can take off, as its topic. */
+export function areaOf(content: Shown): AreaView | null {
+  return content.kind === "post" ? (content.area ?? null) : null;
 }
 
 /** Whether a decision can mark `content` as an advertisement: a post or a story without its author's label and without the mark. */
@@ -362,7 +374,8 @@ export function outcomeHintOf(
   if (outcome === "appeal_upheld" || outcome === "appeal_rejected") {
     return t(`decide.outcome_${outcome}_hint`);
   }
-  if (outcome === "topic_removed") return t("decide.outcome_topic_removed_hint");
+  if (outcome === "topic_removed" || outcome === "area_removed")
+    return t(`decide.outcome_${outcome}_hint`);
   if (outcome === "marked_as_ad")
     return t("decide.outcome_marked_as_ad_hint", { kind: content.kind });
   if (outcome !== "removed" || chosen === "no_action") return null;
@@ -543,12 +556,21 @@ export function bodyOf(
     if (sanction === "suspend" && until === null) fields.push("suspend_until");
     if (sanction === "close" && closing === null) fields.push("close_account");
   }
+  const areaRule = AREA_RULES.find((value) => value === rule);
+  if (outcome === "area_removed" && areaRule === undefined) fields.push("rule");
   if (!explanationFits(explanation)) fields.push("explanation");
   if (fields.length > 0 || outcome === null) return { ok: false, fields };
   if (outcome === "topic_removed") {
     // The guidelines name no rule of their own for a topic: the explanation says why.
     const topic = topicOf(content);
     return { ok: true, body: { outcome, topic, ground: "guideline", rule: "other", explanation } };
+  }
+  if (outcome === "area_removed") {
+    const area = areaOf(content)?.id ?? null;
+    return {
+      ok: true,
+      body: { outcome, area, ground: "guideline", rule: areaRule ?? null, explanation },
+    };
   }
   if (outcome === "marked_as_ad") {
     return { ok: true, body: { outcome, ground: "guideline", rule: "unlabelled_ad", explanation } };
@@ -612,10 +634,16 @@ export type Format = (id: AdminMessageId, values?: Record<string, string | numbe
  * What the question before the decision on content of `kind` says: the
  * decision in words, for a profile what it removes and what stays, with the
  * `days` typed and the end of a suspension it makes, or what closing the
- * account means, whether the pictures are those that a list knows, for no action what follows for the reporters of unfounded
+ * account means, the place it takes off by its name `area`, whether the pictures are those that a list knows, for no action what follows for the reporters of unfounded
  * reports, then that it is final.
  */
-export function questionOf(t: Format, body: NewDecision, kind: Kind, days: string): string {
+export function questionOf(
+  t: Format,
+  body: NewDecision,
+  kind: Kind,
+  days: string,
+  area = "",
+): string {
   const of = removedKind(kind, body.fields);
   const rule = t(`category.${body.rule ?? "other"}`);
   const delist = body.delist_media === true ? "yes" : "no";
@@ -623,7 +651,12 @@ export function questionOf(t: Format, body: NewDecision, kind: Kind, days: strin
   const warned = { ...numbersOf(body.messages ?? []), ground, rule, delist };
   const decision =
     body.outcome !== "removed"
-      ? t(`decide.question_${body.outcome}`, { kind, topic: body.topic ?? "", ...warned })
+      ? t(`decide.question_${body.outcome}`, {
+          kind,
+          topic: body.topic ?? "",
+          area,
+          ...warned,
+        })
       : body.ground === "guideline"
         ? t("decide.question_guideline", { kind: of, rule })
         : t(delist === "yes" ? "decide.question_delist" : "decide.question_illegal", {
@@ -752,6 +785,8 @@ export function sentOf(error: ApiError, body?: Pick<NewDecision, "outcome">): Se
       return { kind: "refused", refusal: "decide.ordered_meanwhile", certain: true };
     if (pointer === "/topic")
       return { kind: "refused", refusal: "decide.topic_changed", certain: true };
+    if (pointer === "/area")
+      return { kind: "refused", refusal: "decide.area_changed", certain: true };
     const field = fieldAt(pointer);
     return field === null ? null : { kind: "field", field };
   });

@@ -47,6 +47,7 @@ import {
   type Format,
   type Ground,
   lacksLabel,
+  lesserOutcomesOf,
   matchedDraft,
   type NewDecision,
   notFollowedFor,
@@ -683,6 +684,11 @@ test.each<[string, ApiError, Sent<Field>]>([
     { kind: "refused", refusal: "decide.topic_changed", certain: true },
   ],
   [
+    "invalid_decision at /area, for a post about another place by now",
+    problem(422, "invalid_decision", "/area"),
+    { kind: "refused", refusal: "decide.area_changed", certain: true },
+  ],
+  [
     "invalid_decision at a pointer the form has no field for",
     problem(422, "invalid_decision", "/other"),
     { kind: "refused", refusal: "refusal.other" },
@@ -1111,16 +1117,29 @@ test.each([[true], [false]])(
 );
 
 const REPORTED = ["no_action", "removed"];
-test.each<[string, string, string | null, readonly string[], boolean?]>([
+test.each<[string, string, string | null, readonly string[]]>([
   ["a report case", "report", "post", ["no_action", "removed"]],
   ["a case of an order", "order", "post", ["no_action", "removed"]],
   ["a case of a known picture", "scan", "story", ["no_action", "removed"]],
-  ["a post with a topic to take off", "report", "post", [...REPORTED, "topic_removed"], true],
   ["an appeal case of a comment", "appeal", "comment", ["appeal_upheld", "appeal_rejected"]],
   ["an appeal case of a non-comment kind", "appeal", "post", []],
   ["an unknown started_by", "future", "post", []],
-])("the outcomes offered for %s", (_, startedBy, kind, expected, topic = false) => {
-  expect(caseOutcomesFor(startedBy, kind, topic)).toEqual(expected);
+])("the outcomes offered for %s", (_, startedBy, kind, expected) => {
+  expect(caseOutcomesFor(startedBy, kind)).toEqual(expected);
+});
+
+const LEIPZIG = { id: "q2079", within: "de-sn", name: { en: "Leipzig", de: "Leipzig" } };
+test("a post offers to take its topic and its place off, and nobody else's content does", () => {
+  const post = { kind: "post", read: null, seen: 0, played: 0 } as const;
+  const offered = (content: Shown) =>
+    caseOutcomesFor("report", content.kind, lesserOutcomesOf(content));
+  expect(offered(post)).toEqual(REPORTED);
+  expect(offered({ ...post, topic: "music", area: LEIPZIG })).toEqual([
+    ...REPORTED,
+    "topic_removed",
+    "area_removed",
+  ]);
+  expect(offered({ kind: "comment", shown: null })).toEqual(REPORTED);
 });
 
 test.each<[string, Partial<{ state: string; paid: boolean; markedAsAd: true }>, boolean]>([
@@ -1144,7 +1163,10 @@ test.each<[string, Partial<{ state: string; paid: boolean; markedAsAd: true }>, 
 );
 
 test("the mark of an advertisement is a decision by its own rule, and says that the post stays", () => {
-  expect(caseOutcomesFor("report", "post", false, true)).toEqual([...REPORTED, "marked_as_ad"]);
+  expect(caseOutcomesFor("report", "post", ["marked_as_ad"])).toEqual([
+    ...REPORTED,
+    "marked_as_ad",
+  ]);
   const chosen = draft({ ...illegal, ...suspends, outcome: "marked_as_ad", rule: "hate" });
   const body = {
     outcome: "marked_as_ad",
@@ -1157,7 +1179,7 @@ test("the mark of an advertisement is a decision by its own rule, and says that 
     /^For advertising .+ The post stays/,
   );
   const notes = (reversed: boolean) =>
-    decisionNotes(t, decision(body), reversed, "post").map(([id]) => id);
+    decisionNotes(t, decision(body), reversed, "post", "en").map(([id]) => id);
   expect([notes(false), notes(true)]).toEqual([["case.marked_as_ad"], ["case.mark_reversed"]]);
   const refused = problem(422, "invalid_decision", "/outcome");
   expect(sentOf(refused, body)).toMatchObject({ refusal: "decide.not_marked", certain: true });
@@ -1179,11 +1201,40 @@ test("a topic taken off names what the moderator saw, and says that the post sta
     /take the topic off .+: Music\. The post stays\./,
   );
   const notes = (reversed: boolean) =>
-    decisionNotes(t, decision(body), reversed, "post").map(([id, values]) => t(id, values));
+    decisionNotes(t, decision(body), reversed, "post", "en").map(([id, values]) => t(id, values));
   expect(notes(false)).toEqual([
     "The post stays without this topic: Music. Its author cannot give it this one again.",
   ]);
   expect(notes(true)).toEqual([expect.stringMatching(/^A complaint reversed this .+: Music\.$/)]);
+});
+
+test("a place taken off is named in the page's language, by one of two rules, and the post stays", () => {
+  const munich = { id: "q1726", within: "de-by", name: { en: "Munich", de: "München" } };
+  const content: Shown = { kind: "post", read: null, area: munich, seen: 0, played: 0 };
+  // A rule of a removal is left over from before, and no rule for a place.
+  const left = draft({ ...illegal, ...suspends, outcome: "area_removed", rule: "hate" });
+  expect(bodyOf(left, content, NOW)).toEqual({ ok: false, fields: ["rule"] });
+  const body = {
+    outcome: "area_removed",
+    area: "q1726",
+    ground: "guideline",
+    rule: "privacy",
+    explanation: why,
+  } as const;
+  expect(bodyOf({ ...left, rule: "privacy" }, content, NOW)).toEqual({ ok: true, body });
+  expect(questionOf(t, body, "post", "", "Munich")).toMatch(
+    /place off .+: Munich\. The post stays\./,
+  );
+  const notes = (reversed: boolean, locale = "en") =>
+    decisionNotes(t, decision({ ...body, area: munich }), reversed, "post", locale).map(
+      ([id, values]) => t(id, values),
+    );
+  expect(notes(false)).toEqual([
+    "The post stays without this place: Munich. Its author cannot give it this one again.",
+  ]);
+  expect(notes(true, "de")).toEqual([
+    expect.stringMatching(/^A complaint reversed .+: München\.$/),
+  ]);
 });
 
 test("only who entered none of a case's orders can say that no authority ordered it", () => {
@@ -1208,7 +1259,7 @@ test("no action on an ordered case asks why, and the question and the case say i
     "The order is not followed: no authority ordered this.",
   );
   expect(
-    decisionNotes(t, decision(body), false, "post").map(([id, values]) => t(id, values)),
+    decisionNotes(t, decision(body), false, "post", "en").map(([id, values]) => t(id, values)),
   ).toEqual(["The order was not followed: no authority ordered this."]);
 });
 
@@ -1270,8 +1321,8 @@ test("every decision on a known picture names it, and a right match closes the a
   expect(said(wrong)).toContain("You say that the match with the list is wrong.");
 
   const until = Date.UTC(2027, 0, 20) / 1000;
-  const waits = { ...decision(body), untold_until: until };
-  const notes = decisionNotes(t, waits, false, "post").map(([id, values]) => t(id, values));
+  const waits = { ...decision({ ...body, area: null }), untold_until: until };
+  const notes = decisionNotes(t, waits, false, "post", "en").map(([id, values]) => t(id, values));
   expect(notes[0]).toContain("The match with the list was right.");
   expect(notes[1]).toContain("until Wednesday, January 20, 2027");
 });
@@ -1498,9 +1549,9 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
     "messages",
   ],
 ])("a decision of %s says what it did", (_, given, reversed, expected, kind = "post") => {
-  expect(decisionNotes(t, given, reversed, kind).map(([id, values]) => t(id, values))).toEqual(
-    expected,
-  );
+  expect(
+    decisionNotes(t, given, reversed, kind, "en").map(([id, values]) => t(id, values)),
+  ).toEqual(expected);
 });
 
 // The hub sends the closed sets in lowercase, whatever api/openapi.json says.
@@ -1557,6 +1608,13 @@ test.each<[string, CaseView, Party, Reversal, string[]]>([
     caseOf("topic_removed", [null]),
     "author",
     "give_topic",
+    ["upheld", "reversed"],
+  ],
+  [
+    "the author's complaint against a place taken off",
+    caseOf("area_removed", [null]),
+    "author",
+    "give_area",
     ["upheld", "reversed"],
   ],
   [

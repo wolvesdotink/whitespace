@@ -58,6 +58,20 @@ pub enum DraftStanding {
     NotApproved,
 }
 
+/// What became of an approved draft that its author publishes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoesLive {
+    /// Its part has a price and the money is not there. Nothing changed, and
+    /// nobody publishes it.
+    NotPaid,
+    /// It is public with the caller's transaction, and the account `paid_by`
+    /// paid for it, if its part has a price.
+    Live {
+        /// Who paid. The hub may have deleted it since.
+        paid_by: Option<AccountId>,
+    },
+}
+
 /// The drafts that two sides look at, for modules that serve parts of one or
 /// publish it. The collaborations module implements it, on the caller's
 /// connection, inside the caller's transaction.
@@ -95,9 +109,7 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, bool>;
 
     /// Notes that the approved draft `content` is public from `at` on, in the
-    /// transaction that publishes it, or the story that shows the same. Answers
-    /// `false` if its part has a price and the money is not there: then nothing
-    /// changed, and the caller publishes nothing. Call it after
+    /// transaction that publishes it, or the story that shows the same. Call it after
     /// [`lock_draft`](Self::lock_draft) or [`lock_story`](Self::lock_story) and
     /// after the locks of device keys.
     fn draft_goes_live<'a>(
@@ -106,7 +118,7 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         content: &'a ContentId,
         at: UnixTime,
-    ) -> LookupFuture<'a, bool>;
+    ) -> LookupFuture<'a, GoesLive>;
 
     /// Whether the collaboration of `project` has an open part, so nobody
     /// archives the project, and with `account` whether that is one of its two

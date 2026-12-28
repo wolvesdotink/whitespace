@@ -303,6 +303,29 @@ describe("posts of other accounts", () => {
     expect(unknown).not.toHaveProperty("value.posts.0.topic");
   });
 
+  it("read the list of places and the posts about one unsigned, each with its place", async () => {
+    const { hub, api } = await signedIn();
+    hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
+    const { posts, ...page } = signedPage();
+    const area = { id: "q2079", within: "de-sn", name: { en: "Leipzig", de: "Leipzig" } };
+    const list = { areas: [area], with_posts: ["q2079"] };
+    hub.queue("GET /posts/areas", { status: 200, body: list });
+    hub.queue("GET /posts/by-area/de-sn", {
+      status: 200,
+      body: { ...page, posts: posts.map((post) => ({ ...post, area })), next_cursor: "8" },
+    });
+    expect(await api.readAreas()).toEqual({ ok: true, value: list });
+    expect(await api.readArea("de-sn", "7")).toMatchObject({
+      ok: true,
+      value: { posts: [{ kind: "text", area }], nextCursor: "8" },
+    });
+    const asked = hub.requests.filter(({ path }) => /area/.test(path));
+    expect(asked).toMatchObject([
+      { path: "/posts/areas", signed: false },
+      { path: "/posts/by-area/de-sn", query: "cursor=7", signed: false },
+    ]);
+  });
+
   it("read a collection unsigned with its words and checked posts, and say of one that ended that it did", async () => {
     const { hub, api } = await signedIn();
     hub.rootKeys.set(AUTHOR, ROOT_KEY_STATEMENT);
@@ -555,19 +578,18 @@ describe("a post by an organisation", () => {
     }
   });
 
-  it("has its topic set for the organisation, and says so once the account may not", async () => {
+  it("has its topic and its place set for the organisation, and says so once the account may not", async () => {
     const { hub, api } = await signedIn();
     const done = { status: 204, body: null };
-    hub.queue("PUT /posts/{post_id}/topic", done, problem(404, "organisation_not_found"));
-    expect(await api.setTopic(IMAGE_POST_ID, null, B)).toEqual({ ok: true, value: null });
-    expect(hub.requests.at(-1)).toMatchObject({
-      query: `organisation=${B}`,
-      signed: true,
-    });
-    expect(await api.setTopic(IMAGE_POST_ID, "music", B)).toEqual({
-      ok: false,
-      problem: { kind: "voice", why: "topic" },
-    });
+    for (const [route, set, why] of [
+      ["topic", () => api.setTopic(IMAGE_POST_ID, "music", B), "topic"],
+      ["area", () => api.setArea(IMAGE_POST_ID, "q2079", B), "area"],
+    ] as const) {
+      hub.queue(`PUT /posts/{post_id}/${route}`, done, problem(404, "organisation_not_found"));
+      expect(await set()).toEqual({ ok: true, value: null });
+      expect(hub.requests.at(-1)).toMatchObject({ query: `organisation=${B}`, signed: true });
+      expect(await set()).toEqual({ ok: false, problem: { kind: "voice", why } });
+    }
   });
 
   it("is kept out of collections for the organisation, alone or with all others, and says so once the account may not", async () => {

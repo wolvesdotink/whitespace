@@ -7,7 +7,7 @@ use axum::extract::rejection::PathRejection;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::de::DeserializeOwned;
-use ws_core::SignedRequest;
+use ws_core::{Area, SignedRequest};
 use ws_crypto::{ContentHash, derive_key};
 use ws_protocol::{AccountId, ContentId, KeyId, TaggedFields, UnixTime};
 
@@ -371,6 +371,7 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
         Outcome::NoAction
         | Outcome::Removed
         | Outcome::TopicRemoved
+        | Outcome::AreaRemoved
         | Outcome::MarkedAsAd
         | Outcome::AppealUpheld
         | Outcome::AppealRejected => Ruling::Removed,
@@ -402,6 +403,19 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             return Err(Failure::invalid_decision(
                 "/rule",
                 "Taking a topic off names the ground guideline, a rule and no law.",
+            ));
+        }
+        (Outcome::AreaRemoved, Some(Ground::Guideline), None, Some(rule)) => {
+            let area = body.area.clone().filter(|id| Area::from_id(id).is_some());
+            let area = area.ok_or_else(|| {
+                Failure::invalid_decision("/area", "Name the place that the post is about.")
+            })?;
+            Ruling::AreaRemoved(rule, area)
+        }
+        (Outcome::AreaRemoved, ..) => {
+            return Err(Failure::invalid_decision(
+                "/rule",
+                "Taking a place off names the ground guideline, a rule and no law.",
             ));
         }
         (Outcome::MarkedAsAd, Some(Ground::Guideline), None, Some(Category::UnlabelledAd)) => {
@@ -493,6 +507,12 @@ pub(super) fn parse_decision(body: NewDecision) -> Result<store::Decision, Failu
             "Only topic_removed names a topic.",
         ));
     }
+    if body.area.as_deref() != ruling.area() {
+        return Err(Failure::invalid_decision(
+            "/area",
+            "Only area_removed names a place.",
+        ));
+    }
     if body.not_followed != ruling.not_followed() {
         return Err(Failure::invalid_decision(
             "/not_followed",
@@ -539,6 +559,7 @@ pub(super) fn parse_removal(body: NewRemoval) -> Result<store::Decision, Failure
         close_account: None,
         fields: body.fields,
         topic: None,
+        area: None,
         unfounded: BTreeMap::new(),
         not_followed: None,
         matched: None,

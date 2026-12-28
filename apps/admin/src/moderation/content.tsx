@@ -218,6 +218,7 @@ export function ReportedPost({
   post,
   state,
   topic,
+  area,
   markedAsAd,
   outdated = false,
   frames,
@@ -229,6 +230,8 @@ export function ReportedPost({
   post: PostRead | null;
   state: string | null;
   topic?: string | undefined;
+  /** The name of the place it is about. */
+  area?: string | undefined;
   markedAsAd?: true | undefined;
   outdated?: boolean;
   frames: ImageFrames;
@@ -272,6 +275,7 @@ export function ReportedPost({
           <Text>{t("case.post_state", { state })}</Text>
         )}
         {topic !== undefined && !outdated && <Text>{t("case.topic", { topic })}</Text>}
+        {area !== undefined && !outdated && <Text>{t("case.area", { area })}</Text>}
         {/* Said both ways: a missing label can be what the report is about. */}
         {post?.kind === "verified" && (
           <Text>

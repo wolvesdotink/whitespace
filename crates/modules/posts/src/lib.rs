@@ -28,6 +28,7 @@
 //! | `PUT /posts/{post_id}/pages` | yes | Says where a post of the caller shows |
 //! | `DELETE /posts/{post_id}/pages/{page}` | yes | Takes a post off an organisation or a project, for its owners and admins |
 //! | `PUT /posts/{post_id}/topic` | yes | Says what a post of the caller is about |
+//! | `PUT /posts/{post_id}/area` | yes | Says which place a post of the caller is about |
 //! | `GET /posts/own` | yes | The caller's own posts, also those nobody else reads, in pages |
 //! | `GET /posts/{post_id}/publisher` | yes | Who published a post of an organisation, for its owners and admins |
 //! | `GET /posts/by-account/{account}` | no | A creator's posts, in pages |
@@ -35,6 +36,8 @@
 //! | `GET /posts/highlights/{account}` | no | The highlights of a person, newest first |
 //! | `GET /posts/explore` | no | A random sample of recent posts, in pages |
 //! | `GET /posts/by-topic/{topic}` | no | The posts of one topic, newest first, in pages |
+//! | `GET /posts/areas` | no | The places a post can be about |
+//! | `GET /posts/by-area/{area}` | no | The posts about one place and those inside it, newest first, in pages |
 //! | `GET /posts/search` | no | The posts with the words a person looks for, in pages |
 //! | `GET /posts/feed` | yes | The caller's following feed, in pages |
 //! | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed |
@@ -248,8 +251,8 @@ use utoipa_axum::router::OpenApiRouter;
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
     AccountExport, AppState, HeldPost, LookupError, LookupFuture, ManifestRecords, ManifestUse,
-    ManifestUsers, Migration, Module, Pages, PostDrafts, Problem, PublishedPosts, ShowsImage,
-    SignedRequest, Subscription, Task,
+    ManifestUsers, Migration, Module, Pages, PostDrafts, Problem, PublishedPosts, Reader,
+    ShowsImage, SignedRequest, Subscription, Task,
 };
 use ws_protocol::post::SignedPost;
 use ws_protocol::{AccountId, ContentId, UnixTime};
@@ -405,6 +408,31 @@ impl Module for Posts {
                 "what authors keep out of collections",
                 include_str!("../migrations/0023_authors_and_collections.sql"),
             ),
+            Migration::new(
+                24,
+                "the place a post is about",
+                include_str!("../migrations/0024_areas.sql"),
+            ),
+            Migration::new(
+                25,
+                "the list of the posts about a place",
+                include_str!("../migrations/0025_area_index.sql"),
+            ),
+            Migration::new(
+                26,
+                "which places have posts",
+                include_str!("../migrations/0026_areas_with_posts.sql"),
+            ),
+            Migration::new(
+                27,
+                "who paid for a post",
+                include_str!("../migrations/0027_paid.sql"),
+            ),
+            Migration::new(
+                28,
+                "the places moderators took off",
+                include_str!("../migrations/0028_areas_removed.sql"),
+            ),
         ]
     }
 
@@ -431,6 +459,9 @@ impl Module for Posts {
             }),
             Task::every("drop_collections", DROP_INTERVAL, |state| async move {
                 drop_collections(&state).await
+            }),
+            Task::every("find_areas", AREAS_INTERVAL, |state| async move {
+                find_areas(&state).await
             }),
             Task::every("index_posts", INDEX_INTERVAL, |state| async move {
                 index_posts(&state).await
@@ -470,6 +501,26 @@ pub async fn drop_collections(state: &AppState) -> Result<(), String> {
     let directory = directory.ok_or("the app has no key directory")?;
     store::collections::drop_old(state.pool(), directory)
         .await
+        .map_err(|failure| export::handler_error(failure).to_string())
+}
+
+/// How often the worker looks which places have posts.
+const AREAS_INTERVAL: Duration = Duration::from_secs(3600);
+
+/// One round of the task: finds the places with posts that everyone reads, also
+/// without an account, for the list of places.
+///
+/// # Errors
+///
+/// A description fit for a log, which names no post and no account.
+pub async fn find_areas(state: &AppState) -> Result<(), String> {
+    let access = state.reading_access();
+    let reader = Reader::signed_out(access.ok_or("the app has no reading access")?);
+    let find = async {
+        let audience = routes::audience(state, reader)?;
+        store::areas::find_with_posts(state.pool(), &audience).await
+    };
+    find.await
         .map_err(|failure| export::handler_error(failure).to_string())
 }
 
@@ -760,6 +811,32 @@ impl PublishedPosts for PostsRecords {
     ) -> LookupFuture<'a, ()> {
         Box::pin(async move {
             store::give_topic(conn, post_id, topic)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn take_area<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        area: &'a str,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            store::take_area(conn, post_id, area)
+                .await
+                .map_err(lookup_error)
+        })
+    }
+
+    fn give_area<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        post_id: &'a ContentId,
+        area: &'a str,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            store::give_area(conn, post_id, area)
                 .await
                 .map_err(lookup_error)
         })

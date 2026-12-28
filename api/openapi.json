@@ -11834,7 +11834,7 @@
           "moderation"
         ],
         "summary": "Decide a case. Requires `moderate`.",
-        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname, bio, goal, title or legal notice and removed links are shown to their\nowner alone, with the handle in place of the name, and with a removed handle\nthe whole profile is, until its owner saves\nanother value. A removed picture is shown to nobody, and its page does not\ntake the same bytes again. A removal of a page of an organisation or a\nproject with `picture` in `fields` removes the picture and leaves the page. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\n`topic_removed` takes the `topic` off a post, by a rule of the guidelines, and\nleaves the post: it answers `withheld` false, warns nobody and does nothing\nto the account. The author cannot give the post this topic again until a\ncomplaint reverses the decision, which gives it back unless the post has\nanother by then.\n\n`marked_as_ad` leaves a post or a story and marks it as an advertisement\nwithout its author's label, by the rule `unlabelled_ad`. Every read of it says\nso, as the platform's word. It answers `withheld` false, warns nobody and\ndoes nothing to the account. A complaint that reverses the decision takes the\nmark off.\n\nA case of messages takes `warned` in place of `removed`: the hub cannot take\na message back, and tells its author which of them, those named in\n`messages`, broke the law or a rule. A warning suspends, closes and counts\nas a removal does.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove`, `bio_remove`,\n`goal_remove`, `links_remove`, `title_remove` or `legal_notice_remove` for each\nfield it withheld. A decision of no action can call reports manifestly\nunfounded, with what follows for their reporters, and one that sets their\nreports aside writes `reports_set_aside`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
+        "description": "The moderator decides no action, or that the content is no longer shown,\nand gives what a statement of reasons holds: for a removal the ground and\nthe law or guideline rule it rests on, and for every outcome an explanation\nfor the person who will read it. The hub adds that a report started the\ncase, that a person decided, that the decision reaches the whole platform\nwith no end, who decided and when. The decision closes the case. A removal\nstops the hub serving the content on every route from the answer on, to\nanyone but a comment's writer; the hub keeps it, a story as `GET\n/moderation/cases/{case_id}/story` says. A removal of illegal content with\n`delist_media` also delists every object of the media of the post or the\nstory, for good and for every post that holds the same bytes: from the\nanswer on the hub issues no grant for them and names them delisted wherever\nit serves their manifest, and its provider stops serving them shortly\nafter, also when the author's account is deleted in between. A comment and a\nprofile have no media, and `delist_media` on their cases is refused. A\nremoval of a profile names in `fields` what is at fault. A removed display\nname, bio, goal, title or legal notice and removed links are shown to their\nowner alone, with the handle in place of the name, and with a removed handle\nthe whole profile is, until its owner saves\nanother value. A removed picture is shown to nobody, and its page does not\ntake the same bytes again. A removal of a page of an organisation or a\nproject with `picture` in `fields` removes the picture and leaves the page. A removal of content its author or the account deletion\nremoved before, of a story that ended, or of fields that say other words\nthan the case is about still decides the case, and answers `withheld`\nfalse: nothing is withheld or delisted.\n\n`topic_removed` takes the `topic` off a post, by a rule of the guidelines, and\nleaves the post: it answers `withheld` false, warns nobody and does nothing\nto the account. The author cannot give the post this topic again until a\ncomplaint reverses the decision, which gives it back unless the post has\nanother by then.\n\n`area_removed` does the same with the place that a post is about, its `area`.\n\n`marked_as_ad` leaves a post or a story and marks it as an advertisement\nwithout its author's label, by the rule `unlabelled_ad`. Every read of it says\nso, as the platform's word. It answers `withheld` false, warns nobody and\ndoes nothing to the account. A complaint that reverses the decision takes the\nmark off.\n\nA case of messages takes `warned` in place of `removed`: the hub cannot take\na message back, and tells its author which of them, those named in\n`messages`, broke the law or a rule. A warning suspends, closes and counts\nas a removal does.\n\nA removal with `suspend_until` also suspends the content's author, once\nearlier removals warned them, until then: the hub refuses what would publish, follow or\nupload, while the account reads, exports, contests and deletes as before.\nWhat the author published stays. The suspension ends by itself, or at once\nwhen their complaint reverses the decision. A removal with `close_account`\ncloses the author's account instead: nobody is shown its profile, posts,\ncomments and stories, and the account only signs in, reads and contests its\ndecisions, exports its data and is deleted, until a complaint reverses the\ndecision, which shows everything again. Each decision writes an entry\n`case_decide` to the staff log, one that delists the media of content it\nwithheld also `media_delist`, one that suspends `account_suspend`, one that closes an account\n`account_close` or, as grave, `account_close_grave`, and one\nof a profile `handle_remove`, `display_name_remove`, `bio_remove`,\n`goal_remove`, `links_remove`, `title_remove` or `legal_notice_remove` for each\nfield it withheld. A decision of no action can call reports manifestly\nunfounded, with what follows for their reporters, and one that sets their\nreports aside writes `reports_set_aside`. The same moderator sending the same decision again\ngets the first, unchanged; any other decision of a closed case is refused.",
         "operationId": "decide_case",
         "parameters": [
           {
@@ -11929,7 +11929,7 @@
             }
           },
           "422": {
-            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; `marked_as_ad` names another rule than `unlabelled_ad`, or a post or story that is gone, withheld or ended, or has the mark or its author's label, or another content, or an order names it; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `messages` is sent on anything but a warning, or a warning names none or one that the case does not hold; a case of messages is decided with `removed`, or another with `warned`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
+            "description": "`invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; `area_removed` the same of a place; `marked_as_ad` names another rule than `unlabelled_ad`, or a post or story that is gone, withheld or ended, or has the mark or its author's label, or another content, or an order names it; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `messages` is sent on anything but a warning, or a warning names none or one that the case does not hold; a case of messages is decided with `removed`, or another with `warned`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14140,7 +14140,7 @@
           "moderation"
         ],
         "summary": "The reports the caller sent, and what became of each.",
-        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, what the caller\nsaid is wrong, the post it named,\nthe comment and the post it stands under, the story, the account whose\nprofile or messages it named, or the organisation, the reports of each kind but posts in a list of their own,\nand the decision of its case once a moderator decided it: when, no\naction, removed, only its topic taken off or marked as an advertisement, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the author of a post, a comment or a\nstory, the words a profile or an organisation had, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
+        "description": "Each report the caller sent, newest first, with its id and the time\nthe hub received it, as the confirmation gave them, what the caller\nsaid is wrong, the post it named,\nthe comment and the post it stands under, the story, the account whose\nprofile or messages it named, or the organisation, the reports of each kind but posts in a list of their own,\nand the decision of its case once a moderator decided it: when, no\naction, removed, only its topic or its place taken off or marked as an advertisement, for a removal whether as illegal or as against the\nguideline, that a person decided, and whether the platform takes a\ncomplaint about it. It never names the author of a post, a comment or a\nstory, the words a profile or an organisation had, another report\nor how many there are, the moderator, or the case. Reading writes\nnothing. Pass `cursor` from the last page for the next.",
         "operationId": "list_own_reports",
         "parameters": [
           {
@@ -14670,7 +14670,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_returned` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_returned` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -21365,6 +21365,49 @@
         "x-whitespace-limit-class": "payment_webhook"
       }
     },
+    "/posts/areas": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "The places a post can be about.",
+        "description": "Every country, and in 32 European countries their regions and their towns with\nat least 100,000 people. The whole list at once, so that the hub never learns\nwhich place somebody looks for.",
+        "operationId": "list_areas",
+        "responses": {
+          "200": {
+            "description": "Every place.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Areas"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "post_read"
+      }
+    },
     "/posts/by-account/{account}": {
       "get": {
         "tags": [
@@ -21458,6 +21501,127 @@
           },
           "503": {
             "description": "`hub_key_unusable`: the directory cannot serve with its current configuration or key. A post read returns 503 `hub_key_unusable` if a publication record's media key is missing, revoked or outside its certificate window. The hub stops serving with that key at the latest certificate's `valid_until`. Verifiers allow a further 300 seconds of clock skew. `busy`: the directory reached its work limit or post eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
+        "x-whitespace-limit-class": "post_read"
+      }
+    },
+    "/posts/by-area/{area}": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "The posts about one place.",
+        "description": "The posts whose authors said that they are about this place or one inside it,\nnewest first as in `GET /posts/by-account/{account}`, for the same readers as\n`GET /posts/explore`. A post in a project that is not public is not among them,\nand no highlight is. The place is its author's word, by the hub, which no\nsignature covers.",
+        "operationId": "list_area_posts",
+        "parameters": [
+          {
+            "name": "area",
+            "in": "path",
+            "description": "The id of a place of `GET /posts/areas`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before. Without it, the first page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many posts a page holds at most: 1 to 50, by default 20.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 50,
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the posts about the place, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the list has no such place, or the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -23746,6 +23910,138 @@
           },
           "404": {
             "description": "`post_not_found`: no post of the caller, or of the organisation, has this id. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "post_write"
+      }
+    },
+    "/posts/{post_id}/area": {
+      "put": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Say which place a post is about.",
+        "description": "The author says that the post is about one place of the list, about another\none or about none, at any time, and an editor, an admin or an owner of an\norganisation does so for a post in its voice. It says nothing about where\nanybody is. The post itself does not change, and no signature of it covers the\nplace. The hub keeps the current place alone, and not the request. Idempotent.",
+        "operationId": "put_post_area",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation whose post it is, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The place the post is about.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostArea"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The post is about this place, or about none."
+          },
+          "400": {
+            "description": "`malformed`: the path, the query or the body does not parse, or the list has no such place. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`account_suspended`: a suspended person only takes the place off a post of their own.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: no post of the caller, or of the organisation, has this id, or a moderator removed it. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`area_removed`: a moderator took this place off the post, and the decision stands. Any other place, or none, is taken.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -31541,6 +31837,26 @@
           },
           {
             "type": "object",
+            "description": "A moderator's decision took the place off one of the caller's posts,\nwhich stays. Its statement of reasons is the one with this `case_id` at\n`GET /moderation/statements`.",
+            "required": [
+              "case_id",
+              "kind"
+            ],
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "description": "The case id, 32 lowercase hex digits."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "area_removed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "A moderator's decision found that one of the caller's posts or stories is\nan advertisement without their label. It stays, with the platform's mark.\nIts statement of reasons is the one with this `case_id` at\n`GET /moderation/statements`.",
             "required": [
               "case_id",
@@ -32579,6 +32895,55 @@
           }
         }
       },
+      "AreaView": {
+        "type": "object",
+        "description": "A place that a post can be about: a country, a region or a town.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The ISO 3166 code of a country (`de`) or a region (`de-sn`), or the\nWikidata number of a town (`q2079`)."
+          },
+          "name": {
+            "$ref": "#/components/schemas/InBothLanguages",
+            "description": "Its name."
+          },
+          "within": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the place around it. Absent for a country."
+          }
+        }
+      },
+      "Areas": {
+        "type": "object",
+        "description": "The places that a post can be about.",
+        "required": [
+          "areas",
+          "with_posts"
+        ],
+        "properties": {
+          "areas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AreaView"
+            },
+            "description": "Every place, in the order of the ids."
+          },
+          "with_posts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of those with at least 10 posts from at least 4 accounts that\neveryone reads, posts about the places inside counted. The hub finds them\nonce an hour."
+          }
+        }
+      },
       "AttachmentBody": {
         "type": "object",
         "description": "What a grant for an attachment is for.",
@@ -33125,6 +33490,17 @@
           "directory"
         ],
         "properties": {
+          "area": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AreaView",
+                "description": "The place its author said it is about, which `area_removed` can take off.\nAbsent as the topic is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "author": {
             "type": [
               "string",
@@ -33160,6 +33536,10 @@
           "marked_as_ad": {
             "type": "boolean",
             "description": "`true` if it has the hub's mark of `marked_as_ad`. Absent otherwise."
+          },
+          "paid_by": {
+            "type": "string",
+            "description": "The id of the organisation that paid for the post as a part of a\ncollaboration, 32 lowercase hex digits, whoever reads its page. Absent\nfor every other post, and once that account is deleted."
           },
           "post": {
             "type": [
@@ -33454,6 +33834,10 @@
           "mention": {
             "type": "string",
             "description": "The opening of the story's mention in base64url without padding, as\n`GET /stories/by-account/{account}` serves it. Absent for a story\nwithout one and once the mentioned person took their name out."
+          },
+          "paid_by": {
+            "type": "string",
+            "description": "The id of the organisation that paid for the story as a part of a\ncollaboration, 32 lowercase hex digits, whoever reads its page. Absent\nfor every other story, and once that account is deleted."
           },
           "record": {
             "type": [
@@ -35645,6 +36029,17 @@
               {
                 "$ref": "#/components/schemas/Closing",
                 "description": "What closing the account of the content's author rests on. Absent for a\ndecision that closes none. The account is closed until a complaint\nreverses the decision, not until `ends_at`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "area": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AreaView",
+                "description": "For `area_removed`, the place. Absent for every other decision, and for a\nplace that left the list since."
               },
               {
                 "type": "null"
@@ -38256,6 +38651,13 @@
           "explanation"
         ],
         "properties": {
+          "area": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `area_removed` only, and then required: the id of the place to take\noff, as the case shows it. Refused if the post is about another by now."
+          },
           "close_account": {
             "oneOf": [
               {
@@ -38286,7 +38688,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Ground",
-                "description": "For `removed`, `warned`, `topic_removed` and `marked_as_ad` only, and then\nrequired: whether the content is illegal or breaks the guideline. For a\ntopic and for the mark only `guideline`."
+                "description": "For `removed`, `warned`, `topic_removed`, `area_removed` and `marked_as_ad`\nonly, and then required: whether the content is illegal or breaks the\nguideline. For a topic, a place and the mark only `guideline`."
               },
               {
                 "type": "null"
@@ -39785,6 +40187,7 @@
           "no_action",
           "removed",
           "topic_removed",
+          "area_removed",
           "marked_as_ad",
           "warned",
           "appeal_upheld",
@@ -40327,7 +40730,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Ground",
-                "description": "For `removed` and `warned`, whether the content is illegal or against\nthe guideline, and `guideline` for `topic_removed` and\n`marked_as_ad`; otherwise null."
+                "description": "For `removed` and `warned`, whether the content is illegal or against\nthe guideline, and `guideline` for `topic_removed`,\n`area_removed` and `marked_as_ad`; otherwise null."
               },
               {
                 "type": "null"
@@ -41106,6 +41509,20 @@
         ],
         "description": "One post with its record, the directory answers that verify it, and what\na viewer plays its videos and sound from."
       },
+      "PostArea": {
+        "type": "object",
+        "description": "The place a post is about.",
+        "properties": {
+          "area": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of a place of `GET /posts/areas`, or null for none."
+          }
+        },
+        "additionalProperties": false
+      },
       "PostFigures": {
         "type": "object",
         "description": "How often one post was liked and viewed.",
@@ -41232,6 +41649,17 @@
           "delisted"
         ],
         "properties": {
+          "area": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AreaView",
+                "description": "Hub data, outside every signature: the place the post is about, as its\nauthor said, which need not be where they are. Absent if they said none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "delisted": {
             "type": "array",
             "items": {
@@ -41281,6 +41709,13 @@
               "null"
             ],
             "description": "Hub data, outside every signature: the id of the organisation whose\npage the post shows on because its author attached it, 32 lowercase\nhex digits. Absent if there is none."
+          },
+          "paid_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Hub data, outside every signature: the id of the organisation that paid\nfor the post as a part of a collaboration, 32 lowercase hex digits. A\nviewer names it beside its author's label. Absent for every other post,\nand while not everyone reads the page of the organisation."
           },
           "post": {
             "type": "string",
@@ -43814,6 +44249,17 @@
               }
             ]
           },
+          "area": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AreaView",
+                "description": "For `area_removed`, the place the decision took off the post, which\nstays. Absent for every other decision, and for a place that left the\nlist since."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "automated": {
             "type": "boolean",
             "description": "Whether automated means decided, or found the content. Always\nfalse: a person or an authority named it and a person decided."
@@ -44445,6 +44891,10 @@
           "mention": {
             "type": "string",
             "description": "The opening of the story's mention, as the author's app sent it. Absent\nfor a story without one, and once the name was taken out of it: a viewer\nsays nothing about either."
+          },
+          "paid_by": {
+            "type": "string",
+            "description": "Hub data, outside every signature: the id of the organisation that paid\nfor the story as a part of a collaboration, 32 lowercase hex digits. A\nviewer names it beside its author's label. Absent for every other story,\nand while not everyone reads the page of the organisation."
           },
           "project": {
             "type": "string",

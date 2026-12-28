@@ -57,6 +57,9 @@ import OrganisationProjectsScreen from "../app/organisation-projects/[organisati
 import OrganisationReportsScreen from "../app/organisation-reports/[organisation]";
 import OwnComputersScreen from "../app/own-computers";
 import PhotoComputerRoute from "../app/photo-computer";
+import PlaceRoute from "../app/place/[area]";
+import CountryRoute from "../app/places/[country]";
+import PlacesRoute from "../app/places/index";
 import CostsScreen from "../app/platform-costs";
 import CommentsScreen from "../app/post-comments/[post]";
 import PostPagesScreen from "../app/post-pages/[post]";
@@ -113,6 +116,9 @@ export const ROUTES = {
   "post-comments/[post]": CommentsScreen,
   "post-pages/[post]": PostPagesScreen,
   "topic/[topic]": TopicRoute,
+  "places/index": PlacesRoute,
+  "places/[country]": CountryRoute,
+  "place/[area]": PlaceRoute,
   "collection/[id]": CollectionRoute,
   "published-by/[content]": PublishedByScreen,
   "hidden-comments/[post]": HiddenCommentsScreen,

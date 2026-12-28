@@ -516,6 +516,7 @@ export const postProblemCodes = [
   "page_not_found",
   "post_not_found",
   "topic_removed",
+  "area_removed",
   "collection_not_found",
   "collection_changed",
   "collection_ended",

@@ -3,36 +3,69 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { View } from "react-native";
 import { type FocusTarget, focus } from "./focus";
 
-/**
- * What is chosen, and a button that opens the choices. Choosing one closes
- * them and gives focus back to the button. On the web, Escape closes them
- * too. `buttonRef` and `blockRef` hand the button and the whole block to a
- * screen that moves focus itself.
- */
-export function Choice<K extends string | null>({
-  chosen,
-  change,
-  choices,
-  editable,
-  onChoose,
-  children,
-  testID,
-  buttonRef,
-  blockRef,
-}: {
+interface Shown {
   /** The sentence of what is chosen. */
   chosen: string;
   /** The label of the button that opens the choices. */
   change: string;
-  choices: readonly { readonly key: K; readonly label: string }[];
   editable: boolean;
-  onChoose: (key: K) => void;
   /** What stands under the choices. */
   children?: ReactNode;
+  buttonRef?: ((view: FocusTarget | null) => void) | undefined;
+  blockRef?: ((view: FocusTarget | null) => void) | undefined;
+}
+
+/** What is chosen, and a button that opens the choices as pills. */
+export function Choice<K extends string | null>({
+  choices,
+  onChoose,
+  testID,
+  ...shown
+}: Shown & {
+  choices: readonly { readonly key: K; readonly label: string }[];
+  onChoose: (key: K) => void;
   testID: string;
-  buttonRef?: (view: FocusTarget | null) => void;
-  blockRef?: (view: FocusTarget | null) => void;
 }) {
+  const theme = useTheme();
+  return (
+    <Fold
+      {...shown}
+      open={(close) => (
+        <View
+          testID={testID}
+          style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}
+        >
+          {choices.map(({ key, label }) => (
+            <PillButton
+              key={key ?? "none"}
+              label={label}
+              onPress={() => {
+                onChoose(key);
+                close();
+              }}
+            />
+          ))}
+        </View>
+      )}
+    />
+  );
+}
+
+/**
+ * What is chosen, and a button that opens what `open` draws to choose anew.
+ * Whoever chooses calls its `close`, which gives focus back to the button. On
+ * the web, Escape closes it too. `buttonRef` and `blockRef` hand the button and
+ * the whole block to a screen that moves focus itself.
+ */
+export function Fold({
+  chosen,
+  change,
+  editable,
+  open,
+  children,
+  buttonRef,
+  blockRef,
+}: Shown & { open: (close: () => void) => ReactNode }) {
   const theme = useTheme();
   const [choosing, setChoosing] = useState(false);
   const button = useRef<FocusTarget | null>(null);
@@ -80,27 +113,11 @@ export function Choice<K extends string | null>({
             }}
             label={change}
             expanded={choosing}
-            onPress={() => setChoosing((open) => !open)}
+            onPress={() => setChoosing((now) => !now)}
           />
         )}
       </View>
-      {choosing && editable && (
-        <View
-          testID={testID}
-          style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}
-        >
-          {choices.map(({ key, label }) => (
-            <PillButton
-              key={key ?? "none"}
-              label={label}
-              onPress={() => {
-                onChoose(key);
-                close();
-              }}
-            />
-          ))}
-        </View>
-      )}
+      {choosing && editable && open(close)}
       {children}
     </View>
   );

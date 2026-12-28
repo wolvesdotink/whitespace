@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use serde_json::json;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    AccountStanding, ActingRole, AppState, BlockCheck, PageKind, PageStanding, Pages, ProjectsOpen,
-    Reader, SignedRequest, Standing, Topic, acting_account, read_as_member,
+    AccountStanding, ActingRole, AppState, Area, BlockCheck, PageKind, PageStanding, Pages,
+    ProjectsOpen, Reader, SignedRequest, Standing, Topic, acting_account, read_as_member,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -350,9 +350,10 @@ pub(crate) async fn place(
     .bind(&author.as_bytes()[..])
     .fetch_optional(&mut *tx)
     .await?;
-    let now = now.map(Places::from_db).transpose()?.ok_or_else(|| {
-        Failure::refuse(Code::PostNotFound, "No post of this account has this id.")
-    })?;
+    let now = now
+        .map(Places::from_db)
+        .transpose()?
+        .ok_or_else(post_not_found)?;
     if author != caller && wanted.organisation.is_some() {
         return Err(page_not_found());
     }
@@ -402,11 +403,28 @@ pub(crate) async fn place(
     Ok(())
 }
 
-/// Gives the post `post_id` of the caller of `signed` the `topic`, or none,
-/// also for an editor of an organisation that they act for
-/// ([`acting_account`]). Its place in time stays. The hub keeps no request for
-/// it. Locks the post id, the standing of the caller and of that organisation,
-/// then the post's row.
+/// Starts a change of what the hub says about the post `post_id`, by its author
+/// who signed, or by an editor of an organisation that they act for
+/// ([`acting_account`]), and returns that account. Its place in time stays. The
+/// hub keeps no request for it. Locks the post id, then the standing of the
+/// caller and of that organisation. The caller locks the post's row.
+async fn begin_change(
+    state: &AppState,
+    signed: &SignedRequest,
+    post_id: &ContentId,
+) -> Result<(Transaction<'static, Postgres>, AccountId), Failure> {
+    let mut tx = begin(state.pool()).await?;
+    lock_post(&mut tx, post_id).await?;
+    let author = acting_account(state, &mut tx, signed, ActingRole::Editor).await?;
+    lock_standing(state, &mut tx, &signed.caller().account()).await?;
+    Ok((tx, author))
+}
+
+fn post_not_found() -> Failure {
+    Failure::refuse(Code::PostNotFound, "No post of this account has this id.")
+}
+
+/// Gives the post `post_id` the `topic`, or none, see [`begin_change`].
 ///
 /// # Errors
 ///
@@ -419,10 +437,7 @@ pub(crate) async fn set_topic(
     post_id: &ContentId,
     topic: Option<Topic>,
 ) -> Result<(), Failure> {
-    let mut tx = begin(state.pool()).await?;
-    lock_post(&mut tx, post_id).await?;
-    let author = acting_account(state, &mut tx, signed, ActingRole::Editor).await?;
-    lock_standing(state, &mut tx, &signed.caller().account()).await?;
+    let (mut tx, author) = begin_change(state, signed, post_id).await?;
     let removed: Option<bool> = sqlx::query_scalar(
         "UPDATE posts.posts SET topic = $3
          WHERE post_id = $1 AND account = $2 AND NOT deleted AND withheld_by IS NULL
@@ -433,18 +448,49 @@ pub(crate) async fn set_topic(
     .bind(topic.map(Topic::as_str))
     .fetch_optional(&mut *tx)
     .await?;
-    match removed {
-        None => Err(Failure::refuse(
-            Code::PostNotFound,
-            "No post of this account has this id.",
-        )),
-        Some(true) => Err(Failure::refuse(
+    if removed.ok_or_else(post_not_found)? {
+        return Err(Failure::refuse(
             Code::TopicRemoved,
             "A moderator took this topic off the post. Give it another one, or contest the \
              decision.",
-        )),
-        Some(false) => Ok(tx.commit().await?),
+        ));
     }
+    Ok(tx.commit().await?)
+}
+
+/// Says that the post `post_id` is about the place `area`, or about none, see
+/// [`begin_change`].
+///
+/// # Errors
+///
+/// `post_not_found` unless the account is the author of a post that is neither
+/// deleted nor removed. `area_removed` for a place that a moderator took off
+/// it, see [`take_area`].
+pub(crate) async fn set_area(
+    state: &AppState,
+    signed: &SignedRequest,
+    post_id: &ContentId,
+    area: Option<Area>,
+) -> Result<(), Failure> {
+    let (mut tx, author) = begin_change(state, signed, post_id).await?;
+    let removed: Option<bool> = sqlx::query_scalar(
+        "UPDATE posts.posts SET area = $3
+         WHERE post_id = $1 AND account = $2 AND NOT deleted AND withheld_by IS NULL
+         RETURNING coalesce($3 = ANY(areas_removed), false)",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .bind(&author.as_bytes()[..])
+    .bind(area.map(Area::id))
+    .fetch_optional(&mut *tx)
+    .await?;
+    if removed.ok_or_else(post_not_found)? {
+        return Err(Failure::refuse(
+            Code::AreaRemoved,
+            "A moderator took this place off the post. Give it another one, or contest the \
+             decision.",
+        ));
+    }
+    Ok(tx.commit().await?)
 }
 
 /// Takes `topic` off the post, see [`ws_core::PublishedPosts::take_topic`].
@@ -479,6 +525,43 @@ pub(crate) async fn give_topic(
     )
     .bind(&post_id.to_bytes()[..])
     .bind(topic)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Takes the place `area` off the post, see [`ws_core::PublishedPosts::take_area`].
+pub(crate) async fn take_area(
+    conn: &mut PgConnection,
+    post_id: &ContentId,
+    area: &str,
+) -> Result<bool, Failure> {
+    lock_post(conn, post_id).await?;
+    let taken = sqlx::query(
+        "UPDATE posts.posts SET area = NULL, areas_removed = areas_removed || area
+         WHERE post_id = $1 AND area = $2 AND NOT deleted AND NOT kept AND withheld_by IS NULL",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .bind(area)
+    .execute(conn)
+    .await?;
+    Ok(taken.rows_affected() > 0)
+}
+
+/// Undoes [`take_area`], see [`ws_core::PublishedPosts::give_area`].
+pub(crate) async fn give_area(
+    conn: &mut PgConnection,
+    post_id: &ContentId,
+    area: &str,
+) -> Result<(), Failure> {
+    lock_post(conn, post_id).await?;
+    sqlx::query(
+        "UPDATE posts.posts
+         SET area = coalesce(area, $2), areas_removed = array_remove(areas_removed, $2)
+         WHERE post_id = $1 AND NOT deleted AND $2 = ANY(areas_removed)",
+    )
+    .bind(&post_id.to_bytes()[..])
+    .bind(area)
     .execute(conn)
     .await?;
     Ok(())

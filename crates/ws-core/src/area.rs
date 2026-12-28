@@ -4,6 +4,9 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
 /// One place on each line: its id, the id of the place around it, which a
 /// country leaves empty, and its name in English and in German.
 /// `scripts/areas.mjs` writes it.
@@ -73,6 +76,42 @@ impl Area {
         Self::all().filter(move |&area| {
             std::iter::successors(Some(area), |inner| inner.within()).any(|outer| outer == self)
         })
+    }
+}
+
+/// A text in the languages of the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InBothLanguages {
+    /// German.
+    pub de: String,
+    /// English.
+    pub en: String,
+}
+
+/// A place that a post can be about: a country, a region or a town.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct AreaView {
+    /// The ISO 3166 code of a country (`de`) or a region (`de-sn`), or the
+    /// Wikidata number of a town (`q2079`).
+    pub id: String,
+    /// The id of the place around it. Absent for a country.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<String>,
+    /// Its name.
+    pub name: InBothLanguages,
+}
+
+impl From<Area> for AreaView {
+    fn from(area: Area) -> Self {
+        Self {
+            id: area.id().to_owned(),
+            within: area.within().map(|around| around.id().to_owned()),
+            name: InBothLanguages {
+                de: area.de().to_owned(),
+                en: area.en().to_owned(),
+            },
+        }
     }
 }
 

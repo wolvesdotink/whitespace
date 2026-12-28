@@ -1,20 +1,20 @@
 //! The collections of posts that curators choose for Explore. The README gives
 //! the rules and their reasons.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sqlx::postgres::PgRow;
 use sqlx::{FromRow, PgConnection, PgPool, Row as _};
 use utoipa::ToSchema;
 use ws_core::{
-    ActingRole, AppState, KeyDirectory, PostCollected, SignedRequest, StaffAction, StaffCaller,
-    StaffLogEntry, StaffResource, acting_account,
+    ActingRole, AppState, InBothLanguages, KeyDirectory, PostCollected, SignedRequest, StaffAction,
+    StaffCaller, StaffLogEntry, StaffResource, acting_account,
 };
 use ws_protocol::post::SignedPost;
 use ws_protocol::{AccountId, ContentId};
 
 use super::{
-    Audience, Lookups, Row, Served, begin, begin_read, by_ids, lock_post, lock_post_shared,
-    media_data, places::lock_standing, post_lock_key, publish_event, served,
+    Audience, Lookups, Row, Served, begin, begin_read, beside, by_ids, lock_post, lock_post_shared,
+    places::lock_standing, post_lock_key, publish_event, served,
 };
 use crate::error::{Code, Failure};
 use crate::text;
@@ -70,16 +70,6 @@ pub(crate) fn unfit(
 
 fn unfit_row(row: &Row) -> Result<Option<Unfit>, Failure> {
     unfit(&row.envelope, row.marked_as_ad, row.places.highlight)
-}
-
-/// A text in the languages of the app.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct InBothLanguages {
-    /// German.
-    pub de: String,
-    /// English.
-    pub en: String,
 }
 
 /// What readers find above the posts of a collection, and until when.
@@ -665,9 +655,9 @@ pub(crate) async fn open(
         return Ok(None);
     };
     let (directory, hub, records) = lookups;
-    let media = media_data(&mut tx, directory, hub, records, &rows).await?;
+    let beside = beside(&mut tx, directory, hub, records, &audience.pages, &rows).await?;
     tx.commit().await?;
-    Ok(Some((collection, served(rows, &media)?)))
+    Ok(Some((collection, served(rows, &beside)?)))
 }
 
 /// The collections that each of `posts` is in, also ended ones, those that opened

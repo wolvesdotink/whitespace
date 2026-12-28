@@ -266,6 +266,16 @@ async fn a_decision_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPoo
             Some("/topic"),
         ),
         (
+            "an id that is no place",
+            with(
+                json!({"outcome": "area_removed", "ground": "guideline", "law": null, "rule": "other",
+                       "area": "q1"}),
+            ),
+            invalid,
+            Some("invalid_decision"),
+            Some("/area"),
+        ),
+        (
             "a mark by another rule",
             with(
                 json!({"outcome": "marked_as_ad", "ground": "guideline", "law": null, "rule": "spam"}),
@@ -280,6 +290,13 @@ async fn a_decision_that_breaks_a_rule_is_refused_and_its_edges_pass(pool: PgPoo
             invalid,
             Some("invalid_decision"),
             Some("/topic"),
+        ),
+        (
+            "removal with a place",
+            with(json!({"area": "de-sn"})),
+            invalid,
+            Some("invalid_decision"),
+            Some("/area"),
         ),
         (
             "delist_media not a boolean",

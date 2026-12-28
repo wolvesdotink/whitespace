@@ -7,6 +7,7 @@ mod common;
 mod activity;
 mod advertising_marks;
 mod appeals;
+mod area_removals;
 mod client_core;
 mod clock;
 mod collaborations;

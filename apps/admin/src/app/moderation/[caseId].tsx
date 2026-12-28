@@ -52,6 +52,7 @@ import { useQueue } from "../../moderation/queue";
 import { SuspensionEndForm } from "../../moderation/SuspensionEndForm";
 import {
   accountOf,
+  areaName,
   authorOf,
   type CaseView,
   closed,
@@ -336,8 +337,8 @@ function CaseBody({
         return null;
       case "post":
         return {
-          ...{ kind, read, topic: post.shown?.topic, markedAsAd: post.shown?.markedAsAd },
-          ...{ seen, played: played.size },
+          ...{ kind, read, topic: post.shown?.topic, area: post.shown?.area },
+          ...{ markedAsAd: post.shown?.markedAsAd, seen, played: played.size },
         };
       case "comment":
         return { kind, shown: comment.shown };
@@ -455,6 +456,7 @@ function CaseBody({
           post={read}
           state={post.shown?.state ?? null}
           topic={post.shown?.topic}
+          area={post.shown?.area && areaName(post.shown.area, intl.locale)}
           markedAsAd={post.shown?.markedAsAd}
           outdated={post.outdated}
           frames={frames}
@@ -528,6 +530,7 @@ function DecisionPanel({
   const t = useText();
   const intl = useIntl();
   const heading = useRef<ComponentRef<typeof View>>(null);
+  const notes = kind === null ? [] : decisionNotes(t, decision, reversed, kind, intl.locale);
   useEffect(() => {
     if (focus) webElement(heading.current)?.focus();
   }, [focus]);
@@ -547,7 +550,7 @@ function DecisionPanel({
         {decision.rule != null && (
           <Text>{t("case.rule", { rule: word(t, "category", decision.rule) })}</Text>
         )}
-        {(kind === null ? [] : decisionNotes(t, decision, reversed, kind)).map(([id, values]) => (
+        {notes.map(([id, values]) => (
           <Text key={id}>{t(id, values)}</Text>
         ))}
         {decision.suspension_end != null && (

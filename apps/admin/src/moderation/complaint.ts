@@ -45,7 +45,7 @@ export type ComplaintField = Field | "reasons";
  * What `reversed` does on a complaint, read from the case, by the same
  * rules for every kind: `lift` serves the removed content again
  * (the complaint of its author, its writer, or an owner of the profile or the organisation), and
- * `give_topic` gives the post its topic back, `take_mark` takes the mark of an
+ * `give_topic` gives the post its topic back, `give_area` its place, `take_mark` takes the mark of an
  * advertisement off; `remove` removes it, with the
  * members of a removal (a reporter's complaint against no action that no
  * complaint reversed yet); `repeat` removes nothing more, since an earlier
@@ -58,6 +58,7 @@ export type ComplaintField = Field | "reasons";
 export type Reversal =
   | "lift"
   | "give_topic"
+  | "give_area"
   | "take_mark"
   | "remove"
   | "repeat"
@@ -71,6 +72,7 @@ export function reversalOf(view: CaseView, party: Party): Reversal {
     case "author": {
       const outcome = view.decision?.outcome;
       if (outcome === "topic_removed") return "give_topic";
+      if (outcome === "area_removed") return "give_area";
       return outcome === "marked_as_ad" ? "take_mark" : "lift";
     }
     case "reporter": {
@@ -135,6 +137,7 @@ export function outcomesFor(
       return ["upheld"];
     case "lift":
     case "give_topic":
+    case "give_area":
     case "take_mark":
     case "remove":
     case "repeat": {
@@ -239,6 +242,8 @@ function happens(
       return t("complaint.question_reversed", { kind });
     case "give_topic":
       return t("complaint.question_topic");
+    case "give_area":
+      return t("complaint.question_area");
     case "take_mark":
       return t("complaint.question_mark", { kind });
     case "remove":

@@ -16,7 +16,7 @@ q41753	at-2	Klagenfurt am Wörthersee	Klagenfurt am Wörthersee
 at-3	at	Lower Austria	Niederösterreich
 at-4	at	Upper Austria	Oberösterreich
 q41329	at-4	Linz	Linz
-at-5	at	Salzburg	Salzburg
+at-5	at	Salzburg (region)	Salzburg (Region)
 q34713	at-5	Salzburg	Salzburg
 at-6	at	Styria	Steiermark
 q13298	at-6	Graz	Graz
@@ -45,9 +45,9 @@ q134121	be-wal	Namur	Namur
 bf		Burkina Faso	Burkina Faso
 bg		Bulgaria	Bulgarien
 bg-01	bg	Blagoevgrad	Oblast Blagoewgrad
-bg-02	bg	Burgas	Oblast Burgas
+bg-02	bg	Burgas (region)	Oblast Burgas
 q6509	bg-02	Burgas	Burgas
-bg-03	bg	Varna	Oblast Warna
+bg-03	bg	Varna (region)	Oblast Warna
 q6506	bg-03	Varna	Warna
 bg-04	bg	Veliko Tarnovo	Oblast Weliko Tarnowo
 bg-06	bg	Vratsa	Oblast Wraza
@@ -59,14 +59,14 @@ bg-12	bg	Montana	Oblast Montana
 bg-13	bg	Pazardzhik	Oblast Pasardschik
 bg-14	bg	Pernik	Oblast Pernik
 bg-15	bg	Pleven	Oblast Plewen
-bg-16	bg	Plovdiv	Oblast Plowdiw
+bg-16	bg	Plovdiv (region)	Oblast Plowdiw
 q459	bg-16	Plovdiv	Plowdiw
-bg-18	bg	Ruse	Oblast Russe
+bg-18	bg	Ruse (region)	Oblast Russe
 q160173	bg-18	Ruse	Russe
 bg-20	bg	Sliven	Oblast Sliwen
 bg-22	bg	Sofia	Sofia-Stadt
 bg-23	bg	Sofia District	Oblast Sofia
-bg-24	bg	Stara Zagora	Oblast Stara Sagora
+bg-24	bg	Stara Zagora (region)	Oblast Stara Sagora
 q170415	bg-24	Stara Zagora	Stara Sagora
 bg-26	bg	Haskovo	Oblast Chaskowo
 bg-27	bg	Shumen	Oblast Schumen
@@ -93,13 +93,13 @@ cf		Central African Republic	Zentralafrikanische Republik
 cg		Congo - Brazzaville	Kongo-Brazzaville
 ch		Switzerland	Schweiz
 ch-ag	ch	Aargau	Aargau
-ch-be	ch	Bern	Bern
+ch-be	ch	Bern (region)	Bern (Region)
 q70	ch-be	Bern	Bern
 ch-bl	ch	Basel-Landschaft	Basel-Landschaft
 ch-bs	ch	Basel-Stadt	Basel-Stadt
 q78	ch-bs	Basel	Basel
 ch-fr	ch	Fribourg	Freiburg
-ch-ge	ch	Geneva	Genf
+ch-ge	ch	Geneva (region)	Genf (Region)
 q71	ch-ge	Geneva	Genf
 ch-gr	ch	Graubünden	Graubünden
 ch-lu	ch	Lucerne	Luzern
@@ -113,7 +113,7 @@ ch-vd	ch	Vaud	Waadt
 q807	ch-vd	Lausanne	Lausanne
 ch-vs	ch	Valais	Wallis
 ch-zg	ch	Zug	Zug
-ch-zh	ch	Zürich	Zürich
+ch-zh	ch	Zürich (region)	Zürich (Region)
 q9125	ch-zh	Winterthur	Winterthur
 q72	ch-zh	Zurich	Zürich
 ci		Côte d’Ivoire	Côte d’Ivoire
@@ -128,9 +128,9 @@ cv		Cape Verde	Cabo Verde
 cw		Curaçao	Curaçao
 cx		Christmas Island	Weihnachtsinsel
 cy		Cyprus	Zypern
-cy-01	cy	Nicosia	Bezirk Nikosia
+cy-01	cy	Nicosia (region)	Bezirk Nikosia
 q3856	cy-01	Nicosia	Nikosia
-cy-02	cy	Limassol	Bezirk Limassol
+cy-02	cy	Limassol (region)	Bezirk Limassol
 q185632	cy-02	Limassol	Limassol
 cy-03	cy	Larnaca	Bezirk Larnaka
 cz		Czechia	Tschechien
@@ -747,8 +747,8 @@ lt-vl	lt	Vilnius County	Bezirk Vilnius
 q216	lt-vl	Vilnius	Vilnius
 lu		Luxembourg	Luxemburg
 lu-es	lu	Esch-sur-Alzette	Esch an der Alzette
-lu-lu	lu	Luxembourg	Luxemburg
-q1842	lu-lu	Luxembourg	Luxemburg
+lu-lu	lu	Luxembourg (region)	Luxemburg (Region)
+q1842	lu-lu	Luxembourg (town)	Luxemburg (Stadt)
 lv		Latvia	Lettland
 lv-rix	lv	Riga	Riga
 ly		Libya	Libyen
@@ -793,7 +793,7 @@ q101918	nl-ge	Apeldoorn	Apeldoorn
 q1310	nl-ge	Arnhem	Arnheim
 q26555	nl-ge	Ede	Ede
 q47887	nl-ge	Nijmegen	Nijmegen
-nl-gr	nl	Groningen	Provinz Groningen
+nl-gr	nl	Groningen (region)	Provinz Groningen
 q749	nl-gr	Groningen	Groningen
 nl-li	nl	Limburg	Provinz Limburg
 q1309	nl-li	Maastricht	Maastricht
@@ -813,7 +813,7 @@ nl-ov	nl	Overijssel	Provinz Overijssel
 q10001	nl-ov	Deventer	Deventer
 q10002	nl-ov	Enschede	Enschede
 q793	nl-ov	Zwolle	Zwolle
-nl-ut	nl	Utrecht	Provinz Utrecht
+nl-ut	nl	Utrecht (region)	Provinz Utrecht
 q992	nl-ut	Amersfoort	Amersfoort
 q803	nl-ut	Utrecht	Utrecht
 nl-ze	nl	Zeeland	Zeeland
@@ -865,12 +865,12 @@ pl-04	pl	Kuyavia-Pomerania	Woiwodschaft Kujawien-Pommern
 q41252	pl-04	Bydgoszcz	Bydgoszcz
 q47554	pl-04	Toruń	Toruń
 q106681	pl-04	Włocławek	Włocławek
-pl-06	pl	Lublin	Woiwodschaft Lublin
+pl-06	pl	Lublin (region)	Woiwodschaft Lublin
 q37333	pl-06	Lublin	Lublin
 pl-08	pl	Lubusz	Woiwodschaft Lebus
 q104731	pl-08	Gorzów Wielkopolski	Gorzów Wielkopolski
 q104720	pl-08	Zielona Góra	Zielona Góra
-pl-10	pl	Łódź	Woiwodschaft Łódź
+pl-10	pl	Łódź (region)	Woiwodschaft Łódź
 q580	pl-10	Łódź	Łódź
 pl-12	pl	Lesser Poland	Woiwodschaft Kleinpolen
 q31487	pl-12	Kraków	Krakau
@@ -879,7 +879,7 @@ pl-14	pl	Mazovia	Woiwodschaft Masowien
 q104725	pl-14	Płock	Płock
 q104740	pl-14	Radom	Radom
 q270	pl-14	Warsaw	Warschau
-pl-16	pl	Opole	Woiwodschaft Opole
+pl-16	pl	Opole (region)	Woiwodschaft Opole
 q92212	pl-16	Opole	Opole
 pl-18	pl	Subcarpathia	Woiwodschaft Karpatenvorland
 q598	pl-18	Rzeszów	Rzeszów
@@ -919,21 +919,21 @@ pt		Portugal	Portugal
 pt-01	pt	Aveiro	Distrikt Aveiro
 q564813	pt-01	Santa Maria da Feira	Santa Maria da Feira
 pt-02	pt	Beja	Distrikt Beja
-pt-03	pt	Braga	Distrikt Braga
+pt-03	pt	Braga (region)	Distrikt Braga
 q213242	pt-03	Barcelos	Barcelos
 q83247	pt-03	Braga	Braga
 q170903	pt-03	Guimarães	Guimarães
 q551658	pt-03	Vila Nova de Famalicão	Vila Nova de Famalicão
 pt-04	pt	Bragança	Distrikt Bragança
 pt-05	pt	Castelo Branco	Distrikt Castelo Branco
-pt-06	pt	Coimbra	Distrikt Coimbra
+pt-06	pt	Coimbra (region)	Distrikt Coimbra
 q45412	pt-06	Coimbra	Coimbra
 pt-07	pt	Évora	Distrikt Évora
 pt-08	pt	Faro	Distrikt Faro
 pt-09	pt	Guarda	Distrikt Guarda
-pt-10	pt	Leiria	Distrikt Leiria
+pt-10	pt	Leiria (region)	Distrikt Leiria
 q206933	pt-10	Leiria	Leiria
-pt-11	pt	Lisbon	Distrikt Lissabon
+pt-11	pt	Lisbon (region)	Distrikt Lissabon
 q189166	pt-11	Amadora	Amadora
 q273059	pt-11	Cascais	Cascais
 q597	pt-11	Lisbon	Lissabon
@@ -943,20 +943,20 @@ q926700	pt-11	Oeiras	Oeiras
 q190187	pt-11	Sintra	Sintra
 q917326	pt-11	Vila Franca de Xira	Vila Franca de Xira
 pt-12	pt	Portalegre	Distrikt Portalegre
-pt-13	pt	Porto	Distrikt Porto
+pt-13	pt	Porto (region)	Distrikt Porto
 q983483	pt-13	Gondomar	Gondomar
 q990403	pt-13	Maia	Maia
 q841299	pt-13	Matosinhos	Matosinhos
 q36433	pt-13	Porto	Porto
 q191135	pt-13	Vila Nova de Gaia	Vila Nova de Gaia
 pt-14	pt	Santarém	Distrikt Santarém
-pt-15	pt	Setúbal	Distrikt Setúbal
+pt-15	pt	Setúbal (region)	Distrikt Setúbal
 q328015	pt-15	Almada	Almada
 q990448	pt-15	Seixal	Seixal
 q173699	pt-15	Setúbal	Setúbal
 pt-16	pt	Viana do Castelo	Distrikt Viana do Castelo
 pt-17	pt	Vila Real	Distrikt Vila Real
-pt-18	pt	Viseu	Distrikt Viseu
+pt-18	pt	Viseu (region)	Distrikt Viseu
 q117676	pt-18	Viseu	Viseu
 pt-20	pt	Azores	Azoren
 pt-30	pt	Madeira	Autonome Region Madeira
@@ -969,40 +969,40 @@ ro		Romania	Rumänien
 ro-ab	ro	Alba	Kreis Alba
 ro-ag	ro	Argeș	Kreis Argeș
 q187938	ro-ag	Pitești	Pitești
-ro-ar	ro	Arad	Kreis Arad
+ro-ar	ro	Arad (region)	Kreis Arad
 q173591	ro-ar	Arad	Arad
 ro-b	ro	Bucharest	Bukarest
-ro-bc	ro	Bacău	Kreis Bacău
+ro-bc	ro	Bacău (region)	Kreis Bacău
 q10737004	ro-bc	Bacău	Bacău
 ro-bh	ro	Bihor	Kreis Bihor
 q93358	ro-bh	Oradea	Oradea
 ro-bn	ro	Bistriţa-Năsăud	Kreis Bistrița-Năsăud
-ro-br	ro	Brăila	Kreis Brăila
+ro-br	ro	Brăila (region)	Kreis Brăila
 q188478	ro-br	Brăila	Brăila
 ro-bt	ro	Botoşani	Kreis Botoșani
-ro-bv	ro	Braşov	Kreis Brașov
+ro-bv	ro	Braşov (region)	Kreis Brașov
 q82174	ro-bv	Brașov	Brașov
-ro-bz	ro	Buzău	Kreis Buzău
+ro-bz	ro	Buzău (region)	Kreis Buzău
 q201404	ro-bz	Buzău	Buzau
 ro-cj	ro	Cluj	Kreis Cluj
 q100188	ro-cj	Cluj-Napoca	Cluj-Napoca
 ro-cl	ro	Călărași	Kreis Călărași
 ro-cs	ro	Caraș-Severin	Kreis Caraș-Severin
-ro-ct	ro	Constanța	Kreis Constanța
+ro-ct	ro	Constanța (region)	Kreis Constanța
 q79808	ro-ct	Constanța	Constanța
 ro-cv	ro	Covasna	Kreis Covasna
 ro-db	ro	Dâmbovița	Kreis Dâmbovița
 ro-dj	ro	Dolj	Kreis Dolj
 q168057	ro-dj	Craiova	Craiova
 ro-gj	ro	Gorj	Kreis Gorj
-ro-gl	ro	Galați	Kreis Galați
+ro-gl	ro	Galați (region)	Kreis Galați
 q170996	ro-gl	Galați	Galați
 ro-gr	ro	Giurgiu	Kreis Giurgiu
 ro-hd	ro	Hunedoara	Hunedoara
 ro-hr	ro	Harghita	Kreis Harghita
 ro-if	ro	Ilfov	Kreis Ilfov
 ro-il	ro	Ialomița	Kreis Ialomița
-ro-is	ro	Iași	Kreis Iași
+ro-is	ro	Iași (region)	Kreis Iași
 q46852	ro-is	Iași	Iași
 ro-mh	ro	Mehedinți	Kreis Mehedinți
 ro-mm	ro	Maramureş	Kreis Maramureș
@@ -1013,11 +1013,11 @@ ro-nt	ro	Neamţ	Kreis Neamț
 ro-ot	ro	Olt	Kreis Olt
 ro-ph	ro	Prahova	Kreis Prahova
 q179585	ro-ph	Ploiești	Ploiești
-ro-sb	ro	Sibiu	Kreis Sibiu
+ro-sb	ro	Sibiu (region)	Kreis Sibiu
 q83324	ro-sb	Sibiu	Hermannstadt
 ro-sj	ro	Sălaj	Kreis Sălaj
 ro-sm	ro	Satu Mare	Kreis Satu Mare
-ro-sv	ro	Suceava	Kreis Suceava
+ro-sv	ro	Suceava (region)	Kreis Suceava
 q46400	ro-sv	Suceava	Suceava
 ro-tl	ro	Tulcea	Kreis Tulcea
 ro-tm	ro	Timiș	Kreis Timiș
@@ -1034,20 +1034,20 @@ sb		Solomon Islands	Salomonen
 sc		Seychelles	Seychellen
 sd		Sudan	Sudan
 se		Sweden	Schweden
-se-ab	se	Stockholm	Stockholms län
+se-ab	se	Stockholm (region)	Stockholms län
 q1754	se-ab	Stockholm	Stockholm
 q26518	se-ab	Södertälje	Södertälje
 se-ac	se	Västerbotten	Västerbottens län
 q25579	se-ac	Umeå	Umeå
 se-bd	se	Norrbotten	Norrbottens län
-se-c	se	Uppsala	Uppsala län
+se-c	se	Uppsala (region)	Uppsala län
 q25286	se-c	Uppsala	Uppsala
 se-d	se	Södermanland	Södermanlands län
 q26498	se-d	Eskilstuna	Eskilstuna
 se-e	se	Östergötland	Östergötlands län
 q25413	se-e	Linköping	Linköping
 q25724	se-e	Norrköping	Norrköping
-se-f	se	Jönköping	Jönköpings län
+se-f	se	Jönköping (region)	Jönköpings län
 q25415	se-f	Jönköping	Jönköping
 se-g	se	Kronoberg	Kronobergs län
 se-h	se	Kalmar	Kalmar län
@@ -1062,7 +1062,7 @@ se-o	se	Västra Götaland	Västra Götalands län
 q26040	se-o	Borås	Borås
 q25287	se-o	Gothenburg	Göteborg
 se-s	se	Värmland	Värmlands län
-se-t	se	Örebro	Örebro län
+se-t	se	Örebro (region)	Örebro län
 q25732	se-t	Örebro	Örebro
 se-u	se	Västmanland	Västmanlands län
 q25412	se-u	Västerås	Västerås
@@ -1079,9 +1079,9 @@ si-070	si	Maribor	Maribor
 sj		Svalbard & Jan Mayen	Spitzbergen und Jan Mayen
 sk		Slovakia	Slowakei
 sk-bc	sk	Banská Bystrica	Banskobystrický kraj
-sk-bl	sk	Bratislava	Bratislavský kraj
+sk-bl	sk	Bratislava (region)	Bratislavský kraj
 q1780	sk-bl	Bratislava	Bratislava
-sk-ki	sk	Košice	Košický kraj
+sk-ki	sk	Košice (region)	Košický kraj
 q25409	sk-ki	Košice	Košice
 sk-ni	sk	Nitra	Nitriansky kraj
 sk-pv	sk	Prešov	Prešovský kraj

@@ -68,6 +68,7 @@ import {
   recordingRead,
 } from "@whitespace/crypto/feed";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
+import type { Area, Areas } from "../areas/areas";
 import {
   collaborationsApi,
   type DraftRead,
@@ -203,6 +204,8 @@ export type Post =
       readonly markedAsAd?: true;
       /** What it is about, by the hub's word, which no signature covers. Left out or null for no topic the app knows. */
       readonly topic?: Topic | null;
+      /** The place it is about, as its topic by the hub's word. Left out or null for none. */
+      readonly area?: Area | null;
       /** When the hub published it, in seconds since the Unix epoch. */
       readonly publishedAt: number;
       /** Only of an own post, from the hub's list of those, which says it also of a page nobody reads now. */
@@ -797,6 +800,10 @@ export interface AccountApi extends BlocksApi {
   readExplore(cursor: string | null): Promise<Outcome<PostsPage>>;
   /** One page of everybody's posts with the topic, newest first. Unsigned. */
   readTopic(topic: Topic, cursor: string | null): Promise<Outcome<PostsPage>>;
+  /** The places a post can be about, and the ids of those with posts. Unsigned. */
+  readAreas(): Promise<Outcome<Areas>>;
+  /** One page of everybody's posts about the place or one inside it, newest first. Unsigned. */
+  readArea(area: string, cursor: string | null): Promise<Outcome<PostsPage>>;
   /** The running collections in Explore, the same for everyone. Unsigned. */
   readCollections(): Promise<Outcome<readonly Collection[]>>;
   /** One collection with all its posts, in the order the team gave them, and no next page. Unsigned. */
@@ -1180,6 +1187,8 @@ export interface AccountApi extends BlocksApi {
    * in its voice. Doing it twice is safe.
    */
   setTopic(postId: string, topic: Topic | null, organisation?: string): Promise<Outcome<null>>;
+  /** Says which place it is about, by its id, as `setTopic` its topic. */
+  setArea(postId: string, area: string | null, organisation?: string): Promise<Outcome<null>>;
   /**
    * The collections in Explore that show a post of the account, and whether it
    * keeps all its posts out of them, or with `organisation` those of the organisation. Signed.
@@ -3292,6 +3301,20 @@ export class SessionController {
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
         return verifyOthers(answer.data, null);
       },
+      readAreas: async () => {
+        const answer = await hub.get("/posts/areas");
+        return answer.ok
+          ? { ok: true, value: answer.data }
+          : { ok: false, problem: problemOf(answer.error) };
+      },
+      readArea: async (area, cursor) => {
+        const answer = await hub.get("/posts/by-area/{area}", {
+          path: { area },
+          query: cursor === null ? {} : { cursor },
+        });
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error) };
+        return verifyOthers(answer.data, null);
+      },
       readCollections: async () => {
         const answer = await hub.get("/posts/collections");
         return answer.ok
@@ -4124,6 +4147,19 @@ export class SessionController {
         const { error } = answer;
         const problem: Problem = lostRole(error)
           ? { kind: "voice", why: "topic" }
+          : problemOf(error, "signed");
+        return { ok: false, problem };
+      },
+      setArea: async (postId, area, organisation) => {
+        const answer = await hub.put("/posts/{post_id}/area", {
+          path: { post_id: postId },
+          body: { area },
+          ...(organisation !== undefined && { query: { organisation } }),
+        });
+        if (answer.ok) return { ok: true, value: null };
+        const { error } = answer;
+        const problem: Problem = lostRole(error)
+          ? { kind: "voice", why: "area" }
           : problemOf(error, "signed");
         return { ok: false, problem };
       },
@@ -5166,6 +5202,7 @@ function verifyPage(
         paidPartnership: post.paidPartnership,
         publishedAt: post.publishedAt,
         ...(isTopic(view.topic) && { topic: view.topic }),
+        ...(view.area != null && { area: view.area }),
         ...(typeof view.on_timeline === "boolean" && {
           places: {
             organisation: view.organisation ?? null,
