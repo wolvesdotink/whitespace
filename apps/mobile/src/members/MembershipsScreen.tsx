@@ -65,6 +65,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
   back = "/account",
   hrefOf,
   leaving,
+  more,
   createHref,
   children,
 }: {
@@ -89,6 +90,8 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
   /** The page of an entry, unless the person has none to open. */
   hrefOf?: (id: string) => Href;
   leaving?: Leaving<E>;
+  /** What else stands with an entry. */
+  more?: (entry: E) => React.ReactNode;
   createHref?: Href;
   /** What stands below the list. */
   children?: ReactNode;
@@ -212,6 +215,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
                           }),
                       }}
                     />
+                    {more?.(entry)}
                     {leaving !== undefined && (
                       <LeavePart
                         entry={entry}

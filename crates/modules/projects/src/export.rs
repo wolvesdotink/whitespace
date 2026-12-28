@@ -9,10 +9,11 @@ use ws_core::{
 };
 use ws_protocol::AccountId;
 
-use crate::{invitations, named, store};
+use crate::{fund, invitations, named, store};
 
 /// Writes the account's memberships, whom it named or who named it to act in a
-/// project, and the open invitations it received, those that its own list shows.
+/// project, what it said a fund was spent on, and the open invitations it
+/// received, those that its own list shows.
 pub(crate) struct ProjectsExport;
 
 async fn write(
@@ -53,6 +54,22 @@ async fn write(
             break;
         };
         after = Some(last);
+    }
+    let mut after = None;
+    loop {
+        let rows = fund::export_page(conn, account, after).await?;
+        let Some(last) = rows.last() else { break };
+        after = Some((last.0, last.1));
+        for (project, id, spent_on, amount, words) in &rows {
+            let data = json!({
+                "project": hex(project),
+                "id": hex(id),
+                "spent_on": spent_on.to_string(),
+                "amount": amount,
+                "words": words,
+            });
+            sink.record("fund_entry", &data).await?;
+        }
     }
     let mut after = None;
     loop {

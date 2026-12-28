@@ -39,6 +39,7 @@ import { storedFeedSeen } from "../feed/rules";
 import type { DecodedImage, ImageRead, PostImage } from "../images/read";
 import type { LegalText } from "../legal/useLegalText";
 import {
+  type FundRecord,
   type GivenPayment,
   type MoneyApi,
   type MonthlySupport,
@@ -788,6 +789,7 @@ export function memoryApi(
     money: {
       // A test queues what the hub answers, about the one or the other.
       receivingOf: () => api.money,
+      splitOf: () => api.money,
       receivedBy: () => async () =>
         (await queued<Page<ReceivedPayment>>("receivedBy")) ?? { ok: true, value: page([], null) },
       readReceiving: async () =>
@@ -821,6 +823,18 @@ export function memoryApi(
       declareSplit: async (_, wish) => {
         requests.push(`PUT split ${JSON.stringify(wish)}`);
         return (await queued<ProjectSplit>("declareSplit")) ?? { ok: false, problem: OFF };
+      },
+      sayPurpose: async (_, purpose, replaces) => {
+        requests.push(`PUT fund ${purpose} for ${replaces}`);
+        return (await queued<FundRecord>("sayPurpose")) ?? { ok: false, problem: OFF };
+      },
+      addSpent: async (_, entry, { spent_on, amount, words }) => {
+        requests.push(`PUT fund entry ${entry} ${spent_on} ${amount} ${words}`);
+        return (await queued<FundRecord>("addSpent")) ?? { ok: false, problem: OFF };
+      },
+      takeSpentBack: async (_, entry) => {
+        requests.push(`DELETE fund entry ${entry}`);
+        return (await queued<FundRecord>("takeSpentBack")) ?? { ok: false, problem: OFF };
       },
       acceptShare: async (_, { share, of }) => {
         requests.push(`POST split ${share} of ${of}`);

@@ -19,7 +19,7 @@ use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, opened, service, standing};
-use crate::recipients::takes;
+use crate::recipients::takes_first;
 use crate::split::{NOT_A_PROJECT, SupportSplit, for_supporters};
 use crate::support::MINIMUM;
 use crate::supporters;
@@ -143,7 +143,8 @@ async fn read_recipient(
 ///
 /// `can_receive` is one answer for a project that is unknown, not public,
 /// removed by a moderator or archived, whose owner cannot receive money or has
-/// a closed account, that the caller belongs to, and with one of whose members
+/// a closed account or has not said what the fund is for that gets a share, that
+/// the caller belongs to, and with one of whose members
 /// there is a block in either direction.
 #[utoipa::path(
     get, path = "/projects/{id}/terms", tag = "payments",
@@ -164,7 +165,7 @@ async fn read_project_terms(
     let (mut tx, terms) = terms(&state, &signed, Recipient::Project(project)).await?;
     let split = if terms.can_receive {
         let project = Uuid::from_bytes(project);
-        for_supporters(&mut tx, service(&state)?, standing(&state)?, project).await?
+        for_supporters(&state, &mut tx, service(&state)?, project).await?
     } else {
         None
     };
@@ -212,7 +213,7 @@ async fn terms(
     no_query::<Code>(signed)?;
     let caller = signed.caller().account();
     let mut tx = begin_read_as::<Code>(state.pool(), standing(state)?, &caller).await?;
-    let (_, can_receive) = takes(state, service, &mut tx, &caller, recipient).await?;
+    let (_, can_receive) = takes_first(state, service, &mut tx, &caller, recipient).await?;
     let terms = RecipientView {
         can_receive,
         minimum: MINIMUM,

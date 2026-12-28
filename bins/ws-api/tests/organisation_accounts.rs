@@ -1470,7 +1470,13 @@ async fn a_removed_project_page_is_for_its_members_until_a_reversal(pool: PgPool
     let began = [StatusCode::OK, StatusCode::OK, StatusCode::CREATED];
     assert_eq!(reads(stranger).await, began);
     let content = json!({"kind": "project", "author": null, "project_id": project});
+    let before = site.case_of(named(), content.clone()).await;
+    // What the owner says of the fund is on the page, so this is another one.
+    let fund = json!({"purpose": "Paint and brushes.", "replaces": ""});
+    let said = tell(setup, owner, "PUT", &format!("{path}/fund"), &fund).await;
+    let fund = said.json();
     let removal = site.case_of(named(), content).await;
+    assert_ne!(removal, before);
     assert_eq!(site.decide(&removal, removed()).await["withheld"], true);
     site.run_outbox().await;
 
@@ -1483,7 +1489,7 @@ async fn a_removed_project_page_is_for_its_members_until_a_reversal(pool: PgPool
     assert_eq!(report(named()).await, unknown);
     let staff_read = format!("/moderation/cases/{removal}/project");
     let words = json!({"name": "Moss Film", "description": "", "website": null,
-                       "legal_notice": null});
+                       "legal_notice": null, "fund": fund});
     assert_eq!(
         site.staff("GET", &staff_read, None).await,
         json!({"project_id": project, "state": "withheld", "reported": words, "now": words,
@@ -3625,6 +3631,9 @@ async fn refused_to(
                 words["part"] = json!("07".repeat(32));
                 words["text"] = json!("Later.");
             }
+            if route.ends_with("/fund") {
+                words["replaces"] = json!("");
+            }
             let body = operation.get("requestBody").map(|_| words.to_string());
             let body = body.as_deref().unwrap_or_default();
             for by in others {
@@ -3675,17 +3684,19 @@ async fn only_owners_and_admins_act_for_an_organisation_in_a_project(pool: PgPoo
 
     let words = json!({"name": "Moss", "description": "", "creation_key": "03".repeat(16),
                        "account": id(stranger), "role": "admin",
-                       "replaces": {"name": "Moss Film", "description": ""}});
+                       "replaces": {"name": "Moss Film", "description": ""},
+                       "purpose": "Moss", "spent_on": "2026-05-31", "amount": 1, "words": "Moss"});
     let (theirs, unknown) = (id(stranger), "0e".repeat(16));
     let filled = [
         ("/projects/{id}", project.as_str()),
         ("{account}", &theirs),
         ("{invitation_id}", &unknown),
+        ("{entry}", &unknown),
     ];
     let below = ("/projects", &filled[..]);
     let asked = refused_to(&site, &org, [&editor, stranger], below, &words).await;
     // Which projects named the caller is asked for nobody else.
-    assert_eq!(asked, 19);
+    assert_eq!(asked, 22);
     assert_eq!(
         site.own(owner, &as_org(&project, &org)).await["name"],
         "Moss Film"
@@ -5633,6 +5644,16 @@ impl Till {
         );
         let accepted = tell(setup, &members[0], "POST", &accept, &body).await;
         assert_eq!(accepted.status, StatusCode::OK, "{:?}", accepted.body);
+        let fund = json!({"purpose": "Paint and brushes.", "replaces": ""});
+        let said = tell(
+            setup,
+            owner,
+            "PUT",
+            &format!("/projects/{project}/fund"),
+            &fund,
+        )
+        .await;
+        assert_eq!(said.status, StatusCode::OK, "{:?}", said.body);
         run(&pool, "UPDATE projects.projects SET public_at = now()").await;
         // What is paid from here on comes after the split.
         till.now += 60;
@@ -6086,6 +6107,363 @@ async fn an_organisation_without_a_public_page_gets_only_what_was_paid(pool: PgP
     assert_ne!(paid, refunds[0]);
 }
 
+/// Whoever reads how the money is divided reads what the owner says of the
+/// fund. Without a purpose nobody begins to give while the fund gets a share,
+/// and the month that somebody gives already goes on.
+#[sqlx::test(migrations = false)]
+async fn a_project_says_what_its_fund_is_for_before_somebody_gives(pool: PgPool) {
+    let (till, [member, _], project) = Till::film(pool).await;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let fund = format!("/projects/{project}/fund");
+    let split = format!("/payments/projects/{project}/split");
+    let terms = format!("/payments/projects/{project}/terms");
+    let entry = json!({"spent_on": "2026-05-31", "amount": 4200, "words": "Two brushes"});
+    let path = format!("{fund}/entries/{}", "0b".repeat(16));
+    let added = tell(setup, owner, "PUT", &path, &entry).await;
+    let record = json!({"purpose": "Paint and brushes.", "entries": [
+        {"id": "0b".repeat(16), "spent_on": "2026-05-31", "amount": 4200, "words": "Two brushes"},
+    ]});
+    assert_eq!(added.json(), record);
+    let read = site.own(&site.reporter, &terms).await;
+    assert_eq!(read["split"]["fund_record"], record);
+    assert_eq!(site.own(&member, &split).await["fund_record"], record);
+
+    let monthly = till.begin("01").await;
+    // As it is for a project that is older than the question.
+    let unsaid = "UPDATE projects.projects SET fund_purpose = ''";
+    run(setup.state.pool(), unsaid).await;
+    assert_eq!(site.own(&member, &split).await["purpose_missing"], true);
+    assert_eq!(site.own(&site.reporter, &terms).await["can_receive"], false);
+    let refused = till.give(&site.reporter, "02", false).await;
+    let problem = refused.assert_problem(StatusCode::CONFLICT);
+    assert_eq!(problem["code"], "cannot_receive");
+    till.renew(MONTH - ONE_DAY).await;
+    let subscription = till.provider.read_subscription(&monthly).await.unwrap();
+    assert_eq!(subscription.state, SubscriptionState::Active);
+
+    // A split that leaves the fund only the cents of rounding needs no purpose.
+    let all = json!({"fund": 0, "shares": [{"member": id(&member), "share": 30}], "hidden": false});
+    let waits = tell(setup, owner, "PUT", &split, &all).await;
+    assert_eq!(waits.json()["purpose_missing"], true, "not accepted yet");
+    let share = json!({"share": 30, "of": 30});
+    let accepted = tell(
+        setup,
+        &member,
+        "POST",
+        &format!("{split}/acceptance"),
+        &share,
+    )
+    .await;
+    assert_eq!(accepted.json()["purpose_missing"], false);
+    till.provider.set_time(till.now);
+    till.session("03").await;
+
+    let hidden = json!({"fund": 50, "shares": [], "hidden": true});
+    tell(setup, owner, "PUT", &split, &hidden).await;
+    let said = json!({"purpose": "Paint.", "replaces": ""});
+    tell(setup, owner, "PUT", &fund, &said).await;
+    let read = site.own(&site.reporter, &terms).await;
+    assert_eq!(
+        (&read["can_receive"], &read["split"]),
+        (&json!(true), &Value::Null)
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_owners_of_an_organisation_divide_the_money_of_its_project(pool: PgPool) {
+    let (mut till, _) = Till::open(pool.clone()).await;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let (admin, member) = (setup.device().await, setup.device().await);
+    join(setup, owner, &admin, &path(&till.org), "admin").await;
+    let editor = setup.device().await;
+    join(setup, owner, &editor, &path(&till.org), "editor").await;
+    let new = json!({"name": "Moss Film", "creation_key": "02".repeat(16)});
+    let made = tell(setup, owner, "POST", &till.of_org("/projects"), &new).await;
+    let project = made.json()["id"].as_str().unwrap().to_owned();
+    join_project(
+        setup,
+        owner,
+        &till.org,
+        &member,
+        &format!("/projects/{project}"),
+    )
+    .await;
+
+    let split = format!("/payments/projects/{project}/split");
+    let (theirs, accept) = (
+        till.of_org(&split),
+        till.of_org(&format!("{split}/acceptance")),
+    );
+    let declared = json!({"fund": 10, "hidden": false, "shares": [
+        {"member": id(&till.org), "share": 20}, {"member": id(&member), "share": 10},
+    ]});
+    let share = json!({"share": 20, "of": 40});
+    let new = setup.second_device(owner).await;
+    for (method, at, body) in [("PUT", &theirs, &declared), ("POST", &accept, &share)] {
+        for other in [&admin, &editor, &member] {
+            not_acting(&tell(setup, other, method, at, body).await);
+        }
+        refused(
+            &tell(setup, &new, method, at, body).await,
+            403,
+            "device_too_new",
+        );
+    }
+    for other in [&admin, &editor] {
+        not_acting(&setup.call(other, "GET", &theirs).await);
+    }
+    // In their own name the owner is in no such project.
+    let own = tell(setup, owner, "PUT", &split, &declared).await;
+    refused(&own, 404, "project_not_found");
+
+    worked(&tell(setup, owner, "PUT", &theirs, &declared).await);
+    let accepted = tell(setup, owner, "POST", &accept, &share).await;
+    let shares = json!([
+        {"member": id(&till.org), "share": 20, "accepted": true},
+        {"member": id(&member), "share": 10, "accepted": false},
+    ]);
+    assert_eq!(accepted.json()["shares"], shares);
+    for (by, at) in [(owner, &theirs), (&member, &split)] {
+        assert_eq!(site.own(by, at).await["shares"], shares);
+    }
+
+    // It takes money while it could take a gift to the organisation.
+    let said = json!({"purpose": "Paint.", "replaces": ""});
+    let fund = till.of_org(&format!("/projects/{project}/fund"));
+    worked(&tell(setup, owner, "PUT", &fund, &said).await);
+    run(&pool, "UPDATE projects.projects SET public_at = now()").await;
+    till.to = ("project", project.clone());
+    till.now += 60;
+    let terms = format!("/payments/projects/{project}/terms");
+    let site = &till.site;
+    let read = site.own(&site.reporter, &terms).await;
+    assert_eq!(read["split"]["shares"][0]["member"], json!(id(&till.org)));
+    let own = site.own(&site.owner, &terms).await;
+    assert_eq!(own["can_receive"], false, "a gift to themself");
+    refused(
+        &till.give(&site.owner, "0a", false).await,
+        409,
+        "cannot_receive",
+    );
+    // Who works for it without owning it gets nothing of the money.
+    let theirs = site.own(&admin, &terms).await;
+    assert_eq!(theirs["can_receive"], true);
+    run(&pool, PAGES_DOWN).await;
+    refused(
+        &till.give(&site.reporter, "0a", false).await,
+        409,
+        "cannot_receive",
+    );
+    run(&pool, PAGES_UP).await;
+
+    // Its share and the fund with what nobody accepted are the organisation's.
+    till.provider.set_time(till.now);
+    let charge = till.pay(&till.session("01").await).await;
+    till.work(8 * ONE_DAY).await;
+    let received = site.own(&site.owner, &till.of_org(RECEIVED)).await;
+    let payment = &received["payments"][0];
+    assert_eq!(
+        (&payment["share"], &payment["fund"]),
+        (&json!(1475), &json!(1475)),
+        "{received}"
+    );
+    // The transfer can fall into the year after the charge.
+    let years = till.of_org("/payments/received/years");
+    let years = site.own(&site.owner, &years).await["years"].clone();
+    let years = years.as_array().unwrap();
+    for sum in ["received", "transferred"] {
+        let of = |year: &Value| year["total"][sum].as_i64().unwrap();
+        assert_eq!(years.iter().map(of).sum::<i64>(), 2950, "{years:?}");
+    }
+    let (_, export) = site
+        .setup
+        .export_for(&site.owner, Some(till.org.account))
+        .await;
+    let export = String::from_utf8(export.unwrap()).unwrap();
+    for part in years.iter().chain([payment]) {
+        assert!(export.contains(&part.to_string()), "{export}");
+    }
+    // Its editors read none of it, also not when it goes back.
+    let refund = till.provider.create_refund(&charge, "key").await;
+    let refund = WebhookEvent::RefundChanged(refund.unwrap().id);
+    till.hear(refund).await;
+    site.run_outbox().await;
+    let news = told(site, &editor, &till.of_org(NOTIFICATIONS)).await;
+    assert!(
+        !news.iter().any(|about| about.contains("support")),
+        "{news:?}"
+    );
+    let list = format!("/payments/supporters/{project}");
+    let shown = json!({"shown": true});
+    refused(
+        &site.send(&admin, "PUT", &list, &shown).await,
+        403,
+        "not_the_owner",
+    );
+    worked(&site.send(&site.owner, "PUT", &list, &shown).await);
+
+    till.opens(&[SupportKind::Projects]);
+    let closed = till.site.own(&till.site.reporter, &terms).await;
+    assert_eq!(closed["can_receive"], false, "not open for organisations");
+}
+
+/// Whom an organisation names for a project acts for it there, but not for its
+/// money, of which nothing is theirs.
+#[sqlx::test(migrations = false)]
+async fn who_is_named_for_a_project_reads_none_of_its_money_and_can_give(pool: PgPool) {
+    let (till, _, project) = Till::film(pool).await;
+    takes_a_share(&till, &project).await;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let named = setup.device().await;
+    join(setup, owner, &named, &path(&till.org), "editor").await;
+    let at = till.of_org(&format!("/projects/{project}/named/{}", id(&named)));
+    worked(&setup.call(owner, "PUT", &at).await);
+    let page = till.of_org(&format!("/projects/{project}"));
+    assert_eq!(site.own(&named, &page).await["name"], "Moss Film");
+    till.pay(&till.session("01").await).await;
+
+    let split = format!("/payments/projects/{project}/split");
+    let share = json!({"share": 20, "of": 100});
+    let accept = till.of_org(&format!("{split}/acceptance"));
+    not_acting(&tell(setup, &named, "POST", &accept, &share).await);
+    let said = json!({"purpose": "Tea.", "replaces": "Paint and brushes."});
+    let fund = till.of_org(&format!("/projects/{project}/fund"));
+    not_acting(&tell(setup, &named, "PUT", &fund, &said).await);
+    for money in [&split, RECEIVED] {
+        not_acting(&setup.call(&named, "GET", &till.of_org(money)).await);
+    }
+    // In their own name they are in no such project.
+    for money in [&split, &format!("/payments/projects/{project}/received")] {
+        let read = setup.call(&named, "GET", money).await;
+        refused(&read, 404, "project_not_found");
+    }
+    worked(&till.give(&named, "02", false).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_supporter_reads_no_name_of_a_member_without_a_public_page(pool: PgPool) {
+    let (till, _, project) = Till::film(pool.clone()).await;
+    takes_a_share(&till, &project).await;
+    let site = &till.site;
+    let terms = format!("/payments/projects/{project}/terms");
+    for (pages, member) in [(PAGES_DOWN, Value::Null), (PAGES_UP, json!(id(&till.org)))] {
+        run(&pool, pages).await;
+        let read = site.own(&site.reporter, &terms).await;
+        assert_eq!(
+            read["split"]["shares"],
+            json!([{"member": member, "share": 20}])
+        );
+    }
+
+    // Nor does what they or staff read of the payment name it.
+    till.pay(&till.session("01").await).await;
+    till.work(8 * ONE_DAY).await;
+    let gave = site.own(&site.reporter, "/payments/support").await;
+    assert_eq!(gave["payments"][0]["project"], json!(project));
+    let case = format!("/payments/cases/{}", "01".repeat(16));
+    let case = site.staff("GET", &case, None).await;
+    let export = site.export(&site.reporter).await;
+    for read in [gave.to_string(), case.to_string(), export] {
+        assert!(!read.contains(&id(&till.org)), "{read}");
+    }
+}
+
+/// `org` takes part in the project of [`Till::film`] as an admin, can receive
+/// money, and accepts 20 of 100 shares beside a fund with 80.
+async fn takes_a_share(till: &Till, project: &str) {
+    let (setup, owner) = (&till.site.setup, &till.site.owner);
+    worked(&till.set_up(owner, &till.of_org(ONBOARDING), true).await);
+    till.enable().await;
+    let at = format!("/projects/{project}");
+    let place = invited(setup, owner, &till.org, &at, "admin").await;
+    let accept = till.of_org(&format!("{place}/accept"));
+    worked(&setup.call(owner, "POST", &accept).await);
+    let split = format!("/payments/projects/{project}/split");
+    let shares = json!([{"member": id(&till.org), "share": 20}]);
+    let body = json!({"fund": 80, "shares": shares, "hidden": false});
+    worked(&tell(setup, owner, "PUT", &split, &body).await);
+    let accept = till.of_org(&format!("{split}/acceptance"));
+    let share = json!({"share": 20, "of": 100});
+    worked(&tell(setup, owner, "POST", &accept, &share).await);
+}
+
+/// Each month is charged on, and what is on its way at a hand-over goes once,
+/// to whoever owns the project then.
+#[sqlx::test(migrations = false)]
+async fn the_fund_follows_a_project_to_an_organisation_and_back(pool: PgPool) {
+    let (mut till, _, project) = Till::film(pool).await;
+    takes_a_share(&till, &project).await;
+    till.now += 60;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let hand = async |path: String| {
+        worked(&tell(setup, owner, "PUT", &path, &json!({"role": "owner"})).await);
+    };
+    let member = |who: &Device| format!("/projects/{project}/members/{}", id(who));
+    let theirs = till.of_org(RECEIVED);
+    // What each of the two got of each payment, the newest first.
+    let parts = async || {
+        let mut both: Vec<Value> = Vec::new();
+        for list in [RECEIVED, &theirs] {
+            let read = site.own(owner, list).await["payments"].clone();
+            let read = read.as_array().unwrap().iter();
+            both.push(
+                read.map(|p| json!([p["share"], p["fund"], p["state"]]))
+                    .collect(),
+            );
+        }
+        both
+    };
+    let sent = |share: Value, fund: Value| json!([share, fund, "transferred"]);
+
+    let support = till.begin("01").await;
+    hand(member(&till.org)).await;
+    till.work(8 * ONE_DAY).await;
+    let first = sent(json!(590), json!(2360));
+    assert_eq!(parts().await, [json!([]), json!([first])]);
+
+    till.renew(MONTH - ONE_DAY).await;
+    till.provider.set_time(till.now + MONTH);
+    let charge = till.provider.charge_month(&support, true).unwrap();
+    let fee = Money::new(50, Currency::Eur);
+    till.provider.settle_charge(&charge.unwrap(), fee).unwrap();
+    till.renew(MONTH).await;
+    assert_eq!(till.monthly().await["state"], "active");
+    hand(till.of_org(&member(owner))).await;
+    till.work(MONTH + 8 * ONE_DAY).await;
+    let own = sent(json!(0), json!(2360));
+    let share = sent(json!(590), Value::Null);
+    assert_eq!(parts().await, [json!([own]), json!([share, first])]);
+    assert_eq!(till.provider.list_refunds(0).await.unwrap(), []);
+}
+
+/// What an organisation was to get when it closes goes to the fund, and that to
+/// whoever owns the project next, as for a person whose account is deleted.
+#[sqlx::test(migrations = false)]
+async fn the_money_of_a_closed_organisation_stays_in_its_project(pool: PgPool) {
+    let (mut till, _, project) = Till::film(pool).await;
+    takes_a_share(&till, &project).await;
+    till.now += 60;
+    till.provider.set_time(till.now);
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    till.pay(&till.session("01").await).await;
+    let member = format!("/projects/{project}/members/{}", id(&till.org));
+    worked(&tell(setup, owner, "PUT", &member, &json!({"role": "owner"})).await);
+    till.pay(&till.session("02").await).await;
+
+    worked(&setup.call(owner, "DELETE", &path(&till.org)).await);
+    site.run_outbox().await;
+    till.work(8 * ONE_DAY).await;
+    let read = site.own(owner, RECEIVED).await["payments"].clone();
+    for payment in [&read[0], &read[1]] {
+        assert_eq!(
+            (&payment["fund"], &payment["state"]),
+            (&json!(2950), &json!("transferred")),
+            "{read}"
+        );
+    }
+    assert_eq!(till.provider.list_refunds(0).await.unwrap(), []);
+}
+
 #[sqlx::test(migrations = false)]
 async fn each_member_of_a_project_reads_what_came_in_and_their_own_part(pool: PgPool) {
     let (till, members, project) = Till::film(pool.clone()).await;
@@ -6095,7 +6473,8 @@ async fn each_member_of_a_project_reads_what_came_in_and_their_own_part(pool: Pg
     let terms = format!("/payments/projects/{project}/terms");
     let split = |member: Value| {
         json!({"of": 100, "fund": 70, "not_accepted": 20,
-               "shares": [{"member": member, "share": 30}]})
+               "shares": [{"member": member, "share": 30}],
+               "fund_record": {"purpose": "Paint and brushes.", "entries": []}})
     };
     let read = site.own(reporter, &terms).await;
     assert_eq!(

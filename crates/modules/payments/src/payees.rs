@@ -46,6 +46,8 @@ pub(crate) struct Payee {
     pub(crate) stated_at: i64,
     words: i32,
     pub(crate) country: String,
+    /// The statement says it. The row of an organisation that only has a share
+    /// or paid for a part, without one, still says `false`.
     pub(crate) organisation: bool,
     pub(crate) attempt: i32,
     pub(crate) connected_account: Option<String>,

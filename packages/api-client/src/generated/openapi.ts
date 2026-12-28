@@ -4547,7 +4547,8 @@ export interface paths {
          * Read whether a project can be supported, and how its money is divided.
          * @description `can_receive` is one answer for a project that is unknown, not public,
          *     removed by a moderator or archived, whose owner cannot receive money or has
-         *     a closed account, that the caller belongs to, and with one of whose members
+         *     a closed account or has not said what the fund is for that gets a share, that
+         *     the caller belongs to, and with one of whose members
          *     there is a block in either direction.
          */
         get: operations["read_project_terms"];
@@ -5769,6 +5770,56 @@ export interface paths {
          */
         post: operations["archive_project"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/fund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say what the project's fund is for.
+         * @description Only the owner says it, also of an archived project. They can say something
+         *     else, but no longer nothing. Before they said it, nobody can support a
+         *     project whose fund would get a share.
+         */
+        put: operations["set_fund_purpose"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/fund/entries/{entry}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Add something the fund was spent on.
+         * @description Only the owner adds it, also to an archived project. The client draws the
+         *     id. A repeat adds nothing and compares nothing: the answer shows what
+         *     stands. The hub does not compare an entry with what the fund got.
+         */
+        put: operations["add_fund_entry"];
+        post?: never;
+        /**
+         * Take back something the fund was spent on.
+         * @description Only the owner does. The entry keeps its day and its amount and loses its
+         *     words, so that everybody sees it was there. A repeat changes nothing, and
+         *     so does an id that names no entry.
+         */
+        delete: operations["take_fund_entry_back"];
         options?: never;
         head?: never;
         patch?: never;
@@ -9903,6 +9954,52 @@ export interface components {
             /** @description The matches, by when each project went public. */
             projects: components["schemas"]["FoundProject"][];
         };
+        /** @description Something a project's fund was spent on. */
+        FundEntry: {
+            /**
+             * Format: int64
+             * @description The amount in euro cents.
+             */
+            amount: number;
+            /** @description The id, 32 lowercase hex digits. */
+            id: string;
+            /** @description The day, as `YYYY-MM-DD`. */
+            spent_on: string;
+            /** @description What it was for, or `null` once the owner took the entry back. */
+            words?: string | null;
+        };
+        /** @description Something the fund was spent on. */
+        FundEntryInput: {
+            /**
+             * Format: int64
+             * @description The amount in euro cents, from 1 to 10 000 000 000.
+             */
+            amount: number;
+            /**
+             * @description The day, as `YYYY-MM-DD`.
+             * @example 2026-05-31
+             */
+            spent_on: string;
+            /** @description What it was for: 1 to 200 grapheme clusters on one line. */
+            words: string;
+        };
+        /** @description What the fund is for. */
+        FundPurposeInput: {
+            /** @description The new words, by the rules of a description. They are never empty. */
+            purpose: string;
+            /** @description The words that they replace, as the caller last read them. */
+            replaces: string;
+        };
+        /**
+         * @description What the owner of a project says of its fund. The hub checks none of it
+         *     against the money.
+         */
+        FundRecord: {
+            /** @description What it was spent on, the newest day first. */
+            entries: components["schemas"]["FundEntry"][];
+            /** @description What the fund is for, empty while the owner has not said it. */
+            purpose: string;
+        };
         GoalInput: {
             /**
              * Format: int32
@@ -12163,6 +12260,11 @@ export interface components {
         PageWords: {
             /** @description The description, empty when there is none. */
             description: string;
+            /**
+             * @description What the owner says of the project's fund, which stands beside the
+             *     split of its money. Absent when they said nothing.
+             */
+            fund?: components["schemas"]["FundRecord"];
             legal_notice?: components["schemas"]["LegalNotice"] | null;
             /**
              * @description The links, as [`crate::text::parse_links`] makes them. Absent when
@@ -13933,6 +14035,8 @@ export interface components {
              *     share that is not accepted, and the cents that rounding leaves.
              */
             fund: number;
+            /** @description What the owner says the fund is for and was spent on. */
+            fund_record: components["schemas"]["FundRecord"];
             /**
              * @description Whether staff hold back the project's money. Then nobody gets any of it,
              *     and nobody can support the project.
@@ -13945,6 +14049,12 @@ export interface components {
              * @description The sum of all shares, with the fund's.
              */
             of: number;
+            /**
+             * @description Whether nobody can begin to support the project before the owner says
+             *     what the fund is for, since it gets a share, or one that waits to be
+             *     accepted.
+             */
+            purpose_missing: boolean;
             shares: components["schemas"]["ShareView"][];
             /**
              * @description Whether everybody reads who supports the project, of those who chose it.
@@ -14545,6 +14655,8 @@ export interface components {
              *     and `not_accepted`.
              */
             fund: number;
+            /** @description What the owner says the fund is for and was spent on. */
+            fund_record: components["schemas"]["FundRecord"];
             /**
              * Format: int64
              * @description The shares of members who did not accept them yet. Until they do, the
@@ -27114,7 +27226,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `project_not_found`: the caller is in no such project. */
+            /**
+             * @description `project_not_found`: the caller is in no such project.
+             *     `organisation_not_found`: they own no organisation that the query names,
+             *     on a route that takes one.
+             */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -27151,7 +27267,10 @@ export interface operations {
     };
     read_split: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description An organisation the caller owns, in whose name they ask, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The project, 32 lowercase hex digits. */
@@ -27179,7 +27298,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `project_not_found`: the caller is in no such project. */
+            /**
+             * @description `project_not_found`: the caller is in no such project.
+             *     `organisation_not_found`: they own no organisation that the query names,
+             *     on a route that takes one.
+             */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -27216,7 +27339,10 @@ export interface operations {
     };
     set_split: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description An organisation the caller owns, in whose name they ask, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The project, 32 lowercase hex digits. */
@@ -27248,13 +27374,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_the_owner`: only the project's owner declares it. */
+            /** @description `not_the_owner`: only the project's owner declares it. `device_too_new`: for an organisation. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `project_not_found`: the caller is in no such project. */
+            /**
+             * @description `project_not_found`: the caller is in no such project.
+             *     `organisation_not_found`: they own no organisation that the query names,
+             *     on a route that takes one.
+             */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -27297,7 +27427,10 @@ export interface operations {
     };
     accept_share: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description An organisation the caller owns, in whose name they ask, 32 lowercase hex digits. */
+                organisation?: string;
+            };
             header?: never;
             path: {
                 /** @description The project, 32 lowercase hex digits. */
@@ -27329,7 +27462,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `project_not_found`: the caller is in no such project. */
+            /** @description `device_too_new`: for an organisation. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `project_not_found`: the caller is in no such project.
+             *     `organisation_not_found`: they own no organisation that the query names,
+             *     on a route that takes one.
+             */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -30794,6 +30937,225 @@ export interface operations {
                 };
             };
             /** @description `rate_limited`: the client sent too many requests of the rate limit class `project_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    set_fund_purpose: {
+        parameters: {
+            query?: {
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FundPurposeInput"];
+            };
+        };
+        responses: {
+            /** @description What the owner says of the fund. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["FundRecord"];
+                };
+            };
+            /** @description `malformed`: also for empty words. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: the caller is not the owner. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `words_changed`: neither the replaced words nor the new ones stand. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `project_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    add_fund_entry: {
+        parameters: {
+            query?: {
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+                /** @description The entry, 32 lowercase hex digits the client drew at random. */
+                entry: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FundEntryInput"];
+            };
+        };
+        responses: {
+            /** @description What the owner says of the fund. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["FundRecord"];
+                };
+            };
+            /** @description `malformed`: also for a day in the future. `description_too_long`, `description_bad_characters`, `too_many_line_breaks`: the words. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: the caller is not the owner. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `entry_limit_reached`: the project has 500 entries, or 100 of the last 24 hours. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    take_fund_entry_back: {
+        parameters: {
+            query?: {
+                /** @description The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The project, 32 lowercase hex digits. */
+                id: string;
+                /** @description The entry, 32 lowercase hex digits. */
+                entry: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the owner says of the fund. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["FundRecord"];
+                };
+            };
+            /** @description `malformed`: an id does not parse, or the query has another parameter than `organisation`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: the caller is not the owner. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted this account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
             429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

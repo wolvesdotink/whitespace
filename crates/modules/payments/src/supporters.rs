@@ -21,7 +21,7 @@ use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
 use crate::onboarding::{Refusals, opened, service, standing};
-use crate::recipients::open_to;
+use crate::recipients::{open_to, owned_by};
 use crate::store::{clock, seconds};
 use crate::{PaymentService, Recipient, SupportKind};
 
@@ -218,8 +218,8 @@ async fn show_supporters(
     Ok(Json(input))
 }
 
-/// The payee of the caller or of an organisation they own, or a project they
-/// own.
+/// The payee of the caller or of an organisation they own, or a project of one
+/// of them.
 async fn owned(
     state: &AppState,
     service: &PaymentService,
@@ -227,11 +227,9 @@ async fn owned(
     id: &[u8; 16],
     caller: &AccountId,
 ) -> Result<Uuid, Failure> {
-    let owners = match state.published_organisations() {
-        Some(pages) => pages.owners(conn, id).await?,
-        None => Vec::new(),
-    };
-    if id == caller.as_bytes() || owners.contains(caller) {
+    let owned = owned_by(state, conn, caller).await?;
+    let is_own = |account: &[u8; 16]| account == caller.as_bytes() || owned.contains(account);
+    if is_own(id) {
         let payee = "SELECT payee FROM payments.payees \
                      WHERE account = $1 AND stated_at IS NOT NULL";
         let payee = sqlx::query_scalar(payee).bind(&id[..]);
@@ -239,7 +237,7 @@ async fn owned(
         return payee.fetch_optional(conn).await?.ok_or(missing);
     }
     let team = service.projects.members(conn, id).await?;
-    let is_own = team.iter().any(|m| m.owner && m.account == *caller);
+    let is_own = team.iter().any(|m| m.owner && is_own(m.account.as_bytes()));
     let refused = Failure::refuse(Code::NotTheOwner, "The owner chooses it.");
     is_own.then_some(Uuid::from_bytes(*id)).ok_or(refused)
 }

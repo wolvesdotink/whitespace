@@ -2066,6 +2066,28 @@ export const operationTable = {
       }
     }
   },
+  "/projects/{id}/fund": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/projects/{id}/fund/entries/{entry}": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/projects/{id}/invitations": {
     "get": {
       "signed": true,

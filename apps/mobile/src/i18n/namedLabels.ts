@@ -57,6 +57,8 @@ export const NAMED_LABELS = {
   /** The buttons that name a member of an organisation for a project, or take that back, with their name. */
   nameForProject: { label: "projects.named.add", name: "projects.named.addName" },
   unnameForProject: { label: "projects.named.takeBack", name: "projects.named.takeBackName" },
+  /** The link from an organisation's projects to the shares of one, with the project in its name. */
+  moneyOfProject: { label: "money.shares.title", name: "money.shares.titleName" },
   /** The button that withdraws an invitation, with the invited person in its name. */
   withdrawInvitation: { label: "organisation.withdraw", name: "organisation.withdrawName" },
   /** The link to the form that asks somebody to work together, with their name in its name. */
@@ -79,6 +81,8 @@ export const NAMED_LABELS = {
   receipt: { label: "money.receipt.title", name: "money.receipt.name" },
   /** The button that stops a monthly support, with its amount and whom it is for in its name. */
   stopMonthly: { label: "money.monthly.stop", name: "money.monthly.stopName" },
+  /** The button that takes back an entry of what a project's fund was spent on, with the entry in its name. */
+  takeSpentBack: { label: "money.fund.takeBack", name: "money.fund.takeBackName" },
   /** The button that takes the giver's name off a list, with whose list it is in its name. */
   takeNameOff: { label: "money.supporters.takeOff", name: "money.supporters.takeOffName" },
   /** The buttons that choose somebody for a group and take them out again, with their name in the names. */

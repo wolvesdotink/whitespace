@@ -39,6 +39,8 @@ export type Split = components["schemas"]["SupportSplit"];
 export type ProjectTerms = Terms & { readonly split: Split | null };
 /** The same as the members of the project read it, also what nobody accepted yet. */
 export type ProjectSplit = components["schemas"]["SplitView"];
+/** What the owner of a project says its fund is for and was spent on. */
+export type FundRecord = components["schemas"]["FundRecord"];
 /** Who gets a payment: an account, a project whose members divide it, or the platform itself. */
 export type Receiver =
   | { readonly recipient: string }
@@ -107,9 +109,35 @@ export interface ReceivingApi {
   readYears(): Promise<Outcome<readonly ReceivedYear[]>>;
 }
 
-export interface MoneyApi extends Device, ReceivingApi {
+/** How the money of a project is divided, and what its fund is for. */
+export interface SplitApi {
+  readSplit(project: string): Promise<Outcome<ProjectSplit>>;
+  /** Says what the project's fund is for, by its owner, in place of what `replaces` says. */
+  sayPurpose(project: string, purpose: string, replaces: string): Promise<Outcome<FundRecord>>;
+  /** Adds what the fund was spent on, under an id that the app drew. A repeat adds nothing. */
+  addSpent(
+    project: string,
+    entry: string,
+    spent: components["schemas"]["FundEntryInput"],
+  ): Promise<Outcome<FundRecord>>;
+  /** Takes the words of an entry away. Its day and its amount stay. */
+  takeSpentBack(project: string, entry: string): Promise<Outcome<FundRecord>>;
+  /** Sets who gets which part from now on, by the project's owner. A repeat changes nothing. */
+  declareSplit(
+    project: string,
+    wish: components["schemas"]["SplitInput"],
+  ): Promise<Outcome<ProjectSplit>>;
+  /** Accepts the own share as it was read. A repeat changes nothing. */
+  acceptShare(
+    project: string,
+    read: components["schemas"]["AcceptInput"],
+  ): Promise<Outcome<ProjectSplit>>;
+}
+
+export interface MoneyApi extends Device, ReceivingApi, SplitApi {
   /** The same for an organisation. The hub answers its owners and nobody else. */
   receivingOf(organisation: string): ReceivingApi;
+  splitOf(organisation: string): SplitApi;
   /**
    * The terms on which this account can support `account`, or the platform
    * itself for `null`. Answers `null` if it cannot. The phone app never offers
@@ -135,17 +163,6 @@ export interface MoneyApi extends Device, ReceivingApi {
   readPayment(id: string): Promise<Outcome<GivenPayment | null>>;
   /** What a project got, for its members, each with the reader's own part. */
   receivedBy(project: string): PageReader<ReceivedPayment>;
-  readSplit(project: string): Promise<Outcome<ProjectSplit>>;
-  /** Sets who gets which part from now on, by the project's owner. A repeat changes nothing. */
-  declareSplit(
-    project: string,
-    wish: components["schemas"]["SplitInput"],
-  ): Promise<Outcome<ProjectSplit>>;
-  /** Accepts the own share as it was read. A repeat changes nothing. */
-  acceptShare(
-    project: string,
-    read: components["schemas"]["AcceptInput"],
-  ): Promise<Outcome<ProjectSplit>>;
   /** What this account gave. */
   readonly readGiven: PageReader<GivenPayment>;
   /** What this account gives each month, also what ended. */
@@ -214,6 +231,12 @@ const answered = <T>(answer: ApiFailure | { ok: true; data: T }) =>
     ? { ok: true as const, value: answer.data }
     : failed(problemOf(answer.error, "payment"));
 
+/** The projects module answers what its owner says of a fund. */
+const said = <T>(answer: ApiFailure | { ok: true; data: T }) =>
+  answer.ok
+    ? { ok: true as const, value: answer.data }
+    : failed(problemOf(answer.error, "project"));
+
 /** What a hub that takes no payments says about terms: nobody can support anybody. */
 const noTerms = ({ error }: ApiFailure): Outcome<null> =>
   error.kind === "problem" && error.is("payments_off")
@@ -281,11 +304,46 @@ function receivingApi(hub: ApiClient, organisation?: string): ReceivingApi {
   };
 }
 
+/** The split and the fund of projects for `organisation`, or without one for the account that signs. */
+function splitApi(hub: ApiClient, organisation?: string): SplitApi {
+  const query = organisation === undefined ? {} : { organisation };
+  return {
+    readSplit: async (id) =>
+      answered(await hub.get("/payments/projects/{id}/split", { path: { id }, query })),
+    declareSplit: async (id, body) =>
+      answered(await hub.put("/payments/projects/{id}/split", { path: { id }, query, body })),
+    sayPurpose: async (id, purpose, replaces) =>
+      said(
+        await hub.put("/projects/{id}/fund", { path: { id }, query, body: { purpose, replaces } }),
+      ),
+    addSpent: async (id, entry, body) => {
+      const path = { path: { id, entry }, query, body };
+      const answer = await hub.put("/projects/{id}/fund/entries/{entry}", path);
+      // The app sends no entry that the hub cannot read, but its clock can be fast.
+      const isAhead = !answer.ok && answer.error.kind === "problem" && answer.error.is("malformed");
+      return isAhead ? failed({ kind: "project", code: "day_ahead" }) : said(answer);
+    },
+    takeSpentBack: async (id, entry) =>
+      said(await hub.delete("/projects/{id}/fund/entries/{entry}", { path: { id, entry }, query })),
+    acceptShare: async (id, body) => {
+      const path = { path: { id }, query, body };
+      const answer = answered(await hub.post("/payments/projects/{id}/split/acceptance", path));
+      const { problem } = answer.ok ? { problem: null } : answer;
+      // The words of a giver would be wrong here.
+      return problem?.kind === "payment" && problem.code === "cannot_receive"
+        ? failed({ kind: "payment", code: "receive_first" })
+        : answer;
+    },
+  };
+}
+
 export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Device): MoneyApi {
   return {
     ...device,
     ...receivingApi(hub),
     receivingOf: (organisation) => receivingApi(hub, organisation),
+    ...splitApi(hub),
+    splitOf: (organisation) => splitApi(hub, organisation),
     readTerms: async (account) => {
       if (account !== null) {
         return termsOf(await hub.get("/payments/recipients/{account}", { path: { account } }));
@@ -309,19 +367,6 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
       pageOfPayments(
         await hub.get("/payments/projects/{id}/received", { path: { id }, ...after(cursor) }),
       ),
-    readSplit: async (id) =>
-      answered(await hub.get("/payments/projects/{id}/split", { path: { id } })),
-    declareSplit: async (id, body) =>
-      answered(await hub.put("/payments/projects/{id}/split", { path: { id }, body })),
-    acceptShare: async (id, body) => {
-      const path = { path: { id }, body };
-      const answer = answered(await hub.post("/payments/projects/{id}/split/acceptance", path));
-      const { problem } = answer.ok ? { problem: null } : answer;
-      // The words of a giver would be wrong here.
-      return problem?.kind === "payment" && problem.code === "cannot_receive"
-        ? failed({ kind: "payment", code: "receive_first" })
-        : answer;
-    },
     pay: async ({ to, ...payment }) => {
       const earlier = kept.read();
       // Before the request: the tab can close at any time after it.

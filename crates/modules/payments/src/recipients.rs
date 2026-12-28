@@ -5,15 +5,15 @@
 use sqlx::{PgConnection, Postgres, Transaction};
 use uuid::Uuid;
 use ws_core::{
-    ActingRole, AppState, Delivery, Event, FormerOwnerLogin, OwnerLeft, PageStanding,
-    SignedRequest, Subscription, acting_account, begin_write, lock_caller, publish,
+    ActingRole, AppState, Delivery, Event, FormerOwnerLogin, LookupError, OwnerLeft, PageStanding,
+    SignedRequest, Subscription, acting_account_on, begin_write, lock_caller, publish,
     reading_account,
 };
 use ws_protocol::AccountId;
 
 use crate::error::Failure;
 use crate::onboarding::standing;
-use crate::{PaymentService, Recipient, SupportKind, payees};
+use crate::{PaymentService, Recipient, SupportKind, payees, split};
 
 /// The account whose money the request reads: the caller's, or that of the
 /// organisation it names, if the caller owns it now.
@@ -31,9 +31,19 @@ pub(crate) async fn begin(
     state: &AppState,
     signed: &SignedRequest,
 ) -> Result<(Transaction<'static, Postgres>, AccountId), Failure> {
+    begin_on(state, signed, &[]).await
+}
+
+/// As [`begin`], for a request about the accounts `others`. An organisation's
+/// is locked in one statement with them, so that a deletion of both waits.
+pub(crate) async fn begin_on(
+    state: &AppState,
+    signed: &SignedRequest,
+    others: &[AccountId],
+) -> Result<(Transaction<'static, Postgres>, AccountId), Failure> {
     let caller = signed.caller();
     let mut tx = begin_write(state.pool()).await?;
-    let account = acting_account(state, &mut tx, signed, ActingRole::Owner).await?;
+    let account = acting_account_on(state, &mut tx, signed, ActingRole::Owner, others).await?;
     if account == caller.account() {
         lock_caller(&mut tx, standing(state)?, &account).await?;
     } else {
@@ -98,10 +108,20 @@ pub(crate) struct Open {
     /// Whether it can be given now: the provider pays them, and staff hold
     /// back nothing of theirs.
     pub(crate) able: bool,
-    /// Who reads who gave.
+    /// Who reads who gave. A gift of theirs, or of an owner of an organisation
+    /// among them, would be their own.
     pub(crate) readers: Vec<AccountId>,
-    /// Whose own gift it would be.
-    own: Vec<AccountId>,
+}
+
+/// Whether `account` can get new money, on a hub that is open for its kind.
+async fn is_open(
+    state: &AppState,
+    service: &PaymentService,
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<bool, Failure> {
+    let owners = owners_if_open(state, conn, account).await?;
+    Ok(owners.is_some_and(|owners| owners.is_empty() || service.opens(SupportKind::Organisations)))
 }
 
 /// What `recipient` is, or `None` if it takes no new money. A hub can be closed
@@ -115,16 +135,12 @@ pub(crate) async fn open_to(
     conn: &mut PgConnection,
     recipient: Recipient,
 ) -> Result<Option<Open>, Failure> {
-    let (payee, readers, own, project) = match recipient {
+    let (payee, readers, project) = match recipient {
         Recipient::Account(account) => {
-            let Some(mut own) = owners_if_open(state, conn, &account).await? else {
-                return Ok(None);
-            };
-            if !own.is_empty() && !service.opens(SupportKind::Organisations) {
+            if !is_open(state, service, conn, &account).await? {
                 return Ok(None);
             }
-            own.push(account);
-            (account, vec![account], own, None)
+            (account, vec![account], None)
         }
         Recipient::Project(project) => {
             if !service.opens(SupportKind::Projects) {
@@ -134,18 +150,17 @@ pub(crate) async fn open_to(
             let Some(owner) = team.iter().find(|m| m.owner).map(|m| m.account) else {
                 return Ok(None);
             };
-            let closed = standing(state)?.hidden(conn, &[owner]).await?;
-            if !closed.is_empty() || !service.projects.is_open(conn, &project).await? {
+            let owner_is_open = is_open(state, service, conn, &owner).await?;
+            if !owner_is_open || !service.projects.is_open(conn, &project).await? {
                 return Ok(None);
             }
-            let team: Vec<_> = team.iter().map(|member| member.account).collect();
-            (owner, team.clone(), team, Some(Uuid::from_bytes(project)))
+            let team = team.iter().map(|member| member.account).collect();
+            (owner, team, Some(Uuid::from_bytes(project)))
         }
         Recipient::Platform => {
             return Ok(Some(Open {
                 able: true,
                 readers: Vec::new(),
-                own: Vec::new(),
             }));
         }
     };
@@ -154,14 +169,33 @@ pub(crate) async fn open_to(
                 AND NOT EXISTS (SELECT FROM payments.held_projects WHERE project = $2)";
     let able = sqlx::query_scalar(able).bind(&payee.as_bytes()[..]);
     let able = able.bind(project).fetch_one(conn).await?;
-    Ok(Some(Open { able, readers, own }))
+    Ok(Some(Open { able, readers }))
+}
+
+/// As [`takes`], for somebody who begins to give now. A project whose fund gets a
+/// share has to say what the fund is for first. Monthly support that runs goes
+/// on without it.
+pub(crate) async fn takes_first(
+    state: &AppState,
+    service: &PaymentService,
+    conn: &mut PgConnection,
+    giver: &AccountId,
+    recipient: Recipient,
+) -> Result<(bool, bool), Failure> {
+    let (is_open, able) = takes(state, service, conn, giver, recipient).await?;
+    let says = match recipient {
+        Recipient::Project(project) if able => split::says_enough(conn, service, project).await?,
+        Recipient::Project(_) | Recipient::Account(_) | Recipient::Platform => true,
+    };
+    Ok((is_open, able && says))
 }
 
 /// Whether `recipient` takes new money from `giver`, and if so whether they can
 /// be given it now: they are able to get it, and no block is in between.
 ///
-/// Nobody can give to themself, and an owner's gift to their organisation or a
-/// member's to their project would be one. A block counts with each member of a
+/// Nobody can give to themself. An owner's gift to their organisation would be
+/// one, and so would a member's to their project, or that of who owns an
+/// organisation in it. A block counts with each member of a
 /// project, since all of them read who gave.
 pub(crate) async fn takes(
     state: &AppState,
@@ -171,7 +205,9 @@ pub(crate) async fn takes(
     recipient: Recipient,
 ) -> Result<(bool, bool), Failure> {
     let open = open_to(state, service, conn, recipient).await?;
-    let Some(open) = open.filter(|open| !open.own.contains(giver)) else {
+    let owned = owned_by(state, conn, giver).await?;
+    let is_own = |side: &AccountId| side == giver || owned.contains(side.as_bytes());
+    let Some(open) = open.filter(|open| !open.readers.iter().any(is_own)) else {
         return Ok((false, false));
     };
     let missing = Failure::Internal("the app has no block check");
@@ -181,4 +217,16 @@ pub(crate) async fn takes(
         able = able && !blocks.blocked_between(conn, giver, &side).await?;
     }
     Ok((true, able))
+}
+
+/// The organisations `account` owns now.
+pub(crate) async fn owned_by(
+    state: &AppState,
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<Vec<[u8; 16]>, LookupError> {
+    match state.published_organisations() {
+        Some(pages) => pages.owned(conn, account).await,
+        None => Ok(Vec::new()),
+    }
 }

@@ -831,6 +831,20 @@ describe("a post by an organisation", () => {
       ["GET /projects", () => projects.list(null), 200, page, empty],
       ["GET /projects/invitations", () => projects.readReceivedInvitations(null), 200, page, empty],
       [
+        "GET /projects/{account}",
+        () => projects.read(B),
+        200,
+        { id: B, name: "Moss", description: "", role: "owner" },
+        expect.objectContaining({ id: B, role: "owner" }),
+      ],
+      [
+        "GET /projects/{account}/members",
+        () => projects.readMembers(B, null),
+        200,
+        { members: [], next_cursor: null },
+        empty,
+      ],
+      [
         `POST /projects/{account}/invitations/${C}/accept`,
         () => projects.acceptInvitation(B, C),
         200,
