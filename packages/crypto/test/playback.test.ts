@@ -84,6 +84,7 @@ test("a post says what a video and a recording show, and its derivations what th
         width: 320,
         height: 240,
         start: 0,
+        playlist: video[2],
         init: video[0],
         segments: [{ object: video[1], start: 0, end: 1 }],
       },

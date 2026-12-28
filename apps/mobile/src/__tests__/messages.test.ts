@@ -103,6 +103,7 @@ describe("message files", () => {
     const allowed = [...web, "recovery.notKept", "timeline.unsupported"];
     allowed.push("stories.unsupported", "organisationPage.open", "openReport.addressIntro");
     allowed.push("push.off", "push.on", "push.denied", "push.homeScreen", "news.whoLearns");
+    allowed.push("collaborations.draft.notPlayedYet");
     const wrong = Object.entries(MESSAGES).flatMap(([locale, messages]) =>
       Object.entries(messages)
         .filter(([id, text]) => /browser/i.test(text) && !allowed.some((a) => id.startsWith(a)))

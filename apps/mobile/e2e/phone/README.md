@@ -33,7 +33,7 @@ adb install app.apk
 pnpm --filter @whitespace/mobile test:phone sign-up
 ```
 
-The app is a release build for the hub at port 20080 of the phone itself, which `adb reverse` leads to the test hub. Only a build with `WS_HUB_ON_THIS_PHONE` may use `http:`, and only to 127.0.0.1.
+The app is a release build for the hub at port 20080 of the phone itself, which `adb reverse` leads to the test hub. The app may use `http:` only to 127.0.0.1.
 
 ## Decisions
 

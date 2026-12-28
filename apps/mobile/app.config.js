@@ -60,11 +60,12 @@ const withoutCameraToo = (config) =>
   });
 
 /**
- * For the flows on an emulator (e2e/phone): the test hub speaks plain HTTP at
- * the phone's own address, which a release build refuses. Every other address
- * stays closed to plain HTTP.
+ * Android's player reads a video from the app's own server on 127.0.0.1
+ * (packages/crypto/README.md), and the flows on an emulator (e2e/phone) reach
+ * their hub there. Both speak plain HTTP. Every other address stays closed to
+ * plain HTTP. A development build also reads from Metro.
  */
-const hubOnThisPhone = (config) =>
+const plainOnThisPhone = (config) =>
   withDangerousMod(
     withAndroidManifest(config, (mod) => {
       const app = AndroidConfig.Manifest.getMainApplicationOrThrow(mod.modResults);
@@ -74,13 +75,18 @@ const hubOnThisPhone = (config) =>
     [
       "android",
       async (mod) => {
-        const folder = join(mod.modRequest.platformProjectRoot, "app/src/main/res/xml");
-        await mkdir(folder, { recursive: true });
-        const rule =
-          '<network-security-config><domain-config cleartextTrafficPermitted="true">' +
-          '<domain includeSubdomains="false">127.0.0.1</domain>' +
-          "</domain-config></network-security-config>\n";
-        await writeFile(join(folder, "network_security_config.xml"), rule);
+        const write = async (build, inside) => {
+          const folder = join(mod.modRequest.platformProjectRoot, `app/src/${build}/res/xml`);
+          await mkdir(folder, { recursive: true });
+          const text = `<network-security-config>\n  ${inside}\n</network-security-config>\n`;
+          await writeFile(join(folder, "network_security_config.xml"), text);
+        };
+        const clear = 'cleartextTrafficPermitted="true"';
+        const here = '<domain includeSubdomains="false">127.0.0.1</domain>';
+        await write("main", `<domain-config ${clear}>${here}</domain-config>`);
+        for (const build of ["debug", "debugOptimized"]) {
+          await write(build, `<base-config ${clear} />`);
+        }
         return mod;
       },
     ],
@@ -128,7 +134,7 @@ module.exports = ({ config }) => {
         },
       ],
       withoutCameraToo,
-      ...(process.env.WS_HUB_ON_THIS_PHONE ? [hubOnThisPhone] : []),
+      plainOnThisPhone,
     ],
     locales: { en: locale("en"), de: locale("de") },
   };

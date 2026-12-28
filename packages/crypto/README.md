@@ -891,13 +891,13 @@ Two storage keys live in the Keychain, or in the app's folder wrapped by the And
 
 ### The server for a phone's player
 
-`AVPlayer` and `ExoPlayer` take an address and fetch by themselves. An address of a provider would give them bytes that nobody checked, and the provider the address of the viewer. So the app loads and checks each piece as on the web, and `PieceServer` gives the pieces to the player on 127.0.0.1. No screen uses it yet.
+`AVPlayer` and `ExoPlayer` take an address and fetch by themselves. An address of a provider would give them bytes that nobody checked, and the provider the address of the viewer. So the app loads and checks each piece as on the web, and `PieceServer` gives the pieces to the player on 127.0.0.1. `feedPhone` of `@whitespace/crypto/phone-feed` does this for one recording: it chooses the version, brings what the player asks for, and gives the player a new address where it has to begin again.
 
 - `address()` and the content id of a piece in hexadecimal are its address, so the hub's playlists are served as they are. The app asks `wanted()` while something plays and answers each content id with `put` or `fail`. A request waits until then. `put` computes the content id itself, so also a mistake in the app gives the player no other bytes.
 - `wanted()` answers `undefined` once the server ended. iOS may end it while the app is in the background; the app then opens a new one.
 - `close()` when nothing plays. The port is then gone, and the pieces are out of memory.
 - It holds 64 MiB. Beyond them the piece that was read the longest ago goes, and is wanted again when the player goes back.
-- The other apps of the phone can reach the port. The path holds 16 random bytes for each server, compared in constant time, and nothing here writes it to a log. Every other request gets the same 404, and the app does not hear of it. Another app can take all 16 connections, each for two seconds at a time, and the player then waits.
+- The other apps of the phone can reach the port. The path holds 16 random bytes for each server, compared in constant time, and nothing here writes it to a log. iOS itself writes an address to the system's log when a server ended while its player still asked; it opens nothing by then, since each server has a path of its own. Every other request gets the same 404, and the app does not hear of it. Another app can take all 16 connections, each for two seconds at a time, and the player then waits.
 
 Rejected: a loader of our own in `AVPlayer`, which takes playlists from it and no segments; files that the player opens, which would leave what was watched on the flash; a call into JavaScript for each request, which needs its thread at a time the player chooses, where `wanted()` costs a short question; and an answer to `Range`, which no player needs for a playlist without byte ranges.
 

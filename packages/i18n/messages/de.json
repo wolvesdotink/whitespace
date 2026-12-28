@@ -3104,6 +3104,7 @@
   "collaborations.draft.described": "Beschreibung von Bild {number}: {text}",
   "collaborations.draft.undescribed": "Bild {number} hat keine Beschreibung.",
   "collaborations.draft.notWhole": "Diese App kann nicht den ganzen Entwurf zeigen. Deshalb lässt er sich hier nicht freigeben.",
+  "collaborations.draft.notPlayedYet": "Diese App kann das Video oder den Ton dieses Entwurfs noch nicht abspielen. Deshalb lässt er sich hier nicht freigeben. Öffne ihn im Browser, um alles zu sehen und zu antworten. Ohne Antwort bis zum letzten Tag gilt er trotzdem als freigegeben.",
   "collaborations.draft.notShown": "Dieser Teil des Entwurfs wird hier nicht gezeigt.",
   "collaborations.draft.notLoaded": "Du kannst diesen Entwurf freigeben, sobald jedes Bild darin geladen ist.",
   "collaborations.draft.notNamed": "Du kannst diesen Entwurf freigeben, sobald diese Seite zeigt, wen er erwähnt.",

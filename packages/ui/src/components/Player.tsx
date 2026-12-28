@@ -16,69 +16,25 @@ import { type Pressable, View } from "react-native";
 import { SurfaceProvider } from "../theme/surface";
 import { useTheme } from "../theme/ThemeProvider";
 import { webElement } from "../web";
-import { IconButton } from "./IconButton";
-import { Notice } from "./Notice";
 import { PillButton } from "./PillButton";
-import { Text } from "./Text";
-import { Waveform } from "./Waveform";
+import {
+  PlayerControls,
+  type PlayerFailure,
+  type PlayerNow,
+  type PlayerWords,
+  timeOf,
+} from "./PlayerControls";
 
-/** Why nothing plays. Only `unreachable` offers another try, and `removed` takes the picture away. */
-export type PlayerFailure =
-  | "unreachable"
-  | "missing"
-  | "altered"
-  | "removed"
-  | "signed_in_only"
-  | "platform";
-
-/** The words of the player, already translated. */
-export type PlayerWords = {
-  readonly start: string;
-  readonly pause: string;
-  readonly position: string;
-  readonly loading: string;
-  readonly soundOn: string;
-  readonly soundOff: string;
-  readonly fullScreen: string;
-  readonly fullScreenExit: string;
-  readonly retry: string;
-  /** What it is and how long it lasts, before it plays. */
-  readonly length: (length: string) => string;
-  /** The position and the length. */
-  readonly at: (at: string, length: string) => string;
-  readonly failed: (failure: PlayerFailure) => string;
-  /** Buttons that go from picture to picture and slow it down. Left out, the player has none. */
-  readonly closer?: {
-    readonly back: string;
-    readonly forward: string;
-    readonly slow: string;
-    readonly normal: string;
-  };
-};
+export type { PlayerFailure } from "./PlayerControls";
 
 /** The one element of the page that plays. Another that starts pauses it. */
 let playing: HTMLVideoElement | null = null;
 
 /** What the controls show of the element, which alone knows it. */
-type Now = {
-  readonly paused: boolean;
-  /** Whether it plays but waits for bytes. */
-  readonly waiting: boolean;
-  readonly muted: boolean;
+type Now = PlayerNow & {
   /** Whether it plays slower than it was made. */
   readonly slow: boolean;
-  /** The position and the length in seconds. */
-  readonly at: number;
-  readonly length: number;
 };
-
-/** Minutes and seconds as `1:05`, with hours from an hour on. */
-function clock(seconds: number): string {
-  const whole = Math.floor(seconds);
-  const [hours, minutes, rest] = [whole / 3600, (whole % 3600) / 60, whole % 60].map(Math.floor);
-  const two = (value = 0) => String(value).padStart(2, "0");
-  return hours ? `${hours}:${two(minutes)}:${two(rest)}` : `${minutes}:${two(rest)}`;
-}
 
 const onFullScreen = (change: () => void) => {
   document.addEventListener("fullscreenchange", change);
@@ -284,8 +240,6 @@ export function Player({
     const area = box.current?.getBoundingClientRect();
     if (area !== undefined) drive?.onTap((clientX - area.left) / area.width);
   };
-  const length = clock(now?.length ?? seconds);
-  const time = words.at(clock(now?.at ?? 0), length);
   return (
     <div
       ref={box}
@@ -373,117 +327,69 @@ export function Player({
             </View>
           )}
         </View>
-        <View
-          style={{
-            paddingHorizontal: full ? 0 : theme.space.xl - theme.space.sm,
-            gap: theme.space.sm,
+        <PlayerControls
+          {...{ words, video, driven, full, now, seconds, description, failure, button }}
+          {...(title !== undefined && { title })}
+          {...(instead !== undefined && { instead: instead(retry) })}
+          onRetry={retry}
+          onToggle={toggle}
+          onMute={() => {
+            if (element.current !== null) element.current.muted = !element.current.muted;
           }}
+          onFull={() => {
+            if (full) void document.exitFullscreen();
+            else enterFullScreen(box.current, element.current);
+          }}
+          slider={
+            now !== null && (
+              <input
+                type="range"
+                aria-label={words.position}
+                aria-valuetext={timeOf(words, now)}
+                min={0}
+                max={now.length}
+                // An arrow key moves by one step.
+                step={now.length < 20 ? 0.1 : 1}
+                value={now.at}
+                onChange={({ currentTarget }) => {
+                  const to = Number(currentTarget.value);
+                  if (begin.current === null) resume.current = to;
+                  else if (element.current !== null) {
+                    element.current.currentTime = begin.current + to;
+                  }
+                  read();
+                }}
+                // The feed takes Page Down for itself, and the browser moves the slider with it.
+                onKeyDown={(event) => event.stopPropagation()}
+                style={{
+                  display: "block",
+                  width: "100%",
+                  height: theme.touch.min,
+                  margin: 0,
+                  // Over the peaks, the handle and the focus ring alone show.
+                  ...(peaks !== null && {
+                    position: "relative",
+                    appearance: "none",
+                    background: "none",
+                  }),
+                  accentColor: full ? theme.colors.onFrame : theme.colors.onPanel,
+                }}
+              />
+            )
+          }
+          peaks={peaks}
+          {...(moment !== undefined && {
+            moment: {
+              label: moment.label,
+              onPress: (at) => {
+                moment.onPress(at);
+                // The picture shows again, and this button goes.
+                stop();
+                webElement(button.current)?.focus();
+              },
+            },
+          })}
         >
-          {title !== undefined && <Text variant="label">{title}</Text>}
-          {instead !== undefined ? (
-            instead(retry)
-          ) : failure !== null ? (
-            <Notice
-              text={words.failed(failure)}
-              {...(failure === "unreachable" && {
-                action: {
-                  label: words.retry,
-                  onPress: retry,
-                  ref: button,
-                },
-              })}
-            />
-          ) : (
-            <View
-              style={{
-                flexDirection: "row",
-                // On a narrow page the time and the buttons go under the slider.
-                flexWrap: "wrap",
-                alignItems: "center",
-                gap: theme.space.xs,
-                // The glyphs of the outer buttons line up with the text.
-                marginHorizontal: (theme.iconSize.medium - theme.touch.min) / 2,
-              }}
-            >
-              {!driven && (
-                <IconButton
-                  ref={button}
-                  icon={now?.paused === false ? "pause" : "play"}
-                  label={now?.paused === false ? words.pause : words.start}
-                  onPress={toggle}
-                />
-              )}
-              {now === null ? (
-                <Text variant="caption" tone="muted">
-                  {words.length(length)}
-                </Text>
-              ) : (
-                <>
-                  <div
-                    style={{ position: "relative", flex: `1 1 ${theme.touch.min}px`, minWidth: 0 }}
-                  >
-                    {peaks !== null && <Waveform peaks={peaks} played={now.at / now.length} />}
-                    <input
-                      type="range"
-                      aria-label={words.position}
-                      aria-valuetext={time}
-                      min={0}
-                      max={now.length}
-                      // An arrow key moves by one step.
-                      step={now.length < 20 ? 0.1 : 1}
-                      value={now.at}
-                      onChange={({ currentTarget }) => {
-                        const to = Number(currentTarget.value);
-                        if (begin.current === null) resume.current = to;
-                        else if (element.current !== null) {
-                          element.current.currentTime = begin.current + to;
-                        }
-                        read();
-                      }}
-                      // The feed takes Page Down for itself, and the browser moves the slider with it.
-                      onKeyDown={(event) => event.stopPropagation()}
-                      style={{
-                        display: "block",
-                        width: "100%",
-                        height: theme.touch.min,
-                        margin: 0,
-                        // Over the peaks, the handle and the focus ring alone show.
-                        ...(peaks !== null && {
-                          position: "relative",
-                          appearance: "none",
-                          background: "none",
-                        }),
-                        accentColor: full ? theme.colors.onFrame : theme.colors.onPanel,
-                      }}
-                    />
-                  </div>
-                  {/* Under the slider it starts where the text does. */}
-                  <View style={{ paddingStart: (theme.touch.min - theme.iconSize.medium) / 2 }}>
-                    <Text variant="caption" tone="muted" aria-live={now.waiting ? "polite" : "off"}>
-                      {now.waiting ? words.loading : time}
-                    </Text>
-                  </View>
-                  <IconButton
-                    icon={now.muted ? "soundOff" : "soundOn"}
-                    label={now.muted ? words.soundOn : words.soundOff}
-                    onPress={() => {
-                      if (element.current !== null) element.current.muted = !now.muted;
-                    }}
-                  />
-                  {video && !driven && (
-                    <IconButton
-                      icon={full ? "fullScreenExit" : "fullScreen"}
-                      label={full ? words.fullScreenExit : words.fullScreen}
-                      onPress={() => {
-                        if (full) void document.exitFullscreen();
-                        else enterFullScreen(box.current, element.current);
-                      }}
-                    />
-                  )}
-                </>
-              )}
-            </View>
-          )}
           {words.closer !== undefined && now !== null && (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
               {video && (
@@ -500,26 +406,7 @@ export function Player({
               />
             </View>
           )}
-          {moment !== undefined && now !== null && !full && (
-            <View style={{ flexDirection: "row" }}>
-              <PillButton
-                label={moment.label}
-                onPress={() => {
-                  moment.onPress(now.at);
-                  // The picture shows again, and this button goes.
-                  stop();
-                  webElement(button.current)?.focus();
-                }}
-              />
-            </View>
-          )}
-          {description !== "" && failure !== "removed" && (
-            // The picture carries the same words as its name.
-            <Text variant="caption" tone="muted" numberOfLines={3} aria-hidden>
-              {description}
-            </Text>
-          )}
-        </View>
+        </PlayerControls>
       </SurfaceProvider>
     </div>
   );

@@ -47,7 +47,7 @@ const ALLOWED: Record<string, readonly string[]> = {
     "session/environment.ts",
     "photos/webPhotos.ts",
     "recordings/webRecordings.ts",
-    "player/RecordingPlayer.tsx",
+    "player/media.tsx",
   ],
 };
 

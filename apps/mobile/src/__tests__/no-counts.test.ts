@@ -775,9 +775,10 @@ const PLATFORM_TOTALS: readonly { file: string; name: string; reason: string }[]
   },
 ];
 
-/** The browser's own names on a media element, which start it and hear that it started. */
+/** The browser's own names on a media element, and expo-video's on its player, which start it and hear that it started. */
 const PLAYERS = [
   "packages/ui/src/components/Player.tsx",
+  "apps/mobile/src/player/PhonePlayer.tsx",
   "apps/mobile/src/recordings/webRecordings.ts",
   "apps/mobile/src/photos/webCamera.ts",
 ];
