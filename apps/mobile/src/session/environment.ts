@@ -7,6 +7,7 @@ import { storedDismissed } from "../devices/devices";
 import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
+import { webCamera } from "../photos/webCamera";
 import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
 import { storedPushChoice } from "../push/push";
 import { webPush } from "../push/webPush";
@@ -57,6 +58,7 @@ export function defaultEnvironment(): SessionEnvironment {
       saveFile: download,
       decodeImage: webDecoder,
       pickPhotos: webPickPhotos,
+      camera: webCamera(),
       encodePhoto: webPhotoEncoder,
       push: webPush(),
       ...(RECORDINGS_OFFERED && {

@@ -55,6 +55,8 @@ export type RecordingKit = {
   readonly stories: boolean;
   /** Lets the person pick one file, or `null`. */
   readonly pick: (use: RecordingUse) => Promise<PickedRecording | null>;
+  /** Opens the camera of the phone for a video with sound, where the browser can. `null` without one. */
+  readonly film?: () => Promise<PickedRecording | null>;
   /** Writes the clean copy, refuses a file that `use` cannot have, and tells the share of the work that is done. `null` once `signal` aborted. */
   readonly copy: (
     source: Blob,

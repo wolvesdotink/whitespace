@@ -9,10 +9,17 @@ import { requireNativeModule } from "expo";
 import { Directory, File, Paths } from "expo-file-system";
 import { ImageManipulator, type ImageRef, SaveFormat } from "expo-image-manipulator";
 import {
+  getCameraPermissionsAsync,
+  getPendingResultAsync,
+  type ImagePickerAsset,
+  launchCameraAsync,
   launchImageLibraryAsync,
+  requestCameraPermissionsAsync,
   UIImagePickerPreferredAssetRepresentationMode,
 } from "expo-image-picker";
 import { Platform } from "react-native";
+import type { KeyValue } from "../stories/opened";
+import { type Camera, SHOT_NAME } from "./camera";
 import { PICK_MAX_BYTES, PUBLISH_QUALITY, sniff, withoutMetadata } from "./plan";
 import type { FileBytes, PhotoEncoder, PickedPhoto } from "./prepare";
 
@@ -125,6 +132,51 @@ export async function nativePickPhotos(multiple = true): Promise<readonly Picked
     const file = new File(uri);
     return { name: fileName ?? file.name, blob: onDisk(file, { width, height }) };
   });
+}
+
+/** Says for whom the camera is open, so that a photo from before the system ended the app finds its way. */
+const CAMERA_FOR = "whitespace.cameraFor";
+
+function shotOf({ uri, width, height }: ImagePickerAsset): PickedPhoto {
+  return { name: SHOT_NAME, blob: onDisk(new File(uri), { width, height }) };
+}
+
+/**
+ * The phone's own camera app. The app asks for the permission before it
+ * opens. The photo comes as a file in the cache folder, like a picked one.
+ * Android may end the app while the camera is open, and hands the photo to
+ * its next run. That run must then not empty the folder at its start.
+ */
+export function nativeCamera(values: KeyValue): { camera: Camera; mayHoldPhoto: boolean } {
+  let isFor = values.getItem(CAMERA_FOR);
+  values.removeItem(CAMERA_FOR);
+  const mayHoldPhoto = isFor !== null;
+  const camera: Camera = {
+    isSystem: true,
+    asks: async () => !(await getCameraPermissionsAsync()).granted,
+    open: async (use) => {
+      if (!(await requestCameraPermissionsAsync()).granted) return { kind: "refused" };
+      if (use !== null) values.setItem(CAMERA_FOR, use);
+      try {
+        const { assets } = await launchCameraAsync({ mediaTypes: ["images"] });
+        const [asset] = assets ?? [];
+        return asset === undefined ? { kind: "closed" } : { kind: "photo", photo: shotOf(asset) };
+      } catch {
+        // A simulator has no camera, and some tablets have none.
+        return { kind: "none" };
+      } finally {
+        values.removeItem(CAMERA_FOR);
+      }
+    },
+    left: async (use) => {
+      if (isFor !== use) return null;
+      isFor = null;
+      const result = await getPendingResultAsync().catch(() => null);
+      const asset = result !== null && "assets" in result ? result.assets?.[0] : undefined;
+      return asset === undefined ? null : shotOf(asset);
+    },
+  };
+  return { camera, mayHoldPhoto };
 }
 
 /**

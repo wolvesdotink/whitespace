@@ -20,10 +20,12 @@ import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
 import { organisationPageHref } from "../organisations/routes";
 import { usePhotoMaxHeight } from "../page/PostImages";
+import { CameraStep } from "../photos/CameraStep";
 import { PUBLISH_SHORT_SIDE } from "../photos/plan";
+import type { PickedPhoto } from "../photos/prepare";
 import { PageChoice } from "../places/PageChoice";
 import { hidesElsewhere, PAGE_KINDS } from "../places/pages";
-import { MAX_SECONDS, type RecordingUse } from "../recordings/prepare";
+import { MAX_SECONDS, type PickedRecording, type RecordingUse } from "../recordings/prepare";
 import type { AccountApi } from "../session/controller";
 import { messageOf, postTextMessage } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
@@ -256,7 +258,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   // are named "text", "language", "languages" for the language block,
   // "topic", "area", "voice", "partnership", "advertising", "organisation", "project" and "comments" for the
   // blocks of those choices,
-  // "add", "addRecording", "recording:card" for the video or the sound,
+  // "add", "camera", "addRecording", "film", "recording:card" for the video or the sound,
   // "bar:<control>" for the action bar with "bar:status" for the
   // sentence above its buttons, and "<photo key>:<control>", with
   // "<photo key>:card" for a photo's card. Every control of the composer
@@ -481,11 +483,11 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   };
   const publish = () => send(draft.publish(language));
   const tryNow = () => send(draft.tryNow());
-  const pick = async (kit: NonNullable<AccountApi["photos"]>) => {
+  const pick = async (choose: () => Promise<readonly PickedPhoto[]>) => {
     if (picking.current) return;
     picking.current = true;
     try {
-      const picked = await kit.pick();
+      const picked = await choose();
       const before = draft.getSnapshot().photos.length;
       const adding = draft.addPhotos(picked);
       lastPick.current = draft
@@ -502,10 +504,10 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
     }
   };
 
-  const pickRecording = async (kit: NonNullable<AccountApi["recordings"]>) => {
+  const pickRecording = async (choose: () => Promise<PickedRecording | null>) => {
     if (picking.current) return;
     picking.current = true;
-    const picked = await kit.pick("post").finally(() => {
+    const picked = await choose().finally(() => {
       picking.current = false;
     });
     if (picked === null) return;
@@ -952,7 +954,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
         {kit !== undefined && (
           <View style={{ gap: theme.space.sm }}>
             {editable && (
-              <View style={{ flexDirection: "row" }}>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
                 <PillButton
                   ref={focusRef("add")}
                   testID="compose-add-photos"
@@ -960,8 +962,17 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
                     id: photos.length === 0 ? "compose.addPhotos" : "compose.addMorePhotos",
                   })}
                   disabled={photos.length >= maxPhotos}
-                  onPress={() => void pick(kit)}
+                  onPress={() => void pick(() => kit.pick())}
                 />
+                {kit.camera !== undefined && (
+                  <CameraStep
+                    camera={kit.camera}
+                    use={part === undefined ? "post" : null}
+                    disabled={photos.length >= maxPhotos}
+                    onPhoto={(photo) => void pick(async () => [photo])}
+                    buttonRef={focusRef("camera")}
+                  />
+                )}
               </View>
             )}
             <Text variant="caption" tone="muted">
@@ -976,14 +987,24 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
         )}
         {recordingKit !== undefined && editable && recording === null && (
           <View style={{ gap: theme.space.sm }}>
-            <View style={{ flexDirection: "row" }}>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
               <PillButton
                 ref={focusRef("addRecording")}
                 testID="compose-add-recording"
                 label={intl.formatMessage({ id: "compose.recording.add" })}
                 disabled={photos.length >= MAX_PHOTOS}
-                onPress={() => void pickRecording(recordingKit)}
+                onPress={() => void pickRecording(() => recordingKit.pick("post"))}
               />
+              {recordingKit.film !== undefined && (
+                <PillButton
+                  ref={focusRef("film")}
+                  label={intl.formatMessage({ id: "compose.recording.film" })}
+                  disabled={photos.length >= MAX_PHOTOS}
+                  onPress={() =>
+                    void pickRecording(async () => (await recordingKit.film?.()) ?? null)
+                  }
+                />
+              )}
             </View>
             <Text variant="caption" tone="muted">
               {intl.formatMessage(

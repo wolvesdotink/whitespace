@@ -3,6 +3,8 @@
 // Without those settings the app has no version of its own and opens no web
 // address.
 
+const { withAndroidManifest } = require("expo/config-plugins");
+
 const catalogue = (language) => require(`../../packages/i18n/messages/phone/${language}.json`);
 
 /** The sentences of a push, which the phone shows while the app is closed. The hub names two. */
@@ -18,8 +20,9 @@ const words = (language) => {
 };
 
 /**
- * The app never asks for these. Apple refuses an upload without the texts,
- * since the picker's code could ask.
+ * What an iPhone says as it asks for the camera. For the photos the app never
+ * asks, but Apple refuses an upload without the text, since the picker's code
+ * could.
  */
 const permissions = (language) => ({
   NSPhotoLibraryUsageDescription: catalogue(language)["permission.photos"],
@@ -41,6 +44,18 @@ const LINKS = [
   "/project-page/",
   "/account-stories/",
 ];
+
+/**
+ * Google Play takes the camera's permission to mean that the app needs a
+ * camera, and hides it from a device without one unless this says otherwise.
+ */
+const withoutCameraToo = (config) =>
+  withAndroidManifest(config, (mod) => {
+    mod.modResults.manifest["uses-feature"] = ["camera", "camera.autofocus"].map((name) => ({
+      $: { "android:name": `android.hardware.${name}`, "android:required": "false" },
+    }));
+    return mod;
+  });
 
 module.exports = ({ config }) => {
   const { WS_WEB_APP_URL, WS_APP_VERSION, WS_APP_BUILD, WS_PICTURES } = process.env;
@@ -83,6 +98,7 @@ module.exports = ({ config }) => {
           microphonePermission: false,
         },
       ],
+      withoutCameraToo,
     ],
     locales: { en: locale("en"), de: locale("de") },
   };

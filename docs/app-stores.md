@@ -16,7 +16,7 @@ Steps 1 to 4 give the values that a build needs.
 8. In the [Play Console](https://play.google.com/console), make the app and accept Play App Signing. Upload the `.aab` under "Internal testing".
 9. Copy Google's fingerprint from the Play Console, "App signing", and fill in the settings of "Links that open the app". Do this before testers install: a phone reads the files at the installation.
 10. Enter the answers below, the texts and the screenshots. At Google, fill in the declaration on child safety too, see "Child safety".
-11. Try on a real phone what no simulator shows: a push after a second sign-in, and a link in a message.
+11. Try on a real phone what no simulator shows: a push after a second sign-in, a link in a message, and the camera, by the list in "Known gaps" of `apps/mobile/README.md`.
 
 ## The settings of a release
 
@@ -137,9 +137,9 @@ Sexueller Missbrauch und sexuelle Ausbeutung von Kindern haben auf Whitespace ke
 |---|---|---|
 | Notifications, asked by the system after "Turn on notifications" | The system's own text; the app may add none | The same |
 | Photos. Never asked, but Apple refuses an upload without the text, since the picker's code could ask | Whitespace takes only the photos you pick, and never needs to see the others. | Whitespace nimmt nur die Fotos, die du auswählst, und braucht die anderen nie zu sehen. |
-| Camera. The same | Whitespace takes no pictures. You pick photos you already have. | Whitespace macht keine Bilder. Du wählst Fotos aus, die du schon hast. |
+| Camera, asked by the system after "Take a photo" and the app's own sentence | Whitespace opens the camera when you take a photo for a post or a story, and gets only that photo. | Whitespace öffnet die Kamera, wenn du ein Foto für einen Beitrag oder eine Story aufnimmst, und bekommt nur dieses Foto. |
 
-Microphone, contacts, location and tracking: never asked, and no text. The texts are in the message catalogues (`permission.photos`, `permission.camera`). The Android app asks for notifications alone.
+Microphone, contacts, location and tracking: never asked, and no text. The texts are in the message catalogues (`permission.photos`, `permission.camera`). The Android app asks for notifications and the camera alone.
 
 ## Apple's reasons for system calls
 
