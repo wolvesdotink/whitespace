@@ -13,11 +13,10 @@ import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import {
   clearImages,
-  filmed,
-  nativeCamera,
   nativeDecoder,
   nativePhotoEncoder,
   nativePickPhotos,
+  photoCamera,
   systemCamera,
 } from "../photos/nativePhotos";
 import { nativePush } from "../push/nativePush";
@@ -67,9 +66,8 @@ export function defaultEnvironment(): SessionEnvironment {
   const hub = readHubConfig(buildHubSettings());
   if (!hub.ok) return { kind: "unavailable", reason: "no_hub" };
   const { secrets, values, messages } = deviceStore(requireNativeModule<Vault>("WhitespaceVault"));
-  const { camera, mayHoldPhoto } = nativeCamera(values);
-  const filming = systemCamera(values, "whitespace.filmFor", filmed);
-  if (!mayHoldPhoto && !filming.mayHold) clearImages();
+  const camera = systemCamera(values);
+  if (!camera.mayHold) clearImages();
   if (RECORDINGS_OFFERED) void removeCopies(phoneCode).catch(() => undefined);
   return {
     kind: "available",
@@ -91,10 +89,10 @@ export function defaultEnvironment(): SessionEnvironment {
     saveFile,
     decodeImage: nativeDecoder,
     pickPhotos: nativePickPhotos,
-    camera,
+    camera: (account) => photoCamera(camera, account),
     encodePhoto: nativePhotoEncoder,
     ...(RECORDINGS_OFFERED && {
-      recordings: (crypto, account) => nativeRecordings(phoneCode, crypto, filming, account),
+      recordings: (crypto, account) => nativeRecordings(phoneCode, crypto, camera, account),
       removeRecordings: () => removeCopies(phoneCode),
     }),
     push: nativePush(),

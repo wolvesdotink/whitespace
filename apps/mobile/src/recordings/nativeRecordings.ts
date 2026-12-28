@@ -105,10 +105,10 @@ function filmCamera(
   account: string,
 ): Camera<PickedRecording> {
   const camera = cameraOf(
-    (use) => ({ mediaTypes: ["videos"], videoMaxDuration: MAX_SECONDS[use ?? "post"] }),
-    ({ uri }) => pickerCopy(load, uri, "camera.mp4"),
     account,
-    ({ blob }) => void blob.release?.(),
+    "videos",
+    ({ uri }) => pickerCopy(load, uri, "camera.mp4"),
+    (use) => ({ videoMaxDuration: MAX_SECONDS[use ?? "post"] }),
   );
   const vault = requireNativeModule<{ asksForMicrophone?(): boolean }>("WhitespaceVault");
   return {

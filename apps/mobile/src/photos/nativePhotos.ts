@@ -10,7 +10,6 @@ import { Directory, File, Paths } from "expo-file-system";
 import { ImageManipulator, type ImageRef, SaveFormat } from "expo-image-manipulator";
 import {
   getCameraPermissionsAsync,
-  getPendingResultAsync,
   type ImagePickerAsset,
   type ImagePickerOptions,
   launchCameraAsync,
@@ -147,56 +146,50 @@ function shotOf({ uri, width, height }: Shown): PickedPhoto {
   return { name: SHOT_NAME, blob: onDisk(new File(uri), { width, height }) };
 }
 
-/** What the package of the picker says of the camera of an ended run. */
-async function answered(): Promise<Shown | null> {
-  const result = await getPendingResultAsync().catch(() => null);
-  return (result !== null && "assets" in result ? result.assets?.[0] : undefined) ?? null;
-}
-
-/**
- * The video that Android's camera app wrote for a run that ended meanwhile.
- * The package never gives it out: React Native drops the camera's answer if it
- * comes before the script runs. It writes no other video that lasts beyond a
- * run, and an empty file is what is there before the person films.
- */
-export async function filmed(): Promise<Shown | null> {
+/** The files in the folder that the picker and the camera share. */
+function pickerFiles(): File[] {
   const folder = new Directory(Paths.cache, "ImagePicker");
-  if (Platform.OS !== "android" || !folder.exists) return null;
-  const video = folder.list().find((file) => file.uri.endsWith(".mp4") && (file.size ?? 0) > 0);
-  return video === undefined ? null : { uri: video.uri, width: 0, height: 0 };
+  return folder.exists ? folder.list().filter((entry) => entry instanceof File) : [];
 }
 
+/** Says for what and for whom the camera is open, and after it which files the folder held before. */
+const CAMERA_FOR = "whitespace.cameraFor";
+
 /**
- * The phone's own camera app. Android may end the app while it is open, and
- * `lookUp` finds what it took in the next run. So `key` says in `values` for whom it is
- * open, and a run that finds something there must not empty the picker's
- * folder at its start.
+ * The phone's own camera app, for photos and for videos. Android may end the
+ * app while it is open, and React Native drops its answer then, but what it
+ * took stays in the picker's folder. So the next run looks for the new file
+ * at once: later, the person may have picked something into the folder. That
+ * run must not empty it at its start (`mayHold`).
  */
-export function systemCamera(values: KeyValue, key: string, lookUp = answered) {
-  let isFor = values.getItem(key);
-  values.removeItem(key);
-  const pending = () => {
-    isFor = null;
-    return lookUp();
-  };
-  /** What it takes belongs to `account`, if one is given: what another one left goes to `drop`. */
+export function systemCamera(values: KeyValue) {
+  const [isFor, ...before] = values.getItem(CAMERA_FOR)?.split("\n") ?? [];
+  values.removeItem(CAMERA_FOR);
+  let found =
+    isFor === undefined ? undefined : pickerFiles().find(({ name }) => !before.includes(name));
+  /** What another account than `account` left is deleted. */
   const cameraOf = <Taken>(
-    options: (use: CameraUse | null) => ImagePickerOptions,
+    account: string,
+    mediaTypes: "images" | "videos",
     takenOf: (asset: Shown) => Taken,
-    account = "",
-    drop?: (left: Taken) => void,
+    options?: (use: CameraUse | null) => ImagePickerOptions,
   ): Camera<Taken> => {
-    if (isFor !== null && !isFor.endsWith(` ${account}`)) {
-      void pending().then((asset) => asset !== null && drop?.(takenOf(asset)));
+    if (found !== undefined && isFor?.endsWith(` ${account}`) !== true) {
+      discard(found);
+      found = undefined;
     }
     return {
       isSystem: true,
       asks: async () => !(await getCameraPermissionsAsync()).granted,
       open: async (use) => {
         if (!(await requestCameraPermissionsAsync()).granted) return { kind: "refused" };
-        if (use !== null) values.setItem(key, `${use} ${account}`);
+        if (use !== null) {
+          const names = pickerFiles().map(({ name }) => name);
+          values.setItem(CAMERA_FOR, [`${mediaTypes} ${use} ${account}`, ...names].join("\n"));
+        }
         try {
-          const [asset] = (await launchCameraAsync(options(use))).assets ?? [];
+          const shot = await launchCameraAsync({ mediaTypes: [mediaTypes], ...options?.(use) });
+          const [asset] = shot.assets ?? [];
           return asset === undefined
             ? { kind: "closed" }
             : { kind: "taken", taken: takenOf(asset) };
@@ -204,24 +197,27 @@ export function systemCamera(values: KeyValue, key: string, lookUp = answered) {
           // A simulator has no camera, and some tablets have none.
           return { kind: "none" };
         } finally {
-          values.removeItem(key);
+          values.removeItem(CAMERA_FOR);
         }
       },
       left: async (use) => {
-        if (isFor !== `${use} ${account}`) return null;
-        const asset = await pending();
-        return asset === null ? null : takenOf(asset);
+        if (isFor !== `${mediaTypes} ${use} ${account}`) return null;
+        const file = found;
+        found = undefined;
+        // Of a camera that took nothing, an empty file is left.
+        if (file === undefined || file.size === 0) return null;
+        return takenOf({ uri: file.uri, width: 0, height: 0 });
       },
     };
   };
-  return { cameraOf, mayHold: isFor !== null };
+  return { cameraOf, mayHold: isFor !== undefined };
 }
 
 /** The camera for photos, which come as files in the cache folder, like picked ones. */
-export function nativeCamera(values: KeyValue): { camera: Camera; mayHoldPhoto: boolean } {
-  const { cameraOf, mayHold } = systemCamera(values, "whitespace.cameraFor");
-  return { camera: cameraOf(() => ({ mediaTypes: ["images"] }), shotOf), mayHoldPhoto: mayHold };
-}
+export const photoCamera = (
+  { cameraOf }: ReturnType<typeof systemCamera>,
+  account: string,
+): Camera => cameraOf(account, "images", shotOf);
 
 /**
  * The most pixels a photo is decoded to: 56 MB in memory. A photo of 48 or

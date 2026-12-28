@@ -710,7 +710,7 @@ export type MediaStoryOutcome =
 /** Picking photos and writing the copies a post or a story publishes, on a platform that can. */
 export type PhotoKit = {
   /** The camera, where the platform gives the app one. */
-  readonly camera?: Camera;
+  readonly camera?: Camera | undefined;
   /** The platform's picker, for one file with `multiple` false: the files chosen, in their order, or none. */
   pick(multiple?: boolean): Promise<readonly PickedPhoto[]>;
   /** The copy of a picked file in the frame `aspect`, or in the nearest one, its longer side at most `longSide` (`preparePhoto`). */
@@ -4655,7 +4655,7 @@ export class SessionController {
         env.encodePhoto !== undefined && {
           photos: {
             ...photoKit(env.pickPhotos, env.encodePhoto, (bytes) => crypto.contentIdText(bytes)),
-            ...(env.camera !== undefined && { camera: env.camera }),
+            camera: env.camera?.(account),
           },
         }),
       ...(env.recordings !== undefined && { recordings: env.recordings(crypto, account) }),
