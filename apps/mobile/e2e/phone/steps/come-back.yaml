@@ -1,0 +1,13 @@
+# The person opens an app that Android ended behind others.
+appId: ink.wolves.whitespace
+---
+- launchApp:
+    stopApp: false
+    permissions:
+      all: unset
+- extendedWaitUntil:
+    visible:
+      id: tab-create
+    timeout: 60000
+- tapOn:
+    id: tab-create

@@ -115,6 +115,46 @@ it.each<[string, PublishStep, "no" | "maybe"]>([
   },
 );
 
+describe("while the person writes", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+  const rest = () => jest.advanceTimersByTime(60_000);
+
+  it("keeps the text once they rest, so that a crash takes little", () => {
+    const first = start();
+    first.draft.setText("A");
+    first.draft.setText("A post");
+    first.storyDraft.setText("A");
+    first.storyDraft.setText("A story");
+    rest();
+    const next = start(first.storage);
+    expect(next.draft.getSnapshot().text).toBe("A post");
+    expect(next.storyDraft.getSnapshot().text).toBe("A story");
+  });
+
+  it.each([
+    ["was published", ({ draft }: ReturnType<typeof start>) => draft.publish("en")],
+    ["was deleted", ({ draft }: ReturnType<typeof start>) => draft.setText("")],
+  ])("brings back nothing of a post that %s", async (_, go) => {
+    const first = start();
+    first.draft.setText("A");
+    first.draft.setText("A post");
+    await go(first);
+    rest();
+    expect(start(first.storage).kept.read("post").text).toBe("");
+  });
+
+  it("writes no more once the session ended", () => {
+    const first = start();
+    first.draft.setText("A");
+    first.draft.setText("A post");
+    endStores(first.memory.api);
+    first.storage.removeItem("whitespace.unsentWords");
+    rest();
+    expect(first.storage.getItem("whitespace.unsentWords")).toBeNull();
+  });
+});
+
 it("keeps nothing of a post and a story that went out behind other apps", async () => {
   const first = start();
   first.draft.setText("A post");

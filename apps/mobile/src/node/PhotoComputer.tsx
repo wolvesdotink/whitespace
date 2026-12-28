@@ -6,6 +6,7 @@ import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { SecretKeyboard } from "../components/SecretKeyboard";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { CopyButton } from "../organisations/CopyButton";
@@ -308,22 +309,24 @@ function Connect({
       <Text>{intl.formatMessage({ id: "computer.stepParts" })}</Text>
       <Value what="computer.hubKey" value={keyId} />
       <Value what="computer.account" value={account} />
-      <TextField
-        testID="connect-code"
-        label={intl.formatMessage({ id: "computer.code" })}
-        hint={intl.formatMessage({ id: "computer.codeHint" })}
-        value={text}
-        onChangeText={setText}
-        multiline
-        rows={3}
-        autoCapitalize="none"
-        autoComplete="off"
-        autoCorrect={false}
-        spellCheck={false}
-        {...(fault !== null && {
-          error: intl.formatMessage({ id: messageOf({ kind: "node", code: fault }).id }),
-        })}
-      />
+      <SecretKeyboard>
+        <TextField
+          testID="connect-code"
+          label={intl.formatMessage({ id: "computer.code" })}
+          hint={intl.formatMessage({ id: "computer.codeHint" })}
+          value={text}
+          onChangeText={setText}
+          multiline
+          rows={3}
+          autoCapitalize="none"
+          autoComplete="off"
+          autoCorrect={false}
+          spellCheck={false}
+          {...(fault !== null && {
+            error: intl.formatMessage({ id: messageOf({ kind: "node", code: fault }).id }),
+          })}
+        />
+      </SecretKeyboard>
       {code !== null && fault === null && (
         <>
           <View testID="connect-names" aria-live="polite">
