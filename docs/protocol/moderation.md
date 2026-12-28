@@ -847,8 +847,15 @@ The route also answers the refusals of section 4 of [staff requests](staff.md); 
   "appeals": {"total": 40, "kinds": {"comment": 40}, "median_seconds": null},
   "appeal_decisions": {"total": 40, "kinds": {"stands": 30, "reversed": 10}, "median_seconds": 21600},
   "reviewer": {"total": 9120, "kinds": {"published": 9000, "rephrase_mockery": 100, "held_threat": 20}, "median_seconds": null},
+  "orders": {"total": 2, "kinds": {}, "median_seconds": null},
+  "order_countries": {"total": 2, "kinds": {}, "median_seconds": null},
+  "order_effects": {"total": 6, "kinds": {"removed": 5, "not_removed_unclear": 1}, "median_seconds": 2400},
+  "order_answers": {"total": 2, "kinds": {}, "median_seconds": null},
+  "orders_ended": {"total": 0, "kinds": {}, "median_seconds": null},
+  "content_back": {"total": 0, "kinds": {}, "median_seconds": null},
+  "crime_reports": {"total": 1, "kinds": {}, "median_seconds": null},
   "reviewer_counted_from": "2027-01-01",
-  "not_counted": ["authority_orders", "media_checks", "trusted_flaggers",
+  "not_counted": ["media_checks", "trusted_flaggers",
                   "out_of_court_disputes", "monthly_users", "automation_accuracy"]}}]}
 ```
 
@@ -865,10 +872,19 @@ A year is a UTC year, and each thing counts once, in the year it happened. A rem
 | `appeals` | Appeals received about comments that the review did not publish | `comment` |
 | `appeal_decisions` | Appeals decided by a moderator | `stands`, `reversed` |
 | `reviewer` | Verdicts of the reviewer on comments, which no person made, from `reviewer_counted_from` on. An `unreviewable` comment got none and counts in none | `published`, `rephrase_` or `held_` with the reason |
+| `orders` | Orders of authorities (sections 2.1 and 2.2), but none that no authority sent | `terrorist`, `content_` with the category, `information` |
+| `order_countries` | The same orders | The country of the authority, two capital letters |
+| `order_effects` | What became of each piece of content that an order names, once its case is decided, and of each order for information. What a reporter's complaint removes later is no effect of the order | `removed`, `removed_before`, `not_removed_` with the reason, or `gone` also for what nobody was shown; `given`, `nothing_to_give` |
+| `order_answers` | Orders whose authority has the answer | As in `orders` |
+| `orders_ended` | Orders that no longer hold | `withdrawn`, `violation_found` |
+| `content_back` | Removals that fell with such an order, but none of content that its author had deleted before | None |
+| `crime_reports` | Cases that moderators reported to the police, in the year of the first note, or later in that in which the silence ends that an order had put on the case by then | None |
 
-The removal or the warning that a reporter's reversed complaint brings counts as `reporter_reversed`, and not in `decisions`, unless it decides a case with reports of its own. `median_seconds` is the middle time from the first report, the complaint or the appeal to the decision, and null for what is received. The share of `reversed` in `appeal_decisions` is one indicator of the reviewer's accuracy: it does not see the comments nobody appealed. `not_counted` names some of what a report also asks for and the hub does not count, and says nothing of whether it happened. The categories of illegal content removed and the action taken on each notice are missing too.
+An order against content counts in the year in which a moderator entered it. One that forbids to tell of it counts in the year in which that ends, and so does all that became of it until then, also a report of its case to the police: a small number could tell an author otherwise what the authority forbids. A page that shows the numbers SHOULD say this every year, also when there was none. An order for information counts in the year of its answer, whether or not the person was told. In `order_effects` the median is the time from the receipt of an order to the removal or to the answer that gave something, and in `order_answers` that to the answer. The totals of these seven tallies are null in a year published before the hub counted them.
 
-The published numbers leave out a total from 1 to 4 with its kinds and its median. A tally of which any kind counts from 1 to 4 shows its total without any kind. The published median is rounded up to whole hours.
+The removal or the warning that a reporter's reversed complaint brings counts as `reporter_reversed`, and not in `decisions`, unless it decides a case with reports of its own. `median_seconds` is the middle time from the first report, the complaint or the appeal to the decision, and null for what is received. The share of `reversed` in `appeal_decisions` is one indicator of the reviewer's accuracy: it does not see the comments nobody appealed. `not_counted` names some of what a report also asks for and the hub does not count, `authority_orders` only in a year published before it did, and says nothing of whether it happened. The categories of illegal content removed and the action taken on each notice are missing too.
+
+The published numbers leave out a total from 1 to 4 with its kinds and its median. A tally of which any kind counts from 1 to 4 shows its total without any kind. The published median is rounded up to whole hours. The seven tallies about orders and the police show every total, also a small one and zero, since the law asks for the number and it names nobody. Below 5 they leave out the kinds and the median. That median is rounded up to whole minutes.
 
 `GET /moderation/transparency/{year}`, a staff request with `read_staff_log`, answers any counted year, also the running one: `exact`, every number as it is now; `public`, what everybody reads once the year is published or since; `published_at` or null.
 

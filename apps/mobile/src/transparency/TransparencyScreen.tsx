@@ -1,4 +1,4 @@
-import { type components, kindsOf, roundedTime } from "@whitespace/api-client";
+import { type components, countryName, kindsOf, roundedTime } from "@whitespace/api-client";
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useState } from "react";
 import { useIntl } from "react-intl";
@@ -17,7 +17,17 @@ const PARTS = [
   ["decisions", ["decisions", "known_images", "measures"]],
   ["complaints", ["complaints", "complaint_decisions"]],
   ["reviewer", ["reviewer", "appeals", "appeal_decisions"]],
+  [
+    "orders",
+    [
+      ...(["orders", "order_countries", "order_effects", "order_answers"] as const),
+      ...(["orders_ended", "content_back", "crime_reports"] as const),
+    ],
+  ],
 ] as const;
+
+/** The tallies that show a small total too, with neither its kinds nor its time. */
+const OF_ORDERS: readonly string[] = PARTS[4][1];
 
 type Told = (typeof PARTS)[number][1][number];
 
@@ -93,19 +103,24 @@ function Numbers({ year, numbers, published_at }: Year) {
         </Text>
         <Text tone="muted">{intl.formatMessage({ id: "transparency.small" })}</Text>
       </View>
-      {PARTS.map(([part, tallies]) => (
-        <Panel key={part} gap="lg" testID={`transparency-${part}`}>
-          <Text variant="title" level={3}>
-            {intl.formatMessage({ id: `transparency.part.${part}` })}
-          </Text>
-          <Text tone="muted">{intl.formatMessage({ id: `transparency.about.${part}` })}</Text>
-          {tallies.map((told) => {
-            const { [told]: tally } = numbers;
-            const since = late && told === "reviewer" ? from : null;
-            return tally && <Tally key={told} told={told} tally={tally} from={since} />;
-          })}
-        </Panel>
-      ))}
+      {PARTS.filter(([part]) => part !== "orders" || numbers.orders?.total != null).map(
+        ([part, tallies]) => (
+          <Panel key={part} gap="lg" testID={`transparency-${part}`}>
+            <Text variant="title" level={3}>
+              {intl.formatMessage({ id: `transparency.part.${part}` })}
+            </Text>
+            <Text tone="muted">{intl.formatMessage({ id: `transparency.about.${part}` })}</Text>
+            {tallies.map((told) => {
+              const { [told]: tally } = numbers;
+              // Their total is that of the orders. Without a country it says nothing.
+              if (told === "order_countries" && kindsOf(tally?.kinds ?? {}).length === 0)
+                return null;
+              const since = late && told === "reviewer" ? from : null;
+              return tally && <Tally key={told} told={told} tally={tally} from={since} />;
+            })}
+          </Panel>
+        ),
+      )}
       <Panel gap="lg">
         <Text variant="title" level={3}>
           {intl.formatMessage({ id: "transparency.notCounted" })}
@@ -143,7 +158,11 @@ function Tally({
   if (from !== null) words.push(intl.formatMessage({ id: "transparency.from" }, { from }));
   if (median != null)
     words.push(intl.formatMessage({ id: "transparency.half" }, { told, ...roundedTime(median) }));
-  if (number > 0 && kinds.length === 0) {
+  if (OF_ORDERS.includes(told)) {
+    // The hub shows a small number of these, and says no more of it then.
+    if (number > 0 && kinds.length === 0 && told !== "content_back" && told !== "crime_reports")
+      words.push(intl.formatMessage({ id: "transparency.fewOrders" }));
+  } else if (number > 0 && kinds.length === 0) {
     words.push(intl.formatMessage({ id: "transparency.leftOut" }, { told }));
   } else if (number > 0 && (told === "complaint_decisions" || told === "appeal_decisions")) {
     // The hub shows every kind or none, so whoever adds them up learns nothing more.
@@ -161,7 +180,10 @@ function Tally({
             const word = isCategory(what)
               ? intl.formatMessage({ id: CATEGORIES[what] })
               : intl.formatMessage({ id: "transparency.reason" }, { reason: what });
-            const name = intl.formatMessage({ id: "transparency.kind" }, { kind, what: word });
+            const name =
+              told === "order_countries"
+                ? countryName(id, intl.locale)
+                : intl.formatMessage({ id: "transparency.kind" }, { kind, what: word });
             return <Row key={id} name={name} amount={intl.formatNumber(number)} />;
           })}
         </View>

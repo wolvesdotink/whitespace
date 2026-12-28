@@ -1,7 +1,7 @@
 // The Transparency section, for `read_staff_log`: a year as the hub counts it now, beside
 // what everybody reads of it, and for an owner the step that publishes it for good.
 
-import { type components, kindsOf, roundedTime } from "@whitespace/api-client";
+import { type components, countryName, kindsOf, roundedTime } from "@whitespace/api-client";
 import type { StaffClient } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { Notice, Panel, PillButton, Text, TextField, useTheme, webElement } from "@whitespace/ui";
@@ -20,7 +20,12 @@ type Draft = components["schemas"]["TransparencyDraft"];
 type Counted = components["schemas"]["Tally"];
 
 const REPORTED = ["reports", "decisions", "measures", "complaints", "complaint_decisions"] as const;
-const TALLIES = [...REPORTED, "known_images", "appeals", "appeal_decisions", "reviewer"] as const;
+const ORDERED = ["orders", "order_countries", "order_effects", "order_answers"] as const;
+const ENDED = ["orders_ended", "content_back", "crime_reports"] as const;
+const DECIDED = [...REPORTED, "known_images", "appeals", "appeal_decisions", "reviewer"] as const;
+const TALLIES = [...DECIDED, ...ORDERED, ...ENDED] as const;
+/** The public ones have no total only where the year was published before the hub counted orders. */
+const OF_ORDERS: readonly string[] = [...ORDERED, ...ENDED];
 
 const WORDS = {
   submit: "transparency.publish",
@@ -183,19 +188,24 @@ function Tally(props: { name: (typeof TALLIES)[number]; exact: Counted; everybod
     median == null ? null : t("transparency.within", roundedTime(median));
   const leftOut = t("transparency.left_out");
   const hidden = everybody.total !== 0 && Object.keys(everybody.kinds).length === 0;
-  const all = everybody.total == null ? t("transparency.few") : count(everybody.total);
+  const few = t(OF_ORDERS.includes(name) ? "transparency.nothing" : "transparency.few");
+  const all = everybody.total == null ? few : count(everybody.total);
   const lines = [["all", t("transparency.all"), count(exact.total ?? 0), all]];
   const time = half(exact);
   if (time !== null) {
     const shown = half(everybody) ?? (hidden ? leftOut : t("transparency.nothing"));
-    lines.push(["half", t("transparency.half"), time, shown]);
+    lines.push(["half", t("transparency.half", { said: name }), time, shown]);
   }
   for (const { id, kind, what, number } of kindsOf(exact.kinds)) {
     const rule = RULES.find((known) => known === what);
     const word = rule ? t(`category.${rule}`) : t("transparency.reason", { reason: what });
     // A kind that came up only after the year was published counts none there.
     const shown = hidden ? leftOut : count(everybody.kinds[id] ?? 0);
-    lines.push([id, t("transparency.kind", { kind, what: word }), count(number), shown]);
+    const label =
+      name === "order_countries"
+        ? countryName(id, intl.locale)
+        : t("transparency.kind", { kind, what: word });
+    lines.push([id, label, count(number), shown]);
   }
   const title = t(`transparency.tally.${name}`);
   return (
