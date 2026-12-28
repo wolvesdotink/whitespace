@@ -2,7 +2,7 @@ import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton } from "@whitespace/ui";
 import { useState } from "react";
 import { useIntl } from "react-intl";
-import { useUnloadGuard } from "../compose/UnloadGuard";
+import { useFormGuard } from "../compose/UnloadGuard";
 import { useConfirmation } from "../onboarding/Confirm";
 import { LinksField, linesOf, linksFrom } from "../page/links";
 import type { Outcome } from "../session/controller";
@@ -45,7 +45,7 @@ export function WordsPanel<P extends Words>({
   const [replaced, setReplaced] = useState<Words>(page);
   const links = useRefusedField(change, LINKS_REFUSALS);
   const before = typedOf(replaced);
-  useUnloadGuard(
+  useFormGuard(
     editing &&
       (typed.name !== before.name ||
         typed.description !== before.description ||

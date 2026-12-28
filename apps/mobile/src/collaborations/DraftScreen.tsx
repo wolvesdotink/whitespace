@@ -14,7 +14,7 @@ import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { languageName } from "../compose/rules";
-import { useUnloadGuard } from "../compose/UnloadGuard";
+import { useFormGuard } from "../compose/UnloadGuard";
 import { isolate } from "../i18n/isolate";
 import type { PostImage } from "../images/read";
 import { FormButtons } from "../members/form";
@@ -364,7 +364,7 @@ function Answer({
   );
   const isShown = photos.state === "shown" && naming.isRead;
   const side = api.collaborations.of(organisation);
-  useUnloadGuard(writing && note !== "");
+  useFormGuard(writing && note !== "");
   const most = intl.formatMessage({ id: "collaborations.write.tooLong" }, { most: LIMITS.note });
   if (writing)
     return (

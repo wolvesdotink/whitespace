@@ -1,6 +1,6 @@
 import { Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import { useIntl } from "react-intl";
-import { useUnloadGuard } from "../compose/UnloadGuard";
+import { useFormGuard } from "../compose/UnloadGuard";
 import { FormButtons, Warning } from "../members/form";
 import { type Change, ChangeNotice, useChange, useEntered } from "../members/useChange";
 import { useConfirmation } from "../onboarding/Confirm";
@@ -77,7 +77,7 @@ function NoticeForm({
   const intl = useIntl();
   const [typed, setTyped] = useEntered(change, notice);
   const changed = typed !== notice;
-  useUnloadGuard(changed);
+  useFormGuard(changed);
   const problem = change.failed?.problem;
   const refused = problem?.kind === "field" ? messageOf(problem) : null;
   return (

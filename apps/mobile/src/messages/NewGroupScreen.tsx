@@ -6,7 +6,7 @@ import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
 import { groupNameRoomOf } from "../compose/rules";
-import { useUnloadGuard } from "../compose/UnloadGuard";
+import { useFormGuard } from "../compose/UnloadGuard";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { BylineView } from "../page/Timeline";
 import { bylineOf } from "../people/PeopleList";
@@ -37,7 +37,7 @@ export function NewGroupScreen({ api }: { api: AccountApi }) {
   const [failure, setFailure] = useState<GroupFailure | null>(null);
   const [started, setStarted] = useState<string | null>(null);
   const people = useRef<FocusTarget>(null);
-  useUnloadGuard(started === null && (chosen.size > 0 || name.trim() !== ""));
+  useFormGuard(started === null && (chosen.size > 0 || name.trim() !== ""));
   // The answer can come after the person went back or on to another page. The
   // group then opens in place of this page alone, once it shows again.
   const focused = useIsFocused();

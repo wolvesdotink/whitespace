@@ -8,7 +8,7 @@ import { Choices } from "../components/Choices";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COMPLAINT_MAX, complaintRoomOf } from "../compose/rules";
-import { useUnloadGuard } from "../compose/UnloadGuard";
+import { useFormGuard } from "../compose/UnloadGuard";
 import { CopyButton } from "../organisations/CopyButton";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
@@ -77,7 +77,7 @@ export function ReportScreen({
   const first = begins === undefined ? "" : `${intl.formatMessage({ id: begins })} `;
   const [draft, setDraft] = useState<ReportDraft>({ ...EMPTY_DRAFT, explanation: first });
   const reasons = draft.explanation === first ? "" : draft.explanation;
-  useUnloadGuard([reasons, draft.name, draft.email].some((typed) => typed.trim() !== ""));
+  useFormGuard([reasons, draft.name, draft.email].some((typed) => typed.trim() !== ""));
   const [form, setForm] = useState<ReportForm>({ kind: "open", problem: null });
   const [lost, setLost] = useState(false);
   const views = useRef<Partial<Record<Landing, FocusTarget | null>>>({});

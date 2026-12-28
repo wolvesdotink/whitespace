@@ -1,5 +1,7 @@
-import { useEffect } from "react";
-import { Platform } from "react-native";
+import { usePreventRemove } from "expo-router";
+import { useEffect, useState } from "react";
+import { useIntl } from "react-intl";
+import { Alert, Platform } from "react-native";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { unfinished } from "../state/draft";
@@ -19,6 +21,55 @@ export function useUnloadGuard(ask: boolean): void {
     window.addEventListener("beforeunload", confirm);
     return () => window.removeEventListener("beforeunload", confirm);
   }, [ask]);
+}
+
+/** The way back that the person was last asked about, and what holds the page: each form on it. */
+let asked: { readonly action: unknown; readonly holds: (() => void)[] } | null = null;
+
+/**
+ * `useUnloadGuard` for a form that ends with its page: while `ask` holds, a phone
+ * also asks before it goes back, in the words of the app and the platform's own
+ * dialog. That is every way off the page: the button on the screen, the swipe of
+ * an iPhone, and the button or gesture of Android.
+ *
+ * Returns what lets the page go without the question. Call it once what the
+ * person entered was sent, before the page leaves.
+ */
+export function useFormGuard(ask: boolean): () => void {
+  useUnloadGuard(ask);
+  const intl = useIntl();
+  const [left, setLeft] = useState(false);
+  const release = usePreventRemove(
+    Platform.OS !== "web" && ask && !left,
+    ({ data: { action }, repeat }) => {
+      // Another form of the page asks already.
+      if (asked?.action === action) return void asked.holds.push(letGo);
+      const holds = [letGo];
+      asked = { action, holds };
+      const leave = () => {
+        for (const hold of holds) hold();
+        repeat();
+      };
+      Alert.alert(
+        intl.formatMessage({ id: "form.leave.title" }),
+        intl.formatMessage({ id: "form.leave.body" }),
+        [
+          { text: intl.formatMessage({ id: "form.leave.stay" }), style: "cancel" },
+          {
+            text: intl.formatMessage({ id: "form.leave.confirm" }),
+            style: "destructive",
+            onPress: leave,
+          },
+        ],
+        { cancelable: true },
+      );
+    },
+  );
+  const letGo = () => {
+    setLeft(true);
+    release();
+  };
+  return letGo;
 }
 
 /**

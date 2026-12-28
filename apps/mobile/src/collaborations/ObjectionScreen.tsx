@@ -3,7 +3,7 @@ import { useCallback, useRef } from "react";
 import { useIntl } from "react-intl";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { useUnloadGuard } from "../compose/UnloadGuard";
+import { useFormGuard } from "../compose/UnloadGuard";
 import { isolate } from "../i18n/isolate";
 import { FormButtons } from "../members/form";
 import { ChangeNotice, useChange, useEntered } from "../members/useChange";
@@ -61,7 +61,7 @@ export function ObjectionScreen({ api, request, part: key, organisation }: Props
   const change = useChange(again);
   const [text, setText] = useEntered(change, "");
   const { confirming, ask, cancel, trigger } = useConfirmation(change.failed);
-  useUnloadGuard(text !== "");
+  const letGo = useFormGuard(text !== "");
   // What the person wrote stays on the page also if the hub refuses it, or cannot be read again.
   const last = useRef<PartsShown>(null);
   if (answer?.ok) last.current = answer.value;
@@ -121,6 +121,7 @@ export function ObjectionScreen({ api, request, part: key, organisation }: Props
         storesFor(api).announcer.say(
           isAnswer ? "collaborations.objection.answerSaid" : "collaborations.objection.objectSaid",
         );
+        letGo();
         leave();
       },
     );

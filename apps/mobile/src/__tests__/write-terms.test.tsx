@@ -3,12 +3,15 @@
 
 import type { CollaborationTerms, TermsPart, TermsRead, TermsVersion } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { router } from "expo-router";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { Alert } from "react-native";
 import type { TermsInput } from "../collaborations/api";
 import { RequestsScreen } from "../collaborations/RequestsScreen";
 import { TermsScreen } from "../collaborations/TermsScreen";
 import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
+import { systemBack } from "../testing/systemBack";
 
 const en = MESSAGES.en;
 const MIRA = "b".repeat(32);
@@ -116,8 +119,10 @@ afterEach(() => jest.restoreAllMocks());
 
 async function open(memory: ReturnType<typeof hub>, button = en["collaborations.write.new"]) {
   await renderScreens(memory.api, {
-    index: () => <TermsScreen api={memory.api} request={REQUEST} />,
+    index: () => null,
+    account: () => <TermsScreen api={memory.api} request={REQUEST} />,
   });
+  await act(() => router.push("/account"));
   await press(button);
 }
 
@@ -283,11 +288,16 @@ it("sends the same again after a lost answer, and offers nothing else until some
   await waitFor(() => expect(screen.queryByTestId("terms-form")).toBeNull());
 });
 
-it("keeps the draft on the way back, and drops it on cancel", async () => {
+it("keeps the draft on the way back, asks before the page goes with it, and drops it on cancel", async () => {
+  const back = systemBack();
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
   await open(hub([version()]));
   await enter("terms-title", "My title");
-  await press(en["common.back"]);
+  await back.swipe();
   expect(screen.queryByTestId("terms-form")).toBeNull();
+  expect(alert).not.toHaveBeenCalled();
+  await back.swipe();
+  expect(alert).toHaveBeenCalledTimes(1);
   await press(en["collaborations.write.new"]);
   expect(screen.getByTestId("terms-title")).toHaveDisplayValue("My title");
   await press(en["common.cancel"]);
