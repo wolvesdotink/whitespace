@@ -80,26 +80,23 @@ export async function buildExport({
   try {
     if (!existsSync(join(dir, "index.html"))) {
       rmSync(dir, { recursive: true, force: true });
-      await run(
-        join(appDir, "node_modules", ".bin", "expo"),
-        ["export", "--platform", "web", "--output-dir", dir],
-        {
-          ...process.env,
-          EXPO_PUBLIC_HUB_URL: hubUrl,
-          EXPO_PUBLIC_HUB_ROOT_KEY: rootKey,
-          ...offers,
-          EXPO_PUBLIC_VERSION: "of this test",
-          EXPO_NO_TELEMETRY: "1",
-          CI: "1",
-        },
-      );
+      await exportWeb(dir, {
+        EXPO_PUBLIC_HUB_URL: hubUrl,
+        EXPO_PUBLIC_HUB_ROOT_KEY: rootKey,
+        ...offers,
+        EXPO_PUBLIC_VERSION: "of this test",
+      });
     }
   } finally {
     release();
   }
-  const scripts = join(dir, "_expo", "static", "js", "web");
-  const files = readdirSync(scripts).filter((name) => name.endsWith(".js"));
-  const texts = files.map((name) => ({ name, text: readFileSync(join(scripts, name), "utf8") }));
+  const texts = scriptsOf(dir);
+  if (holdsFixtures(dir)) {
+    throw new Error(
+      `The export in ${dir} holds the made-up accounts of the tests. ` +
+        "A screen of the app imports from src/testing, e2e or the fixtures of packages/ui.",
+    );
+  }
   if (!texts.some(({ text }) => text.includes(rootKey))) {
     throw new Error(
       `The export in ${dir} does not hold the hub's root key, so Metro used a stale cache. ` +
@@ -112,7 +109,7 @@ export async function buildExport({
   const messenger = modules.filter((module) => !core.includes(module));
   if (core.length !== 1 || messenger.length !== 1 || !core[0] || !messenger[0]) {
     throw new Error(
-      `Expected one chunk with the client core and one with the messenger in ${scripts}, ` +
+      `Expected one chunk with the client core and one with the messenger in ${dir}, ` +
         `found ${core.length} and ${messenger.length}. ` +
         "If the core moved, update CORE_FUNCTION in e2e/harness/export.ts.",
     );
@@ -121,9 +118,34 @@ export async function buildExport({
   return { dir, coreChunk: path(core[0]), messengerChunk: path(messenger[0]) };
 }
 
-function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<void> {
+const SCRIPTS = join("_expo", "static", "js", "web");
+
+function scriptsOf(dir: string): { readonly name: string; readonly text: string }[] {
+  const names = readdirSync(join(dir, SCRIPTS)).filter((name) => name.endsWith(".js"));
+  return names.map((name) => ({ name, text: readFileSync(join(dir, SCRIPTS, name), "utf8") }));
+}
+
+/**
+ * Whether the build in `dir` holds the content of the tests, by the name that
+ * the fixtures of the app and those of `packages/ui` share. The build of the
+ * picture comparison does; one that ships must not.
+ */
+export function holdsFixtures(dir: string): boolean {
+  return scriptsOf(dir).some(({ text }) => text.includes("Quellenberg-Wintersonne"));
+}
+
+/** Runs `expo export` for the web into `dir`, with `settings` in its environment. */
+export function exportWeb(dir: string, settings: Record<string, string>): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd: appDir, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(
+      join(appDir, "node_modules", ".bin", "expo"),
+      ["export", "--platform", "web", "--output-dir", dir],
+      {
+        cwd: appDir,
+        env: { ...process.env, ...settings, EXPO_NO_TELEMETRY: "1", CI: "1" },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
     let log = "";
     const keep = (chunk: Buffer) => {
       log = (log + chunk.toString()).slice(-8000);
