@@ -439,8 +439,11 @@ impl Hub<'_> {
                         code: Code::StorageFull | Code::NodeFull,
                         ..
                     }) => {}
-                    Ok(())
-                    | Err(Failure::Refused {
+                    Ok(()) => {
+                        end_all_made(self.pool, account, id).await?;
+                        continue;
+                    }
+                    Err(Failure::Refused {
                         code: Code::ManifestNotFound | Code::Delisted,
                         ..
                     }) => continue,
@@ -457,7 +460,9 @@ impl Hub<'_> {
                 .attach(signer, manifest_id, &id, objects, Attach::First)
                 .await
             {
-                Ok(()) => {}
+                // A video still gets its smaller versions, and they end it.
+                Ok(()) if media_type == MediaType::Mp4 => {}
+                Ok(()) => end_all_made(self.pool, account, id).await?,
                 Err(Failure::Refused {
                     code: Code::ObjectsMissing,
                     ..

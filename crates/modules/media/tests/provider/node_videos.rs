@@ -49,9 +49,14 @@ impl World {
         id
     }
 
-    /// Registers a manifest of the video `bytes` at the node at `at`.
+    /// Uploads the video `bytes`, and registers a manifest of it at the node.
     async fn video_on_node(&self, creator: &Creator, bytes: &[u8], at: u64) -> Vec<u8> {
         self.scanned(creator, bytes).await;
+        self.post_on_node(creator, bytes, at).await
+    }
+
+    /// Registers a manifest of the video `bytes` at the node at `at`.
+    async fn post_on_node(&self, creator: &Creator, bytes: &[u8], at: u64) -> Vec<u8> {
         let envelope = creator.manifest_with(&[there(bytes, MediaType::Mp4)], at, None);
         let id = ContentId::of(&envelope);
         self.site.post_naming(&envelope, &id).await;
@@ -62,6 +67,22 @@ impl World {
 
     fn at_node(&self, id: ContentId) -> bool {
         self.site.storage.state().objects.contains_key(&id)
+    }
+
+    /// Whether the hub's own storage serves anything that was made of a video or
+    /// a sound.
+    async fn derived_is_served(&self) -> bool {
+        let made = "SELECT content_id FROM media.derived_objects";
+        let made: Vec<Vec<u8>> = sqlx::query_scalar(made)
+            .fetch_all(&self.pool)
+            .await
+            .unwrap();
+        for id in made {
+            if self.served(ContentId::from_bytes(&id).unwrap()).await {
+                return true;
+            }
+        }
+        false
     }
 
     /// How many uploads the node took since the last call.
@@ -117,6 +138,9 @@ async fn a_video_and_a_sound_go_to_the_node_through_the_hub(pool: PgPool) {
         for object in derived.unwrap().contents().objects() {
             let until = world.site.storage.retain_until(object.id());
             assert_eq!(until, Some(START + TERM));
+            // Smaller versions still come from the video. The pieces of the
+            // sound are for moderators alone.
+            assert_eq!(world.served(object.id()).await, n == 0);
             sizes.push(usize::try_from(object.size()).unwrap());
         }
     }
@@ -138,16 +162,65 @@ async fn a_video_and_a_sound_go_to_the_node_through_the_hub(pool: PgPool) {
     let wren = world.site.creator(account(2), 2).await;
     world.connect_node(&wren).await;
     world.pass(HOLD_ENDS).await;
-    // The preview of the photo.
-    assert_eq!(world.stored_files(), 1);
+    // The preview of the photo, and what plays of the others, for moderators.
+    assert_eq!(world.stored_files(), 1 + sizes.len() - 2);
     // Another post with the same video needs no upload. Others do.
     let again = quill.manifest_with(&items[1..2], HOLD_ENDS, None);
     let again = world.site.register(&quill, &again).await;
     again.assert_status(StatusCode::CREATED);
     assert!(world.took().is_empty());
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 0);
+    assert!(!world.derived_is_served().await);
     let theirs = wren.manifest_with(&items[1..2], HOLD_ENDS, None);
     let theirs = world.site.register(&wren, &theirs).await;
     theirs.assert_refused_objects(CONFLICT, "objects_missing", &[ContentId::of(&film)]);
+
+    // Without that copy no video is out on a node.
+    world
+        .sql("UPDATE media.manifest_objects SET for_moderators = false")
+        .await;
+    let later = HOLD_ENDS + 1;
+    world.pass(later).await;
+    assert_eq!(world.stored_files(), 1);
+    let last = quill.manifest_with(&items[1..2], later, None);
+    let last = world.site.register(&quill, &last).await;
+    last.assert_refused_objects(CONFLICT, "scan_pending", &[ContentId::of(&film)]);
+}
+
+/// The hub keeps the smallest version of a video that is on a node, for
+/// moderators alone: after every hold, while the post is out or a case needs it,
+/// and not for the person's account.
+#[sqlx::test(migrations = false)]
+async fn moderators_can_play_the_smallest_version_of_a_video_on_a_node(pool: PgPool) {
+    let (world, service, quill) = connected(pool).await;
+    let envelope = world.video_on_node(&quill, &video("posted"), START).await;
+    let manifest = ContentId::of(&envelope);
+    service.convert(&smaller("posted")).await;
+    let all = world.derived(&quill, &envelope).await;
+    // 1280x720, 854x480, 640x360 and the posted one, and the list of these.
+    let versions: Vec<_> = all
+        .split_inclusive(|object| object.role() == ObjectRole::HlsPlaylist)
+        .collect();
+    let kept = [versions[2], versions[4]].concat();
+
+    world.pass(HOLD_ENDS).await;
+    world.site.need_manifest(&manifest, ManifestUse::Kept).await;
+    world.site.release(quill.account, &manifest).await;
+    world.pass(HOLD_ENDS + 1).await;
+    assert_eq!(world.usage(quill.account).await.stored_bytes, 0);
+    for object in &all {
+        let id = object.id();
+        let read = ws_media::MediaRecords.image_for_case(&world.site.state, manifest, id);
+        let read = read.await.unwrap_or_else(|err| panic!("{err}"));
+        let read = read.map(|bytes| ContentId::of(&bytes));
+        assert_eq!(read, kept.contains(object).then_some(id));
+        assert!(!world.served(id).await);
+    }
+
+    world.site.name_manifest(&manifest, false).await;
+    world.site.release(quill.account, &manifest).await;
+    world.pass(HOLD_ENDS + 2).await;
+    assert_eq!(world.stored_files(), 0);
 }
 
 /// A node that fails publishes nothing, wherever it does, and a later try sends
@@ -287,18 +360,25 @@ async fn a_video_that_is_given_up_leaves_the_hub_at_once(pool: PgPool) {
     }
 }
 
-/// The smaller versions follow the video to the node, and leave the hub then.
+/// The smaller versions follow the video to the node, and leave the hub then,
+/// for everybody who posted it.
 /// One whose node is silent plays as posted, and so does one that waited until
 /// the hub had it no more. What the hub makes late of an upload goes with it.
 #[sqlx::test(migrations = false)]
 async fn the_smaller_versions_of_a_video_go_to_the_node(pool: PgPool) {
     let (world, service, quill) = connected(pool).await;
+    // The upload that was checked is the one of another person.
+    let wren = world.site.creator(account(2), 2).await;
+    world.connect_node(&wren).await;
+    world.scanned(&wren, &video("posted")).await;
     let envelope = world.video_on_node(&quill, &video("posted"), START).await;
     let posted = world.derivation(&envelope).await;
     let held = async || world.usage(quill.account).await.stored_bytes;
     let size = |name| u64::try_from(video(name).len()).unwrap();
     service.convert(&smaller("posted")).await;
     assert_eq!(held().await, size("posted"));
+    world.post_on_node(&wren, &video("posted"), START).await;
+    assert!(!world.derived_is_served().await);
     let all = world.derived(&quill, &envelope).await;
     assert_ne!(world.derivation(&envelope).await, posted);
     for object in &all {
@@ -307,12 +387,16 @@ async fn the_smaller_versions_of_a_video_go_to_the_node(pool: PgPool) {
         assert_eq!(until, Some(START + TERM));
     }
 
+    world.scanned(&wren, &video("large")).await;
     let envelope = world.video_on_node(&quill, &video("large"), START).await;
+    world.set_clock(START + 1).await;
+    world.post_on_node(&wren, &video("large"), START).await;
     let posted = world.derivation(&envelope).await;
     world.site.storage.state().unavailable = true;
     service.convert(&smaller("large")).await;
     assert_eq!(world.derivation(&envelope).await, posted);
     assert_eq!(held().await, size("posted") + size("large"));
+    assert!(!world.derived_is_served().await);
     assert_eq!(world.jobs().await, vec![("done".to_owned(), 1); 2]);
     world.site.storage.state().unavailable = false;
 
@@ -323,7 +407,7 @@ async fn the_smaller_versions_of_a_video_go_to_the_node(pool: PgPool) {
     world.set_clock(START + UPLOAD_HOLD_SECS - 60).await;
     assert!(world.scan().await);
     assert!(held().await > 4 * size("small"));
-    world.set_clock(HOLD_ENDS).await;
+    world.set_clock(HOLD_ENDS + 1).await;
     assert_eq!(held().await, 0);
     assert!(!convert_next_video(&service.state).await.unwrap());
     assert_eq!(world.jobs().await.len(), 2);

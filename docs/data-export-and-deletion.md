@@ -208,7 +208,7 @@ These are not covered yet:
 - A failed background step stops after 20 tries and needs an operator.
 - The hub directory key signs export headers, the same key the directory module loads and checks at start. An export is fenced by the active hub key configuration, like every other use of that key, and answers 503 `hub_key_unusable` when it is not active.
 - When the directory key has more than eight certificates, the export carries the earliest issued and the seven valid longest.
-- The export leaves out the directory's stored answers, and of the account's media records it carries only the manifests, the attachments and backups of private messages and the storage node.
+- The export leaves out the directory's stored answers, and of the account's media records it carries only the manifests, the attachments and backups of private messages and the storage node. It leaves out the previews and the versions for moderators that the hub keeps of files on such a node.
 - The export names the other accounts in each encrypted group. The alternative, the ids of the groups alone, tells the person nothing they can use.
 - The other members of an encrypted group are told that an account in it was deleted, and one of their devices removes it. The alternative, an id that stays in the group until somebody happens to change it, keeps it longer and tells the members nothing.
 - Deletion removes the directory's stored answers about the account and its media records, and the hub's storage provider stops serving the account's objects at once, not after the 300 seconds of clock skew a lease would leave. Only another account's hold keeps such an object.

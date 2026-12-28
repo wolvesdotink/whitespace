@@ -9,7 +9,7 @@ import { Player } from "@whitespace/ui/player";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useText } from "../i18n";
-import { type Frame, readOriginal } from "./images";
+import { type Frame, readReported } from "./images";
 import { AltText, Blurred, FAILURES, type Open } from "./PostImages";
 import { plain } from "./words";
 
@@ -51,6 +51,8 @@ export function PostRecording({
   const [pressed, setPressed] = useState(false);
   const [frame, setFrame] = useState<Frame | null>(null);
   const [clear, setClear] = useState(false);
+  /** The original of which the last read gave a smaller version. */
+  const [smallerOf, setSmallerOf] = useState<string | null>(null);
   const objects = recordings.get(block.recordingOriginal ?? "") ?? "unreachable";
   // Without its picture it still plays, but not without another of its parts.
   const delisted = objects === "removed" || gone.has(block.recordingOriginal ?? "");
@@ -77,10 +79,13 @@ export function PostRecording({
     };
   }, [shown, pictureDelisted, block, open]);
   const read = async (signal: AbortSignal): Promise<RecordingRead> => {
+    setSmallerOf(null);
     if (load === null || typeof objects === "string") {
       return { kind: "failed", failure: typeof objects === "string" ? objects : "unreachable" };
     }
-    return readOriginal(objects, load, signal);
+    const reported = await readReported(objects, load, signal);
+    if (!signal.aborted && reported.smaller) setSmallerOf(block.recordingOriginal);
+    return reported.read;
   };
   const picture = (start?: () => void) => (
     <Blurred on={blurred}>
@@ -155,6 +160,9 @@ export function PostRecording({
             },
           }}
         />
+      )}
+      {shown && smallerOf !== null && smallerOf === block.recordingOriginal && (
+        <Text>{t("case.recording_smaller")}</Text>
       )}
       {block.imageOriginal !== null && (
         <View>

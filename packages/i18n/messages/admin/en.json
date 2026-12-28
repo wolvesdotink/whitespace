@@ -397,6 +397,7 @@
   "case.recording_known": "A list of known pictures knows this one, so it shows grey and blurred. You can press Play once you show it clearly.",
   "case.recording_clear": "Show the picture of {medium, select, video {video} other {sound}} {position} of {count} clearly",
   "case.recording_cover": "Cover {medium, select, video {video} other {sound}} {position} of {count}",
+  "case.recording_smaller": "This is a smaller version that the hub made and keeps, so details are missing. The author put the file itself on a computer they chose. This app never asks that computer, so nobody there learns that you played it.",
   "case.recording_delisted": "The hub took this {medium, select, video {video} other {sound}} off the platform (delisted), so it is neither fetched nor played.",
   "player.start": "Play",
   "player.pause": "Pause",

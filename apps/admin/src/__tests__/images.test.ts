@@ -17,7 +17,7 @@ import {
   openImage,
   openPhoto,
   openPicture,
-  readOriginal,
+  readReported,
 } from "../moderation/images";
 import type { Decision, MessagesShown, StoryShown } from "../moderation/words";
 
@@ -341,7 +341,7 @@ test.each<[string, Parameters<typeof delistedOf>[0], Decision | null, string[]]>
   expect([...delistedOf(read, decided)]).toEqual(expected);
 });
 
-test("of a video with a smaller version, the author's own plays alone", async () => {
+test("of a video with a smaller version, the author's own plays alone if the hub has it", async () => {
   const id = (n: number) => `${n}`.repeat(66);
   const list = (...lines: string[]) => ["#EXTM3U", ...lines].join("\n");
   const version = (width: number) =>
@@ -352,15 +352,25 @@ test("of a video with a smaller version, the author's own plays alone", async ()
     return { contentId: id(n), size: 1, locations: [], playlist: n > 2 };
   });
   const asked: string[] = [];
-  const read = await readOriginal(
-    objects,
-    async ({ contentId }) => {
-      asked.push(contentId);
-      return bytes(new TextEncoder().encode(texts[Number(contentId[0]) - 3]));
-    },
-    new AbortController().signal,
-  );
+  const reported = (own: DownloadResult | null) =>
+    readReported(
+      objects,
+      async ({ contentId }) => {
+        asked.push(contentId);
+        if (own !== null && contentId === id(4)) return own;
+        return bytes(new TextEncoder().encode(texts[Number(contentId[0]) - 3]));
+      },
+      new AbortController().signal,
+    );
+  const { read, smaller } = await reported(null);
   expect(read).toMatchObject({ kind: "ready", versions: [{ width: 32 }] });
   expect(read.kind === "ready" && read.versions).toHaveLength(1);
+  expect(smaller).toBe(false);
   expect(asked).toEqual([id(5), id(4)]);
+
+  const kept = await reported(notServed(attempt("status", 404)));
+  expect(kept).toMatchObject({ read: { kind: "ready", versions: [{ width: 16 }] }, smaller: true });
+  expect(asked.slice(2)).toEqual([id(5), id(4), id(3)]);
+  const away = await reported(notServed(attempt("network")));
+  expect(away).toEqual({ read: { kind: "failed", failure: "unreachable" }, smaller: false });
 });

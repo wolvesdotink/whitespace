@@ -2456,6 +2456,13 @@ pub(crate) async fn end_all_made(
     account: AccountId,
     source: ContentId,
 ) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    let (renewed, _) = leased_here(&mut tx, &account, &[source]).await?;
+    tx.commit().await?;
+    if renewed {
+        // [`end_made`] would keep each of them.
+        return Ok(());
+    }
     let made: Vec<Vec<u8>> =
         sqlx::query_scalar("SELECT content_id FROM media.derived_objects WHERE source = $1")
             .bind(&source.to_bytes()[..])
@@ -2844,7 +2851,8 @@ fn released_before(clock: UnixTime) -> i64 {
 /// finds it no longer live end that. The objects of a story it names until
 /// the stories module released the manifest after the story's end, and at
 /// most [`STORY_RELEASE_SECS`], so that the bytes a case needs outlast the
-/// time between the two. Also the previews the hub keeps ([`previews`]), what
+/// time between the two. The same for what moderators can play of a video at
+/// a storage node. Also the previews the hub keeps ([`previews`]), what
 /// a removal keeps ([`preserved`]), the pictures of pages ([`pictures`]) and
 /// the attachments whose leases it renews ([`attachments`]). A plain read on
 /// `conn`, the provider's own connection.
@@ -2859,7 +2867,7 @@ pub fn renewed_objects<'c>(
         let renewed: Vec<Vec<u8>> = sqlx::query_scalar(concat!(
             "SELECT o.content_id FROM media.manifest_objects o
              JOIN media.leases l USING (manifest_id) JOIN media.manifests m USING (manifest_id)
-             WHERE l.provider_id = $2 AND o.content_id = ANY($1) AND ",
+             WHERE (l.provider_id = $2 OR o.for_moderators) AND o.content_id = ANY($1) AND ",
             still_needed!(),
             " UNION SELECT content_id FROM media.previews WHERE content_id = ANY($1)
               UNION SELECT content_id FROM media.preserved WHERE content_id = ANY($1)

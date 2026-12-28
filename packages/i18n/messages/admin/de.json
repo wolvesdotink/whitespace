@@ -397,6 +397,7 @@
   "case.recording_known": "Eine Liste bekannter Bilder kennt dieses hier. Darum erscheint es grau und unscharf. „Abspielen“ kannst du erst, wenn du es dir deutlich zeigen lässt.",
   "case.recording_clear": "Das Bild von {medium, select, video {Video} other {Ton}} {position} von {count} deutlich zeigen",
   "case.recording_cover": "{medium, select, video {Video} other {Ton}} {position} von {count} verdecken",
+  "case.recording_smaller": "Das ist eine kleinere Fassung, die der Hub erstellt hat und aufbewahrt, deshalb fehlen Einzelheiten. Die Datei selbst hat das verfassende Konto auf einen Computer gelegt, den es gewählt hat. Diese App fragt dort nie an, deshalb erfährt dort niemand, dass du sie abgespielt hast.",
   "case.recording_delisted": "Der Hub hat {medium, select, video {dieses Video} other {diesen Ton}} von der Plattform genommen (delistet), deshalb wird davon nichts geladen und nichts abgespielt.",
   "player.start": "Abspielen",
   "player.pause": "Anhalten",
