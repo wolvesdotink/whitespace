@@ -108,6 +108,7 @@ A receipt for support holds this text as the name of who took the payment. The t
 
 - Who may have an account: people of 16 or older. The app says so before an account is made and does not check it.
 - What a person may not publish, with a reference to the community guidelines.
+- That whoever publishes a video or a sound holds the rights to it: everything in it is their own, or everybody whose music, voice or picture is in it allows them to publish it. The app has the person tick this for each file. The hub does not learn of the tick and stores nothing about it, so only the terms bind the person to it.
 - **How moderation works**, in plain words:
   - A model reviews each comment before anyone else sees it. It judges the manner, never the opinion, and lets a comment pass, sends it back to be rephrased or holds it.
   - The writer of a comment that was held or sent back can ask once for a person to look again. No further complaint follows.
@@ -169,6 +170,7 @@ A receipt for support holds this text as the name of who took the payment. The t
 10. **Is a notice enough when the terms change?** Article 14(2) of the Digital Services Act asks to inform the users of a significant change. The app shows the notice at the next start and does not record who saw or dismissed it. Does a change also need a new consent, a time before it holds, or a record of the notice?
 11. **May the export be silent about a deleted post, comment or story that the hub still keeps for a case?** To the person, the export shows it as deleted, like every other, and leaves out a story that ended and a comment that went with its post. If it showed the content, or said that something is missing, the author would learn that somebody reported them. Is article 15(4) of the GDPR, the rights of others, a sufficient reason, and is it enough that the question before the deletion, the privacy statement and nothing else says that this can happen?
 12. **What follows from collections in Explore?** The operator's staff choose, order and praise posts of others. [Decision 0012](decisions/0012-explore-collections-and-places.md#8-questions-for-the-lawyer) asks whether the operator then answers for these posts as for its own, who must be named, and whether telling the author is enough.
+13. **Is the box for the rights to a video or a sound enough?** The app does not publish the file before the person ticks "Everything in this file is my own, or everybody whose music, voice or picture is in it allows me to publish it", in German "Alles in dieser Datei ist von mir, oder alle, deren Musik, Stimme oder Bild darin vorkommt, erlauben mir, sie zu veröffentlichen". It asks nothing for photos and text, and there is no record of the tick. Do the terms need more than the sentence above, and does the operator need a record?
 
 ## Decisions
 

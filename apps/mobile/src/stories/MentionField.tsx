@@ -9,9 +9,6 @@ import type { AccountApi } from "../session/controller";
 import { messageOf } from "../session/problems";
 import type { Mentioned } from "../state/storyDraft";
 
-/** The id of what says why the story is not published while a handle stands in the field. */
-export const MENTION_OPEN = "story-mention-open";
-
 /**
  * Whom a story mentions: a field for a handle, and "Mention", which asks the
  * hub whose it is, or the name that stands and what takes it out again. A

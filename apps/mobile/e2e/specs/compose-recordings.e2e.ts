@@ -47,6 +47,8 @@ function uploads(page: Page): string[] {
 
 const card = (page: Page) => page.getByTestId("compose-recording");
 const words = (page: Page) => page.getByTestId("compose-recording-words");
+const rights = (page: Page) =>
+  page.getByRole("checkbox", { name: text("compose.recording.rights") });
 const poster = (page: Page) => card(page).getByRole("img").locator("img").first();
 
 test("a picked video gets a picture and a description, and is published once the hub has checked it", async ({
@@ -80,6 +82,7 @@ test("a picked video gets a picture and a description, and is published once the
   ).toBeFocused();
 
   await words(page).fill("A test pattern moves.");
+  await rights(page).click();
   await page.getByTestId("compose-text").fill("A video of mine.");
   expect(sent).toEqual([]);
   await postButton(page).click();
@@ -113,6 +116,8 @@ test("files the hub refuses are refused before the upload, and a sound needs a t
   await expect(page.getByTestId("compose-blocked")).toHaveText(text("compose.blocked.title"));
   await expect(postButton(page)).toBeDisabled();
   await words(page).fill("A test tone");
+  await expect(page.getByTestId("compose-blocked")).toHaveText(text("compose.blocked.rights"));
+  await rights(page).click();
   const chooser = page.waitForEvent("filechooser");
   await page.getByTestId("compose-add-cover").click();
   await (await chooser).setFiles({
@@ -140,6 +145,7 @@ test("a broken upload and a stopped one keep the video and its words, and a relo
     text("compose.recording.trimmed"),
   );
   await words(page).fill("Kept.");
+  await rights(page).click();
 
   await page.route(UPLOADS, (route) => route.abort("connectionreset"));
   await postButton(page).click();
@@ -164,6 +170,7 @@ test("a broken upload and a stopped one keep the video and its words, and a relo
   await page.getByRole("button", { name: text("compose.stop"), exact: true }).click();
   await expect(words(page)).toHaveValue("Kept.");
   await expect(words(page)).toBeEnabled();
+  await expect(rights(page)).toBeChecked();
   await page.unroute(UPLOADS);
   await postButton(page).click();
   await expect(page.getByTestId("own-timeline").getByRole("img", { name: "Kept." })).toBeVisible({

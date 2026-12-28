@@ -21,6 +21,8 @@ export type DraftRecording = {
   readonly name: string;
   /** A video's description or a sound's title, as typed. */
   readonly words: string;
+  /** Whether the person ticked that they may publish the file. It leaves with the file, and no request carries it. */
+  readonly rights: boolean;
   /** The picture beside a sound, with its description as typed; `null` without one, and for a video. */
   readonly cover: { readonly uri: string; readonly altText: string } | null;
   /** The copy to publish, and the video's picture; `null` for sound. */
@@ -39,6 +41,9 @@ export type DraftRecording = {
         readonly drawing: boolean;
       };
 };
+
+/** What a picked file begins with. */
+const NEW = { words: "", rights: false, cover: null } as const;
 
 /** Whether nothing is left to make of it, so that it can be published. */
 export function recordingReady({ copy }: DraftRecording): boolean {
@@ -97,7 +102,7 @@ export class RecordingFiles {
     const stop = new AbortController();
     this.#copying = stop;
     const making = (percent: number) =>
-      show({ key, name, words: "", cover: null, copy: { kind: "making", percent } });
+      show({ ...NEW, key, name, copy: { kind: "making", percent } });
     making(0);
     let last = 0;
     let made = await kit
@@ -126,9 +131,15 @@ export class RecordingFiles {
     const { size, durationMillis, hiddenStart, uri } = made;
     const facts = { size, durationMillis, hiddenStart, uri, poster };
     const copy = { kind: "ready", ...facts, drawing: false } as const;
-    show({ key, name, words: "", cover: null, copy });
+    show({ ...NEW, key, name, copy });
     say("compose.recording.ready");
     return null;
+  }
+
+  /** Whether the person says that they may publish the file. */
+  setRights(rights: boolean): void {
+    const recording = this.#host.get();
+    if (recording !== null) this.#host.edit({ ...recording, rights });
   }
 
   /** Takes the picture of the video at `seconds` in place of the one it has. */

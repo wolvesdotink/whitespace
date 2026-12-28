@@ -184,6 +184,7 @@ test("a person publishes a video as a story, and somebody else sees it", async (
   await pick("portrait.mp4");
   await expect(page.getByTestId("compose-recording")).toBeFocused();
   await page.getByTestId("compose-recording-words").fill(FILM.altText);
+  await page.getByRole("checkbox", { name: text("compose.recording.rights") }).click();
   await page.getByTestId("story-words").fill(OVER);
   await expect(page.getByTestId("story-preview-words")).toHaveText(OVER);
   await expectNoHorizontalOverflow(page, "story writer with a video");

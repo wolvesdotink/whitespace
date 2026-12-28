@@ -563,6 +563,11 @@ export class DraftStore {
     if (this.#open() && recording !== null) this.#edit({ recording: { ...recording, words } });
   }
 
+  /** Whether the person says that they may publish the recording. */
+  setRights(rights: boolean): void {
+    this.#recording.setRights(rights);
+  }
+
   /** Takes the picture of the video at `seconds` in place of the one it has. */
   choosePicture(seconds: number): Promise<void> {
     return this.#recording.choosePicture(seconds);
@@ -740,7 +745,7 @@ export class DraftStore {
         if (unreadVoice !== null) return false;
         if (unread.organisation !== null || unread.project !== null) return false;
         if (photos.some((photo) => photo.copy.kind === "making")) return false;
-        if (recording !== null && !recordingReady(recording)) return false;
+        if (recording !== null && !(recordingReady(recording) && recording.rights)) return false;
         const held = this.#pending.value;
         const from = held !== null && !held.abandoned ? held : null;
         const { text, paidPartnership, commentsFrom, topic } = this.#draft;
