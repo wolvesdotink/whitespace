@@ -7757,8 +7757,8 @@ impl Till {
         (till, terms)
     }
 
-    /// The hub is open for public projects and for paid work with 10 percent commission, and the
-    /// reporter can be paid.
+    /// The hub is open for public projects and for paid work with 10 percent commission, and for
+    /// no support. The reporter can be paid, and the organisation can pay.
     async fn open_paid_work(&mut self) {
         let rate = BasisPoints::new(1000).unwrap();
         let open = PaidWorkOpen(Arc::new(FixedRate::new(rate)));
@@ -7768,9 +7768,22 @@ impl Till {
         }
         let till = self;
         till.opens(&[]);
-        let set_up = till.set_up(&till.site.reporter, ONBOARDING, false).await;
-        assert_eq!(set_up.status, StatusCode::OK, "{:?}", set_up.body);
+        worked(&till.set_up(&till.site.reporter, ONBOARDING, false).await);
+        let path = till.of_org(ONBOARDING);
+        worked(&till.set_up(&till.site.owner, &path, true).await);
         till.enable().await;
+    }
+
+    /// The provider says how the account of the organisation is.
+    async fn payer_is(&self, status: AccountStatus) {
+        for account in self.provider.list_connected_accounts(0).await.unwrap() {
+            if self.provider.is_organisation(&account.id) {
+                self.provider
+                    .set_account_status(&account.id, status)
+                    .unwrap();
+                self.hear(WebhookEvent::AccountChanged(account.id)).await;
+            }
+        }
     }
 
     /// `by` pays for the part `index` of the terms `version`.
@@ -7896,6 +7909,92 @@ async fn an_owner_pays_for_a_part_once_and_the_money_waits(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn an_organisation_pays_only_while_the_provider_lets_it(pool: PgPool) {
+    let (till, _) = Till::paid_work(pool.clone()).await;
+    let (site, owner) = (&till.site, &till.site.owner);
+    let taken = till.pay(&till.part(1, 0).await).await;
+    let runs = till.pay(&till.part(1, 1).await).await;
+    let page = till.part(1, 2).await;
+    for status in [AccountStatus::Disabled, AccountStatus::Pending] {
+        till.payer_is(status).await;
+        for reply in [till.pay_part(owner, 1, 2).await, till.pay_month(1).await] {
+            refused(&reply, 409, "payer_not_set_up");
+        }
+    }
+    // The answer is about the payer alone, so it is the same beside a block.
+    let block = format!("/social/blocks/{}", id(&till.org));
+    worked(&site.setup.call(&site.reporter, "PUT", &block).await);
+    refused(&till.pay_part(owner, 1, 3).await, 409, "payer_not_set_up");
+    worked(&site.setup.call(&site.reporter, "DELETE", &block).await);
+
+    // A charge in a page from before goes back. What was paid runs on, and
+    // money that goes back needs no account of the payer.
+    let late = till.pay(&page).await;
+    assert!(till.move_part(1, PartStage::Live).await);
+    assert!(till.move_part(0, PartStage::Back).await);
+    till.work(ONE_DAY).await;
+    let back = till.given_back().await;
+    assert!(back.contains(&late) && back.contains(&taken) && !back.contains(&runs));
+
+    till.payer_is(AccountStatus::Enabled).await;
+    till.provider.set_time(till.now);
+    let hold = "UPDATE payments.payees SET suspended = true WHERE stated_by IS NOT NULL";
+    run(&pool, hold).await;
+    till.part(1, 2).await;
+}
+
+/// Setting up is open for paid work alone too, and brings no support with it.
+#[sqlx::test(migrations = false)]
+async fn an_organisation_that_is_set_up_to_pay_gets_no_support(pool: PgPool) {
+    let (mut till, _, project) = Till::film(pool).await;
+    takes_a_share(&till, &project).await;
+    let rate = FixedRate::new(BasisPoints::ZERO);
+    till.state = (till.state.clone()).with_extension(PaidWorkOpen(Arc::new(rate)));
+    let others = [
+        SupportKind::Projects,
+        SupportKind::Goals,
+        SupportKind::Supporters,
+    ];
+    till.opens(&others);
+    let (setup, owner) = (&till.site.setup, &till.site.owner);
+    let read = till.site.own(owner, &till.of_org(ONBOARDING)).await;
+    assert_eq!(
+        (&read["state"], &read["takes_support"]),
+        (&json!("enabled"), &json!(false))
+    );
+    let own = till.site.own(owner, ONBOARDING).await;
+    assert_eq!(own["takes_support"], true);
+
+    let accept = till.of_org(&format!("/payments/projects/{project}/split/acceptance"));
+    let share = json!({"share": 20, "of": 100});
+    let accepted = tell(setup, owner, "POST", &accept, &share).await;
+    refused(&accepted, 503, "payments_off");
+    let goal = raise(&"0e".repeat(16), "A roof.");
+    let set = tell(setup, owner, "PUT", &till.of_org("/payments/goal"), &goal).await;
+    refused(&set, 409, "cannot_receive");
+    let list = format!("/payments/supporters/{}", id(&till.org));
+    let show = tell(setup, owner, "PUT", &list, &json!({"shown": true})).await;
+    refused(&show, 503, "payments_off");
+    worked(&tell(setup, owner, "PUT", &list, &json!({"shown": false})).await);
+
+    // A share waits in the inbox only while the organisation can accept it.
+    let split = format!("/payments/projects/{project}/split");
+    let shares = json!([{"member": id(&till.org), "share": 30}]);
+    let body = json!({"fund": 70, "shares": shares, "hidden": false});
+    worked(&tell(setup, owner, "PUT", &split, &body).await);
+    till.site.run_outbox().await;
+    let offered = json!({"kind": "share_offered", "project": project});
+    assert!(!hears(&till.site, owner, &till.org, &offered).await);
+    till.opens(&[SupportKind::Projects, SupportKind::Organisations]);
+    assert!(hears(&till.site, &till.site.owner, &till.org, &offered).await);
+
+    till.opens(&others);
+    till.to = ("recipient", id(&till.org));
+    let given = till.give(&till.site.reporter, "01", false).await;
+    refused(&given, 409, "cannot_receive");
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_part_that_cannot_be_paid_does_not_say_why(pool: PgPool) {
     let (till, terms) = Till::paid_work(pool.clone()).await;
     let (site, owner) = (&till.site, &till.site.owner);
@@ -7913,12 +8012,12 @@ async fn a_part_that_cannot_be_paid_does_not_say_why(pool: PgPool) {
             Some("UPDATE payments.payees SET suspended = false"),
         ),
         (
-            "UPDATE payments.payees SET state = 'disabled'",
-            Some("UPDATE payments.payees SET state = 'enabled'"),
+            "UPDATE payments.payees SET state = 'disabled' WHERE stated_by IS NULL",
+            Some("UPDATE payments.payees SET state = 'enabled' WHERE stated_at IS NOT NULL"),
         ),
         (
             "INSERT INTO identity.suspensions SELECT account, account, NULL FROM payments.payees \
-                 WHERE stated_at IS NOT NULL",
+                 WHERE stated_at IS NOT NULL AND stated_by IS NULL",
             Some("DELETE FROM identity.suspensions"),
         ),
     ] {
@@ -8164,6 +8263,7 @@ async fn no_month_follows_one_that_the_terms_the_sides_or_the_hub_do_not_ask_for
     for (version, cause) in [
         (1, "the fee is another"),
         (2, "the page of the payer is not public"),
+        (2, "the provider stopped the payer"),
         (2, "the hub is closed for paid work"),
         (2, "the money of a month went back"),
     ] {
@@ -8174,6 +8274,7 @@ async fn no_month_follows_one_that_the_terms_the_sides_or_the_hub_do_not_ask_for
             _ if cause.contains("page") => {
                 run(&pool, "DELETE FROM organisations.verified_websites").await;
             }
+            _ if cause.contains("provider") => till.payer_is(AccountStatus::Disabled).await,
             _ if cause.contains("hub") => {
                 let closed = ws_app::worker_state(pool.clone(), None);
                 till.worker = closed.with_extension(Agreements(terms.clone()));
@@ -8192,6 +8293,7 @@ async fn no_month_follows_one_that_the_terms_the_sides_or_the_hub_do_not_ask_for
         if cause.contains("page") {
             verify(&till.site.setup, &till.org).await;
         }
+        till.payer_is(AccountStatus::Enabled).await;
 
         // The month that was paid runs on. After it the organisation can begin
         // anew.
@@ -8211,7 +8313,7 @@ async fn no_month_follows_one_that_the_terms_the_sides_or_the_hub_do_not_ask_for
                     OR payload ->> 'change' IN ('month_not_charged', 'partnership_ended') \
                 GROUP BY 2, 3 ORDER BY 3, 2";
     let told: Vec<(i64, String, String)> = sqlx::query_as(told).fetch_all(&pool).await.unwrap();
-    let ended = |by: &Device| (4, id(by), "partnership_ended".to_owned());
+    let ended = |by: &Device| (5, id(by), "partnership_ended".to_owned());
     let mut heard = vec![ended(&till.org), ended(&till.site.reporter)];
     heard.sort();
     heard.insert(0, (1, id(&till.org), "month_not_charged".to_owned()));
@@ -8273,7 +8375,7 @@ async fn a_side_that_goes_before_a_part_is_paid_ends_its_page(pool: PgPool) {
     let early = till.provider.complete_checkout(&paid).unwrap();
     till.provider.settle_charge(&early, fee).unwrap();
     let close = "INSERT INTO identity.suspensions SELECT account, account, NULL \
-                 FROM payments.payees WHERE stated_at IS NOT NULL";
+                 FROM payments.payees WHERE stated_at IS NOT NULL AND stated_by IS NULL";
     run(&pool, close).await;
     let event = AccountSuspended {
         case_id: id(reporter),

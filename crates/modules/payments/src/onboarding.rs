@@ -15,7 +15,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
     AccountHolder, AccountStanding, AccountStatus, AppState, ConnectedAccountId, LimitClass,
-    PaymentProvider, Problem, ProviderError, SignedRequest, begin_read_as, limited,
+    PaidWorkOpen, PaymentProvider, Problem, ProviderError, SignedRequest, begin_read_as, limited,
     organisation_query,
 };
 
@@ -99,6 +99,9 @@ struct OnboardingView {
     /// Whether everybody reads who supports them, of those who chose it. `null`
     /// before the statement, and on a hub that is not open for such lists.
     supporters_shown: Option<bool>,
+    /// Whether people can support them once the state is `enabled`. An
+    /// organisation can also set up only to pay for work.
+    takes_support: bool,
 }
 
 /// What every signed route can refuse.
@@ -179,7 +182,7 @@ async fn start(
         return refuse(Code::Malformed, "It states for whom the person acts.");
     }
     if input.may_act {
-        opened(&state, SupportKind::Organisations)?;
+        opened_for_organisations(&state)?;
     }
     if input.words != WORDS {
         return refuse(Code::WordsOutdated, "Show the current words first.");
@@ -261,7 +264,7 @@ async fn read(
     let mut tx = begin_read_as::<Code>(state.pool(), standing(&state)?, &account).await?;
     let found = payees::find(&mut tx, &account).await?;
     if is_organisation && found.is_none() {
-        opened(&state, SupportKind::Organisations)?;
+        opened_for_organisations(&state)?;
     }
     let state = found.as_ref().map(|payee| payee.state);
     let listed = found.filter(|_| service.opens(SupportKind::Supporters));
@@ -269,6 +272,7 @@ async fn read(
         state,
         countries: COUNTRIES.split(' ').collect(),
         supporters_shown: listed.map(|payee| payee.supporters_shown),
+        takes_support: !is_organisation || service.opens(SupportKind::Organisations),
     }))
 }
 
@@ -284,6 +288,15 @@ pub(crate) fn opened(state: &AppState, kind: SupportKind) -> Result<&PaymentServ
     Some(service(state)?)
         .filter(|service| service.opens(kind))
         .ok_or(off)
+}
+
+/// The service of a hub on which an organisation can set up: it can receive
+/// support there or pay for work, and before either the provider checks it.
+fn opened_for_organisations(state: &AppState) -> Result<&PaymentService, Failure> {
+    if state.extension::<PaidWorkOpen>().is_some() {
+        return service(state);
+    }
+    opened(state, SupportKind::Organisations)
 }
 
 pub(crate) fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {

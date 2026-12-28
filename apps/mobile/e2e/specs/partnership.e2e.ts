@@ -24,7 +24,7 @@ import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks"
 import { acceptedRequest } from "../support/collaboration";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
-import { providerOf } from "../support/provider";
+import { answerProvider, providerOf } from "../support/provider";
 
 test.use({
   collaborations: true,
@@ -109,7 +109,14 @@ test("an organisation pays for a month, a post and a story count for it, both pa
 
   const parts = `/request-parts/${request}`;
   const month = (page: Page) => page.getByTestId("partnership-month");
-  await test.step("the first month, paid", async () => {
+  await test.step("the first month, paid once the provider checked the organisation", async () => {
+    await openApp(vera, `${parts}?organisation=${org}`);
+    await expect(vera.getByTestId("payer-set-up")).toContainText(
+      text("collaborations.payer.not_begun", { organisation: of }),
+    );
+    await answerProvider(vera, org);
+    await expect(vera.getByTestId("receiving")).toBeVisible();
+    await provider("events");
     await openApp(vera, `${parts}?organisation=${org}`);
     const state = vera.getByTestId("partnership-state");
     await expect(state).toHaveText(text("collaborations.partnership.notPaid"));

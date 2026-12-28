@@ -23,7 +23,7 @@ import { expectAccessible, expectNoHorizontalOverflow } from "../../mobile/e2e/s
 import { acceptedRequest, agreedTerms, answered } from "../../mobile/e2e/support/collaboration";
 import { walkScreen } from "../../mobile/e2e/support/keyboard";
 import { text } from "../../mobile/e2e/support/messages";
-import { providerOf } from "../../mobile/e2e/support/provider";
+import { answerProvider, providerOf } from "../../mobile/e2e/support/provider";
 import { expect, test } from "./fixtures";
 import { link, press, signInMember } from "./support";
 
@@ -62,11 +62,6 @@ test("an organisation pays for two months: it confirms the first, whose money is
 }) => {
   const { stack } = admin;
   const provider = providerOf(stack);
-  /** Lets time pass. Answers what Ada has at the provider, whose account is the newest there, and what the comparison found. */
-  const later = async (seconds: number) => {
-    const { balances, faults } = await provider(`later/${seconds}`);
-    return { balance: balances.at(-1), faults };
-  };
   const staff = await (await newContext()).newPage();
   await staff.setViewportSize({ width: 1280, height: 800 });
   const [{ page: ada }] = await Promise.all([
@@ -80,6 +75,14 @@ test("an organisation pays for two months: it confirms the first, whose money is
     { name: MUSEUM, title: "Posts from the harbour" },
   );
   const { organisation, request, person } = accepted;
+  /** Lets time pass. Answers what Ada has at the provider, and what the comparison found. */
+  const later = async (seconds: number) => {
+    const { balances, faults } = await provider(`later/${seconds}`);
+    return { balance: balances[person.account], faults };
+  };
+  await answerProvider(vera, organisation);
+  await expect(vera.getByTestId("receiving")).toBeVisible();
+  await provider("events");
   // A second month begins before this day, by the clock of the money, and a third after it.
   const lastStart = Math.floor((await provider("later/0")).now / DAY) + 45;
   await agreedTerms(accepted, {

@@ -26,14 +26,20 @@ export const leadToProvider = ({ hubUrl }: Hub, page: Page) =>
     return route.fulfill({ status: 302, headers: { location } });
   });
 
-/** Sets up receiving money, up to the provider's word that all is answered, which the hub has yet to hear. */
-export async function answerProvider(page: Page): Promise<void> {
+/**
+ * Sets up the person on the page, or the organisation they own, up to the
+ * provider's word that all is answered, which the hub has yet to hear.
+ */
+export async function answerProvider(page: Page, organisation?: string): Promise<void> {
   const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
-  await openApp(page, "/receive-money");
+  const isPerson = organisation === undefined;
+  await openApp(page, isPerson ? "/receive-money" : `/organisation-money/${organisation}`);
   await press(text("money.receive.chooseCountry"));
   await press("Germany");
-  await page.getByRole("checkbox", { name: text("money.adult") }).click();
-  await page.getByRole("checkbox", { name: text("money.receive.notice") }).click();
+  for (const statement of isPerson
+    ? (["money.adult", "money.receive.notice"] as const)
+    : (["money.organisation.mayAct", "money.organisation.notice"] as const))
+    await page.getByRole("checkbox", { name: text(statement) }).click();
   await press(text("money.toProvider"));
   await press("Answer");
 }

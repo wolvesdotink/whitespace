@@ -173,6 +173,36 @@ it("says who pays, the commission and what is left of a price before anybody sig
   expect(screen.queryByRole("button", { name: en["collaborations.write.new"] })).toBeNull();
 });
 
+it.each([
+  ["who pays", "owner", "second", /check it first.*You can sign before that is done/],
+  ["who pays, as an admin", "admin", "second", /One of its owners sets that up/],
+  ["who is paid", "owner", "first", null],
+  ["whom no price concerns", "owner", null, null],
+] as const)(
+  "says above the signature that an organisation has to be set up to pay: %s",
+  async (_, role, payer, words) => {
+    const north = "c".repeat(32);
+    const accounts = { first: MIRA, second: north };
+    const payment = payer && { payer, commissionRate: 500 };
+    const organisations = { first: false, second: true };
+    const { api, world, queue } = hub([version(1, { accounts, payment })], { organisations });
+    world.organisations.set(north, {
+      ...{ name: "Studio North", description: "", invitations: [] },
+      members: [{ account: OWN, role }],
+    });
+    queue("readReceiving", {
+      ok: true,
+      value: { state: "not_begun", countries: [], supporters: null },
+    });
+    await renderScreens(api, {
+      index: () => <TermsScreen api={api} request={REQUEST} organisation={north} />,
+    });
+    expect(await screen.findByRole("button", { name: "Sign version 1" })).toBeEnabled();
+    if (words === null) expect(screen.queryByTestId("payer-set-up")).toBeNull();
+    else expect(await screen.findByTestId("payer-set-up")).toHaveTextContent(words);
+  },
+);
+
 it("says of a partnership what each month costs and brings, and how it ends, before anybody signs", async () => {
   const partnership = (number: number, lastStart: number | null) =>
     version(number, {

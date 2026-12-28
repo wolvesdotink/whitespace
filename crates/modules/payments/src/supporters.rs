@@ -186,7 +186,8 @@ async fn supporters(
         (status = 409, description = "`not_started`: nobody has set up how it receives money.",
             body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "`payments_off`: the hub has no payment provider, or is \
-            not open for lists of supporters. A list can be hidden all the same.",
+            not open for lists of supporters, or for support to organisations and it is one. A \
+            list can be hidden all the same.",
             body = Problem, content_type = "application/problem+json"),
         Refusals,
     ),
@@ -204,9 +205,13 @@ async fn show_supporters(
     };
     let caller = signed.caller().account();
     let mut tx = begin_write_as::<Code>(state.pool(), standing(&state)?, &caller).await?;
-    let recipient = owned(&state, service, &mut tx, &id, &caller).await?;
+    let (recipient, is_organisation) = owned(&state, service, &mut tx, &id, &caller).await?;
     let choose = if input.shown {
         opened(&state, SupportKind::Supporters)?;
+        // One that is set up to pay for work has no supporters with that.
+        if is_organisation {
+            opened(&state, SupportKind::Organisations)?;
+        }
         "INSERT INTO payments.supporter_lists VALUES ($1) ON CONFLICT DO NOTHING"
     } else {
         "DELETE FROM payments.supporter_lists WHERE recipient = $1"
@@ -220,27 +225,28 @@ async fn show_supporters(
 }
 
 /// The payee of the caller or of an organisation they own, or a project of one
-/// of them.
+/// of them, and whether it is an organisation.
 async fn owned(
     state: &AppState,
     service: &PaymentService,
     conn: &mut PgConnection,
     id: &[u8; 16],
     caller: &AccountId,
-) -> Result<Uuid, Failure> {
+) -> Result<(Uuid, bool), Failure> {
     let owned = owned_by(state, conn, caller).await?;
     let is_own = |account: &[u8; 16]| account == caller.as_bytes() || owned.contains(account);
     if is_own(id) {
-        let payee = "SELECT payee FROM payments.payees \
+        let payee = "SELECT payee, organisation FROM payments.payees \
                      WHERE account = $1 AND stated_at IS NOT NULL";
-        let payee = sqlx::query_scalar(payee).bind(&id[..]);
+        let payee = sqlx::query_as(payee).bind(&id[..]);
         let missing = Failure::refuse(Code::NotStarted, "It begins with the statement.");
         return payee.fetch_optional(conn).await?.ok_or(missing);
     }
     let team = service.projects.members(conn, id).await?;
     let is_own = team.iter().any(|m| m.owner && is_own(m.account.as_bytes()));
     let refused = Failure::refuse(Code::NotTheOwner, "The owner chooses it.");
-    is_own.then_some(Uuid::from_bytes(*id)).ok_or(refused)
+    let project = (Uuid::from_bytes(*id), false);
+    is_own.then_some(project).ok_or(refused)
 }
 
 /// Whether `recipient` lets everybody read who supports it, or `None` on a hub
