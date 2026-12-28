@@ -2101,9 +2101,10 @@ export interface paths {
          *        `PUT /media/scans/{media_type}/{content_id}`. While there is no
          *        verdict the hub scans it in the background and answers
          *        `scan_pending`; its refusals have a code that starts with `video_`.
-         *        From a storage node the hub takes photos only (`node_photos_only`),
-         *        and a node that needs more than a few seconds is asked in the
-         *        background too, with `scan_pending`.
+         *        A video or a file of sound for a storage node waits at the hosted
+         *        provider, and the hub sends it to the node in step 8, with the pieces
+         *        it made of it. A node that needs more than a few seconds is asked in
+         *        the background too, with `scan_pending`.
          *     8. Gate step 4. The hub sends one lease for the intended retention.
          *        The in-process provider applies the lease only when every listed
          *        object is present at the atomic lease decision. An
@@ -2400,7 +2401,15 @@ export interface paths {
          */
         put: operations["put_scan"];
         post?: never;
-        delete?: never;
+        /**
+         * Give up an uploaded video or file of sound.
+         * @description Ends the hold of the account's upload at the hosted provider at once, with
+         *     what the hub made of the file, and forgets a scan that waits. What a
+         *     published manifest of the account at the hosted provider names stays, and
+         *     so does what is at the account's storage node. The same answer when there
+         *     is nothing to give up.
+         */
+        delete: operations["delete_scan"];
         options?: never;
         head?: never;
         patch?: never;
@@ -10126,7 +10135,7 @@ export interface components {
         /** @description An upload grant and where to use it. */
         GrantView: {
             /**
-             * @description That provider's base URL (section 3 of
+             * @description The base URL of `provider_id` (section 3 of
              *     docs/protocol/storage-http.md). The app uploads to it.
              */
             base_url: string;
@@ -10143,10 +10152,18 @@ export interface components {
             grant: string;
             /** @description The grant id, 32 lowercase hex digits. */
             grant_id: string;
-            /** @description Whether that provider is the account's own storage node. */
+            /**
+             * @description The provider that the manifest names for the object, 64 lowercase hex
+             *     digits. Another one than `provider_id` only for a video or a file of
+             *     sound of an account with a storage node: the hub sends it there from
+             *     the hosted provider once it checked it, and keeps the upload for at
+             *     most six hours.
+             */
+            location_id: string;
+            /** @description Whether `provider_id` is the account's own storage node. */
             own_node: boolean;
             /**
-             * @description The provider the account uploads to now, its own storage node or the
+             * @description The provider to upload to, the account's own storage node or the
              *     hosted one, and the only one that accepts the grant, 64 lowercase hex
              *     digits.
              */
@@ -20831,7 +20848,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `node_unreachable`: the hub names no address for the account's storage node now. `node_photos_only`: a node holds no video and no sound yet. */
+            /** @description `node_unreachable`: the hub names no address for the account's storage node now. `node_photos_only`: the account has a storage node, and the hub, without a service for smaller versions, sends no video to one. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21004,7 +21021,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: a story whose expiry time has passed, or whose created at lies 300 seconds or more before the hub clock. `unsupported_location`: the entries in `objects` do not name the provider the account uploads to now; upload them again and sign a new manifest. `size_mismatch`, `hash_mismatch`: the provider serves other bytes for the objects in `objects`. `node_unreachable`: no usable answer came from the account's storage node. `node_refused`: the node does not serve the account or the hub. `node_photos_only`: a node holds no video and no sound yet. `media_type_not_supported`: the entries in `objects` have a type the hub does not scan yet; it scans JPEG, PNG and WebP, and MP4 and audio MP4 originals. `video_too_long`, `video_too_large`, `video_quality_too_high`, `video_unsupported_format`, `video_type_mismatch`, `video_malformed`, `video_not_clean_copy`: the scan of a video or a file of sound. The scan refused the objects in `objects`: `image_type_mismatch`, they are not images of their declared type; `image_over_limit`, above a limit of the scanner or animated; `image_truncated`; `image_trailing_data`; `image_malformed`, such as a progressive JPEG; `image_unsupported_orientation`, a PNG or WebP with an EXIF orientation; `image_location_metadata`; `image_personal_metadata`. */
+            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: a story whose expiry time has passed, or whose created at lies 300 seconds or more before the hub clock. `unsupported_location`: the entries in `objects` do not name the provider the account uploads to now; upload them again and sign a new manifest. `size_mismatch`, `hash_mismatch`: the provider serves other bytes for the objects in `objects`. `node_unreachable`: no usable answer came from the account's storage node. `node_refused`: the node does not serve the account or the hub. `node_full`: the node takes no more for the account now, for its bytes or another limit of its own. `node_photos_only`: this hub sends no video to a storage node. `media_type_not_supported`: the entries in `objects` have a type the hub does not scan yet; it scans JPEG, PNG and WebP, and MP4 and audio MP4 originals. `video_too_long`, `video_too_large`, `video_quality_too_high`, `video_unsupported_format`, `video_type_mismatch`, `video_malformed`, `video_not_clean_copy`: the scan of a video or a file of sound. The scan refused the objects in `objects`: `image_type_mismatch`, they are not images of their declared type; `image_over_limit`, above a limit of the scanner or animated; `image_truncated`; `image_trailing_data`; `image_malformed`, such as a progressive JPEG; `image_unsupported_orientation`, a PNG or WebP with an EXIF orientation; `image_location_metadata`; `image_personal_metadata`. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21903,6 +21920,71 @@ export interface operations {
             };
             /** @description `account_deleted`: the hub deleted the caller's account while the request ran. */
             410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `media_type_not_supported`: another media type than 16 and 20. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_manifest`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_scan: {
+        parameters: {
+            query?: {
+                /** @description Acts for this organisation, 32 lowercase hex digits, and not for the caller. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The media type code of the upload. */
+                media_type: number;
+                /** @description The content id of the original, 66 lowercase hex digits. */
+                content_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account holds nothing of it any more, except by what it published. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the path does not parse, or the request has another query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`: the caller is no owner, admin or editor of an organisation with this id that has a voice key. */
+            404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

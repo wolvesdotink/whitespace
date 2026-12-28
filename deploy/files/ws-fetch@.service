@@ -9,9 +9,10 @@ CollectMode=inactive-or-failed
 User=ws-fetch
 ExecStart=/opt/whitespace/current/bin/ws-fetch
 # The process ends itself. This ends one that somebody took over: above the
-# longest deadline of a fetch, 557 seconds for an object of 64 MiB, and the 2
-# the hub waits beyond it.
-RuntimeMaxSec=600
+# longest deadline, the hour that a grant for the upload of a large video is
+# good for, and the 2 seconds the hub waits beyond it. Everything smaller has
+# a shorter deadline of its own, from its size.
+RuntimeMaxSec=3660
 StandardInput=socket
 StandardOutput=null
 StandardError=journal

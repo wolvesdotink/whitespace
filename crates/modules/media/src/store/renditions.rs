@@ -19,6 +19,8 @@ use std::time::Duration;
 
 use ws_core::{ManifestUsers, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of};
 
+use ws_protocol::limits::UPLOAD_HOLD_SECS;
+
 use super::*;
 
 /// What is made of a video now. Another table of renditions is another
@@ -54,6 +56,22 @@ macro_rules! live {
             ".expires_at > $2, ",
             $l,
             ".renew))"
+        )
+    };
+}
+
+/// The condition for a manifest `$m` with the lease `$l` whose original the
+/// hub still has, at the hub clock `$2`: one at a node goes with its upload
+/// hold, `$3` seconds after the upload at the latest.
+macro_rules! at_hand {
+    ($m:literal, $l:literal) => {
+        concat!(
+            "(",
+            $m,
+            ".received_at > $2 - $3 OR NOT EXISTS (SELECT 1 FROM media.delist_feeds f
+              WHERE f.provider_id = ",
+            $l,
+            ".provider_id))"
         )
     };
 }
@@ -200,6 +218,8 @@ async fn next(
          LEFT JOIN taken ON taken.account = m.account
          WHERE o.role = 1 AND o.media_type = 16 AND o.lost_at IS NULL AND ",
         live!("m", "l"),
+        " AND ",
+        at_hand!("m", "l"),
         "  AND NOT EXISTS (SELECT 1 FROM media.renditions r
                            WHERE r.original = o.content_id AND r.recipe = $1
                              AND (r.state <> 'working' OR r.free_at > now()))
@@ -217,11 +237,14 @@ async fn next(
                  AND m2.account <> m.account
                  AND (m2.received_at, m2.manifest_id) < (m.received_at, m.manifest_id) AND ",
         live!("m2", "l2"),
+        " AND ",
+        at_hand!("m2", "l2"),
         ") ORDER BY coalesce(taken.jobs, 0), m.received_at DESC, o.content_id LIMIT 1
            FOR SHARE OF m, l"
     ))
     .bind(RECIPE)
     .bind(db_time(now)?)
+    .bind(i64::try_from(UPLOAD_HOLD_SECS).unwrap_or(i64::MAX))
     .fetch_optional(conn)
     .await?;
     row.map(|(original, account, received_at)| {

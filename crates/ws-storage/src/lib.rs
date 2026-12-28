@@ -193,5 +193,5 @@ pub use state::{
     MIGRATIONS, MissingCheck, MissingOutcome, PgStateStore, RemovalOutcome, RenewedFuture,
     RenewedObjects, Reservation, ReserveOutcome, SCHEMA, ServableOutcome, Served, StagedObject,
     StateClaim, StateStore, TryFencer, WithheldFuture, WithheldObject, delist_content, end_account,
-    has_state, limit_hold, object_file,
+    has_state, held_by, hold_end, limit_hold, object_file,
 };

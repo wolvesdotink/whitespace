@@ -3122,6 +3122,51 @@ async fn revoke_grant(
     Ok(())
 }
 
+/// The objects that a hold of `account` keeps at the provider whose state
+/// [`has_state`] found, each with the code of its media type if its bytes are
+/// there. Also those of holds that ended and were not swept yet.
+///
+/// # Errors
+///
+/// [`StorageError::Database`] if the database fails.
+pub async fn held_by(
+    pool: &PgPool,
+    account: AccountId,
+) -> Result<Vec<(ContentId, Option<i32>)>, StorageError> {
+    let held: Vec<(Vec<u8>, Option<i32>)> = sqlx::query_as(
+        "SELECT content_id, o.media_type FROM storage.account_holds h \
+         JOIN storage.objects o USING (content_id) WHERE h.account = $1",
+    )
+    .bind(account.as_bytes().to_vec())
+    .fetch_all(pool)
+    .await?;
+    let held = held
+        .iter()
+        .map(|(id, kind)| Ok((decode_content_id(id)?, *kind)));
+    held.collect()
+}
+
+/// When the hold of `account` on `content_id` ends or ended at the provider
+/// whose state [`has_state`] found, or `None` without one.
+///
+/// # Errors
+///
+/// [`StorageError::Database`] if the database fails.
+pub async fn hold_end(
+    conn: &mut PgConnection,
+    account: AccountId,
+    content_id: ContentId,
+) -> Result<Option<UnixTime>, StorageError> {
+    let end: Option<i64> = sqlx::query_scalar(
+        "SELECT retain_until FROM storage.account_holds WHERE content_id = $1 AND account = $2",
+    )
+    .bind(content_id.to_bytes().to_vec())
+    .bind(account.as_bytes().to_vec())
+    .fetch_optional(conn)
+    .await?;
+    Ok(end.map(decode_time))
+}
+
 /// Ends the hold of `account` on `content_id` at the provider whose state
 /// [`has_state`] found, or lowers it to `until` if that is earlier: the last
 /// step of rule 6 of the module docs, for an account that goes on. An object

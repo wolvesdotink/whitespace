@@ -477,6 +477,10 @@ impl FakeStorage {
     pub fn set_clock(&self, at: u64) {
         self.clock.store(at, Ordering::SeqCst);
     }
+
+    pub fn clock(&self) -> UnixTime {
+        t(self.clock.load(Ordering::SeqCst))
+    }
 }
 
 impl HostedStorage for FakeStorage {
@@ -991,8 +995,13 @@ impl Site {
     }
 
     /// The same site, whose hub reaches people's nodes through `nodes`.
-    pub fn with_nodes(mut self, nodes: ws_media::Nodes) -> Self {
-        self.state = self.state.with_extension(nodes);
+    pub fn with_nodes(self, nodes: ws_media::Nodes) -> Self {
+        self.with(nodes)
+    }
+
+    /// The same site, whose app has the extension `added`.
+    pub fn with<T: Send + Sync + 'static>(mut self, added: T) -> Self {
+        self.state = self.state.with_extension(added);
         let mut registry = ModuleRegistry::new();
         registry
             .register(Media::new())

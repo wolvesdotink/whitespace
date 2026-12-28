@@ -718,7 +718,7 @@ export function memoryApi(
     const held: MediaStoryResumable = {
       contentId,
       signer: "",
-      uploads: {},
+      uploads: { [contentId]: { step: "held" } },
       provider: null,
       manifest: null,
       story: null,
@@ -1778,6 +1778,10 @@ export function memoryApi(
         return { kind: "retry", pending, reason: "network", after: null };
       }
       return { kind: "published", pending, postId: post.id, publication: new Uint8Array(0) };
+    },
+    takeBackRecording: (contentId, isSound, organisation) => {
+      const of = ofOrganisation(organisation ?? undefined);
+      requests.push(`DELETE /media/scans/${isSound ? 20 : 16}/${contentId}${of}`);
     },
     abandonPost: async (run) => {
       abandons += 1;

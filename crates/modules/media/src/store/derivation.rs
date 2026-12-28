@@ -7,6 +7,7 @@ use ws_core::DerivationSigner;
 use ws_protocol::Derivation;
 
 use super::*;
+use crate::nodes::{Nodes, holder};
 
 /// What the hub needs to store and attach what it derived.
 pub(crate) struct Hub<'a> {
@@ -14,6 +15,7 @@ pub(crate) struct Hub<'a> {
     pub(crate) directory: &'a dyn KeyDirectory,
     pub(crate) accounts: &'a dyn AccountStanding,
     pub(crate) hosted: &'a HostedMedia,
+    pub(crate) nodes: Option<&'a Nodes>,
 }
 
 /// When [`Hub::attach`] records a derivation of an original of a manifest.
@@ -87,6 +89,9 @@ impl Hub<'_> {
     /// for the manifest holds for these objects too. The provider applies it
     /// only if every object is present. A failure after it leaves the holds a
     /// failed registration leaves, see "The receipt time" in the module docs.
+    ///
+    /// For a manifest at a node the hub first sends the objects there, and
+    /// leases them while it holds no lock and no connection.
     pub(crate) async fn attach(
         &self,
         signer: &dyn DerivationSigner,
@@ -95,12 +100,10 @@ impl Hub<'_> {
         objects: Vec<ObjectEntry>,
         when: Attach<'_>,
     ) -> Result<(), Failure> {
-        let not_served = || {
-            Failure::refuse(
-                Code::ManifestNotFound,
-                "The hub serves no manifest with this id.",
-            )
-        };
+        let node = holder(self.nodes, self.pool, manifest_id, false).await?;
+        if let Some(node) = &node {
+            self.bring(node, manifest_id, &objects).await?;
+        }
         let id = &manifest_id.to_bytes()[..];
         let mut tx = begin(self.pool).await?;
         lock_manifest(&mut tx, manifest_id).await?;
@@ -120,8 +123,8 @@ impl Hub<'_> {
                 return Err(not_served());
             }
         }
-        let original: Option<(i64, bool)> = sqlx::query_as(
-        "SELECT l.retain_until, o.derivation IS NOT NULL FROM media.leases l JOIN media.manifest_objects o USING (manifest_id)
+        let original: Option<(i64, bool, bool)> = sqlx::query_as(
+        "SELECT l.retain_until, o.derivation IS NOT NULL, l.kept FROM media.leases l JOIN media.manifest_objects o USING (manifest_id)
          WHERE o.manifest_id = $1 AND o.content_id = $2 AND o.role = $3 AND o.source IS NULL",
     )
     .bind(id)
@@ -129,9 +132,12 @@ impl Hub<'_> {
     .bind(i16::from(ObjectRole::Original.code()))
     .fetch_optional(&mut *tx)
     .await?;
-        let (retain_until, derived) = original.ok_or(Failure::Internal(
+        let (retain_until, derived, kept) = original.ok_or(Failure::Internal(
             "the source of a derivation is no original of the manifest",
         ))?;
+        if kept {
+            return Err(not_served());
+        }
         if derived && matches!(when, Attach::First) {
             return Ok(());
         }
@@ -149,9 +155,14 @@ impl Hub<'_> {
         let until = found.expires_at.unwrap_or_else(|| {
             retain_until.max(now.saturating_add(self.hosted.limits.lease_term_secs))
         });
-        let terms = (self.hosted.provider_id(), now, until);
-        let lease = sign_lease(self.hosted, &found.account, manifest_id, terms, &ids)?;
-        let refused = match deliver(self.hosted, &lease, now, Apply::IfAllPresent).await {
+        let leased = if node.is_some() {
+            Ok(Vec::new())
+        } else {
+            let terms = (self.hosted.provider_id(), now, until);
+            let lease = sign_lease(self.hosted, &found.account, manifest_id, terms, &ids)?;
+            deliver(self.hosted, &lease, now, Apply::IfAllPresent).await
+        };
+        let refused = match leased {
             Ok(absent) if absent.is_empty() => None,
             Ok(absent) => Some(not_stored(absent)),
             Err(failure) => Some(failure),
@@ -199,6 +210,52 @@ impl Hub<'_> {
         Ok(())
     }
 
+    /// Leases `objects`, derived for `manifest_id`, at its `node`, for as long
+    /// as [`Self::attach`] says, and sends those the node lacks.
+    async fn bring(
+        &self,
+        node: &Node,
+        manifest_id: &ContentId,
+        objects: &[ObjectEntry],
+    ) -> Result<(), Failure> {
+        let ids: Vec<ContentId> = objects.iter().map(ObjectEntry::id).collect();
+        let mut sent = false;
+        loop {
+            let mut conn = self.pool.acquire().await?;
+            let row: Option<(Vec<u8>, Option<i64>, i64)> = sqlx::query_as(
+                "SELECT m.account, m.expires_at, l.retain_until
+                 FROM media.manifests m JOIN media.leases l USING (manifest_id)
+                 WHERE manifest_id = $1 AND m.envelope IS NOT NULL AND NOT l.kept",
+            )
+            .bind(&manifest_id.to_bytes()[..])
+            .fetch_optional(&mut *conn)
+            .await?;
+            let now = self.directory.peek_hub_clock(&mut conn).await?;
+            drop(conn);
+            let Some((account, expires_at, retain_until)) = row else {
+                // It was deleted or taken down meanwhile.
+                return Err(not_served());
+            };
+            let account = text::account_from_db(&account)?;
+            let term = now.saturating_add(self.hosted.limits.lease_term_secs);
+            let until = match expires_at {
+                Some(end) => time(end)?,
+                None => time(retain_until)?.max(term),
+            };
+            let terms = (node.provider, now, until);
+            let lease = sign_lease(self.hosted, &account, manifest_id, terms, &ids)?;
+            let absent = node.deliver(&self.hosted.grant_key, &lease, now).await?;
+            if absent.is_empty() {
+                return Ok(());
+            }
+            if sent {
+                return Err(not_stored(absent));
+            }
+            self.send(node, account, objects, &absent).await?;
+            sent = true;
+        }
+    }
+
     /// Refuses `objects`, whose content ids are `ids`, unless each was stored
     /// as derived from `source`, names no location, and neither it nor
     /// `source` is delisted.
@@ -234,6 +291,13 @@ impl Hub<'_> {
         }
         Err(not_stored(absent))
     }
+}
+
+fn not_served() -> Failure {
+    Failure::refuse(
+        Code::ManifestNotFound,
+        "The hub serves no manifest with this id.",
+    )
 }
 
 fn not_stored(absent: Vec<ContentId>) -> Failure {

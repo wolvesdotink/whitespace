@@ -69,7 +69,10 @@ export class World {
   readonly topics = new Map<string, unknown>();
   /** Manifests deleted, in order. A deleted id is never accepted again. */
   readonly deleted: string[] = [];
-  /** Whether the provider is the account's own storage node. */
+  /**
+   * Whether the provider is the account's own storage node. A video or a sound
+   * then goes to the hub, under `/storage`, which sends it on.
+   */
   ownNode = false;
   /**
    * Manifests a published post names. The fake reads no envelope, so a
@@ -132,11 +135,15 @@ export class World {
   answer(request: Request): Response {
     const { method, init } = request;
     // Whom a media request acts for changes no answer here.
-    const url = request.url.replace(/^(\/media\/.*)\?organisation=[0-9a-f]{32}$/, "$1");
+    const url = request.url
+      .replace(/^(\/media\/.*)\?organisation=[0-9a-f]{32}$/, "$1")
+      .replace(/^\/storage\//, "provider:/");
     if (method === "POST" && url === "/media/grants") {
       const body = JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array())) as {
         content_id: string;
+        media_type: number;
       };
+      const relayed = this.ownNode && [16, 20].includes(body.media_type);
       // A real hub limits grants per account: a loop ends here, not in a hung test.
       if (this.#grants >= 50) return problem(429, "rate_limited");
       this.#grants += 1;
@@ -144,9 +151,10 @@ export class World {
         // The fake provider reads the content id from its grants.
         grant: toBase64Url(new TextEncoder().encode(`grant-${this.#grants}-${body.content_id}`)),
         grant_id: this.#grants.toString(16).padStart(32, "0"),
-        provider_id: providerId,
-        base_url: providerUrl,
-        own_node: this.ownNode,
+        provider_id: relayed ? "cd".repeat(32) : providerId,
+        location_id: providerId,
+        base_url: relayed ? `${hubUrl}/storage` : providerUrl,
+        own_node: this.ownNode && !relayed,
         expires_at: this.now + 900,
       });
     }
@@ -164,6 +172,11 @@ export class World {
       const held = this.objects.get(object[1] ?? "");
       if (held === undefined) return problem(404, "not_found");
       return new Response(method === "HEAD" ? null : new Uint8Array(held), { status: 200 });
+    }
+    const scan = url.match(/^\/media\/scans\/(?:16|20)\/([0-9a-f]{66})$/);
+    if (method === "DELETE" && scan !== null) {
+      this.objects.delete(scan[1] ?? "");
+      return new Response(null, { status: 204 });
     }
     const manifest = url.match(/^\/media\/manifests\/([0-9a-f]{66})$/);
     if (manifest !== null) {

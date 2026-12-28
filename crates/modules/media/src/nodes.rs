@@ -17,11 +17,14 @@ use tracing::{error, info, warn};
 use ws_core::AppState;
 use ws_crypto::VerifyingKey;
 use ws_fetch::{
-    CheckedAddress, Egress, FetchError, Fetcher, NodeCheckError, NodeObject, Slots, Trial,
-    check_address, check_node, confirm_provider, deliver_lease, fetch_object,
+    CheckedAddress, Egress, FetchError, Fetcher, NodeCheckError, NodeObject, Pieces, Slots, Trial,
+    Upload, check_address, check_node, confirm_provider, deliver_lease, fetch_object,
+    upload_object,
 };
 use ws_protocol::http::LeaseResult;
-use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ProviderId, SignedLease, UnixTime};
+use ws_protocol::{
+    AccountId, ContentId, KeyId, Manifest, ObjectEntry, ProviderId, SignedLease, UnixTime,
+};
 
 use crate::acting::Acting;
 use crate::env::Env;
@@ -31,7 +34,8 @@ use crate::keys::GrantKey;
 use crate::store::nodes::{self as store, ConnectedNode, DueNode, Found, Start};
 use crate::store::publish::gather;
 use crate::store::{RENEW_BATCH, RenewReport, renew_due};
-use crate::{RENEW_INTERVAL_SECS, RenewError};
+use crate::video::VIDEO_TYPES;
+use crate::{RENEW_INTERVAL_SECS, RenewError, text};
 
 /// How many requests to nodes run at once. The daily check and the renewals
 /// use at most 8 of them each. Objects to scan can take the others, and then a
@@ -40,6 +44,13 @@ const FETCH_SLOTS: NonZeroU32 = NonZeroU32::new(32).unwrap();
 
 /// How many of them go to one name.
 const FETCH_SLOTS_PER_NODE: NonZeroU32 = NonZeroU32::new(2).unwrap();
+
+/// How many files the hub sends to nodes at once, apart from
+/// [`FETCH_SLOTS`]: a large one to a slow line holds its slot for an hour.
+const SEND_SLOTS: NonZeroU32 = NonZeroU32::new(32).unwrap();
+
+/// How many requests to nodes [`Nodes`] has under way at most.
+pub const NODE_FETCHES: u32 = FETCH_SLOTS.get() + SEND_SLOTS.get();
 
 /// The memory for objects from nodes that are fetched or wait for their scan,
 /// in units of [`UNIT`] bytes: 512 MiB.
@@ -87,6 +98,14 @@ pub trait NodeAccess: Send + Sync + 'static {
         size: u64,
     ) -> NodeFuture<'a, NodeObject>;
 
+    /// [`ws_fetch::upload_object`].
+    fn upload<'a>(
+        &'a self,
+        address: &'a CheckedAddress,
+        grant: String,
+        body: Pieces,
+    ) -> NodeFuture<'a, Upload>;
+
     /// [`ws_fetch::deliver_lease`].
     fn lease<'a>(
         &'a self,
@@ -113,6 +132,15 @@ impl NodeAccess for Fetcher {
         Box::pin(fetch_object(self, address, id, size))
     }
 
+    fn upload<'a>(
+        &'a self,
+        address: &'a CheckedAddress,
+        grant: String,
+        body: Pieces,
+    ) -> NodeFuture<'a, Upload> {
+        Box::pin(upload_object(self, address, grant, body))
+    }
+
     fn lease<'a>(
         &'a self,
         address: &'a CheckedAddress,
@@ -129,14 +157,28 @@ impl NodeAccess for Fetcher {
 pub struct Nodes {
     hub_root: KeyId,
     access: Arc<dyn NodeAccess>,
+    /// The same way, with the slots for what the hub sends.
+    sending: Arc<dyn NodeAccess>,
     uploads: bool,
     patience: Duration,
     room: Arc<Semaphore>,
-    jobs: Arc<Mutex<HashMap<AccountId, Job>>>,
+    jobs: Arc<Mutex<HashMap<(AccountId, Work), Job>>>,
+}
+
+/// What a [`Job`] does. An account has one of each at a time, so its photos
+/// never wait for a video, which can take hours on a slow line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Work {
+    /// Fetches and scans the photos of a manifest that has nothing else.
+    Photos,
+    /// The same for one with a video or a file of sound, and sends these.
+    Recordings,
+    /// Sends what a player streams of the videos of a registered manifest.
+    Pieces,
 }
 
 /// The work for the registration of one manifest at a node, which goes on when
-/// the request ends. An account has one at a time.
+/// the request ends.
 struct Job {
     manifest: ContentId,
     outcome: watch::Receiver<Option<(Instant, Result<(), Refusal>)>>,
@@ -166,15 +208,18 @@ impl Nodes {
     /// The error of [`Fetcher::new`], such as a system without certificate
     /// roots.
     pub fn new(hub_root: &VerifyingKey, egress: &Egress) -> Result<Self, FetchError> {
-        let slots = Slots::new(FETCH_SLOTS, FETCH_SLOTS_PER_NODE);
-        let fetcher = Fetcher::new(slots, egress)?;
-        Ok(Self::with_access(hub_root, Arc::new(fetcher)))
+        let fetching = Slots::new(FETCH_SLOTS, FETCH_SLOTS_PER_NODE);
+        let sending = Slots::new(SEND_SLOTS, FETCH_SLOTS_PER_NODE);
+        let mut nodes = Self::with_access(hub_root, Arc::new(Fetcher::new(fetching, egress)?));
+        nodes.sending = Arc::new(Fetcher::new(sending, egress)?);
+        Ok(nodes)
     }
 
     /// The same, reached through `access`.
     pub fn with_access(hub_root: &VerifyingKey, access: Arc<dyn NodeAccess>) -> Self {
         Self {
             hub_root: KeyId::of(hub_root),
+            sending: Arc::clone(&access),
             access,
             uploads: false,
             patience: PATIENCE,
@@ -204,22 +249,22 @@ impl Nodes {
         self
     }
 
-    fn jobs(&self) -> std::sync::MutexGuard<'_, HashMap<AccountId, Job>> {
+    fn jobs(&self) -> std::sync::MutexGuard<'_, HashMap<(AccountId, Work), Job>> {
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Runs `work` for the registration of `manifest` by `account`, unless it
-    /// runs already, and waits its patience for the outcome.
-    async fn once(
+    /// Runs `work` for the registration of `manifest` by the account of `job`,
+    /// unless it runs already, and waits its patience for the outcome.
+    pub(crate) async fn once(
         &self,
-        account: AccountId,
+        job: (AccountId, Work),
         manifest: ContentId,
         work: impl Future<Output = Result<(), Failure>> + Send + 'static,
     ) -> Result<(), Failure> {
         let mut outcome = {
             let mut jobs = self.jobs();
             jobs.retain(|_, job| !job.is_stale());
-            match jobs.get(&account) {
+            match jobs.get(&job) {
                 Some(job) if job.manifest == manifest => job.outcome.clone(),
                 Some(job) if job.runs() => return Err(pending(Vec::new())),
                 _ => {
@@ -228,11 +273,11 @@ impl Nodes {
                         let outcome = work.await.map_err(refusal_of);
                         sender.send_replace(Some((Instant::now(), outcome)));
                     });
-                    let job = Job {
+                    let running = Job {
                         manifest,
                         outcome: outcome.clone(),
                     };
-                    jobs.insert(account, job);
+                    jobs.insert(job, running);
                     outcome
                 }
             }
@@ -243,23 +288,20 @@ impl Nodes {
         };
         let ended = ended.map(|ended| ended.clone()).ok().flatten();
         let mut jobs = self.jobs();
-        if jobs
-            .get(&account)
-            .is_some_and(|job| job.manifest == manifest)
-        {
-            jobs.remove(&account);
+        if jobs.get(&job).is_some_and(|job| job.manifest == manifest) {
+            jobs.remove(&job);
         }
         let (_, ended) = ended.ok_or(Failure::Internal("the job of a registration ended"))?;
         ended.map_err(|(code, detail, objects)| Failure::about(code, detail, objects))
     }
 }
 
-/// The answer while the hub still fetches or checks what is at a node.
+/// The answer while the hub still works on what is at a node or goes there.
 pub(crate) fn pending(objects: Vec<ContentId>) -> Failure {
     Failure::Refused {
         code: Code::ScanPending,
-        detail: "The hub still fetches these files from the node. Wait and ask again; upload \
-                 nothing again.",
+        detail: "The hub still checks these files, or sends them to the node. Wait and ask \
+                 again; upload nothing again.",
         objects,
         retry_after: ASK_AGAIN_SECS,
     }
@@ -297,10 +339,32 @@ pub(crate) async fn target(state: &AppState, account: &AccountId) -> Result<Opti
     }))
 }
 
+/// The node that holds the manifest `manifest_id`, or `None` for one at the
+/// hosted provider. With `waiting`, only if a video or a file of sound of it
+/// has no derivation yet.
+pub(crate) async fn holder(
+    nodes: Option<&Nodes>,
+    pool: &sqlx::PgPool,
+    manifest_id: &ContentId,
+    waiting: bool,
+) -> Result<Option<Node>, Failure> {
+    let found = store::holder(pool, manifest_id, waiting).await?;
+    let Some((provider, base_url, suspended)) = found else {
+        return Ok(None);
+    };
+    // A binary that lost its way to the nodes sends nothing there.
+    Ok(Some(Node {
+        nodes: nodes.cloned().ok_or_else(silent)?,
+        provider,
+        base_url,
+        suspended,
+    }))
+}
+
 /// A connected node and the way to it.
 #[derive(Clone)]
 pub(crate) struct Node {
-    nodes: Nodes,
+    pub(crate) nodes: Nodes,
     pub(crate) provider: ProviderId,
     pub(crate) base_url: String,
     suspended: bool,
@@ -323,11 +387,18 @@ impl Node {
         manifest_id: ContentId,
     ) -> Result<(), Failure> {
         let (state, node, objects) = (state.clone(), self.clone(), manifest.clone());
+        let types = manifest.objects().iter().map(ObjectEntry::media_type);
+        let kind = if types.into_iter().any(|kind| VIDEO_TYPES.contains(&kind)) {
+            Work::Recordings
+        } else {
+            Work::Photos
+        };
         let work = async move {
             let hub = crate::derivation::hub(&state)?;
             gather(&hub, &node, &objects, &manifest_id).await
         };
-        self.nodes.once(manifest.account(), manifest_id, work).await
+        let job = (manifest.account(), kind);
+        self.nodes.once(job, manifest_id, work).await
     }
 
     /// Waits until the hub has room for an object of `size` bytes, and holds
@@ -350,6 +421,18 @@ impl Node {
             NodeObject::Absent => Fetched::Absent,
             NodeObject::OtherSize => Fetched::SizeMismatch,
         })
+    }
+
+    /// Uploads the object that `body` brings, under `grant`, an envelope that
+    /// the hub signed for this node.
+    pub(crate) async fn upload(&self, grant: &[u8], body: Pieces) -> Result<(), Failure> {
+        let address = self.address()?;
+        let grant = text::base64(grant);
+        let stored = self.nodes.sending.upload(&address, grant, body).await;
+        match stored.map_err(|error| self.failed(&error))? {
+            Upload::Stored => Ok(()),
+            Upload::NoMore => Err(full()),
+        }
     }
 
     /// Delivers `lease`, which `key` signed at `issued_at` for this node, and
@@ -376,10 +459,7 @@ impl Node {
             LeaseResult::Refused(code) => {
                 warn!(provider = ?self.provider, %code, "media: a node refused a lease");
                 Err(match code.as_str() {
-                    "storage_full" => Failure::refuse(
-                        Code::StorageFull,
-                        "The node of this account has no room left.",
-                    ),
+                    "storage_full" => full(),
                     "wrong_signer" | "account_not_served" => not_served(),
                     _ => silent(),
                 })
@@ -409,6 +489,13 @@ pub(crate) fn silent() -> Failure {
     Failure::refuse(
         Code::NodeUnreachable,
         "The hub cannot use the node of this account now.",
+    )
+}
+
+fn full() -> Failure {
+    Failure::refuse(
+        Code::NodeFull,
+        "The node of this account takes no more now.",
     )
 }
 

@@ -28,18 +28,28 @@ export interface Film {
   readonly altText: string;
 }
 
+/** What `clean` writes of `file`, in memory, and what it says of it. */
+function cleaned<Made>(file: Uint8Array, clean: (host: glue.CopyHost) => Made) {
+  const pieces: Uint8Array[] = [];
+  const made = clean({
+    sourceLength: file.length,
+    readSource: (offset, length) => file.slice(offset, offset + length),
+    writeCopy: (piece) => void pieces.push(piece.slice()),
+  });
+  return { made, bytes: new Uint8Array(Buffer.concat(pieces)) };
+}
+
+/** The clean copy of a file of sound, by the client core that loaded, and its block. */
+export function soundOf(crypto: WhitespaceCrypto, file: Uint8Array) {
+  const { made, bytes } = cleaned(file, glue.cleanSound);
+  const { size, durationMillis } = made;
+  const sound = { contentId: crypto.contentId(bytes), size, durationMillis, title: "A sound" };
+  return { bytes, block: { kind: "sound" as const, sound } };
+}
+
 /** The clean copy of `film` in memory, by the client core that loaded, and its block. */
 function videoOf(crypto: WhitespaceCrypto, { file, poster, altText }: Film) {
-  const pieces: Uint8Array[] = [];
-  const made = glue.cleanVideo(
-    {
-      sourceLength: file.length,
-      readSource: (offset, length) => file.slice(offset, offset + length),
-      writeCopy: (piece) => void pieces.push(piece.slice()),
-    },
-    600,
-  );
-  const bytes = new Uint8Array(Buffer.concat(pieces));
+  const { made, bytes } = cleaned(file, (host) => glue.cleanVideo(host, 600));
   const { width, height } = made;
   const { size, durationMillis } = made.file;
   const [contentId, picture] = [crypto.contentId(bytes), crypto.contentId(poster)];
@@ -103,8 +113,13 @@ export interface Author {
   readonly account: string;
   readonly session: Session;
   readonly client: ApiClient;
-  /** Publishes a post of `text`, then `pictures` and `film`, in that order, once the hub has checked them. */
-  publish(text: string, pictures: readonly Picture[], film?: Film): Promise<PublishResult>;
+  /** Publishes a post of `text`, then `pictures`, `film` and `sound`, in that order, once the hub has checked them. */
+  publish(
+    text: string,
+    pictures: readonly Picture[],
+    film?: Film,
+    sound?: ReturnType<typeof soundOf>,
+  ): Promise<PublishResult>;
 }
 
 const plainFetch: FetchFunction = (input, init) => globalThis.fetch(input, init);
@@ -164,7 +179,7 @@ export function authorOf(
     account: session.accountText,
     session,
     client,
-    publish: async (text, pictures, film) => {
+    publish: async (text, pictures, film, sound) => {
       const video = film && videoOf(crypto, film);
       const prepared = preparePost(crypto, {
         blocks: [
@@ -182,12 +197,14 @@ export function authorOf(
             },
           })),
           ...(video === undefined ? [] : [video.block]),
+          ...(sound === undefined ? [] : [sound.block]),
         ],
         language: "en",
       });
       if (!prepared.ok) throw new Error(`the draft is refused: ${prepared.fault.code}`);
       const files = pictures.map(({ bytes }) => bytes);
       if (film !== undefined && video !== undefined) files.push(film.poster, video.bytes);
+      if (sound !== undefined) files.push(sound.bytes);
       const byId = new Map(files.map((bytes) => [crypto.contentIdText(bytes), bytes]));
       const store = new MemoryPendingStore();
       const send = (pending: PendingPost) =>

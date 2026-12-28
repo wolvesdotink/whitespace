@@ -589,9 +589,11 @@ export type Problem =
   | { readonly kind: "photos_not_kept" }
   /** The hub got no usable answer from the account's own storage (422 `node_unreachable`). */
   | { readonly kind: "node_unreachable" }
-  /** The account's own storage does not take the photos of this account (422 `node_refused`). */
+  /** The account's own storage does not take the files of this account (422 `node_refused`). */
   | { readonly kind: "node_refused" }
-  /** The account keeps its uploads on its own storage, which takes no video yet (422 `node_photos_only`). */
+  /** The account's own storage takes no more now: it may be full (422 `node_full`). */
+  | { readonly kind: "node_full" }
+  /** The account keeps its uploads on its own storage, and the hub makes no smaller versions of videos, which it wants for one there (422 `node_photos_only`). */
   | { readonly kind: "node_photos_only" }
   /** A photo reached the storage changed at every try, so something on the way changes it. */
   | { readonly kind: "bytes_altered" }
@@ -1227,6 +1229,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.nodeUnreachable" };
     case "node_refused":
       return { id: "problem.nodeRefused" };
+    case "node_full":
+      return { id: "problem.nodeFull" };
     case "node_photos_only":
       return { id: "problem.nodePhotosOnly" };
     case "bytes_altered":

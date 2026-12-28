@@ -33,6 +33,9 @@ use crate::store::relay as store;
 /// publication, a lease or a check.
 const FETCH_SLOTS: NonZeroU32 = NonZeroU32::new(64).unwrap();
 
+/// How many requests to nodes a [`Relay`] has under way at most.
+pub const RELAY_FETCHES: u32 = FETCH_SLOTS.get();
+
 /// How many of them from one node.
 const FETCH_SLOTS_PER_NODE: NonZeroU32 = NonZeroU32::new(4).unwrap();
 
@@ -366,9 +369,11 @@ pub async fn write_relayed(state: &AppState) -> Result<(), String> {
     if sent.is_empty() {
         return Ok(());
     }
-    store::meter(state, sent)
-        .await
-        .map_err(|failure| format!("{failure:?}"))
+    let metered = match crate::derivation::hub(state) {
+        Ok(hub) => store::meter(&hub, "media_relay", sent).await,
+        Err(failure) => Err(failure),
+    };
+    metered.map_err(|failure| format!("{failure:?}"))
 }
 
 #[cfg(test)]
@@ -378,7 +383,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use axum::body::HttpBody;
-    use ws_fetch::Trial;
+    use ws_fetch::{Pieces, Trial, Upload};
     use ws_protocol::http::LeaseResult;
 
     use crate::nodes::NodeFuture;
@@ -413,6 +418,15 @@ mod tests {
                 }
                 Ok(NodeObject::Bytes(vec![0; size].into()))
             })
+        }
+
+        fn upload<'a>(
+            &'a self,
+            _: &'a CheckedAddress,
+            _: String,
+            _: Pieces,
+        ) -> NodeFuture<'a, Upload> {
+            panic!("the relay sends nothing")
         }
 
         fn lease<'a>(&'a self, _: &'a CheckedAddress, _: Vec<u8>) -> NodeFuture<'a, LeaseResult> {

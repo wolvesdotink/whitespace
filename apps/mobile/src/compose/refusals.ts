@@ -76,6 +76,7 @@ const SCREEN_PROBLEMS: Readonly<Record<string, Problem>> = {
   hash_mismatch: { kind: "photos_not_kept" },
   node_unreachable: { kind: "node_unreachable" },
   node_refused: { kind: "node_refused" },
+  node_full: { kind: "node_full" },
   node_photos_only: { kind: "node_photos_only" },
   device_not_accepted: { kind: "device_not_accepted" },
   device_paused: { kind: "device_paused" },
@@ -171,8 +172,9 @@ export function problemOfRetry(reason: RetryReason): Problem {
       return { kind: "unreachable" };
     case "rate_limited":
       return { kind: "rate_limited" };
-    case "node_off":
     case "node_full":
+      return { kind: "node_full" };
+    case "node_off":
     case "node_slow":
       return { kind: "node_unreachable" };
     case "unavailable":

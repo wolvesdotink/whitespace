@@ -53,6 +53,7 @@ mod http2;
 mod hub;
 mod node_check;
 mod operator;
+mod pieces;
 mod process;
 mod ranges;
 mod request;
@@ -65,10 +66,11 @@ pub use http2::Http2Client;
 pub use hub::HubClient;
 pub use hyper::Method;
 pub use node_check::{
-    NODE_CHECK_TIME, NodeCheckError, NodeObject, Step, check_node, confirm_provider, deliver_lease,
-    fetch_object,
+    NODE_CHECK_TIME, NodeCheckError, NodeObject, Step, Upload, check_node, confirm_provider,
+    deliver_lease, fetch_object, upload_object,
 };
 pub use operator::OperatorClient;
+pub use pieces::Pieces;
 pub use process::{Egress, serve};
 pub use request::{Answer, FetchError, FetchRequest, Fetcher, deadline_for_size};
 pub use slots::Slots;

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use ws_core::{AppState, PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of};
+use ws_core::{PlatformEntry, UsageEntry, UsageKind, UsageRecorded, day_of};
 
 use super::*;
 use crate::relay::Source;
@@ -46,15 +46,17 @@ pub(crate) async fn source(
     }))
 }
 
-/// Reports `sent`, the bytes of each author's photos, as served today. Those of
-/// a deleted account count for the platform alone.
-pub(crate) async fn meter(state: &AppState, sent: BTreeMap<AccountId, u64>) -> Result<(), Failure> {
+/// Reports `sent`, the bytes of each author's files that went out by `source`,
+/// as served today. Those of a deleted account count for the platform alone.
+pub(crate) async fn meter(
+    hub: &Hub<'_>,
+    source: &str,
+    sent: BTreeMap<AccountId, u64>,
+) -> Result<(), Failure> {
     let (authors, sent): (Vec<AccountId>, Vec<u64>) = sent.into_iter().unzip();
-    let mut tx = begin(state.pool()).await?;
-    let standings = crate::routes::standing(state)?;
-    let standings = standings.lock_standing(&mut tx, &authors).await?;
-    let clock = crate::routes::directory(state)?;
-    let day = day_of(clock.peek_hub_clock(&mut tx).await?);
+    let mut tx = begin(hub.pool).await?;
+    let standings = hub.accounts.lock_standing(&mut tx, &authors).await?;
+    let day = day_of(hub.directory.peek_hub_clock(&mut tx).await?);
     let kind = UsageKind::ServedBytes;
     let entries = authors.iter().zip(standings).zip(&sent);
     let entries = entries
@@ -62,7 +64,7 @@ pub(crate) async fn meter(state: &AppState, sent: BTreeMap<AccountId, u64>) -> R
         .map(|((author, _), sent)| UsageEntry::new(author, day, kind, u128::from(*sent)));
     let all = sent.iter().copied().map(u128::from).sum();
     let platform = vec![PlatformEntry::new(day, kind, all)];
-    for event in UsageRecorded::batches("media_relay", entries.collect(), platform) {
+    for event in UsageRecorded::batches(source, entries.collect(), platform) {
         publish_event(&mut tx, &event)
             .await
             .map_err(|_| Failure::Internal("publishing an event failed"))?;

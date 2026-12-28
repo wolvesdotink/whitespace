@@ -148,6 +148,9 @@ pub enum Code {
     NodeMismatch,
     /// `node_refused`: the node does not serve the account for this hub.
     NodeRefused,
+    /// `node_full`: the node takes no more for the account now. Its bytes for
+    /// the account may be used up, or it is over another limit.
+    NodeFull,
     /// `node_check_failed`: the node did not take, keep or return a test
     /// object.
     NodeCheckFailed,
@@ -156,8 +159,8 @@ pub enum Code {
     NodeConflict,
     /// `nodes_closed`: this hub connects no nodes, or no more.
     NodesClosed,
-    /// `node_photos_only`: the account uploads to its own node, and a video or
-    /// a file of sound does not go there yet.
+    /// `node_photos_only`: the account uploads to its own node, and a hub
+    /// without a service for smaller versions sends no video there.
     NodePhotosOnly,
     /// `scan_not_found`: the hub knows of no scan of this object for the
     /// caller, or the caller's account does not hold the object.
@@ -204,7 +207,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 61] = [
+    pub const ALL: [Self; 62] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -247,6 +250,7 @@ impl Code {
         Self::NodeUnreachable,
         Self::NodeMismatch,
         Self::NodeRefused,
+        Self::NodeFull,
         Self::NodeCheckFailed,
         Self::NodeConflict,
         Self::NodesClosed,
@@ -344,6 +348,7 @@ impl Code {
             Self::NodeUnreachable => "node_unreachable",
             Self::NodeMismatch => "node_mismatch",
             Self::NodeRefused => "node_refused",
+            Self::NodeFull => "node_full",
             Self::NodeCheckFailed => "node_check_failed",
             Self::NodeConflict => "node_conflict",
             Self::NodesClosed => "nodes_closed",
@@ -416,6 +421,7 @@ impl Code {
             | Self::NodeUnreachable
             | Self::NodeMismatch
             | Self::NodeRefused
+            | Self::NodeFull
             | Self::NodeCheckFailed
             | Self::NodePhotosOnly
             | Self::VideoTooLong

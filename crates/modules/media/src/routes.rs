@@ -30,6 +30,7 @@ use crate::derivation::hub;
 use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::hosted::HostedMedia;
+use crate::nodes::{Work, holder};
 use crate::store::{self, GrantRequest, KeptScan, Outcome, Receipt};
 use crate::text;
 use crate::video::{ScanState, VIDEO_TYPES};
@@ -79,7 +80,10 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .merge(previews::router())
         .merge(relay::router())
         .merge(attachments::router())
-        .routes(limited(LimitClass::MediaManifest, routes!(put_scan)))
+        .routes(limited(
+            LimitClass::MediaManifest,
+            routes!(put_scan, delete_scan),
+        ))
         .routes(limited(LimitClass::AccountRead, routes!(get_scan)))
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .merge(backups::router())
@@ -131,14 +135,20 @@ pub struct GrantView {
     pub grant: String,
     /// The grant id, 32 lowercase hex digits.
     pub grant_id: String,
-    /// The provider the account uploads to now, its own storage node or the
+    /// The provider to upload to, the account's own storage node or the
     /// hosted one, and the only one that accepts the grant, 64 lowercase hex
     /// digits.
     pub provider_id: String,
-    /// That provider's base URL (section 3 of
+    /// The provider that the manifest names for the object, 64 lowercase hex
+    /// digits. Another one than `provider_id` only for a video or a file of
+    /// sound of an account with a storage node: the hub sends it there from
+    /// the hosted provider once it checked it, and keeps the upload for at
+    /// most six hours.
+    pub location_id: String,
+    /// The base URL of `provider_id` (section 3 of
     /// docs/protocol/storage-http.md). The app uploads to it.
     pub base_url: String,
-    /// Whether that provider is the account's own storage node.
+    /// Whether `provider_id` is the account's own storage node.
     pub own_node: bool,
     /// When the grant stops being valid, by the hub clock, in seconds since
     /// the Unix epoch.
@@ -285,17 +295,32 @@ fn hosted(state: &AppState) -> Result<&HostedMedia, Failure> {
     })
 }
 
-/// The hosted provider, if it is the one the lease named.
-fn location(hosted: &HostedMedia, provider: ProviderId) -> Option<LocationView> {
-    (hosted.provider_id() == provider).then(|| LocationView {
+/// Where to fetch from the provider that a lease names, the hosted one or a
+/// storage node.
+pub(crate) async fn location(
+    state: &AppState,
+    provider: Option<ProviderId>,
+) -> Result<Option<LocationView>, Failure> {
+    let (Some(provider), hosted) = (provider, hosted(state)?) else {
+        return Ok(None);
+    };
+    let base_url = if provider == hosted.provider_id() {
+        Some(hosted.base_url().to_owned())
+    } else {
+        let mut conn = state.pool().acquire().await?;
+        let node = store::nodes::address(&mut conn, &provider).await?;
+        node.map(|node| node.base_url)
+    };
+    Ok(base_url.map(|base_url| LocationView {
         provider_id: text::hex(provider.as_bytes()),
-        base_url: hosted.base_url().to_owned(),
-    })
+        base_url,
+    }))
 }
 
+/// The derivations of one manifest, whose lease is at `location`.
 pub(crate) fn derivation_views(
     derivations: &[store::ServedDerivation],
-    hosted: &HostedMedia,
+    location: Option<&LocationView>,
 ) -> Vec<DerivationView> {
     let ids = |ids: &[ContentId]| ids.iter().map(ContentId::to_text).collect();
     derivations
@@ -305,7 +330,7 @@ pub(crate) fn derivation_views(
             derivation: text::base64(&derivation.envelope),
             locations: derivation
                 .provider_id
-                .and_then(|provider| location(hosted, provider))
+                .and_then(|_| location.cloned())
                 .into_iter()
                 .collect(),
             lost: ids(&derivation.lost),
@@ -396,8 +421,9 @@ fn receipt_view(manifest_id: &ContentId, receipt: &Receipt) -> ReceiptView {
         (
             status = 422,
             description = "`node_unreachable`: the hub names no address for the account's \
-                           storage node now. `node_photos_only`: a node holds no video and no \
-                           sound yet.",
+                           storage node now. `node_photos_only`: the account has a storage \
+                           node, and the hub, without a service for smaller versions, \
+                           sends no video to one.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -446,8 +472,15 @@ async fn post_grant(
         grant: text::base64(&issued.envelope),
         grant_id: text::hex(issued.id.as_bytes()),
         provider_id: text::hex(issued.provider.as_bytes()),
-        own_node: node.is_some(),
-        base_url: node.map_or_else(|| hosted.base_url().to_owned(), |node| node.base_url),
+        location_id: text::hex(
+            node.as_ref()
+                .map_or(issued.provider, |node| node.provider)
+                .as_bytes(),
+        ),
+        own_node: issued.provider != hosted.provider_id(),
+        base_url: node
+            .filter(|node| node.provider == issued.provider)
+            .map_or_else(|| hosted.base_url().to_owned(), |node| node.base_url),
         expires_at: issued.expires_at.as_secs(),
     }))
 }
@@ -491,9 +524,10 @@ async fn post_grant(
 ///    `PUT /media/scans/{media_type}/{content_id}`. While there is no
 ///    verdict the hub scans it in the background and answers
 ///    `scan_pending`; its refusals have a code that starts with `video_`.
-///    From a storage node the hub takes photos only (`node_photos_only`),
-///    and a node that needs more than a few seconds is asked in the
-///    background too, with `scan_pending`.
+///    A video or a file of sound for a storage node waits at the hosted
+///    provider, and the hub sends it to the node in step 8, with the pieces
+///    it made of it. A node that needs more than a few seconds is asked in
+///    the background too, with `scan_pending`.
 /// 8. Gate step 4. The hub sends one lease for the intended retention.
 ///    The in-process provider applies the lease only when every listed
 ///    object is present at the atomic lease decision. An
@@ -600,8 +634,9 @@ async fn post_grant(
                            serves other bytes for the objects in `objects`. \
                            `node_unreachable`: no usable answer came from the account's \
                            storage node. `node_refused`: the node does not serve the account \
-                           or the hub. `node_photos_only`: a node holds no video and no \
-                           sound yet. \
+                           or the hub. `node_full`: the node takes no more for the account \
+                           now, for its bytes or another limit of its own. `node_photos_only`: this hub sends no video to a \
+                           storage node. \
                            `media_type_not_supported`: the entries in `objects` have a type \
                            the hub does not scan yet; it scans JPEG, PNG and WebP, and MP4 and \
                            audio MP4 originals. `video_too_long`, `video_too_large`, \
@@ -649,15 +684,23 @@ async fn put_manifest(
     }
     let manifest = SignedManifest::from_bytes(&envelope).map_err(Failure::protocol)?;
     let outcome = store::register(&acting, &manifest, &shared.env).await?;
-    let (Outcome::Registered(receipt) | Outcome::Existing(receipt)) = &outcome;
-    hub(&state)?
-        .attach_videos(
-            state.derivation_signer(),
-            acting.account,
-            &manifest_id,
-            receipt,
-        )
-        .await?;
+    let (Outcome::Registered(receipt) | Outcome::Existing(receipt)) = outcome.clone();
+    let node = holder(state.extension(), state.pool(), &manifest_id, true).await?;
+    let (all, account) = (state.clone(), acting.account);
+    let attach = async move {
+        let signer = all.derivation_signer();
+        let hub = hub(&all)?;
+        hub.attach_videos(signer, account, &manifest_id, &receipt)
+            .await
+    };
+    match node {
+        // Every piece goes over the person's own line.
+        Some(node) => {
+            let job = (account, Work::Pieces);
+            node.nodes.once(job, manifest_id, attach).await?;
+        }
+        None => attach.await?,
+    }
     Ok(match outcome {
         Outcome::Registered(receipt) => {
             let location =
@@ -750,7 +793,7 @@ async fn get_manifest(
     let manifest_id = path_manifest_id(manifest_id)?;
     let acting = Acting::of(&state, &signed, ActingRole::Editor).await?;
     no_body(signed.body())?;
-    let hosted = hosted(&state)?;
+    hosted(&state)?;
     let not_found = || {
         Failure::refuse(
             Code::ManifestNotFound,
@@ -766,19 +809,10 @@ async fn get_manifest(
     )
     .await?
     .ok_or_else(not_found)?;
-    let derivations = derivation_views(&served.derivations, hosted);
     // A manifest has one lease, so its objects have one provider.
-    let location = match served.objects.first().map(|object| object.provider_id) {
-        Some(provider) if provider != hosted.provider_id() => {
-            let mut conn = state.pool().acquire().await?;
-            let node = store::nodes::address(&mut conn, &provider).await?;
-            node.map(|node| LocationView {
-                provider_id: text::hex(provider.as_bytes()),
-                base_url: node.base_url,
-            })
-        }
-        provider => provider.and_then(|provider| location(hosted, provider)),
-    };
+    let provider = served.objects.first().map(|object| object.provider_id);
+    let location = location(&state, provider).await?;
+    let derivations = derivation_views(&served.derivations, location.as_ref());
     let objects = served
         .objects
         .iter()
@@ -1003,6 +1037,43 @@ async fn put_scan(
         .queue_scan(account, id, media_type, false)
         .await?;
     Ok(Json(view_of(id, media_type, kept)))
+}
+
+/// Give up an uploaded video or file of sound.
+///
+/// Ends the hold of the account's upload at the hosted provider at once, with
+/// what the hub made of the file, and forgets a scan that waits. What a
+/// published manifest of the account at the hosted provider names stays, and
+/// so does what is at the account's storage node. The same answer when there
+/// is nothing to give up.
+#[utoipa::path(
+    delete,
+    path = "/scans/{media_type}/{content_id}",
+    tag = "media",
+    params(
+        ("media_type" = u16, Path, description = "The media type code of the upload."),
+        ("content_id" = String, Path, description = "The content id of the original, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = "Acts for this organisation, 32 lowercase hex digits, and not for the caller."),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 204, description = "The account holds nothing of it any more, except by what it published."),
+        (status = 400, description = "`malformed`: the path does not parse, or the request has another query or a body. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller is no owner, admin or editor of an organisation with this id that has a voice key.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is larger than any body this module reads.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`media_type_not_supported`: another media type than 16 and 20.", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn delete_scan(
+    State(state): State<AppState>,
+    path: ScanPath,
+    signed: SignedRequest,
+) -> Result<StatusCode, Failure> {
+    let (account, id, _) = scan_target(&state, path, &signed).await?;
+    store::end_uploads(state.pool(), &account, Some(&id)).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Read where the scan of a video or a file of sound stands.

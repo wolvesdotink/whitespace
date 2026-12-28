@@ -4,7 +4,7 @@
 //! One connection carries one fetch, or one question for a TXT record: the
 //! request, then the answer. Each is
 //! a head in JSON and a body, with the length of each before it as four
-//! bytes, big-endian. Both sides come from one release, so the form has no
+//! bytes, big-endian. The body of a request goes through as it comes. Both sides come from one release, so the form has no
 //! version.
 
 use std::io::{ErrorKind, Result as IoResult};
@@ -12,21 +12,25 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
 use hyper::Request;
 use hyper::header::HeaderValue;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::UnixStream;
+use tokio::sync::mpsc::{self, Sender};
 use tokio::time::{Instant, timeout_at};
 
 use crate::address::{CheckedAddress, check_address};
-use crate::request::{Answer, Direct, FetchError, MAX_REQUEST_BODY, after};
+use crate::pieces::Pieces;
+use crate::request::{Answer, Direct, FetchError, after};
 
 /// The longest head. A request's holds a path and a grant, an answer's a
 /// media type out of at most 16 KiB.
 const MAX_HEAD: usize = 64 * 1024;
+
+/// The most bytes of a request's body that the process reads at once.
+const PIECE: usize = 64 * 1024;
 
 /// How long the asking side waits past the deadline it sent, so that a fetch
 /// that ran out of time says so itself. `RuntimeMaxSec` in
@@ -76,17 +80,31 @@ struct Head {
     retry_after_secs: Option<u64>,
 }
 
-async fn write(stream: &mut UnixStream, head: &[u8], body: &[u8]) -> IoResult<()> {
-    for part in [head, body] {
-        let len = u32::try_from(part.len()).map_err(|_| ErrorKind::InvalidData)?;
-        stream.write_u32(len).await?;
-        stream.write_all(part).await?;
+async fn write_part(to: &mut (impl AsyncWrite + Unpin), part: &[u8]) -> IoResult<()> {
+    let len = u32::try_from(part.len()).map_err(|_| ErrorKind::InvalidData)?;
+    to.write_u32(len).await?;
+    to.write_all(part).await
+}
+
+/// Writes what the process is asked for, with the body as its pieces come.
+async fn write_request(
+    to: &mut (impl AsyncWrite + Unpin),
+    asked: &Asked,
+    mut body: Pieces,
+) -> Result<(), FetchError> {
+    let gone = |_| FetchError::NoProcess;
+    let asked = serde_json::to_vec(asked).map_err(|_| FetchError::InvalidRequest)?;
+    let size = u32::try_from(body.left()).map_err(|_| FetchError::InvalidRequest)?;
+    write_part(to, &asked).await.map_err(gone)?;
+    to.write_u32(size).await.map_err(gone)?;
+    while let Some(piece) = body.next().await? {
+        to.write_all(&piece).await.map_err(gone)?;
     }
     Ok(())
 }
 
 async fn read<T: DeserializeOwned>(
-    stream: &mut UnixStream,
+    stream: &mut (impl AsyncRead + Unpin),
     max_body: usize,
 ) -> IoResult<(T, Bytes)> {
     let head = read_part(stream, MAX_HEAD).await?;
@@ -95,7 +113,7 @@ async fn read<T: DeserializeOwned>(
 }
 
 /// The buffer grows with the bytes that arrive, not with the stated length.
-async fn read_part(stream: &mut UnixStream, max: usize) -> IoResult<Vec<u8>> {
+async fn read_part(stream: &mut (impl AsyncRead + Unpin), max: usize) -> IoResult<Vec<u8>> {
     let len = stream.read_u32().await?;
     if usize::try_from(len).map_or(true, |len| len > max) {
         return Err(ErrorKind::InvalidData.into());
@@ -117,20 +135,31 @@ fn left_ms(deadline: Instant) -> u64 {
 async fn exchange<T: DeserializeOwned>(
     socket: &Path,
     asked: &Asked,
-    body: &[u8],
+    body: Pieces,
     max_body: usize,
     deadline: Instant,
 ) -> Result<(T, Bytes), FetchError> {
     let exchange = async {
-        let mut stream = UnixStream::connect(socket).await?;
-        write(&mut stream, &serde_json::to_vec(asked)?, body).await?;
-        read::<Result<T, FetchError>>(&mut stream, max_body).await
+        let stream = UnixStream::connect(socket).await;
+        let mut stream = stream.map_err(|_| FetchError::NoProcess)?;
+        let (mut from, mut to) = stream.split();
+        let mut answer = std::pin::pin!(read::<Result<T, FetchError>>(&mut from, max_body));
+        let answer = tokio::select! {
+            biased;
+            // A node may answer before it took the whole body.
+            answer = &mut answer => answer,
+            sent = write_request(&mut to, asked, body) => match sent {
+                // A process that ended may have answered first.
+                Ok(()) | Err(FetchError::NoProcess) => answer.await,
+                Err(error) => return Err(error),
+            },
+        };
+        answer.map_err(|_| FetchError::NoProcess)
     };
     let end = deadline.checked_add(GRACE).unwrap_or(deadline);
     let (head, body) = timeout_at(end, exchange)
         .await
-        .map_err(|_| FetchError::NoProcess)?
-        .map_err(|_| FetchError::NoProcess)?;
+        .map_err(|_| FetchError::NoProcess)??;
     Ok((head?, body))
 }
 
@@ -146,7 +175,8 @@ pub(crate) async fn ask_txt(
         value: value.to_owned(),
         time_ms: left_ms(deadline),
     };
-    let (found, _) = exchange(socket, &asked, &[], 0, deadline).await?;
+    let nothing = Pieces::whole(Bytes::new())?;
+    let (found, _) = exchange(socket, &asked, nothing, 0, deadline).await?;
     Ok(found)
 }
 
@@ -154,7 +184,7 @@ pub(crate) async fn ask_txt(
 pub(crate) async fn ask(
     socket: &Path,
     address: &CheckedAddress,
-    request: Request<Full<Bytes>>,
+    request: Request<Pieces>,
     max_body: usize,
     deadline: Instant,
 ) -> Result<Answer, FetchError> {
@@ -171,9 +201,7 @@ pub(crate) async fn ask(
         max_body,
         time_ms: left_ms(deadline),
     });
-    let body = body.collect().await;
-    let body = body.map_err(|_| FetchError::InvalidRequest)?.to_bytes();
-    let (head, body) = exchange::<Head>(socket, &asked, &body, max_body, deadline).await?;
+    let (head, body) = exchange::<Head>(socket, &asked, body, max_body, deadline).await?;
     Ok(Answer {
         status: head.status,
         content_type: head
@@ -199,20 +227,45 @@ pub(crate) async fn serve_with(
     mut stream: UnixStream,
     direct: impl FnOnce() -> Result<Direct, FetchError>,
 ) -> IoResult<()> {
-    let (asked, body) = read::<Asked>(&mut stream, MAX_REQUEST_BODY).await?;
+    let (mut from, mut to) = stream.split();
+    let asked = serde_json::from_slice(&read_part(&mut from, MAX_HEAD).await?)?;
+    let size = from.read_u32().await?;
+    let (pieces, body) = mpsc::channel(1);
+    let body = Pieces::new(size.into(), body);
     let (head, body) = tokio::select! {
         answer = answer(direct, asked, body) => answer?,
-        // The asking side sends nothing after its request.
-        _ = stream.read_u8() => return Ok(()),
+        () = pass_on(&mut from, size, pieces) => return Ok(()),
     };
-    write(&mut stream, &head, &body).await
+    write_part(&mut to, &head).await?;
+    write_part(&mut to, &body).await
+}
+
+/// Passes the `left` bytes of a request's body on as they come. Ends when the
+/// asking side goes: it sends nothing after its request.
+async fn pass_on(from: &mut (impl AsyncRead + Unpin), mut left: u32, pieces: Sender<Bytes>) {
+    while left > 0 {
+        let most = usize::try_from(left).map_or(PIECE, |left| left.min(PIECE));
+        let mut piece = vec![0; most];
+        let read = from.read(&mut piece).await.unwrap_or(0);
+        let len = u32::try_from(read).unwrap_or(0);
+        if len == 0 {
+            return;
+        }
+        piece.truncate(read);
+        left = left.saturating_sub(len);
+        if pieces.send(piece.into()).await.is_err() {
+            // The answer is there, or about to be.
+            return std::future::pending().await;
+        }
+    }
+    let _ = from.read_u8().await;
 }
 
 /// The head and the body of the answer.
 async fn answer(
     direct: impl FnOnce() -> Result<Direct, FetchError>,
     asked: Asked,
-    body: Bytes,
+    body: Pieces,
 ) -> IoResult<(Vec<u8>, Bytes)> {
     let asked = match asked {
         Asked::Fetch(asked) => asked,
@@ -248,7 +301,7 @@ async fn answer(
 async fn fetch(
     direct: impl FnOnce() -> Result<Direct, FetchError>,
     asked: Fetch,
-    body: Bytes,
+    body: Pieces,
 ) -> Result<Answer, FetchError> {
     let deadline = after(Duration::from_millis(asked.time_ms));
     let address = check_address(&format!("https://{}", asked.name))
@@ -259,9 +312,7 @@ async fn fetch(
     for (name, value) in asked.headers {
         request = request.header(name, value);
     }
-    let request = request
-        .body(Full::new(body))
-        .map_err(|_| FetchError::InvalidRequest)?;
+    let request = request.body(body).map_err(|_| FetchError::InvalidRequest)?;
     direct()?
         .send(&address, request, asked.max_body, deadline)
         .await
@@ -308,7 +359,7 @@ mod tests {
         let socket = std::env::temp_dir().join(format!("ws-fetch-{}", std::process::id()));
         let _process = tokio::net::UnixListener::bind(&socket).unwrap();
         let address = check_address("https://node.example.com").unwrap();
-        let request = Request::new(Full::default());
+        let request = Request::new(Pieces::whole(Bytes::new()).unwrap());
         let asked = ask(
             &socket,
             &address,

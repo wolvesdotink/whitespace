@@ -49,6 +49,9 @@ const ORIGINAL = 1;
 const VIDEO = "video/mp4";
 const SOUND = "audio/mp4";
 
+/** The media type codes of the files that the hub scans on request (storage protocol section 7.1). */
+const SCANNED: Readonly<Record<string, number>> = { [VIDEO]: 16, [SOUND]: 20 };
+
 /** Upload rounds of `grant_in_use` then `404` before a new grant (binding section 5.5). */
 const MAX_ROUNDS = 3;
 
@@ -129,7 +132,7 @@ export const POST_SETTLED_SECS = LAST_COMMIT_SECS + HUB_REQUEST_TIMEOUT_SECS;
  */
 export const LATE_REQUEST_SECS = LAST_COMMIT_SECS + MAX_SKEW;
 
-/** The provider a grant names. */
+/** The provider that a manifest names for what a grant uploads. */
 export interface GrantProvider {
   readonly id: string;
   readonly baseUrl: string;
@@ -176,10 +179,13 @@ export type UploadState =
    * A grant from the hub. `sent` is true once an upload under it may have
    * reached the provider, so a later run asks the provider first instead
    * of sending the bytes again. `rounds` counts `grant_in_use` answers
-   * followed by `404`.
+   * followed by `404`. `via` is the address to upload to if it is not that of
+   * the provider: Whitespace, which sends a video or a file of sound on to the
+   * person's own storage node.
    */
   | {
       readonly step: "granted";
+      readonly via?: string;
       readonly grant: string;
       readonly grantId: string;
       readonly expiresAt: number;
@@ -1240,9 +1246,9 @@ const NODE_REASONS: Partial<Record<RetryReason, RetryReason>> = {
   unavailable: "node_slow",
 };
 
-/** `halt`, for which `provider` is the cause, with the reason that names the person's own node. */
-function byProvider<C extends string>(halt: Halt<C>, provider: GrantProvider | null): Halt<C> {
-  if (halt.kind !== "retry" || provider?.own !== true) return halt;
+/** `halt`, for which the person's own node is the cause, with the reason that names it. */
+function byOwnNode<C extends string>(halt: Halt<C>): Halt<C> {
+  if (halt.kind !== "retry") return halt;
   return retry(NODE_REASONS[halt.reason] ?? halt.reason, halt.after);
 }
 
@@ -1361,8 +1367,9 @@ export class OriginalUpload {
       if (state.step === "needs_grant") {
         halt = await this.#grant(state.altered);
       } else if (state.expiresAt > this.#o.clock()) {
+        const own = this.#own;
         const sent = await this.#send(state);
-        halt = sent && byProvider(sent, this.#o.provider());
+        halt = sent && (own ? byOwnNode(sent) : sent);
       } else if (this.#grants > 0) {
         // The grant's expiry is by the hub clock. A grant this run just got
         // that looks expired means the device clock runs ahead of the hub's
@@ -1405,15 +1412,21 @@ export class OriginalUpload {
     this.#grants += 1;
     const grant = answer.data;
     if (!isSafeAddress(grant.base_url)) return refused("unsafe_address");
-    await this.#o.setProvider(
-      Object.freeze({
-        id: grant.provider_id,
-        baseUrl: grant.base_url,
-        ...(grant.own_node && { own: true }),
-      }),
-    );
+    const relayed = grant.location_id !== grant.provider_id;
+    const known = this.#o.provider();
+    // The grant of a relayed file does not say where the node is.
+    if (!relayed || known?.id !== grant.location_id) {
+      await this.#o.setProvider(
+        Object.freeze({
+          id: grant.location_id,
+          baseUrl: relayed ? "" : grant.base_url,
+          ...((relayed || grant.own_node) && { own: true }),
+        }),
+      );
+    }
     await this.#o.setState({
       step: "granted",
+      ...(relayed && { via: grant.base_url }),
       grant: grant.grant,
       grantId: grant.grant_id,
       expiresAt: grant.expires_at,
@@ -1424,9 +1437,15 @@ export class OriginalUpload {
     return null;
   }
 
-  /** Whether the provider is the person's own storage node. */
+  /** Where the upload goes if not to the provider. */
+  get #via(): string | undefined {
+    const state = this.#o.state();
+    return state.step === "granted" ? state.via : undefined;
+  }
+
+  /** Whether the upload goes to the person's own storage node. */
   get #own(): boolean {
-    return this.#o.provider()?.own === true;
+    return this.#via === undefined && this.#o.provider()?.own === true;
   }
 
   /** A provider request. A rejected `fetch` is `retry`, `network`, or `aborted` by the signal. */
@@ -1434,7 +1453,7 @@ export class OriginalUpload {
     const signal = this.#o.signal;
     if (signal?.aborted === true) return { kind: "aborted" };
     try {
-      return await this.#fetch(`${this.#o.provider()?.baseUrl ?? ""}${path}`, {
+      return await this.#fetch(`${this.#via ?? this.#o.provider()?.baseUrl ?? ""}${path}`, {
         ...providerRequest,
         ...init,
         ...(signal !== undefined && { signal }),
@@ -2064,7 +2083,9 @@ async function inOwnList(
  * their leases end and the provider can drop the bytes, and no
  * registration still in flight brings one back (`giveUp`). A manifest a
  * published post names is kept by the hub (`manifest_in_use`), and this
- * answers `published`.
+ * answers `published`. Last it gives up a video or a file of sound that no
+ * manifest names: Whitespace would keep it for hours, also for a post whose
+ * files go to the person's own storage node.
  */
 export async function abandonPost(options: AbandonOptions): Promise<Abandoned> {
   const { client, clock, signal } = options;
@@ -2142,6 +2163,17 @@ export async function abandonPost(options: AbandonOptions): Promise<Abandoned> {
       case "superseded":
         return { kind: "superseded" };
     }
+  }
+  for (const { contentId, mediaType } of originals(left.blocks)) {
+    const code = SCANNED[mediaType];
+    const step = left.uploads[contentId]?.step ?? "needs_grant";
+    if (code === undefined || step === "needs_grant") continue;
+    const answer = await client.delete("/media/scans/{media_type}/{content_id}", {
+      path: { media_type: code, content_id: contentId },
+      query: actingFor(left.organisation),
+      ...(signal !== undefined && { signal }),
+    });
+    if (!answer.ok && !isRoleGone(answer.error)) return failed(answer.error);
   }
   return { kind: "abandoned" };
 }

@@ -365,6 +365,7 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | upload | 409 `grant_in_use` | `HEAD`: 200 is held; 404 counts a round and gives `retry`, `upload_running`; the third round asks for a new grant | fake; real (a grant used twice) |
 | upload | 429 `rate_limited`, 503 `unavailable` | `retry` with `Retry-After`, at most until the grant expires and at most 300 | fake; real (from a page in Chromium) |
 | upload | 409 `reservation_lost`, 408 `request_timeout`, 500 `provider_failure`, other 5xx | `retry`, `unavailable` | fake |
+| upload to Whitespace of a video or a sound for the person's own storage node (`location_id` of the grant is not its `provider_id`) | as in the rows above | as in the rows above, and never a `node_` reason: the manifest names the node, and the hub sends the file there | fake |
 | upload to the person's own storage node (`own_node` of the grant) | as in the rows above, except: a 5xx without a code, and a 503 to `HEAD` without `Retry-After`, are the proxy's before a node that is off (`network`); a lost upload for which `HEAD` gives 404 or 500 shows that the node is on (`unavailable`) | `retry`, `node_off` in place of `network`, `node_full` of `rate_limited`, `node_slow` of `unavailable` | fake; real (`node_off`) |
 | upload to the person's own storage node | 403 `account_not_served` | `refused`, `node_refused`, naming the original: the code the hub gives when the node refuses it | fake; real |
 | upload | 422 `size_mismatch`, `hash_mismatch` | `retry`, `unexpected`: the bytes matched here, so the way changed them. Counted per original across grants and runs (`altered`); the third gives `refused`, `bytes_altered` | fake |
@@ -389,6 +390,7 @@ Each answer and the result it gives. "Fake" names a test of `test/publish.test.t
 | `DELETE /media/manifests/{manifest_id}` | 204 | gone | fake; real |
 | `DELETE /media/manifests/{manifest_id}` | 404 `manifest_not_found` | gone: the manifest was registered, so the account's rows were erased, or no registration of it can still arrive | fake; real |
 | `DELETE /media/manifests/{manifest_id}` | 409 `manifest_in_use`, by `abandonPost` | `published` | fake |
+| `DELETE /media/scans/{media_type}/{content_id}`, by `abandonPost`, for each uploaded video or file of sound | 204 | the hub holds nothing of it any more | fake |
 | `DELETE /media/manifests/{manifest_id}` | 401 `wrong_signer`, by `abandonPost` | `device_not_accepted`, with the value | fake |
 | `GET /posts/{post_id}`, by `abandonPost` | 200 | `published` | fake; real |
 | `GET /posts/{post_id}`, by `abandonPost` | 404 `post_not_found` | a text post that may still arrive by the answer's `Date`: `in_flight`; no `Date` to read: `retry`; otherwise the manifests are given up | fake; real |

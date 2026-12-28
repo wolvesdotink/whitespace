@@ -436,7 +436,7 @@ impl Hub<'_> {
                         ..
                     }) => renditions::forget(self.pool, &id).await?,
                     Err(Failure::Refused {
-                        code: Code::StorageFull,
+                        code: Code::StorageFull | Code::NodeFull,
                         ..
                     }) => {}
                     Ok(())
