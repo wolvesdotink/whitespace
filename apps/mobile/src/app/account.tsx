@@ -228,6 +228,9 @@ function SignedInDevice({
         <Text>
           {intl.formatMessage({ id: state.phraseDue ? "account.phraseDue" : "account.phraseKept" })}
         </Text>
+        {!state.phraseDue && !needsOnboarding(state) && (
+          <Text>{intl.formatMessage({ id: "account.phraseSeen" })}</Text>
+        )}
         {state.phraseDue && (
           <PillButton
             label={intl.formatMessage({ id: "account.phraseWrite" })}
