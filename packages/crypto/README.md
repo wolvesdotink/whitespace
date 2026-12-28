@@ -759,6 +759,24 @@ Decisions:
 - The device key never leaves the first module. `Session.messengerKeys` makes there what the messenger needs of it: the two keys that seal the rows, and for a new store an MLS key with its certificate. The second module copies them from the memory of the first straight into its own, and both wipe their copy of the buffer. What changes is that these keys, which open the conversations and write in them as this device, but sign no request to the hub, are now in the memory of two modules. A script on the page could read either before. Rejected: opening the session in the second module too, which would hold the device key in both; and a JavaScript array between them, which nothing wipes for certain.
 - The first module verifies the directory's answers, since it has the viewer state, and the second takes its word. Rejected: a second viewer state, whose pins could differ from the first.
 
+## Passkeys
+
+`@whitespace/crypto/passkey` gets one secret of 32 bytes from each passkey, by the PRF extension of WebAuthn. Nothing uses it yet: [decision 0016](../../docs/decisions/0016-sign-in.md) says what it is for, and signing in still takes the 24 words.
+
+```ts
+const passkeys = browserPasskeys(passkeyHost(process.env.EXPO_PUBLIC_WEB_APP_URL));
+const made = await passkeys.create({ account, name: handle, existing: [] });
+// `made.secret` is null if the provider gives it only to a passkey in use.
+const used = await passkeys.open([made.id]);
+```
+
+- `used.account` is the account id that the passkey was made with, or `null`. It says whose passkey it is when the hub knows no copy for it, and proves nothing.
+- Each call shows the system's sheet once. An app calls it from a press, or a browser may refuse.
+- A failure is a value with a `reason`. `dismissed` covers a closed sheet and a person without a passkey, because a browser does not tell them apart.
+- Passkeys belong to the host for good. Another host reaches none of them. Without `EXPO_PUBLIC_WEB_APP_URL` it is `localhost`. A browser takes no address in numbers, so a page on `127.0.0.1` has no passkeys.
+- `memoryPasskeys()` of `@whitespace/crypto/test-passkeys` is a password manager in memory for tests. It can refuse, keep the secret back at creation, have no PRF and lose everything. No source that ships may import it, which `apps/mobile/src/__tests__/no-test-code.test.ts` checks.
+- The challenge is random and thrown away. Rejected: checking the signature, which protects nothing here, as the decision says.
+
 ## Staff
 
 A staff key is what a staff member of the hub signs staff requests with (`docs/protocol/staff.md`). It is an ML-DSA-65 key like a device key, but a type of its own: `crypto.generateStaffKey()` makes one on the member's device, `verifyingKeyText` is the public key an owner sends to `POST /staff/members` or puts into `WS_STAFF_FIRST_OWNER_KEY`, and `exportForDeviceStorage` and `crypto.restoreStaffKey` store and load it in a stored form with its own kind tag, so it never loads as a session or a root key. The key names no staff id: the hub assigns one at enrolment, and the owner hands it to the member. `crypto.staffKeyIdText(text)` gives the key id of a staff key's text, as `GET /staff/members` lists it.

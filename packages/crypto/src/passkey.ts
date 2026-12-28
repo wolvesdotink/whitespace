@@ -1,0 +1,171 @@
+// Passkeys as a source of one secret each, by the PRF extension of WebAuthn
+// (docs/decisions/0016-sign-in.md, section 2). Nothing here signs in: the
+// challenge is random, and nobody checks the signature. The secret is what
+// opens the account's root key.
+//
+// Each call shows the system's sheet once, so an app makes it from a press.
+
+/** What the PRF of every passkey is asked for. Another input gives other secrets. */
+const PRF_INPUT = new TextEncoder().encode("whitespace/identity/v1/opener");
+
+/** The bytes that a PRF gives. */
+const SECRET_BYTES = 32;
+
+export type NewPasskey = {
+  /** The account id. A provider keeps one passkey for each account of a host. */
+  readonly account: Uint8Array;
+  /** What the person's list of passkeys calls it: the handle. */
+  readonly name: string;
+  /** The credential ids of the account's passkeys. A provider that has one of them makes none. */
+  readonly existing: readonly Uint8Array[];
+};
+
+/**
+ * Why there is no secret.
+ *
+ * - `unsupported`: this browser has no passkeys.
+ * - `dismissed`: the person closed the sheet, waited too long, or has no
+ *   passkey that fits. A browser does not say which.
+ * - `already_there`: the provider has a passkey of this account.
+ * - `no_secret`: the provider keeps the passkey and has no PRF.
+ * - `failed`: anything else, such as a page on another host than the passkeys.
+ */
+export type PasskeyFailure = {
+  readonly ok: false;
+  readonly reason: "unsupported" | "dismissed" | "already_there" | "no_secret" | "failed";
+};
+
+export type CreatedPasskey = {
+  readonly ok: true;
+  readonly id: Uint8Array;
+  /**
+   * `null` if the provider gave none yet. Many give it only when the passkey
+   * is used, whatever they say of it now, so `open` it before giving up.
+   */
+  readonly secret: Uint8Array | null;
+};
+
+export type OpenedPasskey = {
+  readonly ok: true;
+  readonly id: Uint8Array;
+  /**
+   * The account it was made for, by its own word, or `null` if it does not
+   * say. A hint for a sentence on the screen, and no proof of anything.
+   */
+  readonly account: Uint8Array | null;
+  readonly secret: Uint8Array;
+};
+
+export interface Passkeys {
+  create(passkey: NewPasskey): Promise<CreatedPasskey | PasskeyFailure>;
+  /** Lets the person pick one of `ids`, or without them any passkey of the host. */
+  open(ids?: readonly Uint8Array[]): Promise<OpenedPasskey | PasskeyFailure>;
+}
+
+/**
+ * The host that passkeys belong to, for good: the one of the web app, from
+ * the build's `EXPO_PUBLIC_WEB_APP_URL`, or this machine without it.
+ */
+export function passkeyHost(webAppUrl: string | undefined): string {
+  return webAppUrl ? new URL(webAppUrl).hostname : "localhost";
+}
+
+/** The passkeys of `host` in a browser. The page has to stand on that host or below it. */
+export function browserPasskeys(host: string): Passkeys {
+  return {
+    async create({ account, name, existing }) {
+      const made = await ask(() =>
+        navigator.credentials.create({
+          publicKey: {
+            rp: { id: host, name: "Whitespace" },
+            user: { id: bytesOf(account), name, displayName: name },
+            challenge: challenge(),
+            // Any will do, since nobody checks a signature: ES256, EdDSA, RS256.
+            pubKeyCredParams: [-7, -8, -257].map((alg) => ({ type: "public-key", alg })),
+            authenticatorSelection: {
+              residentKey: "required",
+              requireResidentKey: true,
+              userVerification: "required",
+            },
+            excludeCredentials: existing.map(described),
+            extensions: { prf: { eval: { first: PRF_INPUT } } },
+          },
+        }),
+      );
+      return "reason" in made ? made : { ok: true, id: made.id, secret: made.secret };
+    },
+    async open(ids = []) {
+      const used = await ask(() =>
+        navigator.credentials.get({
+          publicKey: {
+            rpId: host,
+            challenge: challenge(),
+            userVerification: "required",
+            allowCredentials: ids.map(described),
+            extensions: { prf: { eval: { first: PRF_INPUT } } },
+          },
+        }),
+      );
+      if ("reason" in used) return used;
+      const { id, account, secret } = used;
+      return secret === null
+        ? { ok: false, reason: "no_secret" }
+        : { ok: true, id, account, secret };
+    },
+  };
+}
+
+type Answer = {
+  readonly id: Uint8Array;
+  readonly account: Uint8Array | null;
+  readonly secret: Uint8Array | null;
+};
+
+async function ask(show: () => Promise<Credential | null>): Promise<Answer | PasskeyFailure> {
+  if (typeof PublicKeyCredential === "undefined") return { ok: false, reason: "unsupported" };
+  try {
+    const credential = await show();
+    if (!(credential instanceof PublicKeyCredential)) return { ok: false, reason: "failed" };
+    const { prf } = credential.getClientExtensionResults();
+    const { response } = credential;
+    const account = response instanceof AuthenticatorAssertionResponse ? response.userHandle : null;
+    return {
+      id: new Uint8Array(credential.rawId),
+      account: account && new Uint8Array(account),
+      secret: secretOf(prf?.results?.first),
+    };
+  } catch (error) {
+    return { ok: false, reason: reasonOf(error) };
+  }
+}
+
+function reasonOf(error: unknown): PasskeyFailure["reason"] {
+  switch (error instanceof DOMException ? error.name : "") {
+    case "NotAllowedError":
+      return "dismissed";
+    case "InvalidStateError":
+      return "already_there";
+    default:
+      return "failed";
+  }
+}
+
+/** The secret as bytes of its own. Some password managers answer in a form of theirs, which counts as none. */
+function secretOf(value: unknown): Uint8Array | null {
+  const bytes = ArrayBuffer.isView(value)
+    ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice()
+    : value instanceof ArrayBuffer
+      ? new Uint8Array(value)
+      : null;
+  return bytes?.length === SECRET_BYTES ? bytes : null;
+}
+
+const challenge = () => crypto.getRandomValues(new Uint8Array(32));
+
+/** A copy in a buffer of its own, which the browser's types ask for. */
+const bytesOf = (bytes: Uint8Array) => new Uint8Array(bytes);
+
+const described = (id: Uint8Array): PublicKeyCredentialDescriptor => ({
+  type: "public-key",
+  id: bytesOf(id),
+});
