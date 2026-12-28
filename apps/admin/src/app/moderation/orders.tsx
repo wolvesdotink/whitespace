@@ -34,22 +34,17 @@ import {
   errorAt,
   type Field,
   KINDS,
-  type Letter,
-  letterErrorAt,
-  letterSentOf,
   linesOf,
   type NamedContent,
   type NewOrder,
-  type NewSilence,
   namedBy,
   questionOf,
   sentOf,
-  silenceOf,
   silenceOpen,
-  timeText,
   wrongIn,
 } from "../../moderation/order";
 import { OrderPanel } from "../../moderation/orders";
+import { SilenceForm } from "../../moderation/SilenceForm";
 import { type OrderView, plain, when, word } from "../../moderation/words";
 import { CopyButton } from "../../screens/CopyButton";
 import { Heading } from "../../screens/Heading";
@@ -317,13 +312,16 @@ function EnteredOrders({
           <OrderPanel view={view} now={null} />
           <OrderedContent content={view.content} />
           <OrderAnswer client={client} me={me} view={view} onAnswered={change} />
-          <OrderSilence
-            // Another day starts anew from there.
-            key={view.silent_until ?? 0}
-            client={client}
-            view={view}
-            onChanged={change}
-          />
+          {silenceOpen(view, systemClock()) && (
+            <SilenceForm
+              // Another day starts anew from there.
+              key={view.silent_until ?? 0}
+              until={view.silent_until ?? null}
+              of="orders"
+              request={(body, signal) => client.silenceOrder(view.order_id, body, signal)}
+              onChanged={change}
+            />
+          )}
           <OrderEnd client={client} view={view} onEnded={change} />
         </View>
       ))}
@@ -491,107 +489,6 @@ function SayAnswered({
       values={{}}
       onSubmit={() => sending.ask(forged)}
     />
-  );
-}
-
-/**
- * A way to say that a letter of the authority changes until when nobody tells
- * the person, while that can change.
- */
-function OrderSilence({
-  client,
-  view,
-  onChanged,
-}: {
-  client: StaffClient;
-  view: OrderView;
-  onChanged: (view: OrderView) => void;
-}) {
-  const t = useText();
-  const intl = useIntl();
-  const { announce } = useDevice();
-  const until = view.silent_until ?? null;
-  const [letter, setLetter] = useState<Letter | null>(null);
-  const [errors, setErrors] = useState<readonly (keyof Letter)[]>([]);
-  const form = useRef<ComponentRef<typeof View>>(null);
-  const sending = useSending(
-    (body: NewSilence, signal) => client.silenceOrder(view.order_id, body, signal),
-    letterSentOf,
-    {
-      done: (changed: OrderView) => {
-        announce("orders.silence_done");
-        setLetter(null);
-        sending.reset();
-        onChanged(changed);
-      },
-      first: () => undefined,
-      field: (field) => setErrors([field]),
-    },
-  );
-  const open = letter !== null;
-  useEffect(() => {
-    if (open) webElement(form.current)?.focus();
-  }, [open]);
-  if (!silenceOpen(view, systemClock())) return null;
-  if (letter === null) {
-    return (
-      <View style={{ alignItems: "flex-start" }}>
-        <PillButton
-          label={t(until === null ? "orders.silence_set" : "orders.silence_change")}
-          onPress={() => setLetter({ until: until === null ? "" : timeText(until), reference: "" })}
-        />
-      </View>
-    );
-  }
-  const text = (field: keyof Letter, label: string, hint?: string) => {
-    const error = letterErrorAt(field, errors);
-    return (
-      <TextField
-        testID={`silence-${field}`}
-        label={label}
-        {...(hint !== undefined && { hint })}
-        {...(error !== undefined && { error: t(error) })}
-        value={letter[field]}
-        onChangeText={(value) => {
-          setLetter({ ...letter, [field]: value });
-          setErrors(errors.filter((wrong) => wrong !== field));
-          sending.clear();
-        }}
-        autoCorrect={false}
-        disabled={sending.stage.kind !== "editing"}
-      />
-    );
-  };
-  const ask = () => {
-    const body = silenceOf(letter);
-    if ("silent_until" in body) sending.ask(body);
-    else setErrors(body);
-  };
-  return (
-    <Panel gap="lg">
-      <View ref={form} tabIndex={-1}>
-        <Text>{t("orders.silence_letter")}</Text>
-      </View>
-      {text("until", t("orders.silence"), t("orders.silence_letter_hint"))}
-      {text("reference", t("orders.silence_reference"))}
-      <SendControls
-        sending={sending}
-        question={({ silent_until }) =>
-          t("orders.silence_question", {
-            over: silent_until > systemClock() ? "no" : "yes",
-            until: when(intl, silent_until),
-          })
-        }
-        words={{
-          submit: "orders.silence_submit",
-          confirm: "orders.silence_confirm",
-          sending: "orders.answer_sending",
-          lost: "orders.answer_lost",
-        }}
-        values={{}}
-        onSubmit={ask}
-      />
-    </Panel>
   );
 }
 

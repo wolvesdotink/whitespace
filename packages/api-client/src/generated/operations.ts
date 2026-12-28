@@ -1133,8 +1133,55 @@ export const operationTable = {
       }
     }
   },
+  "/moderation/disclosures": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/moderation/held": {
     "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/moderation/information-orders": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    }
+  },
+  "/moderation/information-orders/{order_id}/answer": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/moderation/information-orders/{order_id}/silence": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/moderation/information-orders/{order_id}/tell": {
+    "post": {
       "signed": true,
       "success": {
         "200": "json"

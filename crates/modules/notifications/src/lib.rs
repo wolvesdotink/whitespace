@@ -35,7 +35,9 @@
 //! [`About::SuspensionEnded`] and `moderation.suspension_ended`
 //! ([`ws_core::SuspensionEnded`]) say that a moderator ended a suspension early.
 //! [`About::RemovalFell`] and `moderation.removal_fell` ([`ws_core::RemovalFell`])
-//! say that a removal went with the order of an authority it rested on.
+//! say that a removal went with the order of an authority it rested on, and
+//! [`About::DataGiven`] and `moderation.data_given` ([`ws_core::DataGiven`])
+//! that the hub gave an authority data of the account.
 //! [`About::ReportDecided`] says that a moderator decided the case of one
 //! of the account's reports and names the report, whose decision the
 //! account reads at `GET /moderation/reports`; the handler of
@@ -134,13 +136,13 @@ use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CollaborationChanged,
-    CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Followed, FormerOwnerLogin,
-    KeyShared, MarkedAsAd, MessagesWarned, Migration, Module, MonthlySupportChanged,
-    OrganisationKeyChanged, OrganisationRemoved, PayoutFailed, PictureRemoved, PostAreaRemoved,
-    PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectNamed,
-    ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved, RemovalFell, ReportDecided,
-    RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription, SupportReceived,
-    SupportWentBack, SuspensionEnded, Task, WebsiteUnproven,
+    CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, DataGiven, Followed,
+    FormerOwnerLogin, KeyShared, MarkedAsAd, MessagesWarned, Migration, Module,
+    MonthlySupportChanged, OrganisationKeyChanged, OrganisationRemoved, PayoutFailed,
+    PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved,
+    ProjectAnnounced, ProjectNamed, ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved,
+    RemovalFell, ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved,
+    Subscription, SupportReceived, SupportWentBack, SuspensionEnded, Task, WebsiteUnproven,
 };
 
 pub use messages::{MessageChoice, MessageTargets};
@@ -383,6 +385,11 @@ impl Module for Notifications {
                 "the root key of an organisation",
                 include_str!("../migrations/0046_organisation_key.sql"),
             ),
+            Migration::new(
+                47,
+                "data that an authority got",
+                include_str!("../migrations/0047_data_given.sql"),
+            ),
         ]
     }
 
@@ -409,6 +416,7 @@ impl Module for Notifications {
             events::notify::<AccountSuspended>("notify_account_suspended"),
             events::notify::<SuspensionEnded>("notify_suspension_ended"),
             events::notify::<RemovalFell>("notify_removal_fell"),
+            events::notify::<DataGiven>("notify_data_given"),
             events::notify::<CommentPublished>("notify_post_commented"),
             events::notify::<PostCollected>("notify_post_collected"),
             events::notify::<CommentDecided>("notify_comment_decided"),

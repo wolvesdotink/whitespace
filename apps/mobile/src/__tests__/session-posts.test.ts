@@ -1325,6 +1325,9 @@ it("reads what waits, and the statements and the reports about projects and requ
   }
   hub.queue("GET /moderation/held", { status: 200, body: { held: [{ post_id: B, since: 1 }] } });
   expect(await api.readHeld()).toEqual({ ok: true, value: [{ post_id: B, since: 1 }] });
+  // A hub from before the read of what authorities got has no such route.
+  hub.queue("GET /moderation/disclosures", { status: 404, body: "" });
+  expect(await api.readDisclosures()).toEqual({ ok: true, value: [] });
   expect(await api.readStatements(null)).toMatchObject({
     value: {
       projectStatements: [{ project_id: B }],

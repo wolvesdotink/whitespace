@@ -11,7 +11,12 @@ export function CopyButton({
   action,
   copied,
   failed,
-}: { text: string } & Record<"action" | "copied" | "failed", AdminMessageId>) {
+  name = (label) => label,
+}: {
+  text: string;
+  /** The name screen readers hear, for a button that stands on the page more than once. */
+  name?: (label: string) => string;
+} & Record<"action" | "copied" | "failed", AdminMessageId>) {
   const t = useText();
   const { announce } = useDevice();
   const [said, setSaid] = useState<AdminMessageId | null>(null);
@@ -27,7 +32,7 @@ export function CopyButton({
   };
   return (
     <View style={{ alignItems: "flex-start" }}>
-      <PillButton label={t(action)} onPress={copy} />
+      <PillButton label={t(action)} name={name(t(action))} onPress={copy} />
       {said !== null && <Text variant="caption">{t(said)}</Text>}
     </View>
   );

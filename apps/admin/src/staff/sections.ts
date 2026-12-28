@@ -14,6 +14,7 @@ export interface Section {
   readonly href:
     | "/staff"
     | "/moderation"
+    | "/information"
     | "/log"
     | "/transparency"
     | "/infrastructure"
@@ -28,6 +29,7 @@ export interface Section {
 export const SECTIONS: readonly Section[] = [
   { href: "/staff", label: "staff.title", requires: "manage_staff" },
   { href: "/moderation", label: "moderation.title", requires: "moderate" },
+  { href: "/information", label: "information.title", requires: "manage_staff" },
   { href: "/log", label: "log.title", requires: "read_staff_log" },
   { href: "/transparency", label: "transparency.title", requires: "read_staff_log" },
   { href: "/infrastructure", label: "infra.title", requires: "operate_infrastructure" },

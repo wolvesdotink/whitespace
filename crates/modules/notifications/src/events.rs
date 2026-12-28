@@ -11,9 +11,9 @@ use tracing::warn;
 use ws_core::{
     AccountDeleted, AccountExport, AccountInvited, AccountKeysChanged, AccountStanding,
     AccountSuspended, AppState, BlockCheck, CollaborationChange, CollaborationChanged,
-    CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Delivery, DeviceRevoked,
-    Event, ExportError, ExportFuture, ExportSink, Followed, FormerOwnerLogin, HandlerError,
-    KeyShared, MarkedAsAd, MessagesWarned, MonthlyChange, MonthlySupportChanged,
+    CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, DataGiven, Delivery,
+    DeviceRevoked, Event, ExportError, ExportFuture, ExportSink, Followed, FormerOwnerLogin,
+    HandlerError, KeyShared, MarkedAsAd, MessagesWarned, MonthlyChange, MonthlySupportChanged,
     OrganisationKeyChanged, OrganisationRemoved, PayoutFailed, PictureRemoved, PostAreaRemoved,
     PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectNamed,
     ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved, RemovalFell, ReportDecided,
@@ -326,6 +326,13 @@ impl Notice for RemovalFell {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let account = self.accounts().into_iter().next()?;
         Some((account, Subject::RemovalFell(self.case()?)))
+    }
+}
+
+impl Notice for DataGiven {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let account = self.accounts().into_iter().next()?;
+        Some((account, Subject::DataGiven(self.order()?)))
     }
 }
 

@@ -5,7 +5,7 @@
 
 import { loadCrypto } from "@whitespace/crypto";
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
-import { fireEvent, screen, within } from "expo-router/testing-library";
+import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { createIntl } from "react-intl";
 import type {
   Outcome,
@@ -26,8 +26,9 @@ import { environmentFor, newDevice, startedController } from "../testing/session
 import { HUB_ROOT_KEY } from "../testing/signedPosts";
 
 const en = MESSAGES.en;
-/** What the page asks beside its list, for what waits. */
+/** What the page asks beside its list: what waits, and what authorities got. */
 const HELD = "GET /moderation/held";
+const GIVEN = "GET /moderation/disclosures";
 const POST = `01${"1".repeat(64)}`;
 const DECIDED = 1_800_000_000;
 
@@ -666,7 +667,7 @@ describe("the page", () => {
     expect(says(en["statements.messagePhotosStayOff"])).toEqual([0, 0, 1]);
     expect(says(/removal|removed|media/i)).toEqual([0, 0, 0]);
     expect(says(en["statements.incomplete"])).toEqual([0, 0, 0]);
-    expect(memory.requests).toEqual(["GET /moderation/statements", HELD]);
+    expect(memory.requests).toEqual(["GET /moderation/statements", HELD, GIVEN]);
   });
 
   it("shows the reported words of an organisation's page, and what brings it back until it was reversed", async () => {
@@ -685,7 +686,7 @@ describe("the page", () => {
     expect(says(en["statements.organisationWayBack"])).toEqual([1, 0]);
     expect(says(/^The reversal showed the page again/)).toEqual([0, 1]);
     expect(says(en["statements.incomplete"])).toEqual([0, 0]);
-    expect(memory.requests).toEqual(["GET /moderation/statements", HELD]);
+    expect(memory.requests).toEqual(["GET /moderation/statements", HELD, GIVEN]);
   });
 
   it("says that the picture alone went from a page it names, and what the page can do", async () => {
@@ -756,7 +757,7 @@ describe("the page", () => {
     expect(says(en["statements.requestWayBack"])).toEqual([1, 0]);
     expect(says(/^The reversal brought back what was removed of the request/)).toEqual([0, 1]);
     expect(says(en["statements.incomplete"])).toEqual([0, 0]);
-    expect(memory.requests).toEqual(["GET /moderation/statements", HELD]);
+    expect(memory.requests).toEqual(["GET /moderation/statements", HELD, GIVEN]);
   });
 
   it("says since when a post, a story or a picture waits for a person's check, also with no decision", async () => {
@@ -783,6 +784,59 @@ describe("the page", () => {
     expect(screen.getByText(en["statements.empty"])).toBeOnTheScreen();
   });
 
+  it("says what an authority got about the person, by whose order, and how to contest it", async () => {
+    const memory = memoryApi();
+    memory.queue("readDisclosures", {
+      ok: true,
+      value: [
+        {
+          order_id: "8".repeat(32),
+          order: {
+            authority: "Public prosecutor of Example",
+            country: "DE",
+            reference: "StA-1",
+            legal_basis: "Section 22 of the TDDDG",
+            received_at: DECIDED - 172_800,
+            deadline_at: null,
+            redress: "A complaint to the court of Example.",
+          },
+          sections: ["profiles", "a part of a newer hub"],
+          given_at: DECIDED,
+          told_at: DECIDED + 86_400,
+        },
+      ],
+    });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    const given = within(await screen.findByTestId("disclosure"));
+    const says = (text: string | RegExp) => expect(given.getByText(text)).toBeOnTheScreen();
+    says("An authority got data about you");
+    says(
+      /^Its order reached Whitespace on January 13, 2027\. .*Public prosecutor of Example.*\(DE\)/,
+    );
+    says(/^On January 15, 2027, Whitespace took this from .* at most this:$/);
+    says(
+      "The profile with all its words and links, what Whitespace removed from it, and the handles, also earlier ones.",
+    );
+    says(/a part of a newer hub/);
+    says("A complaint to the court of Example.");
+  });
+
+  it("offers one way to try again when the hub is away, and says when only this read failed", async () => {
+    const memory = memoryApi();
+    memory.queue("readStatements", refused({ kind: "unreachable" }));
+    memory.queue("readDisclosures", refused({ kind: "unreachable" }));
+    memory.queue("readDisclosures", refused({ kind: "unreachable" }));
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    await waitFor(() => expect(memory.requests).toContain(GIVEN));
+    expect(screen.getAllByText(en["problem.unreachable"])).toHaveLength(1);
+    await fireEvent.press(screen.getByText(en["common.tryAgain"]));
+    expect(await screen.findByText(en["statements.empty"])).toBeOnTheScreen();
+    expect(await screen.findAllByText(en["problem.unreachable"])).toHaveLength(1);
+    await fireEvent.press(screen.getByText(en["common.tryAgain"]));
+    await waitFor(() => expect(screen.queryByText(en["problem.unreachable"])).toBeNull());
+    expect(memory.requests.filter((request) => request === GIVEN)).toHaveLength(3);
+  });
+
   it.each<[string, WithheldComment | null, Problem | null, string]>([
     ["read", { kind: "text", text: "A sharp reply.", language: "en" }, null, "A sharp reply."],
     ["gone", null, null, en["statements.commentGone"]],
@@ -804,6 +858,7 @@ describe("the page", () => {
         "GET /moderation/statements",
         HELD,
         `GET /comments/withheld/${COMMENT}`,
+        GIVEN,
       ]);
     },
   );
@@ -1216,6 +1271,7 @@ describe("the decisions about an organisation", () => {
       `GET /moderation/statements?organisation=${NORTH}`,
       `${HELD}?organisation=${NORTH}`,
       `GET /posts/withheld/${POST}?organisation=${NORTH}`,
+      `${GIVEN}?organisation=${NORTH}`,
       `POST /moderation/complaints?organisation=${NORTH}`,
     ]);
   });

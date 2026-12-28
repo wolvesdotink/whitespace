@@ -326,6 +326,78 @@ export class StaffClient {
   }
 
   /**
+   * `GET /moderation/information-orders`: a page of the orders of authorities
+   * for information about a person, the one entered last first. For owners.
+   */
+  informationOrders(
+    cursor?: string,
+    signal?: AbortSignal,
+  ): Answer<"get", "/moderation/information-orders"> {
+    return this.#client.get("/moderation/information-orders", {
+      ...(cursor !== undefined && { query: { cursor } }),
+      ...withSignal(signal),
+    });
+  }
+
+  /**
+   * `POST /moderation/information-orders`: enters one. The hub answers the same
+   * order again with the first.
+   */
+  enterInformationOrder(
+    body: components["schemas"]["NewInformationOrder"],
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/information-orders"> {
+    return this.#client.post("/moderation/information-orders", { body, ...withSignal(signal) });
+  }
+
+  /**
+   * `POST /moderation/information-orders/{order_id}/answer`: says that the
+   * authority has the answer, or with `notAnOrder` that no authority ordered
+   * this. Nothing more is given out for the order then.
+   */
+  answerInformationOrder(
+    orderId: string,
+    notAnOrder: boolean,
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/information-orders/{order_id}/answer"> {
+    return this.#client.post("/moderation/information-orders/{order_id}/answer", {
+      path: { order_id: orderId },
+      body: { not_an_order: notAnOrder },
+      ...withSignal(signal),
+    });
+  }
+
+  /**
+   * `POST /moderation/information-orders/{order_id}/silence`: changes until
+   * when the authority forbids to tell the person.
+   */
+  silenceInformationOrder(
+    orderId: string,
+    body: components["schemas"]["NewSilence"],
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/information-orders/{order_id}/silence"> {
+    return this.#client.post("/moderation/information-orders/{order_id}/silence", {
+      path: { order_id: orderId },
+      body,
+      ...withSignal(signal),
+    });
+  }
+
+  /**
+   * `POST /moderation/information-orders/{order_id}/tell`: tells each person
+   * whose data went out for the order. Nobody can take it back.
+   */
+  tellInformationOrder(
+    orderId: string,
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/information-orders/{order_id}/tell"> {
+    return this.#client.post("/moderation/information-orders/{order_id}/tell", {
+      path: { order_id: orderId },
+      ...withSignal(signal),
+    });
+  }
+
+  /**
    * `GET /moderation/cases/{case_id}`: one case with its reports and its
    * decision. The hub writes each read to the staff log as `case_read`.
    */

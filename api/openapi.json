@@ -15325,6 +15325,85 @@
         "x-whitespace-limit-class": "staff"
       }
     },
+    "/moderation/disclosures": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "What the hub gave authorities about the caller, as far as an owner of the hub\ntold them.",
+        "description": "An authority can forbid that. Then nothing here, in the account export or in\na notification says that there is more. Reading writes nothing.",
+        "operationId": "list_disclosures",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation to read for, 32 lowercase hex digits: its owners and admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What was given, the one told last first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisclosureList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: more than one `organisation`, or one that is no id. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no owner or admin of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/moderation/held": {
       "get": {
         "tags": [
@@ -15402,6 +15481,507 @@
           }
         ],
         "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/moderation/information-orders": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "The orders of authorities for information, the one entered last first.\nRequires `manage_staff`.",
+        "operationId": "list_information",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The `next_cursor` of the page before.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of orders.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InformationOrderList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: more than one `cursor`. `invalid_cursor`: the cursor is malformed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `manage_staff`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      },
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Enter an order of an authority for information about a person. Requires\n`manage_staff`.",
+        "description": "The hub gives nothing out by it and shows nothing about any account. An\nowner writes what it asks for on the hub's server, with `ws-api\n--export-account`, which names this order. The staff log gets\n`information_enter`. The same order again gets the first.",
+        "operationId": "enter_information",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewInformationOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The same order was entered before: the first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InformationOrderView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The hub recorded the order now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InformationOrderView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the body is not JSON of this shape.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `manage_staff` or was revoked before the log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `manage_staff`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`order_entered`: another order with this country, reference and time of receipt was entered before.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_order`: a member breaks a rule; `pointer` names it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/moderation/information-orders/{order_id}/answer": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Say that the authority has the answer to an order for information, or that\nno authority ordered this. Requires `manage_staff`.",
+        "description": "The hub sends nothing. After an answer nothing more is given out for the\norder. The staff log gets `information_answer`. Once it was said, it changes\nnothing. Another owner than who entered the order can say `not_an_order`\ninstead, also after an answer, while nothing was given out for it.",
+        "operationId": "answer_information",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "description": "The order id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The order, with who said it first and when.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InformationOrderView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the order id does not parse, or the body is not JSON of this shape.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `manage_staff` or was revoked before the log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `manage_staff`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`order_not_found`: no order for information has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_order` at `/not_an_order`: the signer entered the order, or something was given out for it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/moderation/information-orders/{order_id}/silence": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Change until when an authority forbids to tell the person that it asked for\ninformation. Requires `manage_staff`.",
+        "description": "For the authority's written answer: it asks for more time, at most 184 days\nfrom now and as often as it says so, or it lets the hub speak earlier, also\ntoday. The staff log gets `information_silence`, and the order keeps the\nletter's reference.",
+        "operationId": "silence_information",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "description": "The order id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSilence"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The order with its new end, or with the same one if it had it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InformationOrderView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the order id does not parse, or the body is not JSON of this shape.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `manage_staff` or was revoked before the log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `manage_staff`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`order_not_found`: no order for information has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_order` at `/silent_until`: the time is before today or more than 184 days ahead, no authority ordered this, or the person was told. At `/reference`: that is empty, too long or not one line.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/moderation/information-orders/{order_id}/tell": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "Tell each person whose data was given out for an order. Requires\n`manage_staff`.",
+        "description": "They get a notification and read who asked, on what basis, what was given,\nwhen, and how to contest it (`GET /moderation/disclosures`). Nothing but this\ntells them, and nobody can take it back. The staff log gets\n`information_tell`. Once an owner did, it changes nothing.",
+        "operationId": "tell_information",
+        "parameters": [
+          {
+            "name": "order_id",
+            "in": "path",
+            "description": "The order id, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The order, with who told them and when.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InformationOrderView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the order id does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `manage_staff` or was revoked before the log entry.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `manage_staff`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`order_not_found`: no order for information has this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`order_silent`: the authority forbids it until the day of the order. `nobody_to_tell`: the order is not answered yet, or nothing was given out about somebody who still has an account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
       }
     },
     "/moderation/open-reports": {
@@ -16740,7 +17320,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `removal_fell`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_named`, `project_announced`, `project_part_expected`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_gone` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_named`, `project_announced`, `project_part_expected`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_gone` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -35189,6 +35769,26 @@
           },
           {
             "type": "object",
+            "description": "The hub gave an authority data of the caller, for the order with this\n`order_id`. `GET /moderation/disclosures` says who asked, on what basis\nand what was given.",
+            "required": [
+              "order_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "data_given"
+                ]
+              },
+              "order_id": {
+                "type": "string",
+                "description": "The order id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Others commented under one of the caller's posts: one notification\nfor the post, whose `id` and `made_at` are those of the newest\ncomment. The comments are at `GET /comments/by-post/{post_id}`.",
             "required": [
               "post_id",
@@ -40630,6 +41230,60 @@
           "both"
         ]
       },
+      "Disclosure": {
+        "type": "object",
+        "description": "What the hub gave an authority about the caller.",
+        "required": [
+          "order_id",
+          "order",
+          "sections",
+          "given_at",
+          "told_at"
+        ],
+        "properties": {
+          "given_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When, in seconds since the Unix epoch."
+          },
+          "order": {
+            "$ref": "#/components/schemas/InformationOrder",
+            "description": "The order: who asked, on what basis, and how to contest it."
+          },
+          "order_id": {
+            "type": "string",
+            "description": "The order id, 32 lowercase hex digits."
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Which sections of the caller's account export the authority got at most,\nby their names: an owner removes what the order does not name."
+          },
+          "told_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Since when the caller can read this, in seconds since the Unix epoch."
+          }
+        }
+      },
+      "DisclosureList": {
+        "type": "object",
+        "description": "What the hub gave authorities about the caller.",
+        "required": [
+          "disclosures"
+        ],
+        "properties": {
+          "disclosures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Disclosure"
+            },
+            "description": "What an owner of the hub told the caller of, the last one first, at most\n50."
+          }
+        }
+      },
       "DisplayHints": {
         "type": "object",
         "description": "The hub's display hints for one image (section 10.4 of\ndocs/protocol/posts.md). Hub data: the creator did not sign them.",
@@ -41492,6 +42146,198 @@
           }
         },
         "additionalProperties": false
+      },
+      "InformationGiven": {
+        "type": "object",
+        "description": "What an owner gave out about one account for an order, with the command on\nthe hub's server.",
+        "required": [
+          "sections",
+          "given_at"
+        ],
+        "properties": {
+          "account": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The account id, 32 lowercase hex digits, or null once it is deleted."
+          },
+          "given_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the command wrote it last, in seconds since the Unix epoch."
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The sections of the account export that the file held, by their names."
+          }
+        }
+      },
+      "InformationOrder": {
+        "type": "object",
+        "description": "An order for information as the authority wrote it. It never says about\nwhom: the entry shows nothing of an account, not even whether there is one.",
+        "required": [
+          "authority",
+          "country",
+          "reference",
+          "legal_basis",
+          "received_at",
+          "redress"
+        ],
+        "properties": {
+          "authority": {
+            "type": "string",
+            "description": "The office that ordered it, never an official's name: 1 to 200\ncharacters on one line."
+          },
+          "country": {
+            "type": "string",
+            "description": "The country of the authority, two capital letters (ISO 3166-1)."
+          },
+          "deadline_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "By when it must be answered, in seconds since the Unix epoch, at most\n366 days after `received_at`, or null for none."
+          },
+          "legal_basis": {
+            "type": "string",
+            "description": "The law the order rests on, 1 to 200 characters on one line."
+          },
+          "received_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the mail arrived, in seconds since the Unix epoch, not in the\nfuture."
+          },
+          "redress": {
+            "type": "string",
+            "description": "How the person can contest it with the authority or a court: 1 to 2000\ncharacters of plain text."
+          },
+          "reference": {
+            "type": "string",
+            "description": "The authority's own reference, 1 to 200 characters on one line."
+          }
+        },
+        "additionalProperties": false
+      },
+      "InformationOrderList": {
+        "type": "object",
+        "description": "A page of orders for information.",
+        "required": [
+          "orders"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The cursor of the next page, or null on the last page. Treat it as\nopaque."
+          },
+          "orders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InformationOrderView"
+            },
+            "description": "The orders, the one entered last first, at most 50."
+          }
+        }
+      },
+      "InformationOrderView": {
+        "type": "object",
+        "description": "An order for information that the hub holds.",
+        "required": [
+          "order_id",
+          "seq",
+          "staff",
+          "entered_at",
+          "order",
+          "given"
+        ],
+        "properties": {
+          "answered_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When an owner said that the authority has the answer, or that no\nauthority ordered this, in seconds since the Unix epoch. Absent until then."
+          },
+          "answered_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who did: a staff id, 32 lowercase hex digits."
+          },
+          "entered_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When, in seconds since the Unix epoch."
+          },
+          "given": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InformationGiven"
+            },
+            "description": "What was given out, one entry for each account. Empty when nothing was."
+          },
+          "not_an_order": {
+            "type": "boolean",
+            "description": "Whether they said that no authority ordered this. Absent when not."
+          },
+          "order": {
+            "$ref": "#/components/schemas/InformationOrder",
+            "description": "The order."
+          },
+          "order_id": {
+            "type": "string",
+            "description": "The order id, 32 lowercase hex digits."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its number, in the order of entry."
+          },
+          "silence_reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The authority's reference of the letter that changed that time last.\nAbsent while it is the one of the order itself."
+          },
+          "silent_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Until when the authority forbids to tell the person, in seconds since the\nUnix epoch, also once that is over. Absent if it does not."
+          },
+          "staff": {
+            "type": "string",
+            "description": "Who entered it: a staff id, 32 lowercase hex digits."
+          },
+          "told_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When an owner told the person, in seconds since the Unix epoch. Absent\nuntil then."
+          },
+          "told_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who did: a staff id, 32 lowercase hex digits."
+          }
+        }
       },
       "InvitationPage": {
         "type": "object",
@@ -43295,6 +44141,28 @@
           }
         }
       },
+      "NewInformationOrder": {
+        "type": "object",
+        "description": "An order for information to enter.",
+        "required": [
+          "order"
+        ],
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/InformationOrder",
+            "description": "The order."
+          },
+          "silent_until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Until when the authority forbids to tell the person, in seconds since the\nUnix epoch: at most 184 days from now, or null if it does not. The hub\ntells nobody by itself, also not then."
+          }
+        },
+        "additionalProperties": false
+      },
       "NewKey": {
         "type": "object",
         "description": "The body that adds a staff key to a member.",
@@ -43796,7 +44664,7 @@
           "silent_until": {
             "type": "integer",
             "format": "int64",
-            "description": "Until when the authority forbids to tell the person, in seconds since the\nUnix epoch: today or later. A time that is over ends the silence now. A\nlater end than before lies for `terrorist` at most 42 days after that one,\nonce, and for `content` at most 184 days from now."
+            "description": "Until when the authority forbids to tell the person, in seconds since the\nUnix epoch: today or later. A time that is over ends the silence now. A\nlater end than before lies for `terrorist` at most 42 days after that one,\nonce, and for any other order at most 184 days from now."
           }
         },
         "additionalProperties": false
@@ -48919,6 +49787,10 @@
           "order_answer",
           "order_silence",
           "order_end",
+          "information_enter",
+          "information_answer",
+          "information_silence",
+          "information_tell",
           "transparency_publish",
           "match_tell",
           "match_view",

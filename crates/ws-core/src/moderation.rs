@@ -497,6 +497,36 @@ impl Event for SuspensionEnded {
     }
 }
 
+/// `moderation.data_given`: an owner of the hub told `account` that data of it
+/// was given to an authority, for the order `order_id`.
+///
+/// The moderation module publishes one for each account, only when an owner says
+/// so, which can be long after the data went out, or never.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataGiven {
+    /// The order id, as 32 lowercase hex digits.
+    pub order_id: String,
+    /// The account told, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl DataGiven {
+    /// The order id, or `None` if the payload does not hold one.
+    pub fn order(&self) -> Option<[u8; 16]> {
+        crate::usage::parse_account(&self.order_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for DataGiven {
+    const TOPIC: &'static str = "moderation.data_given";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
 /// `moderation.removal_fell`: the removal that the decision of the case `case_id`
 /// made of content of `account`, or of its suspension, no longer holds, since no
 /// order of an authority does that it rested on. It withholds nothing any more.
