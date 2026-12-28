@@ -317,10 +317,10 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row as _, Transaction};
 use ws_core::{
     AccountStanding, ActingRole, AppState, CommentLimit, ContentCases, DeviceKeyRecord,
-    DraftStanding, FollowGraph, HeldManifest, HeldPost, HubDirectory, ImageHints, KeyDirectory,
-    ManifestReceipt, ManifestRecords, ManifestReleased, ManifestUse, PageKind, PageStanding, Pages,
-    PostStanding, ShowsImage, SignedRequest, Standing, acting_account, may_act,
-    publish as publish_event,
+    DraftStanding, FollowGraph, GoesLive, HeldManifest, HeldPost, HubDirectory, ImageHints,
+    KeyDirectory, ManifestReceipt, ManifestRecords, ManifestReleased, ManifestUse, PageKind,
+    PageStanding, Pages, PostStanding, ShowsImage, SignedRequest, Standing, acting_account,
+    may_act, publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
@@ -334,18 +334,20 @@ use crate::hooks::hook;
 use crate::ordering::{OrderingInput, PostAttributes, Rule};
 use crate::routes::{MAX_HIGHLIGHTS, PostReaders};
 use crate::text;
-use ws_core::{HubRecordSigner, Topic};
+use ws_core::{Area, HubRecordSigner, Topic};
 
+pub(crate) mod areas;
 pub(crate) mod collections;
 mod explore;
+mod paid;
 mod places;
 mod search;
 pub(crate) mod views;
 
 pub(crate) use explore::{draw_explore, explore_page};
 pub(crate) use places::{
-    Audience, Places, author_left, closed_to, detach, give_topic, leave_project, place,
-    private_project, require_open, set_topic, take_topic,
+    Audience, Places, author_left, closed_to, detach, give_area, give_topic, leave_project, place,
+    private_project, require_open, set_area, set_topic, take_area, take_topic,
 };
 pub(crate) use search::{Place, index, search_page};
 
@@ -399,7 +401,10 @@ pub(crate) struct ServedPost {
     /// Where it shows, for anybody but its author the public places alone.
     pub(crate) places: Places,
     pub(crate) topic: Option<Topic>,
+    pub(crate) area: Option<Area>,
     pub(crate) marked_as_ad: bool,
+    /// The organisation that paid for it, while everyone reads its page.
+    pub(crate) paid_by: Option<AccountId>,
     /// Who reads it, in the author's own list alone.
     pub(crate) readers: Option<PostReaders>,
 }
@@ -488,15 +493,16 @@ async fn page_of(
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
+    pages: &[&dyn Pages],
     mut rows: Vec<Row>,
     take: usize,
 ) -> Result<Page, Failure> {
     let following = rows.get(take).map(|row| row.seq);
     let following_post = rows.get(take).map(Eligibility::of);
     rows.truncate(take);
-    let media = media_data(conn, directory, hub, records, &rows).await?;
+    let beside = beside(conn, directory, hub, records, pages, &rows).await?;
     Ok(Page {
-        served: served(rows, &media)?,
+        served: served(rows, &beside)?,
         following,
         following_post,
     })
@@ -968,8 +974,12 @@ pub(crate) async fn publish(
         .await?;
     if let Some((drafts, _)) = approved {
         let live = drafts.draft_goes_live(state, &mut tx, &post_id, now);
-        if !live.await? {
-            return Err(draft_not_approved());
+        match live.await? {
+            GoesLive::NotPaid => return Err(draft_not_approved()),
+            GoesLive::Live { paid_by: None } => {}
+            GoesLive::Live {
+                paid_by: Some(payer),
+            } => paid::note(state, &mut tx, &post_id, &payer).await?,
         }
     }
     if let Some(limit) = limit {
@@ -1317,18 +1327,23 @@ pub(crate) async fn delete_row(
              media_key_id = NULL, request_body = NULL, manifest_id = NULL, words = NULL,
              withheld_by = NULL, delete_on_lift = false, kept = false,
              organisation = NULL, project = NULL, placed_with = NULL, highlight = false,
-             topic = NULL,
-             topics_removed = '{}', marked_as_ad = false, not_in_collections = false
+             topic = NULL, area = NULL,
+             topics_removed = '{}', areas_removed = '{}', marked_as_ad = false, not_in_collections = false
          WHERE post_id = $1",
     )
     .bind(&post_id.to_bytes()[..])
     .execute(&mut **tx)
     .await?;
     collections::forget(tx, post_id).await?;
-    sqlx::query("DELETE FROM posts.lifted WHERE post_id = $1")
-        .bind(&post_id.to_bytes()[..])
-        .execute(&mut **tx)
-        .await?;
+    for sql in [
+        "DELETE FROM posts.lifted WHERE post_id = $1",
+        "DELETE FROM posts.paid WHERE post_id = $1",
+    ] {
+        sqlx::query(sql)
+            .bind(&post_id.to_bytes()[..])
+            .execute(&mut **tx)
+            .await?;
+    }
     publish_deletion(tx, post_id, account, manifest).await
 }
 
@@ -1383,78 +1398,58 @@ pub(crate) struct Row {
     pub(crate) manifest: Option<ServedManifest>,
     pub(crate) places: Places,
     pub(crate) topic: Option<Topic>,
+    pub(crate) area: Option<Area>,
     pub(crate) marked_as_ad: bool,
 }
 
-type DbRow = (
-    Vec<u8>,
-    Vec<u8>,
-    i64,
-    i64,
-    i64,
-    Option<Vec<u8>>,
-    Option<Vec<u8>>,
-    Option<Vec<u8>>,
-    Option<Vec<u8>>,
-    Option<Vec<u8>>,
-    Option<Vec<u8>>,
-    bool,
-    bool,
-    bool,
-    Option<String>,
-    bool,
-);
-
-/// The columns of a [`DbRow`], as a literal for `concat!`.
+/// The columns that [`row`] reads, as a literal for `concat!`.
 macro_rules! select_posts {
     () => {
         "SELECT post_id, account, received_at, published_at, seq, envelope,
                 signer_key_id, record, manifest_id, organisation, project, on_timeline,
-                highlight, author_left, topic, marked_as_ad
+                highlight, author_left, topic, area, marked_as_ad
          FROM posts.posts"
     };
 }
 
-fn row(db: DbRow) -> Result<Row, Failure> {
-    let (
-        post_id,
-        account,
-        received_at,
-        published_at,
-        seq,
-        envelope,
-        signer,
-        record,
-        manifest,
-        organisation,
-        project,
-        on_timeline,
-        highlight,
-        author_left,
-        topic,
-        marked_as_ad,
-    ) = db;
+fn row(db: &PgRow) -> Result<Row, Failure> {
     let missing = || Failure::Internal("a published post without its envelope or record");
+    let signer: Option<&[u8]> = db.try_get("signer_key_id")?;
+    let manifest: Option<&[u8]> = db.try_get("manifest_id")?;
     Ok(Row {
-        post_id: text::post_id_from_db(&post_id)?,
-        account: text::account_from_db(&account)?,
-        received_at: UnixTime::from_secs(text::time_from_db(received_at)?),
-        published_at: UnixTime::from_secs(text::time_from_db(published_at)?),
-        seq: text::seq_from_db(seq)?,
-        envelope: envelope.ok_or_else(missing)?,
-        signer_key_id: text::key_id_from_db(&signer.ok_or_else(missing)?)?,
-        record: record.ok_or_else(missing)?,
-        manifest_id: manifest.map(|id| text::post_id_from_db(&id)).transpose()?,
+        post_id: text::post_id_from_db(db.try_get("post_id")?)?,
+        account: text::account_from_db(db.try_get("account")?)?,
+        received_at: UnixTime::from_secs(text::time_from_db(db.try_get("received_at")?)?),
+        published_at: UnixTime::from_secs(text::time_from_db(db.try_get("published_at")?)?),
+        seq: text::seq_from_db(db.try_get("seq")?)?,
+        envelope: db
+            .try_get::<Option<_>, _>("envelope")?
+            .ok_or_else(missing)?,
+        signer_key_id: text::key_id_from_db(signer.ok_or_else(missing)?)?,
+        record: db.try_get::<Option<_>, _>("record")?.ok_or_else(missing)?,
+        manifest_id: manifest.map(text::post_id_from_db).transpose()?,
         manifest: None,
-        places: Places::from_db((organisation, project, on_timeline, highlight, author_left))?,
-        topic: topic_from_db(topic),
-        marked_as_ad,
+        places: Places::from_db((
+            db.try_get("organisation")?,
+            db.try_get("project")?,
+            db.try_get("on_timeline")?,
+            db.try_get("highlight")?,
+            db.try_get("author_left")?,
+        ))?,
+        topic: topic_from_db(db.try_get("topic")?),
+        area: area_from_db(db.try_get("area")?),
+        marked_as_ad: db.try_get("marked_as_ad")?,
     })
 }
 
 /// The topic of a stored word, or `None` for one that left the list.
 fn topic_from_db(word: Option<String>) -> Option<Topic> {
     word.and_then(|word| Topic::from_word(&word))
+}
+
+/// The place with a stored id, or `None` for one that left the list.
+fn area_from_db(id: Option<&str>) -> Option<Area> {
+    id.and_then(Area::from_id)
 }
 
 /// Whether the hub may serve a post of `account` received at
@@ -1553,25 +1548,29 @@ async fn servable(
     Ok(kept)
 }
 
-/// What the media module holds about the manifests of a page: the display
+/// What the hub serves beside the posts of a page: who paid for them, and what
+/// the media module holds about their manifests: the display
 /// hints of their originals, their delisted objects, and the derivations of
 /// their images with the keys that signed them, each by manifest id.
 #[derive(Default)]
-struct MediaData {
+struct Beside {
+    paid: Vec<(ContentId, AccountId)>,
     hints: Vec<ws_core::ObjectHints>,
     delisted: Vec<(ContentId, ContentId)>,
     versions: Vec<(ContentId, KeyId, Vec<u8>)>,
 }
 
-/// The [`MediaData`] of the manifests of `rows`, read in the caller's
-/// snapshot.
-async fn media_data(
+/// What stands [`Beside`] `rows`, read in the caller's snapshot.
+async fn beside(
     conn: &mut PgConnection,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
+    pages: &[&dyn Pages],
     rows: &[Row],
-) -> Result<MediaData, Failure> {
+) -> Result<Beside, Failure> {
+    let posts: Vec<ContentId> = rows.iter().map(|row| row.post_id).collect();
+    let paid = paid::of(conn, pages, &posts).await?;
     let mut ids: Vec<ContentId> = rows
         .iter()
         .filter_map(|row| row.manifest.as_ref().map(|manifest| manifest.id))
@@ -1579,9 +1578,13 @@ async fn media_data(
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
-        return Ok(MediaData::default());
+        return Ok(Beside {
+            paid,
+            ..Beside::default()
+        });
     }
-    Ok(MediaData {
+    Ok(Beside {
+        paid,
         hints: records.image_hints(conn, &ids).await?,
         delisted: records.delisted(conn, &ids).await?,
         versions: image_versions(conn, directory, hub, records, &ids).await?,
@@ -1616,9 +1619,9 @@ async fn image_versions(
     Ok(versions)
 }
 
-/// The posts of `rows`, which [`servable`] passed, with what `media`
-/// holds about their manifests.
-fn served(rows: Vec<Row>, media: &MediaData) -> Result<Served, Failure> {
+/// The posts of `rows`, which [`servable`] passed, with what stands `beside`
+/// them.
+fn served(rows: Vec<Row>, beside: &Beside) -> Result<Served, Failure> {
     let posts = rows
         .into_iter()
         .map(|row| {
@@ -1636,19 +1639,19 @@ fn served(rows: Vec<Row>, media: &MediaData) -> Result<Served, Failure> {
                 account: row.account,
                 received_at: row.received_at,
                 manifest: row.manifest,
-                hints: media
+                hints: beside
                     .hints
                     .iter()
                     .filter(|object| Some(object.manifest_id) == own)
                     .map(|object| (object.content_id, object.hints.clone()))
                     .collect(),
-                delisted: media
+                delisted: beside
                     .delisted
                     .iter()
                     .filter(|(manifest, _)| Some(*manifest) == own)
                     .map(|(_, object)| *object)
                     .collect(),
-                versions: media
+                versions: beside
                     .versions
                     .iter()
                     .filter(|(manifest, ..)| Some(*manifest) == own)
@@ -1656,7 +1659,13 @@ fn served(rows: Vec<Row>, media: &MediaData) -> Result<Served, Failure> {
                     .collect(),
                 places: row.places,
                 topic: row.topic,
+                area: row.area,
                 marked_as_ad: row.marked_as_ad,
+                paid_by: beside
+                    .paid
+                    .iter()
+                    .find(|(post, _)| *post == row.post_id)
+                    .map(|(_, payer)| *payer),
                 readers: None,
             })
         })
@@ -1680,15 +1689,15 @@ pub(crate) async fn read(
     post_id: &ContentId,
 ) -> Result<Option<Served>, Failure> {
     let mut tx = begin_read(pool).await?;
-    let found: Option<DbRow> = sqlx::query_as(concat!(
+    let found = sqlx::query(concat!(
         select_posts!(),
         " WHERE post_id = $1 AND NOT deleted AND withheld_by IS NULL"
     ))
     .bind(&post_id.to_bytes()[..])
     .fetch_optional(&mut *tx)
     .await?;
-    let standing = audience.standing;
-    serve_one(tx, directory, hub, records, standing, Some(audience), found).await
+    let accounts = (audience.standing, &audience.pages[..]);
+    serve_one(tx, directory, hub, records, accounts, Some(audience), found).await
 }
 
 /// Those of the posts `ids` that `audience` reads, in no particular order. For
@@ -1701,14 +1710,14 @@ async fn by_ids(
     ids: &[ContentId],
 ) -> Result<Vec<Row>, Failure> {
     let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_bytes().to_vec()).collect();
-    let found: Vec<DbRow> = sqlx::query_as(concat!(
+    let found = sqlx::query(concat!(
         select_posts!(),
         " WHERE post_id = ANY($1) AND NOT deleted AND withheld_by IS NULL"
     ))
     .bind(&ids)
     .fetch_all(&mut *conn)
     .await?;
-    let rows = found.into_iter().map(row).collect::<Result<Vec<_>, _>>()?;
+    let rows = found.iter().map(row).collect::<Result<Vec<_>, _>>()?;
     let rows = audience.keep(conn, rows).await?;
     servable(conn, directory, hub, records, rows).await
 }
@@ -1732,7 +1741,7 @@ pub(crate) async fn read_withheld(
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
-    standing: &dyn AccountStanding,
+    accounts: (&dyn AccountStanding, &[&dyn Pages]),
     (author, published_by): (AccountId, Option<AccountId>),
     post_id: &ContentId,
 ) -> Result<Option<(Served, [u8; 16])>, Failure> {
@@ -1752,11 +1761,11 @@ pub(crate) async fn read_withheld(
     };
     let case = <[u8; 16]>::try_from(case.as_slice())
         .map_err(|_| Failure::Internal("a stored case id is not 16 bytes"))?;
-    let found: Option<DbRow> = sqlx::query_as(concat!(select_posts!(), " WHERE post_id = $1"))
+    let found = sqlx::query(concat!(select_posts!(), " WHERE post_id = $1"))
         .bind(&post_id.to_bytes()[..])
         .fetch_optional(&mut *tx)
         .await?;
-    let mut served = serve_one(tx, directory, hub, records, standing, None, found).await?;
+    let mut served = serve_one(tx, directory, hub, records, accounts, None, found).await?;
     if published_by.is_some() {
         for post in served.iter_mut().flat_map(|served| &mut served.posts) {
             post.places.project = None;
@@ -1774,14 +1783,14 @@ async fn serve_one(
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
-    standing: &dyn AccountStanding,
+    (standing, pages): (&dyn AccountStanding, &[&dyn Pages]),
     audience: Option<&Audience<'_>>,
-    found: Option<DbRow>,
+    found: Option<PgRow>,
 ) -> Result<Option<Served>, Failure> {
     let Some(found) = found else {
         return Ok(None);
     };
-    let mut found = row(found)?;
+    let mut found = row(&found)?;
     let account = found.account;
     if let Some(audience) = audience {
         let post = [(account, found.places)];
@@ -1805,12 +1814,12 @@ async fn serve_one(
     {
         return Err(Failure::SignInRequired);
     }
-    let media = media_data(&mut tx, directory, hub, records, &rows).await?;
+    let beside = beside(&mut tx, directory, hub, records, pages, &rows).await?;
     tx.commit().await?;
     if rows.is_empty() {
         return Ok(None);
     }
-    served(rows, &media).map(Some)
+    served(rows, &beside).map(Some)
 }
 
 /// The query of a list: the posts of the accounts `$1`, those attached to the
@@ -1838,7 +1847,7 @@ macro_rules! page_sql {
             "SELECT DISTINCT ON (p.seq) p.post_id, p.account, p.received_at, p.published_at, p.seq,
                 p.envelope, p.signer_key_id, p.record, p.manifest_id,
                 p.organisation, p.project, p.on_timeline, p.highlight, p.author_left, p.topic,
-                p.marked_as_ad
+                p.area, p.marked_as_ad
          FROM (SELECT r.* FROM (",
             page_sql!(@read "$1", $of_account),
             " UNION ALL ",
@@ -1884,6 +1893,28 @@ const TOPIC_SQL: &str = concat!(
       LIMIT $3"
 );
 
+/// The posts about the places `$1` below the number `$2`, at most `$3`, whoever
+/// published them, no highlight among them. For each place it reads at most
+/// `$3` rows through one index and the highlights between them, so a page of a
+/// country costs one short read for each of its places.
+pub(crate) const AREA_SQL: &str = concat!(
+    "SELECT p.* FROM unnest($1::text[]) AS f(id) CROSS JOIN LATERAL (",
+    select_posts!(),
+    " WHERE area = f.id AND NOT highlight AND NOT deleted AND withheld_by IS NULL AND seq < $2
+      ORDER BY seq DESC
+      LIMIT $3) p
+     ORDER BY p.seq DESC
+     LIMIT $3"
+);
+
+/// What an author can say a post is about, for a list of everybody's posts.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum About {
+    Topic(Topic),
+    /// This place, or one inside it.
+    Area(Area),
+}
+
 /// Whose posts a list shows.
 #[derive(Debug, Default)]
 struct Sources {
@@ -1894,8 +1925,8 @@ struct Sources {
     projects: Vec<AccountId>,
     /// Of the accounts their highlights, in the place of their timelines.
     highlights: bool,
-    /// Everybody, for what has this topic. Then the list has no other source.
-    topic: Option<Topic>,
+    /// Everybody, for what is about this. Then the list has no other source.
+    about: Option<About>,
 }
 
 impl Sources {
@@ -1966,22 +1997,27 @@ async fn page(
         (false, true) => HIGHLIGHTS_SQL,
         (false, false) => PAGE_SQL,
     };
+    let areas: Vec<&str> = match sources.about {
+        Some(About::Area(area)) => area.with_all_inside().map(Area::id).collect(),
+        _ => Vec::new(),
+    };
     let mut below = before.unwrap_or(TOP);
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut batch = i64::from(limit) + 1;
     let mut rows: Vec<Row> = Vec::with_capacity(take + 1);
     loop {
-        let query = match sources.topic {
-            Some(topic) => sqlx::query_as(TOPIC_SQL).bind(topic.as_str()),
-            None => sqlx::query_as(sql).bind(&accounts),
+        let query = match sources.about {
+            Some(About::Topic(topic)) => sqlx::query(TOPIC_SQL).bind(topic.as_str()),
+            Some(About::Area(_)) => sqlx::query(AREA_SQL).bind(&areas),
+            None => sqlx::query(sql).bind(&accounts),
         };
         let mut query = query.bind(text::seq_to_db(below)?).bind(batch);
-        if sources.topic.is_none() {
+        if sources.about.is_none() {
             query = query.bind(&organisations).bind(&projects);
         }
-        let selected: Vec<DbRow> = query.fetch_all(&mut *conn).await?;
+        let selected = query.fetch_all(&mut *conn).await?;
         let ended = i64::try_from(selected.len()).unwrap_or(i64::MAX) < batch;
-        let mut selected: Vec<Row> = selected.into_iter().map(row).collect::<Result<_, _>>()?;
+        let mut selected: Vec<Row> = selected.iter().map(row).collect::<Result<_, _>>()?;
         if let Some(last) = selected.last() {
             below = last.seq;
         }
@@ -1995,7 +2031,7 @@ async fn page(
     let following = rows.get(take).map(|row| row.seq);
     let following_post = rows.get(take).map(Eligibility::of);
     rows.truncate(take);
-    let media = media_data(conn, directory, hub, records, &rows).await?;
+    let beside = beside(conn, directory, hub, records, &audience.pages, &rows).await?;
 
     // The rule's function decides the order of what was selected.
     let ordered = RULE.order(OrderingInput {
@@ -2022,7 +2058,7 @@ async fn page(
             sorted.push(rows.swap_remove(index));
         }
     }
-    let mut served = served(sorted, &media)?;
+    let mut served = served(sorted, &beside)?;
     if audience.own {
         let posts: Vec<_> = served.posts.iter().map(|p| (p.account, p.places)).collect();
         let readers = places::readers(conn, &audience.pages, &posts).await?;
@@ -2095,25 +2131,25 @@ pub(crate) async fn account_page(
     Ok(page)
 }
 
-/// One page of the posts of everybody that have the `topic`, newest first,
+/// One page of the posts of everybody that are `about` this, newest first,
 /// below the sequence number `before`: those the `audience` reads.
 #[expect(
     clippy::too_many_arguments,
     reason = "one per collaborator: pool, records, page"
 )]
-pub(crate) async fn topic_page(
+pub(crate) async fn about_page(
     pool: &PgPool,
     directory: &dyn KeyDirectory,
     hub: &dyn HubDirectory,
     records: &dyn ManifestRecords,
     audience: &Audience<'_>,
-    topic: Topic,
+    about: About,
     before: Option<u64>,
     limit: u32,
 ) -> Result<Page, Failure> {
     let mut tx = begin_page(pool).await?;
     let sources = Sources {
-        topic: Some(topic),
+        about: Some(about),
         ..Sources::default()
     };
     let page = page(
@@ -2342,8 +2378,9 @@ pub(crate) async fn held(
     let row: Option<HeldRow> = sqlx::query_as(
         "SELECT withheld_by IS NOT NULL, delete_on_lift, kept, envelope, record, signer_key_id,
                 media_key_id, manifest_id, CASE WHEN withheld_by IS NULL AND NOT kept THEN topic END,
-                marked_as_ad
-         FROM posts.posts WHERE post_id = $1 AND NOT deleted",
+                CASE WHEN withheld_by IS NULL AND NOT kept THEN area END, marked_as_ad, paid_by
+         FROM posts.posts LEFT JOIN posts.paid USING (post_id)
+         WHERE post_id = $1 AND NOT deleted",
     )
     .bind(&post_id.to_bytes()[..])
     .fetch_optional(&mut *conn)
@@ -2351,8 +2388,8 @@ pub(crate) async fn held(
     let Some(row) = row else {
         return Ok(None);
     };
-    let (withheld, deleted, kept, envelope, record, signer, media_key, manifest, topic, marked) =
-        row;
+    let (withheld, deleted, kept, envelope, record, signer, ..) = row;
+    let (.., media_key, manifest, topic, area, marked_as_ad, paid_by) = row;
     let manifest = match manifest.as_deref().map(text::post_id_from_db).transpose()? {
         Some(id) => HeldManifest::read(manifests, conn, id).await?,
         None => None,
@@ -2365,7 +2402,9 @@ pub(crate) async fn held(
             (false, _) => PostStanding::Published,
         },
         topic,
-        marked_as_ad: marked,
+        area: area_from_db(area.as_deref()),
+        marked_as_ad,
+        paid_by: paid_by.map(|id| text::account_from_db(&id)).transpose()?,
         envelope,
         record,
         signer_key_id: text::key_id_from_db(&signer)?,
@@ -2376,8 +2415,8 @@ pub(crate) async fn held(
 
 /// A row of a post that is not deleted: whether a decision withholds it and
 /// whether its author deleted it since, whether only a case keeps it, its
-/// envelope, record, signer, media key and manifest id, the topic a decision
-/// can take off it, and whether it has the hub's mark.
+/// envelope, record, signer, media key and manifest id, the topic and the place a
+/// decision can take off it, whether it has the hub's mark, and who paid for it.
 type HeldRow = (
     bool,
     bool,
@@ -2388,7 +2427,9 @@ type HeldRow = (
     Vec<u8>,
     Option<Vec<u8>>,
     Option<String>,
+    Option<String>,
     bool,
+    Option<Vec<u8>>,
 );
 
 /// Marks the post as an advertisement, or takes the mark off, see
@@ -2519,7 +2560,8 @@ pub(crate) const ERASE_BATCH: i64 = 100;
 /// `posts_by_account_seq`, then the deleted ones, through
 /// `posts_deleted_by_account_seq`, last those of an organisation, through
 /// `posts_by_published_by`, and what was attached to `account`, an
-/// organisation that closed, which stays where else it stands. Each batch only deletes, so the handler
+/// organisation that closed, which stays where else it stands, and what it paid
+/// for ([`paid::forget`]). Each batch only deletes, so the handler
 /// is idempotent, and after a crash the next delivery goes on with the
 /// rows that are left.
 ///
@@ -2556,7 +2598,7 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
         .bind(&account.as_bytes()[..])
         .execute(pool)
         .await?;
-    Ok(())
+    paid::forget(pool, account).await
 }
 
 /// Runs `sql`, which changes at most `$2` rows of the id `$1` so that it finds
@@ -2626,10 +2668,14 @@ pub(crate) struct ExportRow {
     pub(crate) places: Option<String>,
     /// The topic it has, `None` for a deleted post.
     pub(crate) topic: Option<Topic>,
+    /// The place it is about, `None` for a deleted post.
+    pub(crate) area: Option<Area>,
     /// Whether it has the hub's mark, false for a deleted post.
     pub(crate) marked_as_ad: bool,
     /// Whether its author keeps it out of collections, false for a deleted post.
     pub(crate) kept_out: bool,
+    /// The organisation that paid for it, `None` for a deleted post.
+    pub(crate) paid_by: Option<Vec<u8>>,
 }
 
 /// The columns that [`export_row`] reads, as a literal for `concat!`.
@@ -2650,9 +2696,11 @@ macro_rules! select_export {
                     'on_timeline', on_timeline, 'highlight', highlight, 'author_left', author_left AND project IS NOT NULL,
                     'request', placed_with::json)::text END AS places,
                 CASE WHEN NOT kept THEN topic END AS topic,
+                CASE WHEN NOT kept THEN area END AS area,
                 marked_as_ad AND NOT kept AS marked_as_ad,
-                not_in_collections AND NOT kept AS kept_out
-         FROM posts.posts"
+                not_in_collections AND NOT kept AS kept_out,
+                CASE WHEN NOT kept THEN paid_by END AS paid_by
+         FROM posts.posts LEFT JOIN posts.paid USING (post_id)"
     };
 }
 
@@ -2728,8 +2776,10 @@ fn export_row(db: &PgRow) -> Result<ExportRow, Failure> {
         request,
         places: db.try_get("places")?,
         topic: topic_from_db(db.try_get("topic")?),
+        area: area_from_db(db.try_get("area")?),
         marked_as_ad: db.try_get("marked_as_ad")?,
         kept_out: db.try_get("kept_out")?,
+        paid_by: db.try_get("paid_by")?,
     })
 }
 

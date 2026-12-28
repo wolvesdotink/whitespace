@@ -6,10 +6,13 @@ import { type StaffClient, systemClock } from "@whitespace/crypto";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { Checkbox, Panel, Text, TextField, useTheme } from "@whitespace/ui";
 import { type ReactNode, useState } from "react";
+import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { useText } from "../i18n";
 import {
+  AREA_RULES,
   type AuthorRecord,
+  areaOf,
   bodyOf,
   type Closing,
   caseOutcomesFor,
@@ -20,7 +23,7 @@ import {
   findsFault,
   GROUNDS,
   type Ground,
-  lacksLabel,
+  lesserOutcomesOf,
   matchedDraft,
   notFollowedFor,
   offeredFields,
@@ -42,6 +45,7 @@ import {
 } from "./decision";
 import { Choice, SendControls, useSending } from "./form";
 import {
+  areaName,
   type Decision,
   FIELD_LABELS,
   type Kind,
@@ -92,6 +96,7 @@ export function DecisionForm({
   const t = useText();
   const theme = useTheme();
   const { kind } = content;
+  const intl = useIntl();
   const [draft, setDraft] = useState<Draft>(() => draftFor(orders, known));
   const [errors, setErrors] = useState<readonly Field[]>([]);
   const sending = useSending(
@@ -120,14 +125,13 @@ export function DecisionForm({
     sending.ask(checked.body);
   };
 
-  const hasTopic = topicOf(content) !== null;
   const ordered = draft.ordered !== null;
-  const outcomes = caseOutcomesFor(
-    startedBy,
-    kind,
-    hasTopic && !ordered,
-    lacksLabel(content) && !ordered,
-  ).filter((value) => value !== "warned" || !lacksMessages(content));
+  const area = areaOf(content);
+  const parts = [topicOf(content) !== null && "topic", area !== null && "area"].filter(Boolean);
+  const lesser = ordered ? [] : lesserOutcomesOf(content);
+  const outcomes = caseOutcomesFor(startedBy, kind, lesser).filter(
+    (value) => value !== "warned" || !lacksMessages(content),
+  );
   const reasons = notFollowedFor(orders, me);
   const locked = sending.stage.kind !== "editing";
   const errorOf = (field: Field) =>
@@ -168,7 +172,22 @@ export function DecisionForm({
             error={errorOf("outcome")}
             disabled={locked}
           />
-          {hasTopic && ordered && <Text>{t("decide.topic_ordered")}</Text>}
+          {parts.length > 0 && ordered && (
+            <Text>{t("decide.part_ordered", { parts: parts.join("_") })}</Text>
+          )}
+          {outcome === "area_removed" && (
+            <Choice
+              label={t("decide.area_rule")}
+              options={AREA_RULES.map((value) => ({
+                value,
+                label: t(`decide.area_rule_${value}`),
+              }))}
+              chosen={AREA_RULES.find((value) => value === draft.rule) ?? null}
+              onChoose={(rule) => change({ rule }, "rule")}
+              error={errors.includes("rule") ? t("decide.error.area_rule") : undefined}
+              disabled={locked}
+            />
+          )}
           {outcome === "no_action" && draft.ordered !== null && (
             <>
               <Choice
@@ -265,7 +284,15 @@ export function DecisionForm({
           {unseen !== null && <Text testID="unseen">{unseen}</Text>}
           <SendControls
             sending={sending}
-            question={(body) => questionOf(t, body, kind, draft.days)}
+            question={(body) =>
+              questionOf(
+                t,
+                body,
+                kind,
+                draft.days,
+                area === null ? "" : areaName(area, intl.locale),
+              )
+            }
             words={{
               submit: "decide.submit",
               confirm:

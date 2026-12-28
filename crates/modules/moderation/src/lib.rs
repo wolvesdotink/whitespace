@@ -283,6 +283,8 @@ closed_set! {
         Removed = "removed",
         /// The post stays, without the topic its author gave it.
         TopicRemoved = "topic_removed",
+        /// The post stays, without the place its author said it is about.
+        AreaRemoved = "area_removed",
         /// The post or story stays, with the hub's mark that it is an
         /// advertisement without its author's label.
         MarkedAsAd = "marked_as_ad",
@@ -904,6 +906,11 @@ impl Module for Moderation {
                 47,
                 "the mark of an undisclosed advertisement",
                 include_str!("../migrations/0047_marked_as_ad.sql"),
+            ),
+            Migration::new(
+                48,
+                "the place a decision takes off a post",
+                include_str!("../migrations/0048_area_removed.sql"),
             ),
         ]
     }

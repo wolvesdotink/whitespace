@@ -254,6 +254,9 @@ export function reportText(report: OwnReport, now: number): ReportText {
   } else if (outcome === "topic_removed") {
     status.push({ id: "reports.topicRemoved", values: { date } });
     status.push({ id: "reports.guideline", values: { content: "topic" } });
+  } else if (outcome === "area_removed") {
+    status.push({ id: "reports.areaRemoved", values: { date } });
+    status.push({ id: "reports.guideline", values: { content: "area" } });
   } else if (outcome === "marked_as_ad") {
     status.push({ id: "reports.markedAsAd", values: { date, content } });
     status.push({ id: "reports.guideline", values: { content } });

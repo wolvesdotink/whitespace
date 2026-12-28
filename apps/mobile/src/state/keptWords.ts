@@ -3,6 +3,7 @@
 // back at the next start, which also tells what that end cut off.
 
 import { AppState } from "react-native";
+import { type Area, areaIn } from "../areas/areas";
 import type { CommentsFrom } from "../session/controller";
 import { type AccountValue, type DeviceValue, storedValue } from "../session/deviceValue";
 import type { PageKind } from "../session/problems";
@@ -19,6 +20,8 @@ export type Words = {
   readonly commentsFrom?: CommentsFrom;
   /** What a post is about. */
   readonly topic?: Topic | null;
+  /** The place it is about. */
+  readonly area?: Area | null;
   /** The id of the organisation a post is by, without which it would come back as the person's own. */
   readonly voice?: string | null;
   /** How many photos were with the text. They are not kept. */
@@ -45,6 +48,7 @@ function wordsIn(value: unknown): Words {
     pages,
     commentsFrom,
     topic,
+    area,
     voice,
     photos,
     sent,
@@ -61,6 +65,7 @@ function wordsIn(value: unknown): Words {
     commentsFrom:
       commentsFrom === "followers" || commentsFrom === "nobody" ? commentsFrom : "everyone",
     topic: isTopic(topic) ? topic : null,
+    area: areaIn(area),
     voice: typeof voice === "string" ? voice : null,
     photos: typeof photos === "number" ? photos : 0,
     sent: sent === "no" || sent === "maybe" ? sent : null,

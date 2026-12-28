@@ -4,6 +4,7 @@
 
 mod common;
 
+mod areas;
 mod collections;
 mod deletion;
 mod directory;

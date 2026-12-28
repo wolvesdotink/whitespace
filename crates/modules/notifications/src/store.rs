@@ -139,6 +139,9 @@ pub(crate) enum Subject {
     /// A decision in the case with this id took the topic off one of the
     /// account's posts.
     TopicRemoved([u8; 16]),
+    /// A decision in the case with this id took the place off one of the
+    /// account's posts.
+    AreaRemoved([u8; 16]),
     /// A decision in the case with this id marked a post or story of the
     /// account as an advertisement.
     MarkedAsAd([u8; 16]),
@@ -245,6 +248,7 @@ impl Subject {
             Self::RequestRemoved(_) => "request_removed",
             Self::PictureRemoved(_) => "picture_removed",
             Self::TopicRemoved(_) => "topic_removed",
+            Self::AreaRemoved(_) => "area_removed",
             Self::MarkedAsAd(_) => "marked_as_ad",
             Self::MessagesWarned(_) => "messages_warned",
             Self::AccountSuspended(_) => "account_suspended",
@@ -299,6 +303,7 @@ impl Subject {
             | Self::RequestRemoved(id)
             | Self::PictureRemoved(id)
             | Self::TopicRemoved(id)
+            | Self::AreaRemoved(id)
             | Self::MarkedAsAd(id)
             | Self::MessagesWarned(id)
             | Self::AccountSuspended(id)
@@ -361,6 +366,7 @@ impl Subject {
             "request_removed" => Self::RequestRemoved,
             "picture_removed" => Self::PictureRemoved,
             "topic_removed" => Self::TopicRemoved,
+            "area_removed" => Self::AreaRemoved,
             "marked_as_ad" => Self::MarkedAsAd,
             "messages_warned" => Self::MessagesWarned,
             "account_suspended" => Self::AccountSuspended,

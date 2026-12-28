@@ -22,6 +22,7 @@ import {
   type TermsRead,
   unixSecondsFromMillis,
 } from "@whitespace/crypto";
+import type { Area, Areas } from "../areas/areas";
 import type { DraftRead, OwnCollaborationsApi, PartsStand } from "../collaborations/api";
 import {
   type Device,
@@ -345,6 +346,28 @@ export function textPost(
 
 /** The key id of the hub root key the memory API names. */
 /** What the hub answers to an appeal. */
+const place = (id: string, within: string | null, en: string, de = en): Area => ({
+  id,
+  ...(within !== null && { within }),
+  name: { en, de },
+});
+
+/** Some of the hub's places: Zürich twice, and a country with nothing inside. */
+export const AREAS: Areas = {
+  areas: [
+    place("ch", null, "Switzerland", "Schweiz"),
+    place("ch-zh", "ch", "Zürich (region)", "Zürich (Region)"),
+    place("de", null, "Germany", "Deutschland"),
+    place("de-sn", "de", "Saxony", "Sachsen"),
+    place("jp", null, "Japan"),
+    place("q1726", "de-by", "Munich", "München"),
+    place("de-by", "de", "Bavaria", "Bayern"),
+    place("q2079", "de-sn", "Leipzig"),
+    place("q72", "ch-zh", "Zürich"),
+  ],
+  with_posts: ["de", "de-sn", "q2079"],
+};
+
 export const APPEAL_RECEIVED: AppealReceived = {
   case_id: "c".repeat(32),
   received_at: 1_800_086_400,
@@ -998,6 +1021,19 @@ export function memoryApi(
       const answer = queued<{ posts: Post[]; nextCursor: string | null }>("readTopic");
       if (answer !== undefined) return answer;
       const about = everybodys().filter((post) => post.kind === "text" && post.topic === topic);
+      const { items, nextCursor } = page(about, cursor);
+      return { ok: true, value: { posts: items, nextCursor } };
+    },
+    readAreas: async () => {
+      requests.push("GET /posts/areas");
+      const answer = queued<Areas>("readAreas");
+      return answer ?? { ok: true, value: AREAS };
+    },
+    readArea: async (area, cursor) => {
+      requests.push(`GET /posts/by-area/${area}${cursor === null ? "" : `?cursor=${cursor}`}`);
+      const inside = (id: string | null | undefined): boolean =>
+        id != null && (id === area || inside(AREAS.areas.find((one) => one.id === id)?.within));
+      const about = everybodys().filter((post) => post.kind === "text" && inside(post.area?.id));
       const { items, nextCursor } = page(about, cursor);
       return { ok: true, value: { posts: items, nextCursor } };
     },
@@ -1788,6 +1824,20 @@ export function memoryApi(
         author,
         (state.posts.get(author) ?? []).map((post) =>
           post.id === postId && post.kind === "text" ? { ...post, topic } : post,
+        ),
+      );
+      return { ok: true, value: null };
+    },
+    setArea: async (postId, id, organisation) => {
+      requests.push(`PUT /posts/${postId}/area${ofOrganisation(organisation)} ${id}`);
+      const answer = queued<null>("setArea");
+      if (answer !== undefined) return answer;
+      const area = AREAS.areas.find((one) => one.id === id) ?? null;
+      const author = organisation ?? OWN;
+      state.posts.set(
+        author,
+        (state.posts.get(author) ?? []).map((post) =>
+          post.id === postId && post.kind === "text" ? { ...post, area } : post,
         ),
       );
       return { ok: true, value: null };

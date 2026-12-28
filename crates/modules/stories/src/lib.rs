@@ -249,6 +249,11 @@ impl Module for Stories {
                 "the mark of an advertisement",
                 include_str!("../migrations/0010_marked_as_ad.sql"),
             ),
+            Migration::new(
+                11,
+                "who paid for a story",
+                include_str!("../migrations/0011_paid.sql"),
+            ),
         ]
     }
 

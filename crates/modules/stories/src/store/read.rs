@@ -7,7 +7,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     AccountStanding, AppState, BlockCheck, DeviceKeyRecord, FollowGraph, HubDirectory,
     KeyDirectory, ManifestReceipt, ManifestRecords, ObjectHints, PageKind, PageStanding, Reader,
-    read_as_member, without_blocked,
+    public_pages, read_as_member, without_blocked,
 };
 use ws_protocol::story::{MentionOpening, SignedStory, StoryContent};
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
@@ -70,6 +70,8 @@ pub(crate) struct Served {
     pub(crate) delisted: Vec<ContentId>,
     /// The opening of its mention.
     pub(crate) mention: Option<Vec<u8>>,
+    /// The organisation that paid for it, while everyone reads its page.
+    pub(crate) paid_by: Option<AccountId>,
 }
 
 impl Served {
@@ -334,15 +336,21 @@ pub(crate) async fn live(
         .map(|s| s.story_id.to_bytes().to_vec())
         .collect();
     let rows: Vec<BodyRow> = sqlx::query_as(
-        "SELECT story_id, envelope, record, mention
-         FROM stories.stories WHERE story_id = ANY($1)",
+        "SELECT story_id, envelope, record, mention, paid_by
+         FROM stories.stories LEFT JOIN stories.paid USING (story_id)
+         WHERE story_id = ANY($1)",
     )
     .bind(&ids)
     .fetch_all(&mut *tx)
     .await?;
-    let openings = rows.iter().filter_map(|(.., mention)| mention.as_deref());
+    let openings = rows
+        .iter()
+        .filter_map(|(.., mention, _)| mention.as_deref());
     let mentioned = openings.map(mentioned_in).collect::<Result<Vec<_>, _>>()?;
     let hidden = standing.hidden(&mut tx, &mentioned).await?;
+    let payers = rows.iter().filter_map(|(.., payer)| payer.as_deref());
+    let payers = payers.map(account_from_db).collect::<Result<Vec<_>, _>>()?;
+    let public = public_pages(&state.pages(), &mut tx, &payers).await?;
     let manifests = manifest_ids(&stories);
     let (hints, delisted) = if manifests.is_empty() {
         (Vec::new(), Vec::new())
@@ -356,12 +364,12 @@ pub(crate) async fn live(
 
     let mut bodies: HashMap<Vec<u8>, _> = rows
         .into_iter()
-        .map(|(id, envelope, record, mention)| (id, (envelope, record, mention)))
+        .map(|(id, envelope, record, mention, payer)| (id, (envelope, record, mention, payer)))
         .collect();
     stories
         .into_iter()
         .map(|story| {
-            let (envelope, record, mention) = bodies
+            let (envelope, record, mention, payer) = bodies
                 .remove(&story.story_id.to_bytes()[..])
                 .ok_or(Failure::Internal("a live story without its envelope"))?;
             let named = |manifest: ContentId| story.manifest_id == Some(manifest);
@@ -383,6 +391,10 @@ pub(crate) async fn live(
                     Some(opening) if hidden.contains(&mentioned_in(&opening)?) => None,
                     mention => mention,
                 },
+                paid_by: public
+                    .iter()
+                    .find(|page| payer.as_deref() == Some(&page.as_bytes()[..]))
+                    .copied(),
                 story,
             })
         })
@@ -390,8 +402,8 @@ pub(crate) async fn live(
 }
 
 /// The bytes of a story: its id, its envelope, its record and the opening of its
-/// mention.
-type BodyRow = (Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+/// mention. Then who paid for it.
+type BodyRow = (Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>, Option<Vec<u8>>);
 
 /// The account a stored opening names.
 fn mentioned_in(opening: &[u8]) -> Result<AccountId, Failure> {

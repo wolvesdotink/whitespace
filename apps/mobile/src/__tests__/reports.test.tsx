@@ -163,6 +163,17 @@ describe("the sentences of a report", () => {
       ],
     ],
     [
+      "of a post that stays without its place",
+      decided({ outcome: "area_removed", ground: "guideline" }),
+      [
+        "Whitespace took the place off the post on January 15, 2027. The post itself stays.",
+        "The decision says the place of the post breaks the platform's guidelines.",
+        en["reports.byPerson"],
+        en["statements.complaintPossible"],
+        ...REDRESS,
+      ],
+    ],
+    [
       "of a post that stays with the mark",
       decided({ outcome: "marked_as_ad", ground: "guideline" }),
       [

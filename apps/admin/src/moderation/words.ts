@@ -628,6 +628,8 @@ export type Shown =
       readonly read: PostRead | null;
       /** The topic a decision can take off it, for a post with one. */
       readonly topic?: string | undefined;
+      /** The place a decision can take off it, for a post about one. */
+      readonly area?: AreaView | undefined;
       /** Set where it has the mark of an advertisement already. */
       readonly markedAsAd?: true | undefined;
       readonly seen: number;
@@ -645,6 +647,12 @@ export type Shown =
   | { readonly kind: "request"; readonly shown: RequestShown | null }
   | { readonly kind: "messages"; readonly shown: MessagesShown | null; readonly seen: number };
 
+export type AreaView = components["schemas"]["AreaView"];
+
+/** The name of a place a post is about, in the language the page shows. */
+export const areaName = ({ name }: AreaView, locale: string) =>
+  locale === "de" ? name.de : name.en;
+
 /** Whether a complaint reversed the case's decision. */
 export function reversedOf(view: CaseView): boolean {
   return view.complaints.some((complaint) => complaint.decision?.outcome === "reversed");
@@ -654,8 +662,8 @@ export function reversedOf(view: CaseView): boolean {
  * What a decision did beyond what the moderator gave, on content of
  * `kind`: whether its pictures are those that a list knows, and until when at
  * the latest the author reads nothing of it; for no action, that a complaint reversed it with a removal
- * (`reversed`), and why an order was not followed; for a topic taken off,
- * which, and that the post stays or that a complaint reversed it; for the mark of an advertisement the same; for a warning, the messages it is
+ * (`reversed`), and why an order was not followed; for a topic or a place taken off,
+ * which, by its name in `locale`, and that the post stays or that a complaint reversed it; for the mark of an advertisement the same; for a warning, the messages it is
  * about, or that a complaint reversed it; for a removal, that it withholds the content, or that a
  * complaint reversed it; for both, that it orders the media delisted,
  * which a reversal leaves; or, for a removal of content already gone
@@ -668,6 +676,7 @@ export function decisionNotes(
   decision: Decision,
   reversed: boolean,
   kind: Kind,
+  locale: string,
 ): readonly (readonly [AdminMessageId, Record<string, string | number>])[] {
   const outcome = outcomeOf(decision);
   const notes: [AdminMessageId, Record<string, string | number>][] = [];
@@ -685,6 +694,10 @@ export function decisionNotes(
   if (outcome === "topic_removed") {
     const id = reversed ? "case.topic_reversed" : "case.topic_removed";
     return [[id, { topic: decision.topic ?? "" }]];
+  }
+  if (outcome === "area_removed") {
+    const area = decision.area == null ? "" : areaName(decision.area, locale);
+    return [[reversed ? "case.area_reversed" : "case.area_removed", { area }]];
   }
   if (outcome === "marked_as_ad") {
     return [[reversed ? "case.mark_reversed" : "case.marked_as_ad", { kind }]];

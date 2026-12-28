@@ -58,6 +58,14 @@ test("every screen of the feed, the composer, the pages and the lists passes axe
   await expect(page.getByText(text("topic.empty"))).toBeVisible();
   await check(page, "topic");
   await page.goBack();
+  await page.getByRole("link", { name: text("area.title"), exact: true }).click();
+  await check(page, "places");
+  await page.getByTestId("area-search").fill("zuri");
+  await page.getByRole("link", { name: "Zurich, Switzerland", exact: true }).click();
+  await expect(page.getByText(text("area.empty"))).toBeVisible();
+  await check(page, "place");
+  await page.goBack();
+  await page.goBack();
   await openComposer(page);
   await check(page, "composer");
   await page.getByTestId("compose-text").fill("x".repeat(5001));
@@ -66,6 +74,9 @@ test("every screen of the feed, the composer, the pages and the lists passes axe
   await check(page, "composer languages");
   await page.getByRole("button", { name: text("topic.change") }).click();
   await check(page, "composer topics");
+  await page.getByRole("button", { name: text("area.change") }).click();
+  await page.getByTestId("area-search").fill("zuri");
+  await check(page, "composer places");
   await page.getByTestId("compose-text").fill("An own post.");
   await page
     .getByTestId("compose")

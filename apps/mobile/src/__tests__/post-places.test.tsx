@@ -12,7 +12,7 @@ import type { AccountApi, Post, PostPlaces } from "../session/controller";
 import type { AccountValue } from "../session/deviceValue";
 import { storesFor } from "../state/accountStores";
 import { type Kept, NO_WORDS, storedWords } from "../state/keptWords";
-import { deferred, memoryApi, OWN, refused, textPost } from "../testing/memoryApi";
+import { AREAS, deferred, memoryApi, OWN, refused, textPost } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
 import { renderScreens } from "../testing/screens";
 
@@ -140,6 +140,21 @@ it("changes the topic of a post in a private project at once, and after a lost a
   await press(en["topic.change"]);
   await press(en["topic.music"]);
   expect(await screen.findByText("Topic: Music")).toBeOnTheScreen();
+});
+
+it("says why the place of a post did not change, and shows the one the hub holds", async () => {
+  const world = hub({ ...PROFILE, project: SHIFT }, "project");
+  await open(world);
+  expect(screen.getByText(en["area.unset"])).toBeOnTheScreen();
+  world.memory.queue("setArea", refused({ kind: "area_removed" }));
+  const area = AREAS.areas.find(({ id }) => id === "jp") ?? null;
+  const post = { ...textPost(POST, OWN, "Dusk", 1), places: { ...PROFILE, project: SHIFT } };
+  world.memory.world.posts.set(OWN, [{ ...post, area }]);
+  await press(en["area.change"]);
+  await fireEvent.changeText(await screen.findByTestId("area-search"), "leip");
+  await press("Leipzig, Germany");
+  expect(await screen.findByText(en["problem.areaRemoved"])).toBeOnTheScreen();
+  expect(await screen.findByText("Place: Japan")).toBeOnTheScreen();
 });
 
 it("says of a private project that nobody else sees the post, and from which day everyone does", async () => {

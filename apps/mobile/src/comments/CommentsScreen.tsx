@@ -3,6 +3,7 @@ import { useIsFocused } from "expo-router";
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Keyboard, View } from "react-native";
+import { PostArea } from "../areas/PostArea";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
 import { useSystemBack } from "../components/systemBack";
@@ -39,7 +40,6 @@ import {
 import type { BlockStore } from "../state/blocks";
 import { PagedList, type PageReader } from "../state/pagedList";
 import { PostTopic } from "../topics/PostTopic";
-import type { Topic } from "../topics/topics";
 import { AuthorControls } from "./AuthorControls";
 import { CommentAction } from "./CommentAction";
 import { CommentWriter, useCommentMode } from "./CommentWriter";
@@ -288,7 +288,7 @@ export function useCommentRows(entries: readonly Entry[], action: RowAction) {
  * marked as published, until the pages read so far hold it. For the post's
  * `author`, when it is this account, each comment of another account
  * offers "Hide" beside "Report", every one "Pin" or "Unpin", and
- * `AuthorControls` stands above, and `PostTopic` under the post. The same on a post by `organisation`, of
+ * `AuthorControls` stands above, and `PostTopic` and `PostArea` under the post. The same on a post by `organisation`, of
  * which this account is an editor or above. After
  * an action that takes a comment or its control off the screen, focus goes
  * to the start of the list and the announcements say what happened.
@@ -431,10 +431,10 @@ export function CommentsScreen({
     (next: CommentsFrom) => list.setMeta({ ...list.getSnapshot().meta, from: next }),
     [list],
   );
-  const setTopic = (topic: Topic | null) => {
+  const setAbout = (about: Pick<Extract<Post, { kind: "text" }>, "topic" | "area">) => {
     const { meta } = list.getSnapshot();
     if (meta?.above?.post.kind !== "text") return;
-    list.setMeta({ ...meta, above: { ...meta.above, post: { ...meta.above.post, topic } } });
+    list.setMeta({ ...meta, above: { ...meta.above, post: { ...meta.above.post, ...about } } });
   };
   const refresh = useCallback(() => void list.refresh(), [list]);
   const hideComment = useCallback(
@@ -544,14 +544,24 @@ export function CommentsScreen({
           <View style={{ gap: theme.space.lg }}>
             {above !== undefined && !gone && <PostAbove above={above} images={images} api={api} />}
             {authored && above?.post.kind === "text" && !gone && (
-              <PostTopic
-                api={api}
-                post={post}
-                topic={above.post.topic ?? null}
-                organisation={voice}
-                onChanged={setTopic}
-                onFailed={refresh}
-              />
+              <>
+                <PostTopic
+                  api={api}
+                  post={post}
+                  topic={above.post.topic ?? null}
+                  organisation={voice}
+                  onChanged={(topic) => setAbout({ topic })}
+                  onFailed={refresh}
+                />
+                <PostArea
+                  api={api}
+                  post={post}
+                  area={above.post.area ?? null}
+                  organisation={voice}
+                  onChanged={(area) => setAbout({ area })}
+                  onFailed={refresh}
+                />
+              </>
             )}
             <Text variant="title" role="heading">
               {title}

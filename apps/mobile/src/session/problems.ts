@@ -431,6 +431,8 @@ export type Problem =
   | { readonly kind: "collection_gone" }
   /** A moderator took this topic off the post, and the decision stands (409 `topic_removed`). */
   | { readonly kind: "topic_removed" }
+  /** The same of the place the post is about (409 `area_removed`). */
+  | { readonly kind: "area_removed" }
   /**
    * The hub takes no report of the comment a report named (404
    * `comment_not_found`): it was deleted or hidden, or its post or an
@@ -468,6 +470,7 @@ export type Problem =
         | "delete"
         | "comments"
         | "topic"
+        | "area"
         | "collections"
         | "blocks"
         | "decisions"
@@ -883,7 +886,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "take_off" && code === "page_not_found") return { kind: "not_taken_off" };
       if (error.status === 404 && code === "page_not_found") return { kind: "page_gone" };
       if (error.status === 404 && code === "post_not_found") return { kind: "post_gone" };
-      if (error.status === 409 && code === "topic_removed") return { kind: code };
+      if (error.status === 409 && (code === "topic_removed" || code === "area_removed")) {
+        return { kind: code };
+      }
       if (context === "report" && error.status === 404 && code === "comment_not_found") {
         return { kind: "comment_gone" };
       }
@@ -1081,6 +1086,8 @@ export function messageOf(problem: Problem): {
       return { id: "problem.collectionGone" };
     case "topic_removed":
       return { id: "problem.topicRemoved" };
+    case "area_removed":
+      return { id: "problem.areaRemoved" };
     case "comment_gone":
       return { id: "report.commentGone" };
     case "story_gone":

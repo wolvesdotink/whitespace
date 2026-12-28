@@ -51,7 +51,7 @@ async fn write(
             .map_err(export_error)?;
         for (story_id, row) in ids.iter().zip(&page) {
             let (_, published_at, envelope, record, published_by, ..) = row;
-            let (.., project, for_members, taken_off, mention, marked_as_ad) = row;
+            let (.., project, for_members, taken_off, mention, marked_as_ad, paid_by) = row;
             let id = story_id.to_text();
             let (kind, mut data) = match (envelope, record) {
                 (Some(envelope), Some(record)) => (
@@ -73,8 +73,10 @@ async fn write(
                     json!({"story_id": id, "published_at": published_at}),
                 ),
             };
-            if let (Some(member), Some(fields)) = (published_by, data.as_object_mut()) {
-                fields.insert("published_by".to_owned(), crate::routes::hex(member).into());
+            for (name, account) in [("published_by", published_by), ("paid_by", paid_by)] {
+                if let (Some(account), Some(fields)) = (account, data.as_object_mut()) {
+                    fields.insert(name.to_owned(), crate::routes::hex(account).into());
+                }
             }
             if let Some((_, views)) = views.iter().find(|(id, _)| id == story_id)
                 && let Some(data) = data.as_object_mut()

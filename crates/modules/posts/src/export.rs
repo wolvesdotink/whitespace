@@ -4,8 +4,9 @@
 use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
-    AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, Event,
-    ExportError, ExportFuture, ExportSink, HandlerError, PostRemoved, ProjectDeleted, Subscription,
+    AccountDeleted, AccountExport, AccountStanding, AppState, AreaView, BlockCheck, Delivery,
+    Event, ExportError, ExportFuture, ExportSink, HandlerError, PostRemoved, ProjectDeleted,
+    Subscription,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -63,11 +64,17 @@ fn record(row: &ExportRow) -> serde_json::Result<(&'static str, serde_json::Valu
     if let Some(topic) = row.topic {
         data["topic"] = json!(topic);
     }
+    if let Some(area) = row.area {
+        data["area"] = json!(AreaView::from(area));
+    }
     if row.marked_as_ad {
         data["marked_as_ad"] = json!(true);
     }
     if row.kept_out {
         data["not_in_collections"] = json!(true);
+    }
+    if let Some(payer) = &row.paid_by {
+        data["paid_by"] = json!(text::hex(payer));
     }
     Ok(match &row.published {
         Some(published) => {

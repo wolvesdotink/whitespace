@@ -40,10 +40,11 @@ use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 use crate::env::Env;
 use crate::error::{Code, Failure};
 use crate::ordering::{Rule, explore_hour};
-use crate::store::{self, Audience, Eligibility, Outcome, Place, Places, Served};
+use crate::store::{self, About, Audience, Eligibility, Outcome, Place, Places, Served};
 use crate::text;
-use ws_core::{HubRecordSigner, Topic};
+use ws_core::{AreaView, HubRecordSigner, Topic};
 
+mod areas;
 mod collections;
 
 /// The largest body the module reads: the JSON of a publication with the
@@ -101,6 +102,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::AccountRead, routes!(list_own_posts)))
         .routes(limited(LimitClass::View, routes!(count_views)))
         .routes(limited(LimitClass::AccountRead, routes!(get_views)))
+        .merge(areas::router())
         .merge(collections::router())
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
@@ -247,12 +249,22 @@ pub struct PostView {
     /// said. Absent if they said nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<Topic>,
+    /// Hub data, outside every signature: the place the post is about, as its
+    /// author said, which need not be where they are. Absent if they said none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<AreaView>,
     /// Hub data, outside every signature: `true` if a moderator found that the
     /// post is an advertisement without its author's label. A viewer shows it
     /// as the platform's word, never as the author's. Absent for every other
     /// post.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub marked_as_ad: bool,
+    /// Hub data, outside every signature: the id of the organisation that paid
+    /// for the post as a part of a collaboration, 32 lowercase hex digits. A
+    /// viewer names it beside its author's label. Absent for every other post,
+    /// and while not everyone reads the page of the organisation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_by: Option<String>,
     /// Hub data, outside every signature: whether the post is a highlight of
     /// its author, which no list shows but `GET /posts/highlights/{account}` and
     /// the search. Absent for every other post.
@@ -519,6 +531,8 @@ enum Kind {
     SearchOldest = 0x07,
     /// The `cursor` of the posts of one topic.
     Topic = 0x08,
+    /// The `cursor` of the posts about one place.
+    Area = 0x09,
 }
 
 /// The largest sequence number a cursor or mark carries: the largest value
@@ -666,7 +680,9 @@ fn post_views(served: &Served) -> Vec<PostView> {
             organisation: page_id(post.places.organisation),
             project: page_id(post.places.project),
             topic: post.topic,
+            area: post.area.map(AreaView::from),
             marked_as_ad: post.marked_as_ad,
+            paid_by: page_id(post.paid_by),
             highlight: post.places.highlight,
             on_timeline: post.readers.map(|_| post.places.on_timeline),
             readers: post.readers,
@@ -792,7 +808,7 @@ fn standing(state: &AppState) -> Result<&dyn AccountStanding, Failure> {
 
 /// Those who read what `reader` may read, and nothing that is the author's
 /// alone.
-fn audience(state: &AppState, reader: Reader) -> Result<Audience<'_>, Failure> {
+pub(crate) fn audience(state: &AppState, reader: Reader) -> Result<Audience<'_>, Failure> {
     Ok(Audience {
         standing: standing(state)?,
         pages: state.pages(),
@@ -1348,7 +1364,7 @@ async fn get_withheld_post(
             directory(&state)?,
             hub(&state)?,
             records(&state)?,
-            standing(&state)?,
+            (standing(&state)?, &state.pages()),
             whose,
             &post_id,
         )
@@ -1793,8 +1809,8 @@ async fn list_highlights(
 enum Listed<'a> {
     /// Those of a person, an organisation or a project.
     Page(&'a AccountId),
-    /// Everybody's with the topic.
-    Topic(Topic),
+    /// Everybody's about a topic or a place.
+    About(About),
 }
 
 /// The page `limit` long of the posts that are `listed`, below `before`, with
@@ -1824,9 +1840,9 @@ async fn list_posts(
                 )
                 .await?
             }
-            Listed::Topic(topic) => {
-                store::topic_page(
-                    pool, directory, hub, records, audience, topic, before, limit,
+            Listed::About(about) => {
+                store::about_page(
+                    pool, directory, hub, records, audience, about, before, limit,
                 )
                 .await?
             }
@@ -2368,7 +2384,7 @@ async fn list_topic_posts(
     let query = unsigned_query(&query)?;
     let [cursor, limit] = pick(query.pairs(), [b"cursor", b"limit"])?;
     let place = (
-        Listed::Topic(topic),
+        Listed::About(About::Topic(topic)),
         decode(Kind::Topic, cursor)?,
         page_limit(limit)?,
     );

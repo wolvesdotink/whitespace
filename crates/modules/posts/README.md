@@ -16,6 +16,7 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `PUT /posts/{post_id}/pages` | yes | Says where a post of the caller shows, or with `organisation` one in the voice of an organisation, for its owners and admins | 204, 400, 401, 404, 409, 410, 413 |
 | `DELETE /posts/{post_id}/pages/{page}` | yes | Takes a post off an organisation or a project, for its owners and admins. With `organisation`, for the owners and admins of an organisation that is owner or admin of the project | 204, 400, 401, 404, 410, 413 |
 | `PUT /posts/{post_id}/topic` | yes | Says what a post of the caller is about, or with `organisation` one in the voice of an organisation, for its editors, admins and owners | 204, 400, 401, 404, 409, 410, 413 |
+| `PUT /posts/{post_id}/area` | yes | Says which [place](#places) a post of the caller is about, or with `organisation` one in the voice of an organisation, for its editors, admins and owners | 204, 400, 401, 403, 404, 409, 410, 413 |
 | `GET /posts/own` | yes | The caller's own posts, also those nobody else reads, newest first, in pages | 200, 400, 401, 404, 413, 500, 503 |
 | `GET /posts/{post_id}/publisher` | yes | Which member published a post of an organisation | 200, 400, 401, 404, 413 |
 | `GET /posts/by-account/{account}` | no | The posts on the page of a person, an organisation or a project, newest first, in pages | 200, 400, 401, 500, 503 |
@@ -24,6 +25,8 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `GET /posts/highlights/{account}` | no | The highlights of a person, newest first, all in one answer | 200, 400, 401, 500, 503 |
 | `GET /posts/explore` | no | A random sample of recent posts, in pages | 200, 400, 401, 500, 503 |
 | `GET /posts/by-topic/{topic}` | no | The posts of one topic, newest first, in pages, see "Topics" | 200, 400, 401, 500, 503 |
+| `GET /posts/areas` | no | The [places](#places) a post can be about, and which of them have posts, all in one answer | 200, 400 |
+| `GET /posts/by-area/{area}` | no | The posts about one [place](#places) and those inside it, newest first, in pages | 200, 400, 401, 500, 503 |
 | `GET /posts/search` | no | The posts with the words a person looks for, newest or oldest first, in pages, see "Search" | 200, 400, 401, 500, 503 |
 | `GET /posts/feed` | yes | The caller's following feed, newest first, in pages | 200, 400, 401, 410, 413, 500, 503 |
 | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed | 200, 400, 401, 404, 413, 500, 503 |
@@ -40,9 +43,9 @@ Every answer carries `Cache-Control: no-store`, so a deleted post stops being se
 | `DELETE /posts/staff/collections/{id}` | staff | Ends a collection now | 204, 400, 401, 403, 404 |
 | `GET /posts/staff/candidates/{post_id}` | staff | A post as everyone reads it, and why no collection takes it | 200, 400, 401, 403, 404, 500, 503 |
 
-The unsigned reads take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a post, a creator's posts and their highlights answer 401 `sign_in_required`, whether the account has any or not, and explore, the collections, a topic and the search leave the posts out.
+The unsigned reads take a reading pass, since [an account can keep its content for people who are signed in](../identity/README.md#who-may-read-what-an-account-publishes). Without one, a post, a creator's posts and their highlights answer 401 `sign_in_required`, whether the account has any or not, and explore, the collections, a topic, a place and the search leave the posts out.
 
-Rate limit classes of `ws-api`: the publication, the deletion, the placing and the topic of a post and what its author says of collections are `post_write` and the feed is `feed`, both limited per client and per account. The public reads but the search, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The search is `post_search`, limited per client too. The author's own list, a project's list and a post in it for its members and the author's read of a withheld post are `account_read`, limited per client and per account, like every signed read of the caller's own records, among them that of its views. A report of views is `view`. What curators read and write is `staff`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: the publication, the deletion, the placing, the topic and the place of a post and what its author says of collections are `post_write` and the feed is `feed`, both limited per client and per account. The public reads but the search, including explore, are `post_read`, limited per client only, since a viewer does not sign them. The search is `post_search`, limited per client too. The author's own list, a project's list and a post in it for its members and the author's read of a withheld post are `account_read`, limited per client and per account, like every signed read of the caller's own records, among them that of its views. A report of views is `view`. What curators read and write is `staff`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digits, account ids 32 and key ids 64:
 
@@ -52,16 +55,17 @@ Bodies. Envelopes are base64url without padding, post ids 66 lowercase hex digit
 - `manifest` is the envelope of the manifest the post names, exactly as the media module accepted it, or null. `display_hints` holds one entry for each original of that manifest, in the manifest's order: `{"original", "width", "height", "blurhash", "dominant_colour": "#rrggbb", "luminance"}`. `delisted` lists the content ids of that manifest's objects the hub delisted (section 16 of the storage protocol), which a viewer does not show and deletes from its cache. See "Posts with images".
 - `GET /posts/withheld/{post_id}`: the answer of `GET /posts/{post_id}` plus `"case_id"`, 32 lowercase hex digits, the case whose decision withholds the post.
 - `POST /posts/views` takes `{"ids": ["…"]}`, 1 to 50 post ids. `GET /posts/views?ids=…,…` takes as many, and `organisation`, and answers `{"counts": [{"id", "views"}]}` for those that are posts of the caller or of the organisation. See "Views".
-- `organisation` and `project`, 32 lowercase hex digits each, stand beside a post that shows on such a page, in every answer. A post on none has neither member. `topic` stands there for a post that has one, and `"marked_as_ad": true` for one with [the hub's mark](#the-mark-of-an-advertisement). `"highlight": true` stands beside a highlight, and no other post has it.
+- `organisation` and `project`, 32 lowercase hex digits each, stand beside a post that shows on such a page, in every answer. A post on none has neither member. `topic` stands there for a post that has one, `area` for one that is about a [place](#places), as `GET /posts/areas` lists it, and `"marked_as_ad": true` for one with [the hub's mark](#the-mark-of-an-advertisement). `paid_by`, 32 lowercase hex digits, stands beside a post that an organisation [paid for](#who-paid-for-a-post). `"highlight": true` stands beside a highlight, and no other post has it.
 - `GET /posts/highlights/{account}`: the same shape as a creator's posts, with `next_cursor` always null.
 - `PUT /posts/{post_id}/pages` takes `{"organisation": "<id>"|null, "project": "<id>"|null, "on_timeline": true|false}`: the whole answer to where the post shows, so what it leaves out ends.
 - `PUT /posts/{post_id}/topic` takes `{"topic": "<topic>"|null}`. `GET /posts/by-topic/{topic}`: the same shape as a creator's posts.
+- `PUT /posts/{post_id}/area` takes `{"area": "<id>"|null}`. `GET /posts/areas`: `{"areas": [{"id", "within", "name": {"en", "de"}}], "with_posts": ["<id>"]}`, where `within` is the id of the place around it and absent for a country. `GET /posts/by-area/{area}`: the same shape as a creator's posts.
 - `PUT /posts/collections/mine` and `PUT /posts/{post_id}/collections` take `{"kept_out": true|false}`, and `GET /posts/{post_id}/collections` answers it. `GET /posts/collections/mine`: `{"kept_out", "collections": [{"id", "title", "sentence", "ends_at", "post_id"}]}`.
 - `GET /posts/own`: the same shape as a creator's posts. Each post also has `on_timeline`, names its pages whether everyone reads them or not, and says in `readers` who reads it now: `everyone` (or everyone who is signed in, as its author decided), `project` for the members of its project alone, or `author` for nobody else. No other answer says so. Rejected: letting the app work it out from the pages, whose standing it does not know. With the query `organisation`, the posts in the voice of an organisation, for its members. Those below admin do not find there what stands in a project that is not public, unless they are in it, nor what the organisation left behind in one that then went public.
 - `GET /posts/search?q=<query>`, with `sort=newest` (the default) or `sort=oldest`: the same shape as a creator's posts, with `"rule": "newest_first"` or `"oldest_first"`.
 - The explore sample: the same shape as a creator's posts, with `"rule": "explore_sample"`.
 - The feed: the same, plus `"mark": "…"|null`, `"new_posts": 0..50|null` and `"caught_up": true|false|null`.
-- Cursors and marks are 18 lowercase hex digits: a kind byte (01 a creator's cursor, 02 a feed cursor, 03 a mark, 04 an explore cursor, 05 a cursor of one's own list, 08 a cursor of a topic) and 8 payload bytes, big-endian. A cursor of a search has 34: 06 for the newest first or 07 for the oldest first, and 16 payload bytes. Clients pass them back unchanged.
+- Cursors and marks are 18 lowercase hex digits: a kind byte (01 a creator's cursor, 02 a feed cursor, 03 a mark, 04 an explore cursor, 05 a cursor of one's own list, 08 a cursor of a topic, 09 one of a place) and 8 payload bytes, big-endian. A cursor of a search has 34: 06 for the newest first or 07 for the oldest first, and 16 payload bytes. Clients pass them back unchanged.
 
 Pages take `cursor` and `limit` (1 to 50, 20 by default). The feed also takes `since`, on any page.
 
@@ -101,6 +105,7 @@ Every refusal is a problem detail with a `code`. When one block is at fault, the
 | `draft_not_approved` | 409 | The post is a draft of a [collaboration](../collaborations/README.md) that the other side did not approve, or a newer draft or newer terms took its place, or the money for its part is not there |
 | `post_not_found` | 404 | No post the hub serves has this id, or, for a deletion, no post of the caller, or, for the author's read of a withheld post, no post of the caller that a moderation decision withholds |
 | `topic_removed` | 409 | A moderator took this topic off the post, and the decision stands |
+| `area_removed` | 409 | A moderator took this place off the post, and the decision stands |
 | `collection_not_found` | 404 | The hub keeps no collection with this id |
 | `collection_changed` | 409 | Somebody changed the collection since the version the curator names |
 | `collection_ended` | 409 | The collection ended, and nobody changes it any more |
@@ -414,6 +419,18 @@ A moderator's decision can take a topic off a post that it does not fit, with `P
 
 `GET /posts/by-topic/{topic}` lists the posts of a topic, `newest_first`, for the same readers as explore: a post in a private project is in no topic's list until the project is public. No answer says how many posts a topic has.
 
+## Places
+
+A post is about at most one place, a country, a region or a town of the list `Area` in [`ws-core`](../../ws-core/README.md#places), or about none. "This post is about Leipzig" does not say that anybody is there. In the code a place is an `area`, since `places` are the pages where a post shows.
+
+- Whoever may change the topic of a post may change its place, with a request of its own. The publication names none: the hub keeps the first publication request until the post is deleted, so a place in it could not be taken back. Rejected: a field of the signed post, for the same reason.
+- The hub keeps the current place alone, no earlier one but those that a moderator took off, and no request for it. Backups hold an earlier one until they expire. A deletion clears it. An id that left the list reads as no place.
+- `GET /posts/by-area/{area}` lists the posts about the place and about every place inside it, `newest_first`, for the same readers as explore: a post in a private project is in no place's list until the project is public. It reads one index range for each of these places. `src/tests/plan.rs` holds the largest country to that. Rejected: the country and the region of a town in columns of their own, a second copy that drifts when the list moves a town.
+- `GET /posts/areas` says of each place whether it has posts, so that an app shows those first: at least 10 from at least 4 accounts, posts about the places inside counted, among the newest 1024. Only what everybody reads without an account counts. The worker's task `find_areas` looks once an hour, so a removal shows there within an hour. Rejected: the number of posts, which would rank places by size. Rejected: a lower limit, which would say something about one person. Rejected: looking when somebody asks, who would wait for some 1,100 reads.
+- `GET /posts/areas` gives the whole list, and nobody can search it at the hub, which would tell it what somebody types.
+- A moderator's decision can take the place off, with `PublishedPosts::take_area`, as it takes a [topic](#topics) off: `areas_removed` keeps the id until a reversal or the deletion of the post, so that nobody gives the post the same place again.
+- No list has the posts of one account by place, and no answer says how many posts a place has.
+
 ## Collections
 
 Staff with the permission `curate` choose posts for collections in Explore: 3 to 20 posts in their order, at most one of each account, with a title and a sentence in German and English, from the moment it opens until an end at most 30 days later. At most 6 run at once. [Decision 0012](../../../docs/decisions/0012-explore-collections-and-places.md) says why they are as they are.
@@ -432,6 +449,12 @@ Staff with the permission `curate` choose posts for collections in Explore: 3 to
 ## The mark of an advertisement
 
 The label for a paid partnership is the author's, inside the signed post. When a moderator finds that a post is an advertisement without it, `PublishedPosts::mark_as_ad` sets `marked_as_ad` on the transaction of the decision, and every read says so as the hub's word. A post with the label, a withheld and a deleted one get no mark. A reversal takes it off, a deletion clears it, and the orders ignore it. What the author publishes again with the label is another post and starts without it.
+
+## Who paid for a post
+
+A post can be a part of a collaboration with a price. The transaction that publishes it asks the collaborations module whether the money is there (`CollaborationDrafts::draft_goes_live`), and the same answer names the organisation that paid. This module keeps it in `posts.paid` and serves it as `paid_by`, beside the author's label, which such a post always has. A read of any number of posts asks once who paid and once which of those pages are public.
+
+While the page of the organisation is not public, no read names it, also not the author's own list. Staff read the name in a case all the same, since they judge the label, and so does the author in the export of the account. A block changes nothing: the name stands for whoever blocks the organisation or is blocked by it, as `organisation` does beside a post in its voice.
 
 ## Search
 
@@ -555,7 +578,7 @@ What the author's device can fetch of the post's images follows from the media m
 
 ## Account deletion
 
-A post read whose snapshot begins after account deletion commits withholds the account's posts. The media module's handler removes the account's manifests on its own; a post whose manifest is gone before this module's handler runs is withheld too. A read already using an earlier snapshot can still finish delivery. A publication of the account is refused with `wrong_signer`, because its key is gone, and a deletion of one of its posts and its feed with `account_deleted`.
+A post read whose snapshot begins after account deletion commits withholds the account's posts. The media module's handler removes the account's manifests on its own; a post whose manifest is gone before this module's handler runs is withheld too. A read already using an earlier snapshot can still finish delivery. A publication of the account is refused with `wrong_signer`, because its key is gone, and a deletion of one of its posts and its feed with `account_deleted`. Once an organisation is deleted, the posts it paid for stay without `paid_by`.
 
 The handler `posts.erase_account` removes every row of the account: its posts with their envelopes, publication records and publication requests, and its deleted post ids. It deletes in batches of 100 rows, each its own transaction, so it is idempotent and goes on after a crash with the rows that are left. It keeps the hub media keys, which belong to the hub, not to the account. A post the account published for an organisation stays without `published_by` and the stored request. When an organisation closes, the same handler takes its page off the posts that stood there, and `posts.leave_deleted_project` does it for a project, see "Where a post shows".
 
@@ -569,7 +592,7 @@ The module adds the section `posts` to the account export of the identity module
 
 | Kind | Data |
 |---|---|
-| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request`, `places`, `topic`, `marked_as_ad` and `not_in_collections` where they are true, `views`, `collections` with the title, the start and the end of each [collection](#collections) it is in, if any. For an organisation `published_by`, the member who published it, in place of `request` |
+| `post` | `post_id`, `seq` (the hub's publication sequence number), `received_at`, `published_at`, `envelope` (as received), `signer_key_id`, `record` (the publication record envelope), `media_key_id` (the hub media key that signed the record), `request`, `places`, `topic`, `area` as readers get it, `marked_as_ad` and `not_in_collections` where they are true, `paid_by` for a post that an organisation paid for, `views`, `collections` with the title, the start and the end of each [collection](#collections) it is in, if any. For an organisation `published_by`, the member who published it, in place of `request` |
 | `deleted_post` | `post_id`, `seq`, `received_at`, `published_at`, `request` without `body` |
 | `voice_post` | `post_id`, `organisation`, `published_at`: a post the account published in the name of an organisation, with nothing about what became of it |
 | `not_in_collections` | `all_posts`, true: the account keeps all its posts out of [collections](#collections). Absent for one that does not |
@@ -602,6 +625,7 @@ A post's envelope names its manifest. The manifest itself is in the media module
 - `bins/ws-api/tests/viewer.rs`: a viewer that starts with the hub root key and pins the account's root key from the root key statement verifies a served post with `DirectoryState::verify_published_post`, before and after a revocation.
 
 - `src/ordering.rs` (unit tests): without topics, the explore order depends on the seed and the post ids only; with them, each round takes equally from every large topic.
+- `tests/areas.rs`: who changes a place and what stays, ids that are no place, a walk through a country, and which places have posts.
 - `tests/topics.rs`: who changes a topic and what stays, words that are no topic, and a walk through a topic.
 - `tests/explore.rs` and `src/tests/deletion.rs`: one sample for an hour, also with two first requests at once; a full sample with posts of its window only; a small one that reaches back and is drawn again; three posts per account; walks past deleted, withheld and revoked posts and a new draw; an account erased during the draw.
 
@@ -609,7 +633,7 @@ The tests here use stand-ins for the verifier, the key directory, the follow gra
 
 ## Not here yet
 
-- Places in explore, and a filter by topic in the search.
+- A filter by topic in the search.
 - An account's choice to stay out of explore: needs an owner decision on how to present the opt-out.
 - Stories in explore.
 - Alt texts and the titles of recordings in the search.

@@ -426,6 +426,18 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "collections.one" }) }}
         />
         <Stack.Screen
+          name="places/index"
+          options={{ title: intl.formatMessage({ id: "area.title" }) }}
+        />
+        <Stack.Screen
+          name="places/[country]"
+          options={{ title: intl.formatMessage({ id: "area.title" }) }}
+        />
+        <Stack.Screen
+          name="place/[area]"
+          options={{ title: intl.formatMessage({ id: "area.one" }) }}
+        />
+        <Stack.Screen
           name="topic/[topic]"
           options={{ title: intl.formatMessage({ id: "topic.title" }) }}
         />

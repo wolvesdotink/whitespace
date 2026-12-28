@@ -2491,6 +2491,8 @@ export interface paths {
          *     complaint reverses the decision, which gives it back unless the post has
          *     another by then.
          *
+         *     `area_removed` does the same with the place that a post is about, its `area`.
+         *
          *     `marked_as_ad` leaves a post or a story and marks it as an advertisement
          *     without its author's label, by the rule `unlabelled_ad`. Every read of it says
          *     so, as the platform's word. It answers `withheld` false, warns nobody and
@@ -3083,7 +3085,7 @@ export interface paths {
          *     the comment and the post it stands under, the story, the account whose
          *     profile or messages it named, or the organisation, the reports of each kind but posts in a list of their own,
          *     and the decision of its case once a moderator decided it: when, no
-         *     action, removed, only its topic taken off or marked as an advertisement, for a removal whether as illegal or as against the
+         *     action, removed, only its topic or its place taken off or marked as an advertisement, for a removal whether as illegal or as against the
          *     guideline, that a person decided, and whether the platform takes a
          *     complaint about it. It never names the author of a post, a comment or a
          *     story, the words a profile or an organisation had, another report
@@ -3232,7 +3234,7 @@ export interface paths {
          *     `post_removed`, `report_decided`, `comment_removed`,
          *     `complaint_decided`, `story_removed`, `profile_removed`,
          *     `organisation_removed`, `project_removed`, `request_removed`,
-         *     `picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
+         *     `picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
          *     `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
          *     `comment_not_published`, `appeal_decided`,
          *     `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
@@ -4358,6 +4360,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/posts/areas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The places a post can be about.
+         * @description Every country, and in 32 European countries their regions and their towns with
+         *     at least 100,000 people. The whole list at once, so that the hub never learns
+         *     which place somebody looks for.
+         */
+        get: operations["list_areas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/posts/by-account/{account}": {
         parameters: {
             query?: never;
@@ -4390,6 +4414,30 @@ export interface paths {
          *     page that not everyone reads answers as an id no account has.
          */
         get: operations["list_account_posts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/by-area/{area}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The posts about one place.
+         * @description The posts whose authors said that they are about this place or one inside it,
+         *     newest first as in `GET /posts/by-account/{account}`, for the same readers as
+         *     `GET /posts/explore`. A post in a project that is not public is not among them,
+         *     and no highlight is. The place is its author's word, by the hub, which no
+         *     signature covers.
+         */
+        get: operations["list_area_posts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4913,6 +4961,30 @@ export interface paths {
          *     organisation, whoever published it.
          */
         delete: operations["delete_post"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/posts/{post_id}/area": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say which place a post is about.
+         * @description The author says that the post is about one place of the list, about another
+         *     one or about none, at any time, and an editor, an admin or an owner of an
+         *     organisation does so for a post in its voice. It says nothing about where
+         *     anybody is. The post itself does not change, and no signature of it covers the
+         *     place. The hub keeps the current place alone, and not the request. Idempotent.
+         */
+        put: operations["put_post_area"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6384,6 +6456,11 @@ export interface components {
             /** @description The case id, 32 lowercase hex digits. */
             case_id: string;
             /** @enum {string} */
+            kind: "area_removed";
+        } | {
+            /** @description The case id, 32 lowercase hex digits. */
+            case_id: string;
+            /** @enum {string} */
             kind: "marked_as_ad";
         } | {
             /** @description The case id, 32 lowercase hex digits. */
@@ -6726,6 +6803,29 @@ export interface components {
              */
             received_at: number;
         };
+        /** @description A place that a post can be about: a country, a region or a town. */
+        AreaView: {
+            /**
+             * @description The ISO 3166 code of a country (`de`) or a region (`de-sn`), or the
+             *     Wikidata number of a town (`q2079`).
+             */
+            id: string;
+            /** @description Its name. */
+            name: components["schemas"]["InBothLanguages"];
+            /** @description The id of the place around it. Absent for a country. */
+            within?: string | null;
+        };
+        /** @description The places that a post can be about. */
+        Areas: {
+            /** @description Every place, in the order of the ids. */
+            areas: components["schemas"]["AreaView"][];
+            /**
+             * @description The ids of those with at least 10 posts from at least 4 accounts that
+             *     everyone reads, posts about the places inside counted. The hub finds them
+             *     once an hour.
+             */
+            with_posts: string[];
+        };
         /** @description What a grant for an attachment is for. */
         AttachmentBody: {
             /** @description The content id of the sealed bytes, 66 lowercase hex digits. */
@@ -7045,6 +7145,7 @@ export interface components {
          *     for it: a client verifies the signatures as for `GET /posts/{post_id}`.
          */
         CasePost: {
+            area?: components["schemas"]["AreaView"] | null;
             /**
              * @description The post's author, the `author` of the case, 32 lowercase hex
              *     digits, or null once the hub deleted that account.
@@ -7071,6 +7172,12 @@ export interface components {
             manifest?: string | null;
             /** @description `true` if it has the hub's mark of `marked_as_ad`. Absent otherwise. */
             marked_as_ad?: boolean;
+            /**
+             * @description The id of the organisation that paid for the post as a part of a
+             *     collaboration, 32 lowercase hex digits, whoever reads its page. Absent
+             *     for every other post, and once that account is deleted.
+             */
+            paid_by?: string;
             /** @description The post envelope in base64url without padding, null when gone. */
             post?: string | null;
             /** @description The publication record in base64url without padding, null when gone. */
@@ -7212,6 +7319,12 @@ export interface components {
              *     without one and once the mentioned person took their name out.
              */
             mention?: string;
+            /**
+             * @description The id of the organisation that paid for the story as a part of a
+             *     collaboration, 32 lowercase hex digits, whoever reads its page. Absent
+             *     for every other story, and once that account is deleted.
+             */
+            paid_by?: string;
             /** @description The publication record in base64url without padding, null when gone. */
             record?: string | null;
             /** @description Whether the hub serves the story now. */
@@ -8414,6 +8527,7 @@ export interface components {
          */
         DecisionView: {
             account_closed?: components["schemas"]["Closing"] | null;
+            area?: components["schemas"]["AreaView"] | null;
             /** @description Whether automated means decided. Always false: a person decides. */
             automated: boolean;
             /**
@@ -9837,6 +9951,11 @@ export interface components {
          *     (article 17(3) of the Digital Services Act) that the moderator gives.
          */
         NewDecision: {
+            /**
+             * @description For `area_removed` only, and then required: the id of the place to take
+             *     off, as the case shows it. Refused if the post is about another by now.
+             */
+            area?: string | null;
             close_account?: components["schemas"]["Closing"] | null;
             /**
              * @description For the ground `illegal` only: delist every object of the removed
@@ -10707,7 +10826,7 @@ export interface components {
          *     closing their account, is a part of a removal.
          * @enum {string}
          */
-        Outcome: "no_action" | "removed" | "topic_removed" | "marked_as_ad" | "warned" | "appeal_upheld" | "appeal_rejected";
+        Outcome: "no_action" | "removed" | "topic_removed" | "area_removed" | "marked_as_ad" | "warned" | "appeal_upheld" | "appeal_rejected";
         OwnCollection: components["schemas"]["CollectionView"] & {
             /** @description The post of the account in it, 66 lowercase hex digits. */
             post_id: string;
@@ -11360,6 +11479,11 @@ export interface components {
              */
             directory: components["schemas"]["DirectoryAnswers"];
         };
+        /** @description The place a post is about. */
+        PostArea: {
+            /** @description The id of a place of `GET /posts/areas`, or null for none. */
+            area?: string | null;
+        };
         /** @description How often one post was liked and viewed. */
         PostFigures: {
             /**
@@ -11417,6 +11541,7 @@ export interface components {
          *     serves them in this shape.
          */
         PostView: {
+            area?: components["schemas"]["AreaView"] | null;
             /**
              * @description Hub data, outside every signature: the content ids, 66 lowercase
              *     hex digits each, of the manifest's objects that the hub delisted,
@@ -11475,6 +11600,13 @@ export interface components {
              *     hex digits. Absent if there is none.
              */
             organisation?: string | null;
+            /**
+             * @description Hub data, outside every signature: the id of the organisation that paid
+             *     for the post as a part of a collaboration, 32 lowercase hex digits. A
+             *     viewer names it beside its author's label. Absent for every other post,
+             *     and while not everyone reads the page of the organisation.
+             */
+            paid_by?: string | null;
             /** @description The post envelope, in base64url without padding. */
             post: string;
             /** @description The post id, 66 lowercase hex digits. */
@@ -12830,6 +12962,7 @@ export interface components {
          */
         Statement: {
             account_closed?: components["schemas"]["Closing"] | null;
+            area?: components["schemas"]["AreaView"] | null;
             /**
              * @description Whether automated means decided, or found the content. Always
              *     false: a person or an authority named it and a person decided.
@@ -13233,6 +13366,13 @@ export interface components {
              *     says nothing about either.
              */
             mention?: string;
+            /**
+             * @description Hub data, outside every signature: the id of the organisation that paid
+             *     for the story as a part of a collaboration, 32 lowercase hex digits. A
+             *     viewer names it beside its author's label. Absent for every other story,
+             *     and while not everyone reads the page of the organisation.
+             */
+            paid_by?: string;
             /**
              * @description The project the story is in, 32 lowercase hex digits. Absent for one on
              *     its account's page.
@@ -20610,7 +20750,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; `marked_as_ad` names another rule than `unlabelled_ad`, or a post or story that is gone, withheld or ended, or has the mark or its author's label, or another content, or an order names it; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `messages` is sent on anything but a warning, or a warning names none or one that the case does not hold; a case of messages is decided with `removed`, or another with `warned`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
+            /** @description `invalid_decision`: a member breaks a rule; `pointer` names it. The explanation is empty, too long or holds control characters; `topic_removed` names no topic, or one that the post does not have, or an order of an authority names the post; `area_removed` the same of a place; `marked_as_ad` names another rule than `unlabelled_ad`, or a post or story that is gone, withheld or ended, or has the mark or its author's label, or another content, or an order names it; a removal lacks its ground, or its law or rule, or names the other one; no action names a ground, law or rule, or an order of an authority names the content and `not_followed` says no reason, or it says one and none does; the decision names `known_images` and a removal does not say `matched`, or says it is true for the guideline, or `matched` is sent on anything else; an order names the content and a removal is for the guideline or, where it is one against terrorist content, does not say `terrorist` or says `delist_media`; `messages` is sent on anything but a warning, or a warning names none or one that the case does not hold; a case of messages is decided with `removed`, or another with `warned`; `delist_media` is true on anything but a removal of illegal content, or on a comment's, a profile's or an organisation's case; `suspend_until` is sent on anything but a removal, is not 1 to 184 days from now, or the author's account is gone, or the case is about an organisation; `close_account` is sent on anything but a removal, as `grave` on a removal for the guideline, beside `suspend_until`, or the author's account is gone, or the case is about an organisation. `unfounded` is sent on anything but no action, names a report that is not one of this case with an account and outside the urgent categories, or a measure that its `reporter_record` does not offer. An appeal case takes `appeal_upheld` or `appeal_rejected`, not a report's outcomes, and the reverse. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -25942,6 +26082,35 @@ export interface operations {
             };
         };
     };
+    list_areas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every place. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["Areas"];
+                };
+            };
+            /** @description `malformed`: the request has a query. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_account_posts: {
         parameters: {
             query?: {
@@ -25990,6 +26159,66 @@ export interface operations {
                 };
             };
             /** @description `hub_key_unusable`: the directory cannot serve with its current configuration or key. A post read returns 503 `hub_key_unusable` if a publication record's media key is missing, revoked or outside its certificate window. The hub stops serving with that key at the latest certificate's `valid_until`. Verifiers allow a further 300 seconds of clock skew. `busy`: the directory reached its work limit or post eligibility changed during all three read attempts. Retry after the number of seconds in `Retry-After`. A database failure can also return 503. */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before asking again. Sent with `busy` only. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_area_posts: {
+        parameters: {
+            query?: {
+                /** @description The `next_cursor` of the page before. Without it, the first page. */
+                cursor?: string;
+                /** @description How many posts a page holds at most: 1 to 50, by default 20. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The id of a place of `GET /posts/areas`. */
+                area: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the posts about the place, newest first. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["PostPage"];
+                };
+            };
+            /** @description `malformed`: the list has no such place, or the query has another parameter, or one twice. `invalid_cursor`: the cursor is malformed or belongs to another list. `invalid_limit`: the limit is not a whole number from 1 to 50. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Internal error. */
+            500: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`. */
             503: {
                 headers: {
                     /** @description Seconds to wait before asking again. Sent with `busy` only. */
@@ -27249,6 +27478,80 @@ export interface operations {
             };
             /** @description `post_not_found`: no post of the caller, or of the organisation, has this id. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
             404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`: the hub deleted the caller's account. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than any body this module reads. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_post_area: {
+        parameters: {
+            query?: {
+                /** @description The id of the organisation whose post it is, 32 lowercase hex digits. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The post id, 66 lowercase hex digits. */
+                post_id: string;
+            };
+            cookie?: never;
+        };
+        /** @description The place the post is about. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostArea"];
+            };
+        };
+        responses: {
+            /** @description The post is about this place, or about none. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`: the path, the query or the body does not parse, or the list has no such place. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_suspended`: a suspended person only takes the place off a post of their own. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `post_not_found`: no post of the caller, or of the organisation, has this id, or a moderator removed it. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `area_removed`: a moderator took this place off the post, and the decision stands. Any other place, or none, is taken. */
+            409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

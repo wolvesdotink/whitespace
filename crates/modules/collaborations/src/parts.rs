@@ -3,13 +3,15 @@
 use std::collections::HashMap;
 
 use sqlx::PgConnection;
-use ws_core::{AppState, DraftStanding, ManifestReleased, PartStage, begin_write, hex, publish};
+use ws_core::{
+    AppState, DraftStanding, GoesLive, ManifestReleased, PartStage, begin_write, hex, publish,
+};
 use ws_protocol::story::SignedStory;
 use ws_protocol::terms::{PartKind, Side};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use crate::answers::Answer;
-use crate::drafts::{DAY, PartKey, keys, read_id, stamp};
+use crate::drafts::{DAY, PartKey, keys, part_of, read_id, stamp};
 use crate::error::Failure;
 use crate::prices;
 use crate::store::{Others, id, published};
@@ -112,13 +114,14 @@ pub(crate) async fn lock_story(
 /// [`ws_core::CollaborationDrafts::draft_goes_live`]. A post names the manifest
 /// from now on, so nobody releases it. The draft of a story stays, since the
 /// story ends, but not whom it mentions: the mentioned person can take their name
-/// out of the story, and only there.
+/// out of the story, and only there. The post or the story keeps who paid, since
+/// this record goes before it.
 pub(crate) async fn go_live(
     state: &AppState,
     conn: &mut PgConnection,
     draft: &ContentId,
     at: UnixTime,
-) -> Result<bool, Failure> {
+) -> Result<GoesLive, Failure> {
     let draft = draft.to_bytes();
     let (request, words, nth): ([u8; 16], [u8; 32], i16) = sqlx::query_as(
         "SELECT request, part, nth FROM collaborations.drafts WHERE content_id = $1",
@@ -131,7 +134,7 @@ pub(crate) async fn go_live(
         .await?
         .ok_or(Failure::Internal("a part goes live without terms"))?;
     if !prices::go_live(state, conn, &request, (&terms, key)).await? {
-        return Ok(false);
+        return Ok(GoesLive::NotPaid);
     }
     sqlx::query(
         "UPDATE collaborations.drafts SET live_at = $2,
@@ -145,7 +148,10 @@ pub(crate) async fn go_live(
     .bind(i16::from(PartKind::Story.code()))
     .execute(conn)
     .await?;
-    Ok(true)
+    let has_price = part_of(&terms, &key).is_some_and(|part| part.price.is_some());
+    let payment = terms.fields().payment.filter(|_| has_price);
+    let paid_by = payment.map(|payment| terms.account(payment.payer));
+    Ok(GoesLive::Live { paid_by })
 }
 
 /// For each part of `request` with a draft: whether the newest one is live, and

@@ -116,6 +116,9 @@ pub enum Code {
     /// `topic_removed`: a moderator took this topic off the post, and the
     /// decision stands.
     TopicRemoved,
+    /// `area_removed`: a moderator took this place off the post, and the
+    /// decision stands.
+    AreaRemoved,
     /// `collection_not_found`: the hub keeps no collection with this id.
     CollectionNotFound,
     /// `collection_changed`: the version is not the newest of the collection.
@@ -146,7 +149,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 48] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -183,6 +186,7 @@ impl Code {
         Self::PageNotFound,
         Self::PostNotFound,
         Self::TopicRemoved,
+        Self::AreaRemoved,
         Self::CollectionNotFound,
         Self::CollectionChanged,
         Self::CollectionEnded,
@@ -235,6 +239,7 @@ impl Code {
             Self::PageNotFound => "page_not_found",
             Self::PostNotFound => "post_not_found",
             Self::TopicRemoved => "topic_removed",
+            Self::AreaRemoved => "area_removed",
             Self::CollectionNotFound => "collection_not_found",
             Self::CollectionChanged => "collection_changed",
             Self::CollectionEnded => "collection_ended",
@@ -305,6 +310,7 @@ impl Code {
             | Self::DraftNotApproved
             | Self::TooManyHighlights
             | Self::TopicRemoved
+            | Self::AreaRemoved
             | Self::CollectionChanged
             | Self::CollectionEnded
             | Self::TooManyCollections

@@ -1,12 +1,10 @@
 import { Panel } from "@whitespace/ui";
-import { useEffect, useRef } from "react";
 import { useIntl } from "react-intl";
-import { type FocusTarget, refocus } from "../components/focus";
-import { ChangeNotice, useChange } from "../members/useChange";
+import { ChangeNotice } from "../members/useChange";
 import type { AccountApi } from "../session/controller";
-import { storesFor } from "../state/accountStores";
 import { TopicChoice } from "./TopicChoice";
 import { TOPIC_NAMES, type Topic } from "./topics";
+import { useAbout } from "./useAbout";
 
 /**
  * What a post's author has under it, or an editor or above under one by
@@ -32,25 +30,13 @@ export function PostTopic({
   onFailed: () => void;
 }) {
   const intl = useIntl();
-  const { announcer } = storesFor(api);
-  const change = useChange(onFailed);
-  const button = useRef<FocusTarget | null>(null);
-  const asked = useRef(false);
-  // The button is away while the hub is asked, and the browser drops its focus.
-  useEffect(() => {
-    if (!change.busy && asked.current) refocus(button.current);
-  }, [change.busy]);
-  const choose = (next: Topic | null) => {
-    if (next === topic) return;
-    asked.current = true;
-    void change.run(
-      () => api.setTopic(post, next, organisation),
-      () => {
-        onChanged(next);
-        announcer.say("topic.changed");
-      },
-    );
-  };
+  const { change, choose, buttonRef } = useAbout<Topic | null>({
+    api,
+    send: (next) => api.setTopic(post, next, organisation),
+    changed: "topic.changed",
+    onChanged,
+    onFailed,
+  });
   return (
     <Panel testID="post-topic">
       <TopicChoice
@@ -63,10 +49,11 @@ export function PostTopic({
             : intl.formatMessage({ id: topic === null ? "topic.unset" : "topic.yours" })
         }
         editable={!change.busy}
-        onChoose={choose}
-        buttonRef={(view) => {
-          button.current = view;
+        onChoose={(next) => {
+          // A lost answer can have set one that this screen does not know.
+          if (next === null || next !== topic) choose(next);
         }}
+        buttonRef={buttonRef}
       />
       <ChangeNotice change={change} />
     </Panel>

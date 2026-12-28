@@ -159,7 +159,7 @@ async fn listed(
                 d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.closed,
                 d.counted_removals, d.fields, d.messages, d.withheld_fields, d.suspension_ended_at,
                 d.suspension_end_reasons, d.suspension_end_staff, d.terrorist, d.not_followed,
-                d.matched, d.untold, d.topic,
+                d.matched, d.untold, d.topic, d.area,
                 (SELECT coalesce(d.told_at, d.decided_at) + $7 FROM moderation.preserved p
                  WHERE p.case_id = d.case_id
                    AND coalesce(d.told_at, d.decided_at) + $7 > extract(epoch FROM now()))
@@ -168,7 +168,8 @@ async fn listed(
          WHERE (c.author = $1 OR c.organisation = ANY($5) OR c.project = ANY($5))
            AND NOT d.untold
            AND (d.withheld OR d.suspended_until IS NOT NULL OR d.closed IS NOT NULL
-                OR d.fields <> '{}' OR d.topic IS NOT NULL OR d.terrorist
+                OR d.fields <> '{}' OR d.topic IS NOT NULL OR d.area IS NOT NULL
+                OR d.terrorist
                 OR d.outcome IN ('warned', 'marked_as_ad')
                 OR c.started_by = 'appeal')
            AND ($2::bigint IS NULL OR (d.decided_at, d.case_id) < ($2, $3))
@@ -350,6 +351,8 @@ pub(crate) enum Verdict {
     Removed(Ground),
     /// The post stays and lost its topic, on this ground.
     TopicRemoved(Ground),
+    /// The post stays and is no longer about its place, on this ground.
+    AreaRemoved(Ground),
     /// The post or story stays, marked as an advertisement, on this ground.
     MarkedAsAd(Ground),
     /// The moderator warned the author of the messages, on this ground.
@@ -367,6 +370,7 @@ impl Verdict {
             (Some(Outcome::NoAction), None) => Ok(Self::NoAction),
             (Some(Outcome::Removed), Some(ground)) => Ok(Self::Removed(ground)),
             (Some(Outcome::TopicRemoved), Some(ground)) => Ok(Self::TopicRemoved(ground)),
+            (Some(Outcome::AreaRemoved), Some(ground)) => Ok(Self::AreaRemoved(ground)),
             (Some(Outcome::MarkedAsAd), Some(ground)) => Ok(Self::MarkedAsAd(ground)),
             (Some(Outcome::Warned), Some(ground)) => Ok(Self::Warned(ground)),
             _ => Err(inconsistent()),

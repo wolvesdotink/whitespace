@@ -5,7 +5,7 @@ use sqlx::PgPool;
 use ws_core::{HubDirectory, KeyDirectory, ManifestRecords, plain_text, words_tsquery};
 use ws_protocol::post::{Block, Post, SignedPost};
 
-use super::{Audience, DbRow, Page, Row, begin_read, page_of, row, servable};
+use super::{Audience, Page, Row, begin_read, page_of, row, servable};
 use crate::error::Failure;
 use crate::ordering::Rule;
 use crate::text;
@@ -93,7 +93,7 @@ pub(crate) async fn index(pool: &PgPool) -> Result<(), Failure> {
 pub(crate) type Place = (u64, u64);
 
 /// The query of one batch: the posts that match the tsquery `$1` after the
-/// place `$2` and `$3`, at most `$4`, as the columns of a [`DbRow`].
+/// place `$2` and `$3`, at most `$4`, as the columns that [`row`] reads.
 ///
 /// `near` looks among `ahead`, the next 1000 posts of the order, which fills
 /// a page of a common word. If it does not and more posts follow, the index of
@@ -123,7 +123,7 @@ macro_rules! search_sql {
             " LIMIT $4)
              SELECT post_id, account, received_at, published_at, seq, envelope,
                     signer_key_id, record, manifest_id, organisation, project, on_timeline,
-                    highlight, author_left, topic, marked_as_ad
+                    highlight, author_left, topic, area, marked_as_ad
              FROM posts.posts JOIN (
                  SELECT post_id FROM near
                  UNION
@@ -195,7 +195,7 @@ pub(crate) async fn search_page(
     }
     loop {
         // Not a prepared statement: Postgres plans each search for its words.
-        let selected: Vec<DbRow> = sqlx::query_as(sql)
+        let selected = sqlx::query(sql)
             .bind(&words)
             .bind(after.map(|(at, _)| at))
             .bind(after.map(|(_, seq)| seq))
@@ -206,10 +206,11 @@ pub(crate) async fn search_page(
         read += batch;
         let ended =
             i64::try_from(selected.len()).unwrap_or(i64::MAX) < batch || read >= MAX_MATCHES;
+        let selected: Vec<Row> = selected.iter().map(row).collect::<Result<_, _>>()?;
         if let Some(last) = selected.last() {
-            after = Some((last.3, last.4));
+            let at = text::time_to_db(last.published_at.as_secs())?;
+            after = Some((at, text::seq_to_db(last.seq)?));
         }
-        let selected = selected.into_iter().map(row).collect::<Result<_, _>>()?;
         let selected = audience.keep(&mut tx, selected).await?;
         rows.extend(servable(&mut tx, directory, hub, records, selected).await?);
         if rows.len() > take || ended {
@@ -219,7 +220,16 @@ pub(crate) async fn search_page(
     }
     let last = rows.get(take).and(rows.get(take.saturating_sub(1)));
     let last = last.map(|row| (row.published_at.as_secs(), row.seq));
-    let page = page_of(&mut tx, directory, hub, records, rows, take).await?;
+    let page = page_of(
+        &mut tx,
+        directory,
+        hub,
+        records,
+        &audience.pages,
+        rows,
+        take,
+    )
+    .await?;
     tx.commit().await?;
     Ok((page, last))
 }

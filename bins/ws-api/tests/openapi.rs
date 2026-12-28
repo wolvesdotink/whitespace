@@ -430,6 +430,21 @@ fn documents_the_posts_routes() {
             &["204", "400", "401", "404", "409", "410", "413", "429"][..],
         ),
         (
+            "/posts/{post_id}/area",
+            "put",
+            true,
+            &[
+                "204", "400", "401", "403", "404", "409", "410", "413", "429",
+            ][..],
+        ),
+        ("/posts/areas", "get", false, &["200", "400", "429"][..]),
+        (
+            "/posts/by-area/{area}",
+            "get",
+            false,
+            &["200", "400", "401", "429", "500", "503"][..],
+        ),
+        (
             "/posts/by-topic/{topic}",
             "get",
             false,
@@ -583,6 +598,9 @@ fn documents_the_posts_routes() {
         assert!(operation.is_object(), "{method} {path} is not documented");
         let security = if signed {
             serde_json::json!([{ws_core::SIGNATURE_SECURITY_SCHEME: []}])
+        } else if path == "/posts/areas" {
+            // Names of places alone: nothing that an account published.
+            serde_json::Value::Null
         } else {
             reading_pass()
         };

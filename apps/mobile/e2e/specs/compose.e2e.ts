@@ -432,3 +432,33 @@ test("a post written about a topic stands on the page of the topic until its aut
   await page.goto("/topic/music");
   await expect(page.getByText(text("topic.empty"))).toBeVisible();
 });
+
+test("a post written about a town stands among the posts about its country until its author takes the place off", async ({
+  page,
+}) => {
+  await signedInAccount(page);
+  await openComposer(page);
+  await page.getByRole("button", { name: text("area.change"), exact: true }).click();
+  await page.getByTestId("area-search").fill("leipz");
+  await page.getByRole("button", { name: "Leipzig, Germany", exact: true }).click();
+  const words = "The harbour at night.";
+  await writePost(page, words);
+  await page
+    .getByTestId("own-timeline")
+    .getByRole("link", { name: text("comments.open"), exact: true })
+    .click();
+  const place = page.getByRole("link", {
+    name: text("area.is", { place: "Leipzig" }),
+    exact: true,
+  });
+  await expect(place).toBeVisible();
+  await page.goto("/place/de");
+  const listed = page.getByTestId("area");
+  await expect(listed.getByText(words)).toBeVisible();
+  await listed.getByRole("link", { name: text("comments.open"), exact: true }).click();
+  await page.getByRole("button", { name: text("area.change"), exact: true }).click();
+  await page.getByRole("button", { name: text("area.none"), exact: true }).click();
+  await expect(place).toBeHidden();
+  await page.goto("/place/de");
+  await expect(page.getByText(text("area.empty"))).toBeVisible();
+});

@@ -14,13 +14,14 @@ import type {
   SavePending,
 } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
+import type { Area } from "../areas/areas";
 import { type ComposeProblem, type NamedPhoto, placeOf } from "../compose/refusals";
 import type { Speaker } from "../compose/voices";
 import type { FileBytes, PhotoPrep, PhotoRefusal, PickedPhoto } from "../photos/prepare";
 import { type ChosenPages, NO_PAGES, type PlacePage, placesOfNew } from "../places/pages";
 import type { PickedRecording, RecordingRefusal } from "../recordings/prepare";
 import type { AccountApi, CommentsFrom, ComposedPhoto } from "../session/controller";
-import { type PageKind, type Problem, problemOf } from "../session/problems";
+import { mayHaveArrived, type PageKind, type Problem, problemOf } from "../session/problems";
 import type { Topic } from "../topics/topics";
 import { KeptWords, type PageIds } from "./keptWords";
 import { type DraftRecording, RecordingFiles, recordingReady } from "./recording";
@@ -144,6 +145,19 @@ export type Publishing =
  */
 export type PendingKind = "none" | "unsigned" | "signed" | "abandoning" | "abandoning_signed";
 
+/**
+ * A post whose place, which goes in a request of its own after it, the hub did
+ * not confirm. `problem` is `null` while a request is under way.
+ */
+export type Unplaced = {
+  readonly post: string;
+  readonly organisation: string | null;
+  readonly area: Area;
+  readonly problem: Problem | null;
+  /** Whether the hub may have the place, since the answer to a request was lost. */
+  readonly isUnsure: boolean;
+};
+
 export type Draft = {
   readonly text: string;
   /**
@@ -164,6 +178,10 @@ export type Draft = {
   readonly commentsFrom: CommentsFrom;
   /** What the post is about, or `null` for no topic. The person chooses it anew for each post. */
   readonly topic: Topic | null;
+  /** The place it is about, or `null` for none. The person chooses it anew for each post. */
+  readonly area: Area | null;
+  /** The last post, until the hub confirmed its place or its author left it without one. */
+  readonly unplaced: Unplaced | null;
   /**
    * The organisation the post is by, or `null` for the person. They choose it
    * anew for each post. Such a post stands on its page, so `pages` are none.
@@ -244,6 +262,8 @@ const EMPTY: Omit<Draft, "pending"> = {
   unread: { organisation: null, project: null },
   commentsFrom: "everyone",
   topic: null,
+  area: null,
+  unplaced: null,
   voice: null,
   unreadVoice: null,
   photos: [],
@@ -321,7 +341,8 @@ export class DraftStore {
     this.#part = part;
     const words = kept.read("post");
     const { text, language, paidPartnership, pages: unread = EMPTY.unread } = words;
-    const { commentsFrom = EMPTY.commentsFrom, topic = null, voice: unreadVoice = null } = words;
+    const { commentsFrom = EMPTY.commentsFrom, topic = null, area = null } = words;
+    const { voice: unreadVoice = null } = words;
     this.#draft = {
       ...this.#draft,
       text,
@@ -330,6 +351,7 @@ export class DraftStore {
       unread,
       commentsFrom,
       topic,
+      area,
       unreadVoice,
     };
     this.#recording = new RecordingFiles({
@@ -367,7 +389,8 @@ export class DraftStore {
             ? "signed"
             : "unsigned";
     this.#draft = { ...next, pending };
-    const { text, language, paidPartnership, commentsFrom, topic, photos, publishing } = next;
+    const { text, language, paidPartnership, commentsFrom, topic, area, photos } = next;
+    const { publishing } = next;
     const pages = {
       organisation: next.pages.organisation?.id ?? next.unread.organisation,
       project: next.pages.project?.id ?? next.unread.project,
@@ -376,7 +399,7 @@ export class DraftStore {
     const settled = publishing.kind === "open" || publishing.kind === "published";
     const sent = settled ? null : signed ? "maybe" : "no";
     const voice = next.voice?.id ?? next.unreadVoice;
-    const words = { text, language, paidPartnership, pages, commentsFrom, topic, voice };
+    const words = { text, language, paidPartnership, pages, commentsFrom, topic, area, voice };
     this.#kept.keep("post", { ...words, photos: photos.length, sent });
     for (const listener of this.#listeners) listener();
   }
@@ -414,6 +437,10 @@ export class DraftStore {
 
   setTopic(topic: Topic | null): void {
     if (this.#open()) this.#edit({ topic });
+  }
+
+  setArea(area: Area | null): void {
+    if (this.#open()) this.#edit({ area });
   }
 
   setPage(kind: PageKind, page: PlacePage | null): void {
@@ -820,9 +847,9 @@ export class DraftStore {
   #after(result: PublishResult): boolean | Promise<boolean> {
     switch (result.kind) {
       case "published":
+        return this.#published(result.postId);
       case "submitted":
-        this.#published();
-        return true;
+        return this.#published(null);
       case "retry": {
         if (result.reason === "scan_pending") {
           const { publishing } = this.#draft;
@@ -893,22 +920,64 @@ export class DraftStore {
     this.#cancelTimer = null;
   }
 
-  /** Empties the draft and frees every copy, keeping the language the person chose for their own posts. */
+  /**
+   * Empties the draft and frees every copy, keeping the language the person
+   * chose for their own posts, and what is said of the place of the last one.
+   */
   #clear(): void {
     this.#pending.clear();
     this.#recording.drop();
     for (const key of this.#copies.keys()) this.#release(key);
     for (const key of this.#sources.keys()) this.#forget(key);
     this.#making.clear();
-    const { language, voice } = this.#draft;
-    this.#set({ ...EMPTY, language: voice === null ? language : undefined });
+    const { language, voice, unplaced } = this.#draft;
+    this.#set({ ...EMPTY, language: voice === null ? language : undefined, unplaced });
   }
 
-  #published(): void {
+  /** The hub took the post, or with `null` a draft of a part. Answers whether it also knows its place, if it has one. */
+  #published(post: string | null): Promise<boolean> {
+    const { area, voice } = this.#draft;
     if (this.#part === null) this.#clear();
     else this.#pending.clear();
     this.#publishing({ kind: "published" });
     this.#events.published();
+    if (post === null || area === null) return Promise.resolve(true);
+    const organisation = voice?.id ?? null;
+    return this.#place({ post, organisation, area, problem: null, isUnsure: false }, area.id);
+  }
+
+  /**
+   * Tells the hub the place of a post it took. The publication does not carry
+   * it: nothing signs a place, and a wrong one must not hold a post up. If the
+   * request fails, the composer says so. With `null` it takes the place off.
+   */
+  async #place(unplaced: Unplaced, area: string | null): Promise<boolean> {
+    this.#set({ ...this.#draft, unplaced });
+    const { post, organisation } = unplaced;
+    const answer = await this.#api.setArea(post, area, organisation ?? undefined);
+    if (this.#ended || this.#draft.unplaced !== unplaced) return answer.ok;
+    const problem = answer.ok ? null : answer.problem;
+    const isUnsure = unplaced.isUnsure || (problem !== null && mayHaveArrived(problem));
+    this.#set({ ...this.#draft, unplaced: problem && { ...unplaced, problem, isUnsure } });
+    return answer.ok;
+  }
+
+  /** Sends the place of the last post again, after a failure. */
+  placeAgain(): Promise<void> {
+    return this.#settle((area) => area.id);
+  }
+
+  /** Leaves the last post without a place. The hub hears of it if it may have the place. */
+  async leaveUnplaced(): Promise<void> {
+    if (this.#draft.unplaced?.isUnsure) return this.#settle(() => null);
+    this.#set({ ...this.#draft, unplaced: null });
+  }
+
+  async #settle(to: (area: Area) => string | null): Promise<void> {
+    const { unplaced } = this.#draft;
+    if (!unplaced?.problem || this.#ended) return;
+    const sent = await this.#place({ ...unplaced, problem: null }, to(unplaced.area));
+    if (sent) this.#events.say("area.changed");
   }
 
   /**
@@ -947,7 +1016,7 @@ export class DraftStore {
         this.#events.say(this.#part === null ? "compose.absent" : "collaborations.draft.absent");
         return;
       case "published":
-        this.#published();
+        await this.#published(answer.postId);
         return;
       case "in_flight":
         this.#publishing({

@@ -1,7 +1,7 @@
 //! The events of the moderation module that other modules consume.
 //!
 //! [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`], [`ProfileRemoved`],
-//! [`OrganisationRemoved`], [`ProjectRemoved`], [`RequestRemoved`], [`MessagesWarned`], [`PostTopicRemoved`], [`MarkedAsAd`],
+//! [`OrganisationRemoved`], [`ProjectRemoved`], [`RequestRemoved`], [`MessagesWarned`], [`PostTopicRemoved`], [`PostAreaRemoved`], [`MarkedAsAd`],
 //! [`AccountSuspended`], [`SuspensionEnded`], [`ReportDecided`] and [`ComplaintDecided`] live here, like [`PostDeleted`](crate::PostDeleted),
 //! so that the posts and notifications modules can subscribe to them without
 //! depending on the moderation module.
@@ -365,6 +365,36 @@ impl PostTopicRemoved {
 
 impl Event for PostTopicRemoved {
     const TOPIC: &'static str = "moderation.post_topic_removed";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
+/// `moderation.post_area_removed`: a moderator decided in the case `case_id`
+/// that a post of `account` is no longer about its place. The post itself stays.
+///
+/// The moderation module publishes it in the decision's transaction, unless the
+/// account is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostAreaRemoved {
+    /// The case id, as 32 lowercase hex digits.
+    pub case_id: String,
+    /// The post's account, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl PostAreaRemoved {
+    /// The case id, or `None` if the payload does not hold one.
+    pub fn case(&self) -> Option<[u8; 16]> {
+        crate::usage::parse_account(&self.case_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for PostAreaRemoved {
+    const TOPIC: &'static str = "moderation.post_area_removed";
 
     fn accounts(&self) -> Vec<AccountId> {
         crate::usage::parse_account(&self.account)

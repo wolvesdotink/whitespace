@@ -9,16 +9,18 @@
 //! a batch size, and nothing else. `since` never reaches the store: it only
 //! decides what the answer says about the posts of a page. So a refresh
 //! with `since=1` runs exactly the query of a first page, and the first
-//! page case below covers it.
+//! page case below covers it. A page of a place runs [`AREA_SQL`] with that
+//! place and those inside it.
 
 use serde_json::Value;
 // Every statement built here is made of the module's constant queries and
 // numbers the test chooses, so none needs a bind parameter.
 use sqlx::postgres::PgRow;
 use sqlx::{AssertSqlSafe, PgConnection, PgPool, Row};
+use ws_core::Area;
 
 use super::common::{START, Site};
-use crate::store::{PAGE_SQL, begin_page};
+use crate::store::{AREA_SQL, PAGE_SQL, begin_page};
 
 /// The hub's table, filled with `posts` posts of the first `active`
 /// accounts, one account after the other in turn, numbered and timed in
@@ -92,16 +94,28 @@ struct Batch {
     rows: u32,
 }
 
+/// A statement with the types and the values of its parameters.
+struct Statement {
+    sql: &'static str,
+    types: &'static str,
+    arguments: String,
+}
+
 impl Batch {
-    fn arguments(&self) -> String {
-        format!(
+    fn page(&self) -> Statement {
+        let arguments = format!(
             "{}, {}, {}, {}, {}",
             ids(self.followed, PERSON),
             self.below,
             self.rows,
             ids(self.pages, ORGANISATION),
             ids(self.pages, PROJECT),
-        )
+        );
+        Statement {
+            sql: PAGE_SQL,
+            types: "bytea[], bigint, bigint, bytea[], bytea[]",
+            arguments,
+        }
     }
 
     /// The most rows the batch may read: one batch per followed account and
@@ -114,25 +128,27 @@ impl Batch {
 /// A first page, without a cursor.
 const TOP: u64 = i64::MAX.unsigned_abs();
 
-/// The rows of `EXPLAIN (ANALYZE, BUFFERS)` of `sql` run with `batch`,
+/// The rows of `EXPLAIN (ANALYZE, BUFFERS)` of the `statement`,
 /// in `format`, with the plan cache mode `mode`, in a transaction that
 /// the store's `begin_page` opens, as for every list page.
-async fn explain(pool: &PgPool, sql: &str, batch: &Batch, mode: &str, format: &str) -> Vec<PgRow> {
+async fn explain(pool: &PgPool, statement: &Statement, mode: &str, format: &str) -> Vec<PgRow> {
+    let Statement {
+        sql,
+        types,
+        arguments,
+    } = statement;
     let mut tx = begin_page(pool)
         .await
         .unwrap_or_else(|err| panic!("{err:?}"));
     let conn: &mut PgConnection = &mut tx;
     sqlx::raw_sql(AssertSqlSafe(format!(
         "SET LOCAL plan_cache_mode = {mode};
-         PREPARE page (bytea[], bigint, bigint, bytea[], bytea[]) AS {sql}"
+         PREPARE page ({types}) AS {sql}"
     )))
     .execute(&mut *conn)
     .await
     .unwrap_or_else(|err| panic!("{err}"));
-    let query = format!(
-        "EXPLAIN (ANALYZE, BUFFERS, FORMAT {format}) EXECUTE page({})",
-        batch.arguments()
-    );
+    let query = format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT {format}) EXECUTE page({arguments})");
     let rows = sqlx::query(AssertSqlSafe(query))
         .persistent(false)
         .fetch_all(&mut *conn)
@@ -184,8 +200,8 @@ fn collect(node: &Value, reads: &mut Reads) {
     }
 }
 
-async fn reads(pool: &PgPool, sql: &str, batch: &Batch, mode: &str) -> Reads {
-    let rows = explain(pool, sql, batch, mode, "JSON").await;
+async fn reads(pool: &PgPool, statement: &Statement, mode: &str) -> Reads {
+    let rows = explain(pool, statement, mode, "JSON").await;
     let plan: Value = rows
         .first()
         .map(|row| row.get(0))
@@ -201,7 +217,7 @@ const MODES: [&str; 2] = ["force_custom_plan", "force_generic_plan"];
 /// only, and at most one batch per followed account and page, under both plans.
 async fn assert_bounded(pool: &PgPool, name: &str, batch: &Batch) {
     for mode in MODES {
-        let reads = reads(pool, PAGE_SQL, batch, mode).await;
+        let reads = reads(pool, &batch.page(), mode).await;
         assert!(reads.other_scans.is_empty(), "{name}, {mode}: {reads:?}");
         assert_eq!(
             reads.indexes,
@@ -266,4 +282,38 @@ async fn a_feed_page_reads_at_most_a_batch_per_followed_account_and_page(pool: P
         rows: 21,
     };
     assert_bounded(&pool, "off the timeline", &batch).await;
+}
+
+/// Germany, the country with the most places in the list, with a post in two
+/// about one of them and the others about France.
+#[sqlx::test(migrations = false)]
+async fn a_page_of_a_country_reads_at_most_a_batch_for_each_place_inside_it(pool: PgPool) {
+    Site::start(pool.clone()).await;
+    let total = 40_000;
+    fill(&pool, 400, total).await;
+    let germany = Area::from_id("de").unwrap_or_else(|| panic!("no Germany"));
+    let places: Vec<&str> = germany.with_all_inside().map(Area::id).collect();
+    let places_sql = format!("'{{{}}}'", places.join(","));
+    let count = places.len();
+    let about = format!(
+        "UPDATE posts.posts SET area = CASE WHEN seq % 2 = 0
+             THEN ({places_sql}::text[])[1 + seq / 2 % {count}] ELSE 'fr' END;
+         ANALYZE posts.posts"
+    );
+    let about = sqlx::raw_sql(AssertSqlSafe(about)).execute(&pool).await;
+    about.unwrap_or_else(|err| panic!("{err}"));
+    for (below, rows) in [(TOP, 21), (total / 2, 21), (1, 21), (TOP, 1024)] {
+        let statement = Statement {
+            sql: AREA_SQL,
+            types: "text[], bigint, bigint",
+            arguments: format!("{places_sql}, {below}, {rows}"),
+        };
+        for mode in MODES {
+            let reads = reads(&pool, &statement, mode).await;
+            assert!(reads.other_scans.is_empty(), "{below}, {mode}: {reads:?}");
+            assert_eq!(reads.indexes, ["posts_by_area_seq"], "{below}, {mode}");
+            let bound = f64::from(rows) * f64::from(u32::try_from(count).unwrap_or(0));
+            assert!(reads.rows <= bound, "{below}, {mode}: {reads:?}");
+        }
+    }
 }
