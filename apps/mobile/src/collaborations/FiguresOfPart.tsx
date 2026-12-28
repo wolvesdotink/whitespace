@@ -30,7 +30,7 @@ export function FiguresOfPart({
   shown: PartShown;
   /** What names the other side. */
   other: string;
-  /** Whether nobody can share anything any more: a moderator removed the request, or the other side is gone. */
+  /** Whether nobody can share anything any more: a moderator removed the request, the other side is gone, or only the hub says that the own side signed. */
   isOver: boolean;
   /** Reads the page again. */
   again: () => Promise<unknown>;

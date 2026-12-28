@@ -9213,6 +9213,79 @@ async fn the_money_of_a_part_goes_at_the_second_that_whoever_paid_reads(pool: Pg
     }
 }
 
+/// Of three live parts one is a story whose day is over, and of one the hub said
+/// before that it is gone. Nobody paid for the fourth.
+#[sqlx::test(migrations = false)]
+async fn whoever_paid_hears_that_a_live_part_went_with_its_author_and_can_object(pool: PgPool) {
+    let mut till = Till::start(pool.clone()).await;
+    let work = Work::start(&mut till).await;
+    for signature in work.version(&till, 2, &["A", "B", "C", "D"]).await {
+        worked(&till.site.setup.send(signature).await);
+    }
+    let (site, org) = (&till.site, &till.org);
+    let (setup, person, owner) = (&site.setup, &site.reporter, &site.owner);
+    let (mut charges, mut posts) = (Vec::new(), Vec::new());
+    for index in 0..3 {
+        charges.push(work.pay(&till, 2, index).await);
+        let words = vec![Block::Text(TextBlock::new("At the harbour.").unwrap())];
+        let post = Post::new(person.account, setup.now(), None, words).unwrap();
+        let post = post.with_paid_partnership(true).sign(&person.key).unwrap();
+        let post_id = work.approve(&till, (2, index), post.as_bytes()).await;
+        let body = json!({"post": b64(post.as_bytes())}).to_string();
+        let live = put(setup, person, &(format!("/posts/{post_id}"), body)).await;
+        assert_eq!(live.status, StatusCode::CREATED, "{:?}", live.body);
+        posts.push(ContentId::of(post.as_bytes()).to_bytes().to_vec());
+    }
+    let live = work.part(&till, 0).await;
+    for (change, post) in [
+        ("kind = 2, live_at = live_at - 86400", &posts[1]),
+        ("gone_at = live_at + 1", &posts[2]),
+    ] {
+        let change = format!("UPDATE collaborations.drafts SET {change} WHERE content_id = $1");
+        let change = sqlx::query(sqlx::AssertSqlSafe(change)).bind(post);
+        assert_eq!(change.execute(&pool).await.unwrap().rows_affected(), 1);
+    }
+
+    site.delete_account(person).await;
+    site.run_outbox().await;
+    let gone = json!({"kind": "part_gone", "request": work.request}).to_string();
+    let heard = told(site, owner, &as_org(NOTIFICATIONS, org)).await;
+    assert!(heard.contains(&gone), "{heard:?}");
+    let part = work.part(&till, 0).await;
+    assert_eq!(part["drafts"], json!([]));
+    for same in ["money", "object_until"] {
+        assert_eq!(part[same], live[same], "{part}");
+    }
+    let told = "SELECT count(*) FROM ws_core.events WHERE payload ->> 'change' = 'part_gone'";
+    let told: i64 = sqlx::query_scalar(told).fetch_one(&pool).await.unwrap();
+    assert_eq!(told, 1);
+    let unpaid = json!({"request": work.request, "version": 2, "index": 3});
+    let refusal = tell(setup, owner, "POST", &till.of_org(PARTS), &unpaid).await;
+    refused(&refusal, 409, "cannot_receive");
+
+    let objection = json!({"part": part["key"], "text": "The post is gone."});
+    let objections = as_org(&format!("{}/objections", work.path), org);
+    worked(&tell(setup, owner, "POST", &objections, &objection).await);
+    let later = "UPDATE collaborations.objections SET objected_at = objected_at - 8 * 86400";
+    run(&pool, later).await;
+    let finance = member(site, "finance").await;
+    let staff = async |method, path: &str, body| {
+        let path = format!("/collaborations/objections{path}");
+        staff_call(setup, (&finance.0, &finance.1), method, &path, body).await
+    };
+    let open = staff("GET", "", None).await.1["objections"][0].clone();
+    let back = json!({"outcome": "returned", "reason": "Nobody can read it."});
+    let decision = format!("/{}/decision", text(&open["id"]));
+    let (status, refusal) = staff("POST", &decision, Some(back)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{refusal}");
+    till.work(9 * ONE_DAY).await;
+    assert_eq!(
+        work.money(&till).await,
+        ["returned", "released", "released", "not_paid"]
+    );
+    assert_eq!(till.given_back().await, charges[..1]);
+}
+
 /// The organisation objects to a live part and to the third draft of another. The
 /// reporter answers the first objection, and not the second. Staff who are there
 /// for money decide.

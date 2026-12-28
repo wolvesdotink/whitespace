@@ -1,4 +1,4 @@
-import { Text } from "@whitespace/ui";
+import { PillButton, Text } from "@whitespace/ui";
 import { useCallback } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -8,7 +8,9 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { BylineView } from "../page/Timeline";
 import { personByline } from "../people/PeopleList";
 import type { AccountApi } from "../session/controller";
-import type { Shown } from "./TermsScreen";
+import type { PartsShown } from "./parts";
+import { termsHref } from "./routes";
+import { type Shown, whoOf } from "./TermsScreen";
 
 /** Says for whom a page acts, so that nobody answers or signs for the wrong side. */
 export function ActsFor({ name }: { name: string }) {
@@ -43,6 +45,52 @@ export function WithOther({ shown: { own, other, removed } }: { shown: Shown }) 
         </View>
       )}
       {removed && <Text>{intl.formatMessage({ id: "collaborations.removed" })}</Text>}
+    </>
+  );
+}
+
+/**
+ * Says of each side whose signature of the terms only the hub still knows that
+ * it is so. If it is the reader's own organisation, it leads to the terms, for
+ * both sides to sign them again.
+ */
+export function SignersGone({
+  read: { shown, signersGone, isUnproven, partnership },
+  request,
+  organisation,
+}: {
+  read: PartsShown;
+  request: string;
+  organisation: string | null;
+}) {
+  const intl = useIntl();
+  const linkTo = useLinkTo();
+  const nameOf = whoOf(shown, intl, "collaborations.terms.nobody");
+  const own = isolate(shown.own ?? "");
+  return (
+    <>
+      {signersGone.map((side) => (
+        <Text key={side}>
+          {intl.formatMessage(
+            { id: "collaborations.parts.signerGone" },
+            { who: nameOf(side) ?? own },
+          )}
+        </Text>
+      ))}
+      {isUnproven && (
+        <>
+          <Text>
+            {intl.formatMessage(
+              { id: "collaborations.parts.signAgain" },
+              { organisation: own, isMonthly: partnership !== null },
+            )}
+          </Text>
+          <PillButton
+            label={intl.formatMessage({ id: "collaborations.parts.openTerms" })}
+            {...linkTo(termsHref(request, organisation))}
+          />
+        </>
+      )}
     </>
   );
 }

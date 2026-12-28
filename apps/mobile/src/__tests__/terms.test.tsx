@@ -243,6 +243,38 @@ it("shows a part whose price changed or is gone once, with both prices", async (
   expect(others).toHaveLength(0);
 });
 
+it("says of no newer version which one holds while nobody can check who signed that", async () => {
+  const signatures = { first: "gone", second: "verified" } as const;
+  const newer = version(2, { agreed: "Two lamps." });
+  await open(hub([newer, version(1, {}, { signatures })], { holds: 1 }));
+  expect(state()).toHaveTextContent(/Version 2/);
+  expect(changes()).toHaveTextContent(/What changed since version 1 is marked\./);
+  expect(state()).not.toHaveTextContent(/version 1 holds/i);
+  expect(
+    screen.getByRole("button", { name: "Show version 1, which holds by what Whitespace says" }),
+  ).toBeOnTheScreen();
+});
+
+const UNPROVEN = { signatures: { first: "verified", second: "gone" } } as const;
+
+it("does not say that older terms hold while newer ones run on the word of the hub", async () => {
+  const proven = version(1, {}, { signatures: BOTH });
+  await open(hub([version(2, { agreed: "Two lamps." }, UNPROVEN), proven], { holds: 1 }));
+  expect(state()).toHaveTextContent(/Version 2/);
+  expect(state()).not.toHaveTextContent(/holds/);
+  expect(screen.queryByRole("button", { name: /Show version 1/ })).toBeNull();
+});
+
+it("shows the terms that run on the word of the hub, and begins a new version with their words", async () => {
+  const runs = version(1, { title: "Old Name" }, UNPROVEN);
+  await open(hub([version(2), runs]));
+  await press("Show version 1, which holds by what Whitespace says");
+  expect(screen.getByTestId("terms-lines")).toHaveTextContent(/^TitleOld Name/);
+  await press(en["collaborations.write.new"]);
+  expect(await screen.findByDisplayValue("Old Name")).toBeOnTheScreen();
+  expect(screen.queryByTestId("terms-newer")).toBeNull();
+});
+
 it("marks what changed against the version that holds, not against the one before", async () => {
   const newest = version(4, {
     answerDays: 1,

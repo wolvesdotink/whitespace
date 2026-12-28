@@ -322,6 +322,9 @@ const COLLABORATION_MESSAGES = {
   // The app's own: see `shareFigures` in collaborations/api.ts.
   figures_not_reachable: "collaborations.error.figuresNotReachable",
   part_post_gone: "collaborations.error.partPostGone",
+  // The app's own: see `readParts` in collaborations/parts.ts.
+  signers_gone: "collaborations.error.signersGone",
+  terms_unproven: "collaborations.error.termsUnproven",
   story_mention_refused: "collaborations.error.mentionRefused",
   draft_changed: "collaborations.error.draftChanged",
   draft_used: "collaborations.error.draftUsed",
@@ -359,6 +362,8 @@ const COLLABORATION_MESSAGES = {
     | "draft_not_reachable"
     | "figures_not_reachable"
     | "part_post_gone"
+    | "signers_gone"
+    | "terms_unproven"
     | "part_over"
     | "part_done"
     | "part_money_away"

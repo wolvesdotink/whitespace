@@ -34,7 +34,7 @@ export function Said({
 function stateOf(
   intl: IntlShape,
   { answer_by, stated_at, decide_by = null }: PartObjection,
-  { by, who, payer }: { by: "you" | "other"; who: string; payer: string },
+  { by, who, payer, gone }: { by: "you" | "other"; who: string; payer: string; gone: boolean },
 ): string[] {
   if (decide_by === null)
     return [intl.formatMessage({ id: "collaborations.objection.undecided" }, { payer })];
@@ -43,7 +43,7 @@ function stateOf(
     { id: "collaborations.objection.decides" },
     { by, who, payer, date: dateOf(decide_by) },
   );
-  if (stated_at != null) return [decides];
+  if (stated_at != null || gone) return [decides];
   const id = isOver ? "collaborations.objection.noAnswer" : "collaborations.objection.answerBy";
   return [intl.formatMessage({ id }, { by, who, date: dateOf(answer_by) }), decides];
 }
@@ -57,6 +57,7 @@ export function ObjectionOfPart({
   shown,
   own,
   other,
+  gone,
   number,
   write,
 }: {
@@ -65,6 +66,8 @@ export function ObjectionOfPart({
   own: string | null;
   /** What names the other side. */
   other: string;
+  /** Whether the account of the other side is deleted, so that it answers nothing. */
+  gone: boolean;
   /** The number of the part, `null` for the only one. */
   number: number | null;
   /** Opens the form. */
@@ -139,7 +142,7 @@ export function ObjectionOfPart({
         />
       )}
       {decision === null ? (
-        stateOf(intl, objection, { by, who: other, payer }).map((words) => (
+        stateOf(intl, objection, { by, who: other, payer, gone }).map((words) => (
           <Text key={words}>{words}</Text>
         ))
       ) : (

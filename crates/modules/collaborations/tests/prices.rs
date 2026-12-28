@@ -231,6 +231,12 @@ async fn either_side_ends_a_partnership_and_a_new_version_begins_another(pool: P
         stands().await,
         [json!("waiting"), json!(false), Value::Null]
     );
+    // Nobody is left to pay.
+    set(PartStage::Done, NextMonth::Ended(START.cast_signed()));
+    assert_eq!(stands().await[1], json!(true));
+    TestStanding::delete(&pool, account(1)).await;
+    let payer = read(3).await;
+    assert_eq!(payer.assert_status(StatusCode::OK)["payable"], json!(false));
 }
 
 #[sqlx::test(migrations = false)]

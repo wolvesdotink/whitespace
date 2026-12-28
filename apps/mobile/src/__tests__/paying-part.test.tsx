@@ -74,6 +74,7 @@ function hub(
     drafts = [],
     removed = false,
     isGone = false,
+    signed = ["verified", "verified"],
     alike = 1,
     rounds = 2,
     stage = {},
@@ -87,6 +88,8 @@ function hub(
     removed?: boolean;
     /** Whether the account of who delivers is deleted. */
     isGone?: boolean;
+    /** How the signatures of the side that pays and of the other stand. */
+    signed?: readonly ["verified" | "gone", "verified" | "gone"];
     /** How many such parts the terms have. */
     alike?: number;
     /** How many rounds of changes the terms have. */
@@ -113,11 +116,15 @@ function hub(
         ...{ number, writtenBy: "first", writtenAt: 1_800_000_000, note: "" },
         terms: termsOf(number, price),
         bytes: new Uint8Array(),
-        signatures: { first: "verified", second: "verified" },
+        signatures: { first: signed[0], second: signed[1] },
         signers: { first: OWN, second },
       },
     ],
-    ...{ holds: number, project: "d".repeat(32), removed },
+    ...{
+      holds: signed[role === null ? 1 : 0] === "verified" ? number : null,
+      project: "d".repeat(32),
+      removed,
+    },
     organisations: { first: true, second: false },
   });
   const stand = (holds: number, money: PartMoney): PartsStand => {
@@ -624,6 +631,77 @@ it("lets an admin of the payer object once, after a question, to a live part tha
   );
   expect(memory.requests).toContain(sent);
   expect(screen.queryByRole("link", { name: OBJECT })).toBeNull();
+});
+
+it("lets the payer object to a live part whose author deleted the account", async () => {
+  daysBefore(2);
+  const signed = ["verified", "gone"] as const;
+  await openBoth(hub("paid", { isGone: true, signed, stage: { object_until: at(4) } }));
+  expect(
+    await screen.findByText(/other side” signed these terms\. .*is deleted/),
+  ).toBeOnTheScreen();
+  expect(await says()).toHaveTextContent(/holds the money until January 20, 2027/);
+  expect(await objects()).toHaveTextContent(/you can object until January 20, 2027/);
+  await follow(OBJECT);
+  await fireEvent.changeText(await screen.findByTestId("objection-text"), "It is gone.");
+  await press(en["collaborations.objection.send"]);
+  const question = screen.getByTestId("confirm-question");
+  expect(question).toHaveTextContent(/back\. Whoever decides at Whitespace reads it\./);
+  expect(question).toHaveTextContent(/nobody can answer you\. After 7 days Whitespace decides/);
+  await press(en["collaborations.objection.send"]);
+  await waitFor(() => expect(screen.queryByTestId("objection-text")).toBeNull());
+  expect(await objects()).toHaveTextContent(/It is gone\..*Whitespace holds the money and decides/);
+  expect(await objects()).not.toHaveTextContent(/can answer/);
+});
+
+it("lets nobody pay for a part of somebody who is gone", async () => {
+  await open(hub("not_paid", { isGone: true, signed: ["verified", "gone"] }));
+  expect(await says()).toHaveTextContent(en["collaborations.money.nobodyThere"]);
+  expect(screen.queryByRole("button", { name: PAY })).toBeNull();
+});
+
+it("goes on with a part after whoever signed for the payer deleted the account", async () => {
+  await open(hub("paid", { role: null, signed: ["gone", "verified"] }));
+  expect(await screen.findByText(/Studio North.* signed these terms/)).toBeOnTheScreen();
+  expect(screen.getByRole("link", { name: en["collaborations.parts.write"] })).toBeOnTheScreen();
+});
+
+describe("once whoever signed for the reader's organisation deleted the account", () => {
+  const signed = ["gone", "verified"] as const;
+
+  it("lets the payer object, and leads to the terms to sign them again", async () => {
+    daysBefore(2);
+    await openBoth(hub("paid", { signed, stage: { object_until: at(4) } }));
+    expect(await screen.findByText(/Until both sides sign the same terms again/)).toBeOnTheScreen();
+    expect(
+      screen.getByRole("link", { name: en["collaborations.parts.openTerms"] }),
+    ).toBeOnTheScreen();
+    await follow(OBJECT);
+    expect(await screen.findByTestId("objection-text")).toBeOnTheScreen();
+  });
+
+  it("lets nobody pay on the word of the hub", async () => {
+    await open(hub("not_paid", { signed }));
+    expect(await screen.findByText(/Until both sides sign the same terms again/)).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: PAY })).toBeNull();
+  });
+});
+
+it("still says until when to answer an objection of an organisation whose signer is gone", async () => {
+  daysBefore(0);
+  await open(hub("objected", { role: null, signed: ["gone", "verified"], stage: { objection } }));
+  expect(await objects()).toHaveTextContent(/You can answer until/);
+});
+
+it("leads to the operator once nobody who signed is left", async () => {
+  const { api, organisation } = hub("paid", { isGone: true, signed: ["gone", "gone"] });
+  await renderScreens(api, {
+    index: () => <PartsScreen {...{ api, organisation }} request={REQUEST} />,
+    "legal-texts/[document]": () => <Text>the contact points</Text>,
+  });
+  expect(await screen.findByText(en["collaborations.error.signersGone"])).toBeOnTheScreen();
+  await press(en["legal.contact"]);
+  expect(screen).toHavePathname("/legal-texts/contact");
 });
 
 it("does not take a live part for a draft once the hub hides its drafts", async () => {

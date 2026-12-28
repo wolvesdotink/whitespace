@@ -1,4 +1,11 @@
-import type { CollaborationTerms, TermsPart, VerifiedFigures } from "@whitespace/crypto";
+import type {
+  CollaborationTerms,
+  TermsPart,
+  TermsRead,
+  TermsSide,
+  TermsVersion,
+  VerifiedFigures,
+} from "@whitespace/crypto";
 import type { AccountApi, Outcome } from "../session/controller";
 import type { PartDraft, PartMoney, Partnership, PartnershipMonth, PartObjection } from "./api";
 import { readShown, type Shown } from "./TermsScreen";
@@ -56,6 +63,14 @@ export type PartsShown = {
   readonly shown: Shown;
   /** The version that holds, or `null` while none does. */
   readonly holds: number | null;
+  /**
+   * Whether only the hub says that the reader's own organisation signed that
+   * version, because the account that signed is deleted. The hub could make that
+   * up, so nothing here gives anything away until somebody signs again.
+   */
+  readonly isUnproven: boolean;
+  /** The sides whose signature of them nobody can check, because the account that signed is deleted. */
+  readonly signersGone: readonly TermsSide[];
   /** Whether the hub is open for paid work. */
   readonly isOpen: boolean;
   /** In how many days a draft is answered. */
@@ -65,6 +80,19 @@ export type PartsShown = {
   /** The partnership whose terms hold, or `null` if they are of parts. */
   readonly partnership: PartnershipShown | null;
 };
+
+const SIDES = ["first", "second"] as const;
+const otherOf = (side: TermsSide) => (side === "first" ? "second" : "first");
+
+/** The version that stands on the hub's word for the reader's own organisation, if it is newer than what holds. */
+export function unprovenOf({ holds, side, versions }: TermsRead): number | null {
+  const isIt = ({ number, signatures }: TermsVersion) =>
+    number > (holds ?? 0) &&
+    signatures[side] === "gone" &&
+    signatures[otherOf(side)] === "verified";
+  const numbers = versions.filter(isIt).map(({ number }) => number);
+  return numbers.length === 0 ? null : Math.max(...numbers);
+}
 
 /**
  * The parts of the version that holds, as this device verified it, with where
@@ -83,8 +111,13 @@ export async function readParts(
     ]);
     if (!read.ok) return read;
     if (!stand.ok) return stand;
-    const { holds, side, versions } = read.value;
-    const terms = versions.find(({ number }) => number === holds)?.terms ?? null;
+    const { side, versions } = read.value;
+    const unproven = unprovenOf(read.value);
+    const holds = unproven ?? read.value.holds;
+    const { signatures, terms = null } = versions.find(({ number }) => number === holds) ?? {};
+    const agreed = versions.find(({ number }) => number === stand.value.holds);
+    if (agreed?.signatures.first === "gone" && agreed.signatures.second === "gone")
+      return { ok: false, problem: { kind: "collaboration", code: "signers_gone" } };
     if ((stand.value.holds ?? null) !== holds) continue;
     const { verifyFigures } = api.collaborations;
     let partnership: PartnershipShown | null = null;
@@ -134,6 +167,8 @@ export async function readParts(
       value: {
         shown: read.value,
         holds,
+        isUnproven: unproven !== null,
+        signersGone: SIDES.filter((of) => signatures?.[of] === "gone"),
         isOpen: stand.value.paid_work_open,
         answerDays: terms?.answerDays ?? 0,
         parts,
@@ -154,6 +189,23 @@ const monthOf = (month: PartnershipMonth, isPayer: boolean): MonthShown => ({
   rounds: 0,
   drafts: [],
 });
+
+/**
+ * Whether the other side is a person whose account is deleted. Whoever signed
+ * for an organisation can go without it.
+ */
+export function isOtherDeleted({ shown: { side, organisations }, signersGone }: PartsShown) {
+  const other = otherOf(side);
+  return signersGone.includes(other) && !organisations[other];
+}
+
+/** Whether somebody is there whom the reader can pay by terms that their side really signed. */
+export const canBePaid = (read: PartsShown) =>
+  !read.isUnproven && !isOtherDeleted(read) && isThere(read.shown);
+
+/** Whether the other side has a name. The hub hides the drafts of an account that is gone. */
+export const isThere = ({ other }: Shown) =>
+  other !== null && (other.page?.name != null || other.byline.kind === "profile");
 
 /** Whether `month` is over. The hub knows its end a few minutes after the payment. */
 export const isMonthOver = ({ ends_at }: PartnershipMonth) =>

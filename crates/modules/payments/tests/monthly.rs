@@ -509,6 +509,57 @@ async fn nobody_is_charged_for_whom_the_money_cannot_reach(pool: PgPool) {
     }
 }
 
+/// The hub asked for the next month already, which the provider charges all the same.
+#[sqlx::test(migrations = false)]
+async fn what_a_closed_account_gives_each_month_ends_with_the_closing(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let pool = &hub.site.pool;
+    let given = hub.begin(1, &gift(1), 0).await;
+    let others = hub.begin(3, &gift(3), 0).await;
+    hub.at(0);
+    let page = session(&hub.give(1, &gift(2)).await);
+    hub.work(MONTH - DAY).await;
+    let decided = async || {
+        let account = hex(&[1; 16]);
+        let (case_id, closed) = (account.clone(), true);
+        let mut tx = pool.begin().await.unwrap();
+        let event = ws_core::AccountSuspended {
+            case_id,
+            account,
+            closed,
+        };
+        ws_core::publish(&mut tx, &event).await.unwrap();
+        tx.commit().await.unwrap();
+        hub.site.run_outbox().await;
+    };
+    // A decision that is over by the time the hub hears of it ends nothing.
+    decided().await;
+    assert_eq!(hub.told(1).await, [""; 0]);
+
+    TestStanding::close(pool, account(1)).await;
+    decided().await;
+    hub.at(MONTH);
+    let late = hub.charge(&given);
+    hub.work(MONTH).await;
+    hub.work(MONTH + 9 * DAY).await;
+    assert_eq!(hub.state(&given).await, SubscriptionState::Ended);
+    assert_eq!(hub.refunded().await, [late]);
+    let read = hub.provider.read_checkout(&page).await.unwrap();
+    assert_eq!(read.state, CheckoutState::Expired);
+    // Of the page that nobody paid on there is nothing to tell.
+    assert_eq!(hub.told(1).await, ["ended"]);
+    assert_eq!(hub.state(&others).await, SubscriptionState::Active);
+
+    TestStanding::reopen(pool).await;
+    hub.work(MONTH + 10 * DAY).await;
+    let now = hub.view(1).await;
+    assert_eq!(
+        (&now["state"], &now["end_reason"]),
+        (&json!("ended"), &json!("not_renewed"))
+    );
+    assert_eq!(hub.state(&given).await, SubscriptionState::Ended);
+}
+
 #[sqlx::test(migrations = false)]
 async fn a_month_that_fails_is_told_to_its_giver_alone(pool: PgPool) {
     let hub = Hub::start(pool).await;

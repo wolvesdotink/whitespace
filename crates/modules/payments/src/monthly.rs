@@ -373,6 +373,31 @@ async fn end(conn: &mut PgConnection, id: Uuid, why: EndReason, now: i64) -> Res
     Ok(end.execute(conn).await?.rows_affected() > 0)
 }
 
+/// Ends all that a closed account gives each month and tells its owner, who reads
+/// it once they can. Before a session is paid nothing is there to tell of.
+/// The caller locked the open sessions, as a deletion does before these rows.
+pub(crate) async fn end_given(
+    tx: &mut Transaction<'_, Postgres>,
+    giver: Uuid,
+    account: &AccountId,
+    now: i64,
+) -> Result<(), Error> {
+    let given: Vec<(Uuid, bool)> = sqlx::query_as(
+        "SELECT m.id, m.subscription_id IS NOT NULL FROM payments.monthly m \
+         JOIN payments.support s ON s.payment = m.id \
+         WHERE s.giver = $1 AND m.ended_at IS NULL ORDER BY m.id FOR UPDATE OF m",
+    )
+    .bind(giver)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (id, has_begun) in given {
+        if end(tx, id, EndReason::NotRenewed, now).await? && has_begun {
+            tell_giver(tx, id, hex(account.as_bytes()), MonthlyChange::Ended).await?;
+        }
+    }
+    Ok(())
+}
+
 /// Lets the worker look soon at the support of a subscription or of a session.
 pub(crate) async fn look_soon(pool: &PgPool, object: &str) -> Result<(), sqlx::Error> {
     let soon = "UPDATE payments.monthly m SET next_try = 0 FROM payments.months s \
@@ -658,7 +683,16 @@ async fn tell(
     let Some(giver) = monthly.giver.clone() else {
         return Ok(());
     };
-    let support = hex(monthly.id.as_bytes());
+    tell_giver(tx, monthly.id, giver, change).await
+}
+
+async fn tell_giver(
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+    giver: String,
+    change: MonthlyChange,
+) -> Result<(), Error> {
+    let support = hex(id.as_bytes());
     let changed = MonthlySupportChanged {
         support,
         giver,

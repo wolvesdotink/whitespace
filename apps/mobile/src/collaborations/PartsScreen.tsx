@@ -1,24 +1,26 @@
 import { Panel, PillButton, Text } from "@whitespace/ui";
+import { useRouter } from "expo-router";
 import { type ReactNode, useCallback } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { legalHref } from "../legal/routes";
 import { useRead, useReadOnReturn } from "../money/useRead";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import { dateOf } from "../statements/sentences";
-import { WithOther } from "./ActsFor";
+import { SignersGone, WithOther } from "./ActsFor";
 import type { PartDraft } from "./api";
 import { FiguresOfPart } from "./FiguresOfPart";
 import { isPayable, MoneyOfPart } from "./MoneyOfPart";
 import { ObjectionOfPart } from "./ObjectionOfPart";
 import { PartnershipPage } from "./PartnershipPage";
 import { PayerSetUp } from "./PayerSetUp";
-import { isApproved, isLate, type PartShown, readParts } from "./parts";
+import { isApproved, isLate, isOtherDeleted, isThere, type PartShown, readParts } from "./parts";
 import { draftHref, newDraftHref, objectionHref, requestsPath } from "./routes";
-import { type Shown, whoOf } from "./TermsScreen";
+import { whoOf } from "./TermsScreen";
 import { PartWords, type Who } from "./TermsText";
 
 /**
@@ -40,6 +42,7 @@ export function PartsScreen({
   paidFor?: number | "month" | null;
 }) {
   const intl = useIntl();
+  const router = useRouter();
   const linkTo = useLinkTo();
   const leave = useLeave(requestsPath(organisation));
   const [answer, again] = useRead(
@@ -72,15 +75,23 @@ export function PartsScreen({
       {answer?.ok === false && (
         <ProblemNotice
           problem={answer.problem}
-          action={{
-            label: intl.formatMessage({ id: "common.tryAgain" }),
-            onPress: () => void again(),
-          }}
+          action={
+            answer.problem.kind === "collaboration" && answer.problem.code === "signers_gone"
+              ? {
+                  label: intl.formatMessage({ id: "legal.contact" }),
+                  onPress: () => router.push(legalHref("contact")),
+                }
+              : {
+                  label: intl.formatMessage({ id: "common.tryAgain" }),
+                  onPress: () => void again(),
+                }
+          }
         />
       )}
       {read !== null && (
         <>
           <WithOther shown={read.shown} />
+          <SignersGone {...{ read, request, organisation }} />
           {read.holds === null && (
             <Text>{intl.formatMessage({ id: "collaborations.terms.holdsNothing" })}</Text>
           )}
@@ -105,12 +116,13 @@ export function PartsScreen({
                   <FiguresOfPart
                     {...{ api, request, organisation, other, again }}
                     shown={part}
-                    isOver={read.shown.removed || !isThere(read.shown)}
+                    isOver={read.shown.removed || read.isUnproven || !isThere(read.shown)}
                   />
                 )}
-                {...(!read.shown.removed && {
-                  write: linkTo(newDraftHref(request, part.at, organisation)),
-                })}
+                {...(!read.shown.removed &&
+                  !read.isUnproven && {
+                    write: linkTo(newDraftHref(request, part.at, organisation)),
+                  })}
                 money={(other) => (
                   <MoneyOfPart
                     {...{ api, request, organisation, read, other, isHidden, again }}
@@ -123,6 +135,7 @@ export function PartsScreen({
                     shown={part}
                     own={read.shown.own}
                     other={other}
+                    gone={isOtherDeleted(read)}
                     number={read.parts.length > 1 ? part.at + 1 : null}
                     write={linkTo(objectionHref(request, part.key ?? "", organisation))}
                   />
@@ -135,10 +148,6 @@ export function PartsScreen({
     </ActionScreen>
   );
 }
-
-/** Whether the other side has a name. The hub hides the drafts of an account that is gone. */
-const isThere = ({ other }: Shown) =>
-  other !== null && (other.page?.name != null || other.byline.kind === "profile");
 
 function Part({
   shown,
@@ -159,7 +168,7 @@ function Part({
   isHidden: boolean;
   /** Opens the page of a draft. */
   read: (draft: string) => ReturnType<ReturnType<typeof useLinkTo>>;
-  /** Opens the form for a draft. */
+  /** Opens the form for a draft. Absent while nobody may submit or publish one. */
   write?: ReturnType<ReturnType<typeof useLinkTo>>;
   /** What the page says of its likes and views to whoever reads beside the other side of that name. */
   figures: (other: string) => ReactNode;
@@ -210,7 +219,7 @@ function Part({
           {stage !== "returned" && <DraftState {...{ draft, isOwn }} who={name} />}
           {figures(name)}
           <PillButton
-            {...(isOwn && !isStopped && isApproved(draft)
+            {...(isOwn && !isStopped && write !== undefined && isApproved(draft)
               ? {
                   variant: "primary",
                   label: intl.formatMessage({ id: "collaborations.parts.publish" }),

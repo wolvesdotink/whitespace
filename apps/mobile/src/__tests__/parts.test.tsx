@@ -55,12 +55,15 @@ function hub(
     drafts = [],
     removed = false,
     isGone = false,
+    isUnproven = false,
     images = new Map(),
   }: {
     rounds?: number;
     drafts?: readonly DraftRead[];
     removed?: boolean;
     isGone?: boolean;
+    /** Whether only the hub says that the own side signed. */
+    isUnproven?: boolean;
     images?: NonNullable<Parameters<typeof memoryApi>[0]>["images"];
   } = {},
 ) {
@@ -93,11 +96,11 @@ function hub(
         note: "",
         terms,
         bytes: new Uint8Array(),
-        signatures: { first: "verified", second: "verified" },
+        signatures: { first: "verified", second: isUnproven ? "gone" : "verified" },
         signers: { first: MIRA, second: OWN },
       },
     ],
-    holds: number,
+    holds: isUnproven ? null : number,
     project: "d".repeat(32),
     removed,
     organisations: { first: false, second: false },
@@ -279,11 +282,14 @@ it("shares the figures of an own post after a question, and only once", async ()
   expect(memory.requests.filter((one) => one === sent)).toHaveLength(2);
 });
 
-it.each([{ removed: true }, { isGone: true }])("offers no figures to share if %o", async (over) => {
-  await open(hub([[part("The loft at night."), [live]]], over));
-  expect(await screen.findByTestId("part-state")).toBeOnTheScreen();
-  expect(screen.queryByTestId("part-figures")).toBeNull();
-});
+it.each([{ removed: true }, { isGone: true }, { isUnproven: true }])(
+  "offers no figures to share if %o",
+  async (over) => {
+    await open(hub([[part("The loft at night."), [live]]], over));
+    expect(await screen.findByTestId("part-state")).toBeOnTheScreen();
+    expect(screen.queryByTestId("part-figures")).toBeNull();
+  },
+);
 
 it("reads the terms again when the hub answers for another version", async () => {
   const memory = hub([[part("The loft at night."), [waiting]]]);
@@ -494,6 +500,26 @@ it("sends what should change, and keeps the words after a lost answer", async ()
     expect(screen.getByTestId("part-state")).toHaveTextContent(/asked for changes.*Darker/),
   );
   expect(memory.requests).toContain(`POST ${DRAFT}/changes Darker, please.`);
+});
+
+it("offers to ask for changes, but no draft and no approval, while only the hub says that the own side signed", async () => {
+  const own = part("The loft at night.");
+  const options = { drafts: [shows], isUnproven: true };
+  const list = await open(hub([[own, []]], options));
+  expect(await screen.findByText(/Until both sides sign the same terms again/)).toBeOnTheScreen();
+  expect(screen.queryByRole("link", { name: en["collaborations.parts.write"] })).toBeNull();
+  await list.unmount();
+  const approved = await open(hub([[own, [{ ...waiting, answer: "approved" }]]], options));
+  expect(
+    await screen.findByRole("link", { name: en["collaborations.parts.read"] }),
+  ).toBeOnTheScreen();
+  expect(screen.queryByRole("link", { name: en["collaborations.parts.publish"] })).toBeNull();
+  await approved.unmount();
+  await openDraft(hub([[hers, [waiting]]], options));
+  expect(
+    await screen.findByRole("button", { name: en["collaborations.draft.askChanges"] }),
+  ).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["collaborations.draft.approve"] })).toBeNull();
 });
 
 it("offers the approval once every photo of a set is there, also one nobody turned to", async () => {

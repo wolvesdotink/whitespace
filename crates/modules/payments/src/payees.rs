@@ -243,10 +243,13 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                          WHERE state = 'held' AND payment_id IN ( \
                              SELECT id FROM payments.payments JOIN gone USING (payee) \
                              JOIN payments.parts ON payment = id AND live_at IS NULL)), \
-                     months AS (UPDATE payments.monthly SET next_try = 0 \
+                     monthly AS (SELECT id FROM payments.monthly \
                          WHERE ended_at IS NULL AND id IN ( \
                              SELECT monthly FROM payments.months JOIN gone ON giver = payee \
-                             UNION ALL SELECT id FROM payments.payments JOIN gone USING (payee))) \
+                             UNION ALL SELECT id FROM payments.payments JOIN gone USING (payee)) \
+                         ORDER BY id FOR UPDATE), \
+                     months AS (UPDATE payments.monthly m SET next_try = 0 FROM monthly \
+                         WHERE m.id = monthly.id) \
                      UPDATE payments.support s SET next_try = 0 FROM open \
                      WHERE s.payment = open.payment";
         let erase = sqlx::query(erase).bind(&account.as_bytes()[..]);
