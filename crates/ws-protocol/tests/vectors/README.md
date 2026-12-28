@@ -22,7 +22,7 @@
 
 `directory-v1.json` holds the test vectors for version 1 of the key directory: hub key certificates and the keyring, key standing answers, root key statements, root key changes and pinning, provider entries, and the signer standing that post verification resolves from them. Section 17 of [docs/protocol/directory.md](../../../../docs/protocol/directory.md) explains it.
 
-`messaging-v1.json` holds the test vectors for version 1 of the messaging protocol: the MLS key certificate, the plaintext of a text message, of a story reply and of an unknown type, and the commitment with the hub's tag. Section 16 of [docs/protocol/messaging.md](../../../../docs/protocol/messaging.md) says which are still missing. The test `tests/messaging_vectors.rs` checks it.
+`messaging-v1.json` holds the test vectors for version 1 of the messaging protocol: the MLS key certificate, the plaintext of each type of message, the commitment with the hub's tag, and the seal of an attachment. Section 16 of [docs/protocol/messaging.md](../../../../docs/protocol/messaging.md) explains it. The test `tests/messaging_vectors.rs` checks it.
 
 `messaging-backup-v1.json` holds the test vectors for the backup key of section 11.2 of the messaging protocol: the root key and the backup key that one phrase gives, and the statement that names the backup key. The test `tests/backup_key_vectors.rs` checks it.
 

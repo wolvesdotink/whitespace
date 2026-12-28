@@ -1242,17 +1242,16 @@ The plaintext format has its own version byte (section 9.1). The suite is fixed 
 | `commitment_mismatch` | A message whose franking commitment does not open |
 | `post_quantum_guard` | The post-quantum guard of section 5.4 failed |
 
-## 16. Test vectors to produce
+## 16. Test vectors
 
-`messaging-v1.json` holds the test vectors for the MLS key certificate (item 1 below), for the plaintext of a text message, of a story reply and of an unknown type (item 2), and for the commitment and the hub's tag with the check of a report (item 4). `messaging-backup-v1.json` and `messaging-backup-contents-v1.json` hold those of backups (items 5 and 6). The rest do not exist yet, the other message types among them. The following vectors are needed before version 1 is frozen:
+The vectors decide when this document and the reference implementation disagree. Four files hold them. The first three are in `crates/ws-protocol/tests/vectors/`:
 
-1. MLS key certificate: signing, parsing and verification, with the same structure as the identity vectors. Good and bad cases: wrong algorithm, wrong account, revoked device key, certificate whose issued at lies in the future (`not_yet_valid`).
-2. Plaintext format: encoding and decoding of each message type, including unknown types and extensions. A message with body length that lets the receiver skip the body and find the extensions.
-3. Attachment encryption: encrypt with known key and associated data `"whitespace/messaging/v1/attachment"`, compute content id, decrypt. The vector stores the sealed ciphertext, since `SymmetricKey::seal` takes no nonce outside tests.
-4. Franking: compute commitment with a known opening key, verify commitment, mismatched commitment, the hub's tag with a known franking key.
-5. Backup key: the root key and the backup key that one phrase gives, and the signing, parsing, verification and order of the statement (section 11.2). Done, in `messaging-backup-v1.json`: `phrases` holds the phrase, the seed, the root key, the 64-byte backup seed and the backup key, and `statements` the cases, each with `envelope`, `root_key` (by name), `account`, `now` and `held`: null, or the number and the phrase of the statement that the verifier holds.
-6. The index and the parts of a backup (sections 11.3 and 11.4): done, in `messaging-backup-contents-v1.json`, with the keys of `messaging-backup-v1.json` and `identity-v1.json` by name. `indexes` holds signed indexes, `sealed_indexes` sealed ones and the phrase to open them with, `part` a sealed part that the first of them names, and `part_plaintexts` what is in a part. Missing: an index with the extension for a replaced group.
-7. The MLS-level group tests from `crates/ws-mls/tests/` extended with credential verification, the leaf extension, and the post-quantum guard across the full flow.
+- `messaging-v1.json`: `envelopes` holds MLS key certificates (section 5.2). `messages` holds application data with its commitment (sections 9 and 12.2): a text, a reply to a message and to a story, an attachment, a name of a group, an unknown type, and extensions. `tags` holds the hub's tag and the check of a report (section 12.4). `attachments` holds a sealed file with its key, its content id and its size (section 10.1). `SymmetricKey::seal` takes no nonce, so the seal came from libsodium, under a fixed key and nonce.
+- `messaging-backup-v1.json`: `phrases` holds the phrase, the seed, the root key, the 64-byte backup seed and the backup key. `statements` holds the statements of section 11.2, each with `envelope`, `root_key` (by name), `account`, `now` and `held`: null, or the number and the phrase of the statement that the verifier holds.
+- `messaging-backup-contents-v1.json`: the index and the parts of a backup (sections 11.3 and 11.4), with the keys of `messaging-backup-v1.json` and `identity-v1.json` by name. `indexes` holds signed indexes, `sealed_indexes` sealed ones and the phrase to open them with, `part` a sealed part that the first of them names, and `part_plaintexts` what is in a part.
+- `passive-client-mlkem1024-mldsa87.json` in `crates/ws-mls/tests/vectors/`: a group in our suite as one member reads it, who joins by a welcome and follows five epochs with their messages. Each epoch has its `epoch_authenticator` (RFC 9420, section 8.7). The [README](../../crates/ws-mls/tests/vectors/README.md) beside it says how to check it without our code.
+
+There is no vector for the deletion (type 128, section 9.6). No code writes or reads one yet, and a device shows it as an unknown type. It needs one before version 1 is frozen, or the type goes. The vector of the group holds no refusals: a wrong certificate, a leaf without the extension and a suite that is not post-quantum need a group that breaks the rules, which the tests of `crates/ws-mls` make each time.
 
 To regenerate the three files in `crates/ws-protocol/tests/vectors/`:
 
@@ -1261,6 +1260,8 @@ WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test messaging_vectors
 WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test backup_key_vectors
 WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test backup_vectors
 ```
+
+The keys of the group are random, so it is made anew only after a deliberate change of the format.
 
 ## 17. Open questions
 
