@@ -58,13 +58,15 @@ it.each([
   ["on the host of its passkeys", "http://localhost", true, true],
   ["on another host, where a browser refuses each one", "https://app.example.org", true, false],
   ["in a browser without any", "http://localhost", false, false],
-])("offers passkeys %s: %s, %s", (_, url, knows, offered) => {
+  ["in a browser that cannot keep its tabs apart", "http://localhost", true, false, false],
+])("offers passkeys %s: %s, %s, %s", (_, url, knows, offered, locks = true) => {
   Object.assign(process.env, { EXPO_PUBLIC_WEB_APP_URL: url });
   Object.assign(globalThis, {
     indexedDB: new IDBFactory(),
     PublicKeyCredential: knows ? class {} : undefined,
   });
-  Object.assign(navigator, { locks: {} });
+  if (locks) Object.assign(navigator, { locks: {} });
+  else Reflect.deleteProperty(navigator, "locks");
   mockSettings = { url: "/", rootKey: hubRootKey };
   const environment = defaultEnvironment();
   expect(environment.kind === "available" && environment.passkeys !== undefined).toBe(offered);

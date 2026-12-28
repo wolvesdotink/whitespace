@@ -273,6 +273,13 @@ describe("a passkey that does not open the account", () => {
       problem: { kind: "passkey", why: "already_there" },
     });
     expect(place.hub.count("PUT /identity/openers")).toBe(1);
+    // Nor does it offer one while another tab is at the first.
+    await place.oneTab(async () =>
+      expect(await press(controller, setup, "check")).toEqual({
+        ...fresh("check"),
+        problem: { kind: "passkey", why: "other_tab" },
+      }),
+    );
   });
 
   it("keeps the root key too when what the hub answers does not hold", async () => {
@@ -384,6 +391,7 @@ describe("two tabs that both offer a passkey", () => {
       problem: { kind: "passkey", why: "other_tab" },
     });
     // With the root key gone from this browser, there is nothing left to set up.
+    expect(await other.setup.read()).toEqual({ ok: true, value: fresh("kept") });
     expect((await press(other.controller, other.setup, "save")).step).toBe("kept");
     expect(place.passkeys.create).toHaveBeenCalledTimes(1);
     expect(signedIn(other.controller).phraseDue).toBe(false);
@@ -397,6 +405,7 @@ describe("two tabs that both offer a passkey", () => {
     place.proof = { ok: false, step: "closed" };
     expect((await press(other.controller, other.setup, "save")).step).toBe("check");
     expect(await press(controller, setup, "use")).toEqual(fresh("check"));
+    expect((await opened(controller)).at).toEqual(fresh("check"));
     place.proof = null;
     expect((await press(controller, setup, "check")).step).toBe("kept");
   });
@@ -451,6 +460,17 @@ function settings({ device, hub }: Place) {
 
 describe("signing in", () => {
   const none = (state: SessionState) => (state.status === "none" ? state : null);
+
+  it("tells nobody of a sheet that closed after they left the page", async () => {
+    const place = newPlace();
+    const controller = await start(place);
+    place.sheets[1]?.mockImplementationOnce(async () => {
+      controller.leavePasskey();
+      return { ok: false, reason: "dismissed" };
+    });
+    await controller.signInWithPasskey();
+    expect(controller.getState()).toEqual({ status: "none", busy: false, problem: null });
+  });
 
   it.each([
     ["the person closes the sheet", null, "dismissed"],

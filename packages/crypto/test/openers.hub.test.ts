@@ -14,6 +14,7 @@ import {
   readAccountRecord,
   readOpeners,
   type SecretStore,
+  StoreOccupiedError,
   sendOpeners,
   signInWithPasskey,
   signPasskey,
@@ -137,6 +138,11 @@ test("a passkey takes the place of the root key on the device and signs another 
   expect(await holdsRootKey(other)).toBe(false);
   await finalizeAccount(crypto, other, hub.rootKey, signedIn.record);
   expect(await loadSession(crypto, other, hub.rootKey)).not.toBeNull();
+  // A device that holds an account takes in no other, and keeps nothing of the passkey.
+  const again = await used(passkeys);
+  const occupied = signInWithPasskey(crypto, { ...settings(other), passkey: again });
+  await expect(occupied).rejects.toThrow(StoreOccupiedError);
+  expect(again.secret).toEqual(new Uint8Array(32));
   // The device that signed in told the hub, and this one learns no more than that from it.
   expect(await readOpeners(crypto, settings(store))).toMatchObject({ openers: [{ opened: true }] });
   expect(await holdsRootKey(store)).toBe(true);
