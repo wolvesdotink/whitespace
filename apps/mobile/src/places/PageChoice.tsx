@@ -32,17 +32,19 @@ function meaning(
   voice: Speaker | null,
   intl: IntlShape,
 ): string {
-  if (name === null) return intl.formatMessage({ id: "places.left" });
+  if (name === null && voice === null) return intl.formatMessage({ id: "places.left" });
   const date = publicAt === null ? null : new Date(publicAt * 1000);
-  const values = { name: isolate(name), date, organisation: isolate(voice?.name ?? "") };
+  const values = { name: isolate(name ?? ""), date, organisation: isolate(voice?.name ?? "") };
   if (voice !== null) {
+    if (name === null) return intl.formatMessage({ id: "places.voice.left" }, values);
     const ids: readonly MessageId[] = [
-      readers === "members" ? "places.voice.members" : "places.voice.everyone",
+      readers === "nobody" ? "places.nobody" : `places.voice.${readers}`,
       ...(date ? ["places.voice.until" as const] : []),
       ...(publicWithPart ? ["places.voice.withPart" as const] : []),
       ...(readers === "members" && !date && !publicWithPart
         ? ["places.voice.whenPublic" as const]
         : []),
+      ...(takesPosts ? [] : ["places.voice.stays" as const]),
     ];
     return ids.map((id) => intl.formatMessage({ id }, values)).join(" ");
   }

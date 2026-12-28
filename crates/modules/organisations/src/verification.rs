@@ -368,12 +368,35 @@ pub(crate) async fn set_website(
     .bind(&code)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("DELETE FROM organisations.verified_websites WHERE organisation = $1")
-        .bind(&org[..])
-        .execute(&mut *tx)
-        .await?;
+    end_verification(&mut tx, org).await?;
     tx.commit().await?;
     Ok(code)
+}
+
+/// Takes the page of an organisation off the public, as an owner asks: ends the
+/// verification and keeps the website and its code, so a check that finds the
+/// code there brings the page back. Changes nothing if it has none.
+pub(crate) async fn end(
+    pool: &PgPool,
+    standing: &dyn AccountStanding,
+    caller: &AccountId,
+    org: &[u8; 16],
+) -> Result<Organisation, Failure> {
+    let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
+    lock_for_owner(&mut tx, org, caller).await?;
+    end_verification(&mut tx, org).await?;
+    let changed = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;
+    tx.commit().await?;
+    Ok(changed)
+}
+
+/// Ends the verification of an organisation whose row the caller holds.
+async fn end_verification(conn: &mut PgConnection, org: &[u8]) -> Result<(), Failure> {
+    sqlx::query("DELETE FROM organisations.verified_websites WHERE organisation = $1")
+        .bind(org)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// How a check ended that nothing refused.
@@ -733,10 +756,7 @@ async fn look_at_next(
         }
         Some(1 | REMINDER) => tell_owners(&mut tx, &org, false).await?,
         Some(LOOKS_UNTIL_THE_END..) => {
-            sqlx::query("DELETE FROM organisations.verified_websites WHERE organisation = $1")
-                .bind(&org)
-                .execute(&mut *tx)
-                .await?;
+            end_verification(&mut tx, &org).await?;
             tell_owners(&mut tx, &org, true).await?;
         }
         _ => {}

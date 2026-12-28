@@ -162,6 +162,30 @@ impl Event for WebsiteTaken {
     }
 }
 
+/// `organisations.deleted`: `organisation` is deleted, and `account` was a member
+/// of it. The organisations module publishes one for each member but whoever
+/// deleted it, in the transaction that deletes it, with neither its name nor who
+/// did it. The outbox keeps none once each handler had it, as it names a deleted
+/// account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrganisationDeleted {
+    /// The organisation's id, as 32 lowercase hex digits.
+    pub organisation: String,
+    /// The member, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl Event for OrganisationDeleted {
+    const TOPIC: &'static str = "organisations.deleted";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        let both = [&self.organisation, &self.account];
+        both.into_iter()
+            .filter_map(|id| parse_account(id))
+            .collect()
+    }
+}
+
 /// `organisations.root_key_changed`: the root key of `organisation` is another
 /// one, and `account` is an owner or admin of it, whoever changed it included.
 /// The organisations module publishes one for each of them in the transaction

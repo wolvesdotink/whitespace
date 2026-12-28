@@ -1,5 +1,5 @@
 import { IconButton, useTheme } from "@whitespace/ui";
-import { useIsFocused } from "expo-router";
+import { useFocusEffect, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -11,6 +11,7 @@ import { managesPage } from "../members/api";
 import { listMore, listStatus, postItem } from "../page/lists";
 import { PageHeader } from "../page/PageHeader";
 import { Timeline } from "../page/Timeline";
+import { postPagesHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { Opening } from "../places/Opening";
 import { PlacesLine } from "../places/PlacesLine";
@@ -20,7 +21,7 @@ import type { AccountApi, Post } from "../session/controller";
 import { ShareButton } from "../share/ShareButton";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { PagedList } from "../state/pagedList";
-import type { Organisation } from "./api";
+import { isPublic, type Organisation } from "./api";
 import { ORGANISATIONS_PATH } from "./routes";
 import { edits, voiceMenu } from "./voiceMenu";
 
@@ -45,19 +46,12 @@ export function OrganisationPosts({
   );
 }
 
-function Posts({
-  api,
-  page: { id: organisation, name, role },
-  leave,
-}: {
-  api: AccountApi;
-  page: Organisation;
-  leave: () => void;
-}) {
+function Posts({ api, page, leave }: { api: AccountApi; page: Organisation; leave: () => void }) {
+  const { id: organisation, name, role } = page;
   const intl = useIntl();
   const theme = useTheme();
   const focused = useIsFocused();
-  const { images, announcer } = storesFor(api);
+  const { images, announcer, voicePosts } = storesFor(api);
   const start = useRef<FocusTarget>(null);
   // The posts live as long as the page: nothing keeps them after it closes.
   const [list] = useState(
@@ -69,12 +63,25 @@ function Posts({
         return { ok: true, value: { items: posts, nextCursor } };
       }),
   );
-  useEffect(() => void list.load(), [list]);
+  useEffect(() => {
+    voicePosts.set(organisation, list);
+    return () => {
+      if (voicePosts.get(organisation) === list) voicePosts.delete(organisation);
+    };
+  }, [voicePosts, organisation, list]);
+  // Back from a post that went elsewhere it reads again, and otherwise nothing.
+  useFocusEffect(useCallback(() => void list.load(), [list]));
   const snapshot = useSnapshot(list);
   const items = snapshot.items.map((post) => {
     if (post.kind !== "text") return postItem(post, intl);
     const readBy = readByOf(post);
-    const { onDelete, ...menu } = voiceMenu(api, intl, { organisation, role, post: post.id });
+    const { onDelete, links = [] } = voiceMenu(api, intl, { organisation, role, post: post.id });
+    // While its page is not public the post shows nowhere, whatever stands there.
+    const places = edits(role) &&
+      isPublic(page) && {
+        href: postPagesHref(post.id, organisation),
+        label: intl.formatMessage({ id: "places.title" }),
+      };
     const remove = async () => {
       const answer = await api.deletePost(post.id, organisation);
       if (!answer.ok) return answer;
@@ -98,7 +105,10 @@ function Posts({
               <ShareButton post={post.id} />
             </>
           )}
-          <PostMenu {...menu} {...(onDelete && { onDelete: remove })} />
+          <PostMenu
+            links={places ? [...links, places] : links}
+            {...(onDelete && { onDelete: remove })}
+          />
           <PlacesLine post={post} voice />
         </>
       ),

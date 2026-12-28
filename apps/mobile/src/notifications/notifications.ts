@@ -734,6 +734,15 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       links: [{ label: "notifications.openOrganisation", href: (id) => organisationHref(id) }],
     },
   ],
+  // The hub kept no name, so the list shows what is left.
+  [
+    "organisation_deleted",
+    {
+      members: new Set(["kind", "organisation"]),
+      sentence: "notifications.organisationDeleted",
+      links: [{ label: "organisations.link", href: ORGANISATIONS_PATH }],
+    },
+  ],
   // The page is its link, as for every other page: its name would be one more
   // read for each, and the hub gives none of a private project the author left.
   [

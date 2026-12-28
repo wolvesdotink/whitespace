@@ -32,11 +32,12 @@ Every route but the search and `GET /organisations/{id}/page` is signed, and the
 | `PUT /organisations/{id}/legal-notice` | An owner sets who answers for the organisation | 200, 400, 401, 403, 404, 410, 413 |
 | `PUT /organisations/{id}/website` | An owner names the website and gets the code that proves it, for a file or a DNS record. The website it has already returns its code and changes nothing | 200, 400, 401, 403, 404, 410, 413 |
 | `POST /organisations/{id}/website/check` | The hub looks for the code in the file and the DNS record of the website and verifies the organisation if one holds it (owner). A verified organisation is returned without a fetch | 200, 400, 401, 403, 404, 409, 410, 413, 422, 503 |
+| `DELETE /organisations/{id}/website/verification` | An owner [takes the page off the public](#off-the-public). An organisation that is not verified stays as it is | 200, 400, 401, 403, 404, 410, 413 |
 | `PUT /organisations/{id}/voice-key/approval` | An owner approves the next [voice key](#the-voice-key) | 200, 400, 401, 403, 404, 409, 410, 413 |
 | `POST /organisations/{id}/voice-key/revocations` | An owner revokes a voice key that another one replaced. A repeat answers with the time of the first | 200, 400, 401, 403, 404, 409, 410, 413, 422 |
 | `POST /organisations/{id}/root-key-changes` | An owner gives the organisation [another root key](#another-root-key). A repeat answers 200 with the time of the first | 201, 200, 400, 401, 403, 404, 409, 410, 413, 422, 429, 503 |
 
-Rate limit classes of `ws-api`: `POST /organisations`, `PUT` and `DELETE /organisations/{id}`, `PUT .../legal-notice`, `PUT .../website` and both routes under `.../voice-key` are `organisation_write` (10 per account per 10 minutes). `POST .../website/check` is `website_check` (10 per account per 10 minutes), and the module starts at most one check a minute for one organisation, with the same 429 `rate_limited`. `POST .../root-key-changes` is `own_keys`, a budget of its own for each device, so that a thief cannot use up the owner's, and the module looks at a website for a replacement at most once a minute for one account, with the same 429. `POST .../invitations` (invite), `DELETE .../invitations/...` (decline or withdraw), `POST .../accept`, `PUT .../members/...` (set role), `PUT .../membership`, `DELETE .../members/...` (remove) and `POST .../leave` are `invitation_write` (60 per account per 10 minutes). The search is `profile_search`, one budget with the search for people, since the app asks both at once. `GET /organisations/{id}/page` is `handle_lookup`, as the app asks it where it found no profile. All other reads are `account_read`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: `POST /organisations`, `PUT` and `DELETE /organisations/{id}`, `PUT .../legal-notice`, `PUT .../website`, `DELETE .../website/verification` and both routes under `.../voice-key` are `organisation_write` (10 per account per 10 minutes). `POST .../website/check` is `website_check` (10 per account per 10 minutes), and the module starts at most one check a minute for one organisation, with the same 429 `rate_limited`. `POST .../root-key-changes` is `own_keys`, a budget of its own for each device, so that a thief cannot use up the owner's, and the module looks at a website for a replacement at most once a minute for one account, with the same 429. `POST .../invitations` (invite), `DELETE .../invitations/...` (decline or withdraw), `POST .../accept`, `PUT .../members/...` (set role), `PUT .../membership`, `DELETE .../members/...` (remove) and `POST .../leave` are `invitation_write` (60 per account per 10 minutes). The search is `profile_search`, one budget with the search for people, since the app asks both at once. `GET /organisations/{id}/page` is `handle_lookup`, as the app asks it where it found no profile. All other reads are `account_read`. See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies:
 
@@ -60,7 +61,7 @@ Bodies:
 - `POST /organisations/{id}/leave`: no body. Answers 204.
 - `PUT /organisations/{id}/legal-notice`: `{"entity": "...", "address": "...", "contact": "..."}`, each 1 to 300 grapheme clusters with a letter or a digit; `entity` is one line, the others at most 6. Answers as `GET /organisations/{id}`.
 - `PUT /organisations/{id}/website`: `{"website": "https://example.org"}`. Answers `{"website", "file": "https://example.org/.well-known/whitespace-verification.txt", "record": "_whitespace-verification.example.org", "code": "<32 hex digits>"}`.
-- `POST /organisations/{id}/website/check`: no body. Answers as `GET /organisations/{id}`.
+- `POST /organisations/{id}/website/check` and `DELETE /organisations/{id}/website/verification`: no body. Answer as `GET /organisations/{id}`.
 - `PUT /organisations/{id}/voice-key/approval`: `{"key_id": "<64 hex digits>", "root_key": "<base64url>"}` for the first voice key, `{"key_id", "replaces": "<64 hex digits>"}` for a later one. Answers `{"expires_at": <epoch>}`.
 - `POST /organisations/{id}/voice-key/revocations`: `{"revocation": "<base64url>"}`. Answers `{"recorded_at": <epoch>}`.
 - `POST /organisations/{id}/root-key-changes`: `{"change": "<base64url>"}`, structure type 20 or 24. Answers `{"recorded_at": <epoch>}`.
@@ -94,6 +95,12 @@ Stored as an integer: 0 = member, 1 = editor, 2 = admin, 3 = owner. Each include
 The code stays there. The hub looks for it again about once a day, at a time drawn anew for each look (`look_again`, which `ws-api` calls). The first look without it changes nothing but tells the owners, the 11th in a row tells them again, and the 14th ends the verification and tells them so. One that finds the code starts the count anew, and one that failed at the hub itself does not count. An owner whose verification ended puts the code back and asks for a check, which brings the page back at once.
 
 The hub opens no transaction and holds no lock during a check. Afterwards the caller must still be an owner, and the code still the current one. A failed check changes nothing and says what to correct in the file: `website_unreachable`, `website_redirects`, `website_file_missing`, `website_file_too_large` or `website_file_wrong`. While a moderator's decision holds the website, a check that found the code is refused with `website_held` (409), and the answer and the app say only that no organisation can be verified with it now: an authority can forbid to tell of the decision, and the hub does not say for which one it was. `website_check_busy` (503) means that the hub has no slot free.
+
+### Off the public
+
+`DELETE /organisations/{id}/website/verification` ends the verification at once, as fourteen looks without the code do. So every other module treats the page as after that end: its posts are for its members and its stories for nobody, nothing new appears in its voice, it gets no new support and pays for no new work, and it keeps its projects, its followers and what was paid to it. The organisation keeps the website and the code. If the code is still there, a check brings the page back, with nothing to put on the website anew, and within 30 days the website [vouches for a root key](#another-root-key) as before. No other owner is told, as none is when somebody names another website.
+
+- **One state, not two, for the owner to confirm.** Rejected: a mark that hides a verified page, which every reader of the verification would have to ask for as well. Rejected: bringing the page back without a look at the website, which would trust a code that may be gone for months.
 
 ## The voice key
 
@@ -136,6 +143,10 @@ A page that everyone who is signed in can read is found by its name: every word 
 The search first reads every name that matches through an index on the words of the names, then the verifications of those, and sorts them. So its work grows with the names that match, not with all organisations. Rejected: walking the verifications in order until a page is full, which Postgres chooses by itself and which reads all of them for a name that nobody has.
 
 ## Deleting an organisation
+
+Every member but the owner who deletes the organisation hears of it: `store::close` publishes `organisations.deleted` (`ws_core::OrganisationDeleted`) for each, and the [notifications module](../notifications/README.md) writes one. It holds the id alone. The outbox forgets who was a member once each module erased what it held. When the organisation closes with its last owner's account, the members hear the same.
+
+- **The notice names neither the organisation nor who deleted it, for the owner to confirm.** The name goes with the organisation, so the app says that one of the person's organisations is gone and leads to those they still belong to. Rejected: keeping the name for the notice. The outbox, each member's list and their exports would hold it after the deletion, for as long as 500 newer notices take to push it out, also a name that a moderator took down.
 
 An owner closes the organisation at once and for good, and so does the erasure of the last owner's account when no admin follows: `store::close` ends its account in the identity module, also one it never had, which keeps the id for good and tells every module to erase what it holds under it. Whoever knows the id, 16 random bytes, can then read at `GET /identity/accounts/{account}/deletion` that it is gone. It deletes the row, and every other row of this module about the organisation goes with it, except the website that a removal of its page holds. What stays is outside this module: a [moderation case](../moderation/README.md) keeps the reported page with its legal notice, and its reporter still reads the id. The payments module keeps the row of one that set up to receive money or got some, without its id, and does not refuse the deletion. The costs module holds nothing about one. A module that comes to hold a record that must keep the id has to refuse the deletion here. An owner reads the statement about a removed page, and contests it, only while the organisation exists.
 
@@ -210,6 +221,4 @@ In an organisation's own export, which its owners ask for, the section holds one
 
 ## Not here yet
 
-- **A message to the others when an owner deletes the organisation,** and a way to take a page off the public without naming another website.
-
-Also: a handle; invitations by link or by email; a notification of a removal.
+A handle; invitations by link or by email; a notification of a removal.

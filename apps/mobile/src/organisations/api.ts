@@ -105,6 +105,8 @@ export interface OrganisationsApi extends PagesApi<Role, OrganisationEntry, Orga
   setWebsite(id: string, website: string): Promise<Outcome<WebsiteCode>>;
   /** Has the hub look for the code on the website. It succeeds only where the hub found it. */
   checkWebsite(id: string): Promise<Outcome<Organisation>>;
+  /** Takes the page off the public. The website and its code stay, so a check brings it back. Doing it twice is safe. */
+  endVerification(id: string): Promise<Outcome<Organisation>>;
 }
 
 /** The last label starts with a letter, or a browser reads the host as an IP address and may write it differently. */
@@ -238,5 +240,7 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
     },
     checkWebsite: async (id) =>
       changed(await hub.post("/organisations/{id}/website/check", { path: { id } })),
+    endVerification: async (id) =>
+      changed(await hub.delete("/organisations/{id}/website/verification", { path: { id } })),
   };
 }
