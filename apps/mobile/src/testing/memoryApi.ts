@@ -1542,7 +1542,7 @@ export function memoryApi(
         },
       };
     },
-    sendComment: async (signed, _signal, replaces) => {
+    sendComment: async (signed, replaces) => {
       const id = signed.commentIdText;
       const { postId, text } = signedComments.get(id) ?? { postId: "", text: "" };
       requests.push(`PUT /comments/${id}`);

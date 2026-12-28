@@ -37,7 +37,7 @@ it("leads from Explore to the posts of a topic, newest first, and names none of 
   const { api, requests } = memoryApi({ ...world(), posts, blocked: [D] });
   await open(api, "/");
   await screen.findByText("Words 3");
-  expect(screen.getByText(en["explore.rule"])).toBeOnTheScreen();
+  expect(screen.getByText(en["explore.ruleShort"])).toBeOnTheScreen();
   expect(within(screen.getByTestId("explore-topics")).getAllByRole("link")).toHaveLength(12);
   const before = requests.length;
   await fireEvent.press(screen.getByRole("link", { name: en["topic.music"] }));

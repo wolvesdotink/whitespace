@@ -4,7 +4,7 @@
 // the viewer reads and verifies an account's stories when the person opens
 // them.
 
-import type { AccountApi, StoryRowAccount } from "../session/controller";
+import type { AccountApi, Story, StoryRowAccount } from "../session/controller";
 import type { Person } from "./accountStores";
 
 /**
@@ -131,6 +131,48 @@ export class StoryRowStore {
 
   #set(snapshot: StoryRowSnapshot): void {
     this.#snapshot = snapshot;
+    for (const listener of this.#listeners) listener();
+  }
+}
+
+/**
+ * The own live stories, for the first preview of the row. The viewer of the own
+ * stories says what it read and what the person deleted there, so the row knows
+ * of a new story without a read of its own.
+ */
+export class OwnStories {
+  #stories: readonly Story[] = [];
+  readonly #listeners = new Set<() => void>();
+  /** Counts what was read or said: the answer of an older read is dropped. */
+  #change = 0;
+  readonly #read: () => ReturnType<AccountApi["readStories"]>;
+
+  constructor(read: () => ReturnType<AccountApi["readStories"]>) {
+    this.#read = read;
+  }
+
+  getSnapshot = (): readonly Story[] => this.#stories;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  /** A read that fails changes nothing: a story that ends stops showing by itself. */
+  async read(): Promise<void> {
+    const change = ++this.#change;
+    const answer = await this.#read();
+    if (answer.ok && change === this.#change) this.set(answer.value.stories);
+  }
+
+  /** The person deleted the story `id`. */
+  drop(id: string): void {
+    this.set(this.#stories.filter((story) => story.id !== id));
+  }
+
+  set(stories: readonly Story[]): void {
+    this.#change++;
+    this.#stories = stories;
     for (const listener of this.#listeners) listener();
   }
 }

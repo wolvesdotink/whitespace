@@ -436,21 +436,24 @@ it("reads the first page and the story row again on the button and on pull to re
   // Authors the feed already showed are read again on a first page: a name
   // may have changed. Likes are read once per post while the feed shows it,
   // so a refresh reads only those of the new post. The story row, the
-  // blocked accounts and the liked stories are read with each first page.
+  // own stories, the blocked accounts and the liked stories are read with each first page.
   expect(
     memory.requests.filter(
       (r) => !r.startsWith("GET /posts/feed") && !r.startsWith("GET /profiles/by-account/"),
     ),
   ).toEqual([
     "GET /stories/following",
+    `GET /stories/by-account/${OWN}`,
     "GET /social/blocks",
     "GET /social/story-likes",
     "GET /social/post-likes?post_ids=b1,c1,d1",
     "GET /stories/following",
+    `GET /stories/by-account/${OWN}`,
     "GET /social/blocks",
     "GET /social/story-likes",
     "GET /social/post-likes?post_ids=b2",
     "GET /stories/following",
+    `GET /stories/by-account/${OWN}`,
     "GET /social/blocks",
     "GET /social/story-likes",
   ]);
@@ -520,6 +523,24 @@ it("shows the followed accounts with a live story in the hub's order, and a prev
     screen.getByRole("button", { name: `${inSentence(RTL_NAME)}, new story, open their stories` }),
   );
   expect(screen).toHavePathname(`/account-stories/${C}`);
+});
+
+it("shows the own story first in the row while one is live", async () => {
+  const stories = new Map([
+    [B, [storyOf(B, 60)]],
+    [OWN, [storyOf(OWN, 3600)]],
+  ]);
+  const memory = memoryApi({ ...world(), stories });
+  await renderFeedWithViewer(memory.api);
+  await rowRead();
+  const others = `${inSentence(LONG_NAME)}, new story, open their stories`;
+  expect(previews()).toEqual([en["ownProfile.newStory"], en["storyRow.openOwn"], others]);
+  await fireEvent.press(screen.getByRole("button", { name: en["storyRow.openOwn"] }));
+  expect(screen).toHavePathname(`/account-stories/${OWN}`);
+  // Coming back reads nothing: the time would tell the hub how long the person looked.
+  await fireEvent.press(screen.getByText("close viewer"));
+  expect(previews()).toHaveLength(3);
+  expect(memory.count(`GET /stories/by-account/${OWN}`)).toBe(1);
 });
 
 it.each([

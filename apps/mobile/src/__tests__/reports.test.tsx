@@ -118,7 +118,7 @@ describe("the sentences of a report", () => {
       decided({ outcome: "warned", ground: "guideline" }),
       [
         "On January 15, 2027, Whitespace warned the person who sent the messages, for at least one of them. The messages stay where they are.",
-        "The decision says the content of the messages breaks the platform's guidelines.",
+        "The decision says the content of the messages breaks Whitespace's guidelines.",
         en["reports.byPerson"],
         en["statements.complaintPossible"],
         ...REDRESS,
@@ -156,7 +156,7 @@ describe("the sentences of a report", () => {
       decided({ outcome: "topic_removed", ground: "guideline" }),
       [
         "Whitespace took the topic off the post on January 15, 2027. The post itself stays.",
-        "The decision says the topic of the post breaks the platform's guidelines.",
+        "The decision says the topic of the post breaks Whitespace's guidelines.",
         en["reports.byPerson"],
         en["statements.complaintPossible"],
         ...REDRESS,
@@ -167,7 +167,7 @@ describe("the sentences of a report", () => {
       decided({ outcome: "area_removed", ground: "guideline" }),
       [
         "Whitespace took the place off the post on January 15, 2027. The post itself stays.",
-        "The decision says the place of the post breaks the platform's guidelines.",
+        "The decision says the place of the post breaks Whitespace's guidelines.",
         en["reports.byPerson"],
         en["statements.complaintPossible"],
         ...REDRESS,
@@ -178,7 +178,7 @@ describe("the sentences of a report", () => {
       decided({ outcome: "marked_as_ad", ground: "guideline" }),
       [
         "Whitespace marked the post as advertising on January 15, 2027. The post itself stays.",
-        "The decision says the post breaks the platform's guidelines.",
+        "The decision says the post breaks Whitespace's guidelines.",
         en["reports.byPerson"],
         en["statements.complaintPossible"],
         ...REDRESS,
@@ -250,7 +250,7 @@ describe("the sentences of a report", () => {
       decided({ outcome: "removed", ground: "guideline", automated: true, complaint: LODGED }),
       [
         "Whitespace removed the post on January 15, 2027.",
-        "The decision says the post breaks the platform's guidelines.",
+        "The decision says the post breaks Whitespace's guidelines.",
         en["reports.automated"],
         LODGED_SENTENCE,
         ...REDRESS,
@@ -290,7 +290,7 @@ describe("the sentences of a report", () => {
       replaced({ ground: "guideline", reversed_at: REVERSED_AT + 86_400 }),
       [
         ...REPLACED,
-        "The removal says the post breaks the platform's guidelines.",
+        "The removal says the post breaks Whitespace's guidelines.",
         "On January 19, 2027, Whitespace reversed this removal too. It no longer applies.",
         ...NO_ACTION,
         en["statements.complaintPossible"],

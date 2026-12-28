@@ -280,7 +280,7 @@ test("a follower opens an account's new story from the row above the feed, and t
         const named = path
           .replace(author.account, "{account}")
           .replace(story.storyIdText, "{story}");
-        return `${method} ${named.replace(/\/accounts\/[0-9a-f]{32}/, "/accounts/{own}")}`;
+        return `${method} ${named.replace(/\/(accounts|by-account)\/[0-9a-f]{32}/, "/$1/{own}")}`;
       }),
     ),
   ).toEqual(
@@ -298,6 +298,8 @@ test("a follower opens an account's new story from the row above the feed, and t
       "PUT /social/story-likes/{story}",
       "GET /profiles/by-account/{account}",
       "GET /stories/by-account/{account}",
+      // With each first page of the feed, whatever was opened.
+      "GET /stories/by-account/{own}",
       "GET /directory/accounts/{account}/root-key",
     ]),
   );

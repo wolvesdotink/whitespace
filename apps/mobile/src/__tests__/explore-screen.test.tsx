@@ -36,17 +36,21 @@ async function renderExplore(w: Partial<World> = world(), pageSize = 2) {
 }
 
 describe("explore sample", () => {
-  it("shows the sample under the search with the rule sentence", async () => {
+  it("shows the sample under the search with its rule in short, and in full on a press", async () => {
     await renderExplore();
     await screen.findByText("Post by Bob");
     expect(screen.getByText("Post by Ada")).toBeOnTheScreen();
     expect(screen.getByText(en["search.title"])).toBeOnTheScreen();
+    expect(screen.getByText(en["explore.ruleShort"])).toBeOnTheScreen();
+    expect(screen.queryByText(en["explore.rule"])).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: en["explore.ruleOpen"] }));
     expect(screen.getByText(en["explore.rule"])).toBeOnTheScreen();
   });
 
   it("shows the empty state when the hub has no recent post", async () => {
     await renderExplore({ profiles: new Map(), posts: new Map() });
     await screen.findByText(en["explore.empty"]);
+    expect(screen.getByRole("button", { name: en["timeline.emptyAction"] })).toBeOnTheScreen();
   });
 
   it("shows a failure on first load and retries", async () => {
