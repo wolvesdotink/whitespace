@@ -58,4 +58,17 @@ impl ProjectMembers for MemberRecords {
     ) -> LookupFuture<'a, FundRecord> {
         Box::pin(async move { Ok(fund::read(conn, project).await?) })
     }
+
+    fn has_fund_purpose<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let says = "SELECT EXISTS (SELECT 1 FROM projects.projects
+                 WHERE id = $1 AND fund_purpose <> '')";
+            let says = sqlx::query_scalar(says).bind(&project[..]);
+            Ok(says.fetch_one(conn).await?)
+        })
+    }
 }

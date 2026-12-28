@@ -17,8 +17,8 @@ use ws_core::{
     OrganisationKeyChanged, OrganisationRemoved, PayoutFailed, PictureRemoved, PostAreaRemoved,
     PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectNamed,
     ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved, RemovalFell, ReportDecided,
-    RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription, SupportReceived,
-    SupportWentBack, SuspensionEnded, WebsiteUnproven, parse_hex,
+    RequestRemoved, ShareOffered, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription,
+    SupportReceived, SupportWentBack, SuspensionEnded, WebsiteUnproven, parse_hex,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -208,6 +208,13 @@ impl Notice for PayoutFailed {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let payout = parse_hex(self.payout.as_bytes())?;
         Some((account(&self.recipient)?, Subject::PayoutFailed(payout)))
+    }
+}
+
+impl Notice for ShareOffered {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let project = parse_hex(self.project.as_bytes())?;
+        Some((account(&self.account)?, Subject::ShareOffered(project)))
     }
 }
 

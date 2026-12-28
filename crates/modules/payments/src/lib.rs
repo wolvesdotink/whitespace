@@ -260,6 +260,11 @@ impl Module for Payments {
                 "bank_days",
                 include_str!("../migrations/0025_bank_days.sql"),
             ),
+            Migration::new(
+                26,
+                "month_ends",
+                include_str!("../migrations/0026_month_ends.sql"),
+            ),
         ]
     }
 

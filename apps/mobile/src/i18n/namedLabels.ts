@@ -90,6 +90,11 @@ export const NAMED_LABELS = {
   /** The buttons that choose somebody for a group and take them out again, with their name in the names. */
   addToGroup: { label: "messages.group.add", name: "messages.group.addName" },
   removeFromGroup: { label: "messages.group.remove", name: "messages.group.removeName" },
+  /** The button that closes the note that an own comment is published, with its first words in its name. */
+  seenComment: { label: "comments.seen", name: "comments.seenName" },
+  /** The buttons beside a post whose place the hub did not take, with the place in their names. */
+  placeAgain: { label: "area.placeAgain", name: "area.placeAgainName" },
+  leaveUnplaced: { label: "area.leaveUnplaced", name: "area.leaveUnplacedName" },
   appealComment: { label: "comments.appeal", name: "comments.appealName" },
   /** The same beside the decision about it, with the time of the decision in its name. */
   askPerson: { label: "comments.appeal", name: "statements.review.askName" },

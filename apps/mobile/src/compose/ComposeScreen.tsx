@@ -14,6 +14,7 @@ import { Choice } from "../components/Choice";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
+import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useTabBarScroll } from "../navigation/useTabBarScroll";
 import { useTabBarSpace } from "../navigation/useTabBarSpace";
 import { organisationPageHref } from "../organisations/routes";
@@ -238,7 +239,10 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   const draft = part?.store ?? ownDraft;
   const say = WORDS[part === undefined ? "post" : "part"];
   const state = useSnapshot(draft);
-  const standing = useStanding(api);
+  const standing = useStanding(
+    api,
+    useCallback(() => draft.afterRefusal("account_suspended"), [draft]),
+  );
   // Whether a pick is open or its copies are being made. A press of "Add
   // photos" meanwhile does nothing: the button stays enabled, because a
   // disabled button loses focus on the web.
@@ -360,7 +364,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   const blocked: MessageId | null =
     standing !== null
       ? "compose.blocked.account"
-      : unplaced?.problem === null
+      : unplaced.some(({ problem }) => problem === null)
         ? "area.placing"
         : nothing
           ? "compose.blocked.empty"
@@ -652,7 +656,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   // leaves, so a screen reader reads what is happening.
   const statusShown =
     publishing.kind === "published" ||
-    (unplaced !== null && unplaced.problem !== null) ||
+    unplaced.some(({ problem }) => problem !== null) ||
     publishing.kind === "sending" ||
     publishing.kind === "waiting" ||
     held !== null ||
@@ -671,32 +675,28 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
         // Not live: the announcements say it once, on every screen.
         <Text>{intl.formatMessage({ id: say.published })}</Text>
       )}
-      {unplaced !== null && unplaced.problem !== null && (
-        <View testID="unplaced" style={{ gap: theme.space.sm }}>
-          <Text>
-            {intl.formatMessage(
-              { id: "area.unplaced" },
-              {
-                place: inWords(unplaced.area.name, intl.locale),
-                unsure: `${unplaced.isUnsure}`,
-              },
-            )}
-          </Text>
-          <ProblemNotice
-            problem={unplaced.problem}
-            action={{
-              label: intl.formatMessage({ id: "area.placeAgain" }),
-              onPress: () => void draft.placeAgain(),
-            }}
-          />
-          <View style={{ alignItems: "flex-start" }}>
-            <PillButton
-              label={intl.formatMessage({ id: "area.leaveUnplaced" })}
-              onPress={() => void draft.leaveUnplaced()}
-            />
-          </View>
-        </View>
-      )}
+      {unplaced.map(({ post, area, problem, isUnsure }) => {
+        const place = inWords(area.name, intl.locale);
+        return (
+          problem !== null && (
+            <View key={post} testID="unplaced" style={{ gap: theme.space.sm }}>
+              <Text>
+                {intl.formatMessage({ id: "area.unplaced" }, { place, unsure: `${isUnsure}` })}
+              </Text>
+              <ProblemNotice problem={problem} />
+              {(["placeAgain", "leaveUnplaced"] as const).map((act) => (
+                <View key={act} style={{ alignItems: "flex-start" }}>
+                  <PillButton
+                    label={intl.formatMessage({ id: NAMED_LABELS[act].label })}
+                    name={intl.formatMessage({ id: NAMED_LABELS[act].name }, { place })}
+                    onPress={() => void draft[act](post)}
+                  />
+                </View>
+              ))}
+            </View>
+          )
+        );
+      })}
       {upload !== null && <UploadBar upload={upload} />}
       {publishing.kind === "sending" && (
         // Not live: the store says once that the post is on its way, and

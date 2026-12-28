@@ -4,6 +4,7 @@
 
 import type { Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";
+import { isBlocked, onceUnblocked } from "./afterBlock";
 
 /** One page as the list's reader returns it, with optional metadata. */
 export type Page<T, M = undefined> = {
@@ -120,6 +121,7 @@ export class PagedList<T extends { readonly id: string }, M = undefined> {
     const edits = this.#edits.slice(from);
     this.#reading -= 1;
     if (this.#reading === 0) this.#edits = [];
+    if (isBlocked(answer)) onceUnblocked(this.#afterBlock);
     if (!answer.ok || edits.length === 0) return answer;
     const items = edits.reduce((list, edit) => edit(list), answer.value.items);
     return { ok: true, value: { ...answer.value, items } };
@@ -149,11 +151,12 @@ export class PagedList<T extends { readonly id: string }, M = undefined> {
     return this.#first({ keep: false });
   }
 
-  /** Reads the first page again if the hub refused it because another device blocked this one. */
-  afterBlock(): void {
-    const { first } = this.#snapshot;
+  /** Reads again what the hub refused because another device blocked this one. */
+  readonly #afterBlock = (): void => {
+    const { first, more } = this.#snapshot;
     if (first.kind === "error" && first.problem.kind === "device_paused") void this.refresh();
-  }
+    else if (more.kind === "error" && more.problem.kind === "device_paused") void this.loadMore();
+  };
 
   async #first({ keep }: { keep: boolean }): Promise<void> {
     const walk = ++this.#walk;

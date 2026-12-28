@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 use sqlx::PgConnection;
 use ws_core::{
-    ActingRole, AppState, DecidedComment, PageStanding, ProjectPlace, RequestPlace, StoryMention,
-    read_as_member, without_blocked,
+    ActingRole, AppState, DecidedComment, PageStanding, ProjectPlace, RequestPlace, ShareOffers,
+    StoryMention, read_as_member, without_blocked,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -55,7 +55,8 @@ pub(crate) async fn list(
 /// removed, a follow that ended, an invitation
 /// that is no longer open, a project that `account` no longer owns, what
 /// concerns the money of an organisation that it no longer owns, a project
-/// that does not go public any more or that `account` left, a key of an
+/// that does not go public any more or that `account` left, a share of a
+/// project's money that does not wait for the yes of `account` any more, a key of an
 /// organisation of which `account` is no owner or admin any more, a request
 /// that no longer waits for the answer of `account`, or that is gone after it
 /// was accepted, a thread that does not wait for the word of `account` any
@@ -67,7 +68,8 @@ pub(crate) async fn list(
 /// which leaving it out would tell. The collaborations module says which
 /// requests a block hides, for the same reason. Without `all` it leaves out
 /// every project and every request: those of an organisation are for whoever
-/// acts for it there. Of a post or a story in a private project it tells only if
+/// acts for it there. A share that waits for an organisation is for its owners
+/// alone. Of a post or a story in a private project it tells only if
 /// `person`, who asks, is in it.
 async fn ended(
     state: &AppState,
@@ -79,7 +81,7 @@ async fn ended(
     let (mut posts, mut followers, mut inviting) = (Vec::new(), Vec::new(), Vec::new());
     let (mut projects, mut own, mut owned) = (Vec::new(), Vec::new(), Vec::new());
     let (mut requests, mut naming, mut threads) = (Vec::new(), Vec::new(), Vec::new());
-    let mut collected = Vec::new();
+    let (mut collected, mut shares) = (Vec::new(), Vec::new());
     // What stands, each with an account behind it.
     let mut stands: Vec<(Subject, Option<AccountId>)> = Vec::new();
     for row in rows {
@@ -95,6 +97,7 @@ async fn ended(
             | Subject::ProjectNamed(id)
             | Subject::ProjectAnnounced(id)
             | Subject::ProjectPartExpected(id) => projects.push(id),
+            Subject::ShareOffered(id) => shares.push(id),
             Subject::OrganisationPayoutFailed(_) | Subject::OrganisationLoginOpen(_) => {
                 owned.push(row.subject);
             }
@@ -213,6 +216,22 @@ async fn ended(
         let now = pages.owned(conn, account).await?;
         owned.retain(|subject| now.iter().any(|id| subject.id() == id));
         stands.extend(owned.into_iter().map(|subject| (subject, None)));
+    }
+    if let (false, Some(ShareOffers(offers))) = (shares.is_empty(), state.extension()) {
+        let pages = state.published_organisations().ok_or(UNWIRED)?;
+        // Of the list of an organisation, whose money is its owners' alone.
+        let reads = person == account || {
+            let owned = pages.owned(conn, person).await?;
+            owned.contains(account.as_bytes())
+        };
+        if reads {
+            let waiting = offers.offered_shares(conn, account, &shares).await?;
+            stands.extend(
+                waiting
+                    .into_iter()
+                    .map(|id| (Subject::ShareOffered(id), None)),
+            );
+        }
     }
     if all && !projects.is_empty() {
         let places = state.project_places().ok_or(UNWIRED)?;

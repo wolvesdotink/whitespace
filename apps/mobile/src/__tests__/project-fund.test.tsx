@@ -3,7 +3,7 @@
 
 import { createApiClient } from "@whitespace/api-client";
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { type FundRecord, moneyApi, type ProjectSplit, storedPayment } from "../money/api";
 import { dayIn, isAhead } from "../money/Fund";
 import { SharesScreen } from "../money/SharesScreen";
@@ -110,6 +110,29 @@ it("no longer says that the purpose is missing once it is saved, also when the r
   await press(en["money.fund.save"]);
   expect(await screen.findByTestId("unread")).toBeOnTheScreen();
   expect(screen.queryByText(en["money.fund.missing"])).toBeNull();
+});
+
+it("keeps shares that were saved meanwhile when the page cannot be read after the purpose", async () => {
+  const memory = await open("owner", split(""));
+  let say = (_: ReturnType<typeof answer<FundRecord>>) => {};
+  memory.queue(
+    "sayPurpose",
+    new Promise((resolve) => {
+      say = resolve;
+    }),
+  );
+  await type("purpose", "Paint");
+  await press(en["money.fund.save"]);
+  // The owner divides the money before the hub answered.
+  const hidden = { ...split(""), hidden: true };
+  memory.queue("declareSplit", answer(hidden));
+  memory.queue("readSplit", answer(hidden), refused({ kind: "unreachable" }));
+  await press(en["money.shares.save"]);
+  expect(await screen.findByText(en["money.shares.isHidden"])).toBeOnTheScreen();
+  await act(async () => say(answer(split("Paint").fund_record)));
+  expect(await screen.findByTestId("unread")).toBeOnTheScreen();
+  expect(screen.getByTestId("fund")).toHaveTextContent(/fund is forPaint/);
+  expect(screen.getByText(en["money.shares.isHidden"])).toBeOnTheScreen();
 });
 
 it("adds an entry once, also when the answer got lost", async () => {

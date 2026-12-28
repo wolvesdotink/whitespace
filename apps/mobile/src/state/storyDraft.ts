@@ -305,6 +305,8 @@ export class StoryDraftStore {
   #abort: AbortController | null = null;
   /** Ends the wait for the next run of a story with media, which then does not start. */
   #endWait: () => void = () => {};
+  /** Counts the photos given, since the copy of an earlier one can end after a later one. */
+  #picks = 0;
   readonly #recording: RecordingFiles;
   /** Follows the runs of one story. */
   #report = new UploadReport(() => {}, false);
@@ -468,15 +470,20 @@ export class StoryDraftStore {
   /**
    * Makes the copy of a picked file in the 9:16 frame, which then takes the
    * text's place. A file the copy refuses leaves the text, with the reason
-   * in `pick`. Nothing is sent.
+   * in `pick`. Nothing is sent. The last photo counts: the camera can give one
+   * while the copy of a chosen file is made, or once it is there.
    */
   async addPhoto({ name, blob }: PickedPhoto): Promise<void> {
     const kit = this.#api.photos;
-    const draft = this.#draft;
-    if (!this.#open() || kit === undefined || draft.kind !== "text" || draft.pick === "making") {
+    if (!this.#open() || kit === undefined || this.#draft.kind === "video") {
       blob.release?.();
       return;
     }
+    this.removeMedia();
+    const draft: StoryDraft = this.#draft;
+    if (draft.kind !== "text") return;
+    this.#picks += 1;
+    const pick = this.#picks;
     this.#set({ ...draft, pick: "making" });
     let prep: PhotoPrep;
     try {
@@ -487,7 +494,7 @@ export class StoryDraftStore {
     blob.release?.();
     // The text and the language may have changed meanwhile.
     const now = this.#draft;
-    if (this.#stop.signal.aborted || now.kind !== "text") {
+    if (this.#stop.signal.aborted || now.kind !== "text" || pick !== this.#picks) {
       if (prep.ok) prep.photo.release();
     } else if (prep.ok) {
       const { kept: _, pick: __, ...shared } = now;
@@ -545,6 +552,13 @@ export class StoryDraftStore {
   #release(draft: MediaStory): void {
     if (draft.kind === "photo") draft.photo.release();
     else this.#recording.drop();
+  }
+
+  /** Drops a refusal of `kind`, such as a block of this device, once that is over. */
+  afterRefusal(kind: Problem["kind"]): void {
+    const draft = this.#draft;
+    if (draft.status.kind !== "open" || draft.status.problem?.kind !== kind) return;
+    this.#set({ ...draft, status: OPEN });
   }
 
   /**

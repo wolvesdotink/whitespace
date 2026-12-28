@@ -281,6 +281,13 @@ pub enum About {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         part_from: Option<i64>,
     },
+    /// The owner of a project offers the caller a share of its money, which waits
+    /// for their yes. It stands in `GET /payments/projects/{id}/split`, and the
+    /// notification goes once the caller accepted it, has none any more or left.
+    ShareOffered {
+        /// The project's id, 32 lowercase hex digits.
+        project: String,
+    },
     /// Somebody supported the caller. The payment is the one with this id at
     /// `GET /payments/received`.
     SupportReceived {
@@ -645,6 +652,9 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
                 .find(|(id, _)| *id == project)
                 .map(|(_, at)| *at),
         },
+        Subject::ShareOffered(project) => About::ShareOffered {
+            project: hex(&project),
+        },
         Subject::SupportReceived(payment) => About::SupportReceived {
             payment: hex(&payment),
         },
@@ -794,7 +804,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`,
 /// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
-/// `project_owned`, `project_named`, `project_announced`, `project_part_expected`, `key_shared`,
+/// `project_owned`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,
 /// `collaboration_requested`, `collaboration_accepted`, `terms_written`,
 /// `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
 /// `draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,
@@ -804,7 +814,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `monthly_terms_changed` and `monthly_commission_changed`.
 /// Those from `comment_not_published` to `part_gone` are left out while the
 /// comments, the mention, the follow, the invitation, the ownership, the announcement, the
-/// role or the request do not stand, a mention, a follow, an invitation and a request that
+/// share, the role or the request do not stand, a mention, a follow, an invitation and a request that
 /// waits for an answer also while a block stands between the caller and the
 /// other account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get
 /// only the newer ones. The hub keeps no record of what the caller read,

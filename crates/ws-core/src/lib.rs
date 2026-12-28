@@ -208,11 +208,11 @@ mod views;
 pub use activity::{
     AccountInvited, CollaborationChange, CollaborationChanged, CollaborationRequests,
     CommentDecided, CommentPublished, Followed, FormerOwnerLogin, HeldRequest, KeyShared,
-    MemberChanged, MonthlyChange, MonthlySupportChanged, OpenInvitations, OrganisationKeyChanged,
-    OwnerLeft, PayoutFailed, ProjectAnnounced, ProjectNamed, ProjectPartExpected, ProjectPlace,
-    ProjectPlaceOffered, ProjectPlaces, ReportedRequest, RequestPlace, RequestTermsWords,
-    RequestWords, SupportReceived, SupportWentBack, ThreadPeople, ThreadPeopleChanged,
-    WebsiteUnproven,
+    MemberChanged, MonthlyChange, MonthlySupportChanged, OfferedShares, OpenInvitations,
+    OrganisationKeyChanged, OwnerLeft, PayoutFailed, ProjectAnnounced, ProjectNamed,
+    ProjectPartExpected, ProjectPlace, ProjectPlaceOffered, ProjectPlaces, ReportedRequest,
+    RequestPlace, RequestTermsWords, RequestWords, ShareOffered, ShareOffers, SupportReceived,
+    SupportWentBack, ThreadPeople, ThreadPeopleChanged, WebsiteUnproven,
 };
 pub use area::{Area, AreaView, InBothLanguages};
 pub use auth::{

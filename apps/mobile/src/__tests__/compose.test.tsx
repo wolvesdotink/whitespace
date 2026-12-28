@@ -20,7 +20,7 @@ import {
   type PublishStep,
   refused,
 } from "../testing/memoryApi";
-import { type Look, renderScreens } from "../testing/screens";
+import { type Look, renderScreens, turnApp } from "../testing/screens";
 
 let mockLanguageTags = ["en-US", "de-DE"];
 jest.mock("expo-localization", () => ({
@@ -183,8 +183,10 @@ it("stays and says so when the hub did not take the place, until it took it or t
   expect(screen.queryByText("profile screen")).toBeNull();
   // The next post can be written meanwhile.
   await fireEvent.changeText(field(), "Another");
-  await fireEvent.press(button(en["area.placeAgain"]));
-  await fireEvent.press(await screen.findByRole("button", { name: en["area.placeAgain"] }));
+  await fireEvent.press(button(`${en["area.placeAgain"]}: Leipzig`));
+  await fireEvent.press(
+    await screen.findByRole("button", { name: `${en["area.placeAgain"]}: Leipzig` }),
+  );
   await waitFor(() => expect(screen.queryByTestId("unplaced")).toBeNull());
   expect(screen.getByTestId("announcements")).toHaveTextContent(en["area.changed"]);
   expect(field()).toHaveDisplayValue("Another");
@@ -200,12 +202,37 @@ it("stays and says so when the hub did not take the place, until it took it or t
   expect(await screen.findByTestId("unplaced")).toHaveTextContent(/does not know .*Japan/);
   expect(memory.world.posts.get(OWN)?.[0]).toMatchObject({ area: { id: "jp" } });
   memory.queue("setArea", limited);
-  await fireEvent.press(button(en["area.leaveUnplaced"]));
+  await fireEvent.press(button(`${en["area.leaveUnplaced"]}: Japan`));
   expect(await screen.findByTestId("unplaced")).toHaveTextContent(/does not know .*Japan/);
-  await fireEvent.press(button(en["area.leaveUnplaced"]));
+  await fireEvent.press(button(`${en["area.leaveUnplaced"]}: Japan`));
   await waitFor(() => expect(screen.queryByTestId("unplaced")).toBeNull());
   expect(memory.world.posts.get(OWN)?.[0]).toMatchObject({ area: null });
   lost.mockRestore();
+});
+
+it("says of each post whose place the hub did not take, and settles one without the other", async () => {
+  const memory = memoryApi();
+  // Whether the second place arrived is not known, so leaving it tells the hub.
+  memory.queue("setArea", refused({ kind: "rate_limited" }), refused({ kind: "unreachable" }));
+  await renderCompose(memory.api);
+  for (const [found, name] of [
+    ["leip", "Leipzig, Germany"],
+    ["jap", "Japan"],
+  ] as const) {
+    await choosePlace(found, name);
+    await fireEvent.changeText(field(), name);
+    await fireEvent.press(post());
+    await screen.findByText(new RegExp(`its place, ${name.split(",")[0]}`));
+  }
+  const both = screen.getAllByTestId("unplaced");
+  expect(both.map((one) => within(one).queryByText(/Leipzig/) !== null)).toEqual([true, false]);
+  await fireEvent.press(button(`${en["area.leaveUnplaced"]}: Japan`));
+  await waitFor(() => expect(screen.getAllByTestId("unplaced")).toHaveLength(1));
+  expect(screen.getByTestId("unplaced")).toHaveTextContent(/Leipzig/);
+  await fireEvent.press(button(`${en["area.placeAgain"]}: Leipzig`));
+  await waitFor(() => expect(screen.queryByTestId("unplaced")).toBeNull());
+  const places = memory.world.posts.get(OWN)?.map((one) => one.kind === "text" && one.area?.id);
+  expect(places).toEqual([undefined, "q2079"]);
 });
 
 it("keeps whoever writes the next post there, which goes out once the place of the last one is settled", async () => {
@@ -329,6 +356,35 @@ it("says nothing at the top of a suspension that is over or was taken back", asy
   await waitFor(() => expect(memory.requests).toEqual(["GET /moderation/statements"]));
   expect(screen.queryByTestId("compose-standing")).toBeNull();
   expect(post()).toBeEnabled();
+});
+
+it("no longer names a suspension once it ended while the tab is open, nor what it refused", async () => {
+  jest.useFakeTimers({ now: 1_800_000_000_000 });
+  try {
+    const memory = memoryApi({ statements: [decision({ suspended_until: 1_800_000_060 })] });
+    const { draft } = storesFor(memory.api);
+    draft.setText("Hello");
+    memory.publishSteps({ kind: "refused", code: "account_suspended" });
+    await draft.publish(null);
+    await renderCompose(memory.api);
+    await screen.findByTestId("compose-standing");
+    await act(() => jest.advanceTimersByTimeAsync(59_000));
+    expect(post()).toBeDisabled();
+    await act(() => jest.advanceTimersByTimeAsync(1000));
+    expect(screen.queryByText(/^A moderator suspended/)).toBeNull();
+    expect(post()).toBeEnabled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it("reads the decisions again when the app comes back to the front", async () => {
+  const memory = memoryApi({ statements: [decision({ suspended_until: LATER })] });
+  await renderCompose(memory.api);
+  await screen.findByTestId("compose-standing");
+  memory.world.statements.length = 0;
+  await turnApp("active");
+  expect(screen.queryByTestId("compose-standing")).toBeNull();
 });
 
 it("lets the person post again when a later read of the decisions fails", async () => {

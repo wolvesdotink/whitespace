@@ -189,8 +189,8 @@ export type Draft = {
   readonly topic: Topic | null;
   /** The place it is about, or `null` for none. The person chooses it anew for each post. */
   readonly area: Area | null;
-  /** The last post, until the hub confirmed its place or its author left it without one. */
-  readonly unplaced: Unplaced | null;
+  /** The posts whose place the hub did not confirm, the newest last, until it does or their author leaves one without. */
+  readonly unplaced: readonly Unplaced[];
   /**
    * The organisation the post is by, or `null` for the person. They choose it
    * anew for each post. Such a post stands on its page, so of `pages` it can
@@ -279,7 +279,7 @@ const EMPTY: Omit<Draft, "pending"> = {
   commentsFrom: "everyone",
   topic: null,
   area: null,
-  unplaced: null,
+  unplaced: [],
   voice: null,
   unreadVoice: null,
   partnership: null,
@@ -1003,7 +1003,7 @@ export class DraftStore {
 
   /**
    * Empties the draft and frees every copy, keeping the language the person
-   * chose for their own posts, and what is said of the place of the last one.
+   * chose for their own posts, and what is said of the places of the last ones.
    */
   #clear(): void {
     this.#pending.clear();
@@ -1033,31 +1033,41 @@ export class DraftStore {
    * request fails, the composer says so. With `null` it takes the place off.
    */
   async #place(unplaced: Unplaced, area: string | null): Promise<boolean> {
-    this.#set({ ...this.#draft, unplaced });
     const { post, organisation } = unplaced;
+    this.#setUnplaced(post, unplaced);
     const answer = await this.#api.setArea(post, area, organisation ?? undefined);
-    if (this.#ended || this.#draft.unplaced !== unplaced) return answer.ok;
+    if (this.#ended || !this.#draft.unplaced.includes(unplaced)) return answer.ok;
     const problem = answer.ok ? null : answer.problem;
     const isUnsure = unplaced.isUnsure || (problem !== null && mayHaveArrived(problem));
-    this.#set({ ...this.#draft, unplaced: problem && { ...unplaced, problem, isUnsure } });
+    this.#setUnplaced(post, problem && { ...unplaced, problem, isUnsure });
     return answer.ok;
   }
 
-  /** Sends the place of the last post again, after a failure. */
-  placeAgain(): Promise<void> {
-    return this.#settle((area) => area.id);
-  }
-
-  /** Leaves the last post without a place. The hub hears of it if it may have the place. */
-  async leaveUnplaced(): Promise<void> {
-    if (this.#draft.unplaced?.isUnsure) return this.#settle(() => null);
-    this.#set({ ...this.#draft, unplaced: null });
-  }
-
-  async #settle(to: (area: Area) => string | null): Promise<void> {
+  /** What is said of the place of `post`, in its row among the others, or with `null` nothing more. */
+  #setUnplaced(post: string, now: Unplaced | null): void {
     const { unplaced } = this.#draft;
-    if (!unplaced?.problem || this.#ended) return;
-    const sent = await this.#place({ ...unplaced, problem: null }, to(unplaced.area));
+    const rows = unplaced.some((one) => one.post === post)
+      ? unplaced.flatMap((one) => (one.post === post ? (now ?? []) : one))
+      : [...unplaced, ...(now === null ? [] : [now])];
+    this.#set({ ...this.#draft, unplaced: rows });
+  }
+
+  /** Sends the place of `post` again, after a failure. */
+  placeAgain(post: string): Promise<void> {
+    return this.#settle(post, (area) => area.id);
+  }
+
+  /** Leaves `post` without a place. The hub hears of it if it may have the place. */
+  async leaveUnplaced(post: string): Promise<void> {
+    const left = this.#draft.unplaced.find((one) => one.post === post);
+    if (left?.isUnsure) return this.#settle(post, () => null);
+    this.#setUnplaced(post, null);
+  }
+
+  async #settle(post: string, to: (area: Area) => string | null): Promise<void> {
+    const left = this.#draft.unplaced.find((one) => one.post === post);
+    if (!left?.problem || this.#ended) return;
+    const sent = await this.#place({ ...left, problem: null }, to(left.area));
     if (sent) this.#events.say("area.changed");
   }
 
@@ -1195,12 +1205,12 @@ export class DraftStore {
     return stay({ kind: "unexpected" });
   }
 
-  /** Drops a refusal that said another device blocked this one, once that is over. */
-  afterBlock(): void {
+  /** Drops a refusal of `kind`, such as a block of this device, once that is over. */
+  afterRefusal(kind: Problem["kind"]): void {
     const { publishing } = this.#draft;
     if (publishing.kind !== "open" && publishing.kind !== "kept") return;
     const { problem } = publishing;
-    if (problem?.at === "screen" && problem.problem.kind === "device_paused") {
+    if (problem?.at === "screen" && problem.problem.kind === kind) {
       this.#publishing({ ...publishing, problem: null });
     }
   }

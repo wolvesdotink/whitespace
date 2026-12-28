@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use tracing::{info, warn};
-use ws_core::AppState;
+use ws_core::{AppState, ShareOffers};
 use ws_payments::{PaymentService, SupportKind};
 use ws_stripe::{Mode, SecretKey, SetupError, Stripe, WebhookSecret};
 use zeroize::Zeroizing;
@@ -155,7 +155,7 @@ impl Payments {
                  two endpoints: the events of the other are refused"
             );
         }
-        state.with_extension(PaymentService {
+        let service = PaymentService {
             provider: Arc::new(provider),
             rates: Arc::new(ws_costs::StoredRate),
             projects: Arc::new(ws_projects::MemberRecords),
@@ -167,7 +167,9 @@ impl Payments {
             platform_reserve: limits.platform_reserve,
             payout_from: limits.payout_from,
             also,
-        })
+        };
+        let shares = ShareOffers(Arc::new(service.clone()));
+        state.with_extension(shares).with_extension(service)
     }
 }
 
@@ -254,6 +256,7 @@ mod tests {
             let on = read(&all).unwrap().install(state());
             let service = on.extension::<PaymentService>().unwrap();
             assert_eq!(service.support_page, format!("{APP}/from-provider/support"));
+            assert!(on.extension::<ShareOffers>().is_some());
             assert_eq!((service.giver_cap, service.payout_from), (300, 2_500));
             assert_eq!(service.also, [SupportKind::Platform, SupportKind::Monthly]);
         }
