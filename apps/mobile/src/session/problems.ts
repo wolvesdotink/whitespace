@@ -137,6 +137,8 @@ const PAGE_MESSAGES = {
     website_missing: "organisations.error.websiteMissing",
     website_changed: "organisations.error.websiteChanged",
     website_held: "organisations.error.websiteHeld",
+    website_unproven: "organisations.error.websiteUnproven",
+    website_too_new: "organisations.error.websiteTooNew",
     website_unreachable: "organisations.error.websiteUnreachable",
     website_redirects: "organisations.error.websiteRedirects",
     website_file_missing: "organisations.error.fileMissing",

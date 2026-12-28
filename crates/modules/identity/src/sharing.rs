@@ -115,6 +115,9 @@ pub struct ReceivingDevices {
 pub struct CurrentVoiceKey {
     /// Its key id, 64 lowercase hex digits.
     pub key_id: String,
+    /// The key ids of every voice key that no root key change ended, this one and
+    /// the revoked ones included. A root key change names each of them.
+    pub open_keys: Vec<String>,
     /// Since which day it should be replaced, as the start of that day in UTC,
     /// in seconds since the Unix epoch. The hub knows of a device to which this
     /// key was shared, and that was blocked since, or whose person left, may no
@@ -123,6 +126,26 @@ pub struct CurrentVoiceKey {
     /// date, a device that signed out before its person left, or one that has
     /// the key without a share, such as the device that made it.
     pub replace_since: Option<u64>,
+}
+
+/// One change of the root key of an organisation.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OrganisationRootKeyChange {
+    /// When the hub recorded it, in seconds since the Unix epoch.
+    pub recorded_at: u64,
+    /// Whether the new root key took the place of a lost one without its
+    /// signature.
+    pub replacement: bool,
+    /// The owner in whose request it came, 32 lowercase hex digits. Null once
+    /// their account is gone.
+    pub changed_by: Option<String>,
+}
+
+/// The changes of the root key of an organisation.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct OrganisationRootKeyChanges {
+    /// The newest first, at most 32.
+    pub changes: Vec<OrganisationRootKeyChange>,
 }
 
 /// Refuses everybody while no organisation of the hub has a voice.
@@ -379,6 +402,31 @@ pub(crate) async fn voice_key(
     let (current, _) = sharing::current_keys(&mut tx, &organisation).await?;
     Ok(Json(CurrentVoiceKey {
         key_id: text::hex(current.as_bytes()),
+        open_keys: sharing::open_voice_keys(&mut tx, &organisation).await?,
         replace_since: sharing::lost_since(&mut tx, &organisation).await?,
+    }))
+}
+
+/// Read who changed the root key of an organisation, and when.
+///
+/// For its owners and admins. The envelopes are in `GET
+/// /directory/accounts/{account}/root-key`, which names nobody.
+#[utoipa::path(
+    get, path = "/root-key-changes", tag = "identity",
+    params(("organisation" = String, Query, description = "The organisation, 32 hex digits.")),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The changes.", body = OrganisationRootKeyChanges),
+        Refused,
+    ),
+)]
+pub(crate) async fn root_key_changes(
+    State(state): State<AppState>,
+    signed: SignedRequest,
+) -> Result<Json<OrganisationRootKeyChanges>, Problem> {
+    let mut tx = store::begin(state.pool()).await?;
+    let organisation = organisation(&state, &mut tx, &signed, ActingRole::Admin).await?;
+    Ok(Json(OrganisationRootKeyChanges {
+        changes: store::organisations::changes(&mut tx, &organisation).await?,
     }))
 }

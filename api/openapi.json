@@ -8803,6 +8803,95 @@
         "x-whitespace-limit-class": "account_creation"
       }
     },
+    "/identity/root-key-changes": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Read who changed the root key of an organisation, and when.",
+        "description": "For its owners and admins. The envelopes are in `GET\n/directory/accounts/{account}/root-key`, which names nobody.",
+        "operationId": "root_key_changes",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The changes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrganisationRootKeyChanges"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`account_suspended`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller does not have the role, the organisation has no\naccount of its own or does not exist, or organisations have no voice on this hub yet.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
     "/identity/sign-up": {
       "get": {
         "tags": [
@@ -19208,6 +19297,165 @@
         "x-whitespace-limit-class": "handle_lookup"
       }
     },
+    "/organisations/{id}/root-key-changes": {
+      "post": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Change the root key of an organisation.",
+        "description": "An owner gives the organisation another root key (section 20.6 of the\nidentity protocol). The old root key signs a planned change too. A\nreplacement, for one that is lost or stolen, has the signature of the new\nroot key alone, so the hub first looks for the code of the new one at the\norganisation's website: the six groups of five digits of section 20.5,\nwith single spaces between them, as the only content of the file\n`/.well-known/whitespace-root-key.txt` or as a TXT record of the name\n`_whitespace-root-key` under that of the website. It holds at once, and\nevery owner and admin gets a notification. A repeat answers with the time\nof the first. One account has the hub look at a website once a minute for\nthis, and gets `rate_limited` before.",
+        "operationId": "change_organisation_root_key",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RootKeyChangeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The hub recorded this change before.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RootKeyRecorded"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The organisation has the new root key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RootKeyRecorded"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`, a format error of the envelope, or `over_limit`: the organisation has 24 changes, for a planned one, or 32.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`voices_closed`, `forbidden`, `device_too_new`, `account_suspended`. `device_paused`: a revocation of the device that asks waits. `wrong_signer`: the change does not replace the current root key. `bad_signature`: a signature of it does not verify. `wrong_account`: it names another organisation, or a key id that is not a voice key of this one. `wrong_audience`: it names another hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`. `unknown_account`: the organisation has no root key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`broken_chain`: the change does not name the last one. `root_key_in_use`: the new root key has an account, or had one. `voice_key_replaced`: the change does not keep the current voice key alone, or leaves another one out. For a replacement: `website_unproven`: no website verifies the organisation. `website_too_new`: the hub has known the website as the organisation's for less than 14 days. `website_changed`: it changed during the check.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_yet_valid`: the change is dated in the future. `expired`: it was signed more than a day ago. What the website has to correct for a replacement: `website_unreachable`, `website_redirects`, `website_file_missing`, `website_file_too_large`, `website_file_wrong`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the hub looked at a website for this account less than a minute ago. Or `rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`website_check_busy`: the hub checks too many websites.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "own_keys"
+      }
+    },
     "/organisations/{id}/shown-members": {
       "get": {
         "tags": [
@@ -19369,7 +19617,7 @@
             }
           },
           "400": {
-            "description": "`malformed`, `unsupported_algorithm`: the root key is not ML-DSA-87.",
+            "description": "`malformed`, `unsupported_algorithm`: the root key is not ML-DSA-87. `over_limit`: the organisation has 1024 voice keys that no root key change ended.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -35411,6 +35659,46 @@
           },
           {
             "type": "object",
+            "description": "The main key of an organisation that the caller owned or was an admin of\nwas changed, with the signature of the old one. `GET\n/identity/root-key-changes` says who did it and when. It stays when the\ncaller loses the role, which a thief could take from them.",
+            "required": [
+              "organisation",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "organisation_key_changed"
+                ]
+              },
+              "organisation": {
+                "type": "string",
+                "description": "The organisation's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "As `organisation_key_changed`, for a main key that took the place of a lost\none without its signature. Everybody who follows the organisation is asked\nwhether they take it.",
+            "required": [
+              "organisation",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "organisation_key_replaced"
+                ]
+              },
+              "organisation": {
+                "type": "string",
+                "description": "The organisation's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The bank returned a payout of an organisation that the caller owns. An\nowner has to correct the bank details at the payment provider. The\npayouts are at `GET /payments/payouts` for the organisation.",
             "required": [
               "organisation",
@@ -39843,12 +40131,20 @@
         "type": "object",
         "description": "The current voice key of an organisation.",
         "required": [
-          "key_id"
+          "key_id",
+          "open_keys"
         ],
         "properties": {
           "key_id": {
             "type": "string",
             "description": "Its key id, 64 lowercase hex digits."
+          },
+          "open_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The key ids of every voice key that no root key change ended, this one and\nthe revoked ones included. A root key change names each of them."
           },
           "replace_since": {
             "type": [
@@ -44314,6 +44610,49 @@
           }
         }
       },
+      "OrganisationRootKeyChange": {
+        "type": "object",
+        "description": "One change of the root key of an organisation.",
+        "required": [
+          "recorded_at",
+          "replacement"
+        ],
+        "properties": {
+          "changed_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The owner in whose request it came, 32 lowercase hex digits. Null once\ntheir account is gone."
+          },
+          "recorded_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub recorded it, in seconds since the Unix epoch.",
+            "minimum": 0
+          },
+          "replacement": {
+            "type": "boolean",
+            "description": "Whether the new root key took the place of a lost one without its\nsignature."
+          }
+        }
+      },
+      "OrganisationRootKeyChanges": {
+        "type": "object",
+        "description": "The changes of the root key of an organisation.",
+        "required": [
+          "changes"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrganisationRootKeyChange"
+            },
+            "description": "The newest first, at most 32."
+          }
+        }
+      },
       "OrganisationView": {
         "type": "object",
         "description": "One organisation: as a member sees it, or its public page, which leaves\nout `created_at`, `role`, `removed_by_cases` and `page_down`.",
@@ -48094,6 +48433,19 @@
         },
         "additionalProperties": false
       },
+      "RootKeyChangeInput": {
+        "type": "object",
+        "description": "The body of `POST /organisations/{id}/root-key-changes`.",
+        "required": [
+          "change"
+        ],
+        "properties": {
+          "change": {
+            "type": "string",
+            "description": "The envelope, in base64url without padding: a root key change, which\nthe old and the new root key signed, or a replacement, which the new\none signed alone."
+          }
+        }
+      },
       "RootKeyChangeReceipt": {
         "type": "object",
         "description": "The answer to a root key change.",
@@ -48105,6 +48457,21 @@
             "type": "integer",
             "format": "int64",
             "description": "C: when the hub recorded this change, by the hub clock, in seconds\nsince the Unix epoch.",
+            "minimum": 0
+          }
+        }
+      },
+      "RootKeyRecorded": {
+        "type": "object",
+        "description": "A recorded change of an organisation's root key.",
+        "required": [
+          "recorded_at"
+        ],
+        "properties": {
+          "recorded_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the hub first recorded it, by the hub clock, in seconds since the\nUnix epoch.",
             "minimum": 0
           }
         }

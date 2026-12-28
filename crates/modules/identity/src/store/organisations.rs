@@ -5,26 +5,39 @@
 //! row `FOR UPDATE` and its device key rows in key id order. The rest follows
 //! the order of the parent module.
 
+use std::collections::HashSet;
+
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
-    ActingRole, ActsFor, Caller, LookupError, OrganisationAccounts, OrganisationFuture, Standing,
+    ActingRole, ActsFor, AppState, Caller, LookupError, OrganisationAccounts, OrganisationFuture,
+    RootKeyChanged, Standing,
 };
-use ws_crypto::VerifyingKey;
-use ws_protocol::identity::{SharedKey, SignedDeviceRevocation, VerifiedRequest};
-use ws_protocol::{AccountId, KeyId, UnixTime};
+use ws_crypto::{ContentHash, VerifyingKey};
+use ws_protocol::directory::RootKeyStep;
+use ws_protocol::identity::{
+    Audience, DeviceState, SharedKey, SignedDeviceRevocation, SignedRootKeyChange, VerifiedRequest,
+};
+use ws_protocol::limits::{
+    MAX_PLANNED_ROOT_KEY_CHANGES, MAX_ROOT_KEY_CHANGE_DEVICES, MAX_ROOT_KEY_CHANGES,
+};
+use ws_protocol::{AccountId, KeyId, StructureType, UnixTime};
 
 use super::sharing;
 use super::{
     Device, KeyState, NewDevice, RESERVATION_LIFETIME_SECS, RevocationKind, account_deleted,
-    account_id, add_device, begin, check_dated, check_fresh, conflict_refusal, deleted_at,
-    end_keys, erase, from_db, hub_clock, insert_account, insert_device, key_state, load_device,
-    lock_hub_clock, lock_keys, lock_standing, peek_hub_clock, record_nonce, refuse_new_signer,
-    stamp_device, to_db, unknown_account, unstage_account, unstage_device,
+    account_id, add_device, begin, check_chain, check_change_time, check_dated, check_fresh,
+    conflict_refusal, deleted_at, device_paused, end_keys, erase, from_db, hub_clock,
+    insert_account, insert_device, key_state, load_device, lock_hub_clock, lock_keys,
+    lock_root_key, lock_standing, peek_hub_clock, record_nonce, recorded_change, refuse_new_signer,
+    root_key_replaced, signer_ended, stamp_device, suspended, to_db, unknown_account,
+    unstage_account, unstage_device, write_change,
 };
 use crate::IdentityDirectory;
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::routes::check_root_key;
+use crate::sharing::OrganisationRootKeyChange;
+use crate::verifier::IdentityVerifier;
 
 type Tx = Transaction<'static, Postgres>;
 
@@ -174,6 +187,19 @@ async fn approve(
             "Another voice key took the place of the one this approval names.",
         );
     }
+    let open: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM identity.device_keys WHERE account = $1 AND left_out IS NULL",
+    )
+    .bind(&organisation.as_bytes()[..])
+    .fetch_one(&mut **tx)
+    .await?;
+    // A root key change has to name them all.
+    if usize::try_from(open).is_ok_and(|open| open >= MAX_ROOT_KEY_CHANGE_DEVICES) {
+        return refuse(
+            Code::OverLimit,
+            "The organisation has as many voice keys as a root key change can name.",
+        );
+    }
     store_approval(tx, organisation, &keys.root_key, key_id, owner, env).await
 }
 
@@ -232,6 +258,145 @@ async fn revoke(
             "The revoked key id is not a voice key of this organisation.",
         ),
     }
+}
+
+/// The code by which people compare `key` (section 20.5).
+fn compare_code(key: &[u8]) -> String {
+    let hash = *ContentHash::of(key).as_bytes();
+    let (groups, _) = hash.as_chunks::<4>();
+    let digits = |group: &[u8; 4]| format!("{:05}", u32::from_be_bytes(*group) % 100_000);
+    let groups: Vec<String> = groups.iter().take(6).map(digits).collect();
+    groups.join(" ")
+}
+
+/// Records a change or a replacement of the root key in the request of `owner`
+/// (section 20.6). The hub asks the website between two of these, so each asks
+/// again whether the owner and their device still act. The caller holds the owner's
+/// account.
+async fn change_root_key(
+    tx: &mut Tx,
+    organisation: &AccountId,
+    envelope: &[u8],
+    owner: &Caller,
+    audience: &Audience,
+    env: &Env,
+) -> Result<RootKeyChanged, Failure> {
+    let keys = lock_open(tx, organisation).await?;
+    let keys = keys.ok_or_else(unknown_account)?;
+    let change = RootKeyStep::verify(envelope, organisation, audience, env.now())
+        .map_err(|err| Failure::protocol(err, Place::Content, "root key change"))?;
+    let new_root_key = change.new_root_key();
+    let replacement = change.is_replacement();
+    let answer = |recorded_at, new| RootKeyChanged {
+        recorded_at,
+        new,
+        replacement: replacement.then(|| compare_code(new_root_key.as_bytes())),
+    };
+    let hash = ContentHash::of(envelope);
+    if let Some(at) = recorded_change(&mut **tx, organisation, &hash).await? {
+        return Ok(answer(UnixTime::from_secs(at), false));
+    }
+    if keys.root_key != change.old_root_key().as_bytes() {
+        return Err(root_key_replaced());
+    }
+    // Its revocation takes the same row, so it comes before this change or
+    // after it.
+    let device = owner.key_id();
+    sqlx::query("SELECT 1 FROM identity.device_keys WHERE key_id = $1 FOR SHARE")
+        .bind(&device.as_bytes()[..])
+        .execute(&mut **tx)
+        .await?;
+    lock_root_key(tx, new_root_key.as_bytes()).await?;
+    let clock = hub_clock(tx, env).await?;
+    match key_state(tx, &device, clock).await? {
+        KeyState::Acts => {}
+        KeyState::Paused => return Err(device_paused()),
+        KeyState::Revoked => return Err(signer_ended()),
+    }
+    // Whoever suspends the account waits for the row of the device.
+    if let Some(suspended) = suspended(tx, &owner.account(), clock).await? {
+        return Err(Failure::Suspended(suspended));
+    }
+    let fields = change.fields();
+    // A thief cannot use up the places of the way back with planned changes.
+    let most = if replacement {
+        MAX_ROOT_KEY_CHANGES
+    } else {
+        MAX_PLANNED_ROOT_KEY_CHANGES
+    };
+    let number = check_chain(tx, organisation, fields, new_root_key, most).await??;
+
+    let listed: HashSet<&[u8]> = fields
+        .devices
+        .iter()
+        .map(|(key, _)| &key.as_bytes()[..])
+        .collect();
+    let known: Vec<(Vec<u8>, bool)> = sqlx::query_as(
+        "SELECT key_id, left_out IS NULL FROM identity.device_keys WHERE account = $1",
+    )
+    .bind(&organisation.as_bytes()[..])
+    .fetch_all(&mut **tx)
+    .await?;
+    let ours: HashSet<&[u8]> = known.iter().map(|(key, _)| key.as_slice()).collect();
+    if !listed.is_subset(&ours) {
+        return refuse(
+            Code::WrongAccount,
+            "The change lists a key id that is not a voice key of this organisation.",
+        );
+    }
+    let mut kept = fields
+        .devices
+        .iter()
+        .filter(|(_, state)| *state == DeviceState::GoesOn);
+    let current = (kept.next(), kept.next());
+    let keeps_current =
+        matches!(current, (Some((key, _)), None) if keys.voice_key == key.as_bytes());
+    let names_all = known
+        .iter()
+        .all(|(key, open)| !open || listed.contains(key.as_slice()));
+    if !keeps_current || !names_all {
+        return refuse(
+            Code::VoiceKeyReplaced,
+            "The change keeps the current voice key alone and names every other one that no \
+             change ended. The organisation has other voice keys than it says.",
+        );
+    }
+    check_change_time(fields, clock)?;
+
+    let by = (number, Some(&owner.account()));
+    write_change(tx, organisation, &change, &hash, by, clock).await?;
+    // Both name the root key that is gone.
+    sqlx::query("DELETE FROM identity.voice_approvals WHERE account = $1")
+        .bind(&organisation.as_bytes()[..])
+        .execute(&mut **tx)
+        .await?;
+    sharing::delete_shares(tx, Some(organisation), None, &[SharedKey::Root], None).await?;
+    Ok(answer(clock, true))
+}
+
+/// Who changed the root key of `organisation` and when, the newest first.
+pub(crate) async fn changes(
+    conn: &mut PgConnection,
+    organisation: &AccountId,
+) -> Result<Vec<OrganisationRootKeyChange>, Failure> {
+    let rows: Vec<(Vec<u8>, i64, Option<String>)> = sqlx::query_as(
+        "SELECT envelope, recorded_at, encode(changed_by, 'hex') FROM identity.root_key_changes
+         WHERE account = $1 ORDER BY number DESC",
+    )
+    .bind(&organisation.as_bytes()[..])
+    .fetch_all(conn)
+    .await?;
+    let change = |(envelope, recorded_at, changed_by): (Vec<u8>, i64, Option<String>)| {
+        let envelope = SignedRootKeyChange::from_bytes(&envelope)
+            .map_err(|_| Failure::Internal("a stored root key change does not parse"))?;
+        let code = envelope.structure_type_code();
+        Ok(OrganisationRootKeyChange {
+            recorded_at: from_db(recorded_at)?,
+            replacement: code == StructureType::RootKeyReplacement.code(),
+            changed_by,
+        })
+    };
+    rows.into_iter().map(change).collect()
 }
 
 async fn end(tx: &mut Tx, organisation: &AccountId, env: &Env) -> Result<(), Failure> {
@@ -473,6 +638,20 @@ impl OrganisationAccounts for IdentityDirectory {
         Box::pin(async move { Ok(revoke(tx, organisation, envelope, self.env()).await?) })
     }
 
+    fn change_root_key<'a>(
+        &'a self,
+        state: &'a AppState,
+        tx: &'a mut Tx,
+        organisation: &'a AccountId,
+        envelope: &'a [u8],
+        owner: &'a Caller,
+    ) -> OrganisationFuture<'a, RootKeyChanged> {
+        Box::pin(async move {
+            let (audience, env) = (IdentityVerifier::of(state)?.audience(), self.env());
+            Ok(change_root_key(tx, organisation, envelope, owner, &audience, env).await?)
+        })
+    }
+
     fn end<'a>(
         &'a self,
         tx: &'a mut Tx,
@@ -493,5 +672,18 @@ impl OrganisationAccounts for IdentityDirectory {
             let clock = peek_hub_clock(conn, self.env()).await?;
             Ok(sharing::end_shares(conn, Some(organisation), person, role, clock).await?)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// `packages/crypto/test/organisation.test.ts` has the same example: a person
+    /// reads the one code in the app and puts it where the hub looks for the other.
+    #[test]
+    fn the_code_of_a_root_key_is_the_one_the_app_shows() {
+        assert_eq!(
+            super::compare_code(&[0x41; 2593]),
+            "35204 06941 07146 24773 09301 81368"
+        );
     }
 }

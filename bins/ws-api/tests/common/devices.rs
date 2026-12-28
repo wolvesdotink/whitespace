@@ -71,6 +71,15 @@ pub struct Setup {
 /// The modules of `ws_app::registry` these tests use, in its order, with
 /// the identity module on `clock`.
 pub fn manual_registry(clock: &Arc<ManualClock>) -> ModuleRegistry {
+    manual_registry_with(clock, ws_organisations::Organisations::new())
+}
+
+/// [`manual_registry`] with a module `organisations` that reads its websites
+/// from elsewhere.
+pub fn manual_registry_with(
+    clock: &Arc<ManualClock>,
+    organisations: ws_organisations::Organisations,
+) -> ModuleRegistry {
     let mut registry = ModuleRegistry::new();
     registry
         .register(ws_identity::Identity::with_clock(clock.clone()))
@@ -83,7 +92,7 @@ pub fn manual_registry(clock: &Arc<ManualClock>) -> ModuleRegistry {
         .and_then(|r| r.register(ws_staff::Staff::new()))
         .and_then(|r| r.register(ws_stories::Stories::new()))
         .and_then(|r| r.register(ws_app::moderation()))
-        .and_then(|r| r.register(ws_organisations::Organisations::new()))
+        .and_then(|r| r.register(organisations))
         .and_then(|r| r.register(ws_projects::Projects::new()))
         .and_then(|r| r.register(ws_collaborations::Collaborations::new()))
         .and_then(|r| r.register(ws_profiles::Profiles::new()))

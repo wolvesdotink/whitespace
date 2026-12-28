@@ -16,7 +16,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments::{comment, comment_id, review, send};
 use common::devices::{self, Device, Setup, hex, manual_registry};
 use common::organisations::{
-    b64, key_id, limited, organisation, path, reserve, tell, verify, with_account,
+    b64, key_id, limited, open_voices, organisation, path, reserve, tell, verify, with_account,
 };
 use common::reports::{Site, id, removal, removed, reversed, text};
 use common::staff::staff_call;
@@ -59,7 +59,7 @@ use ws_protocol::{
 use ws_storage::{UsageReport, UsageSink};
 
 /// `by` revokes the voice key `org.key`.
-async fn revoke(setup: &Setup, by: &Device, org: &Device) -> Reply {
+pub(crate) async fn revoke(setup: &Setup, by: &Device, org: &Device) -> Reply {
     let revocation = DeviceRevocation::new(org.account, key_id(org), setup.now());
     let envelope = revocation.sign(&org.root).unwrap();
     let body = json!({"revocation": b64(envelope.as_bytes())});
@@ -69,7 +69,13 @@ async fn revoke(setup: &Setup, by: &Device, org: &Device) -> Reply {
 
 /// `by` invites `who` with `role` to the organisation or project at `path`,
 /// and they accept. Returns the path of their membership.
-async fn join(setup: &Setup, by: &Device, who: &Device, path: &str, role: &str) -> String {
+pub(crate) async fn join(
+    setup: &Setup,
+    by: &Device,
+    who: &Device,
+    path: &str,
+    role: &str,
+) -> String {
     let who_id = hex(who.account.as_bytes());
     let body = json!({"account": who_id, "role": role});
     let invited = tell(setup, by, "POST", &format!("{path}/invitations"), &body).await;
@@ -108,7 +114,7 @@ async fn ended(setup: &Setup, org: &Device) -> bool {
 
 /// A hub on its own clock whose organisations have a voice and whose projects
 /// can go public.
-async fn with_voices(pool: PgPool) -> Setup {
+pub(crate) async fn with_voices(pool: PgPool) -> Setup {
     let clock = Arc::new(ManualClock::new(1_800_000_000));
     let settings = hub::settings(hub::certificates(1_800_000_000));
     let setup = Setup::start_manual(pool, clock.clone(), settings).await;
@@ -243,7 +249,7 @@ async fn a_project_is_followed_once_it_is_public_and_until_it_goes(pool: PgPool)
 
 /// `org` with a new voice key, which `owner` approved. The old one is not
 /// revoked.
-async fn replaced(setup: &Setup, owner: &Device, org: &Device) -> Device {
+pub(crate) async fn replaced(setup: &Setup, owner: &Device, org: &Device) -> Device {
     let (next, enrolment) = setup.enrolment(org);
     let body = json!({"key_id": hex(key_id(&next).as_bytes()),
                       "replaces": hex(key_id(org).as_bytes())});
@@ -308,7 +314,7 @@ async fn named(setup: &Setup, devices: &[&Device]) -> Vec<String> {
     keys
 }
 
-fn of_org(path: &str, org: &Device) -> String {
+pub(crate) fn of_org(path: &str, org: &Device) -> String {
     format!("{path}?organisation={}", id(org))
 }
 
@@ -339,7 +345,7 @@ fn sorted(keys: &[&String]) -> Vec<String> {
 }
 
 /// An organisation of `owner` with an account, on a hub without a moderator.
-async fn voiced(setup: &Setup, owner: &Device) -> Device {
+pub(crate) async fn voiced(setup: &Setup, owner: &Device) -> Device {
     let (org, enrolment) = organisation(setup, owner).await;
     let reserved = reserve(setup, owner, &org).await;
     assert_eq!(reserved.status, StatusCode::OK, "{:?}", reserved.body);
@@ -457,7 +463,7 @@ async fn a_receiving_key_is_the_one_its_device_signed_last(pool: PgPool) {
 }
 
 /// `device` names a receiving key of its own. Returns the key.
-async fn receiver(setup: &Setup, device: &Device) -> DecapsulationKey {
+pub(crate) async fn receiver(setup: &Setup, device: &Device) -> DecapsulationKey {
     let key = DecapsulationKey::generate(KemAlgorithm::MlKem1024).unwrap();
     let named = name_key(setup, device, &naming(setup, device, &key)).await;
     assert_eq!(named.status, StatusCode::NO_CONTENT, "{:?}", named.body);
@@ -469,12 +475,12 @@ fn naming(setup: &Setup, device: &Device, key: &DecapsulationKey) -> String {
     b64(key.sign(&device.key).unwrap().as_bytes())
 }
 
-fn sealed(org: &Device, key: &SigningKey, to: &DecapsulationKey) -> KeyShare {
+pub(crate) fn sealed(org: &Device, key: &SigningKey, to: &DecapsulationKey) -> KeyShare {
     KeyShare::seal(org.account, key, to.encapsulation_key()).unwrap()
 }
 
 /// `by` passes on `share` to the device `to`.
-async fn share_with(setup: &Setup, by: &Device, to: &Device, share: &KeyShare) -> Reply {
+pub(crate) async fn share_with(setup: &Setup, by: &Device, to: &Device, share: &KeyShare) -> Reply {
     let route = format!("/identity/key-shares/{}", hex(key_id(to).as_bytes()));
     let body = json!({"share": b64(share.as_bytes())});
     tell(setup, by, "PUT", &route, &body).await
@@ -496,12 +502,12 @@ async fn drop_share(setup: &Setup, device: &Device, org: &Device, key: &str) -> 
 }
 
 #[track_caller]
-fn stored(reply: &Reply) {
+pub(crate) fn stored(reply: &Reply) {
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
 }
 
 /// The shares of the keys of `org` that `device` is handed.
-async fn handed(setup: &Setup, device: &Device, org: &Device) -> Vec<String> {
+pub(crate) async fn handed(setup: &Setup, device: &Device, org: &Device) -> Vec<String> {
     let reply = setup
         .call(device, "GET", &of_org("/identity/key-shares", org))
         .await;
@@ -1015,24 +1021,24 @@ async fn an_organisation_that_nobody_leads_ends_with_its_last_owner(pool: PgPool
     assert!(ended(&setup, &org).await);
 }
 
-const NOTIFICATIONS: &str = "/notifications/mine";
+pub(crate) const NOTIFICATIONS: &str = "/notifications/mine";
 const STATEMENTS: &str = "/moderation/statements";
 const COMPLAINTS: &str = "/moderation/complaints";
 
 #[track_caller]
-fn refused(reply: &Reply, status: u16, code: &str) {
+pub(crate) fn refused(reply: &Reply, status: u16, code: &str) {
     let problem = reply.assert_problem(StatusCode::from_u16(status).unwrap());
     assert_eq!(problem["code"], code);
 }
 
 #[track_caller]
-fn not_acting(reply: &Reply) {
+pub(crate) fn not_acting(reply: &Reply) {
     refused(reply, 404, "organisation_not_found");
 }
 
 /// A hub with a moderator whose organisations have a voice and whose projects
 /// can go public.
-async fn moderated(pool: PgPool) -> Site {
+pub(crate) async fn moderated(pool: PgPool) -> Site {
     limited(pool, RateLimits::off()).await
 }
 
@@ -1057,7 +1063,7 @@ async fn put(setup: &Setup, by: &Device, post: &(String, String)) -> Reply {
 }
 
 /// A post that `by` published for `author`, an organisation or themself.
-async fn post_of(setup: &Setup, by: &Device, author: &Device) -> String {
+pub(crate) async fn post_of(setup: &Setup, by: &Device, author: &Device) -> String {
     let post = post_by(setup, author, author, "Moss.");
     let reply = put(setup, by, &post).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
@@ -1769,7 +1775,7 @@ async fn the_usage_of_an_organisation_is_for_its_owners_and_admins(pool: PgPool)
 }
 
 /// Suspends `who` for a time.
-async fn suspend(setup: &Setup, who: &Device) {
+pub(crate) async fn suspend(setup: &Setup, who: &Device) {
     let suspended = "INSERT INTO identity.suspensions VALUES ($1, $1, 9000000000)";
     let suspended = sqlx::query(suspended).bind(&who.account.as_bytes()[..]);
     suspended.execute(setup.state.pool()).await.unwrap();
@@ -2106,6 +2112,56 @@ async fn editors_publish_as_the_organisation_and_only_its_admins_read_who_did(po
     let theirs = format!("/posts/{}", post_of(setup, stranger, stranger).await);
     let read = setup.call(owner, "GET", &publisher(&theirs)).await;
     refused(&read, 404, "post_not_found");
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_an_organisation_published_goes_with_its_page_also_after_the_voices_close(
+    pool: PgPool,
+) {
+    let mut site = Site::start(pool.clone()).await;
+    let closed = site.setup.state.clone();
+    open_voices(&mut site.setup, RateLimits::off());
+    let org = with_account(&site).await;
+    let (setup, owner, reader) = (&site.setup, &site.owner, &site.reporter);
+    join(setup, owner, reader, &path(&org), "member").await;
+    assert_eq!(follow(setup, reader, &org).await.0, StatusCode::CREATED);
+    let post = post_of(setup, owner, &org).await;
+    // By a member, on the page of the organisation and not on their own.
+    let attached = post_of(setup, reader, reader).await;
+    place(setup, reader, &attached, [Some(&id(&org)), None], false).await;
+    let story = story_of(setup, owner, &org, "Moss grows.").await;
+
+    let registry = ws_app::registry().unwrap();
+    site.setup.app = ws_api::app(&registry, closed, Limits::default()).unwrap();
+    let (setup, owner, reader) = (&site.setup, &site.owner, &site.reporter);
+    let own = format!("/posts/by-account/{}", id(&org));
+    let read = async || {
+        let mut found = Vec::new();
+        for (path, content) in [
+            (&format!("/posts/{post}"), &post),
+            (&own, &post),
+            (&format!("/posts/{attached}"), &attached),
+            (&format!("/stories/by-account/{}", id(&org)), &story),
+        ] {
+            let answer = setup.send(get(path)).await;
+            found.push(
+                answer.status.is_success() && answer.json().to_string().contains(content.as_str()),
+            );
+        }
+        let feed = site.own(reader, "/posts/feed").await;
+        found.push(feed.to_string().contains(&post));
+        found
+    };
+    assert_eq!(read().await, [true; 5]);
+    let new = put(setup, owner, &post_by(setup, &org, &org, "New.")).await;
+    refused(&new, 409, "page_not_public");
+    let new = story_by(setup, &org, &org, "New.");
+    let new = stories::put(setup, owner, &new).await;
+    refused(&new, 409, "page_not_public");
+    assert_eq!(follow(setup, owner, &org).await.0, StatusCode::NOT_FOUND);
+
+    run(&pool, PAGES_DOWN).await;
+    assert_eq!(read().await, [false; 5]);
 }
 
 /// What `asked`, a publication for `org`, answers if `sql` commits for `who`

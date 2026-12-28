@@ -409,6 +409,11 @@ impl Module for Identity {
                 "keys for backups",
                 include_str!("../migrations/0023_backup_keys.sql"),
             ),
+            Migration::new(
+                24,
+                "who changed the root key of an organisation",
+                include_str!("../migrations/0024_organisation_root_keys.sql"),
+            ),
         ]
     }
 

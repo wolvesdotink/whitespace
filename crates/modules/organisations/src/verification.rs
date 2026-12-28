@@ -2,8 +2,8 @@
 //! verifies it.
 //!
 //! The hub draws a code for one organisation and one website. The owner puts
-//! it into the file [`FILE_PATH`] of that website, or into a TXT record of
-//! its name under [`RECORD_LABEL`], and the hub looks at both. The code is
+//! it into the file of that website or the TXT record of its name that
+//! [`VERIFICATION`] says, and the hub looks at both. The code is
 //! public there and proves nothing by itself: the hub compares it only with
 //! that of the organisation that asks.
 
@@ -25,30 +25,51 @@ use ws_fetch::{
     deadline_for_size,
 };
 use ws_protocol::AccountId;
+use ws_protocol::limits::NEW_DEVICE_SECS;
 
 use crate::error::{Code, Failure, unpublished};
-use crate::store::{Organisation, ROLE_OWNER, lock_for_member, not_a_member, random_id, read};
+use crate::store::{Organisation, ROLE_OWNER, id, lock_for_member, not_a_member, random_id, read};
 
-/// Where a website holds the code. The path never holds the code, so a site
-/// that repeats the path in its answer proves nothing.
-pub(crate) const FILE_PATH: &str = "/.well-known/whitespace-verification.txt";
+/// Where a website can hold a code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodePlace {
+    /// The path of a file. It never holds the code, so a site that repeats
+    /// the path in its answer proves nothing.
+    pub file: &'static str,
+    /// The name under that of the website whose TXT record can hold the code.
+    /// An underscore starts no host name, so no website has this one.
+    pub record: &'static str,
+}
 
-/// The name under that of the website whose TXT record can hold the code. An
-/// underscore starts no host name, so no website has this one.
-pub(crate) const RECORD_LABEL: &str = "_whitespace-verification";
+/// The place of the code that verifies an organisation.
+pub(crate) const VERIFICATION: CodePlace = CodePlace {
+    file: "/.well-known/whitespace-verification.txt",
+    record: "_whitespace-verification",
+};
+
+/// The place of the code of a root key that takes the place of a lost one
+/// (section 20.6 of the identity protocol).
+pub(crate) const ROOT_KEY: CodePlace = CodePlace {
+    file: "/.well-known/whitespace-root-key.txt",
+    record: "_whitespace-root-key",
+};
 
 /// The largest file: far above the 32 digits of a code and a line break,
 /// far below a page of a website.
 const MAX_FILE: u16 = 1024;
 
-/// How many seconds pass between two checks of one organisation. Above the
-/// 21 that a fetch takes at most, so an organisation has one at a time.
+/// How many seconds pass between two checks of one organisation, and between
+/// two looks for the code of a root key that one account asks for. Above the
+/// 21 that a fetch takes at most, so each has one at a time.
 const CHECK_EVERY: i64 = 60;
 
-/// The most checks at once in one hub process. Each holds a connection and
+/// The most checks at once in one hub process, and the most looks for the code of
+/// a root key beside them. Each holds a connection and
 /// [`MAX_FILE`] bytes for at most 21 seconds. The rate limit lets an account
-/// with ten organisations start ten at once, so four accounts with slow
-/// sites can fill them, for that long and once in ten minutes.
+/// with ten organisations start ten checks at once, so four accounts with slow
+/// sites can fill their places, for that long and once in ten minutes. An
+/// account starts one look for a root key in [`CHECK_EVERY`] seconds, so 32 of them have to
+/// act together to fill those, and they leave the checks alone.
 const CHECKS: NonZeroU32 = NonZeroU32::MIN.saturating_add(31);
 
 /// The most checks of one website at once in one hub process. Above 1, so that a check does
@@ -58,8 +79,9 @@ const SITE_CHECKS: NonZeroU32 = NonZeroU32::MIN.saturating_add(3);
 /// The slots a check takes: one for the file and one for the record.
 const SLOTS_EACH: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
 
-/// How many requests to websites a [`HubReader`] has under way at most.
-pub const WEBSITE_FETCHES: u32 = CHECKS.get() * SLOTS_EACH.get();
+/// How many requests to websites a [`HubReader`] has under way at most: for the
+/// checks, and as many for root keys.
+pub const WEBSITE_FETCHES: u32 = 2 * CHECKS.get() * SLOTS_EACH.get();
 
 /// How many looks in a row, about one a day, find no code before the
 /// verification ends.
@@ -68,6 +90,14 @@ const LOOKS_UNTIL_THE_END: i16 = 14;
 /// The look without the code that has the hub tell the owners again. It
 /// told them first at the first one.
 const REMINDER: i16 = 11;
+
+/// For how many seconds the hub has seen the code of the verification at a
+/// website before it can vouch for a root key: as long as a device is new.
+const PROVEN_FOR: i64 = NEW_DEVICE_SECS.cast_signed();
+
+/// For how many seconds after the hub last saw the code at a website the time
+/// before counts, if the organisation comes back to it.
+const PROOF_KEPT: i64 = 30 * 86_400;
 
 /// What [`WebsiteReader::read`] returns.
 pub type ReadFuture<'a> = Pin<Box<dyn Future<Output = Result<Answer, FetchError>> + Send + 'a>>;
@@ -78,49 +108,70 @@ pub type RecordFuture<'a> = Pin<Box<dyn Future<Output = Result<bool, FetchError>
 /// Looks for the code at a website. The hub uses [`ws_fetch::Fetcher`];
 /// tests, which contact no website, bring their own.
 pub trait WebsiteReader: Send + Sync + 'static {
-    /// What `website` answers to a `GET` of the file, asked for over
-    /// `egress`, which is the same for each.
-    fn read<'a>(&'a self, website: &'a CheckedAddress, egress: &'a Egress) -> ReadFuture<'a>;
+    /// What `website` answers to a `GET` of the file at `place`, asked for
+    /// over `egress`, which is the same for each.
+    fn read<'a>(
+        &'a self,
+        website: &'a CheckedAddress,
+        place: CodePlace,
+        egress: &'a Egress,
+    ) -> ReadFuture<'a>;
 
-    /// Whether the TXT record of `website` holds `code`, asked for as in
-    /// [`read`](Self::read).
+    /// Whether the TXT record of `website` at `place` holds `code`, asked for
+    /// as in [`read`](Self::read).
     fn has_record<'a>(
         &'a self,
         website: &'a CheckedAddress,
+        place: CodePlace,
         code: &'a str,
         egress: &'a Egress,
     ) -> RecordFuture<'a>;
 }
 
-/// The guarded fetcher, made at the first check: the worker and the
+/// The guarded fetchers, each made at its first use: the worker and the
 /// commands of the hub build the module too and never check.
 #[derive(Default)]
-pub struct HubReader(OnceLock<Result<Fetcher, FetchError>>);
+pub struct HubReader {
+    checks: OnceLock<Result<Fetcher, FetchError>>,
+    /// With places of its own, so that whoever replaces a root key and whoever
+    /// verifies a website do not wait for each other.
+    root_keys: OnceLock<Result<Fetcher, FetchError>>,
+}
 
 impl HubReader {
-    fn fetcher(&self, egress: &Egress) -> Result<&Fetcher, FetchError> {
+    fn fetcher(&self, place: CodePlace, egress: &Egress) -> Result<&Fetcher, FetchError> {
         let slots = || {
             Slots::new(
                 CHECKS.saturating_mul(SLOTS_EACH),
                 SITE_CHECKS.saturating_mul(SLOTS_EACH),
             )
         };
-        let fetcher = self.0.get_or_init(|| Fetcher::new(slots(), egress));
+        let fetcher = if place == ROOT_KEY {
+            &self.root_keys
+        } else {
+            &self.checks
+        };
+        let fetcher = fetcher.get_or_init(|| Fetcher::new(slots(), egress));
         fetcher.as_ref().map_err(Clone::clone)
     }
 }
 
 impl WebsiteReader for HubReader {
-    fn read<'a>(&'a self, website: &'a CheckedAddress, egress: &'a Egress) -> ReadFuture<'a> {
+    fn read<'a>(
+        &'a self,
+        website: &'a CheckedAddress,
+        place: CodePlace,
+        egress: &'a Egress,
+    ) -> ReadFuture<'a> {
         Box::pin(async move {
             let total_deadline = deadline_for_size(u64::from(MAX_FILE))
                 .and_then(|time| Instant::now().checked_add(time))
                 .ok_or(FetchError::InvalidRequest)?;
-            self.fetcher(egress)?
+            self.fetcher(place, egress)?
                 .fetch(&FetchRequest {
                     address: website,
                     method: Method::GET,
-                    path: FILE_PATH,
+                    path: place.file,
                     headers: &[],
                     body: Bytes::new(),
                     max_body: usize::from(MAX_FILE),
@@ -133,12 +184,13 @@ impl WebsiteReader for HubReader {
     fn has_record<'a>(
         &'a self,
         website: &'a CheckedAddress,
+        place: CodePlace,
         code: &'a str,
         egress: &'a Egress,
     ) -> RecordFuture<'a> {
         Box::pin(async move {
-            self.fetcher(egress)?
-                .has_txt(website, RECORD_LABEL, code)
+            self.fetcher(place, egress)?
+                .has_txt(website, place.record, code)
                 .await
         })
     }
@@ -218,7 +270,7 @@ fn proves(answer: Result<Answer, FetchError>, code: &str) -> Result<(), Failure>
         (200, Some(body)) if is_code(&body) => Ok(()),
         (200, Some(_)) => refuse(
             Code::WebsiteFileWrong,
-            "The file holds something else than the code of this organisation and website.",
+            "The file holds something else than the code.",
         ),
         (200, None) => refuse(
             Code::WebsiteFileTooLarge,
@@ -385,24 +437,101 @@ async fn start_check(
     Ok(Start::Fetch(address, code))
 }
 
-/// Whether the file or the TXT record of the website holds `code`. If not, the
+/// Whether the file or the TXT record of the website at `place` holds `code`. If not, the
 /// answer speaks of the file, which says more than a record that is not there.
-async fn look(
+pub(crate) async fn look(
     reader: &dyn WebsiteReader,
     egress: &Egress,
     address: &CheckedAddress,
+    place: CodePlace,
     code: &str,
 ) -> Result<(), Failure> {
     // Both at once, so that a website that never answers leaves the request
     // of a check time to end.
     let (file, record) = tokio::join!(
-        reader.read(address, egress),
-        reader.has_record(address, code, egress),
+        reader.read(address, place, egress),
+        reader.has_record(address, place, code, egress),
     );
     if record == Ok(true) {
         return Ok(());
     }
     proves(file, code)
+}
+
+/// Notes that `caller` has the hub look for the code of a root key now, or
+/// returns how long they wait since the last one they asked for. For the
+/// account and not for the organisation: a thief who is an owner too would
+/// otherwise keep the others from the way back.
+pub(crate) async fn start_look(
+    pool: &PgPool,
+    org: &[u8; 16],
+    caller: &AccountId,
+) -> Result<Option<RateLimited>, Failure> {
+    let mut tx = pool.begin().await?;
+    // So that of two requests at once the second sees the first.
+    sqlx::query(
+        "SELECT 1 FROM organisations.members WHERE account = $1 ORDER BY organisation FOR UPDATE",
+    )
+    .bind(id(caller))
+    .execute(&mut *tx)
+    .await?;
+    let since: Option<i64> = sqlx::query_scalar(
+        "SELECT floor(extract(epoch FROM clock_timestamp() - max(root_key_look_at)))::bigint
+         FROM organisations.members WHERE account = $1",
+    )
+    .bind(id(caller))
+    .fetch_one(&mut *tx)
+    .await?;
+    let wait = CHECK_EVERY.saturating_sub(since.unwrap_or(CHECK_EVERY));
+    if let Ok(wait @ 1..) = u64::try_from(wait) {
+        return Ok(Some(RateLimited::new(Duration::from_secs(wait))));
+    }
+    sqlx::query(
+        "UPDATE organisations.members SET root_key_look_at = clock_timestamp()
+         WHERE organisation = $1 AND account = $2",
+    )
+    .bind(&org[..])
+    .bind(id(caller))
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(None)
+}
+
+/// The website of the organisation, whose row the caller holds, if it can vouch
+/// for a root key: it is verified, and up to its last look that found the code
+/// the hub has known it as the organisation's for [`PROVEN_FOR`].
+pub(crate) async fn vouching(
+    conn: &mut PgConnection,
+    org: &[u8; 16],
+) -> Result<CheckedAddress, Failure> {
+    let (website, verified, known): (Option<String>, bool, bool) = sqlx::query_as(
+        "SELECT o.website,
+                EXISTS (SELECT FROM organisations.verified_websites v
+                        WHERE v.organisation = o.id AND v.website = o.website),
+                EXISTS (SELECT FROM organisations.proven_websites p
+                        WHERE p.organisation = o.id AND p.website = o.website
+                          AND p.seen_at >= p.proven_at + make_interval(secs => $2))
+         FROM organisations.organisations o WHERE o.id = $1",
+    )
+    .bind(&org[..])
+    .bind(PROVEN_FOR)
+    .fetch_one(conn)
+    .await?;
+    let refuse = |code, detail| Err(Failure::refuse(code, detail));
+    match website {
+        Some(website) if verified && known => {
+            address(&website).ok_or(Failure::Internal("a stored website is no origin"))
+        }
+        Some(_) if verified => refuse(
+            Code::WebsiteTooNew,
+            "The hub has known this website as the organisation's for less than 14 days.",
+        ),
+        _ => refuse(
+            Code::WebsiteUnproven,
+            "The organisation is not verified by its website.",
+        ),
+    }
 }
 
 /// Looks for the code at the website and, if it finds it, verifies the
@@ -420,7 +549,7 @@ pub(crate) async fn check(
         Start::Done(checked) => return Ok(checked),
         Start::Fetch(address, code) => (address, code),
     };
-    look(reader, egress, &address, &code).await?;
+    look(reader, egress, &address, VERIFICATION, &code).await?;
 
     let mut tx = begin_write_as::<Code>(pool, standing, caller).await?;
     lock_for_owner(&mut tx, org, caller).await?;
@@ -449,6 +578,28 @@ pub(crate) async fn check(
             "The website or the legal notice changed during the check. Check again.",
         ));
     }
+    // The verification had ended, so the time before counts only if it was
+    // enough and is not long over.
+    sqlx::query(
+        "INSERT INTO organisations.proven_websites AS p (organisation, website)
+         SELECT id, website FROM organisations.organisations WHERE id = $1
+         ON CONFLICT (organisation, website) DO UPDATE SET seen_at = now(),
+             proven_at = CASE WHEN p.seen_at >= p.proven_at + make_interval(secs => $2)
+                               AND p.seen_at >= now() - make_interval(secs => $3)
+                              THEN p.proven_at ELSE now() END",
+    )
+    .bind(&org[..])
+    .bind(PROVEN_FOR)
+    .bind(PROOF_KEPT)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM organisations.proven_websites p USING organisations.organisations o
+         WHERE o.id = $1 AND p.website = o.website AND p.organisation <> o.id",
+    )
+    .bind(&org[..])
+    .execute(&mut *tx)
+    .await?;
     // Only whoever proved the website gets here, so a stranger who names it
     // learns nothing.
     let held: bool = sqlx::query_scalar(
@@ -473,7 +624,8 @@ pub(crate) async fn check(
 
 /// Looks again at each verified website that is due, one after the other, so
 /// that also after a pause of the hub no wave of requests leaves it. After two
-/// weeks of looks without the code the verification ends. Several processes
+/// weeks of looks without the code the verification ends. Also forgets the
+/// websites that an organisation left [`PROOF_KEPT`] ago. Several processes
 /// may call it at once.
 ///
 /// # Errors
@@ -484,13 +636,22 @@ pub async fn look_again(
     reader: &dyn WebsiteReader,
     egress: &Egress,
 ) -> Result<(), String> {
-    loop {
-        match look_at_next(pool, reader, egress).await {
-            Ok(true) => {}
-            Ok(false) => return Ok(()),
-            Err(failure) => return Err(failure.into_handler_error().to_string()),
-        }
-    }
+    let looked = async {
+        while look_at_next(pool, reader, egress).await? {}
+        sqlx::query(
+            "DELETE FROM organisations.proven_websites p
+             WHERE seen_at < now() - make_interval(secs => $1)
+               AND NOT EXISTS (SELECT FROM organisations.verified_websites v
+                               WHERE v.organisation = p.organisation AND v.website = p.website)",
+        )
+        .bind(PROOF_KEPT)
+        .execute(pool)
+        .await?;
+        Ok(())
+    };
+    looked
+        .await
+        .map_err(|failure: Failure| failure.into_handler_error().to_string())
 }
 
 /// Looks at the website that is due the longest, or returns `false`.
@@ -516,7 +677,7 @@ async fn look_at_next(
         return Ok(false);
     };
     let address = address(&website).ok_or(Failure::Internal("a stored website is no origin"))?;
-    let found = match look(reader, egress, &address, &code).await {
+    let found = match look(reader, egress, &address, VERIFICATION, &code).await {
         Ok(()) => true,
         // The hub could not look, which says nothing of the website.
         Err(
@@ -543,6 +704,16 @@ async fn look_at_next(
     .fetch_optional(&mut *tx)
     .await?;
     match failed {
+        Some(0) => {
+            sqlx::query(
+                "UPDATE organisations.proven_websites SET seen_at = now()
+                 WHERE organisation = $1 AND website = $2",
+            )
+            .bind(&org)
+            .bind(&website)
+            .execute(&mut *tx)
+            .await?;
+        }
         Some(1 | REMINDER) => tell_owners(&mut tx, &org, false).await?,
         Some(LOOKS_UNTIL_THE_END..) => {
             sqlx::query("DELETE FROM organisations.verified_websites WHERE organisation = $1")

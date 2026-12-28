@@ -125,11 +125,12 @@ pub use moderation::OrganisationRecords;
 pub use routes::{
     AcceptView, CreateInput, FoundOrganisation, FoundPage, InvitationPage, InvitationView,
     InviteInput, MemberEntry, MemberPage, OnAccountDeletion, OrgInvitationEntry, OrgInvitationPage,
-    OrganisationEntry, OrganisationPage, OrganisationView, SetRoleInput, VoiceKeyApproval,
-    VoiceKeyInput, VoiceKeyRevocation, VoiceKeyRevoked, WebsiteCode, WebsiteInput, WordsInput,
+    OrganisationEntry, OrganisationPage, OrganisationView, RootKeyChangeInput, RootKeyRecorded,
+    SetRoleInput, VoiceKeyApproval, VoiceKeyInput, VoiceKeyRevocation, VoiceKeyRevoked,
+    WebsiteCode, WebsiteInput, WordsInput,
 };
 pub use verification::{
-    HubReader, ReadFuture, RecordFuture, WEBSITE_FETCHES, WebsiteReader, look_again,
+    CodePlace, HubReader, ReadFuture, RecordFuture, WEBSITE_FETCHES, WebsiteReader, look_again,
 };
 pub use voice::Roles;
 
@@ -220,6 +221,11 @@ impl Module for Organisations {
                 11,
                 "later looks at verified websites",
                 include_str!("../migrations/0011_website_looks.sql"),
+            ),
+            Migration::new(
+                12,
+                "since when a website is an organisation's",
+                include_str!("../migrations/0012_proven_websites.sql"),
             ),
         ]
     }

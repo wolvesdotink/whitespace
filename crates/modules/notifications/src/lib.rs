@@ -62,6 +62,9 @@
 //! owners of an organisation get [`About::OrganisationPayoutFailed`] of its own, and
 //! [`About::OrganisationLoginOpen`] once somebody no longer owns it, from
 //! [`ws_core::FormerOwnerLogin`].
+//! [`About::OrganisationKeyChanged`] and [`About::OrganisationKeyReplaced`] say
+//! that an organisation whose owner or admin the account is has another root key,
+//! from [`ws_core::OrganisationKeyChanged`], which also wakes its devices.
 //! [`About::WebsiteUnproven`] and [`About::VerificationEnded`] say that the
 //! website of an organisation the account owns does not hold its code any
 //! more, from [`ws_core::WebsiteUnproven`].
@@ -133,11 +136,11 @@ use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CollaborationChanged,
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Followed, FormerOwnerLogin,
     KeyShared, MarkedAsAd, MessagesWarned, Migration, Module, MonthlySupportChanged,
-    OrganisationRemoved, PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved,
-    PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectNamed, ProjectPartExpected,
-    ProjectPlaceOffered, ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, StoryEnded,
-    StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
-    SuspensionEnded, Task, WebsiteUnproven,
+    OrganisationKeyChanged, OrganisationRemoved, PayoutFailed, PictureRemoved, PostAreaRemoved,
+    PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectNamed,
+    ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved, RemovalFell, ReportDecided,
+    RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription, SupportReceived,
+    SupportWentBack, SuspensionEnded, Task, WebsiteUnproven,
 };
 
 pub use messages::{MessageChoice, MessageTargets};
@@ -375,6 +378,11 @@ impl Module for Notifications {
                 "a removal that an order of an authority carried",
                 include_str!("../migrations/0045_removal_fell.sql"),
             ),
+            Migration::new(
+                46,
+                "the root key of an organisation",
+                include_str!("../migrations/0046_organisation_key.sql"),
+            ),
         ]
     }
 
@@ -415,12 +423,14 @@ impl Module for Notifications {
             events::notify::<MonthlySupportChanged>("notify_monthly_support"),
             events::notify::<PayoutFailed>("notify_payout_failed"),
             events::notify::<KeyShared>("notify_key_shared"),
+            events::notify::<OrganisationKeyChanged>("notify_organisation_key"),
             events::notify::<FormerOwnerLogin>("notify_former_owner_login"),
             events::notify::<CollaborationChanged>("notify_collaboration"),
             events::notify::<WebsiteUnproven>("notify_website_unproven"),
             events::follow_mention::<StoryMentionChanged>("follow_mention"),
             events::follow_mention::<StoryEnded>("end_mention"),
             events::wake_on_changed_keys(),
+            events::wake_on_organisation_key(),
             events::end_target_on_revocation(),
             events::erase_on_deletion(),
         ]

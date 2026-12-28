@@ -113,7 +113,8 @@ The members of an organisation share its keys ([identity protocol](../../../docs
 - `PUT /identity/key-shares/{device}` takes `{"share": "<base64url>"}` and answers 204. An owner or admin passes on the current voice key, to a device of an owner, admin or editor. An owner passes on the root key, to a device of an owner. 409 `voice_key_replaced` says that the share is of another voice key, and 409 `not_a_recipient` that the device may not have the key now or has another receiving key.
 - `GET /identity/key-shares` answers the device that asks with the `shares` sealed to it, and nobody with those of another one.
 - `DELETE /identity/key-shares` with the query `key_id`, the key id in the share, answers 204. A device says with it that the share it got did not open. From then on the list shows none for it. A share of another key stays.
-- `GET /identity/voice-key` answers an owner with the `key_id` of the current voice key, which the next approval names, and with `replace_since`.
+- `GET /identity/voice-key` answers an owner with the `key_id` of the current voice key, which the next approval names, with `replace_since`, and with `open_keys`, every voice key that a change of the root key has to list.
+- `GET /identity/root-key-changes` answers an owner or admin with the `changes` of the organisation's root key, the newest first, each `{"recorded_at", "replacement", "changed_by"}`. The envelopes are public in the key directory, which names nobody.
 
 Whoever does not have the role gets 404 `organisation_not_found`, as for an organisation that does not exist. **While organisations have no voice, everybody gets it from all of these routes** (`ws_core::VoicesOpen`).
 
@@ -126,6 +127,15 @@ Whoever does not have the role gets 404 `organisation_not_found`, as for an orga
 - **The hub does not keep who shared a key.** A share needs no signature, so the name would prove nothing, and the hub would know more about its members than it needs.
 - **The hub cannot tell whether a share opens.** An admin can replace a good one with bytes that only carry the right ids, and the list still says `voice`. Only the recipient notices, so its app must say so (step 15 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md)).
 - **The list is for owners and admins alone.** It says who belongs to the organisation and which of their devices can receive a key, and nobody else shares one. Rejected: serving receiving keys from the key directory, which shows everybody the device keys of an account, but would then also show who uses the voice of an organisation.
+
+### Another root key for an organisation
+
+The [organisations module](../organisations/README.md#another-root-key) takes the request, and this module checks and records the change in the same transaction, through `OrganisationAccounts::change_root_key` (section 20.6 of the identity protocol). It uses the table and the writes of a person's root key change. What differs:
+
+- The change lists voice keys. It keeps the current one and no other, and names each one that no change ended, or 409 `voice_key_replaced`. An id that is no voice key of the organisation gives 403 `wrong_account`.
+- A planned change gets 400 `over_limit` once 24 changes are recorded, and a replacement once 32 are. An organisation with 1,024 voice keys that no change ended gets no further one approved.
+- The approvals of a voice key and the shares of the old root key go with it. The shares of the voice key stay, since it goes on.
+- **The hub keeps in whose request a change came**, in `changed_by`, and tells the owners and admins. After a theft they have to know which person's device it was. It becomes null when that person's account is deleted. Rejected: naming nobody, as for a share, which can leave the owners suspecting each other.
 
 ## Account deletion
 
@@ -287,7 +297,8 @@ The last line is the end line. A bundle without it is incomplete:
 | `suspension` (one per suspension or closing that neither a complaint nor a moderator ended) | `case_id`, `ends_at`, null for a closing |
 | `receiving_key` (one per device key that named one, after its `device`) | `key_id`, `envelope` (as received) |
 | `key_share` (one per key of an organisation that the hub keeps sealed to the device) | `key_id`, `organisation`, `kind`: `voice` or `root` |
-| `root_key_change` (one per change, in their order) | `number`, from 1, `envelope` (as received), `recorded_at` (C) |
+| `root_key_change` (one per change, in their order) | `number`, from 1, `envelope` (as received), `recorded_at` (C), and for an organisation `changed_by`, while the owner in whose request it came has an account |
+| `organisation_root_key_change` (one per change of an organisation's root key that this account asked for) | `organisation`, `recorded_at` (C) |
 | `backup_key` (one, or none) | `statement`, the last one the hub took (as received) |
 | `replay_record` (one per accepted request still remembered) | `key_id`, `nonce`, `expires_at` |
 

@@ -1,15 +1,24 @@
-//! The routes with which an owner decides about the voice key.
+//! The routes with which an owner decides about the organisation's keys.
 
-use axum::Json;
+use std::sync::Arc;
+
 use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ws_core::{AppState, PathId, Problem, SignedRequest, VoicesOpen, no_query, parse_hex};
+use ws_fetch::Egress;
 use ws_protocol::KeyId;
 
-use super::bodies::{VoiceKeyApproval, VoiceKeyInput, VoiceKeyRevocation, VoiceKeyRevoked};
+use super::bodies::{
+    RootKeyChangeInput, RootKeyRecorded, VoiceKeyApproval, VoiceKeyInput, VoiceKeyRevocation,
+    VoiceKeyRevoked,
+};
 use super::{accounts, malformed, org_id, standing};
 use crate::error::{Code, Failure};
+use crate::verification::WebsiteReader;
 use crate::voice::{self, Approval};
 
 /// Refuses everybody while no organisation of the hub has a voice.
@@ -50,7 +59,8 @@ fn base64(text: &str) -> Result<Vec<u8>, Failure> {
     responses(
         (status = 200, description = "The voice key can enrol.", body = VoiceKeyApproval),
         (status = 400, description = "`malformed`, `unsupported_algorithm`: the root key is not \
-            ML-DSA-87.",
+            ML-DSA-87. `over_limit`: the organisation has 1024 voice keys that no root key \
+            change ended.",
             body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.",
             body = Problem, content_type = "application/problem+json"),
@@ -153,4 +163,97 @@ pub(super) async fn revoke_voice_key(
     Ok(Json(VoiceKeyRevoked {
         recorded_at: at.as_secs(),
     }))
+}
+
+/// Change the root key of an organisation.
+///
+/// An owner gives the organisation another root key (section 20.6 of the
+/// identity protocol). The old root key signs a planned change too. A
+/// replacement, for one that is lost or stolen, has the signature of the new
+/// root key alone, so the hub first looks for the code of the new one at the
+/// organisation's website: the six groups of five digits of section 20.5,
+/// with single spaces between them, as the only content of the file
+/// `/.well-known/whitespace-root-key.txt` or as a TXT record of the name
+/// `_whitespace-root-key` under that of the website. It holds at once, and
+/// every owner and admin gets a notification. A repeat answers with the time
+/// of the first. One account has the hub look at a website once a minute for
+/// this, and gets `rate_limited` before.
+#[utoipa::path(
+    post, path = "/{id}/root-key-changes", tag = "organisations",
+    params(("id" = String, Path, description = "The organisation, 32 hex digits.")),
+    request_body = RootKeyChangeInput,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 201, description = "The organisation has the new root key.",
+            body = RootKeyRecorded),
+        (status = 200, description = "The hub recorded this change before.",
+            body = RootKeyRecorded),
+        (status = 400, description = "`malformed`, a format error of the envelope, or \
+            `over_limit`: the organisation has 24 changes, for a planned one, or 32.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`voices_closed`, `forbidden`, `device_too_new`, \
+            `account_suspended`. `device_paused`: a revocation of the device that asks waits. \
+            `wrong_signer`: the change does not replace the current root key. \
+            `bad_signature`: a signature of it does not verify. `wrong_account`: it names \
+            another organisation, or a key id that is not a voice key of this one. \
+            `wrong_audience`: it names another hub.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`not_found`. `unknown_account`: the organisation has no \
+            root key.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`broken_chain`: the change does not name the last one. \
+            `root_key_in_use`: the new root key has an account, or had one. \
+            `voice_key_replaced`: the change does not keep the current voice key alone, or \
+            leaves another one out. For a replacement: `website_unproven`: no website \
+            verifies the organisation. `website_too_new`: the hub has known the website as the \
+            organisation's for less than 14 days. `website_changed`: it changed during the \
+            check.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The body is too large.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`not_yet_valid`: the change is dated in the future. \
+            `expired`: it was signed more than a day ago. What the website has to correct for \
+            a replacement: `website_unreachable`, `website_redirects`, \
+            `website_file_missing`, `website_file_too_large`, `website_file_wrong`.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "`rate_limited`: the hub looked at a website for this \
+            account less than a minute ago.",
+            body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "`website_check_busy`: the hub checks too many websites.",
+            body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+pub(super) async fn change_organisation_root_key(
+    State(state): State<AppState>,
+    Extension(reader): Extension<Arc<dyn WebsiteReader>>,
+    path: PathId,
+    signed: SignedRequest,
+) -> Result<Response, Failure> {
+    open(&state)?;
+    let org = org_id(path)?;
+    no_query::<Code>(&signed)?;
+    let input: RootKeyChangeInput = serde_json::from_slice(signed.body())
+        .map_err(|_| malformed("The body is not a valid JSON object with change."))?;
+    let envelope = base64(&input.change)?;
+    let egress = state.extension::<Egress>().cloned().unwrap_or_default();
+    let holders = (standing(&state)?, accounts(&state)?);
+    let websites = (&*reader, &egress);
+    let caller = signed.caller();
+    let changed =
+        voice::change_root_key(&state, holders, websites, &caller, &org, &envelope).await?;
+    let changed = match changed {
+        Ok(changed) => changed,
+        Err(too_soon) => return Ok(too_soon.into_response()),
+    };
+    let status = if changed.new {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    let recorded_at = changed.recorded_at.as_secs();
+    Ok((status, Json(RootKeyRecorded { recorded_at })).into_response())
 }

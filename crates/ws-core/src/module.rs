@@ -548,19 +548,20 @@ impl AppState {
         self.organisation_accounts.as_deref()
     }
 
-    /// The pages that people can follow besides those of people: without
-    /// [`VoicesOpen`] not those of organisations.
+    /// The pages besides those of people, for whatever asks who reads one. Those
+    /// of organisations too without [`VoicesOpen`]: what an organisation published
+    /// while its voice was open goes with its page.
     pub fn pages(&self) -> Vec<&dyn Pages> {
-        let voices = self.extension::<VoicesOpen>().is_some();
-        self.all_pages()
-            .filter(|pages| voices || pages.kind() != PageKind::Organisation)
-            .collect()
+        self.pages.iter().map(|pages| &**pages).collect()
     }
 
-    /// The same with those of organisations, also without [`VoicesOpen`]: what
-    /// a page has before anything is published there, such as its picture.
-    pub fn all_pages(&self) -> impl Iterator<Item = &dyn Pages> {
-        self.pages.iter().map(|pages| &**pages)
+    /// Those of [`pages`](Self::pages) that something new may happen on, such as
+    /// a post or a follow: without [`VoicesOpen`] not those of organisations.
+    pub fn open_pages(&self) -> Vec<&dyn Pages> {
+        let voices = self.extension::<VoicesOpen>().is_some();
+        let mut pages = self.pages();
+        pages.retain(|pages| voices || pages.kind() != PageKind::Organisation);
+        pages
     }
 
     /// The sections of the account export, in bundle order.

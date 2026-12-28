@@ -15,8 +15,8 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tower::ServiceExt;
 use ws_core::{
     ActingRole, AppState, BlockCheck, Caller, LookupFuture, Module, ModuleRegistry,
-    OrganisationAccounts, OrganisationFuture, Problem, RequestVerifier, UnverifiedRequest,
-    VerifyFuture,
+    OrganisationAccounts, OrganisationFuture, Problem, RequestVerifier, RootKeyChanged,
+    UnverifiedRequest, VerifyFuture,
 };
 use ws_protocol::{AccountId, KeyId, UnixTime};
 
@@ -321,6 +321,25 @@ impl OrganisationAccounts for TestAccounts {
         _: &'a [u8],
     ) -> OrganisationFuture<'a, UnixTime> {
         Box::pin(async { Ok(UnixTime::from_secs(3)) })
+    }
+
+    fn change_root_key<'a>(
+        &'a self,
+        _: &'a AppState,
+        _: &'a mut Transaction<'static, Postgres>,
+        _: &'a AccountId,
+        envelope: &'a [u8],
+        _: &'a Caller,
+    ) -> OrganisationFuture<'a, RootKeyChanged> {
+        // Without a word it is a planned change, and else the code of a replacement.
+        let code = String::from_utf8(envelope.to_vec()).unwrap();
+        Box::pin(async {
+            Ok(RootKeyChanged {
+                recorded_at: UnixTime::from_secs(4),
+                new: true,
+                replacement: (!code.is_empty()).then_some(code),
+            })
+        })
     }
 
     fn end<'a>(

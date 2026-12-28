@@ -653,6 +653,14 @@ export const operationTable = {
       }
     }
   },
+  "/identity/root-key-changes": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/identity/sign-up": {
     "get": {
       "signed": false,
@@ -1431,6 +1439,15 @@ export const operationTable = {
       "pass": true,
       "success": {
         "200": "json"
+      }
+    }
+  },
+  "/organisations/{id}/root-key-changes": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
       }
     }
   },

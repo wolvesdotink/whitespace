@@ -12,7 +12,7 @@ use super::bodies::{OrganisationView, WebsiteCode, WebsiteInput};
 use super::{malformed, org_id, standing, view};
 use crate::error::{Code, Failure};
 use crate::text;
-use crate::verification::{self, Checked, FILE_PATH, RECORD_LABEL, WebsiteReader};
+use crate::verification::{self, Checked, VERIFICATION, WebsiteReader};
 
 /// Set the legal notice.
 ///
@@ -102,8 +102,12 @@ pub(super) async fn set_website(
     let code =
         verification::set_website(state.pool(), standing(&state)?, &caller, &org, &website).await?;
     Ok(Json(WebsiteCode {
-        file: format!("{website}{FILE_PATH}"),
-        record: format!("{RECORD_LABEL}.{}", website.trim_start_matches("https://")),
+        file: format!("{website}{}", VERIFICATION.file),
+        record: format!(
+            "{}.{}",
+            VERIFICATION.record,
+            website.trim_start_matches("https://")
+        ),
         website,
         code,
     }))
