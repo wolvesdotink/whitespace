@@ -108,6 +108,26 @@ describe("another passkey", () => {
     expect(await announced("passkeys.added")).toBeOnTheScreen();
   });
 
+  it("makes way for another one if its provider has no secret for it", async () => {
+    const memory = await open([phone]);
+    const made: NewPasskey = { id: new Uint8Array([9]), secret: null };
+    memory.queue("makePasskey", { ok: true, value: made });
+    memory.queue("usePasskey", refused({ kind: "passkey", why: "no_secret" }));
+    await press("passkeys.add");
+    expect(screen.getByRole("button", { name: en["common.cancel"] })).toBeEnabled();
+    await press("passkeys.useNew");
+    expect(await screen.findByText(en["passkey.error.no_secret"])).toBeOnTheScreen();
+    await press("passkeys.add");
+    await press("passkeys.connect");
+    expect(await announced("passkeys.added")).toBeOnTheScreen();
+  });
+
+  it("is not offered once the list is full", async () => {
+    await open(Array.from({ length: 16 }, (_, at) => passkey(`${at}`)));
+    expect(screen.getByText(en["passkey.error.full"])).toBeOnTheScreen();
+    expect(screen.queryByRole("button", { name: en["passkeys.add"] })).toBeNull();
+  });
+
   it("waits for the handle to name it by", async () => {
     await open([phone], [own], [refused({ kind: "unreachable" })]);
     expect(screen.queryByRole("button", { name: en["passkeys.add"] })).toBeNull();

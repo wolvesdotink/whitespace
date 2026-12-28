@@ -41,7 +41,10 @@ export function PasskeysScreen({ api }: { api: AccountApi }) {
   const linkTo = useLinkTo();
   const { passkeys, devices } = storesFor(api);
   const { items, meta } = useSnapshot(passkeys);
-  const known = useSnapshot(devices).meta?.devices ?? [];
+  const listed = useSnapshot(devices);
+  // Without the list of devices nobody knows yet whether this one can remove a passkey.
+  const isUnsure = listed.meta === undefined && listed.first.kind !== "error";
+  const known = listed.meta?.devices ?? [];
   useEffect(() => {
     void devices.load();
   }, [devices]);
@@ -69,10 +72,15 @@ export function PasskeysScreen({ api }: { api: AccountApi }) {
         </View>
       }
     >
-      {(passkey) => <PasskeyPanel key={passkey.id} {...{ passkey, api, onGone }} devices={known} />}
+      {(passkey) => (
+        <PasskeyPanel key={passkey.id} {...{ passkey, api, onGone, isUnsure }} devices={known} />
+      )}
     </DecisionsPage>
   );
 }
+
+/** How many passkeys a list holds (identity protocol section 14). */
+const MOST = 16;
 
 /** What the person knows of after a change of theirs, once the list is read again. */
 type Learned = (
@@ -173,16 +181,21 @@ function Add({ api }: { api: AccountApi }) {
   const key = useOwnKey(api, { problem, busy });
   const { ask } = useQuestion(api.passkeys.question);
   const once = useOneAtATime();
+  const button = useRef<FocusTarget>(null);
   const step =
     unsent !== null ? "send" : made === null ? "make" : made.secret === null ? "use" : "connect";
   const heading = useRef<FocusTarget>(null);
   const stood = useRef(step);
+  const wasBusy = useRef(false);
   useEffect(() => {
     // The button that led here is gone. The question of `connect` takes the focus itself.
     if (!busy && stood.current !== step) {
       if (step !== "connect") focus(heading.current);
       stood.current = step;
     }
+    // A browser takes the focus from a button that is off.
+    if (wasBusy.current && !busy) refocus(button.current);
+    wasBusy.current = busy;
   }, [step, busy]);
   const secret = useRef<Uint8Array | null>(null);
   const keep = useCallback((next: NewPasskey | null) => {
@@ -204,7 +217,11 @@ function Add({ api }: { api: AccountApi }) {
   };
   const use = async ({ id }: NewPasskey) => {
     const answer = await during(() => ask(() => api.passkeys.use([{ credentialId: id }])));
-    if (answer.ok) keep({ id, secret: answer.value.secret });
+    if (answer.ok) return keep({ id, secret: answer.value.secret });
+    // This one never opens anything, so the next try is for another one.
+    const { problem } = answer;
+    const why = problem.kind === "passkey" ? problem.why : null;
+    if (why === "no_secret" || why === "unsupported") keep(null);
   };
   const connect = async ({ id, secret }: NewPasskey) => {
     if (secret === null) return;
@@ -216,7 +233,7 @@ function Add({ api }: { api: AccountApi }) {
     <Panel gap="md" testID="add-passkey">
       <View ref={heading} tabIndex={-1}>
         <Text variant="title" level={2}>
-          {say("passkeys.addTitle")}
+          {say(items.length === 0 ? "passkey.save.title" : "passkeys.addTitle")}
         </Text>
       </View>
       {problem !== null && !busy && !(step === "connect" && key.told) && (
@@ -232,11 +249,16 @@ function Add({ api }: { api: AccountApi }) {
           <ProblemNotice problem={profile.problem} />
           <PillButton label={say("common.tryAgain")} onPress={() => void readName()} />
         </>
+      ) : made === null && items.length >= MOST ? (
+        <Text>{say("passkey.error.full")}</Text>
       ) : made === null ? (
         <>
-          <Text>{say("passkeys.addBody")}</Text>
+          <Text>{say(items.length === 0 ? "passkey.save.body" : "passkeys.addBody")}</Text>
           <PillButton
-            label={say(busy ? "passkey.busy" : "passkeys.add")}
+            ref={button}
+            label={say(
+              busy ? "passkey.busy" : items.length === 0 ? "passkey.save.press" : "passkeys.add",
+            )}
             onPress={() => void once(create)}
             disabled={busy || handle === undefined}
           />
@@ -245,10 +267,12 @@ function Add({ api }: { api: AccountApi }) {
         <>
           <Text>{say("passkeys.useNewBody")}</Text>
           <PillButton
+            ref={button}
             label={say(busy ? "passkey.busy" : "passkeys.useNew")}
             onPress={() => void once(() => use(made))}
             disabled={busy}
           />
+          <PillButton label={say("common.cancel")} onPress={drop} disabled={busy} />
         </>
       ) : (
         <Confirm
@@ -272,11 +296,14 @@ function Add({ api }: { api: AccountApi }) {
 function PasskeyPanel({
   passkey,
   devices,
+  isUnsure,
   api,
   onGone,
 }: {
   passkey: Passkey;
   devices: readonly Device[];
+  /** The devices are not read yet. */
+  isUnsure: boolean;
   api: AccountApi;
   onGone: () => void;
 }) {
@@ -305,7 +332,7 @@ function PasskeyPanel({
         </Text>
       )}
       {!opened && <Text>{say("replace.passkeyUnused")}</Text>}
-      {newUntil === null ? (
+      {isUnsure ? null : newUntil === null ? (
         <Remove id={passkey.id} api={api} onGone={onGone} />
       ) : (
         <Text>{intl.formatMessage({ id: "passkeys.removeFrom" }, { date: dateOf(newUntil) })}</Text>

@@ -146,6 +146,7 @@ function Block({ device, api, asked }: { device: string; api: AccountApi; asked:
           cancel();
         }}
         busy={busy}
+        inScroll
         {...key.confirm}
       />
       {problem !== null && !busy && !key.told && <ProblemNotice problem={problem} />}
