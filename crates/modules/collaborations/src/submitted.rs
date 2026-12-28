@@ -1,7 +1,7 @@
 //! What a side submits for a part: the signed post or story of a draft.
 
 use ws_core::{AppState, SignedRequest};
-use ws_protocol::post::{Block, SignedPost};
+use ws_protocol::post::SignedPost;
 use ws_protocol::story::{MentionOpening, SignedStory};
 use ws_protocol::terms::PartKind;
 use ws_protocol::{AccountId, ContentId, Error, KeyId, UnixTime};
@@ -116,31 +116,15 @@ impl Submitted {
     /// Every text of a stored draft, each on lines of its own: what it says, and
     /// what it says about its photos, videos and recordings.
     pub(crate) fn words(&self) -> Result<String, Failure> {
-        let unread = |_| Failure::Internal("a stored draft does not parse");
-        Ok(match self {
-            Self::Post(post) => words_of(post.read_stored().map_err(unread)?.blocks()),
-            Self::Story(story, _) => {
-                let story = story.read_stored().map_err(unread)?;
-                let mut said = words_of(&[story.content().block()]);
-                if let Some(words) = story.words() {
-                    if !said.is_empty() {
-                        said.push('\n');
-                    }
-                    said.push_str(words.text());
-                }
-                said
-            }
-        })
+        Ok(self.said()?.join("\n"))
     }
-}
 
-fn words_of(blocks: &[Block]) -> String {
-    let texts = blocks.iter().flat_map(|block| match block {
-        Block::Text(text) => [Some(text.text()), None],
-        Block::Image(image) => [image.alt_text(), None],
-        Block::Video(video) => [video.alt_text(), None],
-        Block::Audio(audio) => [Some(audio.title()), audio.alt_text()],
-        Block::Unsupported(_) => [None, None],
-    });
-    texts.flatten().collect::<Vec<_>>().join("\n")
+    /// The same texts, each by itself.
+    pub(crate) fn said(&self) -> Result<Vec<String>, Failure> {
+        let said = match self {
+            Self::Post(post) => post.read_stored().map(|post| post.said()),
+            Self::Story(story, _) => story.read_stored().map(|story| story.said()),
+        };
+        said.map_err(|_| Failure::Internal("a stored draft does not parse"))
+    }
 }

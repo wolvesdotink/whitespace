@@ -8,6 +8,7 @@ use ws_core::{
     ExportError, ExportFuture, ExportSink, HandlerError, PostDeleted, Subscription,
 };
 use ws_protocol::AccountId;
+use ws_protocol::comment::SignedComment;
 
 use crate::error::Failure;
 use crate::store::{self, Exported};
@@ -61,6 +62,10 @@ async fn write(
                     {
                         own = before.of(own);
                     }
+                    let comment =
+                        SignedComment::from_bytes(&own.envelope).and_then(|c| c.read_stored());
+                    let comment = comment
+                        .map_err(|_| ExportError::Internal("a stored comment does not parse"))?;
                     let mut data = json!({
                         "comment_id": own.comment_id.to_text(),
                         "post_id": own.post_id.to_text(),
@@ -69,6 +74,7 @@ async fn write(
                         "received_at": own.received_at.as_secs(),
                         "published_at": own.published_at.map(|at| at.as_secs()),
                         "replaces": own.replaces.map(|id| id.to_text()),
+                        "words": [comment.text()],
                         "comment": text::base64(&own.envelope),
                         "record": own.record.as_deref().map(text::base64),
                     });

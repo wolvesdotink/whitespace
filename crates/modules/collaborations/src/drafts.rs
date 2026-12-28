@@ -807,12 +807,15 @@ pub(crate) struct Exported {
     pub(crate) draft: Draft,
     /// The signed post or story, if the account submitted it.
     pub(crate) envelope: Option<Vec<u8>>,
+    /// What that post or story says in words.
+    pub(crate) words: Option<Vec<String>>,
     /// The opening of whom that story mentions.
     pub(crate) mention: Option<Vec<u8>>,
 }
 
 /// The columns of an [`Exported`].
 type ExportedRow = (
+    i16,
     i16,
     i32,
     Option<Vec<u8>>,
@@ -838,7 +841,7 @@ pub(crate) async fn exported(
     request: &[u8; 16],
 ) -> Result<Vec<Exported>, Failure> {
     let rows: Vec<ExportedRow> = sqlx::query_as(
-        "SELECT d.side, d.last_day, CASE WHEN own.side = d.side THEN d.envelope END,
+        "SELECT d.side, d.kind, d.last_day, CASE WHEN own.side = d.side THEN d.envelope END,
                 d.content_id, d.submitted_at, d.answer_by, d.answer, d.answered_at,
                 CASE WHEN own.side <> d.side OR r.removed_by = '{}' THEN d.note END, d.live_at,
                 CASE WHEN own.side = d.side THEN d.mention END,
@@ -857,6 +860,7 @@ pub(crate) async fn exported(
     let read = |row: ExportedRow| {
         let (
             side,
+            kind,
             last_day,
             envelope,
             id,
@@ -873,7 +877,10 @@ pub(crate) async fn exported(
         let draft = (
             id, submitted, by, answer, at, note, live, None, figures, gone,
         );
+        let content = envelope.as_deref();
+        let content = content.map(|bytes| Submitted::stored(kind, bytes, mention.as_deref()));
         Ok(Exported {
+            words: content.transpose()?.map(|c| c.said()).transpose()?,
             by: read_side(side)?,
             last_day,
             draft: Draft::from_row(draft)?,

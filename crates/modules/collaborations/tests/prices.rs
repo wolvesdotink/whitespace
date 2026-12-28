@@ -115,6 +115,39 @@ async fn both_sides_sign_a_partnership_that_founds_no_project(pool: PgPool) {
         ..agreed
     };
     assert_eq!(monthly(&work.table.read(1).await.body, 2), Some(changed));
+
+    // The export says it to somebody who cannot read the signed bytes.
+    let said = &exported(&work, ORGANISATION).await[0];
+    assert_eq!(
+        json!([said["payer"], said["commission_rate"], said["monthly"]]),
+        json!(["second", 500, { "fee": 40_000, "last_start": TODAY }])
+    );
+}
+
+/// What the export of `who` says of each version of the terms.
+async fn exported(work: &Work, who: u8) -> Vec<Value> {
+    let records = work.table.site.export(account(who)).await.into_iter();
+    let terms = records.filter(|record| record["kind"] == "terms");
+    terms
+        .map(|record| record["data"]["contents"].clone())
+        .collect()
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_export_says_what_the_signed_terms_say(pool: PgPool) {
+    let work = Work::start(pool).await;
+    work.agree(priced(1, &[("The door.", Some(5000)), ("The room.", None)]))
+        .await;
+    let part = |shows, price| json!({ "kind": "post", "by": "first", "last_day": TODAY + 1, "shows": shows, "price": price });
+    let said = json!({
+        "owner": "second", "answer_days": 7, "change_rounds": 2, "public_days": 90,
+        "shares_figures": true, "title": "Spring 1", "agreed": "Name the studio.",
+        "parts": [part("The door.", json!(5000)), part("The room.", Value::Null)],
+        "payer": "second", "commission_rate": 500, "monthly": null,
+    });
+    for who in [1, ORGANISATION] {
+        assert_eq!(exported(&work, who).await, std::slice::from_ref(&said));
+    }
 }
 
 #[sqlx::test(migrations = false)]

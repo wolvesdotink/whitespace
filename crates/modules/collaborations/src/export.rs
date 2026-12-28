@@ -4,13 +4,14 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgConnection;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
     ExportFuture, ExportSink, Failure, FollowerBand, Subscription, hex,
 };
 use ws_protocol::AccountId;
+use ws_protocol::terms::{PartKind, Side, Terms};
 
 use crate::directory::{self, DirectoryWords};
 use crate::drafts;
@@ -61,6 +62,8 @@ struct ThreadName {
 struct TermsRecord {
     /// The request.
     request: String,
+    /// What the bytes in `terms` say.
+    contents: Value,
     #[serde(flatten)]
     version: CollaborationVersion,
 }
@@ -101,6 +104,9 @@ struct DraftRecord {
     /// The likes and views of its part, if the hub took them.
     #[serde(skip_serializing_if = "Option::is_none")]
     figures: Option<Figures>,
+    /// What that post or story says in words, as long as `envelope` is there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    words: Option<Vec<String>>,
     /// The signed post or story, in base64url without padding, if the account
     /// submitted it and the hub still holds it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -122,6 +128,46 @@ struct ObjectionRecord {
     by: CollaborationSide,
     #[serde(flatten)]
     objection: CollaborationObjection,
+}
+
+/// What the signed bytes of `terms` say, with the names that the body of
+/// `POST /collaborations/requests/{id}/terms` has for it, and the commission.
+fn contents(terms: &[u8]) -> Result<Value, ExportError> {
+    let terms =
+        Terms::from_bytes(terms).map_err(|_| ExportError::Internal("stored terms do not parse"))?;
+    let terms = terms.fields();
+    let side = |side: Side| CollaborationSide::from(side);
+    let parts = terms.parts.iter().map(|part| {
+        json!({
+            "kind": match part.kind {
+                PartKind::Post => "post",
+                PartKind::Story => "story",
+            },
+            "by": side(part.by),
+            "last_day": part.last_day,
+            "shows": part.shows,
+            "price": part.price,
+        })
+    });
+    let paid = terms.payment.map(|paid| (paid.payer, paid.commission_rate));
+    let paid = paid.or(terms
+        .monthly
+        .map(|month| (month.payer, month.commission_rate)));
+    Ok(json!({
+        "owner": side(terms.owner),
+        "answer_days": terms.answer_days,
+        "change_rounds": terms.change_rounds,
+        "public_days": terms.public_days,
+        "shares_figures": terms.shares_figures,
+        "title": terms.title,
+        "agreed": terms.agreed,
+        "parts": parts.collect::<Vec<_>>(),
+        "payer": paid.map(|(payer, _)| side(payer)),
+        "commission_rate": paid.map(|(_, rate)| rate),
+        "monthly": terms.monthly.map(|month| {
+            json!({ "fee": month.fee, "last_start": month.last_start })
+        }),
+    }))
 }
 
 async fn write(
@@ -173,10 +219,12 @@ async fn write(
                 let terms = terms::versions(conn, standing, account, &id, true).await?;
                 let (side, hides) = (terms.side, terms.removed || terms.other_gone);
                 for version in terms.versions {
-                    let version = version_view(version);
-                    let request = hex(&id);
-                    sink.record("terms", &TermsRecord { request, version })
-                        .await?;
+                    let record = TermsRecord {
+                        request: hex(&id),
+                        contents: contents(&version.terms)?,
+                        version: version_view(version),
+                    };
+                    sink.record("terms", &record).await?;
                 }
                 for (number, by, ended_at) in partnership::ends(conn, &id).await? {
                     let end = PartnershipEnd {
@@ -205,6 +253,7 @@ async fn write(
                         last_day: draft.last_day,
                         figures: draft.draft.figures,
                         draft: draft_view(draft.draft),
+                        words: draft.words,
                         envelope: draft.envelope.map(|bytes| URL_SAFE_NO_PAD.encode(bytes)),
                         mention: draft.mention.map(|bytes| URL_SAFE_NO_PAD.encode(bytes)),
                     };

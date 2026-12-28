@@ -64,6 +64,21 @@ impl Block {
         !matches!(self, Self::Unsupported(_))
     }
 
+    /// What the block says in words: its text or its title, and the description
+    /// of its image, video or recording.
+    pub(crate) fn said(&self) -> impl Iterator<Item = String> {
+        let said = match self {
+            Self::Text(block) => [Some(block.text()), None],
+            Self::Image(block) => [block.alt_text(), None],
+            Self::Video(block) => [block.alt_text(), None],
+            Self::Audio(block) => [Some(block.title()), block.alt_text()],
+            Self::Unsupported(_) => [None, None],
+        };
+        said.map(|text| text.map(str::to_owned))
+            .into_iter()
+            .flatten()
+    }
+
     /// The originals the block names, each with what the block shows it as.
     /// A text block and an unsupported block name none.
     pub(crate) fn originals(&self) -> impl Iterator<Item = (ContentId, MediaUse)> {

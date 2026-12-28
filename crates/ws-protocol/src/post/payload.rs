@@ -378,6 +378,12 @@ impl Post {
         &self.blocks
     }
 
+    /// Everything the post says in words, in order: its texts, the titles of
+    /// its recordings and the descriptions of its media.
+    pub fn said(&self) -> Vec<String> {
+        self.blocks.iter().flat_map(Block::said).collect()
+    }
+
     /// Every original the blocks name, in order, with what the block shows
     /// it as.
     pub(crate) fn originals(&self) -> impl Iterator<Item = (ContentId, MediaUse)> {
