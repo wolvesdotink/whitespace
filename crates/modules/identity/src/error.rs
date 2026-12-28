@@ -39,7 +39,8 @@ pub enum Code {
     /// `wrong_audience`
     WrongAudience,
     /// `broken_chain`: a root key change does not follow the account's
-    /// recorded ones, or a backup key the one the hub has.
+    /// recorded ones, a backup key the one the hub has, or a list of openers
+    /// the last one.
     BrokenChain,
     /// `device_too_new`: the device key that signed the request is new, and
     /// what it asks for needs one that is not.
@@ -107,11 +108,18 @@ pub enum Code {
     /// `not_a_recipient`: the device may not receive this key of the
     /// organisation now, or has another receiving key.
     NotARecipient,
+    /// `opener_not_found`: no account has this opener.
+    OpenerNotFound,
+    /// `opener_in_use`: an opener of the list is one of another account.
+    OpenerInUse,
+    /// `openers_missing`: the account has openers, and the change of its root
+    /// key names none that stay.
+    OpenersMissing,
 }
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 40] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -149,6 +157,9 @@ impl Code {
         Self::LastVoiceKey,
         Self::OrganisationNotFound,
         Self::NotARecipient,
+        Self::OpenerNotFound,
+        Self::OpenerInUse,
+        Self::OpenersMissing,
     ];
 
     /// The code as it appears in the `code` member of a problem.
@@ -191,6 +202,9 @@ impl Code {
             Self::LastVoiceKey => "last_voice_key",
             Self::OrganisationNotFound => "organisation_not_found",
             Self::NotARecipient => "not_a_recipient",
+            Self::OpenerNotFound => "opener_not_found",
+            Self::OpenerInUse => "opener_in_use",
+            Self::OpenersMissing => "openers_missing",
         }
     }
 
@@ -281,12 +295,18 @@ pub const fn status(code: Code, place: Place) -> StatusCode {
             | Code::ExportInProgress
             | Code::VoiceKeyReplaced
             | Code::LastVoiceKey
-            | Code::NotARecipient,
+            | Code::NotARecipient
+            | Code::OpenerInUse
+            | Code::OpenersMissing,
             _,
         ) => StatusCode::CONFLICT,
-        (Code::UnknownAccount | Code::NotDeleted | Code::OrganisationNotFound, _) => {
-            StatusCode::NOT_FOUND
-        }
+        (
+            Code::UnknownAccount
+            | Code::NotDeleted
+            | Code::OrganisationNotFound
+            | Code::OpenerNotFound,
+            _,
+        ) => StatusCode::NOT_FOUND,
         (Code::AccountDeleted, _) => StatusCode::GONE,
         (Code::ExportBusy, _) => StatusCode::TOO_MANY_REQUESTS,
         (Code::ExportUnavailable, _) => StatusCode::SERVICE_UNAVAILABLE,

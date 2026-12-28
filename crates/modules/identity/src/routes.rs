@@ -27,6 +27,7 @@ use crate::backup_key;
 use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::invitations::{self, SignUp};
+use crate::openers::{self, NewOpeners};
 use crate::readers;
 use crate::sharing;
 use crate::store::organisations;
@@ -118,6 +119,17 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(
             LimitClass::OwnKeys,
             routes!(backup_key::get_backup_key, backup_key::put_backup_key),
+        ))
+        // Whoever may replace the root key may see what to take along.
+        .routes(open_to_closed(open_to_paused(limited(
+            LimitClass::OwnKeys,
+            routes!(openers::get_openers),
+        ))))
+        .routes(limited(LimitClass::OwnKeys, routes!(openers::put_openers)))
+        .routes(limited(LimitClass::OwnKeys, routes!(openers::opened)))
+        .routes(limited(
+            LimitClass::KeyDirectory,
+            routes!(openers::find_opener),
         ))
         .layer(Extension(Shared { env }))
 }
@@ -223,6 +235,11 @@ pub struct NewRootKeyChange {
     /// account's root key and accepted by the new one, in base64url without
     /// padding.
     pub change: String,
+    /// The first list of openers that the new root key signs, with a copy of
+    /// that key for each opener in it. Required if the account has a list,
+    /// also if none of its openers stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openers: Option<NewOpeners>,
 }
 
 /// The answer to a root key change.
@@ -414,7 +431,7 @@ pub(crate) fn malformed(detail: impl Into<String>) -> Failure {
 
 /// Parses a JSON body. The `Content-Type` header is not consulted: every
 /// route reads its body as JSON and nothing else.
-fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Failure> {
+pub(crate) fn json<T: DeserializeOwned>(body: &[u8]) -> Result<T, Failure> {
     serde_json::from_slice(body)
         .map_err(|_| malformed("The body is not JSON of the shape this endpoint accepts."))
 }
@@ -505,7 +522,7 @@ pub(crate) async fn root_key_of(
 
 /// The response to a refused request: the problem, with a
 /// `WWW-Authenticate` header if the request signature was refused.
-fn refused(failure: Failure) -> Response {
+pub(crate) fn refused(failure: Failure) -> Response {
     match failure {
         // The problem alone would lose `Retry-After`.
         Failure::RateLimited(limited) => limited.into_response(),
@@ -1357,6 +1374,10 @@ async fn sign_out(
 /// with its changes from the key directory, signed, whatever this route
 /// answered.
 ///
+/// An account with openers brings them along: the first list that the new root
+/// key signs, and that key sealed to every opener in it (section 21 of the
+/// identity protocol). An entry that stays keeps what the hub noted of it.
+///
 /// Signed by a device key of the account that the change keeps and that is
 /// not new. After a lost answer the app sends the same change in a new
 /// request. If the hub recorded it, it answers 200 with the time it did, also
@@ -1416,7 +1437,10 @@ async fn sign_out(
             description = "`broken_chain`: the change does not name the account's last change. \
                            `root_key_in_use`: the new root key is the root key of another account \
                            or one that a change replaced. `revoked`: a device key that the change \
-                           keeps was revoked.",
+                           keeps was revoked. `openers_missing`: the account has openers, and the \
+                           request brings no list of the new root key. `opener_in_use`: an opener \
+                           of that list is one of another account. `broken_chain` also if the \
+                           number of that list is not 1.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -1471,8 +1495,17 @@ async fn replace_root_key(
                 .and_then(|c| c.verify(&root_key, &account, &audience, shared.env.now()))
                 .map_err(|err| Failure::protocol(err, Place::Content, "root key change"))?;
             let change = RootKeyStep::Change(change);
-            store::record_root_key_change(state.pool(), &account, &change, &signer, &shared.env)
-                .await?
+            let openers = request.openers.as_ref().map(NewOpeners::read).transpose()?;
+            let with = (&audience, openers.as_ref());
+            store::record_root_key_change(
+                state.pool(),
+                &account,
+                &change,
+                with,
+                &signer,
+                &shared.env,
+            )
+            .await?
         }
     };
     Ok((
