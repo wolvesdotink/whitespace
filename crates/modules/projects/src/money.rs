@@ -1,9 +1,10 @@
 //! Who belongs to a project, as the payments module asks.
 
 use sqlx::PgConnection;
-use ws_core::{LookupFuture, ProjectMember, ProjectMembers};
+use ws_core::{FundRecord, LookupFuture, ProjectMember, ProjectMembers};
 use ws_protocol::AccountId;
 
+use crate::fund;
 use crate::store::ROLE_OWNER;
 
 /// The module's [`ProjectMembers`]. The binary that builds the payment service
@@ -18,17 +19,18 @@ impl ProjectMembers for MemberRecords {
         project: &'a [u8; 16],
     ) -> LookupFuture<'a, Vec<ProjectMember>> {
         Box::pin(async move {
-            let rows: Vec<([u8; 16], bool, i64)> = sqlx::query_as(
-                "SELECT member, role = $2, floor(extract(epoch FROM joined_at))::bigint
-                 FROM projects.members WHERE project = $1 AND member_kind = 0
+            let rows: Vec<([u8; 16], bool, bool, i64)> = sqlx::query_as(
+                "SELECT member, member_kind = 1, role = $2, floor(extract(epoch FROM joined_at))::bigint
+                 FROM projects.members WHERE project = $1
                  ORDER BY joined_at, member",
             )
             .bind(&project[..])
             .bind(ROLE_OWNER)
             .fetch_all(conn)
             .await?;
-            let member = |(account, owner, since)| ProjectMember {
+            let member = |(account, is_organisation, owner, since)| ProjectMember {
                 account: AccountId::from_bytes(account),
+                is_organisation,
                 owner,
                 since,
             };
@@ -47,5 +49,13 @@ impl ProjectMembers for MemberRecords {
             let open = sqlx::query_scalar(open).bind(&project[..]);
             Ok(open.fetch_one(conn).await?)
         })
+    }
+
+    fn fund<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, FundRecord> {
+        Box::pin(async move { Ok(fund::read(conn, project).await?) })
     }
 }

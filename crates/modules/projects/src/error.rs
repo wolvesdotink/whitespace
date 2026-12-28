@@ -72,6 +72,9 @@ pub enum Code {
     NotAMember,
     /// `named_limit_reached`: the organisation named 20 members for the project.
     NamedLimitReached,
+    /// `entry_limit_reached`: the project has as many entries of its fund as it
+    /// may, in all or within a day.
+    EntryLimitReached,
     /// `projects_closed`: no project of this hub goes public yet.
     ProjectsClosed,
 }
@@ -113,6 +116,7 @@ impl RefusalCode for Code {
             Self::PageNotPublic => "page_not_public",
             Self::NotAMember => "not_a_member",
             Self::NamedLimitReached => "named_limit_reached",
+            Self::EntryLimitReached => "entry_limit_reached",
             Self::ProjectsClosed => "projects_closed",
         }
     }
@@ -139,7 +143,8 @@ impl RefusalCode for Code {
             | Self::WordsChanged
             | Self::ProjectPublic
             | Self::PageNotPublic
-            | Self::NamedLimitReached => StatusCode::CONFLICT,
+            | Self::NamedLimitReached
+            | Self::EntryLimitReached => StatusCode::CONFLICT,
             Self::NotFound | Self::InvitationNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
             Self::Forbidden | Self::ProjectsClosed => StatusCode::FORBIDDEN,

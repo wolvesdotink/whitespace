@@ -32,6 +32,9 @@
 //! | `DELETE /projects/{id}/members/{account}` | The owner or an admin removes a member |
 //! | `POST /projects/{id}/leave` | The caller ends their own membership |
 //! | `POST /projects/{id}/archive` | The owner archives the project |
+//! | `PUT /projects/{id}/fund` | The owner says what the project's fund is for |
+//! | `PUT /projects/{id}/fund/entries/{entry}` | The owner adds something the fund was spent on |
+//! | `DELETE /projects/{id}/fund/entries/{entry}` | The owner takes such an entry back |
 //! | `PUT /projects/{id}/publication` | The owner announces that the project goes public in 7 days |
 //! | `DELETE /projects/{id}/publication` | The owner calls that off before it is public |
 //! | `POST /projects/{id}/invitations` | The owner or an admin invites a person or an organisation as contributor or admin |
@@ -129,6 +132,7 @@
 mod acting;
 mod error;
 mod export;
+mod fund;
 mod invitations;
 mod members;
 mod money;
@@ -149,10 +153,11 @@ pub use invitations::PlaceRecords;
 pub use money::MemberRecords;
 pub use pages::ProjectPages;
 pub use routes::{
-    CreateProjectInput, FoundProject, FoundProjectPage, NamedPeople, NamedProject,
-    NamedProjectPage, ProjectAcceptView, ProjectEntry, ProjectInvitation, ProjectInvitationPage,
-    ProjectInviteInput, ProjectMemberEntry, ProjectMemberPage, ProjectOwner, ProjectPage,
-    ProjectReplacedWords, ProjectSetRoleInput, ProjectViewResponse, ProjectWordsInput,
+    CreateProjectInput, FoundProject, FoundProjectPage, FundEntryInput, FundPurposeInput,
+    NamedPeople, NamedProject, NamedProjectPage, ProjectAcceptView, ProjectEntry,
+    ProjectInvitation, ProjectInvitationPage, ProjectInviteInput, ProjectMemberEntry,
+    ProjectMemberPage, ProjectOwner, ProjectPage, ProjectReplacedWords, ProjectSetRoleInput,
+    ProjectViewResponse, ProjectWordsInput,
 };
 
 /// The projects module.
@@ -227,6 +232,11 @@ impl Module for Projects {
                 11,
                 "whom an organisation names for a project",
                 include_str!("../migrations/0011_named.sql"),
+            ),
+            Migration::new(
+                12,
+                "what the fund is for",
+                include_str!("../migrations/0012_fund.sql"),
             ),
         ]
     }

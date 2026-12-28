@@ -210,6 +210,7 @@ describe.each([
     const answers = [null, false, true].map((supporters) => {
       const split: ProjectSplit = {
         ...{ fund: 1, of: 1, hidden: false, held: false, shares: [] },
+        ...{ fund_record: { purpose: "Paint", entries: [] }, purpose_missing: false },
         supporters_shown: supporters,
       };
       return answer(isProject ? split : { state: "enabled", countries: ["DE"], supporters });
@@ -251,7 +252,10 @@ describe.each([
 
 it("asks only the owner of a project whether everybody may see its list", async () => {
   const { api, queue } = memory();
-  const split = { fund: 1, of: 1, hidden: false, held: false, shares: [], supporters_shown: false };
+  const split: ProjectSplit = {
+    ...{ fund: 1, of: 1, hidden: false, held: false, shares: [], supporters_shown: false },
+    ...{ fund_record: { purpose: "Paint", entries: [] }, purpose_missing: false },
+  };
   queue("readSplit", answer(split));
   const read: typeof api.projects.read = async (id) => {
     const project = await api.projects.read(id);

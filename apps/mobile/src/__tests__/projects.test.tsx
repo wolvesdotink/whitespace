@@ -332,6 +332,24 @@ describe("for an organisation", () => {
     return hub;
   }
   const leave = `Leave project ${inSentence("Night Shift")}`;
+  const shares = `Shares of the project: ${inSentence("Night Shift")}`;
+
+  it("leads its owners to the shares of a project, and its admins not", async () => {
+    const { memory } = hubWith("contributor");
+    memory.world.projects.get(ID)?.members.push({ account: NORTH, role: "owner" });
+    const index = () => <OrganisationProjects api={memory.api} organisation={NORTH} />;
+    const receiving = { state: "not_begun", countries: [], supporters: null } as const;
+    memory.queue("readReceiving", refused({ kind: "organisation", code: "not_found" }), {
+      ok: true,
+      value: receiving,
+    });
+    await renderScreens(memory.api, { index });
+    await screen.findByText("Role of the organisation: Owner");
+    expect(screen.queryByRole("link", { name: shares })).toBeNull();
+    await screen.unmount();
+    await renderScreens(memory.api, { index });
+    expect(await screen.findByRole("link", { name: shares })).toBeOnTheScreen();
+  });
 
   it("shows its invitation, which the person accepts for it", async () => {
     const { memory } = await openFor(null);
@@ -358,6 +376,8 @@ describe("for an organisation", () => {
     await openFor("owner");
     expect(screen.getByText(en["projects.voice.ownerStays"])).toBeOnTheScreen();
     expect(button(leave)).toBeNull();
+    // The hub takes no payments.
+    expect(screen.queryByRole("link", { name: shares })).toBeNull();
     await screen.unmount();
     await openFor("owner", true);
     await press(leave);

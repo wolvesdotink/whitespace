@@ -14,11 +14,11 @@ use uuid::Uuid;
 use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
     AccountHolder, AccountStatus, AppState, BalanceTransactionKind, BasisPoints, ChargeId,
-    CheckoutId, ConnectedAccountId, CreateCheckout, Currency, FixedRate, GoalWordRecords,
-    GoalWords, GoalWordsRefused, LookupFuture, Module, ModuleRegistry, Money, PaymentProvider,
-    Permission, Problem, ProjectMember, ProjectMembers, StaffAction, StaffCaller, StaffId,
-    StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture, Transfer,
-    UnverifiedRequest, hex,
+    CheckoutId, ConnectedAccountId, CreateCheckout, Currency, FixedRate, FundRecord,
+    GoalWordRecords, GoalWords, GoalWordsRefused, LookupFuture, Module, ModuleRegistry, Money,
+    PaymentProvider, Permission, Problem, ProjectMember, ProjectMembers, StaffAction, StaffCaller,
+    StaffId, StaffLog, StaffLogEntry, StaffLogFuture, StaffRequestVerifier, StaffVerifyFuture,
+    Transfer, UnverifiedRequest, hex,
 };
 use ws_payments::{
     PaymentService, Payments, Recipient, Seen, SupportKind, apply, open_payment, part_step,
@@ -33,7 +33,7 @@ pub const fn eur(amount: u64) -> Money {
     Money::new(amount, Currency::Eur)
 }
 
-/// Who belongs to each project.
+/// Who belongs to each project. Each says what its fund is for.
 #[derive(Default)]
 pub struct Team(Mutex<BTreeMap<[u8; 16], Vec<ProjectMember>>>);
 
@@ -55,6 +55,16 @@ impl ProjectMembers for Team {
 
     fn is_open<'a>(&'a self, _: &'a mut PgConnection, _: &'a [u8; 16]) -> LookupFuture<'a, bool> {
         Box::pin(async { Ok(true) })
+    }
+
+    fn fund<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+    ) -> LookupFuture<'a, FundRecord> {
+        let purpose = "Paint and brushes.".to_owned();
+        let entries = Vec::new();
+        Box::pin(async { Ok(FundRecord { purpose, entries }) })
     }
 }
 
@@ -122,6 +132,7 @@ impl GoalWordRecords for Words {
 pub const fn member(n: u8, since: i64) -> ProjectMember {
     ProjectMember {
         account: AccountId::from_bytes([n; 16]),
+        is_organisation: false,
         owner: n == 1,
         since,
     }

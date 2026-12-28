@@ -3,21 +3,48 @@
 
 use std::any::Any;
 
+use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
+use utoipa::ToSchema;
 use ws_protocol::AccountId;
 
 use crate::LookupFuture;
 
-/// A person who belongs to a project.
+/// A person or an organisation that belongs to a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProjectMember {
     /// Who.
     pub account: AccountId,
+    /// Whether it is an organisation, and not a person.
+    pub is_organisation: bool,
     /// Whether they own it. A project has at most one owner.
     pub owner: bool,
     /// Since when, in Unix seconds of the database's clock. Who
     /// left and came back belongs to it since they came back.
     pub since: i64,
+}
+
+/// What the owner of a project says of its fund. The hub checks none of it
+/// against the money.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FundRecord {
+    /// What the fund is for, empty while the owner has not said it.
+    pub purpose: String,
+    /// What it was spent on, the newest day first.
+    pub entries: Vec<FundEntry>,
+}
+
+/// Something a project's fund was spent on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FundEntry {
+    /// The id, 32 lowercase hex digits.
+    pub id: String,
+    /// The day, as `YYYY-MM-DD`.
+    pub spent_on: String,
+    /// The amount in euro cents.
+    pub amount: i64,
+    /// What it was for, or `null` once the owner took the entry back.
+    pub words: Option<String>,
 }
 
 /// The members of projects. The projects module implements it, on the
@@ -38,6 +65,14 @@ pub trait ProjectMembers: Any + Send + Sync + 'static {
         conn: &'a mut PgConnection,
         project: &'a [u8; 16],
     ) -> LookupFuture<'a, bool>;
+
+    /// What the owner says of the fund of `project`, which is nothing for one
+    /// that is gone. Locks nothing.
+    fn fund<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, FundRecord>;
 }
 
 /// One of the two accounts that a new project belongs to from the start.

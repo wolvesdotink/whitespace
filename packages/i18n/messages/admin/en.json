@@ -434,6 +434,8 @@
   "case.organisation_state": "{state, select, shown {When this page read it, everyone with an account could see the organisation's page.} unverified {When this page read it, the organisation's website was not verified, so only its members saw the page.} withheld {When this page read it, a removal withheld the organisation's page: only its members see it, and staff through its case.} gone {When this page read it, the organisation had closed.} other {When this page read it, the hub named a state of the organisation this version does not know.}}",
   "case.organisation_changed": "The page says something else now. This case is about the words above, as they were at the report. A removal withholds the page all the same.",
   "case.organisation_now": "What the page says now",
+  "case.project_fund": "What the project's fund is for",
+  "case.project_spent": "What the fund was spent on",
   "case.project": "The reported project",
   "case.project_id": "Project: {project}",
   "case.project_state": "{state, select, shown {When this page read it, everyone with an account could see the project's page.} unverified {When this page read it, the project was not public, so only its members saw the page.} withheld {When this page read it, a removal withheld the project's page: only its members see it, and staff through its case.} gone {When this page read it, the hub no longer had the project.} other {When this page read it, the hub named a state of the project this version does not know.}}",

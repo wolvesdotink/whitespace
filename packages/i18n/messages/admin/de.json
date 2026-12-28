@@ -434,6 +434,8 @@
   "case.organisation_state": "{state, select, shown {Als diese Seite sie gelesen hat, konnten alle mit einem Konto die Seite der Organisation sehen.} unverified {Als diese Seite sie gelesen hat, war die Website der Organisation nicht verifiziert, deshalb sahen nur ihre Mitglieder die Seite.} withheld {Als diese Seite sie gelesen hat, hielt eine Entfernung die Seite der Organisation zurück: Nur ihre Mitglieder sehen sie, und das Team über seinen Fall.} gone {Als diese Seite sie gelesen hat, war die Organisation geschlossen.} other {Als diese Seite sie gelesen hat, nannte der Hub einen Stand der Organisation, den diese Version nicht kennt.}}",
   "case.organisation_changed": "Auf der Seite steht jetzt etwas anderes. In diesem Fall geht es um die Worte oben, wie sie bei der Meldung waren. Eine Entfernung hält die Seite trotzdem zurück.",
   "case.organisation_now": "Was jetzt auf der Seite steht",
+  "case.project_fund": "Wofür die Projektkasse ist",
+  "case.project_spent": "Was aus der Kasse bezahlt wurde",
   "case.project": "Das gemeldete Projekt",
   "case.project_id": "Projekt: {project}",
   "case.project_state": "{state, select, shown {Als diese Seite es gelesen hat, konnten alle mit einem Konto die Seite des Projekts sehen.} unverified {Als diese Seite es gelesen hat, war das Projekt nicht öffentlich, deshalb sahen nur seine Mitglieder die Seite.} withheld {Als diese Seite es gelesen hat, hielt eine Entfernung die Seite des Projekts zurück: Nur seine Mitglieder sehen sie, und das Team über seinen Fall.} gone {Als diese Seite es gelesen hat, gab es das Projekt auf dem Hub nicht mehr.} other {Als diese Seite es gelesen hat, nannte der Hub einen Stand des Projekts, den diese Version nicht kennt.}}",

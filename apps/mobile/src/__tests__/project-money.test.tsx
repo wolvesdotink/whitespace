@@ -35,12 +35,13 @@ const ID = "1".repeat(32);
 const MIRA = "b".repeat(32);
 const PAYMENT = "9".repeat(32);
 const TERMS = { minimum: 200, maximum: 25_000, commission: 825, monthly: true, supporters: false };
-/** Mira accepted 1 of 4, somebody whose account is closed 1 of 4, and the fund gets the rest. */
+/** Mira accepted 1 of 4, somebody the hub does not name 1 of 4, and the fund gets the rest. */
 const SPLIT: Split = {
   of: 4,
   fund: 2,
   not_accepted: 1,
   shares: [{ member: MIRA, share: 1 }, { share: 1 }],
+  fund_record: { purpose: "", entries: [] },
 };
 
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
@@ -89,7 +90,7 @@ async function openForm(split: Split | null) {
 it("says who gets which part, and that every member learns who gave", async () => {
   const { queue, requests } = await openForm(SPLIT);
   const divided = screen.getByTestId("divided");
-  expect(divided).toHaveTextContent(/Mira: 25%A member whose account is closed: 25%/);
+  expect(divided).toHaveTextContent(/Mira: 25%A member who is not shown: 25%/);
   expect(divided).toHaveTextContent(/The project's fund: 50%/);
   expect(divided).toHaveTextContent(en["money.project.fundMeans"], { exact: false });
   const who = screen.getByTestId("visibility");
@@ -109,11 +110,14 @@ it("says who gets which part, and that every member learns who gave", async () =
 });
 
 it("says that the fund gets all of it without shares, and when the owner hides them", async () => {
-  await openForm({ of: 0, fund: 0, not_accepted: 0, shares: [] });
+  const record = { purpose: "Paint and brushes.", entries: [] };
+  await openForm({ of: 0, fund: 0, not_accepted: 0, shares: [], fund_record: record });
   expect(screen.getByTestId("divided")).toHaveTextContent(/The project's fund: 100%/);
+  expect(screen.getByTestId("fund")).toHaveTextContent(/Paint and brushes\..*does not compare/);
   await screen.unmount();
   await openForm(null);
   expect(screen.getByText(en["money.project.hidden"])).toBeOnTheScreen();
+  expect(screen.queryByTestId("fund")).toBeNull();
   expect(screen.queryByTestId("divided")).toBeNull();
 });
 

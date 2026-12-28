@@ -20,6 +20,7 @@ import { type Problem, pageRefusal } from "../session/problems";
 import { centsOf, euros, inAMonth, shares } from "./amount";
 import { isClosed, type Payment, type Raised, type Receiver, type Terms } from "./api";
 import { type Divided, DividedPart, readDivided } from "./Divided";
+import { FundPart } from "./Fund";
 import { leaveFor } from "./leaveFor";
 import { PaymentPart } from "./PaymentPart";
 import { useRead } from "./useRead";
@@ -186,10 +187,13 @@ function Support({
   );
   if (terms !== null && text !== null && id === null && raised.ok) {
     const goal = raised.value?.goal ?? null;
+    // Nothing stands here for a fund that gets nothing and never did.
+    const fund = terms.divided?.fund_record;
     const form = { api, payee, name, terms, text, goal, title };
     return (
       <GiveForm {...form} onLeft={setId} onChanged={again}>
         {payee.kind === "project" && <DividedPart divided={terms.divided ?? null} />}
+        {fund && (fund.purpose !== "" || fund.entries.length > 0) && <FundPart record={fund} />}
       </GiveForm>
     );
   }

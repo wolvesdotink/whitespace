@@ -460,7 +460,15 @@ impl Content {
                 ];
                 // Without links, the id stays what it was before there were any.
                 let links = words.links.iter().map(String::as_str);
-                let texts = texts.into_iter().chain(links).chain(picture.as_deref());
+                // Nor without anything on a project's fund.
+                let fund = words.fund.as_ref();
+                let entries = fund.into_iter().flat_map(|fund| &fund.entries);
+                let fund = fund.map(|fund| fund.purpose.as_str());
+                let fund = fund
+                    .into_iter()
+                    .chain(entries.flat_map(|e| e.words.as_deref()));
+                let texts = texts.into_iter().chain(links).chain(fund);
+                let texts = texts.chain(picture.as_deref());
                 Some(words_id(id, &texts.collect::<Vec<_>>()))
             }
             (
