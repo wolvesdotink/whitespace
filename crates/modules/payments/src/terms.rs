@@ -179,6 +179,8 @@ struct PlatformTermsView {
     minimum: u32,
     /// The most an account can give in 24 hours, in euro cents.
     maximum: u32,
+    /// Whether the hub lets somebody give it the same amount each month.
+    monthly: bool,
 }
 
 /// Read whether the platform itself can be supported.
@@ -200,6 +202,7 @@ async fn read_platform(State(state): State<AppState>) -> Result<Json<PlatformTer
     Ok(Json(PlatformTermsView {
         minimum: MINIMUM,
         maximum: service.giver_cap,
+        monthly: service.opens(SupportKind::Monthly),
     }))
 }
 

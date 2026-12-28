@@ -153,7 +153,7 @@ pub enum SupportKind {
     /// Goals that people, organisations and projects collect money for, with
     /// their bars.
     Goals,
-    /// To the platform itself, once.
+    /// To the platform itself, once or each month.
     Platform,
     /// Lists that show everybody who supports a recipient.
     Supporters,
