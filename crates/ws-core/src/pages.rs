@@ -23,9 +23,9 @@ pub enum PageKind {
 }
 
 /// In the [`AppState`](crate::AppState) of a hub whose projects can go public
-/// ([`with_extension`](crate::AppState::with_extension)). No hub installs it
-/// before step 16 of `docs/decisions/0007-organisation-voice.md`. Without it,
-/// no route publishes a project.
+/// ([`with_extension`](crate::AppState::with_extension)), and of its worker:
+/// `ws-app` installs it in both if the operator sets `WS_OPEN_PROJECTS=on`.
+/// Without it, no route publishes a project.
 #[derive(Debug, Clone, Copy)]
 pub struct ProjectsOpen;
 

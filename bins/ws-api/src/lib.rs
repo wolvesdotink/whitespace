@@ -1124,7 +1124,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         .with_extension(config.sign_up)
         .with_extension(config.video_stories)
         .with_extension(config.stated);
-    state = config.payments.install(state);
+    state = config.open_parts.install(config.payments.install(state));
     match config.legal_texts {
         Some(texts) => state = texts.publish(state),
         None => warn!(
@@ -1168,7 +1168,8 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     let questions = tokio::spawn(ask_about_waiting_pictures(state.clone()));
     let looks = tokio::spawn(look_at_websites(state.clone()));
     let closing = tokio::spawn(close_cost_months(state.clone()));
-    let reporting = tokio::spawn(ws_app::this_program("ws-api").keep_reporting(pool.clone()));
+    let this_program = ws_app::this_program("ws-api", config.open_parts.names());
+    let reporting = tokio::spawn(this_program.keep_reporting(pool.clone()));
     let served = CancellationToken::new();
     let writing = tokio::spawn(write_views_until(state, served.clone()));
 

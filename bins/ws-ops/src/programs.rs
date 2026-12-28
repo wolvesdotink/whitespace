@@ -81,6 +81,7 @@ pub(crate) async fn programs(
         started: this.started,
         last_seen: OffsetDateTime::now_utc(),
         silent: false,
+        open_parts: None,
     }));
     programs.sort_by(|a, b| (&a.name, &a.host).cmp(&(&b.name, &b.host)));
     Ok(Json(ProgramList { programs }))

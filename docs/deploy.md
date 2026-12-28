@@ -306,6 +306,38 @@ Stop Caddy on the hub for ten minutes once, before you open it to others, and se
 
 You can go back a step at any time, for example to `nobody` while spam comes in. Who began to create an account before the restart has ten minutes to finish.
 
+## Open the closed parts
+
+Three parts of the hub are closed until a line in the site file opens them. Open them in this order, and each only once everything in its row is true:
+
+| Line | What it opens | What has to be true before |
+| --- | --- | --- |
+| `WS_OPEN_PROJECTS=on` | A project can go public, 7 days after its owner announced it, with the names of its members | The owner of the platform decided whether an organisation whose page a moderator removed may still invite people under its name: question 11 of [decision 0007](decisions/0007-organisation-voice.md). Until somebody builds the answer no, it may |
+| `WS_OPEN_VOICES=on` | An organisation publishes under its own name, and people can follow it | Step 18 of [decision 0007](decisions/0007-organisation-voice.md), and steps 19b to 19e, which are not built yet: until then an organisation that lost its main key can only be closed, and a thief who has it cannot be shut out. The owner of the platform decided whether it is enough that a moderator can remove what an organisation published and not suspend it. The terms say who answers for what an organisation publishes. The privacy statement says that its owners and admins see which member published a post |
+| `WS_OPEN_PAID_WORK=on` | An organisation pays for work, by the part or by the month | The two lines above, and [payments](#payments) with a key. The answers to all questions in section 12 of [decision 0011](decisions/0011-collaborations.md), and what step 17 of [decision 0006](decisions/0006-money.md) has to show. The tax adviser's answer to question 2 of [decision 0014](decisions/0014-vat-on-the-commission.md): if the platform itself sells the work, somebody has to build step 12 there first. The terms say what a payer and a recipient agree to |
+
+The terms and the privacy statement are the operator's: [What the operator must write](legal-texts.md).
+
+For each part:
+
+1. Write the line into the site file, run `pack` and the commands after it as for a renewal, without `certify`. `setup.sh hub worker` prints a line `which parts are open` for each of the two processes: both must say the same.
+2. Only then pack a release whose app shows the part, and do so for every later one. An app with the switch on a hub that is still closed offers people what the hub refuses.
+
+   ```sh
+   # build machine: the first with public projects, the second with a voice for
+   # organisations, the third with working together, which paid work needs
+   export EXPO_PUBLIC_PROJECTS=on
+   export EXPO_PUBLIC_VOICES=on
+   export EXPO_PUBLIC_COLLABORATIONS=on
+   deploy/release.sh https://hub.example.org /media/stick/root.public ~/releases
+   ```
+
+   The builds for phones take the same switches, and wait for the hub in the same way.
+
+**The hub and the worker always open the same.** `pack` gives both the same lines. If they still differ, the worker does not run: it stops within ten seconds, writes which side opened what into `journalctl -u ws@worker`, and starts again by itself once both agree. `watch.sh` tells you that it is away. With a worker on a server of its own, copy the new `worker.env` there in the same step.
+
+**Close a part again only in an emergency.** Take the switch out of the app first. What is public stays public, and each partnership ends before its next charge. An organisation publishes nothing new, but what it published no longer goes away with its page: while the voices are closed, a moderator who removes the page has to remove the posts too.
+
 ## What runs by itself
 
 | When | What |
@@ -589,6 +621,7 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 
 - **The hub server runs the worker too.** Each is a service with a user of its own, and the worker holds no secret but the database login, the push keys, the reviewer's token and what payments need. Rejected for the start: a worker server, which costs a machine before any load asks for it. `setup.sh worker` sets one up once `worker.size` is 1 and its address is in `APP_IPS`; copy `worker.env`, `site.env` and `legal-texts` to it.
 - **systemd units, not containers.** Six programs on two servers, and a seventh on a third, need restart, limits, a user and a sandbox, which systemd gives, and Ubuntu updates the libraries under them. Rejected: containers, which add a registry, a daemon that runs as root and images to rebuild for each security update.
+- **A setting for each closed part, read by both processes, and a worker that does not run beside a hub that opened something else.** Each records what it opened in the database. Rejected: a warning in the log, which nobody reads while partnerships end; a hub that refuses to start, since people would lose the whole platform over a setting of the worker; one setting of the hub's that the worker reads from the database, since the worker needs the payment settings beside it anyway, and would start with nothing open while the hub has not come up yet.
 - **Postgres 19 from the Postgres project's repository**, the version CI tests against. Rejected: Ubuntu's 18, which no test of ours runs on.
 - **Caddy from its own repository.** It renews certificates over port 443 alone, prefers ML-KEM and is one file to configure. Caddy uses Go's TLS, which has the same key exchange as the rustls of our own programs. Rejected: Ubuntu's Caddy, too old for ML-KEM; nginx, which needs a second program for certificates and port 80 open.
 - **Postgres traffic crosses the provider's private network without TLS.** The hub's database driver is built without it. The private network is separate from other customers', not encrypted. Rejected for now: TLS in the driver, which adds dependencies to every binary; WireGuard between the servers, which is one more key to keep.

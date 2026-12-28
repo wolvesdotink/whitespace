@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::devices::Setup;
+use common::devices::{Device, Setup};
 use common::hub::{DIRECTORY_SEED, FRANKING_KEY, MEDIA_SEED, TempDir, certificate, root, seed_hex};
 use common::{database_url, stories};
 use sqlx::PgPool;
@@ -241,6 +241,33 @@ fn http_get(addr: SocketAddr, path: &str) -> std::io::Result<u16> {
         .ok_or_else(|| std::io::Error::other(format!("not an HTTP response: {response:?}")))
 }
 
+/// Sends a request that `device` signed and returns the whole response.
+fn signed_response(
+    addr: &str,
+    setup: &Setup,
+    device: &Device,
+    (method, path): (&str, &str),
+    body: &str,
+) -> String {
+    let signed = setup.signed(device, method, path, body);
+    let mut request = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\n");
+    for (name, value) in signed.headers() {
+        let value = value.to_str().unwrap_or_else(|e| panic!("{e}"));
+        request += &format!("{name}: {value}\r\n");
+    }
+    request += &format!(
+        "Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut stream = TcpStream::connect(addr).unwrap_or_else(|e| panic!("{e}"));
+    let mut response = String::new();
+    stream
+        .write_all(request.as_bytes())
+        .and_then(|()| stream.read_to_string(&mut response))
+        .unwrap_or_else(|e| panic!("{e}"));
+    response
+}
+
 #[sqlx::test(migrations = false)]
 async fn serves_until_sigterm_then_exits_cleanly(pool: PgPool) {
     let texts = [("WS_API_LEGAL_TEXTS_DIR", common::LEGAL_TEXTS.to_owned())];
@@ -299,22 +326,7 @@ async fn a_view_that_waits_is_written_when_the_hub_stops(pool: PgPool) {
     let listening = server.wait_for_log("listening");
     let addr = listening["fields"]["addr"].as_str().unwrap_or_default();
     let body = format!(r#"{{"ids":["{}"]}}"#, stories::id(&story));
-    let report = setup.signed(&reader, "POST", "/stories/views", &body);
-    let mut request = format!("POST /stories/views HTTP/1.1\r\nHost: {addr}\r\n");
-    for (name, value) in report.headers() {
-        let value = value.to_str().unwrap_or_else(|e| panic!("{e}"));
-        request += &format!("{name}: {value}\r\n");
-    }
-    request += &format!(
-        "Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let mut stream = TcpStream::connect(addr).unwrap_or_else(|e| panic!("{e}"));
-    let mut response = String::new();
-    stream
-        .write_all(request.as_bytes())
-        .and_then(|()| stream.read_to_string(&mut response))
-        .unwrap_or_else(|e| panic!("{e}"));
+    let response = signed_response(addr, &setup, &reader, ("POST", "/stories/views"), &body);
     assert!(response.starts_with("HTTP/1.1 204"), "{response}");
 
     server.terminate();
@@ -325,6 +337,80 @@ async fn a_view_that_waits_is_written_when_the_hub_stops(pool: PgPool) {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(written, 1);
+}
+
+/// The settings of the operator reach the routes, and the worker can read in the
+/// database what this hub opened.
+#[sqlx::test(migrations = false)]
+async fn the_operator_opens_the_closed_parts_by_settings(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let device = setup.device().await;
+    let nobody = "0".repeat(32);
+    // Each names something that does not exist, so an open part refuses too.
+    let asks = [
+        (
+            "PUT",
+            format!("/organisations/{nobody}/voice-key/approval"),
+            "voices_closed",
+            "malformed",
+        ),
+        (
+            "PUT",
+            format!("/projects/{nobody}/publication"),
+            "projects_closed",
+            "not_found",
+        ),
+        (
+            "POST",
+            "/payments/parts".to_owned(),
+            "paid_work_closed",
+            "malformed",
+        ),
+    ];
+    let open: Vec<_> = [
+        ("WS_OPEN_VOICES", "on"),
+        ("WS_OPEN_PROJECTS", "on"),
+        ("WS_OPEN_PAID_WORK", "on"),
+        ("WS_STRIPE_KEY", "sk_test_made_up"),
+        ("WS_STRIPE_WEBHOOK_SECRETS", "whsec_made_up"),
+        ("WS_PAYMENTS_APP_URL", "https://app.example.org"),
+        ("WS_API_LEGAL_TEXTS_DIR", common::LEGAL_TEXTS),
+    ]
+    .map(|(name, value)| (name, value.to_owned()))
+    .into();
+    for (settings, names) in [
+        (Vec::new(), Vec::new()),
+        (
+            open,
+            vec!["WS_OPEN_VOICES", "WS_OPEN_PROJECTS", "WS_OPEN_PAID_WORK"],
+        ),
+    ] {
+        let is_open = !names.is_empty();
+        let server = Server::start_with(&database_url(&pool), KeyFiles::valid(), &settings);
+        let listening = server.wait_for_log("listening");
+        let addr = listening["fields"]["addr"].as_str().unwrap_or_default();
+        for (method, path, closed, refused) in &asks {
+            let answer = signed_response(addr, &setup, &device, (method, path), "");
+            let code = if is_open { refused } else { closed };
+            assert!(
+                answer.contains(&format!(r#""code":"{code}""#)),
+                "{path}: {answer}"
+            );
+        }
+        let deadline = Instant::now() + WAIT_LIMIT;
+        let recorded = async || {
+            let programs = ws_core::running_programs(&pool).await;
+            let hub = programs.unwrap_or_else(|err| panic!("{err}")).pop();
+            hub.and_then(|hub| hub.open_parts)
+        };
+        while recorded().await.is_none_or(|open| open != names) {
+            assert!(
+                Instant::now() < deadline,
+                "the hub did not record {names:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
 }
 
 #[sqlx::test(migrations = false)]

@@ -539,7 +539,7 @@ A part of the platform is open to people only once its switch is on. None of the
 | Private messages, one to one and in groups | `EXPO_PUBLIC_MESSAGES` in the build of the app |
 | Videos and sound in posts | `EXPO_PUBLIC_RECORDINGS` in the build. As stories also `EXPO_PUBLIC_VIDEO_STORIES`, and `WS_API_VIDEO_STORIES` at the hub |
 | Requests, terms, work without a price and the directory of creators | `EXPO_PUBLIC_COLLABORATIONS` in the build |
-| Following organisations and posting as one, public projects, paid work and partnerships | `EXPO_PUBLIC_VOICES` and `EXPO_PUBLIC_PROJECTS` in the build, and a change of the code: no program installs `VoicesOpen`, `ProjectsOpen` or `PaidWorkOpen`, and no setting does |
+| Following organisations and posting as one, public projects, paid work and partnerships | `WS_OPEN_PROJECTS`, `WS_OPEN_VOICES` and `WS_OPEN_PAID_WORK`, in this order ([what has to be true before each](deploy.md#open-the-closed-parts)). After each, `EXPO_PUBLIC_PROJECTS`, `EXPO_PUBLIC_VOICES` and, for paid work, `EXPO_PUBLIC_COLLABORATIONS` in the build |
 | Support | `WS_STRIPE_KEY` opens one-off gifts to people, `WS_PAYMENTS_ALSO` each other kind. Nothing has been sent to Stripe yet |
 | Photos on a person's own storage node | `EXPO_PUBLIC_OWN_COMPUTER` in the build, and a change of the code: the hub does not call `Nodes::with_uploads`. `WS_API_MEDIA_RELAY` brings such photos to viewers through Whitespace |
 | The review of comments | `WS_REVIEWER_URL`. No model is chosen yet, and without one every comment waits |

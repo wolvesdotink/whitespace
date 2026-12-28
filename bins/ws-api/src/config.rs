@@ -34,6 +34,7 @@
 //! | `WS_GOOGLE_PUSH_SERVICE_ACCOUNT` | unset: no push to Android phones | The key file of a Google service account. See [`Config::push`] |
 //! | `WS_STRIPE_KEY`, `WS_STRIPE_WEBHOOK_SECRETS`, `WS_STRIPE_LIVE`, `WS_PAYMENTS_APP_URL` | unset: no payments | The payment provider. See [`Config::payments`] |
 //! | `WS_PAYMENTS_ALSO` | unset: none | What is open besides one gift to a person. See [`Config::payments`] |
+//! | `WS_OPEN_VOICES`, `WS_OPEN_PROJECTS`, `WS_OPEN_PAID_WORK` | `off` | The closed parts of the product. See [`Config::open_parts`] |
 //! | `WS_PAYMENTS_GIVER_CAP_CENTS`, `WS_PAYMENTS_RECIPIENT_CAP_CENTS`, `WS_PAYMENTS_RESERVE_CENTS`, `WS_PAYMENTS_PAYOUT_FROM_CENTS` | 25000, 100000, 50000, 2500 | The limits of payments. See [`Config::payments`] |
 //! | `WS_SHIELD_USER`, `WS_SHIELD_PASSWORD` | unset: no list is asked | The access to a list of known pictures of child abuse. See [`Config::shield`] |
 
@@ -68,6 +69,7 @@ use std::time::Duration;
 use crate::{FrankingKeys, HubMediaKey};
 use ws_app::config::{CommonConfig, ConfigError, PushSenders, Vars};
 use ws_app::legal::{LEGAL_TEXTS_DIR, LegalTexts};
+use ws_app::open_parts::OpenParts;
 use ws_app::payments::Payments;
 use ws_core::LimitClass;
 use ws_costs::{Hosting, Stated, UnitPrices};
@@ -611,6 +613,9 @@ pub struct Config {
     /// The `WS_STRIPE` and `WS_PAYMENTS` settings. Without them the hub takes
     /// no payments.
     pub payments: Payments,
+    /// The `WS_OPEN` settings: which closed parts of the product the operator
+    /// opened. The worker has to read the same.
+    pub open_parts: OpenParts,
     /// `WS_TRANSCODER_URLS`: the servers that make smaller versions of videos.
     /// `None` leaves each video as it was uploaded.
     pub transcoders: Option<Transcoders>,
@@ -730,6 +735,7 @@ impl Config {
         let media_key = media_key(vars, &root_key)?;
         let legal_texts = legal_texts(vars)?;
         let payments = Payments::from_vars(vars, legal_texts.as_ref())?;
+        let open_parts = OpenParts::from_vars(vars, &payments)?;
         let hosted = hosted(vars, grant_key.as_ref(), &media_key)?;
         Ok(Self {
             common,
@@ -772,6 +778,7 @@ impl Config {
             first_owner: first_owner(vars)?,
             push: PushSenders::from_vars(vars)?,
             payments,
+            open_parts,
             transcoders: transcoders(vars)?,
         })
     }
@@ -2622,9 +2629,9 @@ mod tests {
             );
             checked += 1;
         }
-        // Every variable whose README default is a value: 19 shared and
+        // Every variable whose README default is a value: 22 shared and
         // server settings and 7 of hosted storage.
-        assert_eq!(checked, 26);
+        assert_eq!(checked, 29);
     }
 
     #[test]

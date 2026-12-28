@@ -405,7 +405,7 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 22 | Support to organisations and projects, and that staff can hold back the money of a project (built: support to both, once or each month, and the hold, with the screens for both) | Steps 16, 21 | Nothing. `WS_PAYMENTS_ALSO` keeps both closed until it names them. To open it for organisations: step 17's answer on a former owner's login |
 | 22a | Support to the platform itself, once (built, with its screen in the web app alone, see section 11). `WS_PAYMENTS_ALSO` keeps it closed until it names `platform` | Steps 8, 16 | Tax Q6; Lawyer Q14; owner, question 18 |
 | 22b | The public list of supporters (built, see section 9). `WS_PAYMENTS_ALSO` keeps it closed until it names `supporters` | Step 14 | Lawyer Q15; owner, question 19 |
-| 23 | Collaborations (built, [decision 0011](0011-collaborations.md); closed without `PaidWorkOpen`, which no hub sets) | Step 16 | Lawyer Q2 |
+| 23 | Collaborations (built, [decision 0011](0011-collaborations.md); closed until the operator sets `WS_OPEN_PAID_WORK`) | Step 16 | Lawyer Q2 |
 | 24 | Partnerships (built, closed by the same switch) | Step 23 | Lawyer Q3 |
 | 25 | Tax data per recipient, yearly download (built) | Step 16 | Tax adviser Q2, Q3, Q4 |
 | 26 | The creator directory with audience bands (built, behind the app's switch for working together) | Step 5 | Nothing |
