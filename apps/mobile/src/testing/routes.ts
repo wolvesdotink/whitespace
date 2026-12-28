@@ -53,6 +53,7 @@ import OrganisationFootprintScreen from "../app/organisation-footprint/[organisa
 import OrganisationInboxScreen from "../app/organisation-inbox/[organisation]";
 import OrganisationKeyScreen from "../app/organisation-key/[organisation]";
 import OrganisationPageScreen from "../app/organisation-page/[organisation]";
+import OrganisationPaidScreen from "../app/organisation-paid/[organisation]";
 import OrganisationPostsScreen from "../app/organisation-posts/[organisation]";
 import OrganisationProjectsScreen from "../app/organisation-projects/[organisation]";
 import OrganisationReportsScreen from "../app/organisation-reports/[organisation]";
@@ -136,6 +137,7 @@ export const ROUTES = {
   "new-organisation": NewOrganisationScreen,
   "organisation/[organisation]": OrganisationScreen,
   "organisation-page/[organisation]": OrganisationPageScreen,
+  "organisation-paid/[organisation]": OrganisationPaidScreen,
   "organisation-posts/[organisation]": OrganisationPostsScreen,
   "organisation-projects/[organisation]": OrganisationProjectsScreen,
   "your-messages": MessagesScreen,

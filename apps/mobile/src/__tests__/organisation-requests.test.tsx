@@ -98,6 +98,7 @@ function open(api: AccountApi, url: string) {
     ),
     "report/request/[request]": ReportRequestRoute,
     "organisation-reports/[organisation]": OrganisationReportsRoute,
+    "organisation-paid/[organisation]": () => null,
     "working-together": () => <RequestsScreen api={api} organisation={organisation()} />,
     "request-terms/[request]": () => (
       <TermsScreen api={api} request={param("request")} organisation={organisation()} />
@@ -113,6 +114,12 @@ const follow = async (name: string) => fireEvent.press(await screen.findByRole("
 const type = (field: "title" | "brief", text: string) =>
   fireEvent.changeText(screen.getByTestId(`ask-${field}`), text);
 
+it("leads an owner to what the organisation paid", async () => {
+  await open(hub("owner").api, `/organisation/${HARBOUR}`);
+  await follow(en["money.paid.title"]);
+  expect(screen).toHavePathname(`/organisation-paid/${HARBOUR}`);
+});
+
 it("answers for the organisation from its page, and not for the person", async () => {
   const received = [request(MIRA, "Night Shift")];
   const memory = hub("admin", {
@@ -123,6 +130,9 @@ it("answers for the organisation from its page, and not for the person", async (
     },
   });
   await open(memory.api, `/organisation/${HARBOUR}`);
+  await screen.findByRole("link", { name: en["collaborations.linkFor"] });
+  // Money stays with the owners.
+  expect(screen.queryByRole("link", { name: en["money.paid.title"] })).toBeNull();
   await follow(en["collaborations.linkFor"]);
   expect(await screen.findByTestId("acts-for")).toHaveTextContent(/You act for .*Harbour Museum/);
   await press(`Accept the request ${inSentence("Night Shift")}`);

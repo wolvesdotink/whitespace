@@ -3,10 +3,11 @@
 
 use std::collections::HashMap;
 
+use futures_util::TryStreamExt as _;
 use sqlx::PgConnection;
 use ws_core::{
-    AgreedParts, AppState, BasisPoints, KeyDirectory, LookupFuture, OBJECT_FOR, PaidPart,
-    PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay, PartsMoney, ProjectFounding,
+    AgreedParts, AgreedWork, AppState, BasisPoints, KeyDirectory, LookupFuture, OBJECT_FOR,
+    PaidPart, PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay, PartsMoney, ProjectFounding,
     ProjectsOpen, SignedRequest, begin_write,
 };
 use ws_crypto::ContentHash;
@@ -557,6 +558,48 @@ impl<K: KeyDirectory> AgreedParts for SignedParts<K> {
             let month = month(conn, payer, request, begins_at.as_secs() / DAY).await;
             let month = month.map_err(lookup)?;
             Ok(month.map(|(_, partner, month)| (partner, month)))
+        })
+    }
+
+    fn work<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        parts: &'a [([u8; 16], Option<[u8; 32]>)],
+    ) -> LookupFuture<'a, Vec<Option<AgreedWork>>> {
+        Box::pin(async move {
+            let requests: Vec<&[u8]> = parts.iter().map(|(request, _)| &request[..]).collect();
+            // One version at a time: all of them can be some hundred megabytes.
+            let mut signed = sqlx::query_as::<_, (Vec<u8>, Vec<u8>)>(
+                "SELECT request, terms
+                 FROM collaborations.terms JOIN collaborations.agreed USING (request, number)
+                 WHERE request = ANY($1) ORDER BY number DESC",
+            )
+            .bind(requests)
+            .fetch(conn);
+            let mut found = vec![None; parts.len()];
+            while found.iter().any(Option::is_none)
+                && let Some((request, terms)) = signed.try_next().await?
+            {
+                let terms = stored(&terms).map_err(lookup)?;
+                let fields = terms.fields();
+                let work = |shows| AgreedWork {
+                    title: fields.title.clone(),
+                    shows,
+                };
+                let keys: Vec<_> = (keys(&terms).into_iter().map(PartKey::of_money)).collect();
+                let wanted = parts.iter().zip(&mut found);
+                for ((_, key), found) in wanted.filter(|((of, _), _)| of[..] == request[..]) {
+                    let Some(key) = key else {
+                        found.get_or_insert_with(|| work(None));
+                        continue;
+                    };
+                    let mut named = keys.iter().zip(&fields.parts);
+                    if let Some((_, part)) = named.find(|(of, _)| *of == key) {
+                        found.get_or_insert_with(|| work(Some(part.shows.clone())));
+                    }
+                }
+            }
+            Ok(found)
         })
     }
 }

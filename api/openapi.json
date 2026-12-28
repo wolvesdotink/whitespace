@@ -37328,6 +37328,26 @@
           "disabled"
         ]
       },
+      "AgreedWork": {
+        "type": "object",
+        "description": "What a payment was for, in the words that both sides signed.",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "shows": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the part shows. `null` for a month of a partnership, which pays for\nall of its parts."
+          },
+          "title": {
+            "type": "string",
+            "description": "The title of the terms."
+          }
+        }
+      },
       "Appeal": {
         "type": "string",
         "description": "Where a comment's appeal stands.",
@@ -43514,6 +43534,30 @@
           }
         }
       },
+      "ListedPartPayment": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PartPaymentView"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "work": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AgreedWork",
+                    "description": "The words both sides signed, in the newest version that has the part.\n`null` if nothing that both signed is left."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "A payment for a part, with what it was for. The export has that with the terms."
+      },
       "LocationView": {
         "type": "object",
         "description": "A provider that serves an object.",
@@ -46996,7 +47040,7 @@
           "payments": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/PartPaymentView"
+              "$ref": "#/components/schemas/ListedPartPayment"
             },
             "description": "The payments, the newest first."
           }
@@ -47042,6 +47086,14 @@
             ],
             "format": "int64",
             "description": "The provider's fee, in euro cents, for whoever delivers."
+          },
+          "given_back": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How much went back to the payer, in euro cents. `null` until it is paid,\nand while the payer's bank asks for the money."
           },
           "id": {
             "type": "string",

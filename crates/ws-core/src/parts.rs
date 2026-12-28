@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
+use utoipa::ToSchema;
 use ws_protocol::{AccountId, UnixTime};
 
 use crate::{BasisPoints, CommissionRate, LookupFuture};
@@ -46,6 +47,16 @@ pub struct PartToPay {
     pub price: u32,
     /// The commission that both sides signed with the price.
     pub commission: BasisPoints,
+}
+
+/// What a payment was for, in the words that both sides signed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct AgreedWork {
+    /// The title of the terms.
+    pub title: String,
+    /// What the part shows. `null` for a month of a partnership, which pays for
+    /// all of its parts.
+    pub shows: Option<String>,
 }
 
 /// The terms that two sides signed, for the payments module.
@@ -98,6 +109,17 @@ pub trait AgreedParts: Send + Sync + 'static {
         request: &'a [u8; 16],
         begins_at: UnixTime,
     ) -> LookupFuture<'a, Option<(AccountId, PartToPay)>>;
+
+    /// What each of `parts` was for, in their order. Each is a request and the
+    /// [`key`](PartToPay::key) of a part in it, or `None` for a month. The
+    /// newest version that both signed and that has the part counts, also if
+    /// they signed it away since. `None` where nothing that both signed is
+    /// left. Asks once for all of them and locks nothing.
+    fn work<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        parts: &'a [([u8; 16], Option<[u8; 32]>)],
+    ) -> LookupFuture<'a, Vec<Option<AgreedWork>>>;
 }
 
 /// In the [`AppState`](crate::AppState) of a hub and of its worker, which both

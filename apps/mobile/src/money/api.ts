@@ -69,6 +69,8 @@ export type Payment = {
 /** What the hub says of a payment this account gave, and of one it got. */
 export type GivenPayment = components["schemas"]["SupportView"];
 export type ReceivedPayment = components["schemas"]["SupportReceivedView"];
+/** What it says of a payment for a part or a month. An older hub leaves out `work` and `given_back`. */
+export type PartPayment = components["schemas"]["ListedPartPayment"];
 
 /** What goes from this account's money at the provider to its bank. */
 export type Payouts = components["schemas"]["PayoutList"];
@@ -156,6 +158,8 @@ export interface MoneyApi extends Device, ReceivingApi, SplitApi {
    * gets the same page at each repeat, so nobody pays twice.
    */
   payPart(organisation: string, part: components["schemas"]["PartInput"]): Promise<Outcome<string>>;
+  /** What an organisation paid for agreed work, the newest first. The hub answers its owners and nobody else. */
+  paidBy(organisation: string): PageReader<PartPayment>;
   /**
    * What became of a payment, or `null` if the hub never got it, so that
    * nobody can have paid it. One that ended is under way no more.
@@ -393,6 +397,18 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
         return failed({ kind: "payment", code: "part_closed" });
       const noPage = problem.code === "provider_unavailable";
       return failed(noPage ? { kind: "payment", code: "no_page" } : problem);
+    },
+    paidBy: (organisation) => async (cursor) => {
+      for (let from = cursor; ; ) {
+        const query = { organisation, ...(from !== null && { cursor: from }) };
+        const page = pageOfPayments(await hub.get("/payments/parts", { query }));
+        if (!page.ok) return page;
+        // The hub also lists what the organisation delivers, and pages that nobody paid on.
+        const items = page.value.items.filter(({ pays, paid_at }) => pays && paid_at != null);
+        from = page.value.nextCursor;
+        if (items.length > 0 || from === null)
+          return { ok: true, value: { items, nextCursor: from } };
+      }
     },
     readPayment: async (id) => {
       const answer = await hub.get("/payments/support/{id}", { path: { id } });

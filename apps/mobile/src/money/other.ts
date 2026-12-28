@@ -1,4 +1,5 @@
 import type { IntlShape } from "react-intl";
+import { isolate } from "../i18n/isolate";
 import { nameOf } from "../people/PeopleList";
 import type { AccountApi } from "../session/controller";
 import { type Byline, bylinesOf, inBatches, LOOKUPS_AT_ONCE } from "../state/accountStores";
@@ -40,6 +41,13 @@ export function otherName(other: NonNullable<Other>, intl: IntlShape): string {
   if (other.kind === "account") return nameOf(other.byline, intl);
   const nameless = other.name === null ? "money.list.project" : "money.list.unreadProject";
   return other.name ?? intl.formatMessage({ id: nameless });
+}
+
+/** The same with their handle, or their id where no profile says who it was. */
+export function fullName(intl: IntlShape, other: NonNullable<Other>): string {
+  const profile =
+    other.kind === "account" && other.byline.kind === "profile" ? other.byline.profile : null;
+  return isolate(`${otherName(other, intl)} (${profile ? `@${profile.handle}` : other.id})`);
 }
 
 /** Who is on the other side of one payment that this account gave. */
