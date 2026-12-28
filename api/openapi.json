@@ -44303,6 +44303,7 @@
         "description": "What a person gives each month, as only they read it.",
         "required": [
           "id",
+          "platform",
           "amount",
           "visibility",
           "state",
@@ -44319,7 +44320,7 @@
           "commission_basis_points": {
             "type": "integer",
             "format": "int32",
-            "description": "The commission the platform takes from the next payment, in hundredths\nof a percent. The giver is told when it changes.",
+            "description": "The commission the platform takes from the next payment, in hundredths\nof a percent. The giver is told when it changes. 0 for the platform.",
             "minimum": 0
           },
           "end_reason": {
@@ -44382,6 +44383,10 @@
             "format": "int64",
             "description": "When the giver asked for it, in Unix seconds."
           },
+          "platform": {
+            "type": "boolean",
+            "description": "Whether it is for the platform itself."
+          },
           "project": {
             "type": [
               "string",
@@ -44394,7 +44399,7 @@
               "string",
               "null"
             ],
-            "description": "The account it is for, 32 lowercase hex digits, or `null` if it is\ndeleted or if the support is for a project."
+            "description": "The account it is for, 32 lowercase hex digits, or `null` if it is\ndeleted or if the support is for a project or the platform."
           },
           "state": {
             "$ref": "#/components/schemas/MonthlyState"
@@ -47803,7 +47808,8 @@
         "description": "On which terms anybody with an account can support the platform.",
         "required": [
           "minimum",
-          "maximum"
+          "maximum",
+          "monthly"
         ],
         "properties": {
           "maximum": {
@@ -47817,6 +47823,10 @@
             "format": "int32",
             "description": "The smallest amount in euro cents.",
             "minimum": 0
+          },
+          "monthly": {
+            "type": "boolean",
+            "description": "Whether the hub lets somebody give it the same amount each month."
           }
         }
       },
@@ -51508,7 +51518,7 @@
           },
           "platform": {
             "type": "boolean",
-            "description": "Whether the platform itself gets it. Then `visibility` is `unnamed`,\nand neither `monthly` nor `goal` is there. `false` without it."
+            "description": "Whether the platform itself gets it. Then `visibility` is `unnamed`,\nand no `goal` is there. `false` without it."
           },
           "project": {
             "type": [

@@ -22,7 +22,8 @@ use ws_core::{
     PaymentProvider, Refund, RefundStatus, WebhookEvent,
 };
 use ws_payments::{
-    LedgerTotals, PaymentService, Payments, SupportTerms, closing_step, refund_step, transfer_step,
+    LedgerTotals, PaymentService, Payments, SupportKind, SupportTerms, closing_step, refund_step,
+    transfer_step,
 };
 use ws_protocol::{AccountId, UnixTime};
 
@@ -839,13 +840,12 @@ async fn a_hub_without_a_provider_or_without_terms_takes_no_support(pool: PgPool
 async fn a_gift_to_the_platform_stays_with_it_and_its_giver_reads_it(pool: PgPool) {
     let hub = Hub::start(pool).await;
     let terms = hub.site.ask("GET", ADA, "/platform").await;
-    let expected = json!({"minimum": 200, "maximum": 2500});
+    let expected = json!({"minimum": 200, "maximum": 2500, "monthly": true});
     assert_eq!(terms.assert_status(OK), &expected);
-    // It is once, unnamed, and for nobody else.
+    // It is unnamed, and for nobody else.
     for (member, value) in [
         ("visibility", json!("recipient")),
         ("visibility", json!("public")),
-        ("monthly", json!(true)),
         ("goal", json!(hex(&[7; 16]))),
         ("recipient", json!(hex(BEN.as_bytes()))),
         ("project", json!(hex(&[7; 16]))),
@@ -870,9 +870,12 @@ async fn a_gift_to_the_platform_stays_with_it_and_its_giver_reads_it(pool: PgPoo
 async fn without_the_operators_word_nobody_gives_to_the_platform(pool: PgPool) {
     let mut service = Hub::start(pool.clone()).await.service;
     service.also.clear();
-    let terms = SupportTerms::new([TERMS.to_owned()]);
-    let state = |app: ws_core::AppState| app.with_extension(service).with_extension(terms);
-    let site = Site::with_state(pool, Payments::new(), state).await;
+    let open = async |service| {
+        let terms = SupportTerms::new([TERMS.to_owned()]);
+        let state = |app: ws_core::AppState| app.with_extension(service).with_extension(terms);
+        Site::with_state(pool.clone(), Payments::new(), state).await
+    };
+    let site = open(service.clone()).await;
     let given = site.tell("POST", ADA, "/support", to_platform(1)).await;
     is(&given, 503, "payments_off");
     is(
@@ -880,6 +883,17 @@ async fn without_the_operators_word_nobody_gives_to_the_platform(pool: PgPool) {
         503,
         "payments_off",
     );
+    // Each month has a word of its own.
+    service.also = vec![SupportKind::Platform];
+    let site = open(service).await;
+    let monthly = with(to_platform(1), "monthly", json!(true));
+    is(
+        &site.tell("POST", ADA, "/support", monthly).await,
+        503,
+        "payments_off",
+    );
+    let terms = site.ask("GET", ADA, "/platform").await;
+    assert_eq!(terms.body["monthly"], false);
 }
 
 #[sqlx::test(migrations = false)]

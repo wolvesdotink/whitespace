@@ -80,10 +80,12 @@ pub(crate) struct MonthlyView {
     /// The id of its first payment, 32 lowercase hex digits.
     id: String,
     /// The account it is for, 32 lowercase hex digits, or `null` if it is
-    /// deleted or if the support is for a project.
+    /// deleted or if the support is for a project or the platform.
     recipient: Option<String>,
     /// The project it is for, 32 lowercase hex digits, also one that is gone.
     project: Option<String>,
+    /// Whether it is for the platform itself.
+    platform: bool,
     /// The amount in euro cents. It never changes.
     amount: i64,
     visibility: Visibility,
@@ -96,7 +98,7 @@ pub(crate) struct MonthlyView {
     /// When the next charge is due, in Unix seconds. `null` if none is.
     next_charge_at: Option<i64>,
     /// The commission the platform takes from the next payment, in hundredths
-    /// of a percent. The giver is told when it changes.
+    /// of a percent. The giver is told when it changes. 0 for the platform.
     commission_basis_points: u16,
     /// The terms the giver agreed to for the months to come, see
     /// `POST /payments/support`.
@@ -319,6 +321,7 @@ pub(crate) async fn list(
         "SELECT to_jsonb(m) || jsonb_build_object( \
              'id', replace(m.id::text, '-', ''), 'recipient', encode(r.account, 'hex'), \
              'project', replace(p.project::text, '-', ''), \
+             'platform', p.payee IS NULL AND p.project IS NULL, \
              'amount', p.amount, 'visibility', s.visibility, 'opened_at', p.opened_at, \
              'goal', (SELECT CASE WHEN ended_at IS NULL THEN 'open' ELSE 'ended' END \
                  FROM payments.goals WHERE id = s.goal), \
@@ -400,6 +403,8 @@ struct Monthly {
     recipient: Option<String>,
     /// The project it is for instead of an account.
     project: Option<Uuid>,
+    /// Whether it is for the platform itself.
+    platform: bool,
     amount: i64,
     /// Whether money of a month went back or somebody asks for it.
     money_back: bool,
@@ -410,6 +415,9 @@ struct Monthly {
 impl Monthly {
     /// Who it is for, unless their account is deleted.
     fn to(&self) -> Option<Recipient> {
+        if self.platform {
+            return Some(Recipient::Platform);
+        }
         let account = || account(self.recipient.as_ref()).map(Recipient::Account);
         let project = self.project.map(Uuid::into_bytes);
         project.map(Recipient::Project).or_else(account)
@@ -449,7 +457,8 @@ async fn step(
          RETURNING to_jsonb(m) || jsonb_build_object( \
              'checkout_id', s.checkout_id, 'expires_at', s.expires_at, \
              'giver', encode(g.account, 'hex'), 'recipient', encode(r.account, 'hex'), \
-             'project', p.project, 'amount', p.amount, 'request', encode(s.request, 'hex'), \
+             'project', p.project, 'platform', p.payee IS NULL AND p.project IS NULL, \
+             'amount', p.amount, 'request', encode(s.request, 'hex'), \
              'money_back', EXISTS (SELECT FROM payments.claims c \
                  JOIN payments.months o ON o.payment = c.payment_id \
                  WHERE o.monthly = m.id AND c.stage NOT IN ('won', 'inquiry_closed')))",
@@ -593,8 +602,8 @@ async fn agreed(
     let terms = terms.ok_or(Error::Internal("the app has no terms for supporters"))?;
     let is_agreed = terms.serves(agreed_to);
     let mut tx = begin_write(state.pool()).await?;
-    let commission = service.rates.rate(&mut tx).await?.value();
-    let is_other_rate = commission != monthly.commission_basis_points;
+    let commission = commission(service, &mut tx, monthly.to()).await?;
+    let is_other_rate = commission != i32::from(monthly.commission_basis_points);
     if !is_other_rate && is_agreed == monthly.terms_changed_at.is_none() {
         return Ok(is_agreed);
     }
@@ -602,7 +611,7 @@ async fn agreed(
                      terms_changed_at = CASE WHEN NOT $4 THEN coalesce(terms_changed_at, $5) END \
                  WHERE id = $1 AND terms = $2 AND ended_at IS NULL";
     let store = sqlx::query(store).bind(monthly.id).bind(agreed_to);
-    let store = store.bind(i32::from(commission)).bind(is_agreed).bind(at);
+    let store = store.bind(commission).bind(is_agreed).bind(at);
     if store.execute(&mut *tx).await?.rows_affected() == 0 {
         // The giver agreed or stopped since the claim, so the next look is soon.
         return Ok(false);
@@ -615,6 +624,19 @@ async fn agreed(
     }
     tx.commit().await?;
     Ok(is_agreed)
+}
+
+/// The commission of a month charged now for `to`, in hundredths of a percent.
+/// The platform takes none of what it gets itself.
+pub(crate) async fn commission(
+    service: &PaymentService,
+    conn: &mut PgConnection,
+    to: Option<Recipient>,
+) -> Result<i32, LookupError> {
+    if to == Some(Recipient::Platform) {
+        return Ok(0);
+    }
+    Ok(service.rates.rate(conn).await?.value().into())
 }
 
 /// Publishes what the giver has to know, unless their account is deleted, or
@@ -662,7 +684,8 @@ async fn why_over(
         let holds = month_holds(state, monthly).await?;
         return Ok((!holds).then_some(EndReason::NotRenewed));
     }
-    if !service.opens(SupportKind::Monthly) {
+    let is_open = !monthly.platform || service.opens(SupportKind::Platform);
+    if !is_open || !service.opens(SupportKind::Monthly) {
         return Ok(Some(EndReason::NotRenewed));
     }
     let Some(giver) = account(monthly.giver.as_ref()) else {

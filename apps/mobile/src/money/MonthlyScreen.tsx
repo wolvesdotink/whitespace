@@ -93,18 +93,19 @@ function MonthlyPanel({
   const readAgreed = useCallback(() => api.money.readAgreed(id), [api, id]);
   const runs = support.state === "active" || support.state === "charge_failed";
   const notice = problem && <ProblemNotice problem={problem} />;
-  const name = other ? isolate(otherName(other, intl)) : intl.formatMessage(DELETED);
+  const nobody = support.platform ? "money.platform.name" : "money.list.deleted";
+  const name = other ? isolate(otherName(other, intl)) : intl.formatMessage({ id: nobody });
   return (
     <SidePanel
       testID="monthly-support"
       title={intl.formatMessage({ id: "money.monthly.heading" }, { price })}
       other={other}
-      nobody={DELETED.id}
+      nobody={nobody}
     >
       <View ref={stands} tabIndex={-1} testID="monthly-state">
         <Text>{monthlyState(intl, support)}</Text>
       </View>
-      {runs && (
+      {runs && !support.platform && (
         <Text>
           {intl.formatMessage(
             { id: "money.monthly.commission" },
@@ -159,8 +160,6 @@ function MonthlyPanel({
     </SidePanel>
   );
 }
-
-const DELETED = { id: "money.list.deleted" } as const;
 
 /** How a monthly support stands, why it ended, and what is or is not charged any more. */
 function monthlyState(intl: IntlShape, support: MonthlySupport): string {
