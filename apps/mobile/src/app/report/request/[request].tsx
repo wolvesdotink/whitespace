@@ -2,6 +2,7 @@ import { useLocalSearchParams } from "expo-router";
 import { ActsForOne } from "../../../collaborations/ActsFor";
 import { organisationIn } from "../../../collaborations/routes";
 import { ReportScreen } from "../../../report/ReportScreen";
+import { keptReport } from "../../../report/report";
 import { useAccountApi } from "../../../session/SessionProvider";
 
 /**
@@ -20,6 +21,7 @@ export default function ReportRequestRoute() {
     <ReportScreen
       key={`${api.account}/${request}/${organisation}`}
       subject={{ kind: "request", request }}
+      kept={keptReport(api, `request:${request}:${organisation}`)}
       {...(organisation === null
         ? { api }
         : {

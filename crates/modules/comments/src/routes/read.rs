@@ -159,6 +159,7 @@ async fn own_directory(state: &AppState, own: &[Own]) -> Result<CommentDirectory
             body = Problem,
             content_type = "application/problem+json",
         ),
+        (status = 503, description = NO_ANSWERS, body = Problem, content_type = "application/problem+json", headers(("Retry-After" = u32, description = "Seconds to wait before asking again. Sent with `busy` only."))),
     ),
 )]
 pub(super) async fn get_comment(
@@ -176,7 +177,9 @@ pub(super) async fn get_comment(
         &comment_id,
     )
     .await?;
-    Ok(Json(own_view(&own)?))
+    let directory = Some(own_directory(&state, std::slice::from_ref(&own)).await?);
+    let view = own_view(&own)?;
+    Ok(Json(OwnComment { directory, ..view }))
 }
 
 /// Read one of the caller's comments that a moderator removed.
@@ -445,11 +448,7 @@ async fn post_page(
                 Failure::refuse(Code::PostNotFound, "The hub serves no post with this id.")
             })?;
         if let Some(answers) = directory_answers(state, &page).await? {
-            let next_cursor = page
-                .following
-                .as_ref()
-                .and(page.comments.last())
-                .map(|last| post_cursor(listed, last.position));
+            let next_cursor = page.next.map(|position| post_cursor(listed, position));
             return Ok(Json(CommentPage {
                 comments: page.comments.iter().map(published_view).collect(),
                 directory: answers,

@@ -2136,6 +2136,7 @@
   "report.email": "Deine E-Mail-Adresse",
   "report.emailHint": "Eine Adresse mit einem @, bis zu 254 Zeichen.",
   "report.memory": "Was du hier eingibst, bleibt nur erhalten, solange diese Seite offen ist. Nichts davon wird auf diesem Gerät gespeichert.",
+  "report.stays": "Was du hier eingibst, bleibt erhalten, wenn du diese Seite verlässt, bis du es sendest, dich abmeldest oder die App schließt oder neu lädst. Nichts davon wird auf diesem Gerät gespeichert.",
   "report.missing.category": "Wähle aus, was damit nicht stimmt, um die Meldung zu senden.",
   "report.missing.messages": "Wähle die Nachrichten aus, die du melden willst, um die Meldung zu senden.",
   "report.missing.ground": "Wähle Gesetz oder Richtlinien aus, um die Meldung zu senden.",

@@ -41,9 +41,12 @@ async fn a_sent_comment_waits_and_only_its_writer_sees_it(pool: sqlx::PgPool) {
             "record": null,
         })
     );
-    // The writer reads it back, in the same shape.
+    // The writer reads it back, with what it takes to verify it.
     let own = site.own(ada.account, &id).await;
-    assert_eq!(own.assert_status(StatusCode::OK), body);
+    let mut own = own.assert_status(StatusCode::OK).clone();
+    let directory = own.as_object_mut().unwrap().remove("directory").unwrap();
+    assert_eq!(directory["key_standings"].as_array().unwrap().len(), 1);
+    assert_eq!(own, *body);
     // The post's author and a stranger see nothing of it.
     for other in [account(9), account(2)] {
         site.own(other, &id)

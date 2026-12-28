@@ -1,5 +1,6 @@
 import { useLocalSearchParams } from "expo-router";
 import { ReportScreen } from "../../../report/ReportScreen";
+import { keptReport } from "../../../report/report";
 import { useAccountApi } from "../../../session/SessionProvider";
 
 /**
@@ -16,6 +17,7 @@ export default function ReportStoryRoute() {
       key={`${api.account}/${story}`}
       api={api}
       subject={{ kind: "story", story }}
+      kept={keptReport(api, `story:${story}`)}
       {...(params.about === "mention" && { begins: "report.mentionBegins" as const })}
     />
   );

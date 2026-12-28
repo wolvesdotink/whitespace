@@ -99,7 +99,8 @@ pub(super) fn no_body(body: &[u8]) -> Result<(), Failure> {
 
 // A cursor of a post's comments names the position of the last comment a
 // page served: the number of comments the hub had published under the post
-// up to and including it, counting those deleted or withheld since. A
+// up to and including it, counting those deleted or withheld since. Where a
+// page ended early, it is the one the hub came to, which it may not serve. A
 // cursor of the caller's own list names the receipt time and the id of the
 // last comment a page served. The first byte says which list a cursor is
 // for, so one is refused where the other is expected. Any well-formed

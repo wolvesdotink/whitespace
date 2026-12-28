@@ -8,7 +8,7 @@ import { Choices } from "../components/Choices";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COMPLAINT_MAX, complaintRoomOf } from "../compose/rules";
-import { useFormGuard } from "../compose/UnloadGuard";
+import { useFormGuard, useUnloadGuard } from "../compose/UnloadGuard";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { CopyButton } from "../organisations/CopyButton";
 import { useLeave } from "../people/useLeave";
@@ -23,6 +23,7 @@ import {
   formAfter,
   type Ground,
   grouped,
+  type KeptReport,
   missingIn,
   type ReportDraft,
   type ReportForm,
@@ -41,9 +42,9 @@ const GROUNDS: readonly Ground[] = ["illegal", "guideline"];
  * The form that reports `subject`, a page of its own. All ask the same and
  * send one body; only the sentences that name what is reported differ.
  * Opening it sends nothing; "Send report" sends one request through `api`.
- * What the person enters lives here, in memory, until the page closes or the
- * hub took the report; nothing of it is stored, put in the address or
- * announced. While it shows the code of a report without an account that the
+ * What the person enters lives in memory until the hub took the report, in
+ * `kept` also while the page is closed; nothing of it is stored, put in the
+ * address or announced. While it shows the code of a report without an account that the
  * person did not copy, it asks before they leave.
  */
 export function ReportScreen({
@@ -55,6 +56,7 @@ export function ReportScreen({
   actsFor,
   choose,
   after,
+  kept,
 }: {
   api: Pick<AccountApi, "reportPost">;
   subject: Subject;
@@ -70,6 +72,8 @@ export function ReportScreen({
   choose?: (form: { readonly sending: boolean; readonly changed: () => void }) => ReactNode;
   /** What to do next, under the confirmation. */
   after?: ReactNode;
+  /** Where what the person entered waits until they come back. */
+  kept?: KeptReport;
 }) {
   const intl = useIntl();
   const words = actsFor === undefined ? SUBJECT_WORDS[subject.kind] : VOICE_WORDS;
@@ -77,14 +81,19 @@ export function ReportScreen({
   const back = useLeave();
   const leave = onLeave ?? back;
   const first = begins === undefined ? "" : `${intl.formatMessage({ id: begins })} `;
-  const [draft, setDraft] = useState<ReportDraft>({ ...EMPTY_DRAFT, explanation: first });
+  const [begun] = useState(() => kept?.read() ?? { ...EMPTY_DRAFT, explanation: first });
+  const [draft, setDraft] = useState<ReportDraft>(begun);
+  useEffect(() => {
+    if (draft !== begun) kept?.write(draft);
+  }, [draft, begun, kept]);
   const reasons = draft.explanation === first ? "" : draft.explanation;
   const typed = [reasons, draft.name, draft.email].some((text) => text.trim() !== "");
   const [form, setForm] = useState<ReportForm>({ kind: "open", problem: null });
   // The code of a report without an account stands here and nowhere else.
   const [copied, setCopied] = useState(false);
   const loses = form.kind === "received" && form.receipt.code != null && !copied;
-  useFormGuard(typed || loses, loses ? "openReport.leave" : undefined);
+  useUnloadGuard(typed);
+  useFormGuard((typed && kept === undefined) || loses, loses ? "openReport.leave" : undefined);
   const leaving = useConfirmation(loses);
   const [lost, setLost] = useState(false);
   const views = useRef<Partial<Record<Landing, FocusTarget | null>>>({});
@@ -111,7 +120,11 @@ export function ReportScreen({
     const next = formAfter(await api.reportPost(body));
     // The hub holds the report, or there is nothing left to report: what
     // the person entered has done its work.
-    if (next.kind !== "open") setDraft(EMPTY_DRAFT);
+    if (next.kind !== "open") {
+      setDraft(EMPTY_DRAFT);
+      // The person can have left the page.
+      kept?.write(EMPTY_DRAFT);
+    }
     const problem = next.kind === "open" ? next.problem : null;
     if (problem !== null && mayHaveArrived(problem)) setLost(true);
     landing.current =
@@ -357,7 +370,7 @@ export function ReportScreen({
         )}
         {lost && <Text>{intl.formatMessage({ id: lostWords })}</Text>}
         <Text variant="caption" tone="muted">
-          {intl.formatMessage({ id: "report.memory" })}
+          {intl.formatMessage({ id: kept === undefined ? "report.memory" : "report.stays" })}
         </Text>
       </Panel>
     </ActionScreen>

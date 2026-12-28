@@ -410,6 +410,9 @@ it("lists the hidden comments, shows one again, and says when none is hidden", a
   await renderComments(memory, OWN_POST, OWN);
   await screen.findByText("Mine.");
   expect(screen.queryByText("Not nice.")).toBeNull();
+  // The hub ends a page early where it may show none of many.
+  const early = { comments: [], failed: false, nextCursor: "0" };
+  memory.queue("readHiddenComments", { ok: true, value: early });
   await fireEvent.press(screen.getByTestId("hidden-comments-link"));
   expect(screen).toHavePathname(`/hidden-comments/${OWN_POST}`);
   expect(await screen.findByText("Not nice.")).toBeOnTheScreen();

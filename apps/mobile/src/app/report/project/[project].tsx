@@ -1,5 +1,6 @@
 import { useLocalSearchParams } from "expo-router";
 import { ReportScreen } from "../../../report/ReportScreen";
+import { keptReport } from "../../../report/report";
 import { useAccountApi } from "../../../session/SessionProvider";
 
 /** The form that reports a project's page, at `/report/project/<project id>`. */
@@ -14,6 +15,7 @@ export default function ReportProjectRoute() {
       key={`${api.account}/${project}`}
       api={api}
       subject={{ kind: "project", project }}
+      kept={keptReport(api, `project:${project}`)}
     />
   );
 }

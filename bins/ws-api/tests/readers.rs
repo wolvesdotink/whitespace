@@ -636,7 +636,8 @@ async fn nobody_acts_anew_on_what_a_closed_account_published(pool: PgPool) {
 }
 
 /// Both bounds are 1000. The open items come after more than that. In a search
-/// closed accounts count for a reader with a pass too.
+/// closed accounts count for a reader with a pass too. The list of comments
+/// goes on from where a page ended.
 #[sqlx::test(migrations = false)]
 async fn nobody_can_make_one_read_go_through_everything(pool: PgPool) {
     let site = Site::start(&pool).await;
@@ -660,11 +661,9 @@ async fn nobody_can_make_one_read_go_through_everything(pool: PgPool) {
     }
     let comments = format!("/comments/by-post/{}?limit=1", site.posts[0]);
     let search = "/profiles/search?q=fern&sort=handle&limit=1";
-    for (target, member) in [(search, "profiles"), (&comments, "comments")] {
-        let page = site.read(target, None).await.json();
-        assert_eq!(page[member], json!([]));
-        assert!(page["next_cursor"].is_null(), "{page:#}");
-    }
+    let page = site.read(search, None).await.json();
+    assert_eq!(page["profiles"], json!([]));
+    assert!(page["next_cursor"].is_null(), "{page:#}");
     let pass = site.pass(&site.setup, 0).await;
     let page = site.read(search, Some(&pass)).await.json();
     assert!(!page["next_cursor"].is_null(), "{page:#}");
@@ -673,4 +672,17 @@ async fn nobody_can_make_one_read_go_through_everything(pool: PgPool) {
     let page = site.read(search, Some(&pass)).await.json();
     assert_eq!(page["profiles"], json!([]));
     assert!(page["next_cursor"].is_null(), "{page:#}");
+    for pass in [None, Some(&*pass)] {
+        let (mut target, mut empty) = (comments.clone(), 0);
+        loop {
+            let page = site.read(&target, pass).await.json();
+            if page["comments"] != json!([]) {
+                break;
+            }
+            empty += 1;
+            let cursor = page["next_cursor"].as_str().unwrap();
+            target = format!("{comments}&cursor={cursor}");
+        }
+        assert_eq!(empty, 1);
+    }
 }
