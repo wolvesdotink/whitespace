@@ -1,0 +1,8 @@
+appId: ink.wolves.whitespace
+---
+- extendedWaitUntil:
+    visible:
+      id: account-header
+    timeout: 60000
+- assertVisible: ${NAME}
+- assertVisible: ${POST}

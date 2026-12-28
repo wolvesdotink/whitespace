@@ -1,0 +1,19 @@
+appId: ink.wolves.whitespace
+---
+- tapOn: ${messages_write}
+- extendedWaitUntil:
+    visible: ${messages_start}
+    timeout: 30000
+- tapOn: ${messages_start}
+- extendedWaitUntil:
+    visible:
+      id: message-text
+    timeout: 30000
+- tapOn:
+    id: message-text
+- inputText: ${WORDS}
+- tapOn: ${messages_send}
+- extendedWaitUntil:
+    visible:
+      id: message
+    timeout: 30000

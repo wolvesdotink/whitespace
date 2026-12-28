@@ -29,6 +29,7 @@ test("the 24 words sign in on a phone that knows nothing", async ({ phone }) => 
   expect.soft(second, "the field shown again").toMatchObject(SECRET);
   expect(second.field, "a new field").not.toBe(first.field);
 
-  await phone.run("sign-in", { WORDS: words });
+  await phone.type(words);
+  await phone.run("sign-in", { LAST: words.slice(words.lastIndexOf(" ") + 1) });
   await phone.run("own-profile", { HANDLE: handle });
 });

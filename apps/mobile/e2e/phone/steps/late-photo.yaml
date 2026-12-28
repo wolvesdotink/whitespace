@@ -1,0 +1,22 @@
+# Android starts the app anew for the photo, on its first page.
+appId: ink.wolves.whitespace
+---
+- tapOn:
+    id: com.android.camera2:id/shutter_button
+- tapOn:
+    id: com.android.camera2:id/done_button
+- extendedWaitUntil:
+    visible:
+      id: tab-create
+    timeout: 60000
+- tapOn:
+    id: tab-create
+- extendedWaitUntil:
+    visible:
+      id: compose-photo-1
+    timeout: 30000
+- tapOn: ${compose_post}
+- extendedWaitUntil:
+    visible:
+      id: own-timeline
+    timeout: 60000

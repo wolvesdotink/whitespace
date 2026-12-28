@@ -1,0 +1,11 @@
+# The person opens the app again, which knows nobody.
+appId: ink.wolves.whitespace
+---
+- launchApp:
+    stopApp: true
+    permissions:
+      all: unset
+- extendedWaitUntil:
+    visible:
+      id: welcome
+    timeout: 60000
