@@ -890,6 +890,7 @@ const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.free
   // The route does not answer these. Should one come, it proves nothing.
   post_not_found: "unknown",
   topic_removed: "unknown",
+  area_removed: "unknown",
   collection_not_found: "unknown",
   collection_changed: "unknown",
   collection_ended: "unknown",

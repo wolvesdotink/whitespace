@@ -78,6 +78,10 @@ The handler `notifications.notify_request_removed` writes it.
 
 The handler `notifications.notify_topic_removed` writes it.
 
+- `area_removed`, with `case_id`: the same for the place that a post of the account was about.
+
+The handler `notifications.notify_area_removed` writes it.
+
 - `marked_as_ad`, with `case_id`: a moderator's decision found that one of the account's posts or stories is an advertisement without its label. It stays, with the hub's mark. The statement is under `statements` or `story_statements`.
 
 The handler `notifications.notify_marked_as_ad` writes it.

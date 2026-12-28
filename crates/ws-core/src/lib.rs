@@ -207,14 +207,14 @@ pub use activity::{
     RequestPlace, RequestTermsWords, RequestWords, SupportReceived, SupportWentBack, ThreadPeople,
     ThreadPeopleChanged, WebsiteUnproven,
 };
-pub use area::Area;
+pub use area::{Area, AreaView, InBothLanguages};
 pub use auth::{
     Caller, RequestVerifier, SIGNATURE_AUTH_SCHEME, SIGNATURE_SECURITY_SCHEME,
     SIGNED_REQUEST_HEADERS, SignableRequest, SignedParts, SignedRequest, Suspended,
     UnspentSignedRequest, UnverifiedRequest, VerifyFuture, signature_rejection,
 };
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
-pub use drafts::{CollaborationDrafts, DraftStanding, PostDrafts, StoryDrafts};
+pub use drafts::{CollaborationDrafts, DraftStanding, GoesLive, PostDrafts, StoryDrafts};
 pub use erasure::{AccountDeleted, erase_account, erasure_pending};
 pub use error::{Error, loggable_database_error, loggable_error};
 pub use event::{Event, EventEnvelope, publish, publish_all};
@@ -241,8 +241,8 @@ pub use migrate::core_migrations;
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use moderation::{
     AccountSuspended, CommentRemoved, ComplaintDecided, MarkedAsAd, MessagesWarned,
-    OrganisationRemoved, PictureRemoved, PostRemoved, PostTopicRemoved, ProfileRemoved,
-    ProjectRemoved, ReportDecided, RequestRemoved, StoryRemoved, SuspensionEnded,
+    OrganisationRemoved, PictureRemoved, PostAreaRemoved, PostRemoved, PostTopicRemoved,
+    ProfileRemoved, ProjectRemoved, ReportDecided, RequestRemoved, StoryRemoved, SuspensionEnded,
 };
 pub use module::{AppState, Module, ModuleRegistry};
 pub use name::{validate_handler_name, validate_module_name, validate_topic};
@@ -256,7 +256,7 @@ pub use page::{
     filtered_page_query, one_more, ordered_search_query, organisation_page_query, page_query,
     search_page_query, unsigned_page_query,
 };
-pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen, read_as_member};
+pub use pages::{PageKind, Pages, ProjectDeleted, ProjectsOpen, public_pages, read_as_member};
 pub use parts::{
     AgreedParts, Agreements, PaidPart, PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay,
     PartsMoney,

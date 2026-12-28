@@ -1,6 +1,7 @@
 import { Checkbox, Notice, Panel, PillButton, Text } from "@whitespace/ui";
 import { useCallback, useState } from "react";
 import { useIntl } from "react-intl";
+import { PostArea } from "../areas/PostArea";
 import { PostCollections } from "../collections/OwnCollections";
 import { ActionScreen } from "../components/ActionScreen";
 import { isolate } from "../i18n/isolate";
@@ -46,8 +47,9 @@ async function readShown(api: AccountApi, id: string): Promise<Outcome<Shown>> {
 /**
  * Where one of the account's own posts shows: on its profile, on the page of
  * an organisation, in a project. Every opening asks the hub, since an owner
- * or admin may have taken the post off meanwhile. Its topic stands here too:
- * a post that not everybody reads has no page of its own to change it on.
+ * or admin may have taken the post off meanwhile. Its topic and the
+ * place it is about stand here too: a post that not everybody reads has no page
+ * of its own to change them on.
  */
 export function PostPlacesScreen({ api, id }: { api: AccountApi; id: string }) {
   const leave = useLeave("/profile");
@@ -82,6 +84,13 @@ function PlacesForm({
   // After a lost answer the hub may hold another choice than `now`.
   const [unsure, setUnsure] = useState(false);
   const [topic, setTopic] = useState(post.topic ?? null);
+  const [area, setArea] = useState(post.area ?? null);
+  const readAbout = async () => {
+    const stands = await readShown(api, post.id);
+    if (!stands.ok) return;
+    setTopic(stands.value.post.topic ?? null);
+    setArea(stands.value.post.area ?? null);
+  };
   const wanted = placesOf(chosen, onTimeline);
   const same =
     wanted.organisation === now.organisation &&
@@ -180,10 +189,15 @@ function PlacesForm({
         topic={topic}
         named
         onChanged={setTopic}
-        onFailed={async () => {
-          const stands = await readShown(api, post.id);
-          if (stands.ok) setTopic(stands.value.post.topic ?? null);
-        }}
+        onFailed={readAbout}
+      />
+      <PostArea
+        api={api}
+        post={post.id}
+        area={area}
+        named
+        onChanged={setArea}
+        onFailed={readAbout}
       />
       <PostCollections api={api} post={post.id} />
     </ActionScreen>

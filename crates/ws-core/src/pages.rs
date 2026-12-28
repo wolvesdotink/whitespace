@@ -146,3 +146,25 @@ pub async fn read_as_member(
     }
     Ok(read)
 }
+
+/// Those of `ids` that are pages everyone may read now. Asks nothing for no ids,
+/// and locks nothing.
+///
+/// # Errors
+///
+/// Those of [`Pages::known`].
+pub async fn public_pages(
+    pages: &[&dyn Pages],
+    conn: &mut PgConnection,
+    ids: &[AccountId],
+) -> Result<Vec<AccountId>, LookupError> {
+    let mut public = Vec::new();
+    if !ids.is_empty() {
+        for pages in pages {
+            let known = pages.known(&mut *conn, ids).await?.into_iter();
+            let shown = known.filter(|(_, standing)| *standing == PageStanding::Shown);
+            public.extend(shown.map(|(page, _)| page));
+        }
+    }
+    Ok(public)
+}

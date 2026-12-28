@@ -3,14 +3,13 @@
 
 use std::collections::HashSet;
 
-use sqlx::postgres::PgRow;
-use sqlx::{FromRow, PgConnection, PgPool, Row as _};
+use sqlx::{PgConnection, PgPool, Row as _};
 use ws_core::{HubDirectory, KeyDirectory, ManifestRecords};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::{
-    Audience, DbRow, MAX_BATCH, Page, Row, begin, begin_page, begin_read, page_of,
-    published_accounts, row, servable, topic_from_db,
+    Audience, MAX_BATCH, Page, Row, begin, begin_page, begin_read, page_of, published_accounts,
+    row, servable, topic_from_db,
 };
 use crate::env::Env;
 use crate::error::Failure;
@@ -213,10 +212,10 @@ pub(crate) async fn draw_explore(
     Ok(period)
 }
 
-/// The query of a page: the columns of a [`DbRow`], then the position.
+/// The query of a page: the columns that [`row`] reads, then the position.
 const PAGE_SQL: &str = "SELECT p.post_id, p.account, p.received_at, p.published_at, p.seq,
             p.envelope, p.signer_key_id, p.record, p.manifest_id, p.organisation, p.project,
-            p.on_timeline, p.highlight, p.author_left, p.topic, p.marked_as_ad,
+            p.on_timeline, p.highlight, p.author_left, p.topic, p.area, p.marked_as_ad,
             s.position
      FROM posts.explore_sample s
      JOIN posts.posts p ON p.post_id = s.post_id
@@ -255,7 +254,7 @@ pub(crate) async fn explore_page(
     let mut positions: Vec<(ContentId, u32)> = Vec::with_capacity(take + 1);
     let mut tx = begin_page(pool).await?;
     loop {
-        let selected: Vec<PgRow> = sqlx::query(PAGE_SQL)
+        let selected = sqlx::query(PAGE_SQL)
             .bind(period)
             .bind(from)
             .bind(batch)
@@ -264,7 +263,7 @@ pub(crate) async fn explore_page(
         let ended = i64::try_from(selected.len()).unwrap_or(i64::MAX) < batch;
         let mut read = Vec::with_capacity(selected.len());
         for found in &selected {
-            let post = row(DbRow::from_row(found)?)?;
+            let post = row(found)?;
             let position: i32 = found.try_get("position")?;
             positions.push((post.post_id, position.unsigned_abs()));
             from = i64::from(position) + 1;
@@ -277,7 +276,16 @@ pub(crate) async fn explore_page(
         }
         batch = (batch * 2).min(MAX_BATCH);
     }
-    let page = page_of(&mut tx, directory, hub, records, rows, take).await?;
+    let page = page_of(
+        &mut tx,
+        directory,
+        hub,
+        records,
+        &audience.pages,
+        rows,
+        take,
+    )
+    .await?;
     tx.commit().await?;
     let last = page.next().and_then(|_| page.served.posts.last());
     let last = last.and_then(|post| {

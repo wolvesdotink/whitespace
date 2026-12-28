@@ -1,6 +1,6 @@
 # 0012: Explore, collections and places
 
-Status: proposed, 2026-12-24. Built so far, by the table of section 5: steps 1 to 7. We build what it recommends, and the owner confirms the questions of section 7 later.
+Status: proposed, 2026-12-24. Built so far, by the table of section 5: all steps. We build what it recommends, and the owner confirms the questions of section 7 later.
 
 The [plan](../PLAN.md) says that Explore "mixes editorial collections, topic and place browsing, and a random sample". The sample and the topics are built. This is about the other two.
 
@@ -94,7 +94,7 @@ A town that is its own region, such as Berlin or Wien, stands once, as a region.
 
 *Why 100,000.* A place with few people points at a person. The official first level is no protection: Slovenia has 212 municipalities there, some with a few hundred people, of which 2 pass the limit, and 8 Swiss cantons do not **[data]**. Whoever writes about a smaller place says the region, or the country. Countries are the one exception, or Liechtenstein could not be said at all. Rejected: a limit of 15,000, which has several times as many entries, most of them empty for years, and points at smaller groups. Rejected: districts of large towns.
 
-*Why Europe first.* Somebody has to read the list line by line, because the data has mistakes (below). About 1,200 lines can be read, the 7,500 of the whole world cannot. Each further country is a small change of the file. Rejected: Germany, Austria and Switzerland alone, which tells everyone else that this is not for them.
+*Why these 32 countries first.* Somebody has to read the list line by line, because the data has mistakes (below). About 1,200 lines can be read, the 7,500 of the whole world cannot. Each further country is a small change of the file. Rejected: Germany, Austria and Switzerland alone, which tells everyone else that this is not for them.
 
 **Where the names come from.**
 
@@ -117,17 +117,17 @@ Which country a region belongs to follows ISO 3166 as CLDR has it, and the docum
 - **Pages of people, organisations and projects: no.** A town on a page is a place of residence or business. That is another question, with other answers.
 - No list shows one account's posts by place, and there is no map. Either would draw a picture of somebody's movements.
 
-**Saying it.** `PUT /posts/{post_id}/area` with `{"area": "de-sn"}` or `null`, signed, for the author, and for an organisation its editors, admins and owners. The composer sends it right after the publication. If that fails, the post stands without a place, and the app says so and offers to try again. No signature of the post covers it, so it can go: it is the hub's word, as the topic is. The hub keeps the current word alone, and backups keep an old one until they expire. Rejected: a member of the publication, as the topic is, because the hub keeps that request. Rejected: inside the signed post, where nobody could take it back.
+**Saying it.** `PUT /posts/{post_id}/area` with `{"area": "de-sn"}` or `null`, signed, for the author, and for an organisation its editors, admins and owners. The composer sends it right after the publication. If that fails, the post stands without a place, and the app says so and offers to try again. After a lost answer the hub may have it, and the app says that it does not know. No signature of the post covers it, so it can go: it is the hub's word, as the topic is. The hub keeps the current word alone, and backups keep an old one until they expire. Rejected: a member of the publication, as the topic is, because the hub keeps that request. Rejected: inside the signed post, where nobody could take it back.
 
 **Browsing.** Under the topics Explore has one button, "Places". It opens the countries, then the regions and towns of one, by name, with a field that filters. A place shows its posts, the newest first, and those of all places inside it. "How this is sorted" says: "Posts whose authors chose this place or one inside it, the newest first. Nothing else decides the order."
 
 The app fetches the whole list and searches in it on the device, so the hub never learns what somebody typed. It learns which place is opened, by an unsigned request, as with topics. Rejected: a search route.
 
-**Empty places.** Most will be empty at first. The list therefore says of each place whether it has at least 10 posts from at least 4 accounts that everyone reads, worked out once an hour. The app shows those first, under "With posts", and the rest below. It is a yes or no about a place, and no count of a person. Rejected: the number of posts, which would rank places by size.
+**Empty places.** Most will be empty at first. The list therefore names the places that have at least 10 posts from at least 4 accounts that everyone reads, worked out once an hour. The app shows those first, under "With posts", and the rest below. It is a yes or no about a place, and no count of a person. Rejected: the number of posts, which would rank places by size.
 
 **A moderator** can take a place off a post that it does not fit, or that says of somebody else where they are, as an outcome of a case, `area_removed`. It works as `topic_removed` does **[code]**: the post stays, the author gets the reasons and can complain, the same place is refused while the decision stands, and it counts for no suspension. For that the hub keeps the removed id until the post is deleted or the decision reversed. Rejected: removal of the whole post as the only answer, which is too much for a wrong town. An address or a street in the text is a matter for that removal.
 
-**Export and deletion.** The export of a post has `area` with the id and both names, or null. Deleting the post clears it. The search of posts does not look at it.
+**Export and deletion.** The export of a post has `area` with the id, the place around it and both names, and no such member without a place. Deleting the post clears it. The search of posts does not look at it.
 
 ## 4. Routes and tables
 
@@ -141,7 +141,7 @@ Those of a step that is built stand as they were built.
 - `GET /posts/staff/collections`, signed by staff, `curate`: all that are kept, each with its posts and with who changed them last as staff id.
 - `GET /posts/staff/candidates/{post_id}`, signed by staff, `curate`: the post as readers get it, and why it would be refused.
 - `PUT /posts/staff/collections/{id}`, signed by staff, `curate`: the whole collection. `DELETE` of the same path closes it.
-- `GET /posts/areas`, unsigned: the list, with "has posts".
+- `GET /posts/areas`, unsigned: the list, and the ids of those with posts.
 - `GET /posts/by-area/{area}`, unsigned, with a reading pass: the posts, `newest_first`, cursor kind 09.
 - `PUT /posts/{post_id}/area`, signed by the author, `organisation` as elsewhere: sets or clears it.
 
@@ -149,9 +149,9 @@ Each new unsigned read of posts joins the test `every_unsigned_read_of_content_a
 
 Both live in the posts module. Rejected: a module of their own. It would have to ask posts for every page, and could not leave a collection in the transaction that deletes a post. The list of areas is a type in `ws-core` beside `Topic`, because the moderation module names an area too.
 
-Tables, all in the schema of posts: `collections` (words, start, end, version), `collection_posts` (collection, post, position), `kept_out` (accounts), and on `posts` the columns `area`, `areas_removed` and `not_in_collections`. "Has posts" is one row for each area and hour. `GET /posts/by-area` walks one index for each place inside the asked one, as the feed does for each account it follows **[code]**. Germany has about 95, and step 8 measures that.
+Tables, all in the schema of posts: `collections` (words, start, end, version), `collection_posts` (collection, post, position), `kept_out` (accounts), and on `posts` the columns `area`, `areas_removed` and `not_in_collections`. "Has posts" is one row for each area that has them, renewed every hour. `GET /posts/by-area` walks one index for each place inside the asked one, as the feed does for each account it follows **[code]**. Germany has 93, and a test of the query's plan holds each to one batch.
 
-**Migrations:** posts 5 (collections, the switches, the area, its index on its own, "has posts" with the removed ids), staff 1 (the role is in a `CHECK` **[code]**), notifications 2 and moderation 1 (new words).
+**Migrations:** posts 6 (collections, the switches, the area, its index on its own, "has posts", the removed ids), staff 1 (the role is in a `CHECK` **[code]**), notifications 2 and moderation 1 (new words).
 
 ## 5. Building it
 
@@ -186,7 +186,7 @@ The plan (role table, Explore, the sentence about `OrderingInput`), the staff pr
 3. **Is advertising kept out of collections, although it is labelled?** Recommendation: yes.
 4. **Are the limits right:** 6 at once, 20 posts, one for each account, 30 days? Recommendation: start so. They are constants.
 5. **Is 100,000 people the smallest place?** Recommendation: yes. A lower limit can follow, a higher one takes places off posts. It holds for regions and towns, Nicosia apart, and not for countries: the list has the Pitcairn Islands, Tokelau, Niue and Vatican City, where a place can point at a person, and territories where nobody lives for good, such as Bouvet Island.
-6. **Europe in detail and the rest of the world by country at first?** Recommendation: yes.
+6. **The EU, the EEA, Switzerland and the United Kingdom in detail and the rest of the world by country at first?** Recommendation: yes.
 7. **No place on stories and on pages?** Recommendation: yes, for the reasons in section 3.
 8. **May the app say which places have posts?** Recommendation: yes, as yes or no.
 

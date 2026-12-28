@@ -44,7 +44,7 @@ An id never changes its meaning and is never used again. A line that goes takes 
 
 `node scripts/areas.mjs` makes the file from CLDR and Wikidata, and says at its top how. A person chooses the towns, since Wikidata does not call Manchester a city and does call a part of Hamburg one. Where a source is wrong or late, the correction stands in the script with its reason. Which region belongs to which country follows ISO 3166. Read every line that changes, for names above all.
 
-The names of regions are CLDR's, so German ones often say what the region is ("Kreis Cluj") and English ones do not.
+The names of regions are CLDR's, so German ones often say what the region is ("Kreis Cluj") and English ones do not. Where a region has the name of its town, the script writes "Zürich (region)", and where a town has that of its country, "Luxembourg (town)": a post shows the name alone.
 
 ## Payment traits
 

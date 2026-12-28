@@ -23,6 +23,8 @@
 //! ([`ws_core::RequestRemoved`]) for what it wrote in a request to work
 //! together, [`About::TopicRemoved`] and `moderation.post_topic_removed`
 //! ([`ws_core::PostTopicRemoved`]) for the topic of one of its posts,
+//! [`About::AreaRemoved`] and `moderation.post_area_removed`
+//! ([`ws_core::PostAreaRemoved`]) for the place of one,
 //! [`About::MarkedAsAd`] and `moderation.marked_as_ad`
 //! ([`ws_core::MarkedAsAd`]) for the hub's mark on one of its posts or stories,
 //! [`About::MessagesWarned`] and `moderation.messages_warned`
@@ -126,7 +128,7 @@ use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CollaborationChanged,
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Followed, FormerOwnerLogin,
     KeyShared, MarkedAsAd, MessagesWarned, Migration, Module, MonthlySupportChanged,
-    OrganisationRemoved, PayoutFailed, PictureRemoved, PostCollected, PostRemoved,
+    OrganisationRemoved, PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved,
     PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
     ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription,
     SupportReceived, SupportWentBack, SuspensionEnded, Task, WebsiteUnproven,
@@ -332,6 +334,11 @@ impl Module for Notifications {
                 "posts in collections",
                 include_str!("../migrations/0038_post_collected.sql"),
             ),
+            Migration::new(
+                39,
+                "area_removed",
+                include_str!("../migrations/0039_area_removed.sql"),
+            ),
         ]
     }
 
@@ -352,6 +359,7 @@ impl Module for Notifications {
             events::notify::<RequestRemoved>("notify_request_removed"),
             events::notify::<PictureRemoved>("notify_picture_removed"),
             events::notify::<PostTopicRemoved>("notify_topic_removed"),
+            events::notify::<PostAreaRemoved>("notify_area_removed"),
             events::notify::<MarkedAsAd>("notify_marked_as_ad"),
             events::notify::<MessagesWarned>("notify_messages_warned"),
             events::notify::<AccountSuspended>("notify_account_suspended"),

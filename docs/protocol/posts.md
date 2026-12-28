@@ -873,7 +873,7 @@ Who may set it: only the creator, by signing. The creator SHOULD set it for any 
 What the hub does:
 
 - For the part of a collaboration that has a price, the hub takes no draft without the label: `missing_partnership_label`, when the draft is submitted. So nobody approves a post that lacks it. A part of which a draft was submitted keeps its price, so no approved draft needs the label later. A part without a price needs no label, and its creator can set it. The same holds for a story.
-- The brand's name next to the label comes from the hub's collaboration record. It is hub data. Without a record, the viewer shows the label without a brand.
+- The brand's name next to the label comes from the hub's collaboration record. It is hub data: `paid_by`, the account id of the organisation that paid, beside the post in every read of it. It is absent while the page of the organisation is not public. The viewer MUST NOT show it as the creator's word. Without it, the viewer shows the label without a brand. The same holds for a story.
 - The hub marks a post that a moderator found to be an undisclosed advertisement, by a decision `marked_as_ad` ([moderation](moderation.md), section 4). That mark is hub data beside the post, `"marked_as_ad": true` in every read of it, and the viewer MUST show it as the platform's, not as the creator's label. A post with the signed label never gets it. The creator cannot add the label to a published post. They publish it again with the label, under a new id, and delete the first. The same holds for a story.
 - The app localises the label's text per country (plan, "Advertising labels"). The post carries only the flag.
 

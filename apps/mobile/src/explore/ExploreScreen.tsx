@@ -3,6 +3,7 @@ import { useIsFocused } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
+import { areasHref } from "../areas/areas";
 import { ExploreCollections, useCollections } from "../collections/ExploreCollections";
 import type { FocusTarget } from "../components/focus";
 import { OrderButtons } from "../components/OrderButtons";
@@ -38,7 +39,7 @@ const ORDERS = [
 
 /**
  * The Explore tab: the search at the top, under it the running collections and
- * the topics, and then a sample of recent posts. While a search shows, the posts it found stand in place of the
+ * the topics and the way to the places, and then a sample of recent posts. While a search shows, the posts it found stand in place of the
  * sample, so the screen does not jump under a person who is reading results.
  * One tree: the search form stays mounted when a search starts or ends.
  *
@@ -93,6 +94,9 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
             {...linkTo(topicHref(topic))}
           />
         ))}
+      </View>
+      <View style={{ alignItems: "flex-start" }}>
+        <PillButton label={intl.formatMessage({ id: "area.title" })} {...linkTo(areasHref())} />
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: theme.space.sm }}>
         <View style={{ flex: 1, minWidth: 0 }}>

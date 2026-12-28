@@ -468,12 +468,16 @@ async fn a_removal_that_an_order_asks_for_is_of_what_the_order_says(pool: PgPool
     let mut topic = by_guideline.clone();
     topic["outcome"] = json!("topic_removed");
     topic["topic"] = json!("music");
+    let mut area = by_guideline.clone();
+    area["outcome"] = json!("area_removed");
+    area["area"] = json!("de-sn");
     let mut delisted = delisting();
     delisted["terrorist"] = json!(true);
     for (case_id, body, pointer) in [
         (case(0), &by_guideline, "/ground"),
         (case(1), &by_guideline, "/ground"),
         (case(1), &topic, "/outcome"),
+        (case(1), &area, "/outcome"),
         (case(0), &removal(), "/terrorist"),
         (case(0), &delisted, "/delist_media"),
     ] {

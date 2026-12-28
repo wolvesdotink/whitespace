@@ -230,6 +230,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "withheld_nothing",
   "withheld_fields",
   "topic",
+  "area",
   "organisation",
   "project",
   "request",
@@ -385,6 +386,7 @@ export function statementText(statement: Statement): StatementText {
   }
 
   if (outcome === "topic_removed") return topicText(statement, known.every(Boolean));
+  if (outcome === "area_removed") return areaText(statement, known.every(Boolean));
   if (outcome === "marked_as_ad") return markText(statement, known.every(Boolean));
 
   const warned = outcome === "warned" && statement.content.kind === "messages";
@@ -553,6 +555,14 @@ const topicText = (statement: Statement, whole: boolean) =>
     stays: "statements.topicStays",
   });
 
+/** The same about a place, which the statement does not name once it left the list. */
+const areaText = (statement: Statement, whole: boolean) =>
+  stayingText(statement, whole, "area", {
+    reversed: "statements.areaReversed",
+    decided: "statements.areaRemoved",
+    stays: "statements.areaStays",
+  });
+
 /** The same about the platform's mark on a post or a story that lacks its author's label. */
 function markText(statement: Statement, whole: boolean): StatementText {
   const { kind } = statement.content;
@@ -604,6 +614,7 @@ function stayingText(
 const IN_VOICE: Partial<Record<MessageId, MessageId>> = {
   "statements.removed": "statements.voice.removed",
   "statements.topicRemoved": "statements.voice.topicRemoved",
+  "statements.areaRemoved": "statements.voice.areaRemoved",
   "statements.markedAsAd": "statements.voice.markedAsAd",
   "statements.removedGone": "statements.voice.removedGone",
   "statements.reversedPost": "statements.voice.reversed",

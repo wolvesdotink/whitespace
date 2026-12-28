@@ -42,7 +42,7 @@ const notices = ({ memory }: ReturnType<typeof start>) =>
     create: () => <Text>composer</Text>,
   });
 
-it("keeps the text of a post and a story, with the language, the label, the page, the comments and the topic of the post, and says nothing of it", async () => {
+it("keeps the text of a post and a story, with the language, the label, the page, the comments, the topic and the place of the post, and says nothing of it", async () => {
   const first = start();
   const words = { text: "Hello there", language: "de", paidPartnership: true };
   for (const store of [first.draft, first.storyDraft]) {
@@ -61,6 +61,8 @@ it("keeps the text of a post and a story, with the language, the label, the page
   first.draft.setPage("project", page);
   first.draft.setCommentsFrom("followers");
   first.draft.setTopic("music");
+  const area = { id: "q2079", within: "de-sn", name: { en: "Leipzig", de: "Leipzig" } };
+  first.draft.setArea(area);
   await turn("background");
   const next = start(first.storage);
   const unread = { organisation: null, project: page.id };
@@ -69,6 +71,7 @@ it("keeps the text of a post and a story, with the language, the label, the page
     unread,
     commentsFrom: "followers",
     topic: "music",
+    area,
   });
   expect(next.storyDraft.getSnapshot()).toMatchObject(words);
   expect(next.kept.getSnapshot()).toEqual([]);

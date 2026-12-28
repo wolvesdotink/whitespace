@@ -107,6 +107,11 @@ test("an owner, who may moderate, reads the queue, the case a report opened and 
     body: { ...post.body, topic: "music" },
   });
   if (!published.ok) throw new Error(published.error.message);
+  const about = await author.client.put("/posts/{post_id}/area", {
+    path: { post_id: post.postIdText },
+    body: { area: "q2079" },
+  });
+  if (!about.ok) throw new Error(about.error.message);
   const reporter = await account();
   const contact = { name: "A. Reporter", email: "reporter@example.org" };
   const report = await reporter.client.post("/moderation/reports", {
@@ -163,7 +168,12 @@ test("an owner, who may moderate, reads the queue, the case a report opened and 
   const shown = await readAs(content.author);
   if (shown.read.kind !== "verified") throw new Error(`the post read as ${shown.read.kind}`);
   const text = shown.read.post.blocks.map((block) => block.text);
-  expect([shown.state, shown.topic, text]).toEqual(["published", "music", ["A post to report."]]);
+  expect([shown.state, shown.topic, shown.area?.id, text]).toEqual([
+    "published",
+    "music",
+    "q2079",
+    ["A post to report."],
+  ]);
   expect("markedAsAd" in shown).toBe(false);
   const marking = new StaffClient({
     baseUrl: hub.url,

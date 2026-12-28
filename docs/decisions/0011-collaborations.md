@@ -171,6 +171,8 @@ The second signature creates the project in the same transaction, with the owner
 
 **Beside the label** readers see who paid: "Advertisement with Studio North". The name comes from the hub, not from the signed post, and leads to the page of the side that paid. If that page is not public, only the label shows. For a part without a price there is no name and no label. The creator can still set the label, because the law may ask for it when somebody gets a product.
 
+The hub notes who paid in the transaction that publishes the post or the story. The name stays if the money goes back later, by the payer's bank or by staff: the advertisement was agreed and ran, and the name says who it was for. Rejected: taking it off then. Readers would see an advertisement without its brand because of a dispute that does not concern them, and a payer could remove its name by asking the bank. The hub's own mark of an advertisement never names anybody, since it stands where no agreement on this platform does.
+
 **Deleted early.** If the post goes within the 7 days, the payer can object. After that the money has left, and "stays up" is a promise between the two. The record shows when the post went.
 
 ## 7. What each side reads
@@ -279,7 +281,7 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | 12 | The directory in the app. Built | 3, 11 | 400 |
 | 13 | The thread, in the hub and in the app, behind the switches of the build for messages and for working together. Built | 2, steps 8 and 12 of messaging | 2,150 |
 | 14 | Payments. Built: a charge that waits for its part (800), its release and its return (250), in the [payments module](../../crates/modules/payments/README.md), and prices in the signed terms, with the client core and what the app shows of them (250). Built in the collaborations module: terms with prices (400) and the money of a part that goes live or does not come (450). Missing there: the project that goes public (150) | 7 | 2,300 |
-| 15 | App: writing terms with prices, the label on a draft of a paid part, paying a part, who paid beside the label, and the yearly line for this work | 8, 14 | 400 |
+| 15 | App: writing terms with prices, the label on a draft of a paid part, paying a part, and the yearly line for this work. Who paid beside the label, built in the hub | 8, 14 | 400 |
 | 16 | Objections: both texts, the case for `Finance`, the days. And the post or story that the hub withholds as it is published, because it shows a known picture: its part counts as live today, and its money leaves after 7 days. And the last day of a part whose money the bank asks for (question 22) | 14 | 900 |
 | 17 | Admin app and app: the screens of step 16 | 15, 16 | 450 |
 | 18 | Partnerships in the hub, on the monthly support | 14, 16 | 1,000 |

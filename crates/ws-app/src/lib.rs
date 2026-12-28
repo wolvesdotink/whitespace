@@ -89,8 +89,9 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
 /// notifications asks for,
 /// and for the delisting of a removed post's media and the deletion of what
 /// a deleted post or story named the answers of the posts and the stories
-/// module which manifests they name, and for the removal of ended stories
-/// the moderation module's answer which of them a case needs.
+/// module which manifests they name, for the removal of ended stories
+/// the moderation module's answer which of them a case needs, and for the
+/// places with posts the identity module's answer whose posts everybody reads.
 ///
 /// It holds no comment reviewer: the worker adds the one its settings name
 /// ([`config::comment_reviewer`]). Without one, the review of comments
@@ -101,6 +102,7 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
 pub fn handler_state(pool: PgPool) -> AppState {
     AppState::new(pool)
         .with_account_standing(ws_identity::IdentityDirectory::new())
+        .with_reading_access(ws_identity::IdentityDirectory::new())
         .with_key_directory(ws_identity::IdentityDirectory::new())
         .with_organisation_accounts(ws_identity::IdentityDirectory::new())
         .with_block_check(ws_social::SocialBlockCheck::new())
@@ -214,6 +216,13 @@ mod tests {
         let state = super::handler_state(pool);
         assert!(state.extension::<ws_core::Agreements>().is_some());
         assert!(state.extension::<ws_core::PartsMoney>().is_some());
+    }
+
+    /// Without it, no place is ever listed as one with posts.
+    #[tokio::test]
+    async fn the_worker_knows_whose_posts_everybody_reads() {
+        let pool = PgPool::connect_lazy_with(PgConnectOptions::new());
+        assert!(super::handler_state(pool).reading_access().is_some());
     }
 
     /// Without them, no push for something new goes out.

@@ -45,6 +45,8 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "GET /healthz",
     "GET /legal/{document}/{language}",
     "GET /readyz",
+    // The countries, regions and towns of the list.
+    "GET /posts/areas",
     // The account id alone, for a sign-in with the recovery phrase.
     "POST /identity/account-lookups",
     "POST /identity/accounts/{account}/sign-outs",
@@ -131,6 +133,9 @@ impl Site {
             posts.push(publish(&setup, &device, handle).await);
             let topic = format!("/posts/{}/topic", posts[posts.len() - 1]);
             let set = setup.signed(&device, "PUT", &topic, r#"{"topic": "nature"}"#);
+            assert_eq!(setup.send(set).await.status, StatusCode::NO_CONTENT);
+            let area = format!("/posts/{}/area", posts[posts.len() - 1]);
+            let set = setup.signed(&device, "PUT", &area, r#"{"area": "de-sn"}"#);
             assert_eq!(setup.send(set).await.status, StatusCode::NO_CONTENT);
             let kept = publish(&setup, &device, "Kept.").await;
             let highlight = format!(
@@ -249,13 +254,14 @@ impl Site {
 
     /// Each unsigned list of what several accounts published, as its route,
     /// what its parameter names and the member with the items.
-    fn lists(&self) -> [(&'static str, String, &'static str); 6] {
+    fn lists(&self) -> [(&'static str, String, &'static str); 7] {
         let post = self.posts[0].clone();
         let account = hex(self.people[0].account.as_bytes());
         [
             ("GET /comments/by-post/{post_id}", post, "comments"),
             ("GET /posts/explore", String::new(), "posts"),
             ("GET /posts/by-topic/{topic}", "nature".to_owned(), "posts"),
+            ("GET /posts/by-area/{area}", "de".to_owned(), "posts"),
             ("GET /posts/search", String::new(), "posts"),
             ("GET /profiles/search", String::new(), "profiles"),
             ("GET /payments/supporters/{recipient}", account, "accounts"),

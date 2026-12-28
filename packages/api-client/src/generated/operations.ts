@@ -1573,7 +1573,24 @@ export const operationTable = {
       }
     }
   },
+  "/posts/areas": {
+    "get": {
+      "signed": false,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/posts/by-account/{account}": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/posts/by-area/{area}": {
     "get": {
       "signed": false,
       "pass": true,
@@ -1742,6 +1759,14 @@ export const operationTable = {
       }
     },
     "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/posts/{post_id}/area": {
+    "put": {
       "signed": true,
       "success": {
         "204": "none"

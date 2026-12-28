@@ -6,6 +6,8 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { Platform, View } from "react-native";
+import { AreaChoice } from "../areas/AreaChoice";
+import { inWords } from "../collections/words";
 import { commentChoices } from "../comments/AuthorControls";
 import { ActionScreen } from "../components/ActionScreen";
 import { Choice } from "../components/Choice";
@@ -249,7 +251,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   // Where focus goes when the control that holds it leaves the screen or
   // turns off: the README's section "The composer by keyboard". Controls
   // are named "text", "language", "languages" for the language block,
-  // "topic", "voice", "advertising", "organisation", "project" and "comments" for the
+  // "topic", "area", "voice", "advertising", "organisation", "project" and "comments" for the
   // blocks of those choices,
   // "add", "addRecording", "recording:card" for the video or the sound,
   // "bar:<control>" for the action bar with "bar:status" for the
@@ -326,7 +328,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   const languages = languagesOf(voice, offered);
   const language = state.language === undefined ? languages.usual : state.language;
   const room = roomOf(state.text);
-  const { publishing, photos, recording, pages, unread } = state;
+  const { publishing, photos, recording, pages, unread, unplaced } = state;
   // Which picks of a page are open.
   const [pickingPage, setPickingPage] = useState({ organisation: false, project: false });
   const hidden = hidesElsewhere(pages.project);
@@ -345,23 +347,25 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   const blocked: MessageId | null =
     standing !== null
       ? "compose.blocked.account"
-      : nothing
-        ? "compose.blocked.empty"
-        : making
-          ? "compose.blocked.making"
-          : copying
-            ? "compose.blocked.recording"
-            : drawing
-              ? "compose.blocked.picture"
-              : room.kind === "over" || altOver
-                ? "compose.blocked.over"
-                : words === "title"
-                  ? "compose.blocked.title"
-                  : PAGE_KINDS.some((kind) => pickingPage[kind] || unread[kind] !== null)
-                    ? "compose.blocked.pages"
-                    : unreadVoice !== null
-                      ? "compose.blocked.voice"
-                      : null;
+      : unplaced?.problem === null
+        ? "area.placing"
+        : nothing
+          ? "compose.blocked.empty"
+          : making
+            ? "compose.blocked.making"
+            : copying
+              ? "compose.blocked.recording"
+              : drawing
+                ? "compose.blocked.picture"
+                : room.kind === "over" || altOver
+                  ? "compose.blocked.over"
+                  : words === "title"
+                    ? "compose.blocked.title"
+                    : PAGE_KINDS.some((kind) => pickingPage[kind] || unread[kind] !== null)
+                      ? "compose.blocked.pages"
+                      : unreadVoice !== null
+                        ? "compose.blocked.voice"
+                        : null;
 
   // The rule of the README's "The composer by keyboard", the one place that
   // applies it, after every render: while the composer is on screen, the
@@ -464,14 +468,14 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
 
   const shown = voice === null ? "/profile" : organisationPageHref(voice.id);
   const show = part?.leave ?? (() => router.navigate(shown));
-  const publish = async () => {
-    const sent = await draft.publish(language);
-    if (sent && here.current) show();
+  const send = async (sending: Promise<boolean>) => {
+    const sent = await sending;
+    // Whoever began the next post while the hub took the place stays with it.
+    const isDone = draft.getSnapshot().publishing.kind === "published";
+    if (sent && isDone && here.current) show();
   };
-  const tryNow = async () => {
-    const sent = await draft.tryNow();
-    if (sent && here.current) show();
-  };
+  const publish = () => send(draft.publish(language));
+  const tryNow = () => send(draft.tryNow());
   const pick = async (kit: NonNullable<AccountApi["photos"]>) => {
     if (picking.current) return;
     picking.current = true;
@@ -625,6 +629,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   // leaves, so a screen reader reads what is happening.
   const statusShown =
     publishing.kind === "published" ||
+    (unplaced !== null && unplaced.problem !== null) ||
     publishing.kind === "sending" ||
     publishing.kind === "waiting" ||
     held !== null ||
@@ -642,6 +647,32 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
       {publishing.kind === "published" && (
         // Not live: the announcements say it once, on every screen.
         <Text>{intl.formatMessage({ id: say.published })}</Text>
+      )}
+      {unplaced !== null && unplaced.problem !== null && (
+        <View testID="unplaced" style={{ gap: theme.space.sm }}>
+          <Text>
+            {intl.formatMessage(
+              { id: "area.unplaced" },
+              {
+                place: inWords(unplaced.area.name, intl.locale),
+                unsure: `${unplaced.isUnsure}`,
+              },
+            )}
+          </Text>
+          <ProblemNotice
+            problem={unplaced.problem}
+            action={{
+              label: intl.formatMessage({ id: "area.placeAgain" }),
+              onPress: () => void draft.placeAgain(),
+            }}
+          />
+          <View style={{ alignItems: "flex-start" }}>
+            <PillButton
+              label={intl.formatMessage({ id: "area.leaveUnplaced" })}
+              onPress={() => void draft.leaveUnplaced()}
+            />
+          </View>
+        </View>
       )}
       {publishing.kind === "sending" && (
         // Not live: the store says once that the post is on its way, and
@@ -743,6 +774,23 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
             editable={editable}
             onChoose={(topic) => draft.setTopic(topic)}
             blockRef={focusRef("topic")}
+          />
+        )}
+        {part === undefined && (
+          <AreaChoice
+            api={api}
+            chosen={intl.formatMessage(
+              { id: "area.is" },
+              {
+                place:
+                  state.area === null
+                    ? intl.formatMessage({ id: "area.none" })
+                    : inWords(state.area.name, intl.locale),
+              },
+            )}
+            editable={editable}
+            onChoose={(area) => draft.setArea(area)}
+            blockRef={focusRef("area")}
           />
         )}
         <AdvertisingChoice

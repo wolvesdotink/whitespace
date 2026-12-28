@@ -40,7 +40,7 @@ impl StoryRecords {
 
 /// A row of a story whose bytes the hub holds: whether its author deleted it,
 /// whether it ended and whether it is withheld, its envelope, signer, record
-/// and manifest id, and whether it has the hub's mark.
+/// and manifest id, whether it has the hub's mark, and who paid for it.
 type HeldRow = (
     bool,
     bool,
@@ -50,6 +50,7 @@ type HeldRow = (
     Vec<u8>,
     Option<Vec<u8>>,
     bool,
+    Option<Vec<u8>>,
 );
 
 /// The account of a story and the manifest it names.
@@ -186,8 +187,9 @@ impl PublishedStories for StoryRecords {
             let ended = ended_by(self.directory.peek_hub_clock(conn).await?)?;
             let row: Option<HeldRow> = sqlx::query_as(
                 "SELECT author_deleted, published_at <= $2, withheld_by IS NOT NULL, envelope,
-                        signer_key_id, record, manifest_id, marked_as_ad
-                 FROM stories.stories WHERE story_id = $1 AND NOT deleted",
+                        signer_key_id, record, manifest_id, marked_as_ad, paid_by
+                 FROM stories.stories LEFT JOIN stories.paid USING (story_id)
+                 WHERE story_id = $1 AND NOT deleted",
             )
             .bind(&story_id.to_bytes()[..])
             .bind(ended)
@@ -196,7 +198,8 @@ impl PublishedStories for StoryRecords {
             let Some(row) = row else {
                 return Ok(None);
             };
-            let (deleted, ended, withheld, envelope, signer, record, manifest_id, marked) = row;
+            let (deleted, ended, withheld, envelope, signer, ..) = row;
+            let (.., record, manifest_id, marked_as_ad, payer) = row;
             let manifest = match manifest_id.as_deref().map(content_id_from_db).transpose()? {
                 Some(id) => HeldManifest::read(&*self.manifests, conn, id).await?,
                 None => None,
@@ -209,7 +212,9 @@ impl PublishedStories for StoryRecords {
                     (false, false) => StoryStanding::Live,
                 },
                 topic: None,
-                marked_as_ad: marked,
+                area: None,
+                marked_as_ad,
+                paid_by: payer.as_deref().map(account_from_db).transpose()?,
                 media_key_id: media_key_of(&record)?,
                 envelope,
                 record,

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_collaborations::{DraftRecords, RequestRecords};
 use ws_core::DraftStanding::{Approved, NoDraft, NotApproved};
-use ws_core::{CollaborationDrafts, CollaborationRequests, DraftStanding};
+use ws_core::{CollaborationDrafts, CollaborationRequests, DraftStanding, GoesLive};
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 /// The project that the table stands in for.
@@ -45,7 +45,7 @@ impl Table {
         let draft = ContentId::from_text(draft).unwrap();
         let (state, at) = (self.state(), UnixTime::from_secs(START));
         let live = DraftRecords.draft_goes_live(&state, &mut tx, &draft, at);
-        assert!(live.await.unwrap());
+        assert_eq!(live.await.unwrap(), GoesLive::Live { paid_by: None });
         tx.commit().await.unwrap();
     }
 }
@@ -149,7 +149,7 @@ async fn a_publication_and_a_new_draft_at_once_take_turns(pool: PgPool) {
                 let at = UnixTime::from_secs(START);
                 let state = table.state();
                 let live = DraftRecords.draft_goes_live(&state, &mut tx, &id, at);
-                assert!(live.await.unwrap());
+                assert_eq!(live.await.unwrap(), GoesLive::Live { paid_by: None });
                 tx.commit().await.unwrap();
             } else {
                 tx.rollback().await.unwrap();

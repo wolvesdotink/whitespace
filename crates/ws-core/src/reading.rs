@@ -97,6 +97,12 @@ impl Reader {
         Self(None)
     }
 
+    /// A reader without a pass, for a task of the worker that finds what
+    /// everybody reads.
+    pub fn signed_out(access: Arc<dyn ReadingAccess>) -> Self {
+        Self(Some(access))
+    }
+
     /// Whether this reader may get everything an account published.
     pub fn is_signed_in(&self) -> bool {
         self.0.is_none()

@@ -67,7 +67,7 @@ use utoipa::ToSchema;
 use ws_protocol::{AccountId, ContentId, KeyId, ProviderId, UnixTime};
 
 use crate::usage::parse_account;
-use crate::{AppState, Event, MatchedImage, ReviewReason, ShowsImage};
+use crate::{AppState, Area, Event, MatchedImage, ReviewReason, ShowsImage};
 
 /// Why a call into another module's records failed.
 #[derive(Debug, thiserror::Error)]
@@ -1138,6 +1138,28 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         Box::pin(async { Ok(()) })
     }
 
+    /// Takes the place `area`, an id of [`Area`], off `post_id`, as
+    /// [`take_topic`](Self::take_topic) takes a topic.
+    fn take_area<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _post_id: &'a ContentId,
+        _area: &'a str,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// Undoes [`take_area`](Self::take_area), as
+    /// [`give_topic`](Self::give_topic) gives a topic back.
+    fn give_area<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _post_id: &'a ContentId,
+        _area: &'a str,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Marks `post_id` as an advertisement whose author did not say so, for a
     /// moderation decision, or with `marked` false takes that mark off again, on
     /// the caller's transaction. Returns whether that changed anything. A post
@@ -1596,8 +1618,13 @@ pub struct HeldContent<S> {
     /// The topic that a decision can take off it. `None` for a story, and for a
     /// post without one, deleted or withheld.
     pub topic: Option<String>,
+    /// The place that a decision can take off it, `None` as for the topic.
+    pub area: Option<Area>,
     /// Whether it has the hub's mark of an undisclosed advertisement.
     pub marked_as_ad: bool,
+    /// The organisation that paid for it as a part of a collaboration, also
+    /// while its page is not public.
+    pub paid_by: Option<AccountId>,
     /// The post or story envelope, as received.
     pub envelope: Vec<u8>,
     /// The publication record the hub media key signed.

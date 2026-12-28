@@ -5,13 +5,13 @@ use std::collections::BTreeSet;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
-    AccountStanding, AccountSuspended, AccountSuspension, AppState, BlockCheck,
+    AccountStanding, AccountSuspended, AccountSuspension, AppState, Area, AreaView, BlockCheck,
     CollaborationRequests, CommentRemoved, ManifestRecords, MarkedAsAd, MediaDelisting,
     MessageAttachments, MessagesWarned, OrganisationRemoved, PagePictures, PictureRemoved,
-    PostRemoved, PostTopicRemoved, ProfileField, ProfileRemoved, ProfileWords, ProjectRemoved,
-    PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories, ReportDecided,
-    RequestRemoved, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry, StaffResource,
-    Standing, StoryRemoved,
+    PostAreaRemoved, PostRemoved, PostTopicRemoved, ProfileField, ProfileRemoved, ProfileWords,
+    ProjectRemoved, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
+    ReportDecided, RequestRemoved, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
+    StaffResource, Standing, StoryRemoved,
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
@@ -83,6 +83,9 @@ pub(crate) enum Ruling {
     Removed(Basis, Option<Sanction>),
     /// The post stays and loses this topic, by this rule of the guidelines.
     TopicRemoved(Category, String),
+    /// The post stays and is no longer about the place with this id, by this
+    /// rule of the guidelines.
+    AreaRemoved(Category, String),
     /// The post or story stays, with the hub's mark that it is an
     /// advertisement, by the rule [`Category::UnlabelledAd`].
     MarkedAsAd,
@@ -105,6 +108,12 @@ impl Ruling {
             Self::Warned(basis, _) => basis.columns(Outcome::Warned),
             Self::TopicRemoved(rule, _) => (
                 Outcome::TopicRemoved,
+                Some(Ground::Guideline),
+                None,
+                Some(*rule),
+            ),
+            Self::AreaRemoved(rule, _) => (
+                Outcome::AreaRemoved,
                 Some(Ground::Guideline),
                 None,
                 Some(*rule),
@@ -161,6 +170,7 @@ impl Ruling {
             Self::Removed(_, sanction) | Self::Warned(_, sanction) => *sanction,
             Self::NoAction(_)
             | Self::TopicRemoved(..)
+            | Self::AreaRemoved(..)
             | Self::MarkedAsAd
             | Self::AppealUpheld
             | Self::AppealRejected => None,
@@ -173,11 +183,31 @@ impl Ruling {
             Self::TopicRemoved(_, topic) => Some(topic),
             Self::NoAction(_)
             | Self::Removed(..)
+            | Self::AreaRemoved(..)
             | Self::MarkedAsAd
             | Self::Warned(..)
             | Self::AppealUpheld
             | Self::AppealRejected => None,
         }
+    }
+
+    /// The id of the place the decision takes off the post, if it takes one.
+    pub(crate) fn area(&self) -> Option<&str> {
+        match self {
+            Self::AreaRemoved(_, area) => Some(area),
+            Self::NoAction(_)
+            | Self::Removed(..)
+            | Self::TopicRemoved(..)
+            | Self::MarkedAsAd
+            | Self::Warned(..)
+            | Self::AppealUpheld
+            | Self::AppealRejected => None,
+        }
+    }
+
+    /// That place as answers name it, `None` also for one that left the list.
+    pub(crate) fn area_view(&self) -> Option<AreaView> {
+        self.area().and_then(Area::from_id).map(AreaView::from)
     }
 
     /// Until when the decision suspends the author, and what closing their
@@ -196,6 +226,7 @@ impl Ruling {
             Self::NoAction(reason) => *reason,
             Self::Removed(..)
             | Self::TopicRemoved(..)
+            | Self::AreaRemoved(..)
             | Self::MarkedAsAd
             | Self::Warned(..)
             | Self::AppealUpheld
@@ -289,7 +320,7 @@ pub(super) async fn decision_of(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
                 staff, decided_at, delist_media, withheld, suspended_until, closed, fields,
                 withheld_fields, counted_removals, suspension_ended_at, suspension_end_reasons,
-                suspension_end_staff, terrorist, not_followed, matched, untold, topic, messages
+                suspension_end_staff, terrorist, not_followed, matched, untold, topic, area, messages
          FROM moderation.decisions WHERE case_id = $1",
     )
     .bind(&case_id[..])
@@ -352,6 +383,10 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
         (Some(Outcome::TopicRemoved), Some(Ground::Guideline), None, Some(rule)) => {
             let topic: Option<String> = row.try_get("topic")?;
             Ruling::TopicRemoved(rule, topic.ok_or_else(inconsistent)?)
+        }
+        (Some(Outcome::AreaRemoved), Some(Ground::Guideline), None, Some(rule)) => {
+            let area: Option<String> = row.try_get("area")?;
+            Ruling::AreaRemoved(rule, area.ok_or_else(inconsistent)?)
         }
         (
             Some(Outcome::MarkedAsAd),
@@ -546,6 +581,26 @@ impl Restrictions<'_> {
         Ok(Some(Withheld { any: false, ..told }))
     }
 
+    /// Takes the place `area` off the post, as [`Self::take_topic`] a topic.
+    async fn take_area(
+        &self,
+        conn: &mut PgConnection,
+        content: &Content,
+        area: &str,
+    ) -> Result<Option<Withheld>, Failure> {
+        let Named::Post(id) = &content.named else {
+            return Err(Failure::invalid_decision(
+                "/outcome",
+                "Only a post is about a place to take off.",
+            ));
+        };
+        if !self.posts.take_area(conn, id, area).await? {
+            return Ok(None);
+        }
+        let told = self.published(conn, true, content.author).await?;
+        Ok(Some(Withheld { any: false, ..told }))
+    }
+
     /// Marks the post or story that `content` is as an advertisement, or with
     /// `marked` false takes that mark off again. Returns whom to tell, or `None`
     /// when that changes nothing. Locks as [`Self::withhold`].
@@ -710,16 +765,16 @@ impl Restrictions<'_> {
     }
 }
 
-/// Decides the case `case_id` for `caller`: takes a topic off a post, see
+/// Decides the case `case_id` for `caller`: takes a topic or a place off a post, see
 /// [`Restrictions::take_topic`], and refuses one that the post does not have
-/// any more, so that nobody loses a topic no moderator saw; marks a post or story as an
+/// any more, so that nobody loses one that no moderator saw; marks a post or story as an
 /// advertisement, see [`Restrictions::mark_as_ad`], and refuses one that cannot have the mark;
 /// for a removal withholds the
 /// content through `with`, and for one that withheld it and delists media
 /// lists the media of the post or the story, then stores the decision, closes
 /// the case, publishes [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`]
 /// [`ProfileRemoved`], [`OrganisationRemoved`], [`ProjectRemoved`], [`PictureRemoved`] or
-/// [`RequestRemoved`] for a removal that withheld the content, [`PostTopicRemoved`] or [`MarkedAsAd`], and
+/// [`RequestRemoved`] for a removal that withheld the content, [`PostTopicRemoved`], [`PostAreaRemoved`] or [`MarkedAsAd`], and
 /// [`ReportDecided`] for each report that still names its reporter, and
 /// appends its entries to the staff log, see [`log_decision`], on one
 /// transaction. A removal that suspends the author or closes their account
@@ -785,6 +840,17 @@ pub(crate) async fn decide(
                 nothing_to_do = Some((
                     "/topic",
                     "The post does not have this topic, or it is deleted or withheld. Read it \
+                     again.",
+                ));
+            }
+            taken.unwrap_or_default()
+        }
+        (Ruling::AreaRemoved(_, area), _) => {
+            let taken = with.take_area(&mut tx, &content, area).await?;
+            if taken.is_none() {
+                nothing_to_do = Some((
+                    "/area",
+                    "The post is not about this place, or it is deleted or withheld. Read it \
                      again.",
                 ));
             }
@@ -866,7 +932,7 @@ pub(crate) async fn decide(
     if let Some((pointer, detail)) = unanswered(&mut tx, case_id, caller, &decision.ruling).await? {
         return Err(Failure::invalid_decision(pointer, detail));
     }
-    // Only now, since a repeat finds the topic gone or the mark there too.
+    // Only now, since a repeat finds the topic or the place gone or the mark there too.
     if let Some((pointer, detail)) = nothing_to_do {
         return Err(Failure::invalid_decision(pointer, detail));
     }
@@ -1139,8 +1205,8 @@ fn refuse_outcome_family(started_by: StartedBy, ruling: &Ruling) -> Result<(), F
     if !appeal_case && appeal_outcome {
         return Err(Failure::invalid_decision(
             "/outcome",
-            "A report case takes no_action, removed, topic_removed, marked_as_ad or warned, \
-             not the outcomes of an appeal case.",
+            "A report case takes no_action, removed, topic_removed, area_removed, marked_as_ad \
+             or warned, not the outcomes of an appeal case.",
         ));
     }
     Ok(())
@@ -1241,7 +1307,8 @@ pub(super) fn refuse_warning(
 /// withheld a comment, a profile or a request whose author the case still names, [`OrganisationRemoved`],
 /// [`ProjectRemoved`] or, for its picture alone, [`PictureRemoved`] for each
 /// account it tells of a page it withheld,
-/// [`PostTopicRemoved`] for one that took a topic off a post, [`MarkedAsAd`] for one that marked
+/// [`PostTopicRemoved`] for one that took a topic off a post, [`PostAreaRemoved`] for one that
+/// took its place off, [`MarkedAsAd`] for one that marked
 /// a post or a story as an advertisement,
 /// [`MessagesWarned`] for a warning whose author the case still names,
 /// and [`ReportDecided`] for each report that still names its reporter. Keeps
@@ -1271,11 +1338,12 @@ pub(super) async fn record_decision(
         "INSERT INTO moderation.decisions
              (case_id, outcome, ground, law, rule, explanation, started_by, automated, reach,
               staff, decided_at, delist_media, withheld, suspended_until, fields,
-              withheld_fields, closed, owners, terrorist, not_followed, matched, topic, messages)
+              withheld_fields, closed, owners, terrorist, not_followed, matched, topic, messages,
+              area)
          VALUES ($1, $2, $3, $4, $5, $6,
                  (SELECT started_by FROM moderation.cases WHERE case_id = $1), false, $7, $8,
                  greatest($15, $16, floor(extract(epoch FROM now()))::bigint), $9, $10, $11,
-                 $12, $13, $14, $17, $18, $19, $20, $21, $22)
+                 $12, $13, $14, $17, $18, $19, $20, $21, $22, $23)
          RETURNING decided_at",
     )
     .bind(&case_id[..])
@@ -1300,6 +1368,7 @@ pub(super) async fn record_decision(
     .bind(decision.matched)
     .bind(decision.ruling.topic())
     .bind(&decision.messages)
+    .bind(decision.ruling.area())
     .fetch_one(&mut **tx)
     .await?;
     if decision.ruling.terrorist() || decision.matched == Some(true) {
@@ -1320,6 +1389,13 @@ pub(super) async fn record_decision(
     let published = match (restricts, &content.named, account) {
         (false, _, Some(account)) if decision.ruling.topic().is_some() => {
             let event = PostTopicRemoved {
+                case_id: hex(&case_id),
+                account,
+            };
+            ws_core::publish(tx, &event).await.map(drop)
+        }
+        (false, _, Some(account)) if decision.ruling.area().is_some() => {
+            let event = PostAreaRemoved {
                 case_id: hex(&case_id),
                 account,
             };

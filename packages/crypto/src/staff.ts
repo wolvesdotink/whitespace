@@ -38,6 +38,8 @@ export interface CasePostRead {
   readonly read: PostRead;
   /** The topic a decision can take off a verified post, the hub's word. */
   readonly topic?: string;
+  /** The place a decision can take off a verified post, which its author chose. */
+  readonly area?: components["schemas"]["AreaView"];
   /** Set for a verified post with the hub's mark of an advertisement that lacks its author's label. */
   readonly markedAsAd?: true;
   /**
@@ -321,7 +323,16 @@ export class StaffClient {
     if (!answer.ok) {
       return { state: null, read: { kind: "failed", error: answer.error }, recordings: none };
     }
-    const { state, topic, marked_as_ad, post, record, derivations = [], ...beside } = answer.data;
+    const {
+      state,
+      topic,
+      area,
+      marked_as_ad,
+      post,
+      record,
+      derivations = [],
+      ...beside
+    } = answer.data;
     if (state === "gone") return { state, read: { kind: "not_found" }, recordings: none };
     if (post == null || record == null || author === null) {
       return { state, read: { kind: "unverified" }, recordings: none };
@@ -342,6 +353,7 @@ export class StaffClient {
     return {
       ...{ state, read, recordings },
       ...(topic != null && { topic }),
+      ...(area != null && { area }),
       ...(marked_as_ad === true && { markedAsAd: true }),
     };
   }

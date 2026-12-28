@@ -8,9 +8,9 @@ use std::collections::HashMap;
 
 use sqlx::PgConnection;
 use ws_core::{
-    ActingRole, AppState, CollaborationChange, CollaborationDrafts, DraftStanding, LookupError,
-    LookupFuture, ManifestReleased, ManifestUse, ManifestUsers, PaidPart, PartStage, ShowsImage,
-    SignedAnswers, SignedRequest, Standing, begin_write, hex, publish,
+    ActingRole, AppState, CollaborationChange, CollaborationDrafts, DraftStanding, GoesLive,
+    LookupError, LookupFuture, ManifestReleased, ManifestUse, ManifestUsers, PaidPart, PartStage,
+    ShowsImage, SignedAnswers, SignedRequest, Standing, begin_write, hex, publish,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::story::SignedStory;
@@ -552,7 +552,7 @@ impl CollaborationDrafts for DraftRecords {
         conn: &'a mut PgConnection,
         content: &'a ContentId,
         at: UnixTime,
-    ) -> LookupFuture<'a, bool> {
+    ) -> LookupFuture<'a, GoesLive> {
         Box::pin(async move {
             let live = parts::go_live(state, conn, content, at);
             live.await.map_err(lookup)

@@ -2578,6 +2578,7 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     "GET /social/post-likes/{post_id}/likers",
     "PUT /comments/by-post/{post_id}/closed",
     "PUT /posts/{post_id}",
+    "PUT /posts/{post_id}/area",
     "PUT /posts/{post_id}/collections",
     "PUT /posts/{post_id}/pages",
     "PUT /posts/{post_id}/topic",
@@ -2688,6 +2689,8 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
     place(setup, &author, &post, pages, true).await;
     let (topic, nature) = (format!("/posts/{post}/topic"), json!({"topic": "nature"}));
     worked(&tell(setup, &author, "PUT", &topic, &nature).await);
+    let (area, saxony) = (format!("/posts/{post}/area"), json!({"area": "de-sn"}));
+    worked(&tell(setup, &author, "PUT", &area, &saxony).await);
 
     // Staff chose it for a collection while everyone read it, beside three that
     // everyone still does.
@@ -2759,6 +2762,7 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
             ),
             ("GET /posts/search", get("/posts/search?q=moss")),
             ("GET /posts/by-topic/{topic}", get("/posts/by-topic/nature")),
+            ("GET /posts/by-area/{area}", get("/posts/by-area/de")),
             ("GET /posts/feed", feed),
             ("GET /comments/by-post/{post_id}", get(&comments)),
             (
@@ -4809,8 +4813,12 @@ async fn an_organisation_posts_in_the_projects_it_is_in(pool: PgPool) {
     let later = post_of(setup, &editor, &org).await;
     let topic = as_org(&format!("/posts/{later}/topic"), &org);
     let nature = json!({"topic": "nature"});
-    worked(&tell(setup, &editor, "PUT", &topic, &nature).await);
-    not_acting(&tell(setup, creator, "PUT", &topic, &nature).await);
+    let area = as_org(&format!("/posts/{later}/area"), &org);
+    let saxony = json!({"area": "de-sn"});
+    for (path, body) in [(&topic, &nature), (&area, &saxony)] {
+        worked(&tell(setup, &editor, "PUT", path, body).await);
+        not_acting(&tell(setup, creator, "PUT", path, body).await);
+    }
     let moves = as_org(&format!("/posts/{later}/pages"), &org);
     let to = |page: Option<&str>| json!({"organisation": page, "project": project, "on_timeline": false});
     not_acting(&tell(setup, &editor, "PUT", &moves, &to(None)).await);
@@ -6810,7 +6818,7 @@ async fn a_paid_part_goes_live_or_its_money_goes_back(pool: PgPool) {
         let charge = work.pay(&till, 1, index).await;
         let (setup, person) = (&till.site.setup, &till.site.reporter);
         let blocks = vec![Block::Text(
-            TextBlock::new(&format!("At {index}.")).unwrap(),
+            TextBlock::new(&format!("Harbour {index}.")).unwrap(),
         )];
         let post = Post::new(person.account, setup.now(), None, blocks).unwrap();
         let post = post.with_paid_partnership(true).sign(&person.key).unwrap();
@@ -6832,11 +6840,14 @@ async fn a_paid_part_goes_live_or_its_money_goes_back(pool: PgPool) {
         .setup
         .state
         .clone()
+        .with_extension(VoicesOpen)
         .with_request_verifier(verifier);
     till.site.setup.app = with_payments(&state, &till.service);
     till.site.setup.clock = Some(clock);
     let (setup, person, owner) = (&till.site.setup, &till.site.reporter, &till.site.owner);
     let mut refunded = Vec::new();
+    let ran = parts[0].1.clone();
+    let public = ContentId::of(parts[0].2.as_bytes()).to_text();
     for (index, charge, post) in parts {
         let live_first = index == 0;
         let mut other = pool.begin().await.unwrap();
@@ -6884,7 +6895,55 @@ async fn a_paid_part_goes_live_or_its_money_goes_back(pool: PgPool) {
     till.work(8 * ONE_DAY).await;
     assert_eq!(work.money(&till).await, ["released", "returned"]);
     assert_eq!(till.given_back().await, refunded);
+
+    // Every read says who paid, also after their bank took the money back.
+    let dispute = till.provider.open_dispute(&ran, 10_000, 1500).unwrap();
+    let lost = DisputeStatus::Lost;
+    till.provider.end_dispute(&dispute, lost).unwrap();
+    till.hear(WebhookEvent::DisputeChanged(dispute)).await;
+    let payer = json!(id(&till.org));
+    let (site, own) = (&till.site, post_of(setup, person, person).await);
+    let one = format!("/posts/{public}");
+    let lists = [
+        one.clone(),
+        format!("/posts/by-account/{}", id(person)),
+        "/posts/search?q=harbour".to_owned(),
+    ];
+    let named = async || {
+        let mut named = Vec::new();
+        for path in &lists {
+            let read = site.own(person, path).await;
+            let posts = read["posts"].as_array().cloned();
+            let posts = posts.unwrap_or_else(|| vec![read.clone()]);
+            let post = posts.iter().find(|post| post["post_id"] == json!(public));
+            named.push(post.unwrap()["paid_by"].clone());
+        }
+        named
+    };
+    assert_eq!(named().await, vec![payer.clone(); 3]);
+    let unpaid = site.own(person, &format!("/posts/{own}")).await;
+    assert_eq!(unpaid["paid_by"], Value::Null);
+
+    // While the page is not public only staff, who judge the label, read it.
+    let words = json!({"post_id": public, "category": "unlabelled_ad"});
+    worked(&site.report_of(owner, words).await);
+    let cases = site.staff("GET", "/moderation/cases", None).await;
+    let case_id = cases["cases"][0]["case_id"].as_str().unwrap();
+    run(&pool, HIDDEN_PAGE).await;
+    assert_eq!(named().await, vec![Value::Null; 3]);
+    let case = format!("/moderation/cases/{case_id}/post");
+    assert_eq!(site.staff("GET", &case, None).await["paid_by"], payer);
+    let paid_by = format!(r#""paid_by":{payer}"#);
+    assert_eq!(site.export(person).await.matches(&paid_by).count(), 1);
+
+    let ended = setup.call(owner, "DELETE", &path(&till.org)).await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT, "{:?}", ended.body);
+    site.run_outbox().await;
+    assert!(!site.export(person).await.contains(r#""paid_by""#));
 }
+
+/// Takes every organisation's page down.
+const HIDDEN_PAGE: &str = "UPDATE organisations.organisations SET removed_by = ARRAY[id]";
 
 /// The hub stores nothing of a story whose money is not there, although a refused
 /// story commits.
@@ -6907,7 +6966,7 @@ async fn a_story_runs_as_a_paid_part_while_its_money_is_there(pool: PgPool) {
     let earlier = UnixTime::from_secs(setup.now().as_secs() - 60);
     let draft = work.approve(&till, (2, 0), &story(earlier)).await;
     let runs = story(setup.now());
-    let run = async |till: &Till| {
+    let publish = async |till: &Till| {
         let beside = json!({"draft": draft});
         let site = &till.site;
         stories::put_with(&site.setup, &site.reporter, &runs, beside).await
@@ -6915,7 +6974,7 @@ async fn a_story_runs_as_a_paid_part_while_its_money_is_there(pool: PgPool) {
     let dispute = till.provider.open_dispute(&charge, 10_000, 1500).unwrap();
     let changed = || WebhookEvent::DisputeChanged(dispute.clone());
     till.hear(changed()).await;
-    refused(&run(&till).await, 409, "draft_not_approved");
+    refused(&publish(&till).await, 409, "draft_not_approved");
     assert_eq!(work.money(&till).await, ["disputed"]);
     assert_eq!(stories::live(setup, person).await["stories"], json!([]));
     let won = DisputeStatus::Won;
@@ -6930,12 +6989,31 @@ async fn a_story_runs_as_a_paid_part_while_its_money_is_there(pool: PgPool) {
         &mut till.site.setup.app,
         with_payments(&state, &till.service),
     );
-    refused(&run(&till).await, 503, "hub_key_unusable");
+    refused(&publish(&till).await, 503, "hub_key_unusable");
     till.site.setup.app = open;
-    let live = run(&till).await;
+    let live = publish(&till).await;
     assert_eq!(live.status, StatusCode::CREATED, "{:?}", live.body);
     till.work(8 * ONE_DAY).await;
     assert_eq!(work.money(&till).await, ["released"]);
+
+    let (site, person, owner) = (&till.site, &till.site.reporter, &till.site.owner);
+    let named = async || stories::live(&site.setup, person).await["stories"][0]["paid_by"].clone();
+    let payer = json!(id(&till.org));
+    assert_eq!(named().await, payer);
+    let words = json!({"story_id": ContentId::of(&runs).to_text(), "category": "unlabelled_ad"});
+    worked(&site.report_of(owner, words).await);
+    let cases = site.staff("GET", "/moderation/cases", None).await;
+    let case_id = cases["cases"][0]["case_id"].as_str().unwrap();
+    run(&pool, HIDDEN_PAGE).await;
+    assert_eq!(named().await, Value::Null);
+    let case = format!("/moderation/cases/{case_id}/story");
+    assert_eq!(site.staff("GET", &case, None).await["paid_by"], payer);
+    let paid_by = format!(r#""paid_by":{payer}"#);
+    assert_eq!(site.export(person).await.matches(&paid_by).count(), 1);
+    let ended = site.setup.call(owner, "DELETE", &path(&till.org)).await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT, "{:?}", ended.body);
+    site.run_outbox().await;
+    assert!(!site.export(person).await.contains(r#""paid_by""#));
 }
 
 /// With what both modules hold: the charge comes and the last signature under

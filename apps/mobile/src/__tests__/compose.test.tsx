@@ -12,7 +12,14 @@ import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import type { AccountApi, Statement } from "../session/controller";
 import { endStores, storesFor } from "../state/accountStores";
 import { LONGEST_POST, RTL_TEXT } from "../testing/fixtures";
-import { type AbandonStep, deferred, memoryApi, OWN, type PublishStep } from "../testing/memoryApi";
+import {
+  type AbandonStep,
+  deferred,
+  memoryApi,
+  OWN,
+  type PublishStep,
+  refused,
+} from "../testing/memoryApi";
 import { type Look, renderScreens } from "../testing/screens";
 
 let mockLanguageTags = ["en-US", "de-DE"];
@@ -134,6 +141,88 @@ it("publishes the post with the topic the person chose, and starts the next with
   expect(await screen.findByText("profile screen")).toBeOnTheScreen();
   expect(memory.world.posts.get(OWN)).toMatchObject([{ topic: "music" }]);
   expect(storesFor(memory.api).draft.getSnapshot().topic).toBeNull();
+});
+
+async function choosePlace(search: string, name: string) {
+  await fireEvent.press(button(en["area.change"]));
+  await fireEvent.changeText(await screen.findByTestId("area-search"), search);
+  await fireEvent.press(button(name));
+}
+
+it("tells the hub the place the person found, right after the post, and starts the next without one", async () => {
+  const memory = memoryApi();
+  await renderCompose(memory.api);
+  expect(screen.getByText("Place: None")).toBeOnTheScreen();
+  expect(screen.getByText(en["area.why"])).toBeOnTheScreen();
+  await choosePlace("leip", "Leipzig, Germany");
+  expect(screen.queryByTestId("area-search")).toBeNull();
+  expect(screen.getByText("Place: Leipzig")).toBeOnTheScreen();
+  await fireEvent.changeText(field(), "The harbour.");
+  await fireEvent.press(post());
+  expect(await screen.findByText("profile screen")).toBeOnTheScreen();
+  expect(memory.requests).toEqual([
+    "GET /moderation/statements",
+    "GET /posts/areas",
+    "PUT /posts/post-1",
+    "PUT /posts/post-1/area q2079",
+  ]);
+  await act(() => router.navigate("/"));
+  expect(await screen.findByText("Place: None")).toBeOnTheScreen();
+});
+
+it("stays and says so when the hub did not take the place, until it took it or the person leaves it", async () => {
+  const memory = memoryApi();
+  const limited = refused({ kind: "rate_limited" });
+  memory.queue("setArea", limited, limited);
+  await renderCompose(memory.api);
+  await choosePlace("leip", "Leipzig, Germany");
+  await fireEvent.changeText(field(), "The harbour.");
+  await fireEvent.press(post());
+  const notice = await screen.findByTestId("unplaced");
+  expect(notice).toHaveTextContent(/published, but without its place, Leipzig/);
+  expect(screen.queryByText("profile screen")).toBeNull();
+  // The next post can be written meanwhile.
+  await fireEvent.changeText(field(), "Another");
+  await fireEvent.press(button(en["area.placeAgain"]));
+  await fireEvent.press(await screen.findByRole("button", { name: en["area.placeAgain"] }));
+  await waitFor(() => expect(screen.queryByTestId("unplaced")).toBeNull());
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["area.changed"]);
+  expect(field()).toHaveDisplayValue("Another");
+  expect(memory.world.posts.get(OWN)).toMatchObject([{ area: { id: "q2079" } }]);
+  expect(memory.publications).toEqual(["post-1"]);
+  // A place that arrived although its answer was lost is no place that is off.
+  const lost = jest.spyOn(memory.api, "setArea").mockImplementationOnce(async (...sent) => {
+    await memory.api.setArea(...sent);
+    return refused({ kind: "unreachable" });
+  });
+  await choosePlace("jap", "Japan");
+  await fireEvent.press(post());
+  expect(await screen.findByTestId("unplaced")).toHaveTextContent(/does not know .*Japan/);
+  expect(memory.world.posts.get(OWN)?.[0]).toMatchObject({ area: { id: "jp" } });
+  memory.queue("setArea", limited);
+  await fireEvent.press(button(en["area.leaveUnplaced"]));
+  expect(await screen.findByTestId("unplaced")).toHaveTextContent(/does not know .*Japan/);
+  await fireEvent.press(button(en["area.leaveUnplaced"]));
+  await waitFor(() => expect(screen.queryByTestId("unplaced")).toBeNull());
+  expect(memory.world.posts.get(OWN)?.[0]).toMatchObject({ area: null });
+  lost.mockRestore();
+});
+
+it("keeps whoever writes the next post there, which goes out once the place of the last one is settled", async () => {
+  const memory = memoryApi();
+  const answers = deferred<Awaited<ReturnType<typeof memory.api.setArea>>>();
+  jest.spyOn(memory.api, "setArea").mockReturnValueOnce(answers.promise);
+  await renderCompose(memory.api);
+  await choosePlace("leip", "Leipzig, Germany");
+  await fireEvent.changeText(field(), "The harbour.");
+  await fireEvent.press(post());
+  expect(await screen.findByText(en["area.placing"])).toBeOnTheScreen();
+  await fireEvent.changeText(field(), "Another");
+  expect(post()).toBeDisabled();
+  await act(async () => answers.resolve({ ok: true, value: null }));
+  expect(field()).toHaveDisplayValue("Another");
+  expect(screen.queryByText("profile screen")).toBeNull();
+  expect(post()).toBeEnabled();
 });
 
 it("can leave the language out", async () => {

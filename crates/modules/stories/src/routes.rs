@@ -951,6 +951,7 @@ fn story_view(served: &Served) -> StoryView {
         project: served.story.project.map(|id| hex(id.as_bytes())),
         taken_off: served.story.taken_off,
         marked_as_ad: served.story.marked_as_ad,
+        paid_by: served.paid_by.map(|id| hex(id.as_bytes())),
         mention: served.mention.as_deref().map(b64),
         manifest: served.story.manifest.as_ref().map(|m| b64(&m.envelope)),
         display_hints: served
