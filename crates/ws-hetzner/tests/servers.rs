@@ -1,6 +1,6 @@
 //! The client against a stub API on 127.0.0.1, over real TCP: what a list
 //! of servers holds, what a list of volumes holds, what a reboot answers,
-//! what a read of a reboot answers, what each failure gives, and where the
+//! what a read of a reboot answers, which hours a load has, what each failure gives, and where the
 //! token goes.
 
 use std::collections::BTreeMap;
@@ -12,8 +12,9 @@ use time::macros::datetime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use ws_hetzner::{
-    Action, ActionStatus, Error, Hetzner, Location, MAX_ACTION_LEN, MAX_CODE_LEN, MAX_PAGE_LEN,
-    MAX_PAGES, Reboot, Server, ServerType, Status, Token, Volume, VolumeStatus,
+    Action, ActionStatus, Error, Hetzner, LoadHour, Location, MAX_ACTION_LEN, MAX_CODE_LEN,
+    MAX_METRICS_LEN, MAX_PAGE_LEN, MAX_PAGES, Reboot, Server, ServerType, Status, Token, Volume,
+    VolumeStatus,
 };
 
 const SECRET: &str = "made-up-token-0123456789";
@@ -639,6 +640,151 @@ async fn a_read_of_a_reboot_answers_how_it_stands_or_that_there_is_none() {
                 && head.contains(&format!("authorization: bearer {SECRET}\r\n")),
             "{label}: {head}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_load_has_the_hours_with_numbers_and_no_zero_for_a_gap() {
+    let from = datetime!(2026-12-20 14:00 UTC);
+    let start = from.unix_timestamp();
+    // Twelve samples an hour, from the minute on that `hours` names.
+    let series = |hours: &[(i64, &str)]| {
+        let of = |(minute, value): &(i64, &str)| {
+            let at = move |n: i64| json!([(start + minute * 60 + n * 300) as f64 + 0.25, value]);
+            (0..12).map(at).collect::<Vec<_>>()
+        };
+        json!({"values": hours.iter().flat_map(of).collect::<Vec<_>>()})
+    };
+    let body = |step: Value, cpu: Value, out: Value| {
+        json!({"metrics": {
+            "start": "2026-12-20T14:00:00Z", "end": "2026-12-21T14:00:00Z", "step": step,
+            "time_series": {"cpu": cpu, "network.0.bandwidth.out": out,
+                            "network.0.pps.out": {"values": [[start, "text of later"]]}},
+        }})
+    };
+    let load = |step: Value, cpu: Value, out: Value| {
+        answer(200, "", body(step, cpu, out).to_string().as_bytes())
+    };
+    let step = || json!(300);
+    let hour = |n: i64, cores, sent_bytes| LoadHour {
+        start: from + time::Duration::hours(n),
+        cores,
+        sent_bytes,
+    };
+    let one = || series(&[(0, "150")]);
+    let steady = || series(&[(0, "10"), (60, "10"), (120, "10")]);
+    let bare = |time_series: Value| {
+        let mut body = body(step(), Value::Null, Value::Null);
+        body["metrics"]["time_series"] = time_series;
+        answer(200, "", body.to_string().as_bytes())
+    };
+    let cases = [
+        (
+            "two hours, 1.5 cores and then none busy, 10 bytes a second",
+            load(step(), series(&[(0, "150"), (60, "0")]), steady()),
+            Ok(vec![hour(0, 1.5, 36_000.0), hour(1, 0.0, 36_000.0)]),
+        ),
+        (
+            "an hour of NaN between two",
+            load(
+                step(),
+                series(&[(0, "50"), (60, "NaN"), (120, "50")]),
+                steady(),
+            ),
+            Ok(vec![hour(0, 0.5, 36_000.0), hour(2, 0.5, 36_000.0)]),
+        ),
+        (
+            "half an hour, which is enough",
+            load(step(), series(&[(30, "50")]), steady()),
+            Ok(vec![hour(0, 0.5, 36_000.0), hour(1, 0.5, 36_000.0)]),
+        ),
+        (
+            "less than half an hour",
+            load(step(), series(&[(35, "50")]), steady()),
+            Ok(vec![hour(1, 0.5, 36_000.0)]),
+        ),
+        (
+            "a processor without the traffic of its hour",
+            load(
+                step(),
+                series(&[(0, "50"), (60, "50")]),
+                series(&[(60, "10")]),
+            ),
+            Ok(vec![hour(1, 0.5, 36_000.0)]),
+        ),
+        (
+            "a sample at the end of the day",
+            load(
+                json!(3600),
+                series(&[(24 * 60, "50")]),
+                series(&[(24 * 60, "10")]),
+            ),
+            Ok(vec![]),
+        ),
+        (
+            "only NaN",
+            load(step(), series(&[(0, "NaN")]), one()),
+            Ok(vec![]),
+        ),
+        (
+            "no sample",
+            load(step(), series(&[]), series(&[])),
+            Ok(vec![]),
+        ),
+        ("no series", bare(json!({})), Ok(vec![])),
+        ("no series at all", bare(Value::Null), Err(Error::Malformed)),
+        (
+            "a negative number",
+            load(step(), series(&[(0, "-1")]), one()),
+            Err(Error::Malformed),
+        ),
+        (
+            "a number past any server",
+            load(step(), series(&[(0, "1e9")]), one()),
+            Err(Error::Malformed),
+        ),
+        (
+            "text",
+            load(step(), series(&[(0, "many")]), one()),
+            Err(Error::Malformed),
+        ),
+        (
+            "a number that is not text",
+            bare(json!({"cpu": {"values": [[start, 5]]}})),
+            Err(Error::Malformed),
+        ),
+        (
+            "a step of 0",
+            load(json!(0), one(), one()),
+            Err(Error::Malformed),
+        ),
+        (
+            "a step past an hour",
+            load(json!(3601), one(), one()),
+            Err(Error::Malformed),
+        ),
+        (
+            "too large",
+            answer(200, "", &vec![b' '; MAX_METRICS_LEN + 1]),
+            Err(Error::TooLarge),
+        ),
+        ("no such server", answer(404, "", b""), Err(Error::NotFound)),
+        (
+            "token forbidden",
+            answer(403, "", b""),
+            Err(Error::Forbidden),
+        ),
+    ];
+    for (label, reply, expected) in cases {
+        let (base, served) = stub(vec![reply]).await;
+        let server = NonZeroU64::new(4711).unwrap();
+        // The same moment in another zone is asked for in UTC.
+        let there = from.to_offset(time::macros::offset!(+5:30));
+        assert_eq!(client(&base).load(server, there).await, expected, "{label}");
+        let head = served.await.unwrap().remove(0);
+        let line = "GET /v1/servers/4711/metrics?type=cpu,network&start=2026-12-20T14:00:00Z\
+                    &end=2026-12-21T14:00:00Z&step=300 HTTP/1.1\r\n";
+        assert!(head.starts_with(line), "{label}: {head}");
     }
 }
 

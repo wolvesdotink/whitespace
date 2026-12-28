@@ -625,7 +625,7 @@ export type OpsProblemCode = (typeof opsProblemCodes)[number];
 /**
  * Every `code` an action of the operations service answers beyond
  * `opsProblemCodes`, in the order of `ActionCode` in `bins/ws-ops/src/problems.rs`,
- * checked against it by a test.
+ * checked against it by a test. A read of the load answers `server_not_found` too.
  */
 export const opsActionProblemCodes = [
   "actions_off",

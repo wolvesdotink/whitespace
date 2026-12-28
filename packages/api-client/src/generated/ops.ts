@@ -34,6 +34,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ops/servers/{id}/load": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["load"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ops/servers/{id}/reboot": {
         parameters: {
             query?: never;
@@ -91,6 +107,35 @@ export interface components {
          * @enum {string}
          */
         ActionStatus: "running" | "success" | "error" | "unrecognised";
+        /** @description What the provider measured in the hours it has numbers of. */
+        MeasuredLoad: {
+            /**
+             * Format: double
+             * @description The cores that were busy, on average: 0.5 is half of one core.
+             */
+            average_cores: number;
+            /**
+             * Format: double
+             * @description The cores that were busy in the busiest hour, on average.
+             */
+            busiest_cores: number;
+            /**
+             * Format: int64
+             * @description When the busiest hour starts, in seconds since the Unix epoch.
+             */
+            busiest_from: number;
+            /**
+             * Format: int32
+             * @description How many of the 24 hours have numbers, 1 to 24. The other members
+             *     are about these alone.
+             */
+            hours: number;
+            /**
+             * Format: double
+             * @description The bytes sent over the public interface.
+             */
+            sent_bytes: number;
+        };
         /** @description One program of the platform, as an operator sees it. */
         OpsProgram: {
             /** @description The name of the server it runs on. */
@@ -328,6 +373,16 @@ export interface components {
             /** @description The servers, by rising id. */
             servers: components["schemas"]["OpsServer"][];
         };
+        /** @description The answer of `GET /ops/servers/{id}/load`. */
+        ServerLoad: {
+            measured?: components["schemas"]["MeasuredLoad"] | null;
+            /**
+             * Format: int64
+             * @description When the 24 hours end: the last full hour, in seconds since the Unix
+             *     epoch.
+             */
+            until: number;
+        };
         /**
          * @description The status of a server.
          * @enum {string}
@@ -404,6 +459,50 @@ export interface operations {
                 };
             };
             /** @description The provider gave no list. `token_refused`: an owner must replace the token. `provider_rate_limited`, `provider_unavailable`, `servers_changed`: try again after `Retry-After`. `provider_answer_unusable`: the answer cannot be used. `Retry-After` says when the service asks the provider again, or when the provider's budget is full again if later. */
+            502: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    load: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The provider's id of the server, as the list gives it. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The load of the server in its last 24 full hours, as the provider answered at most 60 seconds ago. Changes nothing and writes no staff log entry. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["ServerLoad"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `operate_infrastructure`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `server_not_found`: the list shows no server with this id, or the provider has none. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The provider gave no list or no load, with the codes of `GET /ops/servers` but `servers_changed` for the load. `Retry-After` says when the service asks the provider again, or when the provider's budget is full again if later. */
             502: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -566,6 +665,14 @@ export const opsOperationTable = {
     }
   },
   "/ops/servers": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/ops/servers/{id}/load": {
     "get": {
       "signed": true,
       "success": {

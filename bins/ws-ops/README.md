@@ -1,6 +1,6 @@
 # ws-ops
 
-The operations service. It holds the API token of the platform's Hetzner Cloud project, which the hub never holds and no browser sees, and answers operators: step 2 of "Infrastructure in the admin app" in [docs/PLAN.md](../../docs/PLAN.md). It has five routes: one lists the servers, one lists the volumes, one says which of the hub's programs runs where and in which version, one asks the provider to reboot a server, the first of the plan's safe actions, if `WS_OPS_ACTIONS` is on, and one reads how such a reboot stands.
+The operations service. It holds the API token of the platform's Hetzner Cloud project, which the hub never holds and no browser sees, and answers operators: step 2 of "Infrastructure in the admin app" in [docs/PLAN.md](../../docs/PLAN.md). It has six routes: one lists the servers, one lists the volumes, one says how busy a server was over the last day, one says which of the hub's programs runs where and in which version, one asks the provider to reboot a server, the first of the plan's safe actions, if `WS_OPS_ACTIONS` is on, and one reads how such a reboot stands.
 
 ## The list
 
@@ -47,6 +47,20 @@ Refusals, `Retry-After`, the log line and the staff log are as for the servers' 
 ```
 
 The hub and the worker write their rows into `ws_core.programs`, and a row that nobody renewed for 30 days goes. This service reads the table and adds itself. `ws-transcode` has no database and is not in the answer. The provider is not asked, and a read writes no staff log entry. Refusals are those of a staff request.
+
+## The load of a server
+
+`GET /ops/servers/{id}/load` takes a staff request whose signer holds `operate_infrastructure`, and names one server by the provider's id, as the list gives it. It answers 200 with the server's last 24 full hours: when they end, how many of them the provider has numbers for, the cores that were busy on average and in the busiest hour, when that hour started, and the bytes sent over the public interface:
+
+```json
+{"until": 1797854400,
+ "measured": {"hours": 24, "average_cores": 0.42, "busiest_cores": 1.5,
+              "busiest_from": 1797843600, "sent_bytes": 4320000000.0}}
+```
+
+`measured` is null when the provider has no number for any of the hours, as for a new server or one that was off all day. With fewer than 24 `hours`, the other numbers are about those alone. A load is about a whole server and by the hour, so it says nothing about a person. How full the memory and the disks are is not in it: the provider does not measure that, and `deploy/check.sh` reports a disk above 80 percent.
+
+Every server of the list has a load, also one nobody declared. An id the list does not hold gets 404 `server_not_found`, and so does a server the provider no longer has. The other refusals are those of the list, with `Retry-After`; `servers_changed` comes only from the read of the list. A read writes no staff log entry. What of the provider's answer is taken from its reference and not from a real server stands in [crates/ws-hetzner](../../crates/ws-hetzner/README.md), "The load of a server".
 
 ## Rebooting a server
 
@@ -131,10 +145,11 @@ The provider allows 3600 requests an hour for the whole project. The staff check
 | Call | Kept | At most, whoever asks |
 | --- | --- | --- |
 | The list of servers, and the list of volumes, each | `FRESH_FOR`, 60 seconds | One read a minute of at most two calls (a list that changed is read once more) of at most `MAX_PAGES` (20) pages: 120 requests an hour for a list on one page, 2400 for the longest |
+| A load | Per server: 60 seconds | One a minute per server of the list |
 | A reboot | Per server: `REBOOT_HOLD`, 300 seconds, once accepted or when its outcome is not known; 60 seconds once refused | One a minute per declared server |
 | A read of a reboot | Per server, with its action id: 60 seconds | One a minute per declared server |
 
-For the one page and the seven servers of `infra/`'s default maximums that is 1080 requests an hour (2 x 120 and 2 x 420). Two lists of 20 pages each could reach 5640, above the budget. With actions on, a stolen operator key can still reboot each declared server once every five minutes, the database server too, and so keep the platform down; each reboot writes an entry that names the key's member, and revoking the member or the key stops it at the next request.
+The default maximums of `infra/` come to 12 servers, five of them transcoders. With one page a list, that is 960 requests an hour (2 x 120 and 720) while the service only shows, and 2400 with actions on (2 x 720 more). Two lists of 20 pages each could reach 4800 alone, above the budget. With actions on, a stolen operator key can still reboot each declared server once every five minutes, the database server too, and so keep the platform down; each reboot writes an entry that names the key's member, and revoking the member or the key stops it at the next request.
 
 ## Eight requests at once
 
@@ -179,6 +194,11 @@ The token file should be open to nobody but the service; the service does not ch
 - **The service adds itself to the answer.** Rejected: a row of its own in the table, for which its login would need a right to write there.
 - **No read of a list writes a staff log entry.** The log records changes, and reads of people's data. Rejected: an entry per read, which fills the log with reads that change nothing.
 - **The provider's base is a seam for tests, not a setting.** `state` takes a built client; the binary builds it for `https://api.hetzner.cloud/v1` and nothing else, and the tests for a stand-in on 127.0.0.1. Rejected: a setting, which a mistake in the settings could point at a host that would then receive the token.
+- **The last 24 full hours, not the 24 hours until now.** Every hour is whole, so two reads within an hour say the same, and the load is by the hour as decision 0013 has it. Rejected: a day that ends now, whose hours move with each read; it would show the last minutes, which the alerts of `deploy/watch.sh` are for.
+- **An hour counts if it has both numbers.** One count of hours then holds for all of the answer. Rejected: a count for each number, which a screen would have to explain.
+- **No numbers are null, and a sentence on the screen.** Rejected: zeros, which read as a server with nothing to do.
+- **The load of every server in the list.** Rejected: declared ones alone, as for a reboot. A read changes nothing, and a forgotten server that is busy is what an operator should see. The price is a request a minute for each one more.
+- **One route per server.** One that fails hides no other, and the page shows each as it comes. Rejected: the loads in the list, which would wait for the slowest.
 - **The token from a file.** Rejected: an environment variable, which a process listing or a crash report can show.
 - **The client's types from this document.** `packages/api-client` renders `api/ops.openapi.json` into a file of its own beside the hub's and lists the codes of `Code::as_str` in `opsProblemCodes`, those of `ActionCode::as_str` in `opsActionProblemCodes` and those of `ReadCode::as_str` in `opsReadProblemCodes`; its tests fail when any drifts. The admin app's Infrastructure section reads the list through it. The action codes and the read's codes have lists of their own so that a screen, which names a sentence for each code it knows, need not change before it offers the route.
 - **One route per action, `POST /ops/servers/{id}/reboot`.** Each action is a verb under the server it acts on, so later actions are routes of their own, each with its log action, and the method says that it changes something. Rejected: `POST /ops/servers/{id}/actions` with the action in the body, one route behind every action whose kind the router does not see.
@@ -196,7 +216,7 @@ The token file should be open to nobody but the service; the service does not ch
 
 ## The service in tests
 
-`examples/test_ops.rs` runs the router for the admin app's browser test: on the test hub's database, for the audience of its root key, so the hub's staff are the service's, with actions on, and with a stand-in for the provider on 127.0.0.1 that lists one server with the labels `infra/` sets and one without, one volume attached to server 4711, the declared one of the stand-in, protected, with the labels `infra/` gives it, beside a made-up worker with a version of its own, and accepts a reboot of the first server, which the admin app's browser test asks for from the Infrastructure section, as `running`. Every read of that action answers it ended in `success`, so a test reads both states without a clock. Rejected: a status that changes after some reads, which the service's kept read hides for a minute. It prints its address as a line of JSON and stops when stdin closes. No real token, and no request to the provider's address.
+`examples/test_ops.rs` runs the router for the admin app's browser test: on the test hub's database, for the audience of its root key, so the hub's staff are the service's, with actions on, and with a stand-in for the provider on 127.0.0.1 that lists one server with the labels `infra/` sets and one without, one volume attached to server 4711, the declared one of the stand-in, protected, with the labels `infra/` gives it, a load for the first server and none for the second, beside a made-up worker with a version of its own, and accepts a reboot of the first server, which the admin app's browser test asks for from the Infrastructure section, as `running`. Every read of that action answers it ended in `success`, so a test reads both states without a clock. Rejected: a status that changes after some reads, which the service's kept read hides for a minute. It prints its address as a line of JSON and stops when stdin closes. No real token, and no request to the provider's address.
 
 ## Dependencies
 
