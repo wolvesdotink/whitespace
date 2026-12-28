@@ -133,7 +133,8 @@ export async function putPhraseOff(page: Page): Promise<void> {
 
 /**
  * On the profile step: fills in the handle and the name and saves. Ends on the
- * recovery screen.
+ * recovery screen, since the stacks serve the app on an address in numbers,
+ * where a browser has no passkeys (`specs/passkey-account.e2e.ts` has them).
  */
 export async function chooseProfile(
   page: Page,
