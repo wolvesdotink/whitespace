@@ -66,6 +66,8 @@ const RECORDING_REFUSALS: Readonly<Record<string, RecordingRefusal>> = {
   unsupported_ratio: "shape",
   poster_missing: "no_picture",
   upload_too_slow: "too_slow",
+  file_unreadable: "damaged",
+  upload_without_parts: "no_parts",
 };
 
 /** Codes that are about the account or this device, whatever block they name. */

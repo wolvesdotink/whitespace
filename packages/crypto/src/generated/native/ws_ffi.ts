@@ -327,6 +327,138 @@ const stringConverter = (() => {
 const FfiConverterString = uniffiCreateFfiConverterString(stringConverter);
 
 /**
+ * A finished clean copy: what an upload states of it.
+ */
+export type CleanFile = {
+    /**
+     * The content id of the copy, 66 lowercase hex digits.
+     */
+    contentIdText: string,
+    /**
+     * The size of the copy in bytes.
+     */
+    size: bigint,
+    /**
+     * How long it plays, in milliseconds, rounded down.
+     */
+    durationMillis: bigint
+}
+
+/**
+ * Generated factory for {@link CleanFile} record objects.
+ */
+export const CleanFile = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<CleanFile, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<CleanFile>,
+    });
+})();
+
+const FfiConverterTypeCleanFile = (() => {
+    type TypeName = CleanFile;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                contentIdText: FfiConverterString.readFromCursor(c), 
+                size: FfiConverterUInt64.readFromCursor(c), 
+                durationMillis: FfiConverterUInt64.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterString.writeIntoCursor(value.contentIdText, c);
+            FfiConverterUInt64.writeIntoCursor(value.size, c);
+            FfiConverterUInt64.writeIntoCursor(value.durationMillis, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.contentIdText) +
+             FfiConverterUInt64.allocationSize(value.size) +
+             FfiConverterUInt64.allocationSize(value.durationMillis);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * The clean copy of a video.
+ */
+export type CleanVideo = {
+    /**
+     * The file.
+     */
+    file: CleanFile,
+    /**
+     * The width of the picture in pixels, after its rotation.
+     */
+    width: number,
+    /**
+     * The height of the picture in pixels, after its rotation.
+     */
+    height: number,
+    /**
+     * Whether it has sound.
+     */
+    hasSound: boolean,
+    /**
+     * Whether it holds pictures from before the start a trim gave it.
+     */
+    hiddenStart: boolean
+}
+
+/**
+ * Generated factory for {@link CleanVideo} record objects.
+ */
+export const CleanVideo = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<CleanVideo, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<CleanVideo>,
+    });
+})();
+
+const FfiConverterTypeCleanVideo = (() => {
+    type TypeName = CleanVideo;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                file: FfiConverterTypeCleanFile.readFromCursor(c), 
+                width: FfiConverterUInt32.readFromCursor(c), 
+                height: FfiConverterUInt32.readFromCursor(c), 
+                hasSound: FfiConverterBool.readFromCursor(c), 
+                hiddenStart: FfiConverterBool.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterTypeCleanFile.writeIntoCursor(value.file, c);
+            FfiConverterUInt32.writeIntoCursor(value.width, c);
+            FfiConverterUInt32.writeIntoCursor(value.height, c);
+            FfiConverterBool.writeIntoCursor(value.hasSound, c);
+            FfiConverterBool.writeIntoCursor(value.hiddenStart, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterTypeCleanFile.allocationSize(value.file) +
+             FfiConverterUInt32.allocationSize(value.width) +
+             FfiConverterUInt32.allocationSize(value.height) +
+             FfiConverterBool.allocationSize(value.hasSound) +
+             FfiConverterBool.allocationSize(value.hiddenStart);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * One part of the terms.
  */
 export type TermsPart = {
@@ -8238,6 +8370,8 @@ export default Object.freeze({
   initialize: uniffiEnsureInitialized,
   converters: {
     FfiConverterTypeBlockKind,
+    FfiConverterTypeCleanFile,
+    FfiConverterTypeCleanVideo,
     FfiConverterTypeClientError,
     FfiConverterTypeClientError__as_error,
     FfiConverterTypeCollaborationTerms,

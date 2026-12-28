@@ -10,6 +10,7 @@ import {
   abandonPost,
   type Clock,
   dropUpload,
+  type FileInParts,
   fromBase64,
   fromHex,
   loadCrypto,
@@ -111,7 +112,7 @@ interface Harness {
 function harness(
   images: readonly Uint8Array[] = [first, second],
   hubClock: number = now,
-  file?: Blob,
+  file?: FileInParts,
   voice?: () => Promise<Voice | null>,
 ): Harness {
   const world = new World(hubClock);
@@ -394,6 +395,43 @@ describe("a video in parts", () => {
     expect(world.sent("POST provider:/v1/uploads")).toHaveLength(4);
     const told = [0, 4 * mib, 5 * mib, 9 * mib, 9 * mib + first.length];
     expect([...new Set(progress.map(({ heldBytes }) => heldBytes))]).toEqual(told);
+  });
+
+  test("goes from the disk of a phone one part after the other, and ends unsigned once that is not the copy any more", async () => {
+    let gone = true;
+    const slices: number[] = [];
+    const copy: FileInParts = {
+      size: film.length,
+      arrayBuffer: () => Promise.reject(new Error("whole in memory")),
+      slice: (from, to) => ({
+        arrayBuffer: async () => {
+          slices.push(to - from);
+          if (gone && from > 0) throw new Error("not what was written");
+          return film.slice(from, to).buffer;
+        },
+      }),
+    };
+    const { pending } = start();
+    const { world, run, again, saved } = harness([first], now, copy);
+    world.parts = true;
+    const id = crypto.contentIdText(film);
+    expect(await run(pending)).toMatchObject({
+      kind: "refused",
+      refusal: { code: "file_unreadable", objects: [id] },
+    });
+    expect(world.sent("PUT /media/manifests/")).toEqual([]);
+    expect(saved.at(-1)).toMatchObject({ manifest: null, post: null });
+
+    gone = false;
+    expectPublished(await again());
+    expect(Buffer.from(world.objects.get(id) ?? []).equals(film)).toBe(true);
+    expect(Math.max(...slices)).toBe(4 * mib);
+
+    const old = harness([first], now, copy);
+    expect(await old.run(pending)).toMatchObject({
+      kind: "refused",
+      refusal: { code: "upload_without_parts", objects: [id] },
+    });
   });
 
   test("goes on in the next run if the line stays away", async () => {

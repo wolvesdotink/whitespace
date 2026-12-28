@@ -31,7 +31,7 @@ crates/       Rust library crates
   ws-app      Module list; passes on the process setup of ws-process under its old names
   ws-process  Process setup the binaries share: settings, logging, the database pool, shutdown signals, version and host
   ws-ffi      Client core behind one interface for bindings: account keys, signed requests, posts, post verification, clean copies of video and sound
-  ws-native   The library of the phone app: the interface of ws-ffi through UniFFI, and the device's sealed storage
+  ws-native   The library of the phone app: the interface of ws-ffi through UniFFI, the device's sealed storage, and the clean copy of a video on its disk
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      MLS with the pure post-quantum suite through OpenMLS: signer, leaf and commit checks, a group as the hub sees it, the conversations of a device
   ws-protocol Storage, identity, posts, comments and key directory protocol formats: manifests, grants, leases, device certificates, signed requests, posts, comments, directory answers

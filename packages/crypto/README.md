@@ -348,7 +348,7 @@ Decision: the hints stay apart from the signed facts, named as the hub's. Reject
 
 `publishPost` uploads each original under a grant of `POST /media/grants` to the base URL the grant names, with the headers `Whitespace-Grant` and `Content-Type: application/octet-stream`. The bytes come from the app through `bytes(contentId)` and are hashed again before they go, so a file changed on disk ends in `bytes_changed`, not in a manifest that names other bytes.
 
-The clean copy of a video or of a file of sound can be 1 GiB, so it goes to `fetch` as the `Blob` it is and is never whole in memory. Its content id was made while it was written, and the provider checks what arrives. If the grant says `parts`, it goes in parts of 4 MiB (binding section 5.8): after a cut the upload asks how far it came and goes on from there under the same grant, at once while bytes arrive and otherwise in the next run. Without `parts`, or once the provider let go of what it had, it starts again from its first byte, so it gets a new grant with all its time. Photos, attachments and backups go in one request: a second try of them costs little. `dropUpload` gives up what the provider holds of an unfinished upload, for a file that the person took out of the draft; without it the bytes go ten minutes after the last one.
+The clean copy of a video or of a file of sound can be 1 GiB, so it goes to `fetch` as the `Blob` it is and is never whole in memory. A phone reads it from its disk as `FileInParts`, one part at a time. Its content id was made while it was written, and the provider checks what arrives. A phone also checks each part before it goes, so a copy that changed or that is gone ends in `file_unreadable`, before anything is signed or published. If the grant says `parts`, it goes in parts of 4 MiB (binding section 5.8): after a cut the upload asks how far it came and goes on from there under the same grant, at once while bytes arrive and otherwise in the next run. Without `parts`, or once the provider let go of what it had, it starts again from its first byte, so it gets a new grant with all its time. Only an older hub does not say `parts`, and a phone sends it no recording (`upload_without_parts`): its `fetch` takes a whole body from memory alone. Photos, attachments and backups go in one request: a second try of them costs little. `dropUpload` gives up what the provider holds of an unfinished upload, for a file that the person took out of the draft; without it the bytes go ten minutes after the last one.
 
 Each answer and the result it gives. "Fake" names a test of `test/publish.test.ts` against the fake hub of `test/world.ts`, "real" one of `test/limits.hub.test.ts` or `test/media.hub.test.ts` against `ws-api`'s test hub and its hosted provider. Codes the hub answers come back typed: `mediaProblemCodes` and `postProblemCodes` of `@whitespace/api-client`.
 
@@ -601,7 +601,9 @@ Both answer one of three results:
 
 The browser needs module workers, Web Locks and the origin private file system with `createSyncAccessHandle`. The app may import the subpath without loading the core. It is not in the package entry, because CommonJS tools such as Jest cannot read its `import.meta`.
 
-Decision: the core asks its host for blocks of the source and hands out the copy piece by piece, in calls that block (`CopyHost`). The browser runs it in a worker with `FileReaderSync`, a phone will on a background thread. Rejected: fetching ahead what the parser will ask for, which only the parser knows; and a parser that yields, which would make `ws-video` asynchronous for the hub too and still share the page's thread.
+On a phone, `@whitespace/crypto/phone-copy` has the same functions. They take the paths of the source and of a folder in the place of a `Blob`, and `copy.file` is a `FileInParts` with a `path`, see "The clean copy on a phone".
+
+Decision: the core asks its host for blocks of the source and hands out the copy piece by piece, in calls that block (`CopyHost`). The browser runs it in a worker with `FileReaderSync`, a phone on a background thread. Rejected: fetching ahead what the parser will ask for, which only the parser knows; and a parser that yields, which would make `ws-video` asynchronous for the hub too and still share the page's thread.
 
 Decision: the core hashes each block of the source and refuses a source whose block differs when it is read again (`changed`). The parser reads the samples twice, and the second time trusts the first. A block that lies wholly within one slice of a picture is read once, so a change in it alone passes and is a part of that picture. Rejected: running `inspect` on the finished copy, which cannot tell a changed picture either and needs a host that reads the copy back.
 
@@ -868,7 +870,7 @@ The crate refuses the unsafe-by-accident cases itself:
 
 `crates/ws-native` is the library the phone app loads. It carries the interface that [UniFFI](https://mozilla.github.io/uniffi-rs/) makes of `ws-ffi` under the feature `uniffi`, and the storage below. `src/generated/native` is the TypeScript that `uniffi-bindgen-react-native` generates from the built library, and `src/nativeModule.ts` gives it the shape of the WebAssembly module. `@ubjs/react-native`, which the app must list itself, opens the library on a phone. The bindings compare a checksum of each function with the library when they load, and throw if the two do not fit.
 
-Metro takes `src/load.native.ts` for `src/load.ts` and `src/loadMessenger.native.ts` for `src/loadMessenger.ts` on iOS and Android, by the field `react-native` of `package.json`, so a phone's bundle has no WebAssembly in it. The phone builds have no staff key and no clean copy of a video yet: a staff call fails with `unexpected`, and a clean copy with `not_written`.
+Metro takes `src/load.native.ts` for `src/load.ts` and `src/loadMessenger.native.ts` for `src/loadMessenger.ts` on iOS and Android, by the field `react-native` of `package.json`, so a phone's bundle has no WebAssembly in it. The phone builds have no staff key, so a staff call fails with `unexpected`. The clean copy of a video has calls of its own there, and the one of the web module answers `not_written`.
 
 `apps/mobile/scripts/build-native.sh ios` or `android` builds the library, before `pod install` or Gradle. `pnpm --filter @whitespace/crypto test:native` builds it for this machine and runs the unit tests and the hub test of the conversations against it, with the bindings of the phone app over `@ubjs/node`. It needs `DATABASE_URL`, as the hub tests do.
 
@@ -900,6 +902,18 @@ Two storage keys live in the Keychain, or in the app's folder wrapped by the And
 - The other apps of the phone can reach the port. The path holds 16 random bytes for each server, compared in constant time, and nothing here writes it to a log. iOS itself writes an address to the system's log when a server ended while its player still asked; it opens nothing by then, since each server has a path of its own. Every other request gets the same 404, and the app does not hear of it. Another app can take all 16 connections, each for two seconds at a time, and the player then waits.
 
 Rejected: a loader of our own in `AVPlayer`, which takes playlists from it and no segments; files that the player opens, which would leave what was watched on the flash; a call into JavaScript for each request, which needs its thread at a time the player chooses, where `wanted()` costs a short question; and an answer to `Range`, which no player needs for a playlist without byte ranges.
+
+### The clean copy on a phone
+
+`CleanCopy` reads the file a person picked and writes the copy to a file in a folder of the app's cache, on a thread of its own, a block at a time. `phone-copy` asks every 100 ms how far it is.
+
+- The app names a folder of its cache that holds nothing but these copies. Each has a random name and is readable for the app alone.
+- A copy goes at once if it is refused, if the person stops it, and if the disk is full, also in the middle. A finished one goes with `release()`.
+- `removeLeftovers(folder)` deletes what an app that was ended left there. It takes only names of the form it gives itself, and none that this run of the app made, so it may run while a copy is written or sent.
+- Nothing here writes to the source or deletes it. It may be the only copy of a video.
+- The upload reads from the file it wrote, which stays open, so another file at the same path is never sent. It keeps the hash of each piece as it was written, and gives out no byte of a piece that has another one by then.
+
+Rejected: a hash of the whole copy before the upload, which reads 1 GiB once more and says nothing about a change during the upload; and the upload by a session of the system in the background, which goes on when the app is gone, but sends one request, so a cut costs everything, and leaves the copy on the disk until somebody opens the app again.
 
 ### What a script in the app reaches
 

@@ -638,6 +638,10 @@ export type ProviderCode = "delisted" | "account_not_served" | "too_large" | "un
  *   `hash_mismatch` to `MAX_ALTERED` uploads of an original whose bytes
  *   matched here: something between the device and the provider changes
  *   them, such as a proxy.
+ * - `file_unreadable`: a clean copy on this device is gone, or is not what
+ *   was written any more.
+ * - `upload_without_parts`: the provider takes a video or a file of sound
+ *   only in one request, and this device can read it only part by part.
  * - `upload_too_slow`: the time of a grant, up to 65 minutes, passed before
  *   a video or a file of sound was at the provider. Another try takes as long.
  * - `unsafe_address`: a provider address this module does not send to
@@ -659,6 +663,8 @@ export type ProviderCode = "delisted" | "account_not_served" | "too_large" | "un
 export type LocalCode =
   | "bytes_changed"
   | "bytes_altered"
+  | "file_unreadable"
+  | "upload_without_parts"
   | "upload_too_slow"
   | "unsafe_address"
   | "device_not_accepted"
@@ -833,11 +839,14 @@ export interface PublishOptions {
   readonly pending: PendingPost;
   /**
    * The bytes of the original with this content id. A clean copy goes to the
-   * provider from the `Blob` it is, never whole in memory, so nothing here
-   * hashes it again: its content id was made as it was written, and the
-   * provider checks what arrives.
+   * provider from the `Blob` it is, or on a phone part by part from the
+   * `FileInParts`, never whole in memory, so nothing here hashes it again:
+   * its content id was made as it was written, and the provider checks what
+   * arrives.
    */
-  readonly bytes: (contentId: string) => Promise<Uint8Array | Pick<Blob, "arrayBuffer">>;
+  readonly bytes: (
+    contentId: string,
+  ) => Promise<Uint8Array | Pick<Blob, "arrayBuffer"> | FileInParts>;
   /**
    * Keeps each new value. The run calls it before its first request, to
    * take the value, and before every request that a new value describes,
@@ -978,6 +987,15 @@ function postStanding(error: ApiError, first: boolean, isDraft: boolean): PostSt
     }
   }
 }
+
+/**
+ * A file that is read part by part, since it does not fit in memory: a
+ * `Blob`, or a clean copy on a phone. A read that fails, or that would give
+ * other bytes than were written, rejects.
+ */
+export type FileInParts = Pick<Blob, "size" | "arrayBuffer"> & {
+  slice(start: number, end: number): Pick<Blob, "arrayBuffer">;
+};
 
 /** The request settings of every request to a provider (binding sections 3.4, 5.2, 8.1). */
 export const providerRequest = {
@@ -1565,16 +1583,29 @@ export class OriginalUpload {
    */
   async #sendParts(
     given: Granted,
-    body: Blob | Uint8Array<ArrayBuffer>,
-  ): Promise<{ readonly response: Response | Halt<never>; readonly state: Granted }> {
-    const { size, onProgress } = this.#o;
+    body: FileInParts | Uint8Array<ArrayBuffer>,
+  ): Promise<{
+    readonly response: Response | Halt<UploadRefusalCode>;
+    readonly state: Granted;
+  }> {
+    const { contentId: id, size, onProgress } = this.#o;
     let state = given;
     for (;;) {
       const from = state.reached ?? 0;
+      const to = Math.min(from + PART_BYTES, size);
+      const rest = body.slice(from, to);
+      const part =
+        rest instanceof Blob || rest instanceof Uint8Array
+          ? rest
+          : await rest.arrayBuffer().then(
+              (bytes) => new Uint8Array(bytes),
+              () => null,
+            );
+      if (part === null) return { response: refused("file_unreadable", [id]), state };
       const response = await this.#provider("/v1/uploads", {
         method: "POST",
         headers: { [GRANT]: state.grant, "Content-Type": OCTETS, [UPLOAD_OFFSET]: String(from) },
-        body: body.slice(from, from + PART_BYTES),
+        body: part,
       });
       let reached: number | null;
       if ("kind" in response) {
@@ -1614,8 +1645,8 @@ export class OriginalUpload {
       }
     }
     const file = await this.#o.bytes(id);
-    let body: Blob | Uint8Array<ArrayBuffer>;
-    if (recording && file instanceof Blob) {
+    let body: FileInParts | Uint8Array<ArrayBuffer>;
+    if (recording && "slice" in file && !(file instanceof Uint8Array)) {
       if (file.size !== size) return refused("bytes_changed", [id]);
       body = file;
     } else {
@@ -1630,9 +1661,11 @@ export class OriginalUpload {
       await this.#o.setState(state);
     }
     onProgress?.();
-    let response: Response | Halt<never>;
+    let response: Response | Halt<UploadRefusalCode>;
     if (parts) ({ response, state } = await this.#sendParts(state, body));
-    else {
+    else if (!(body instanceof Blob || body instanceof Uint8Array)) {
+      return refused("upload_without_parts", [id]);
+    } else {
       const headers = { [GRANT]: state.grant, "Content-Type": OCTETS };
       response = await this.#provider("/v1/uploads", { method: "POST", headers, body });
     }

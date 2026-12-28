@@ -21,15 +21,15 @@ export {
 } from "./cleanCopyJob.ts";
 
 /** A whole clean copy. */
-export type CleanCopy<Facts extends CopyFacts> = Facts & {
+export type CleanCopy<Facts extends CopyFacts, Kept = Blob> = Facts & {
   /** The bytes of the copy, on the disk and not in memory. Gone after `release`. */
-  readonly file: Blob;
+  readonly file: Kept;
   /** Deletes the copy. Call it once the upload is done or given up. */
   release(): Promise<void>;
 };
 
-export type CopyResult<Facts extends CopyFacts> =
-  | { readonly kind: "copied"; readonly copy: CleanCopy<Facts> }
+export type CopyResult<Facts extends CopyFacts, Kept = Blob> =
+  | { readonly kind: "copied"; readonly copy: CleanCopy<Facts, Kept> }
   | { readonly kind: "refused"; readonly code: CopyRefusal }
   | { readonly kind: "aborted" };
 
