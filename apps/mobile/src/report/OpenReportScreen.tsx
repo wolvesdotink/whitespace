@@ -1,11 +1,12 @@
 import { Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import { useLocalSearchParams } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
+import { SecretKeyboard } from "../components/SecretKeyboard";
 import { useLeave } from "../people/useLeave";
 import { ReportPanel } from "../reports/ReportsScreen";
 import { withComplaint } from "../reports/reports";
@@ -105,6 +106,8 @@ function Ask<T>({
   onFound: (found: T) => void;
 }) {
   const intl = useIntl();
+  // Whoever has the code reads the report.
+  const Kind = words === "code" ? SecretKeyboard : Fragment;
   const [text, setText] = useState(given);
   const [state, setState] = useState<"open" | "asking" | "nothing" | Problem>("open");
   const button = useRef<FocusTarget>(null);
@@ -123,25 +126,27 @@ function Ask<T>({
   return (
     <Panel gap="lg">
       <Text>{intl.formatMessage({ id: `openReport.${words}Intro` })}</Text>
-      <TextField
-        testID={`open-report-${words}`}
-        label={intl.formatMessage({ id: `openReport.${words}` })}
-        hint={intl.formatMessage({ id: `openReport.${words}Hint` })}
-        value={text}
-        onChangeText={(next) => {
-          setText(next);
-          setState("open");
-        }}
-        {...(state === "nothing" && {
-          error: intl.formatMessage({ id: `openReport.${words}Nothing` }),
-        })}
-        {...(words === "address" && { inputMode: "url" })}
-        autoComplete="off"
-        autoCapitalize="none"
-        autoCorrect={false}
-        spellCheck={false}
-        disabled={state === "asking"}
-      />
+      <Kind>
+        <TextField
+          testID={`open-report-${words}`}
+          label={intl.formatMessage({ id: `openReport.${words}` })}
+          hint={intl.formatMessage({ id: `openReport.${words}Hint` })}
+          value={text}
+          onChangeText={(next) => {
+            setText(next);
+            setState("open");
+          }}
+          {...(state === "nothing" && {
+            error: intl.formatMessage({ id: `openReport.${words}Nothing` }),
+          })}
+          {...(words === "address" && { inputMode: "url" })}
+          autoComplete="off"
+          autoCapitalize="none"
+          autoCorrect={false}
+          spellCheck={false}
+          disabled={state === "asking"}
+        />
+      </Kind>
       {typeof state === "object" && <ProblemNotice problem={state} />}
       <View style={{ flexDirection: "row" }}>
         <PillButton

@@ -5,6 +5,7 @@ import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import type { TextInput } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
+import { focusField } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
@@ -123,7 +124,7 @@ export function DeleteScreen({
   const problem = sent ? state.problem : null;
   const phraseProblem = problem?.kind === "phrase" || problem?.kind === "sign_in" ? problem : null;
   useEffect(() => {
-    if (phraseProblem !== null) field.current?.focus();
+    if (phraseProblem !== null) focusField(field.current);
   }, [phraseProblem]);
 
   return (

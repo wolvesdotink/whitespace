@@ -3,6 +3,7 @@ import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import type { TextInput } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
+import { focusField } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { messageOf, type Problem } from "../session/problems";
 import { PhraseField } from "./PhraseField";
@@ -29,7 +30,7 @@ export function SignIn({
   const why = problem?.kind === "sign_in" ? problem.why : problem?.kind;
   const atWords = why === "phrase" || why === "phrase_replaced" || why === "no_account";
   useEffect(() => {
-    if (problem !== null && atWords) field.current?.focus();
+    if (problem !== null && atWords) focusField(field.current);
   }, [problem, atWords]);
   const error =
     problem === null

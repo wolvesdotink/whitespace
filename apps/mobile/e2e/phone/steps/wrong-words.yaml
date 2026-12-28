@@ -1,5 +1,4 @@
-# The field turns off, says what is wrong and turns on again. Then the person
-# goes back into it.
+# The field turns off, says what is wrong, turns on and has the cursor again.
 appId: ink.wolves.whitespace
 ---
 - inputText: zoo zoo
@@ -7,5 +6,8 @@ appId: ink.wolves.whitespace
 - extendedWaitUntil:
     visible: ${WRONG}
     timeout: 20000
-- tapOn:
-    id: phrase
+- extendedWaitUntil:
+    visible:
+      id: phrase
+      focused: true
+    timeout: 5000

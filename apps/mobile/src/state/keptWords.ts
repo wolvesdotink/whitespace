@@ -88,6 +88,12 @@ export const storedWords = (storage: KeyValue): DeviceValue<Kept> =>
     Object.fromEntries(Object.entries(all ?? {}).map(([name, words]) => [name, wordsIn(words)])),
   );
 
+/**
+ * How long after the last letter the text goes to the disk. A phone that
+ * leaves the front writes at once, so this is what a crash can cost.
+ */
+const REST = 2000;
+
 export class KeptWords {
   readonly #storage: AccountValue<Kept> | null;
   readonly #listeners = new Set<() => void>();
@@ -97,6 +103,8 @@ export class KeptWords {
   #blocked = false;
   /** The storage did not take the last write. */
   #stale = false;
+  /** A write that waits for the person to rest. */
+  #late: ReturnType<typeof setTimeout> | null = null;
 
   /** Without a storage, as in a browser, they stay in memory alone. */
   constructor(storage: AccountValue<Kept> | null = null) {
@@ -124,6 +132,7 @@ export class KeptWords {
   end(): void {
     this.#front?.remove();
     this.#front = null;
+    this.#forget();
   }
 
   getSnapshot = (): readonly CutOff[] => this.#cutOff;
@@ -147,9 +156,10 @@ export class KeptWords {
 
   /**
    * Takes the place of what is kept under `name`. A write waits for the disk,
-   * too long for each letter: a change of the text alone waits for the front.
-   * Who they are by, and for which partnership, does not: a crash would make them
-   * the person's own, or take the label from them.
+   * too long for each letter: a change of the text alone waits until the
+   * person rests or leaves the front. Who they are by, and for which
+   * partnership, does not: a crash would make them the person's own, or take
+   * the label from them.
    */
   keep(name: string, words: Words): void {
     const { [name]: before, ...others } = this.#all;
@@ -165,6 +175,10 @@ export class KeptWords {
       before.voice === words.voice &&
       before.partnership?.id === words.partnership?.id;
     if (this.#stale || empty || !same) this.#write();
+    else if (this.#front !== null) {
+      this.#forget();
+      this.#late = setTimeout(() => this.#write(), REST);
+    }
   }
 
   /** The person read the notice about `name`. */
@@ -182,6 +196,8 @@ export class KeptWords {
 
   /** A notice nobody dismissed is there again after the next end. */
   #write(): void {
+    // This one says all that the waiting one would, and what went since.
+    this.#forget();
     if (this.#front === null) return;
     const all = { ...this.#all };
     for (const { name, sent, photos } of this.#cutOff) {
@@ -189,6 +205,11 @@ export class KeptWords {
       all[name] = { ...words, sent, photos: words.photos || photos };
     }
     this.#stale = this.#storage?.write(this.#blocked ? {} : all) === false;
+  }
+
+  #forget(): void {
+    if (this.#late !== null) clearTimeout(this.#late);
+    this.#late = null;
   }
 
   #settle(name: string): void {
