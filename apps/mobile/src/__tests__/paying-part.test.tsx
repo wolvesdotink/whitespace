@@ -42,7 +42,7 @@ const waiting = { id: "draft-1", submitted_at: 1_800_000_000, answer_by: 4_000_0
 
 const shows: DraftRead = {
   ...{ id: "draft-1", kind: "text", author: MIRA, language: null, paidPartnership: true },
-  ...{ publishedAt: 1_800_000_000, envelope: "signed" },
+  ...{ publishedAt: 1_800_000_000, envelope: "signed", playable: true },
   parts: [{ kind: "text", text: "Half past two." }],
 };
 

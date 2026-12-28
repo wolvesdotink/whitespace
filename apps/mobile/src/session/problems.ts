@@ -313,6 +313,8 @@ const COLLABORATION_MESSAGES = {
   part_live: "collaborations.error.partLive",
   missing_partnership_label: "collaborations.error.missingLabel",
   draft_not_found: "collaborations.error.draftGone",
+  // The app's own: see `problemOfApproved`.
+  draft_files_gone: "collaborations.error.draftFilesGone",
   // The app's own: `not_reachable` of a draft, see `collaborationRefusal`, and see collaborations/api.ts.
   draft_not_reachable: "collaborations.error.draftNotReachable",
   figures_agreed: "collaborations.error.figuresAgreed",
@@ -352,6 +354,7 @@ const COLLABORATION_MESSAGES = {
   Record<
     | CollaborationProblemCode
     | "organisation_not_found"
+    | "draft_files_gone"
     | "draft_not_reachable"
     | "figures_not_reachable"
     | "part_post_gone"

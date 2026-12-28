@@ -167,6 +167,19 @@ export function problemOfMediaStory(
     : { kind: "unexpected" };
 }
 
+/** The provider lost a file, or the account uploads to another provider now. */
+const FILES_GONE = ["objects_missing", "size_mismatch", "hash_mismatch", "unsupported_location"];
+
+/**
+ * What a refusal of a story means that the other side of a collaboration
+ * approved as a draft. Its files went up with the draft and never do again.
+ */
+export function problemOfApproved(code: MediaStoryRefusalCode, medium: "photo" | "video"): Problem {
+  return FILES_GONE.includes(code)
+    ? { kind: "collaboration", code: "draft_files_gone" }
+    : problemOfMediaStory(code, false, medium);
+}
+
 /** Why something is not published yet, where nothing tries again by itself. */
 export function problemOfRetry(reason: RetryReason): Problem {
   switch (reason) {

@@ -37,20 +37,22 @@ export type PartnershipMonth = components["schemas"]["CollaborationMonth"];
 export type PartDraft = components["schemas"]["CollaborationDraft"];
 /** Which draft to read, and the side that delivers it. All three in hex. */
 export type DraftToRead = Readonly<Record<"request" | "draft" | "author", string>>;
+/** Whether this device verified what plays each video and sound of a draft. */
+type Playable = { readonly playable: boolean };
 /**
  * What a draft shows, once this device verified that `author` signed it, with
  * the exact post that goes public. Its time is when the hub received it.
  */
 export type DraftRead =
-  | (Extract<Post, { kind: "text" }> & { readonly envelope: string })
-  | {
+  | (Extract<Post, { kind: "text" }> & { readonly envelope: string } & Playable)
+  | (Playable & {
       readonly id: string;
       readonly kind: "story";
       /** What it shows, or `null` if this version cannot show it. */
       readonly content: StoryContent | null;
       /** The story as it verified, which the one that runs repeats. */
       readonly shows: VerifiedStory;
-    }
+    })
   | Extract<Post, { kind: "unverified" }>;
 /** A draft that verified. */
 export type ApprovedDraft = Exclude<DraftRead, { kind: "unverified" }>;
