@@ -84,7 +84,7 @@ type InProject = { readonly store: StoryDraftStore; readonly leave: () => void }
  * screen, the stories of its author open in the viewer, in place of this screen,
  * where those of an organisation can be deleted by whoever could publish them.
  * With `part` it writes a draft for that part and submits it. Who it is by is
- * agreed, and it takes no video, which the hub converts only once it is published.
+ * agreed.
  * With `project` it writes a story for that project. Who it is by was chosen on
  * the way here, and who will see it stands above the field.
  */
@@ -181,8 +181,7 @@ export function StoryWriter({
     (draft.kind === "text" ? room.kind !== "empty" : wordsRoomOf(draft.words.text).kind !== "over");
   const kept = holdsSigned(draft);
   const kit = api.photos;
-  const videos =
-    part === undefined && api.recordings?.stories === true ? api.recordings : undefined;
+  const videos = api.recordings?.stories === true ? api.recordings : undefined;
 
   const publish = async () => {
     if (await storyDraft.publish(language, published)) {

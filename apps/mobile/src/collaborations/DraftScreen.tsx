@@ -27,10 +27,11 @@ import { SinglePost } from "../page/Timeline";
 import { personByline } from "../people/PeopleList";
 import { commentsHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
+import { PLAYS } from "../player/RecordingPlayer";
 import { type AccountApi, constructText, type Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { ImageStore } from "../state/images";
-import { PREVIEW_HEIGHT, StoryFrame } from "../stories/StoryFrame";
+import { PREVIEW_HEIGHT, StoryFrame, VIDEO_HEIGHT } from "../stories/StoryFrame";
 import { StoryMention } from "../stories/StoryMention";
 import { ActsFor } from "./ActsFor";
 import type { ApprovedDraft, DraftRead } from "./api";
@@ -69,19 +70,19 @@ async function readDraft(
   return read.ok ? { ok: true, value: { ...parts, of, draft, read: read.value } } : read;
 }
 
+/** The photos of a draft, and the pictures of its videos and sounds. */
 const photosOf = (draft: ApprovedDraft): readonly PostImage[] =>
-  draft.kind === "text"
-    ? draft.parts.flatMap((part) => (part.kind === "image" ? [part.image] : []))
-    : draft.content?.kind === "image"
-      ? [draft.content.image]
-      : [];
+  (draft.kind === "text" ? draft.parts : [draft.content]).flatMap((part) => {
+    if (part?.kind === "image") return [part.image];
+    const picture =
+      part?.kind === "video" || part?.kind === "recording" ? part.recording.picture : null;
+    return picture === null || typeof picture === "string" ? [] : [picture];
+  });
 
 /** What a draft holds that no reader sees and a screen reader uses: its language and its descriptions. */
 function unseenOf(draft: ApprovedDraft, intl: IntlShape) {
   const { language } = draft.kind === "text" ? draft : draft.shows;
   const described = photosOf(draft).map(({ altText }) => altText);
-  if (draft.kind === "story" && draft.content?.kind === "video")
-    described.push(draft.content.recording.altText);
   return [
     intl.formatMessage(
       { id: "compose.language" },
@@ -206,8 +207,8 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
   // Nobody says yes to what this app cannot show. `Answer` waits for the photos and the name.
   const isWhole =
     read?.kind === "text"
-      ? read.parts.every(({ kind }) => kind !== "unsupported")
-      : story !== null && story.content !== null;
+      ? read.parts.every(({ kind }) => kind !== "unsupported" && (PLAYS || kind !== "recording"))
+      : story !== null && story.content !== null && (PLAYS || story.content.kind !== "video");
   // The hub forgot the name with the account, and a story without it is another one.
   const isNameGone = story?.shows.hasMention === true && story.shows.mentioned === null;
   const mentioned = story?.shows.mentioned ?? null;
@@ -288,6 +289,7 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
                     : null
                 }
                 mayApprove={isWhole && !isNameGone}
+                again={() => void again()}
                 draft={read}
               />
             ))}
@@ -339,6 +341,7 @@ function Answer({
   other,
   draft,
   mayApprove,
+  again,
   naming,
   rounds,
   object,
@@ -346,6 +349,8 @@ function Answer({
   draft: ApprovedDraft;
   /** Whether this app can show all of it, and it can still run. */
   mayApprove: boolean;
+  /** Reads the draft again. */
+  again: () => void;
   /** Whether the page shows whom it mentions, and asks again where that failed. */
   naming: { readonly isRead: boolean; readonly again: (() => void) | null };
   /** How many more times the terms let somebody ask for changes. */
@@ -362,7 +367,12 @@ function Answer({
     images,
     useMemo(() => photosOf(draft), [draft]),
   );
-  const isShown = photos.state === "shown" && naming.isRead;
+  const isShown = photos.state === "shown" && naming.isRead && draft.playable;
+  const waitsFor = !draft.playable
+    ? "collaborations.draft.notPlayed"
+    : photos.state !== "shown"
+      ? "collaborations.draft.notLoaded"
+      : "collaborations.draft.notNamed";
   const side = api.collaborations.of(organisation);
   useFormGuard(writing && note !== "");
   const most = intl.formatMessage({ id: "collaborations.write.tooLong" }, { most: LIMITS.note });
@@ -411,15 +421,14 @@ function Answer({
     );
   return (
     <>
-      {mayApprove && !isShown && (
-        <Text>{intl.formatMessage({ id: "collaborations.draft.notYet" })}</Text>
-      )}
-      {mayApprove && (photos.state === "failed" || naming.again !== null) && (
+      {mayApprove && !isShown && <Text>{intl.formatMessage({ id: waitsFor })}</Text>}
+      {mayApprove && (photos.state === "failed" || naming.again !== null || !draft.playable) && (
         <PillButton
           label={intl.formatMessage({ id: "common.tryAgain" })}
           onPress={() => {
             photos.again();
             naming.again?.();
+            if (!draft.playable) again();
           }}
         />
       )}
@@ -467,7 +476,7 @@ function StoryShown({
   const caption = intl.formatMessage({ id: "collaborations.draft.title" });
   return (
     <>
-      <View style={{ height: PREVIEW_HEIGHT }}>
+      <View style={{ height: content.kind === "video" ? VIDEO_HEIGHT : PREVIEW_HEIGHT }}>
         <StoryFrame
           {...{ content, caption }}
           label={caption}

@@ -16,7 +16,7 @@ import { storesFor, useSnapshot } from "../state/accountStores";
 import { ARCHIVE_MAX_BYTES, type KeptStory, type StoryArchive } from "../state/storyArchive";
 import { AskedStep } from "./AskedStep";
 import { localPicture } from "./localPicture";
-import { PREVIEW_HEIGHT, StoryFrame } from "./StoryFrame";
+import { PREVIEW_HEIGHT, StoryFrame, VIDEO_HEIGHT } from "./StoryFrame";
 
 /** How many stories the page shows at first, and how many more each press adds. */
 const PAGE = 10;
@@ -146,8 +146,6 @@ export function KeptStoriesScreen({ api }: { api: AccountApi }) {
 }
 
 const VIDEO = "video/mp4";
-/** The height of the frame of a video, which leaves its slider room between the other controls. */
-const VIDEO_HEIGHT = 560;
 
 /** A kept story as the frame shows it. Its video is read once somebody plays it. */
 function contentOf({ id, text, photo, video }: KeptStory, archive: StoryArchive): StoryContent {

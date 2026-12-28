@@ -21,6 +21,8 @@ const web = Platform.OS === "web";
  * type, as the screenshots of the browser suite show.
  */
 export const PREVIEW_HEIGHT = 360;
+/** The height of the frame of a video, which leaves its slider room between the other controls. */
+export const VIDEO_HEIGHT = 560;
 
 /**
  * One story in the 9:16 frame. A text story shows its caption and its

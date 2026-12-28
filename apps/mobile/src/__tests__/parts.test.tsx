@@ -14,9 +14,14 @@ import { DraftScreen } from "../collaborations/DraftScreen";
 import { PartDraftScreen } from "../collaborations/PartDraftScreen";
 import { PartsScreen } from "../collaborations/PartsScreen";
 import { partKey } from "../collaborations/parts";
+import type { PostRecording } from "../player/read";
 import { storesFor } from "../state/accountStores";
 import { memoryApi, OWN, photo, profileOf, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
+
+jest.mock("../player/RecordingPlayer", () => ({ PLAYS: true, RecordingPlayer: () => null }));
+/** The player of the web; a phone build has none, and says so in `PLAYS`. */
+const player = jest.requireMock<{ PLAYS: boolean }>("../player/RecordingPlayer");
 
 const en = MESSAGES.en;
 const MIRA = "b".repeat(32);
@@ -410,7 +415,7 @@ it("opens no form for a part whose draft waits", async () => {
   expect(memory.requests).toContain(PARTS);
 });
 
-const shows: DraftRead = {
+const shows: Extract<DraftRead, { kind: "text" }> = {
   id: "draft-1",
   kind: "text",
   author: MIRA,
@@ -419,6 +424,7 @@ const shows: DraftRead = {
   paidPartnership: true,
   publishedAt: 1_800_000_000,
   envelope: "signed",
+  playable: true,
 };
 const DRAFT = `/collaborations/requests/${REQUEST}/drafts/draft-1`;
 const hers = part("The way home.", { by: "first" });
@@ -477,7 +483,7 @@ it("offers the approval once every photo of a set is there, also one nobody turn
   const images = new Map([["c", { kind: "failed", failure: "unreachable" } as const]]);
   const memory = hub([[hers, [waiting]]], { drafts: [{ ...shows, parts: photos }], images });
   await openDraft(memory);
-  expect(await screen.findByText(en["collaborations.draft.notYet"])).toBeOnTheScreen();
+  expect(await screen.findByText(en["collaborations.draft.notLoaded"])).toBeOnTheScreen();
   expect(
     screen.getByRole("button", { name: en["collaborations.draft.askChanges"] }),
   ).toBeOnTheScreen();
@@ -488,21 +494,58 @@ it("offers the approval once every photo of a set is there, also one nobody turn
   expect(
     await screen.findByRole("button", { name: en["collaborations.draft.approve"] }),
   ).toBeOnTheScreen();
-  expect(screen.queryByText(en["collaborations.draft.notYet"])).toBeNull();
+  expect(screen.queryByText(en["collaborations.draft.notLoaded"])).toBeNull();
+});
+
+const recording: PostRecording = {
+  ...{ medium: "video", original: "film", title: "", altText: "Rain.", ratio: 9 / 16, seconds: 9 },
+  ...{ picture: photo("poster", 9 / 16, "Rain."), removed: false, open: "memory:film" },
+};
+
+it("approves a video or a sound once its picture is there and this device checked what plays it", async () => {
+  const approve = { name: en["collaborations.draft.approve"] };
+  const sound = { ...recording, medium: "sound", picture: null } as const;
+  const song = { ...shows, parts: [{ kind: "recording", recording: sound }] } as const;
+  const memory = hub([[hers, [waiting]]], { drafts: [song] });
+  memory.queue("readDraft", { ok: true, value: { ...song, playable: false } });
+  const { unmount } = await openDraft(memory);
+  expect(await screen.findByText(en["collaborations.draft.notPlayed"])).toBeOnTheScreen();
+  expect(screen.queryByRole("button", approve)).toBeNull();
+  // The days run on, and what should change can still be said.
+  expect(screen.getByTestId("part-state")).toHaveTextContent(/it counts as approved/);
+  expect(
+    screen.getByRole("button", { name: en["collaborations.draft.askChanges"] }),
+  ).toBeOnTheScreen();
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByRole("button", approve)).toBeOnTheScreen();
+  await unmount();
+
+  const images = new Map([["poster", { kind: "failed", failure: "unreachable" } as const]]);
+  const film = { ...shows, parts: [{ kind: "recording", recording }] } as const;
+  await openDraft(hub([[hers, [waiting]]], { drafts: [film], images }));
+  expect(await screen.findByText(en["collaborations.draft.notLoaded"])).toBeOnTheScreen();
+  expect(screen.queryByRole("button", approve)).toBeNull();
+  images.clear();
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByRole("button", approve)).toBeOnTheScreen();
 });
 
 it("offers no approval of what it cannot show, and no more rounds than agreed", async () => {
-  await openDraft(
-    hub([[hers, [waiting]]], {
-      rounds: 0,
-      drafts: [{ ...shows, parts: [...shows.parts, { kind: "unsupported" }] }],
-    }),
-  );
+  const drafts = [{ ...shows, parts: [...shows.parts, { kind: "unsupported" } as const] }];
+  const { unmount } = await openDraft(hub([[hers, [waiting]]], { rounds: 0, drafts }));
   expect(await screen.findByText(en["collaborations.draft.notWhole"])).toBeOnTheScreen();
   expect(screen.getByText(en["collaborations.draft.notShown"])).toBeOnTheScreen();
   expect(screen.getByText(en["collaborations.error.noRounds"])).toBeOnTheScreen();
   for (const name of ["approve", "askChanges"] as const)
     expect(screen.queryByRole("button", { name: en[`collaborations.draft.${name}`] })).toBeNull();
+  await unmount();
+  // A phone build has no player.
+  player.PLAYS = false;
+  await openDraft(
+    hub([[hers, [waiting]]], { drafts: [{ ...shows, parts: [{ kind: "recording", recording }] }] }),
+  );
+  expect(await screen.findByText(en["collaborations.draft.notWhole"])).toBeOnTheScreen();
+  player.PLAYS = true;
 });
 
 it("shows nothing of a draft that does not verify", async () => {
@@ -535,6 +578,7 @@ it("publishes the approved draft as it was signed, and only the newest", async (
 const tells = (author: string, mentioned: string | null): DraftRead => ({
   id: "draft-1",
   kind: "story",
+  playable: true,
   content: { kind: "text", text: "At the door." },
   shows: {
     storyIdText: "draft-1",
@@ -604,7 +648,8 @@ it.each(["photo", "name"])(
     await waitFor(() =>
       expect(screen.getAllByRole("button", again)).toHaveLength(missing === "photo" ? 2 : 1),
     );
-    expect(screen.getByText(en["collaborations.draft.notYet"])).toBeOnTheScreen();
+    const waits = missing === "photo" ? "notLoaded" : "notNamed";
+    expect(screen.getByText(en[`collaborations.draft.${waits}`])).toBeOnTheScreen();
     expect(screen.queryAllByText(en["collaborations.draft.nameMissing"])).toHaveLength(
       missing === "name" ? 1 : 0,
     );

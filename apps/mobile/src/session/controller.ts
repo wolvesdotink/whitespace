@@ -76,7 +76,7 @@ import {
   type DraftToRead,
   type OwnCollaborationsApi,
 } from "../collaborations/api";
-import { problemOfMediaStory, problemOfRetry } from "../compose/refusals";
+import { problemOfApproved, problemOfMediaStory, problemOfRetry } from "../compose/refusals";
 import { type Device, type DeviceList, deviceOf, type Replacements } from "../devices/devices";
 import { answerOf, type ReplacementApi } from "../devices/replacement";
 import {
@@ -2927,19 +2927,22 @@ export class SessionController {
       } catch {
         return failed("altered");
       }
-      const locations = derived.locations.map((location) => location.provider_id);
-      const read = {
-        crypto,
-        addresses: lookupOf(viewer),
-        way: { ...way, gate: gateOf(way.gate) },
-        relay: (id: string) => relayOf({ id: postId, inProject: asMember }, id),
-        playback: { objects, locations },
-      };
-      return readRecording(env.core, read, signal, env.core.peaksOf(derived.peaks));
+      const shownBy = { id: postId, inProject: asMember };
+      return mediaOf(viewer).start(shownBy, { ...derived, objects }, signal, way);
     };
     const mediaOf = (viewer: ViewerState): PostMedia => ({
       addresses: lookupOf(viewer),
       open: openRecording,
+      start: (shownBy, { objects, locations, peaks }, signal, way) => {
+        const read = {
+          crypto,
+          addresses: lookupOf(viewer),
+          way: { ...way, gate: gateOf(way.gate) },
+          relay: (id: string) => relayOf(shownBy, id),
+          playback: { objects, locations: locations.map((location) => location.provider_id) },
+        };
+        return readRecording(env.core, read, signal, env.core.peaksOf(peaks));
+      },
     });
     /**
      * A value of this device that a session which ended no longer writes,
@@ -3143,15 +3146,10 @@ export class SessionController {
           }
         },
         readDraft: (draft, organisation) =>
-          this.#readDraft(
-            env,
-            crypto,
-            hub,
-            { ...draft, account, organisation },
-            live,
-            stored,
-            mediaOf,
-          ),
+          this.#readDraft({
+            ...{ env, crypto, hub, live, stored, mediaOf },
+            draft: { ...draft, account, organisation },
+          }),
         publishStory: async (approved, organisation) => {
           const session = this.#session;
           if (!live() || session === undefined || session.accountText !== account) {
@@ -3166,7 +3164,8 @@ export class SessionController {
                 return { ok: true, value: null };
               case "refused": {
                 const { code } = answer.refusal;
-                return { ok: false, problem: problemOfMediaStory(code, false, "photo") };
+                const medium = approved.content.kind === "video" ? "video" : "photo";
+                return { ok: false, problem: problemOfApproved(code, medium) };
               }
               case "retry":
                 return { ok: false, problem: problemOfRetry(answer.reason) };
@@ -4697,113 +4696,175 @@ export class SessionController {
 
   /**
    * Reads the draft `draft` that `author` submitted, with the viewer state of
-   * other accounts, as the terms are read. What no relay and no provider may
-   * show, and what this version cannot play yet, stands as `unsupported`.
+   * other accounts, as the terms are read, and verifies what plays its videos
+   * and sounds. `null` if the draft does not verify.
    */
-  async #readDraft(
-    env: Available,
-    crypto: WhitespaceCrypto,
-    hub: ApiClient,
+  async #openDraft(
     {
-      account,
-      request,
-      draft,
-      author,
-      organisation,
-    }: DraftToRead & { readonly account: string; readonly organisation: string | null },
-    live: () => boolean,
-    stored: () => Promise<boolean>,
-    mediaOf: (viewer: ViewerState) => PostMedia,
-  ): Promise<Outcome<DraftRead>> {
+      env,
+      crypto,
+      hub,
+      draft: { account, request, draft, author, organisation },
+      live,
+      stored,
+    }: DraftReading,
+    signal?: AbortSignal,
+  ) {
     const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
     const { core } = env;
     if (!live()) return unexpected;
-    try {
-      const viewer =
-        this.#othersPins ?? (await this.#newOthersPins(env, crypto, hub, account, live, stored));
-      if (viewer === null) return unexpected;
-      const answer = await hub.get("/collaborations/requests/{id}/drafts/{draft}", {
-        path: { id: request, draft },
-        query: organisation === null ? {} : { organisation },
-      });
-      if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "collaboration") };
-      const { post, story, mention, manifest, manifest_received_at: at, delisted } = answer.data;
-      const { directory, submitted_at } = answer.data;
-      const unverified = { ok: true, value: { id: draft, kind: "unverified" } } as const;
-      const envelope = post ?? story;
-      if (envelope == null) return unverified;
-      addCertificates(core, viewer, { directory });
-      if (author !== account) await core.pinAccounts(hub, viewer, [author], undefined);
-      if (!live() || this.#othersPins !== viewer) return unexpected;
-      const verified = await core.checkWithPins(hub, viewer, undefined, (failed) => {
-        try {
-          const signed = core.fromBase64(envelope);
-          const requested = core.fromHex(draft);
-          const given = {
-            ...(manifest != null &&
-              at != null && {
-                manifest: { envelope: core.fromBase64(manifest), receivedAt: core.unixSeconds(at) },
-              }),
-            standings: directory.key_standings.map((one) => core.fromBase64(one)),
-            account: core.fromHex(author),
-            receivedAt: core.unixSeconds(submitted_at),
-          };
-          return post != null
-            ? viewer.verifyDraft({ ...given, post: signed, requestedPost: requested })
-            : viewer.verifyStoryDraft({
+    const viewer =
+      this.#othersPins ?? (await this.#newOthersPins(env, crypto, hub, account, live, stored));
+    if (viewer === null) return unexpected;
+    const answer = await hub.get("/collaborations/requests/{id}/drafts/{draft}", {
+      path: { id: request, draft },
+      query: organisation === null ? {} : { organisation },
+      ...(signal !== undefined && { signal }),
+    });
+    if (!answer.ok)
+      return { ok: false, problem: problemOf(answer.error, "collaboration") } as const;
+    const { post, story, mention, manifest, manifest_received_at: at } = answer.data;
+    const { directory, submitted_at, delisted, derivations } = answer.data;
+    const unverified = { ok: true, value: null } as const;
+    const envelope = post ?? story;
+    if (envelope == null) return unverified;
+    addCertificates(core, viewer, { directory });
+    if (author !== account) await core.pinAccounts(hub, viewer, [author], undefined);
+    if (!live() || this.#othersPins !== viewer) return unexpected;
+    const verified = await core.checkWithPins(hub, viewer, undefined, (failed) => {
+      try {
+        const signed = core.fromBase64(envelope);
+        const requested = core.fromHex(draft);
+        const media =
+          manifest != null && at != null
+            ? { envelope: core.fromBase64(manifest), receivedAt: core.unixSeconds(at) }
+            : null;
+        const given = {
+          ...(media !== null && { manifest: media }),
+          standings: directory.key_standings.map((one) => core.fromBase64(one)),
+          account: core.fromHex(author),
+          receivedAt: core.unixSeconds(submitted_at),
+        };
+        const input =
+          post != null
+            ? { ...given, post: signed, requestedPost: requested }
+            : {
                 ...{ ...given, story: signed, requestedStory: requested },
                 ...(mention != null && { mention: core.fromBase64(mention) }),
-              });
-        } catch (error: unknown) {
-          failed(author, error);
-          return null;
+              };
+        const shows = "post" in input ? viewer.verifyDraft(input) : viewer.verifyStoryDraft(input);
+        return { input, media, shows };
+      } catch (error: unknown) {
+        failed(author, error);
+        return null;
+      }
+    });
+    if (!live() || this.#othersPins !== viewer) return unexpected;
+    if (verified === null) return unverified;
+    const { input, media, shows } = verified;
+    /** What plays the original of `block`, or why nothing does. */
+    const playsOf = ({ recordingOriginal: original, imageOriginal: picture }: PostBlock) => {
+      const derived = derivations.find(({ source }) => source === original);
+      const isGone = [original, picture].some((one) => one !== null && delisted.includes(one));
+      if (isGone || (derived?.delisted.length ?? 0) > 0) return "removed";
+      if (original === null || derived === undefined || media === null) return "unreachable";
+      try {
+        const signed = core.fromBase64(derived.derivation);
+        const objects = viewer.verifyDraftDerivation(
+          { ...input, manifest: media },
+          original,
+          signed,
+        );
+        return { ...derived, objects };
+      } catch {
+        return "altered";
+      }
+    };
+    const id = media && crypto.contentIdText(media.envelope);
+    return {
+      ok: true,
+      value: { viewer, shows, envelope, delisted, manifest: id, playsOf },
+    } as const;
+  }
+
+  /**
+   * What the draft shows. What no relay and no provider may show stands as
+   * `unsupported`.
+   */
+  async #readDraft(reading: DraftReading): Promise<Outcome<DraftRead>> {
+    const { env, mediaOf } = reading;
+    const { core } = env;
+    const { draft } = reading.draft;
+    try {
+      const opened = await this.#openDraft(reading);
+      if (!opened.ok) return opened;
+      if (opened.value === null) return { ok: true, value: { id: draft, kind: "unverified" } };
+      const { viewer, shows, envelope, delisted, manifest, playsOf } = opened.value;
+      const { addresses } = mediaOf(viewer);
+      /** Reads the draft again for a person who presses play, as a post is read again. */
+      const open: PostMedia["open"] = async (_, original, signal, way) => {
+        const failed = (failure: RecordingFailure) => ({ kind: "failed", failure }) as const;
+        const again = await this.#openDraft(reading, signal);
+        if (!again.ok)
+          return failed(again.problem.kind === "collaboration" ? "removed" : "unreachable");
+        const now = again.value;
+        const block =
+          now && recordingsOf(now.shows).find((one) => one.recordingOriginal === original);
+        if (!now || !block) return failed("altered");
+        const plays = now.playsOf(block);
+        if (typeof plays === "string") return failed(plays);
+        return mediaOf(now.viewer).start({ id: draft, inProject: true }, plays, signal, way);
+      };
+      const plays = new Map(
+        recordingsOf(shows).map((block) => [block.recordingOriginal, playsOf(block)]),
+      );
+      const playable = [...plays.values()].every((one) => typeof one !== "string");
+      if ("storyIdText" in shows) {
+        const { content, words, accountText: account } = shows;
+        const kept = { addresses, shownBy: { id: draft, inProject: true } };
+        let shown: StoryContent | null = null;
+        if (content.kind === "video") {
+          if (plays.get(content.recordingOriginal) !== "removed") {
+            const picture = core.pictureOf(content);
+            const recording = recordingOf(content, picture, () => [], delisted, kept, {
+              account,
+              read: (signal, way) => open(draft, content.recordingOriginal ?? "", signal, way),
+            });
+            shown = videoStory(words, content, manifest, recording);
+          }
+        } else if (content.kind === "text" || !delisted.includes(content.imageOriginal)) {
+          shown = stillStory(shows, content, null, kept);
         }
-      });
-      if (!live() || this.#othersPins !== viewer) return unexpected;
-      if (verified === null) return unverified;
-      if ("storyIdText" in verified) {
-        const { content } = verified;
-        const shownBy = { id: verified.storyIdText, inProject: true };
-        const kept = { addresses: mediaOf(viewer).addresses, shownBy };
-        const isShown =
-          content.kind === "text" ||
-          (content.kind === "image" && !delisted.includes(content.imageOriginal));
         return {
           ok: true,
-          value: {
-            id: draft,
-            kind: "story",
-            // The hub makes nothing to play of a draft.
-            content: isShown ? stillStory(verified, content, null, kept) : null,
-            shows: verified,
-          },
+          value: { id: draft, kind: "story", content: shown, shows, playable },
         };
       }
-      const parts = partsOf(core, verified, { display_hints: [], delisted }, () => [], {
-        ...mediaOf(viewer),
+      const parts = partsOf(core, shows, { display_hints: [], delisted }, () => [], {
+        ...{ ...mediaOf(viewer), open },
         inProject: true,
       }).map((part): PostPart => {
-        // The hub makes nothing to play of a draft.
         const hidden =
-          part.kind === "recording" ||
+          (part.kind === "recording" && plays.get(part.recording.original) === "removed") ||
           (part.kind === "image" && delisted.includes(part.image.original));
         return hidden ? { kind: "unsupported" } : part;
       });
       return {
         ok: true,
         value: {
-          id: verified.postIdText,
+          id: shows.postIdText,
           kind: "text",
-          author: verified.accountText,
+          author: shows.accountText,
           parts,
-          language: verified.language,
-          paidPartnership: verified.paidPartnership,
-          publishedAt: verified.publishedAt,
+          language: shows.language,
+          paidPartnership: shows.paidPartnership,
+          publishedAt: shows.publishedAt,
           envelope,
+          playable,
         },
       };
     } catch {
-      return unexpected;
+      return { ok: false, problem: { kind: "unexpected" } };
     }
   }
 
@@ -4991,12 +5052,8 @@ export class SessionController {
                 },
               },
             );
-            const { durationMs, width, height } = content;
-            if (shown.manifest === null || durationMs === null || width === null || height === null)
-              throw new Error("a video without its fields");
-            const manifest = crypto.contentIdText(shown.manifest);
-            const signed = { manifest, durationMillis: durationMs, width, height };
-            storyContent = { kind: "video", recording, words, signed };
+            const manifest = shown.manifest && crypto.contentIdText(shown.manifest);
+            storyContent = videoStory(words, content, manifest, recording);
           } else {
             storyContent = stillStory(shown.story, content, hints, kept);
           }
@@ -5504,7 +5561,33 @@ type PostMedia = {
     signal: AbortSignal,
     way: RecordingWay,
   ) => Promise<RecordingRead>;
+  /** Reads what to play of a derivation with the `objects` that verified. */
+  readonly start: (
+    shownBy: ShownBy,
+    derived: Pick<Derivation, "locations" | "peaks"> & {
+      readonly objects: ReturnType<ViewerState["verifyDerivation"]>;
+    },
+    signal: AbortSignal,
+    way: RecordingWay,
+  ) => Promise<RecordingRead>;
 };
+
+/** What it takes to read a draft of a part. */
+type DraftReading = {
+  readonly env: Available;
+  readonly crypto: WhitespaceCrypto;
+  readonly hub: ApiClient;
+  readonly draft: DraftToRead & {
+    readonly account: string;
+    readonly organisation: string | null;
+  };
+  readonly live: () => boolean;
+  readonly stored: () => Promise<boolean>;
+  readonly mediaOf: (viewer: ViewerState) => PostMedia;
+};
+
+/** What the hub derived from a video or a sound, as it serves it. */
+type Derivation = components["schemas"]["DerivationView"];
 
 /** What shows a photo, a video or a sound, by whose rules the hub's relay gives it out. */
 type ShownBy = NonNullable<PostImage["shownBy"]>;
@@ -5691,6 +5774,25 @@ function versionsIn(
   } catch {
     return () => [];
   }
+}
+
+/** What a story with a video shows, whose manifest has the id `manifest`. */
+function videoStory(
+  words: VerifiedStory["words"],
+  { durationMs, width, height }: PostBlock,
+  manifest: string | null,
+  recording: PostRecording,
+): StoryContent {
+  if (manifest === null || durationMs === null || width === null || height === null)
+    throw new Error("a video without its fields");
+  const signed = { manifest, durationMillis: durationMs, width, height };
+  return { kind: "video", recording, words, signed };
+}
+
+/** The videos and sounds of a draft that verified. */
+function recordingsOf(shows: VerifiedPost | VerifiedStory): readonly PostBlock[] {
+  if ("storyIdText" in shows) return shows.content.kind === "video" ? [shows.content] : [];
+  return shows.blocks.filter(({ kind }) => kind === "video" || kind === "audio");
 }
 
 /** What a story shows that does not play, with the hub's hints for its picture. */

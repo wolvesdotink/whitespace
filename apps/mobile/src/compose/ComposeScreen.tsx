@@ -647,8 +647,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
     publishing.kind === "sending" ? publishing : { progress: null, upload: null };
   const held = heldMessage(publishing, state.pending, part !== undefined);
   const kit = api.photos;
-  // Nobody can play the recording of a draft yet, so nobody could approve it.
-  const recordingKit = part === undefined ? api.recordings : undefined;
+  const recordingKit = api.recordings;
 
   // What is happening now, said where the person looks when it matters:
   // right above the buttons that act on it, which stay in view. It takes

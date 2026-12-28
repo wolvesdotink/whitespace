@@ -180,6 +180,82 @@ it("gives a photo the smaller versions the hub signed, and none for an answer th
   expect(widths).toEqual([[240, 120], []]);
 });
 
+it("plays a draft of a part after another read of it, and says of a draft whether it could check that", async () => {
+  const stored = new Map(
+    recordings.objects.map((hex) => [crypto.contentIdText(core.fromHex(hex)), core.fromHex(hex)]),
+  );
+  const { hub, api } = await signedIn(OTHER, {
+    downloadImage: async ({ image }) => {
+      const bytes = stored.get(image.original);
+      if (bytes === undefined) throw new Error(`nothing stored for ${image.original}`);
+      return { ok: true, bytes, mediaType: null, provider: PROVIDER_ID };
+    },
+  });
+  const { post, derivations } = recordings;
+  const b64 = (hex: string) => core.toBase64Url(core.fromHex(hex));
+  const { hub_key_certificates } = signedPage().directory;
+  const page = await (async () => {
+    const view = { post: b64(post.post), post_id: post.post_id, publication: b64(post.record) };
+    const shown = { ...view, manifest: b64(post.manifest), display_hints: [], delisted: [] };
+    const directory = { hub_key_certificates, key_standings: [b64(post.standing)] };
+    hub.pages.set(AUTHOR, { ...signedPage(), posts: [shown], directory });
+    return api.readPostsOf(AUTHOR, null);
+  })();
+  const [published] = page.ok ? page.value.posts : [];
+  const originals = (published?.kind === "text" ? published.parts : []).flatMap((part) =>
+    part.kind === "recording" ? [part.recording] : [],
+  );
+  const poster = originals[0]?.picture;
+  const id = "1f".repeat(16);
+  /** What the hub answers next, with the derivation of the first video as `first`. */
+  const answer = (first: string | undefined = derivations[0], delisted: readonly string[] = []) =>
+    hub.queue("GET /collaborations/requests/{account}/drafts/{post_id}", {
+      status: 200,
+      body: {
+        ...{ post: b64(post.post), story: null, mention: null, submitted_at: SIGNED_AT },
+        ...{ manifest: b64(post.manifest), manifest_received_at: SIGNED_AT, delisted },
+        derivations: [first, derivations[1], derivations[2]].map((derivation, at) => ({
+          source: originals[at]?.original,
+          derivation: b64(derivation ?? ""),
+          ...{ locations: [], delisted: [], lost: [] },
+        })),
+        directory: { hub_key_certificates, key_standings: [b64(post.standing)] },
+      },
+    });
+  const reads = { request: id, draft: post.post_id, author: AUTHOR };
+  const read = async () => {
+    const draft = await api.collaborations.of(null).readDraft(reads);
+    if (!draft.ok || draft.value.kind !== "text") throw new Error("the draft does not verify");
+    return draft.value;
+  };
+  answer();
+  const draft = await read();
+  expect(draft.playable).toBe(true);
+  const video = draft.parts.find((part) => part.kind === "recording")?.recording;
+  const open = video?.open;
+  if (typeof open !== "object" || !("read" in open)) throw new Error("nothing opens the video");
+  const way = { gate: open, isRelayed: () => false, relayIsOff: () => {}, notRelayed: () => {} };
+  const play = () => open.read(new AbortController().signal, way as never);
+  answer();
+  expect(await play()).toMatchObject({ kind: "ready" });
+  hub.queue(
+    "GET /collaborations/requests/{account}/drafts/{post_id}",
+    problem(404, "draft_not_found"),
+  );
+  expect(await play()).toEqual({ kind: "failed", failure: "removed" });
+  // What the hub signed for another original of the draft.
+  answer(derivations[1]);
+  expect(await play()).toEqual({ kind: "failed", failure: "altered" });
+
+  answer(derivations[1]);
+  const unchecked = await read();
+  expect(unchecked.playable).toBe(false);
+  expect(unchecked.parts.map(({ kind }) => kind)).toEqual(draft.parts.map(({ kind }) => kind));
+  if (poster === null || typeof poster !== "object") throw new Error("the video has no poster");
+  answer(derivations[0], [poster.original]);
+  expect((await read()).parts[0]).toEqual({ kind: "unsupported" });
+});
+
 it("reads the picture of a page unsigned, one that only members see signed, and none that the hub refuses", async () => {
   const { hub, api } = await signedIn(OTHER);
   const id = `01${"ab".repeat(32)}`;
