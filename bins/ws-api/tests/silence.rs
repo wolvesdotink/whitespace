@@ -378,7 +378,11 @@ impl Hub {
                 }
                 for (who, by, target) in asked {
                     let pass = &passes[usize::from(who == "reporter")];
-                    let answer = self.read(by, &target, pass).await;
+                    let mut answer = self.read(by, &target, pass).await;
+                    if path == "/identity/reading-pass" {
+                        // Everybody gets the same one, and a new one each full hour.
+                        answer.truncate("200".len());
+                    }
                     answers.insert((path.clone(), format!("{who} {target}")), answer);
                 }
             }
