@@ -3757,6 +3757,28 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * The account whose device added this one, as
+ * `ws_mls::Messenger::added_by` says it.
+ */
+    addedBy(conversation: string): string | undefined /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_added_by(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Takes the hub's answer to the [`request`](Self::request): the code of
  * its refusal, or `None`.
  */
@@ -4592,8 +4614,10 @@ private constructor(pointer: UniffiHandle) {
  * The payload of the index of a backup, for
  * [`Session::seal_backup`](crate::Session::seal_backup): JSON with the
  * `account`, `written_at`, `conversations` and `parts`. A conversation is
- * its `id` and either the account it is `with` or a `group` with a `name`
- * and the `others`. A part is a `content_id`, a `key` and a `size`.
+ * its `id`, either the account it is `with` or a `group` with a `name` and
+ * the `others`, and the group that it `replaces` if the device shows both
+ * as one. A group can have a `founder` and a `thread`. A part is a
+ * `content_id`, a `key` and a `size`.
  *
  * # Errors
  *
@@ -7796,6 +7820,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_accounts() !== 14349) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_accounts");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_added_by() !== 63535) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_added_by");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_answered() !== 1104) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_answered");
     }
@@ -7901,7 +7928,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_unseal() !== 41762) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_unseal");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_write_index() !== 25948) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_write_index() !== 4563) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_write_index");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_objectcheck_new() !== 1239) {

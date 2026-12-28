@@ -40,11 +40,11 @@ A message whose answer was lost is encrypted again, so the hub cannot tell it fr
 | `too_many_devices` | 409 | Ten other devices of the account hold packages |
 | `account_deleted` | 410 | The hub deleted the caller's account |
 | `invalid_key_package` | 422 | A package failed a check. The detail says which package and why, and `pointer` names the entry, such as `/key_packages/3`. Also when the device key was revoked while the request ran; then there is no `pointer` |
-| `not_reachable` | 403 | A block lies between two accounts that the commit would bring together, or between the two of the direct chat that a message is for, or the hub knows no such account, or deleted or closed it. The detail names the account and not why |
+| `not_reachable` | 403 | A block lies between two accounts that the commit would bring together, or between the two of the direct chat that a message is for, or the hub knows no such account, or deleted or closed it. `accounts` names every account that this holds of, but one alone for a block, and nothing says why |
 | `welcome_not_found` | 404 | No welcome with this number waits in the queue: the device acknowledged it, or a later commit overtook it. The device reads its queue again |
 | `direct_chat_full` | 409 | The commit brings a third account into a group created with two |
 | `not_founder` | 403 | The commit adds an account to a group, or removes a device that could stay, and the caller is not the account that created the group |
-| `account_left` | 409 | The commit brings back an account that left. The detail names it |
+| `account_left` | 409 | The commit brings back an account that left. `accounts` names every such account |
 | `thread_exists` | 409 | The creation names a request whose thread has a group. The device waits for its welcome |
 | `already_replaced` | 409 | Another group replaces the same one and leaves out the same account, or nobody like this one. The device waits for its welcome |
 | `thread_closed` | 403 | A message in the thread of a collaboration, or the creation of one, while its people cannot write to each other. It names no reason |

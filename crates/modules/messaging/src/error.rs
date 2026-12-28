@@ -2,9 +2,9 @@
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use ws_core::{Problem, RateLimited, Suspended};
+use ws_core::{Problem, RateLimited, Suspended, hex};
 use ws_mls::HubError;
-use ws_protocol::Error as Invalid;
+use ws_protocol::{AccountId, Error as Invalid};
 
 /// The codes the messaging module gives itself. A refusal of `ws-mls` carries
 /// its own, [`HubError::code`].
@@ -89,6 +89,8 @@ impl Code {
 pub enum Failure {
     /// A refusal with a code and a human sentence.
     Refuse(Code, String),
+    /// A refusal because of these accounts, of each of which the sentence holds.
+    About(Code, Vec<AccountId>, &'static str),
     /// The caller's account is suspended.
     Suspended(Suspended),
     /// The caller fetched too many key packages of the account today.
@@ -115,6 +117,7 @@ impl Failure {
             Self::Database(err) => ws_core::loggable_database_error(err).to_string(),
             Self::Internal(what) => (*what).to_owned(),
             Self::Refuse(..)
+            | Self::About(..)
             | Self::Suspended(_)
             | Self::Limited(_)
             | Self::Entry(..)
@@ -198,6 +201,14 @@ impl IntoResponse for Failure {
                 .with_code(code.as_str())
                 .with_detail(detail)
                 .into_response(),
+            Self::About(code, accounts, detail) => {
+                let accounts = accounts.iter().map(|one| hex(one.as_bytes()));
+                Problem::new(code.status())
+                    .with_code(code.as_str())
+                    .with_detail(detail)
+                    .with_accounts(accounts.collect())
+                    .into_response()
+            }
             Self::Suspended(suspended) => Problem::from(suspended).into_response(),
             Self::Limited(limited) => limited.into_response(),
             Self::Entry(index, why) => Problem::new(Code::InvalidKeyPackage.status())

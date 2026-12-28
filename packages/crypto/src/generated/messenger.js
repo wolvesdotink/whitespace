@@ -49,6 +49,26 @@ export class Messenger {
         return v2;
     }
     /**
+     * The account whose device added this one, as
+     * `ws_mls::Messenger::added_by` says it.
+     * @param {string} conversation
+     * @returns {string | undefined}
+     */
+    addedBy(conversation) {
+        const ptr0 = passStringToWasm0(conversation, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.messenger_addedBy(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        let v2;
+        if (ret[0] !== 0) {
+            v2 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v2;
+    }
+    /**
      * Takes the hub's answer to the [`request`](Self::request): the code of
      * its refusal, or `None`.
      * @param {string} conversation
@@ -1132,8 +1152,10 @@ export class Messenger {
      * The payload of the index of a backup, for
      * [`Session::seal_backup`](crate::Session::seal_backup): JSON with the
      * `account`, `written_at`, `conversations` and `parts`. A conversation is
-     * its `id` and either the account it is `with` or a `group` with a `name`
-     * and the `others`. A part is a `content_id`, a `key` and a `size`.
+     * its `id`, either the account it is `with` or a `group` with a `name` and
+     * the `others`, and the group that it `replaces` if the device shows both
+     * as one. A group can have a `founder` and a `thread`. A part is a
+     * `content_id`, a `key` and a `size`.
      *
      * # Errors
      *

@@ -7,22 +7,27 @@ import { MESSAGES } from "@whitespace/i18n";
 import { router, Stack } from "expo-router";
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { createIntl } from "react-intl";
+import { ConversationScreen } from "../messages/ConversationScreen";
 import { GroupMembersScreen } from "../messages/GroupMembersScreen";
 import { GroupScreen } from "../messages/GroupScreen";
 import { namesIn } from "../messages/group";
 import { NewGroupScreen } from "../messages/NewGroupScreen";
 import type { AccountApi } from "../session/controller";
+import { storesFor } from "../state/accountStores";
 import { inSentence } from "../testing/fixtures";
 import { memoryApi, OWN, profileOf } from "../testing/memoryApi";
 import { noMessages } from "../testing/noMessages";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
+const intl = createIntl({ locale: "en", messages: en });
 const ADA = "e".repeat(32);
 const BEN = "b".repeat(32);
 const CLEO = "c".repeat(32);
 const GROUP = "7".repeat(64);
 const NOW = 1_800_000_000;
+
+type Messages = Awaited<ReturnType<AccountApi["openMessages"]>>;
 
 const base = { at: null, unread: false, state: "open" } as const;
 const group = (
@@ -41,7 +46,16 @@ async function open(
   path: string,
   conversations: Conversation[],
   lines: MessageLine[] = [],
-  { members = [ADA, BEN], ben = "Ben Example", cleo = "Cleo Example" } = {},
+  {
+    members = [ADA, BEN],
+    ben = "Ben Example",
+    cleo = "Cleo Example",
+    ...more
+  }: Partial<Omit<Messages, "members">> & {
+    members?: string[];
+    ben?: string;
+    cleo?: string;
+  } = {},
 ) {
   const memory = memoryApi({
     profiles: new Map([
@@ -62,8 +76,8 @@ async function open(
   const refused = { ok: false, error: "over", accounts: [] } as const;
   const invite = jest.fn(async (): Promise<GroupResult> => refused);
   const expel = jest.fn(async (): Promise<GroupResult> => refused);
-  const end = jest.fn(async () => {});
-  const messages: Awaited<ReturnType<AccountApi["openMessages"]>> = {
+  const end = jest.fn(async (_id: string, _scope?: "whole" | "group") => {});
+  const messages: Messages = {
     ...noMessages,
     conversations,
     members: () => members,
@@ -72,6 +86,7 @@ async function open(
     expel,
     end,
     lines: async (_, from, to) => lines.slice(from - 1, to),
+    ...more,
   };
   const api: AccountApi = { ...memory.api, openMessages: async () => messages };
   await renderScreens(
@@ -79,12 +94,18 @@ async function open(
     {
       _layout: () => <Stack screenOptions={{ headerShown: false }} />,
       "new-group": () => <NewGroupScreen api={api} />,
+      conversation: () => <ConversationScreen api={api} account={ADA} />,
       "group/[group]": () => <GroupScreen api={api} id={GROUP} />,
       "group-members/[group]": () => <GroupMembersScreen api={api} id={GROUP} />,
     },
     path,
   );
-  return { startGroup, invite, expel, end };
+  /** Tells the pages what changed in `conversations`, in another array as `Messages` does. */
+  const look = () => {
+    Object.assign(messages, { conversations: [...conversations] });
+    return act(() => storesFor(api).conversations.look());
+  };
+  return { startGroup, invite, expel, end, look };
 }
 
 /** What the hub answers to a third request for the same person on one day. */
@@ -280,7 +301,6 @@ it("tells two people apart who go by the same name", async () => {
 });
 
 it("shows the handle of whoever has no name, or one that looks like it holds a handle", () => {
-  const intl = createIntl({ locale: "en", messages: en });
   const named = (account: string, handle: string, name: string) =>
     [account, { kind: "profile", profile: profileOf(account, handle, name) }] as const;
   const people = new Map([named(ADA, "ada", " "), named(BEN, "ben.example", "Cleo （＠cleo）")]);
@@ -327,4 +347,173 @@ it("goes back once for somebody who went back before the hub answered that they 
   await act(async () => router.back());
   await answer(undefined);
   expect(screen).toHavePathname(`/group/${GROUP}`);
+});
+
+const OLD = "6".repeat(64);
+const NEW = "8".repeat(64);
+const instead = (without: string | null): Conversation => ({
+  ...group(ADA, 0, "Choir"),
+  replaces: { id: OLD, without },
+});
+const oldOne = (state: "open" | "behind"): Conversation => ({
+  ...group(ADA, 0, "Choir"),
+  id: OLD,
+  state,
+});
+
+it("goes on in a new group where this device lost its place, or says why not", async () => {
+  const replace = jest.fn(
+    async (): Promise<GroupResult> => ({ ok: true, id: NEW, waiting: false }),
+  );
+  const next = { ...instead(null), id: NEW, replaces: { id: GROUP, without: null } };
+  // One that the hub refused stays with the client, and the old group on its page.
+  const conversations: Conversation[] = [
+    { ...group(ADA, 0, "Choir"), state: "behind" },
+    { ...next, state: "refused" },
+  ];
+  await open(`/group/${GROUP}`, conversations, [], { replace });
+  const go = { name: en["messages.group.goOn"] };
+  const reasons = [
+    ["not_reachable", "messages.group.error.nobody"],
+    ["account_left", "messages.group.error.nobody"],
+    ["already_replaced", "messages.goesOnElsewhere"],
+  ] as const;
+  for (const [error, reason] of reasons) {
+    replace.mockResolvedValueOnce({ ok: false, error, accounts: [ADA] });
+    await fireEvent.press(await screen.findByRole("button", go));
+    expect(await screen.findByTestId("group-failed")).toHaveTextContent(en[reason]);
+    // Two of them say to wait, so nothing beside them says that nobody has to.
+    expect(screen.queryByText(en["messages.group.goOn.about"])).toBeNull();
+  }
+  // Somebody else was first, and theirs asks: nothing goes on yet.
+  conversations[1] = { ...next, state: "asking" };
+  await fireEvent.press(button(go.name));
+  expect(replace).toHaveBeenLastCalledWith(GROUP);
+  expect(screen).toHavePathname(`/group/${NEW}`);
+  expect(screen.getByTestId("announcements")).toHaveTextContent("");
+});
+
+it("says that it goes on in the new group that it started", async () => {
+  const conversations: Conversation[] = [{ ...group(ADA, 0, "Choir"), state: "behind" }];
+  const replace = async (): Promise<GroupResult> => {
+    conversations.push({ ...instead(null), id: NEW, replaces: { id: GROUP, without: null } });
+    return { ok: true, id: NEW, waiting: false };
+  };
+  await open(`/group/${GROUP}`, conversations, [], { replace });
+  await fireEvent.press(await screen.findByRole("button", { name: en["messages.group.goOn"] }));
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["messages.goesOn"]);
+});
+
+it("shows a group and the one that took its place as one, and who is not there", async () => {
+  const conversations = [
+    oldOne("behind"),
+    { ...instead(CLEO), leftOut: NOW } satisfies Conversation,
+  ];
+  await open(`/group/${GROUP}`, conversations, [], {
+    members: [ADA],
+    before: (id) => (id === GROUP ? [OLD] : []),
+    missing: (id) => (id === GROUP ? [BEN] : []),
+  });
+  const [ben, cleo] = ["Ben Example", "Cleo Example"].map(inSentence);
+  const line = await screen.findByTestId("goesOn");
+  expect(line).toHaveTextContent(`${cleo} was left out of the new one.`, { exact: false });
+  expect(line).toHaveTextContent(en["messages.goesOn"], { exact: false });
+  expect(screen.queryByTestId("over")).toBeNull();
+  expect(screen.getByTestId("group-missing")).toHaveTextContent(`Not here yet: ${ben}.`, {
+    exact: false,
+  });
+  expect(screen.getByTestId("group-left-out")).toBeOnTheScreen();
+  expect(screen.getByTestId("message-text")).toBeOnTheScreen();
+});
+
+it("says all it knows of a group that asks, and takes no message before the answer", async () => {
+  const goOn = jest.fn(async () => {});
+  const more = {
+    members: [BEN, CLEO],
+    goOn,
+    question: () => ({ by: BEN, works: true, missing: [ADA], unknown: [CLEO] }),
+  };
+  const asks: Conversation = { ...instead(ADA), state: "asking" };
+  const nobody = { founder: null, name: "Choir", full: false };
+  const { end } = await open(
+    `/group/${GROUP}`,
+    [oldOne("open"), { ...asks, with: null, group: nobody }],
+    [],
+    more,
+  );
+  const [ada, ben, cleo] = ["Ada Example", "Ben Example", "Cleo Example"].map(inSentence);
+  const asking = within(await screen.findByTestId("asking"));
+  for (const fact of [
+    `${ben} brought you in.`,
+    en["messages.asking.works"],
+    `In the earlier one and not here: ${ada}.`,
+    `Whoever started this one left out ${ada}. That alone says nothing about ${ada}.`,
+    `Here and not in the earlier one, as far as this device knows: ${cleo}.`,
+    en["messages.asking.noFounder"],
+  ]) {
+    expect(asking.getByText(fact)).toBeOnTheScreen();
+  }
+  expect(screen.queryByTestId("message-text")).toBeNull();
+
+  await fireEvent.press(button(en["messages.asking.goOn"]));
+  expect(goOn).toHaveBeenCalledWith(GROUP);
+  await fireEvent.press(button(en["messages.asking.decline"]));
+  await fireEvent.press(confirmButton(en["messages.leaveThis"]));
+  expect(end).toHaveBeenLastCalledWith(GROUP, "group");
+});
+
+it("puts the question in the place of the field of a direct chat, and says so", async () => {
+  const chat = { ...base, id: OLD, with: ADA, group: null, lines: 0, at: NOW } as const;
+  const conversations: Conversation[] = [chat];
+  const question = () => ({ by: ADA, works: true, missing: [], unknown: [] });
+  const { look, end } = await open("/conversation", conversations, [], { question });
+  expect(await screen.findByTestId("message-text")).toBeOnTheScreen();
+  const replaces = { id: OLD, without: null };
+  conversations.push({ ...chat, id: NEW, state: "asking", replaces });
+  await look();
+  const asking = within(await screen.findByTestId("asking"));
+  expect(asking.getByText(en["messages.asking.worksDirect"])).toBeOnTheScreen();
+  expect(screen.queryByTestId("message-text")).toBeNull();
+  expect(screen.getByTestId("announcements")).toHaveTextContent(en["messages.asking.about"]);
+
+  // The old one takes nothing any more, so there is nothing to choose between.
+  await fireEvent.press(button(en["messages.end"]));
+  expect(screen.queryByRole("button", { name: en["messages.leaveThis"] })).toBeNull();
+  await fireEvent.press(confirmButton(en["messages.end"]));
+  expect(end).toHaveBeenLastCalledWith(NEW, "whole");
+});
+
+/** Presses "Leave the group" of one with another, and gives the way to press an answer. */
+async function leaves(conversations: Conversation[], more: Parameters<typeof open>[3]) {
+  const { end } = await open(`/group-members/${GROUP}`, conversations, [], more);
+  await fireEvent.press(await screen.findByRole("button", { name: en["messages.group.leave"] }));
+  const say = (id: "messages.leaveBoth" | "messages.leaveWhich" | "messages.leaveTogether") =>
+    intl.formatMessage({ id }, { others: 1, own: true });
+  return { end, say };
+}
+
+it("asks whoever leaves one of two groups that belong together which they mean", async () => {
+  const own = { ...instead(null), with: null, group: { founder: OWN, name: "Choir", full: false } };
+  const together = () => [OLD, GROUP];
+  const { end, say } = await leaves([oldOne("open"), own], { together });
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(say("messages.leaveWhich"));
+  expect(say("messages.leaveWhich")).toContain("Only you can bring people in");
+  await fireEvent.press(confirmButton(say("messages.leaveBoth")));
+  expect(end).toHaveBeenLastCalledWith(GROUP, "whole");
+});
+
+it.each([
+  ["asks to take its place", GROUP, "asking"],
+  ["took the place of the same one", OLD, "open"],
+] as const)("says that a leave takes along another group that %s", async (_, of, state) => {
+  const other = { ...instead(null), id: NEW, state, replaces: { id: of, without: BEN } };
+  const own = { ...instead(null), with: null, group: { founder: OWN, name: "Choir", full: false } };
+  const { end, say } = await leaves([{ ...oldOne("open"), state: "ended" }, own, other], {
+    together: () => [OLD, GROUP, NEW],
+    before: (id) => (id === NEW && of === GROUP ? [] : [OLD]),
+  });
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(say("messages.leaveTogether"));
+  expect(screen.queryByRole("button", { name: en["messages.leaveThis"] })).toBeNull();
+  await fireEvent.press(confirmButton(say("messages.leaveBoth")));
+  expect(end).toHaveBeenLastCalledWith(GROUP, "whole");
 });

@@ -30,6 +30,7 @@ const problemMembers = [
   "pointer",
   "block",
   "objects",
+  "accounts",
   "until",
 ] as const;
 
@@ -121,6 +122,8 @@ export interface ProblemData {
    * a provider reported absent, or null if the problem names none.
    */
   readonly objects: readonly string[] | null;
+  /** The accounts the problem is about, 32 hex digits each, or null if the problem names none. */
+  readonly accounts: readonly string[] | null;
   /** When a suspension ends, in seconds since the Unix epoch, or null if the problem names none. */
   readonly until: number | null;
   /** The members of the problem object that the spec does not declare. */
@@ -145,6 +148,7 @@ export interface ProblemMembers {
   readonly block: number | null;
   readonly objects: readonly string[] | null;
   readonly code: string | null;
+  readonly accounts?: readonly string[] | null;
   readonly until?: number | null;
 }
 
@@ -194,6 +198,7 @@ export class ApiProblem extends ApiErrorBase {
       pointer: members.pointer,
       block: members.block,
       objects: members.objects === null ? null : Object.freeze([...members.objects]),
+      accounts: members.accounts == null ? null : Object.freeze([...members.accounts]),
       until: members.until ?? null,
       extensions: JSON.stringify(extensions),
       headers,
@@ -221,6 +226,7 @@ export class ApiProblem extends ApiErrorBase {
       pointer: stored.pointer,
       block: stored.block,
       objects: stored.objects === null ? null : [...stored.objects],
+      accounts: stored.accounts == null ? null : [...stored.accounts],
       until: stored.until ?? null,
       extensions: JSON.parse(stored.extensions) as Record<string, unknown>,
       headers: new Headers(stored.headers),
@@ -1050,7 +1056,7 @@ function stringsOrNull(value: unknown): readonly string[] | null {
  * RFC 9457 section 3.1 says: a `type` that is not a string becomes
  * `about:blank`, `title`, `detail`, `instance`, `pointer` and `code`
  * become null, and so does a `block` or `until` that is not a whole number
- * from 0 and an `objects` that is not a list of strings.
+ * from 0 and an `objects` or `accounts` that is not a list of strings.
  * The `status` member is not read at all: the HTTP status is the status.
  */
 export function parseProblem(
@@ -1069,6 +1075,7 @@ export function parseProblem(
     pointer: stringOrNull(record.pointer),
     block: indexOrNull(record.block),
     objects: stringsOrNull(record.objects),
+    accounts: stringsOrNull(record.accounts),
     until: indexOrNull(record.until),
     code: stringOrNull(record.code),
   };

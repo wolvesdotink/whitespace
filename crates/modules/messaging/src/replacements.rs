@@ -4,13 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::PgConnection;
-use ws_core::{AppState, Caller, hex};
+use ws_core::{AppState, Caller};
 use ws_mls::HubError;
 use ws_protocol::AccountId;
 
 use crate::error::{Code, Failure};
 use crate::founder::Origin;
-use crate::groups::{self, GroupId, drop_abandoned, not_reachable, thread_closed};
+use crate::groups::{self, GroupId, account_left, drop_abandoned, not_reachable, thread_closed};
 use crate::queues::{self, Of};
 use crate::threads;
 
@@ -123,11 +123,11 @@ pub async fn take_over(
         .ok_or(Failure::Internal("the app has no block check"))?;
     for other in two.iter().filter(|one| **one != own) {
         if people.get(other) == Some(&true) {
-            return Err(left(other));
+            return Err(account_left([*other]));
         }
         // The creation adds a device of theirs, and no closed account has one.
         if blocks.blocked_between(conn, &own, other).await? {
-            return Err(not_reachable(other));
+            return Err(not_reachable([*other]));
         }
     }
     // A thread goes on in one group, so a later one counts there as well.
@@ -147,8 +147,9 @@ pub async fn take_over(
         ));
     }
     // Whoever left is refused with the commit, by what [`Old::hand_over`] keeps.
-    if let Some(stranger) = others.into_iter().find(|account| !belongs(account)) {
-        return Err(not_reachable(stranger));
+    let strangers: Vec<_> = others.into_iter().filter(|one| !belongs(one)).collect();
+    if !strangers.is_empty() {
+        return Err(not_reachable(strangers.into_iter().copied()));
     }
 
     let left_out = match without {
@@ -173,15 +174,6 @@ pub async fn take_over(
         people,
         left_out,
     })
-}
-
-/// The refusal of an account that left the old group.
-fn left(account: &AccountId) -> Failure {
-    let account = hex(account.as_bytes());
-    Failure::refuse(
-        Code::AccountLeft,
-        format!("The account {account} left. It does not come into the replacement."),
-    )
 }
 
 /// Everybody who was in `group` or is one of the `two` of a direct chat, and

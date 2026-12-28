@@ -1,7 +1,8 @@
 // How the pages of the messages ask for new ones, and what they join. What
 // `Messages` itself does is tested in packages/crypto against the hub.
 
-import type { Conversation, Group, MessageLine } from "@whitespace/crypto";
+import { ApiProblem } from "@whitespace/api-client";
+import type { Conversation, Group, GroupResult, MessageLine } from "@whitespace/crypto";
 import { png } from "@whitespace/crypto/test-png";
 import { type Chat, ConversationStore, chatsOf, shownText } from "../messages/store";
 import { manualClock } from "../testing/manualClock";
@@ -89,13 +90,58 @@ it("joins the conversations with one person by time, each in its own order", asy
   });
   await store.look();
   const shown = async (most: number) => {
-    const { lines, ...rest } = await store.read(ADA, most);
+    const { lines, asking: _, ...rest } = await store.read(ADA, most);
     const texts = lines.map((one) => (one.kind === "message" ? one.text : one.kind)).join(" ");
     return { texts, ...rest };
   };
   expect(await shown(50)).toEqual({ texts: "a b d c over e", earlier: false, open: "2" });
   expect(await shown(2)).toEqual({ texts: "over e", earlier: true, open: "2" });
   expect((await store.read(BEN, 50)).open).toBe("3");
+});
+
+it("takes no message for a direct chat that another device replaced, and says that the last ones perhaps did not arrive", async () => {
+  const own = { ...line(10, "Are you there?"), account: "c".repeat(32), state: "sent" } as const;
+  const old = conversation("1", { lines: 1, at: 10 });
+  const next = conversation("2", { state: "asking", lines: 1, at: 20 });
+  const replaces = { id: "1", without: null };
+  const { store, messages } = opened([old, { ...next, replaces }], {
+    1: [own],
+    2: [line(20, "Here I am.")],
+  });
+  const wrote = jest.fn(async () => 1);
+  const start = jest.fn(async () => ({ ok: true, id: "1" }) as const);
+  Object.assign(messages, { send: wrote, start, moved: (id: string) => id === "1" });
+  await store.look();
+  const kinds = async () => (await store.read(ADA, 50)).lines.map(({ kind }) => kind);
+  expect(await store.read(ADA, 50)).toMatchObject({ open: null, asking: "2" });
+  expect(await kinds()).toEqual(["message", "moved", "message"]);
+  // The button of the page leads to the question, and a story says where it is.
+  expect(await store.start(ADA)).toBeNull();
+  expect(await store.answer(ADA, "01", "Nice.")).toEqual({ failed: { kind: "asks" } });
+  expect(start).not.toHaveBeenCalled();
+  expect(wrote).not.toHaveBeenCalled();
+
+  // Also with a conversation of its own beside them.
+  messages.conversations = [conversation("3"), old, { ...next, replaces }];
+  await store.look();
+  expect(await store.read(ADA, 50)).toMatchObject({ open: null, asking: "2" });
+
+  // Whatever became of the new one, and wherever it stands.
+  messages.conversations = [{ ...next, replaces, state: "open" }, old];
+  await store.look();
+  expect((await store.read(ADA, 50)).open).toBe("2");
+  messages.conversations = [old, { ...next, replaces, state: "gone" }];
+  await store.look();
+  expect((await store.read(ADA, 50)).open).toBeNull();
+  expect(await kinds()).toEqual(["message", "moved", "message", "over"]);
+  expect(await store.start(ADA)).toBeNull();
+  expect(start).toHaveBeenCalledWith(ADA);
+  // One that this device lost later goes on, also while the old one still works.
+  const replace = jest.fn(async () => ({ ok: true, id: "4", waiting: false }) as const);
+  Object.assign(messages, { replace });
+  messages.conversations = [old, { ...next, replaces, state: "behind" }];
+  expect(await store.start(ADA)).toBeNull();
+  expect(replace).toHaveBeenCalledWith("2");
 });
 
 it("says who is in a group that the hub has not confirmed yet", async () => {
@@ -196,12 +242,96 @@ it("lists each person and group once, the newest message first, and nobody witho
     inGroup("7", { state: "left" }),
     // It left this one after somebody named it.
     inGroup("8", { state: "left", lines: 1 }),
+    // Somebody started this one in the place of another.
+    inGroup("9", { state: "asking" }),
   ]);
   expect(chats).toEqual<Chat[]>([
     { place: "6", group, at: null, unread: false, live: true },
+    { place: "9", group, at: null, unread: false, live: false, asks: true },
     { place: ADA, group: null, at: 30, unread: true, live: true },
     { place: "5", group, at: 25, unread: false, live: true },
     { place: BEN, group: null, at: 20, unread: false, live: true },
     { place: "8", group, at: null, unread: false, live: false },
   ]);
+});
+
+it("shows a group with the one that took its place on one page, and keeps what somebody began to write", async () => {
+  const group: Group = { founder: BEN, name: "Choir", full: false };
+  const old = { ...conversation("1", { lines: 1, at: 10 }), with: null, group } as const;
+  const { store, messages, advance } = opened([old], {
+    "1": [line(10, "Before.")],
+    "2": [line(20, "After.")],
+  });
+  store.watch(null);
+  await advance(0);
+  store.write("1", "I began");
+  const next = { ...old, id: "2", at: 20, unread: true, replaces: { id: "1", without: BEN } };
+  messages.conversations = [{ ...old, state: "ended" }, next];
+  messages.before = (id: string) => (id === "2" ? ["1"] : []);
+  await store.look();
+
+  expect(store.goesOnIn("1")).toBe("2");
+  const { lines, open } = await store.read("2", 50);
+  expect(lines).toMatchObject([
+    { text: "Before.", conversation: "1", number: 1 },
+    { kind: "goesOn", without: BEN },
+    { text: "After.", conversation: "2", number: 1 },
+  ]);
+  expect(open).toBe("2");
+  expect(store.draftOf("2")).toBe("I began");
+  const { conversations } = store.getSnapshot();
+  expect(chatsOf(conversations, store.placeOf)).toMatchObject([{ place: "2", at: 20 }]);
+
+  // This device lost no place in one that it has from a backup.
+  messages.conversations = [
+    { ...old, state: "ended" },
+    { ...next, restoredAsNext: true },
+  ];
+  await store.look();
+  const [, between] = (await store.read("2", 50)).lines;
+  expect(between).toMatchObject({ kind: "goesOn", restored: true });
+  // Nobody wrote in the new one yet, and the page still says why it takes nothing.
+  const before = conversation("1", { lines: 1, at: 10, state: "ended" });
+  const empty = conversation("2", { state: "restored", replaces: { id: "1", without: null } });
+  messages.conversations = [before, { ...empty, restoredAsNext: true }];
+  await store.look();
+  const shown = (await store.read(ADA, 50)).lines;
+  expect(shown.map(({ kind }) => kind)).toEqual(["message", "goesOn", "over"]);
+
+  // Another one took the place of the same group, and the old lines show there now.
+  const third = { ...next, id: "3" };
+  messages.conversations = [{ ...old, state: "ended" }, next, third];
+  messages.before = (id: string) => (id === "1" ? [] : ["1"]);
+  await store.look();
+  store.write("2", "For these");
+  store.write("3", "For those");
+  expect([store.draftOf("2"), store.draftOf("3")]).toEqual(["For these", "For those"]);
+});
+
+it("starts again with one person in the place of what this device lost, unless one of them ended that", async () => {
+  const { store, messages, advance } = opened([conversation("1", { state: "behind" })]);
+  store.watch(ADA);
+  await advance(0);
+  const start = jest.fn(async () => ({ ok: true, id: "3" }) as const);
+  const replace = jest.fn(
+    async (): Promise<GroupResult> => ({ ok: true, id: "2", waiting: false }),
+  );
+  Object.assign(messages, { start, replace });
+  expect(await store.start(ADA)).toBeNull();
+  expect(replace).toHaveBeenCalledWith("1");
+  replace.mockResolvedValueOnce({ ok: false, error: "already_replaced", accounts: [] });
+  expect(await store.start(ADA)).toEqual({ kind: "goes_on" });
+  // The hub did not answer, and this one takes no message before it does.
+  replace.mockResolvedValueOnce({ ok: true, id: "2", waiting: true });
+  expect(await store.start(ADA)).toEqual({ kind: "unreachable" });
+  expect(start).not.toHaveBeenCalled();
+  // The hub does not know it any more after this account ended it, as a backup does not say.
+  const members = { type: "about:blank", title: null, detail: null, instance: null, pointer: null };
+  const code = { ...members, code: "not_a_member", block: null, objects: null };
+  const deleted = new ApiProblem(403, code, {}, new Headers());
+  for (const [i, error] of (["account_left", deleted] as const).entries()) {
+    replace.mockResolvedValueOnce({ ok: false, error, accounts: [] });
+    expect(await store.start(ADA)).toBeNull();
+    expect(start).toHaveBeenCalledTimes(i + 1);
+  }
 });

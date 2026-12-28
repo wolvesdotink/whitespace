@@ -89,7 +89,7 @@ pub async fn send(
         // block from being the one reason for it.
         let hidden = store::standing(state)?.hidden(&mut tx, &[other]).await?;
         if blocked || !hidden.is_empty() {
-            return Err(groups::not_reachable(&other));
+            return Err(groups::not_reachable([other]));
         }
     }
 

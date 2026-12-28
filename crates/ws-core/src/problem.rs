@@ -57,8 +57,10 @@ pub struct Problem {
     detail: Option<Box<str>>,
     /// A URI that identifies this occurrence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    // No module sets it, so it pays with a second box for the room of
+    // `accounts`: clippy refuses an error of 128 bytes.
     #[schema(value_type = Option<String>)]
-    instance: Option<Box<str>>,
+    instance: Option<Box<Box<str>>>,
     /// A stable, machine-readable error code, such as `bad_signature`. An
     /// extension member in the sense of RFC 9457. The identity module uses
     /// the error codes of `docs/protocol/identity.md` here.
@@ -86,7 +88,14 @@ pub struct Problem {
     /// which objects to upload again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Vec<String>>)]
-    objects: Option<Box<Objects>>,
+    objects: Option<Box<Names>>,
+    /// The accounts that caused the problem, as 32 lowercase hex digits each.
+    /// An extension member in the sense of RFC 9457. The messaging module sets
+    /// it with `not_reachable` and `account_left`, so that a client can do
+    /// without them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Vec<String>>)]
+    accounts: Option<Box<Names>>,
     /// Until when the refusal holds, in seconds since the Unix epoch. An
     /// extension member, set with the codes `account_suspended`,
     /// `reports_set_aside` and `project_opens_later`.
@@ -97,11 +106,11 @@ pub struct Problem {
     until: Option<NonZeroU32>,
 }
 
-/// The `objects` member, boxed in [`Problem`] so that a problem stays small
-/// enough to return by value.
+/// The `objects` or the `accounts` member, boxed in [`Problem`] so that a
+/// problem stays small enough to return by value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-struct Objects(Vec<String>);
+struct Names(Vec<String>);
 
 impl Problem {
     /// An `about:blank` problem for `status`, titled with its reason phrase.
@@ -116,6 +125,7 @@ impl Problem {
             pointer: None,
             block: None,
             objects: None,
+            accounts: None,
             until: None,
         }
     }
@@ -136,7 +146,7 @@ impl Problem {
 
     /// Sets the URI that identifies this occurrence.
     pub fn with_instance(mut self, instance: impl Into<String>) -> Self {
-        self.instance = Some(instance.into().into_boxed_str());
+        self.instance = Some(Box::new(instance.into().into_boxed_str()));
         self
     }
 
@@ -166,7 +176,13 @@ impl Problem {
     /// Sets the content ids of the objects that caused the problem, in
     /// their text form.
     pub fn with_objects(mut self, objects: Vec<String>) -> Self {
-        self.objects = Some(Box::new(Objects(objects)));
+        self.objects = Some(Box::new(Names(objects)));
+        self
+    }
+
+    /// Sets the accounts that caused the problem, in their text form.
+    pub fn with_accounts(mut self, accounts: Vec<String>) -> Self {
+        self.accounts = Some(Box::new(Names(accounts)));
         self
     }
 
@@ -201,7 +217,7 @@ impl Problem {
 
     /// The URI of this occurrence, if any.
     pub fn instance(&self) -> Option<&str> {
-        self.instance.as_deref()
+        self.instance.as_deref().map(|uri| &**uri)
     }
 
     /// The machine-readable error code, if any.
@@ -222,6 +238,13 @@ impl Problem {
     /// The content ids of the objects at fault, if any.
     pub fn objects(&self) -> Option<&[String]> {
         self.objects.as_deref().map(|objects| objects.0.as_slice())
+    }
+
+    /// The accounts at fault, if any.
+    pub fn accounts(&self) -> Option<&[String]> {
+        self.accounts
+            .as_deref()
+            .map(|accounts| accounts.0.as_slice())
     }
 }
 
@@ -249,10 +272,12 @@ mod tests {
             .with_code("name_taken")
             .with_pointer("/name")
             .with_block(2)
-            .with_objects(vec!["01ab".to_owned()]);
+            .with_objects(vec!["01ab".to_owned()])
+            .with_accounts(vec!["02cd".to_owned()]);
         assert_eq!(problem.pointer(), Some("/name"));
         assert_eq!(problem.block(), Some(2));
         assert_eq!(problem.objects(), Some(&["01ab".to_owned()][..]));
+        assert_eq!(problem.accounts(), Some(&["02cd".to_owned()][..]));
         assert_eq!(
             serde_json::to_value(&problem)?,
             serde_json::json!({
@@ -265,6 +290,7 @@ mod tests {
                 "pointer": "/name",
                 "block": 2,
                 "objects": ["01ab"],
+                "accounts": ["02cd"],
             })
         );
         assert_eq!(

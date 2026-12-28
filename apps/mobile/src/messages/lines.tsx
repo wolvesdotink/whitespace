@@ -40,7 +40,7 @@ const OVER = {
   ended: "messages.over.stopped",
   stuck: "messages.over.behind",
   restored: "messages.over.restored",
-} as const satisfies Record<OverState, MessageId>;
+} as const satisfies Record<Exclude<OverState, "asking">, MessageId>;
 
 /** Why a group is over on this device. */
 export const GROUP_OVER = {
@@ -51,6 +51,7 @@ export const GROUP_OVER = {
   ended: "messages.group.over.ended",
   stuck: "messages.group.over.behind",
   restored: "messages.group.over.restored",
+  asking: "messages.group.over.asking",
 } as const satisfies Record<OverState, MessageId>;
 
 /** Those of a group, which name nobody. */
@@ -117,6 +118,14 @@ function eventMessages(line: Exclude<ThreadLine, { kind: "message" }>, among: Am
       const whose = founder ?? "";
       return [{ id: whose === own ? "messages.group.ownNamed" : "messages.group.named", whose }];
     }
+    case "goesOn": {
+      const id = line.restored ? "messages.goesOnRestored" : "messages.goesOn";
+      const said: Said = { id, whose: own };
+      if (line.without === null) return [said];
+      return [said, { id: "messages.goesOnWithout", whose: line.without }];
+    }
+    case "moved":
+      return [{ id: "messages.moved", whose: own }];
     case "over":
       return [{ id: (other === null ? GROUP_OVER : OVER)[line.state], whose: other ?? own }];
   }

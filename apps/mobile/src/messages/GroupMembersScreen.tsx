@@ -19,6 +19,7 @@ import { useLeave } from "../people/useLeave";
 import { type AccountApi, constructText, type PublicProfile } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { AskingButton } from "./AskingButton";
+import { LeaveQuestion } from "./GoingOn";
 import { calledNextTo, groupTitle, namesIn, whyNotChanged } from "./group";
 import { GROUP_OVER } from "./lines";
 import { type GroupFailure, overOf } from "./store";
@@ -31,7 +32,8 @@ type Failed = GroupFailure & { readonly name: string };
  * Who is in a group. Whoever started it brings people in, takes them out and
  * changes the name here, one at a time, and everybody can leave.
  */
-export function GroupMembersScreen({ api, id }: { api: AccountApi; id: string }) {
+export function GroupMembersScreen({ api, id: asked }: { api: AccountApi; id: string }) {
+  const id = storesFor(api).conversations.goesOnIn(asked);
   const intl = useIntl();
   const linkTo = useLinkTo();
   const leave = useLeave(`/group/${id}`);
@@ -109,8 +111,8 @@ export function GroupMembersScreen({ api, id }: { api: AccountApi; id: string })
     land();
     return true;
   };
-  const quit = async () => {
-    if (!(await run("", () => store.leave(id)))) return;
+  const quit = async (only: boolean) => {
+    if (!(await run("", () => store.leave(id, only)))) return;
     going.close();
     if (onTop.current) leave();
   };
@@ -127,15 +129,12 @@ export function GroupMembersScreen({ api, id }: { api: AccountApi; id: string })
       back={leave}
       actions={
         going.confirming ? (
-          <Confirm
-            question={intl.formatMessage({
-              id: own ? "messages.group.leaveOwnConfirm" : "messages.group.leaveConfirm",
-            })}
-            confirmLabel={intl.formatMessage({ id: "messages.group.leave" })}
-            cancelLabel={intl.formatMessage({ id: "common.cancel" })}
+          <LeaveQuestion
+            leaving={store.leaving(id)}
+            own={own}
             busy={busy}
             refused={notice}
-            onConfirm={() => void quit()}
+            onLeave={(only) => void quit(only)}
             onCancel={going.cancel}
           />
         ) : (

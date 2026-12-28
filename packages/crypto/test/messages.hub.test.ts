@@ -169,6 +169,12 @@ class Device {
     return (await this.messages()).conversations.map(({ state }) => state);
   }
 
+  /** The conversations `ids`, in this order: a restore puts them in the order of their random ids. */
+  async named(...ids: string[]): Promise<unknown[]> {
+    const { conversations } = await this.messages();
+    return ids.map((id) => conversations.find((one) => one.id === id));
+  }
+
   /** The photo of line `number`, with what of its reference `change` says. */
   async photo(id: string, number: number, change?: Partial<MessagePhoto>): Promise<PhotoResult> {
     const line = (await this.lines(id))[number - 1];
@@ -689,7 +695,8 @@ test("a member adds a device again that refused its welcome or fell behind", asy
   const never = await alice.start(accountText);
   const cut = (entry: QueuePage["entries"][number]) => ({
     ...entry,
-    data: entry.data.slice(0, -4),
+    // Whole bytes: what is no base64 at all, no hub hands out.
+    data: Buffer.from(entry.data, "base64url").subarray(0, -4).toString("base64url"),
   });
   bob.fetch = rewritten((page) => ({ ...page, entries: page.entries.map(cut) }));
   bob.stop();
@@ -898,7 +905,7 @@ test("a group hears its founder's name for it, takes somebody in and lets others
   expect((await carol.shown(id)).at(-1)).toBe("received: Welcome, Dave.");
   expect((await dave.shown(id)).slice(-2)).toEqual(["name: Quartet", "received: Only for Dave."]);
   expect(await members(dave)).toEqual([a]);
-  const refused = { ok: false, error: "account_left", accounts: [] };
+  const refused = { ok: false, error: "account_left", accounts: [b] };
   expect(await founder.invite(id, [b ?? ""])).toEqual(refused);
 
   // The founder leaves, and nobody is left to read.
@@ -1284,6 +1291,318 @@ test("a moderator closes an account in a thread of two, and both write again aft
   expect((await bob.shown(id)).at(-1)).toBe("received: I am back.");
 });
 
+/** Lets the hub say that `device` fell behind in `id`: it drops entries after 30 days. */
+async function fallBehind(device: Device, id: string): Promise<void> {
+  device.fetch = rewritten((page) => ({ ...page, fell_behind: [id] }));
+  device.stop();
+  await device.sync();
+  device.fetch = undefined;
+  device.stop();
+}
+
+const replaced = async (device: Device, id: string) => {
+  const result = await (await device.messages()).replace(id);
+  if (!result.ok) throw new Error(String(result.error));
+  return result;
+};
+
+test("a group that is over for a device goes on in another one, and whom nobody reached comes later", async () => {
+  const [alice, bob, carol, dave] = (await people(4)) as [Device, Device, Device, Device];
+  const [a, , c, d] = [alice, bob, carol, dave].map((one) => one.session.accountText);
+  const id = await startGroup(alice, [bob, carol, dave], "Choir");
+  for (const device of [bob, carol, dave]) await device.sync();
+  const messages = await bob.messages();
+  expect(await messages.replace(id)).toEqual({ ok: true, id, waiting: false });
+  await fallBehind(bob, id);
+
+  // The request is lost on its way, and the hub gives no package of Dave.
+  const told: string[] = [];
+  let isLost = true;
+  bob.fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith(`/key-packages/${d}`)) return Response.json({ key_packages: [] });
+    if (url.endsWith("/messaging/groups") && isLost) throw new TypeError("no network");
+    if (/\/(followed|lost)$/.test(url)) told.push(url.split("/").slice(-2).join("/"));
+    return globalThis.fetch(input, init);
+  };
+  bob.stop();
+  const { id: next, waiting } = await replaced(bob, id);
+  expect(waiting).toBe(true);
+  // The hub can still refuse it, so nothing is written there.
+  expect(await (await bob.messages()).send(next, "Too early.")).toBeNull();
+  isLost = false;
+  expect(await replaced(bob, id)).toEqual({ ok: true, id: next, waiting: false });
+  const after = await bob.messages();
+  expect(after.conversations).toMatchObject([
+    { id, state: "ended" },
+    { id: next, state: "open", group: { founder: a, name: "Choir" }, replaces: { id } },
+  ]);
+  expect(after.before(next)).toEqual([id]);
+  expect(after.members(next)).toEqual([a, c].sort());
+  expect(after.missing(next)).toEqual([d]);
+  expect(told).toEqual([`${id}/followed`]);
+
+  await bob.say(next, "Here we go on.");
+  await carol.sync();
+  expect(await carol.shown(next)).toEqual(["received: Here we go on."]);
+
+  bob.fetch = undefined;
+  bob.stop();
+  bob.ahead = DAY;
+  await bob.sync();
+  await bob.say(next, "Welcome back, Dave.");
+  expect((await bob.messages()).missing(next)).toEqual([]);
+  await dave.sync();
+  expect(await dave.shown(next)).toEqual(["received: Welcome back, Dave."]);
+  // Nobody adds the device to the old one again.
+  alice.ahead = 61;
+  await alice.sync();
+  await bob.sync();
+  expect(await bob.states()).toEqual(["ended", "open"]);
+});
+
+test("a group that waits for the hub is dropped once a member adds the device to the old one again", async () => {
+  const [alice, bob, carol] = (await people(3)) as [Device, Device, Device];
+  const id = await startGroup(alice, [bob, carol], null);
+  await bob.sync();
+  await fallBehind(bob, id);
+  bob.fetch = async (input, init) => {
+    if (String(input).endsWith("/messaging/groups")) throw new TypeError("no network");
+    return globalThis.fetch(input, init);
+  };
+  bob.stop();
+  expect(await replaced(bob, id)).toMatchObject({ waiting: true });
+  await alice.sync();
+  alice.ahead = 61;
+  await alice.sync();
+  bob.fetch = undefined;
+  bob.stop();
+  await bob.sync();
+  expect(await bob.states()).toEqual(["open", "refused"]);
+  await bob.say(id, "Here again.");
+  await alice.sync();
+  expect(await alice.shown(id)).toContain("received: Here again.");
+  expect(await alice.states()).toEqual(["open"]);
+});
+
+test("whoever left meanwhile stays out of the group that goes on, and the first of two starts counts", async () => {
+  const [alice, bob, carol, dave, eve] = (await people(5)) as [
+    Device,
+    Device,
+    Device,
+    Device,
+    Device,
+  ];
+  const [a, , , d, e] = [alice, bob, carol, dave, eve].map((one) => one.session.accountText);
+  const id = await startGroup(alice, [bob, carol, dave, eve], null);
+  for (const device of [bob, carol, dave, eve]) await device.sync();
+  for (const device of [bob, dave]) await fallBehind(device, id);
+  for (const device of [carol, eve]) {
+    await (await device.messages()).end(id);
+    await device.sync();
+  }
+
+  // The hub names Carol, so the second try counts. It gives no package of two others.
+  let starts = 0;
+  bob.fetch = async (input, init) => {
+    const url = String(input);
+    if ([d, e].some((one) => url.endsWith(`/key-packages/${one}`))) {
+      return Response.json({ key_packages: [] });
+    }
+    if (url.endsWith("/messaging/groups")) starts++;
+    return globalThis.fetch(input, init);
+  };
+  const { id: next } = await replaced(bob, id);
+  expect(starts).toBe(2);
+  const first = await bob.messages();
+  expect(first.members(next)).toEqual([a]);
+  expect([...first.missing(next)].sort()).toEqual([d, e].sort());
+  expect(first.conversations).toHaveLength(2);
+  const refused = { ok: false, error: "already_replaced", accounts: [] };
+  const second = await dave.messages();
+  expect(await second.replace(id)).toEqual(refused);
+  // The old one stays where Dave finds it, with the way out of it.
+  expect(second.conversations).toMatchObject([{ id, state: "behind" }, { state: "refused" }]);
+  expect(second.before(second.conversations[1]?.id ?? "")).toEqual([]);
+
+  // Nobody told Bob that Eve left as well, and that does not keep Dave out.
+  bob.fetch = undefined;
+  bob.stop();
+  bob.ahead = DAY;
+  await bob.sync();
+  const messages = await bob.messages();
+  expect(messages.members(next)).toEqual([a, d].sort());
+  expect(messages.missing(next)).toEqual([]);
+  await bob.say(next, "Hello, Dave.");
+  for (const device of [carol, dave, eve]) await device.sync();
+  expect(await dave.shown(next)).toEqual(["received: Hello, Dave."]);
+  expect(await dave.states()).toEqual(["ended", "open"]);
+  for (const device of [carol, eve]) expect(await device.states()).toEqual(["left"]);
+});
+
+test("a device follows a group that takes the place of one that is over here, and asks where it works", async () => {
+  const [alice, bob, carol, dave, eve] = (await people(5)) as [
+    Device,
+    Device,
+    Device,
+    Device,
+    Device,
+  ];
+  const [a, b, c, d, e] = [alice, bob, carol, dave, eve].map((one) => one.session.accountText);
+  const id = await startGroup(alice, [bob, carol, dave], "Choir");
+  await alice.sync();
+  for (const device of [bob, carol, dave]) {
+    await device.sync();
+    expect((await device.messages()).conversations).toMatchObject([{ group: { name: "Choir" } }]);
+  }
+  for (const device of [bob, carol]) await fallBehind(device, id);
+  // It is no new meeting, so Carol does not leave for somebody whom she blocks.
+  const path = { account: a ?? "" };
+  done(await clientOf(hub, carol.session).put("/social/blocks/{account}", { path }));
+  bob.fetch = async (input, init) =>
+    String(input).endsWith(`/key-packages/${d}`)
+      ? Response.json({ key_packages: [] })
+      : globalThis.fetch(input, init);
+  bob.stop();
+  const { id: next } = await replaced(bob, id);
+  await bob.say(next, "Here we go on.");
+
+  await carol.sync();
+  const followed = await carol.messages();
+  expect(followed.conversations).toMatchObject([
+    { id, state: "ended" },
+    { id: next, state: "open", group: { founder: a, name: "Choir" }, replaces: { without: null } },
+  ]);
+  expect(followed.before(next)).toEqual([id]);
+  expect(followed.missing(next)).toEqual([d]);
+  expect(followed.question(next)).toBeNull();
+
+  // For Alice the old one works. She reads, and decides.
+  await alice.sync();
+  const asked = await alice.messages();
+  expect(asked.conversations).toMatchObject([
+    { id, state: "open" },
+    { id: next, state: "asking", group: { founder: a, name: "Choir" } },
+  ]);
+  expect(await alice.shown(next)).toEqual(["received: Here we go on."]);
+  expect(await asked.send(next, "Not yet.")).toBeNull();
+  expect(asked.question(next)).toEqual({ by: b, works: true, missing: [d], unknown: [] });
+  expect(asked.before(next)).toEqual([]);
+  await asked.goOn(next);
+  expect(asked.question(next)).toBeNull();
+  expect(await asked.invite(next, [d ?? "", e ?? ""])).toMatchObject({ ok: true });
+  await alice.say(next, "Now all of us.");
+  await alice.say(id, "This one works too.");
+
+  await dave.sync();
+  const last = await dave.messages();
+  expect(last.question(next)).toEqual({ by: a, works: true, missing: [], unknown: [e] });
+  expect((await dave.shown(next)).at(-1)).toBe("received: Now all of us.");
+  // He declines, and stays where he was.
+  await last.end(next, "group");
+  await dave.say(id, "I stay here.");
+  await alice.sync();
+  expect(await dave.states()).toEqual(["open", "left"]);
+  expect((await alice.shown(id)).at(-1)).toBe("received: I stay here.");
+  expect(asked.members(next)).toEqual([b, c, e].sort());
+
+  // Once the old one breaks for Alice too, the new one goes on alone.
+  await fallBehind(alice, id);
+  expect(await alice.states()).toEqual(["ended", "open"]);
+  expect((await alice.messages()).before(next)).toEqual([id]);
+});
+
+test("whoever leaves is out of the old group and of the one that takes its place", async () => {
+  const [alice, bob, carol, dave] = (await people(4)) as [Device, Device, Device, Device];
+  const id = await startGroup(alice, [bob, carol, dave], null);
+  for (const device of [bob, carol, dave]) await device.sync();
+  await fallBehind(bob, id);
+  // Dave left the old one, and nobody heard of it before the new one began.
+  await (await dave.messages()).end(id);
+  const { id: next } = await replaced(bob, id);
+  await bob.say(next, "Here we go on.");
+  await carol.sync();
+  await (await carol.messages()).end(next);
+  for (const device of [carol, dave]) {
+    await device.sync();
+    expect(await device.states()).toEqual(["left", "left"]);
+  }
+  expect(await dave.shown(next)).toEqual([]);
+  for (const device of [alice, bob]) await device.sync();
+  expect((await alice.messages()).members(id)).toEqual([bob.session.accountText]);
+  expect((await bob.messages()).members(next)).toEqual([alice.session.accountText]);
+  // The hub knows it of the whole account.
+  const { accountText } = carol.session;
+  const founder = await alice.messages();
+  await founder.goOn(next);
+  const refused = { ok: false, error: "account_left", accounts: [accountText] };
+  expect(await founder.invite(next, [accountText])).toEqual(refused);
+});
+
+test("whom others left out hears it from the hub", async () => {
+  const [alice, bob, carol] = (await people(3)) as [Device, Device, Device];
+  const id = await startGroup(alice, [bob, carol], null);
+  await alice.say(id, "This stands in for the notice.");
+  const data = Buffer.from(bob.session.accountText, "hex").toString("base64url");
+  bob.fetch = rewritten((page) => ({
+    ...page,
+    entries: page.entries.map(({ number, kind, group_id, received_at, ...rest }) =>
+      kind === "message"
+        ? { number, kind: "replaced", group_id, received_at, data }
+        : { number, kind, group_id, received_at, ...rest },
+    ),
+  }));
+  bob.stop();
+  await bob.sync();
+  expect((await bob.messages()).conversations).toMatchObject([
+    { id, state: "open", leftOut: expect.any(Number) },
+  ]);
+});
+
+test("a direct chat and a thread go on as what they were", async () => {
+  const [alice, carol] = (await people(2)) as [Device, Device];
+  const { accountText } = alice.session;
+  const chat = await alice.start(carol.session.accountText);
+  await carol.sync();
+  await fallBehind(carol, chat);
+  const { id: next } = await replaced(carol, chat);
+  await carol.say(next, "Here I am.");
+  await alice.sync();
+  expect(await alice.shown(next)).toEqual(["received: Here I am."]);
+  expect((await carol.messages()).conversations.at(-1)).toMatchObject({ with: accountText });
+
+  const { owner: bob, request } = await workTogether(alice, carol);
+  const opened = await (await alice.messages()).openThread(request);
+  if (!opened.ok) throw new Error(String(opened.error));
+  await bob.sync();
+  for (const device of [alice, bob]) await fallBehind(device, opened.id);
+  const thread = await replaced(bob, opened.id);
+  await bob.say(thread.id, "Shall we start?");
+  expect((await bob.messages()).conversations.at(-1)).toMatchObject({
+    group: { founder: null, thread: request },
+  });
+  expect((await bob.messages()).members(thread.id)).toEqual([accountText]);
+  await alice.sync();
+  expect(await alice.shown(thread.id)).toEqual(["received: Shall we start?"]);
+  // The chat still works for Alice, and the thread does not.
+  expect(await alice.states()).toEqual(["open", "asking", "ended", "open"]);
+
+  // Carol reads nothing in the old chat, so Alice writes nothing there, also once the new one is over.
+  const messages = await alice.messages();
+  const { accountText: other } = carol.session;
+  expect(await messages.send(chat, "Are you there?")).toBeNull();
+  expect(await alice.start(other)).toBe(next);
+  await (await carol.messages()).end(next);
+  await carol.sync();
+  await alice.sync();
+  expect(messages.moved(chat)).toBe(true);
+  const fresh = await alice.start(other);
+  expect([chat, next]).not.toContain(fresh);
+  await alice.say(fresh, "Here again.");
+  await carol.sync();
+  expect(await carol.shown(fresh)).toEqual(["received: Here again."]);
+});
+
 test("a group that did not reach the hub is started once", async () => {
   const [alice, bob, carol] = (await people(3)) as [Device, Device, Device];
   let lost = false;
@@ -1449,7 +1768,7 @@ test("a restored group has its name and members, also in the backup after it", a
   expect(await laptop.restore(root)).toEqual(["whole"]);
 
   const messages = await laptop.messages();
-  const group = { founder: null, name: "Choir" };
+  const group = { founder: alice.session.accountText, name: "Choir" };
   expect(messages.conversations).toMatchObject([{ id, with: null, group, state: "restored" }]);
   const others = [alice, carol].map((one) => one.session.accountText).sort();
   expect([...messages.members(id)].sort()).toEqual(others);
@@ -1464,6 +1783,135 @@ test("a restored group has its name and members, also in the backup after it", a
   function isAlice(account: string): boolean {
     return account === alice.session.accountText;
   }
+});
+
+test("a restored device knows a group and the one that took its place as one, whichever adds it first", async () => {
+  const { first, second, root } = await withSecondDevice(crypto, hub);
+  const [phone, tablet] = [new Device(first), new Device(second)];
+  const [alice, carol] = (await people(2)) as [Device, Device];
+  await phone.sync();
+  const id = await startGroup(alice, [phone, carol], "Choir");
+  await alice.say(id, "Hello.");
+  await phone.sync();
+  await phone.backUp(root);
+  await fallBehind(phone, id);
+  const { id: next } = await replaced(phone, id);
+  // Nobody wrote in the new one yet, so only the pair is new in the second backup.
+  await phone.backUp(root);
+  expect(await tablet.restore(root)).toEqual(["whole"]);
+  const messages = await tablet.messages();
+  const group = { founder: alice.session.accountText, name: "Choir" };
+  expect(messages.conversations).toHaveLength(2);
+  expect(await tablet.named(id, next)).toMatchObject([
+    { id, state: "ended", group },
+    { id: next, state: "restored", group, replaces: { id }, restoredAsNext: true },
+  ]);
+  expect(messages.before(next)).toEqual([id]);
+
+  // Alice has not answered yet, so she adds the tablet to the old one alone.
+  await tablet.sync();
+  await alice.sync();
+  expect(await alice.states()).toEqual(["open", "asking"]);
+  alice.ahead = DAY;
+  await alice.say(id, "Who is still here?");
+  await tablet.sync();
+  expect(await tablet.shown(id)).toEqual(["received: Hello.", "received: Who is still here?"]);
+  expect(await tablet.named(id, next)).toMatchObject([{ state: "ended" }, { state: "restored" }]);
+  phone.ahead = DAY;
+  await phone.say(next, "Here we go on.");
+  await tablet.sync();
+  // The person answered on the phone, so nothing asks here.
+  expect(await tablet.named(id, next)).toMatchObject([{ state: "ended" }, { state: "open" }]);
+  expect(messages.missing(next)).toEqual([]);
+  await tablet.say(next, "On the tablet too.");
+  await phone.sync();
+  expect((await phone.shown(next)).at(-1)).toBe("received: On the tablet too.");
+});
+
+test("a restored device can write in the old group if nobody is left in the one after it", async () => {
+  const { first, second, root } = await withSecondDevice(crypto, hub);
+  const [phone, tablet] = [new Device(first), new Device(second)];
+  const [alice, carol] = (await people(2)) as [Device, Device];
+  await phone.sync();
+  const id = await startGroup(alice, [phone, carol], "Choir");
+  await alice.say(id, "Hello.");
+  for (const device of [phone, carol]) await device.sync();
+  await fallBehind(phone, id);
+  const { id: next } = await replaced(phone, id);
+  for (const device of [alice, carol]) {
+    await device.sync();
+    await (await device.messages()).end(next, "group");
+    await device.sync();
+  }
+  await phone.sync();
+  expect(await phone.named(next)).toMatchObject([{ state: "gone" }]);
+  await phone.backUp(root);
+  expect(await tablet.restore(root)).toEqual(["whole"]);
+  await tablet.sync();
+  alice.ahead = DAY;
+  await alice.say(id, "Who is still here?");
+  await tablet.sync();
+  expect(await tablet.named(id)).toMatchObject([{ state: "open" }]);
+  await tablet.say(id, "I am.");
+  await carol.sync();
+  expect((await carol.shown(id)).at(-1)).toBe("received: I am.");
+});
+
+test("a group carries the thread that its welcome names, whatever the backup says", async () => {
+  const { first, second, root } = await withSecondDevice(crypto, hub);
+  const [phone, tablet] = [new Device(first), new Device(second)];
+  await phone.sync();
+  const [member] = (await people(1)) as [Device];
+  const { owner, request } = await workTogether(phone, member);
+  const opened = await (await phone.messages()).openThread(request);
+  if (!opened.ok) throw new Error(String(opened.error));
+  const { id } = opened;
+  await phone.say(id, "Ten photos.");
+  await phone.backUp(root);
+  expect(await tablet.restore(root)).toEqual(["whole"]);
+  expect(await tablet.named(id)).toMatchObject([{ state: "restored", group: { thread: request } }]);
+  // The backup says more than the hub does.
+  tablet.fetch = rewritten((page) => ({
+    ...page,
+    entries: page.entries.map((entry) =>
+      entry.group ? { ...entry, group: { ...entry.group, thread: null } } : entry,
+    ),
+  }));
+  tablet.stop();
+  await tablet.sync();
+  await owner.sync();
+  owner.ahead = DAY;
+  await owner.say(id, "Eleven.");
+  await tablet.sync();
+  expect(await tablet.named(id)).toMatchObject([{ state: "open", group: { thread: undefined } }]);
+});
+
+test("who leads a restored group leads the one that takes its place, and a restored thread stays one", async () => {
+  const { first, second, root } = await withSecondDevice(crypto, hub);
+  const [phone, tablet] = [new Device(first), new Device(second)];
+  const [alice, carol] = (await people(2)) as [Device, Device];
+  await phone.sync();
+  const id = await startGroup(phone, [alice, carol], "Choir");
+  await phone.say(id, "Hello.");
+  const { owner, request } = await workTogether(phone, carol);
+  const opened = await (await phone.messages()).openThread(request);
+  if (!opened.ok) throw new Error(String(opened.error));
+  await phone.say(opened.id, "Ten photos.");
+  await phone.backUp(root);
+  expect(await tablet.restore(root)).toEqual(["whole"]);
+  await tablet.sync();
+  const messages = await tablet.messages();
+  const { id: next } = await replaced(tablet, id);
+  expect(await messages.rename(next, "Band")).toBe(true);
+  const { id: thread } = await replaced(tablet, opened.id);
+  expect(messages.members(thread)).toEqual([owner.session.accountText]);
+  expect(messages.conversations).toHaveLength(4);
+  expect(await tablet.named(id, opened.id, next, thread)).toMatchObject([
+    { id, state: "ended" },
+    { id: opened.id, state: "ended", group: { founder: null, thread: request } },
+    { id: next, state: "open", group: { founder: first.session.accountText, name: "Band" } },
+    { id: thread, state: "open", group: { founder: null, thread: request } },
+  ]);
 });
 
 test("a backup counts only as the one of the device that wrote it", async () => {

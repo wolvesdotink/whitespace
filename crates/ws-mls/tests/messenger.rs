@@ -1328,8 +1328,9 @@ fn who_joins_a_replacement_knows_who_is_missing_whatever_the_hub_says() {
         let missing = world.run(n, |m, _| m.missing(&id)).expect("read");
         (replaces, missing.into_iter().collect::<Vec<_>>())
     };
+    let by = |world: &World, n| world.run(n, |m, _| m.added_by(&id)).expect("read");
     let truth = (meant(account(1)), vec![account(4)]);
-    assert_eq!(known(&world, 1), truth);
+    assert_eq!((known(&world, 1), by(&world, 1)), (truth.clone(), None));
     let (disk, last) = (world.0[2].disk.0.borrow().clone(), world.0[2].last);
     let another = Replaces {
         group: [9; 32],
@@ -1352,6 +1353,7 @@ fn who_joins_a_replacement_knows_who_is_missing_whatever_the_hub_says() {
         let welcome = Content::Welcome(welcome.clone(), tree.clone(), true, says);
         assert_eq!(world.get(2, &welcome), Outcome::Joined(None));
         assert_eq!(known(&world, 2), knows, "{says:?}");
+        assert_eq!(by(&world, 2), Some(account(2)));
     }
 
     // Any of them brings in who is missing. If the hub refuses that, a device
@@ -1373,6 +1375,7 @@ fn who_joins_a_replacement_knows_who_is_missing_whatever_the_hub_says() {
     assert_eq!(known(&world, 2), (truth.0, vec![]));
     assert_eq!(world.read(3), [Outcome::Joined(None)]);
     assert_eq!(known(&world, 3), (truth.0, vec![]));
+    assert_eq!(by(&world, 3), Some(account(3)));
 }
 
 #[test]

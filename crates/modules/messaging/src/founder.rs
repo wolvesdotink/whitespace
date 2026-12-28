@@ -4,12 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use sqlx::PgConnection;
-use ws_core::{AppState, hex};
+use ws_core::AppState;
 use ws_mls::{CommitChange, GroupDevice, HubError};
 use ws_protocol::{AccountId, KeyId};
 
 use crate::error::{Code, Failure};
-use crate::groups::{GroupId, not_reachable};
+use crate::groups::{GroupId, account_left, not_reachable};
 use crate::{store, threads};
 
 /// What a group is since its creation.
@@ -62,14 +62,10 @@ pub async fn apply(
     if leaves(&caller) {
         return Err(HubError::NotAMember.into());
     }
-    for account in change.added.iter().map(|device| &device.account) {
-        if leaves(account) {
-            let account = hex(account.as_bytes());
-            return Err(Failure::refuse(
-                Code::AccountLeft,
-                format!("The account {account} left. It does not come back into this group."),
-            ));
-        }
+    let added: BTreeSet<_> = change.added.iter().map(|device| device.account).collect();
+    let back: Vec<_> = added.iter().copied().filter(leaves).collect();
+    if !back.is_empty() {
+        return Err(account_left(back));
     }
     let new = change.new_accounts.iter().copied();
     let first = new.filter(|account| !former.contains_key(&account.as_bytes()[..]));
@@ -83,9 +79,12 @@ pub async fn apply(
         if !list.contains(&caller) {
             return Err(HubError::NotAMember.into());
         }
-        let mut added = change.added.iter();
-        if let Some(device) = added.find(|device| !list.contains(&device.account)) {
-            return Err(not_reachable(&device.account));
+        let strangers = added.iter().copied();
+        let strangers: Vec<_> = strangers
+            .filter(|account| !list.contains(account))
+            .collect();
+        if !strangers.is_empty() {
+            return Err(not_reachable(strangers));
         }
     }
     if origin.founder.as_deref() != Some(&caller.as_bytes()[..]) {

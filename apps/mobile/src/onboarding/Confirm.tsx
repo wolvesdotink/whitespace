@@ -11,6 +11,8 @@ export type ConfirmProps = {
   cancelLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
+  /** A second way to say yes, which goes further than the first. */
+  further?: { readonly label: string; readonly onPress: () => void };
   busy?: boolean;
   /** Why the last answer did not do it, above the question that stays open. */
   refused?: ReactNode;
@@ -41,6 +43,7 @@ export function Confirm({
   cancelLabel,
   onConfirm,
   onCancel,
+  further,
   busy = false,
   refused,
   gate,
@@ -54,7 +57,7 @@ export function Confirm({
     if (Platform.OS !== "web") Keyboard.dismiss();
     focus(asked.current);
   }, []);
-  // While the action runs, both buttons are disabled and leave the focus
+  // While the action runs, the buttons are disabled and leave the focus
   // order, and a browser drops focus that sits on one to the page. Focus
   // inside the question goes back to its text, so it stays where it was.
   useEffect(() => {
@@ -83,6 +86,7 @@ export function Confirm({
           onPress={onConfirm}
           disabled={busy || gate?.ready === false}
         />
+        {further && <PillButton label={further.label} onPress={further.onPress} disabled={busy} />}
       </View>
     </View>
   );
