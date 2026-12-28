@@ -390,6 +390,22 @@ pub(crate) async fn lacking(
     rows.iter().map(|id| text::content_id_from_db(id)).collect()
 }
 
+/// The accounts with a manifest that names the video `original`.
+pub(crate) async fn accounts_with(
+    pool: &PgPool,
+    original: &ContentId,
+) -> Result<Vec<AccountId>, Failure> {
+    let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT DISTINCT m.account FROM media.manifest_objects o
+         JOIN media.manifests m USING (manifest_id)
+         WHERE o.content_id = $1 AND o.role = 1 AND m.envelope IS NOT NULL",
+    )
+    .bind(&original.to_bytes()[..])
+    .fetch_all(pool)
+    .await?;
+    rows.iter().map(|id| text::account_from_db(id)).collect()
+}
+
 /// What the finished job of the video `original` stored, or nothing.
 pub(super) async fn finished(
     pool: &PgPool,

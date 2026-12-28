@@ -92,7 +92,7 @@ A post its author deleted stays while `needed` names it: while a case about it i
 
 The answer has the manifest, the derivations of its videos and recordings, as `GET /posts/{post_id}` answers them, and names the objects the hub delisted. `GET /moderation/cases/{case_id}/images/{content_id}` gives the bytes of one image that the manifest of the case's post or story lists, or of one object that `derivations` names for a video or a recording, in every state but `gone`, also when the provider serves them to nobody else; the caller checks them against the manifest. A delisted image, and one the hub holds no more, is `image_not_found`.
 
-A photo can be on a computer its author chose (`docs/decisions/0005-connect-a-node.md`). The hub does not hold it, so its image is `image_not_found`, and `GET /moderation/cases/{case_id}/previews/{content_id}` gives the small WebP preview the hub keeps of it instead. Neither route asks that computer, whose owner would learn that the case exists.
+A photo can be on a computer its author chose (`docs/decisions/0005-connect-a-node.md`). The hub does not hold it, so its image is `image_not_found`, and `GET /moderation/cases/{case_id}/previews/{content_id}` gives the small WebP preview the hub keeps of it instead. Of a video or a sound there, the route of the images has the pieces of one version, the smallest. Neither route asks that computer, whose owner would learn that the case exists.
 
 The read writes `case_read` as the read of a case's comment does. A case of anything else, also one of a comment under a post, answers 404 `post_not_found` and is not logged.
 

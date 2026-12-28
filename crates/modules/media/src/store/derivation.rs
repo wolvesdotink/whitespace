@@ -6,6 +6,8 @@ use std::collections::HashSet;
 use ws_core::DerivationSigner;
 use ws_protocol::Derivation;
 
+use super::previews::HUB_ACCOUNT;
+use super::publish::FIRST_LEASE_SECS;
 use super::*;
 use crate::nodes::{Nodes, holder};
 
@@ -91,7 +93,11 @@ impl Hub<'_> {
     /// failed registration leaves, see "The receipt time" in the module docs.
     ///
     /// For a manifest at a node the hub first sends the objects there, and
-    /// leases them while it holds no lock and no connection.
+    /// leases them while it holds no lock and no connection. What
+    /// [`for_moderators`] names of them stays at the hosted provider too: the
+    /// hub's own short hold keeps it until the rows do ([`renewed_objects`]), and
+    /// then the provider serves it to nobody. Without that copy nothing is
+    /// recorded.
     pub(crate) async fn attach(
         &self,
         signer: &dyn DerivationSigner,
@@ -110,6 +116,10 @@ impl Hub<'_> {
         let found = row(&mut tx, manifest_id).await?.ok_or_else(not_served)?;
         lock_standing(&mut tx, self.accounts, &found.account).await?;
         lock_holds_shared(&mut tx, &found.account).await?;
+        if node.is_some() {
+            // Nobody ends the hub's own hold on a copy before this commits.
+            lock_holds_shared(&mut tx, &HUB_ACCOUNT).await?;
+        }
         let standing = standing(&mut tx, self.directory, found.signer).await?;
         let now = self.directory.peek_hub_clock(&mut tx).await?;
         if !standing.is_some_and(|record| found.receipt().is_live(record.revoked_at, now)) {
@@ -155,14 +165,22 @@ impl Hub<'_> {
         let until = found.expires_at.unwrap_or_else(|| {
             retain_until.max(now.saturating_add(self.hosted.limits.lease_term_secs))
         });
-        let leased = if node.is_some() {
-            Ok(Vec::new())
-        } else {
-            let terms = (self.hosted.provider_id(), now, until);
-            let lease = sign_lease(self.hosted, &found.account, manifest_id, terms, &ids)?;
-            deliver(self.hosted, &lease, now, Apply::IfAllPresent).await
+        let (copies, until, apply) = match &node {
+            None => (Vec::new(), until, Apply::IfAllPresent),
+            // Takes up again what only another manifest's rows still keep.
+            Some(_) => (
+                for_moderators(&objects),
+                now.saturating_add(FIRST_LEASE_SECS),
+                Apply::Always,
+            ),
         };
-        let refused = match leased {
+        let terms = (self.hosted.provider_id(), now, until);
+        let (whose, here) = match &node {
+            None => (&found.account, &ids),
+            Some(_) => (&HUB_ACCOUNT, &copies),
+        };
+        let lease = sign_lease(self.hosted, whose, manifest_id, terms, here)?;
+        let refused = match deliver(self.hosted, &lease, now, apply).await {
             Ok(absent) if absent.is_empty() => None,
             Ok(absent) => Some(not_stored(absent)),
             Err(failure) => Some(failure),
@@ -170,6 +188,7 @@ impl Hub<'_> {
         let _ = self.directory.hub_clock_at_least(&mut tx, now).await?;
         if let Some(failure) = refused {
             tx.commit().await?;
+            self.end_copies(copies).await?;
             return Err(failure);
         }
         sqlx::query("DELETE FROM media.manifest_objects WHERE manifest_id = $1 AND source = $2")
@@ -191,8 +210,9 @@ impl Hub<'_> {
         let roles = objects.iter().map(|entry| entry.role().code().into());
         sqlx::query(
             "INSERT INTO media.manifest_objects (manifest_id, position, content_id, size,
-                                             media_type, role, source)
-         SELECT $1, last.position + new.n, new.id, new.size, new.media_type, new.role, $2
+                                             media_type, role, source, for_moderators)
+         SELECT $1, last.position + new.n, new.id, new.size, new.media_type, new.role, $2,
+                new.id = ANY($7)
          FROM (SELECT max(position) AS position FROM media.manifest_objects
                WHERE manifest_id = $1) AS last,
               UNNEST($3::bytea[], $4::bigint[], $5::integer[], $6::smallint[])
@@ -204,9 +224,20 @@ impl Hub<'_> {
         .bind(sizes.collect::<Result<Vec<i64>, Failure>>()?)
         .bind(types.collect::<Vec<i32>>())
         .bind(roles.collect::<Vec<i16>>())
+        .bind(db_ids(&copies))
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        self.end_copies(copies).await
+    }
+
+    /// Ends the hub's own hold on what moderators can play, once the rows that
+    /// keep it are there: the provider serves it to nobody then. A call that was
+    /// cut off leaves the hold for [`FIRST_LEASE_SECS`].
+    async fn end_copies(&self, copies: Vec<ContentId>) -> Result<(), Failure> {
+        for copy in copies {
+            end_hold(self.pool, HUB_ACCOUNT, copy).await?;
+        }
         Ok(())
     }
 
@@ -298,6 +329,20 @@ fn not_served() -> Failure {
         Code::ManifestNotFound,
         "The hub serves no manifest with this id.",
     )
+}
+
+/// What the hub keeps of `objects`, the versions of a video or a sound at a
+/// node, for moderators: the version with the fewest bytes, and the playlist
+/// of all versions. Each version ends with its own playlist.
+fn for_moderators(objects: &[ObjectEntry]) -> Vec<ContentId> {
+    let Some((versions, rest)) = objects.split_last() else {
+        return Vec::new();
+    };
+    let smallest = rest
+        .split_inclusive(|entry| entry.role() == ObjectRole::HlsPlaylist)
+        .min_by_key(|version| version.iter().map(ObjectEntry::size).sum::<u64>());
+    let smallest = smallest.unwrap_or_default().iter();
+    smallest.chain([versions]).map(ObjectEntry::id).collect()
 }
 
 fn not_stored(absent: Vec<ContentId>) -> Failure {

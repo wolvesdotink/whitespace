@@ -33,7 +33,7 @@ use crate::derivation::{DerivationError, hub, measure, upload};
 use crate::error::{Code, Failure};
 use crate::hosted::HostedMedia;
 use crate::store::renditions::{self as store, Conversion, Progress};
-use crate::store::{Attach, Hub, check_room_for, storage};
+use crate::store::{Attach, Hub, check_room_for, end_all_made, storage};
 use crate::text;
 use crate::video::{BLOCK, End as Unread, Source, entry_type, watch};
 
@@ -466,7 +466,10 @@ fn attach(
         // job was done, got what the scan stored.
         sign_all(false)?;
     }
-    runtime.block_on(crate::store::end_all_made(pool, job.account, *video))?;
+    let accounts = runtime.block_on(store::accounts_with(pool, video))?;
+    for account in accounts.into_iter().chain([job.account]) {
+        runtime.block_on(end_all_made(pool, account, *video))?;
+    }
     Ok(())
 }
 

@@ -295,7 +295,8 @@ type HoldRow = (
 
 /// Reads the holds with a size that are live at `from`, and the uploaders
 /// of `ids`, in one statement. A hold's retain until is reported as its
-/// end if it is no longer live at `clock`.
+/// end if it is no longer live at `clock`. The platform's part has the objects
+/// that no hold keeps at `clock` too, for as long as they are there.
 ///
 /// An object of `ids` gets an uploader only if its attached generation's
 /// account has a live hold with a size on it at `clock`, and no other
@@ -325,6 +326,9 @@ async fn read_holds(
                  AND (retain_until = $2 OR $1::bigint IS NULL OR retain_until > $1) \
          ), g AS ( \
              SELECT content_id, ended, MAX(size) AS s FROM h GROUP BY content_id, ended \
+             UNION ALL \
+             SELECT content_id, NULL, size FROM storage.objects \
+             WHERE size IS NOT NULL AND retain_until <= $3 AND retain_until <> $2 \
          ), d AS ( \
              SELECT ended, GREATEST(s - COALESCE(MAX(s) OVER ( \
                  PARTITION BY content_id ORDER BY ended DESC NULLS FIRST \
