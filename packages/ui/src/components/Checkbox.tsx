@@ -15,8 +15,8 @@ export type CheckboxProps = {
    * readers hear it as disabled, and it leaves the Tab order.
    */
   disabled?: boolean;
-  /** A sentence below the row, heard after the label, already translated. */
-  hint?: string;
+  /** What stands below the row and is heard after the label, already translated: one text, or several. */
+  hint?: string | readonly string[];
   testID?: string;
 };
 
@@ -37,6 +37,7 @@ export function Checkbox({
   const theme = useTheme();
   const surface = useSurface();
   const hintId = useId();
+  const lines = typeof hint === "string" ? [hint] : (hint ?? []);
   // A native checkbox toggles once per press of Space, also when the key is
   // held, and ignores Enter. react-native-web presses a pressable on Enter,
   // and on Space only for buttons. This runs in the capture phase, before its
@@ -64,8 +65,10 @@ export function Checkbox({
       aria-disabled={disabled}
       // React Native has no `aria-describedby`, and react-native-web ignores
       // the hint of iOS and Android.
-      {...(hint !== undefined &&
-        (Platform.OS === "web" ? { "aria-describedby": hintId } : { accessibilityHint: hint }))}
+      {...(lines.length > 0 &&
+        (Platform.OS === "web"
+          ? { "aria-describedby": hintId }
+          : { accessibilityHint: lines.join("\n") }))}
       disabled={disabled}
       onPress={() => onChange(!checked)}
       {...(Platform.OS === "web" && !disabled && { onKeyDownCapture })}
@@ -86,13 +89,17 @@ export function Checkbox({
       </View>
     </Pressable>
   );
-  if (hint === undefined) return row;
+  if (lines.length === 0) return row;
   return (
     <View style={{ gap: theme.space.sm }}>
       {row}
-      <Text variant="caption" tone="muted" nativeID={hintId}>
-        {hint}
-      </Text>
+      <View nativeID={hintId} style={{ gap: theme.space.xs }}>
+        {lines.map((line) => (
+          <Text key={line} variant="caption" tone="muted">
+            {line}
+          </Text>
+        ))}
+      </View>
     </View>
   );
 }

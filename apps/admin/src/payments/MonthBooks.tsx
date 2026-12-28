@@ -50,11 +50,15 @@ export function MonthBooks() {
       if (readsMeAgain(refusal)) void readMe();
       return;
     }
-    await download({
-      name: `whitespace-${of}-${table}.csv`,
-      mediaType: "text/csv",
-      bytes: csvOf(intl.locale, rowsOf(intl, of, answer.data, table)),
-    });
+    try {
+      await download({
+        name: `whitespace-${of}-${table}.csv`,
+        mediaType: "text/csv",
+        bytes: csvOf(intl.locale, rowsOf(intl, of, answer.data, table)),
+      });
+    } catch {
+      return setSaid("payments.books.unsaved");
+    }
     setSaid("payments.books.saved");
     announce("payments.books.saved");
   };

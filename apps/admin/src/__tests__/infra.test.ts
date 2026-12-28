@@ -511,6 +511,7 @@ test.each<[string, OpsProgram[], ReturnType<typeof versionsSentence>]>([
   ["two versions", [program("a"), program("b")], "infra.prog.differ"],
   ["a version and none", [program("a"), program(null)], "infra.prog.differ"],
   ["another version that is silent", [program("a"), program("b", true)], "infra.prog.same"],
+  ["no word from any", [program("a", true), program("b", true)], "infra.prog.none"],
 ])("programs with %s", (_, programs, sentence) => {
   expect(versionsSentence(programs)).toBe(sentence);
 });

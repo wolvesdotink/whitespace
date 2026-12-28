@@ -240,11 +240,11 @@ function Navigation() {
   // A notice above the screens keeps clear of the top edge for them.
   const [notice, setNotice] = useState(false);
   const below = useMemo(() => (notice ? { ...insets, top: 0 } : insets), [notice, insets]);
-  // Before any list needs them, so the signed read stands beside no
+  // Before any list or story needs them, so the signed reads stand beside no
   // unsigned one (app README, "Decisions").
   const api = state.status === "signed_in" ? state.api : null;
   useEffect(() => {
-    if (api !== null) void storesFor(api).blockStore.readAll();
+    if (api !== null) storesFor(api).readAhead();
   }, [api]);
   // Onboarding replaces the tabs while this device can hold an account and
   // holds none that is signed in and set up. Where no account can exist, the

@@ -19,7 +19,7 @@ import OrganisationProjectsRoute from "../app/organisation-projects/[organisatio
 import { AccountNotices } from "../devices/AccountNotices";
 import type { Role } from "../organisations/api";
 import { OrganisationScreen } from "../organisations/OrganisationScreen";
-import type { AccountApi, Notification, SessionState } from "../session/controller";
+import type { AccountApi, HeldEntry, Notification, SessionState } from "../session/controller";
 import { inSentence } from "../testing/fixtures";
 import { deferred, memoryApi, OWN, profileOf } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
@@ -86,6 +86,8 @@ interface Opened {
   readonly Screen?: ComponentType<{ api: AccountApi; id: string }>;
   readonly dueSince?: number | null;
   readonly notifications?: Notification[];
+  /** What waits for a person's check. */
+  readonly held?: readonly HeldEntry[];
 }
 
 const DECIDES = holding(["voice", "root"]);
@@ -96,7 +98,7 @@ async function open(
   voice: Voice,
   members: readonly KeyMember[] | Promise<readonly KeyMember[]> = [],
   share: VoiceApi["share"] = async () => ({ ok: true, value: null }),
-  { Screen = OrganisationScreen, dueSince = null, notifications = [] }: Opened = {},
+  { Screen = OrganisationScreen, dueSince = null, notifications = [], held = [] }: Opened = {},
 ) {
   const memory = memoryApi({
     notifications,
@@ -119,6 +121,7 @@ async function open(
       ],
     ]),
   });
+  if (held.length > 0) memory.queue("readHeld", { ok: true, value: held });
   const world = { voice, members, dueSince };
   const calls = {
     ...memory.api.voice,
@@ -193,6 +196,22 @@ it("shows what a set-up led to that was sent again and answered other_owner", as
   await press(en["common.tryAgain"]);
   expect(await screen.findByText(words("voice.otherOwner"))).toBeOnTheScreen();
   expect(screen.queryByText(words("voice.unfinished"))).toBeNull();
+});
+
+it("says that something waits for a person's check, and leads whoever posts as it there", async () => {
+  const held = [{ post_id: "e".repeat(64), since: 1_800_000_000 }];
+  const { memory } = await open("editor", holding(VOICE), [], undefined, { held });
+  const waits = within(await screen.findByTestId("waits"));
+  expect(waits.getByText(words("voice.held"))).toBeOnTheScreen();
+  expect(memory.requests).toContain(`GET /moderation/held?organisation=${ID}`);
+  await fireEvent.press(waits.getByRole("link", { name: en["statements.voice.title"] }));
+  expect(screen).toHavePathname(`/organisation-decisions/${ID}`);
+});
+
+it("asks nothing of what waits for a member who does not post as it", async () => {
+  const { memory } = await open("member", holding([]));
+  await screen.findByText("Mira");
+  expect(memory.count(`GET /moderation/held?organisation=${ID}`)).toBe(0);
 });
 
 it("warns while no other device can shut devices out", async () => {

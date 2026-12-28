@@ -64,6 +64,8 @@ function Raise({
   const [problem, setProblem] = useState<{ of: "goal" | "total"; problem: Problem } | null>(null);
   const { confirming, ask, cancel, close, trigger } = useConfirmation(goal?.id);
   const heading = useRef<FocusTarget>(null);
+  /** The words of the goal that this form showed or sent. Others come from another device. */
+  const known = useRef<unknown[]>([]);
   // The button that was pressed is gone, and what it led to stands under the heading.
   const stage = `${editing} ${goal?.id}`;
   const before = useRef(stage);
@@ -75,16 +77,21 @@ function Raise({
   /**
    * Saves what `change` makes of what the hub has now: what this page read can
    * be old, and the hub takes the goal and the answer about the total together.
-   * `null` changes nothing.
+   * `null` changes nothing, and `changed` asks the person to look first.
    */
   const save = async (
     of: "goal" | "total",
-    change: (now: Raising) => { goal: Wish["goal"]; total_public?: boolean } | null,
+    change: (now: Raising) => { goal: Wish["goal"]; total_public?: boolean } | "changed" | null,
   ) => {
     setAsking(true);
     setProblem(null);
     const now = await api.money.readRaising();
     const wish = now.ok ? change(now.value) : null;
+    if (wish === "changed") {
+      await again();
+      setAsking(false);
+      return setProblem({ of, problem: { kind: "payment", code: "goal_changed" } });
+    }
     const saved =
       now.ok && wish
         ? await api.money.raise({ total_public: now.value.total_public ?? false, ...wish })
@@ -148,6 +155,10 @@ function Raise({
               {...{ goal, asking }}
               onSave={(wish, touched) =>
                 void save("goal", ({ goal }) => {
+                  const theirs = goal?.id === wish.id ? goal.words : null;
+                  const isNew = theirs != null && !known.current.includes(theirs);
+                  known.current.push(theirs, wish.words);
+                  if (isNew && wish.words != null && wish.words !== theirs) return "changed";
                   const kept = !touched && goal?.id === wish.id && { public: goal.public };
                   return { goal: { ...wish, ...kept } };
                 })
@@ -165,6 +176,7 @@ function Raise({
               disabled={asking || confirming}
               onPress={() => {
                 setProblem(null);
+                known.current = [goal?.words];
                 setEditing(true);
               }}
             />
@@ -249,9 +261,12 @@ function GoalForm({
   // One id for each form, so that a repeat after a lost answer sets no second goal.
   const [id] = useState(() => goal?.id ?? newCreationKey());
   const [text, setText] = useState("");
-  const [words, setWords] = useState(goal?.words ?? "");
+  // What the person left alone follows the goal, which can change on another device.
+  const [typed, setTyped] = useState<string | null>(null);
+  const words = typed ?? goal?.words ?? "";
   const before = goal?.public ?? true;
-  const [shown, setShown] = useState(before);
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const shown = chosen ?? before;
   const amount = goal?.amount ?? centsOf(text);
   const small = amount === null || amount < SMALLEST;
   const wrong = checkBio(words) !== null;
@@ -280,7 +295,7 @@ function GoalForm({
         testID="goal-words"
         label={intl.formatMessage({ id: "money.goal.words" })}
         value={words}
-        onChangeText={setWords}
+        onChangeText={setTyped}
         multiline
         hint={intl.formatMessage({ id: "money.goal.wordsHint" })}
         {...(wrong && { error: intl.formatMessage({ id: "money.error.goalWords" }) })}
@@ -289,7 +304,7 @@ function GoalForm({
       <Checkbox
         label={intl.formatMessage({ id: "money.goal.public" })}
         checked={shown}
-        onChange={setShown}
+        onChange={(on) => setChosen(on === before ? null : on)}
         disabled={asking}
       />
       {shown && !goal?.public && <Text>{intl.formatMessage({ id: "money.goal.means" })}</Text>}
@@ -299,7 +314,7 @@ function GoalForm({
         disabled={asking || small || wrong || words.trim() === ""}
         onPress={() => {
           if (amount === null) return;
-          onSave({ id, amount, public: shown, ...(changed && { words }) }, shown !== before);
+          onSave({ id, amount, public: shown, ...(changed && { words }) }, chosen !== null);
         }}
       />
       <PillButton

@@ -142,6 +142,37 @@ it.each(["money.goal.save", "money.goal.end", "money.yes"] as const)(
   },
 );
 
+it("does not replace words from another device before the person saw them", async () => {
+  const theirs = { ...raising, goal: { ...own, words: "A bridle.", public: false } };
+  const { queue, wishes } = await open(true, raising, theirs, theirs, theirs, theirs);
+  await press(en["money.goal.change"]);
+  await type("goal-words", "Two saddles.");
+  await press(en["money.goal.save"]);
+  expect(await screen.findByText(en["money.error.goalChanged"])).toBeOnTheScreen();
+  expect(screen.getByText("A bridle.")).toBeOnTheScreen();
+  expect(screen.getByTestId("goal-words")).toHaveDisplayValue("Two saddles.");
+  expect(wishes()).toEqual([]);
+  queue("raise", answer(raising));
+  await press(en["money.goal.save"]);
+  // They never said who sees it, so the other device's answer stands.
+  const goal = { id: ID, amount: 50_000, public: false, words: "Two saddles." };
+  await waitFor(() => expect(wishes()).toEqual([{ goal, total_public: false }]));
+});
+
+it("takes the words whose answer got lost for its own", async () => {
+  const sent = { ...raising, goal: { ...own, words: "Two saddles." } };
+  const { queue, wishes } = await open(true, raising, raising, sent, sent);
+  await press(en["money.goal.change"]);
+  await type("goal-words", "Two saddles.");
+  queue("raise", refused({ kind: "unreachable" }), answer(raising));
+  await press(en["money.goal.save"]);
+  expect(await screen.findByTestId("goal-problem")).toBeOnTheScreen();
+  await type("goal-words", "Three saddles.");
+  await press(en["money.goal.save"]);
+  await waitFor(() => expect(wishes()).toHaveLength(2));
+  expect(wishes()[1]).toMatchObject({ goal: { words: "Three saddles." } });
+});
+
 it("ends no goal by an answer about the total, although the hub's answer to a new goal got lost", async () => {
   const { queue, wishes } = await open(true, nothing, nothing, raising, raising);
   await press(en["money.goal.set"]);

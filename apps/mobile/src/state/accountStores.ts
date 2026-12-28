@@ -97,7 +97,13 @@ export type AccountStores = {
    * post, shared by the feed, the account pages and the own profile.
    */
   readonly likes: LikeStore;
-  /** Whether this account likes the story on screen, answered from what the feed's first page read. */
+  /**
+   * Reads whom this account blocks and which live stories it likes, as the
+   * app starts and with the feed's first page. Read beside an unsigned list or
+   * story, they would tell the hub who reads it.
+   */
+  readonly readAhead: () => void;
+  /** Whether this account likes the story on screen, answered from what `readAhead` read. */
   readonly storyLikes: LikeStore;
   /** The posts and stories this device showed and has not reported yet. */
   readonly seen: SeenStore;
@@ -184,13 +190,10 @@ export function storesFor(api: AccountApi): AccountStores {
   const feed = entryList<SeenUntil>(api, async (cursor) => {
     // The row is read with the feed's first page, and at no other time: a
     // read on coming back from a viewer would tell the hub how long the
-    // person looked at an account's stories (principle 3). The blocked
-    // accounts and the liked stories too: read beside an unsigned list, they
-    // would tell the hub who reads it.
+    // person looked at an account's stories (principle 3).
     if (cursor === null) {
       void storyRow.read();
-      void blockStore.readAll();
-      void likedStories.readAll();
+      readAhead();
     }
     const answer = await api.readFeed(cursor);
     if (!answer.ok || cursor !== null) return answer;
@@ -222,6 +225,10 @@ export function storesFor(api: AccountApi): AccountStores {
   const announcer = new Announcer();
   const likes = new LikeStore(postLikes(api), announcer);
   const likedStories = new LikedStories(api);
+  const readAhead = () => {
+    void blockStore.readAll();
+    void likedStories.readAll();
+  };
   // A post the hub no longer publishes leaves the lists this tab keeps, as
   // a post deleted from the own profile does.
   likes.onGone((postId) => {
@@ -299,6 +306,7 @@ export function storesFor(api: AccountApi): AccountStores {
     followStore,
     blockStore,
     likes,
+    readAhead,
     storyLikes: new LikeStore(likedStories, announcer),
     seen: new SeenStore(api),
     kept,

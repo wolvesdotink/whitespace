@@ -7,7 +7,13 @@ import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-lib
 import { Linking, Platform } from "react-native";
 import CostsRoute from "../app/platform-costs";
 import { centsOf } from "../money/amount";
-import { type GivenPayment, moneyApi, storedPayment, type Terms } from "../money/api";
+import {
+  type GivenPayment,
+  type MonthlySupport,
+  moneyApi,
+  storedPayment,
+  type Terms,
+} from "../money/api";
 import { PaymentScreen } from "../money/PaymentPart";
 import { supportHref } from "../money/routes";
 import { SupportLink, SupportScreen } from "../money/SupportScreen";
@@ -135,6 +141,32 @@ it("gives every month only once chosen, after it said what, when again, and how 
   await screen.findByTestId("money-problem");
   expect(posts(memory)).toEqual([expect.stringContaining(" 1000 recipient monthly ")]);
   now.mockRestore();
+});
+
+it("says what the person gives the same one every month already, before a second comes on top", async () => {
+  const memory = hub();
+  const row = { ...PAID, id: ID, recipient: MIRA, opened_at: 1, commission_basis_points: 825 };
+  const rows = (...changes: Partial<MonthlySupport>[]) =>
+    changes.map((change): MonthlySupport => ({ ...row, state: "active", ...change }));
+  const none = { state: "ended" } as const;
+  memory.queue(
+    "readMonthly",
+    answer({ items: rows(none, { recipient: "c".repeat(32) }), nextCursor: "2" }),
+    answer({ items: rows({}, { state: "charge_failed", amount: 500 }), nextCursor: null }),
+  );
+  await open(memory);
+  expect(screen.queryByTestId("runs-already")).toBeNull();
+  await press(en["money.give.monthly"]);
+  expect(await screen.findByTestId("runs-already")).toHaveTextContent(
+    /give .?Mira.? €15\.50 every/,
+  );
+  expect(screen.getByRole("link", { name: en["money.monthly.title"] })).toBeOnTheScreen();
+  await press(en["money.give.once"]);
+  expect(screen.queryByTestId("runs-already")).toBeNull();
+  // Those ended, or are for somebody else.
+  memory.queue("readMonthly", answer({ items: rows(none, { recipient: null }), nextCursor: null }));
+  await press(en["money.give.monthly"]);
+  expect(screen.queryByTestId("runs-already")).toBeNull();
 });
 
 it("offers no monthly support on a hub that is not open for it", async () => {

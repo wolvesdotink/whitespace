@@ -1,7 +1,7 @@
-// The live stories this account likes. The app reads them all with the
-// feed's first page and answers the viewer from here: a signed request for
-// one story, beside the unsigned read of an account's stories, would tell
-// the hub who reads them.
+// The live stories this account likes. The app reads them all as it starts and
+// with the feed's first page, and answers the viewer from here: a signed
+// request for one story, beside the unsigned read of an account's stories,
+// would tell the hub who reads them.
 
 import type { AccountApi, Outcome } from "../session/controller";
 import type { Problem } from "../session/problems";

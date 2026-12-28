@@ -34,8 +34,12 @@ export function programLines(intl: IntlShape, program: OpsProgram): string[] {
   ];
 }
 
-/** Whether the programs that run have one version. A silent one runs no version. */
+/**
+ * Whether the programs that run have one version. A silent one runs no version,
+ * so where all are silent there is none to compare.
+ */
 export function versionsSentence(programs: readonly OpsProgram[]): AdminMessageId {
   const versions = programs.filter(({ silent }) => !silent).map(({ version }) => version ?? null);
+  if (versions.length === 0) return "infra.prog.none";
   return new Set(versions).size > 1 ? "infra.prog.differ" : "infra.prog.same";
 }
