@@ -102,7 +102,8 @@
 //! ([`HostedMedia::with_known_images`]) asks a list of known pictures of child
 //! abuse about each picture it scans, with fingerprints alone, and
 //! [`ask_about_waiting_pictures`] asks again when the list gave no answer. A
-//! picture on the list is served to nobody ([`withheld`]).
+//! picture on the list is served to nobody, nor is what it is the poster of
+//! ([`withheld`]).
 //!
 //! # Account deletion
 //!

@@ -2090,6 +2090,28 @@ pub trait ContentCases: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, bool> {
         Box::pin(async { Ok(true) })
     }
+
+    /// Whether a moderator's removal of `story` stands: nobody reversed it. Also
+    /// when the story is gone since. Locks nothing.
+    fn story_removed<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _story: &'a ContentId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    /// Whether nobody can bring back the post or story `content` any more, which a
+    /// moderator removed: its author contested the removal, and it was upheld. An
+    /// author contests a removal once and at any time, so none is final before
+    /// that, and the answer never becomes `false` again. Locks nothing.
+    fn removed_for_good<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _content: &'a ContentId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
 /// The group that carries the thread of a request to work together.

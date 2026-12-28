@@ -21,6 +21,7 @@ use common::images::png;
 use common::notifications::{self, a_minute_later};
 use common::recordings::video;
 use common::relay::{self, PhotoNode, move_photos, relay_from};
+use common::reports::{Site, removed};
 use common::storage::{
     grant, grant_of, photo_post, register, register_files, start_hosted, upload,
     upload_and_register,
@@ -29,9 +30,11 @@ use common::stories::{self, DAY};
 use common::{Reply, hub, run_outbox};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use ws_collaborations::RequestRecords;
-use ws_core::CollaborationRequests;
-use ws_core::{AccountSuspension, ProfileField, ProfileWords, PublishedProfiles};
+use ws_collaborations::{DraftRecords, RequestRecords};
+use ws_core::{
+    AccountSuspension, CollaborationDrafts, CollaborationRequests, ProfileField, ProfileWords,
+    PublishedProfiles,
+};
 use ws_directory::CertificateFile;
 use ws_identity::IdentityDirectory;
 use ws_identity::ManualClock;
@@ -990,6 +993,70 @@ async fn a_photo_story_runs_as_its_draft_showed_it(pool: PgPool) {
     let reported = RequestRecords.reported_request(&mut conn, &request, &first.account, false);
     let words = reported.await.unwrap().unwrap().words;
     assert_eq!(words.drafts, ["The harbour.\nAt dawn."]);
+}
+
+/// The photo of a story that staff removed is not served through its draft
+/// either, also when the story ended before the decision. The words of the draft
+/// stay, and a reversal brings the photo back.
+#[sqlx::test(migrations = false)]
+async fn the_draft_of_a_story_that_staff_removed_shows_its_words_alone(pool: PgPool) {
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    let (setup, first, second) = (&site.setup, &site.reporter, &site.owner);
+    let path = agreed(setup, first, second, &["story"]).await;
+    // 64 pixels wide and 114 high.
+    let photo = png(83 + 114 * 193 + 5, 1);
+    let (grant, _) = grant(setup, second, &photo).await;
+    upload(setup, &grant, &photo).await;
+    let at = setup.now();
+    let story = async |expiry: Option<UnixTime>| {
+        let manifest = register(setup, second, &[&photo], at, expiry).await;
+        let shape = AspectRatio::Portrait9x16;
+        let image = ImageBlock::new(ContentId::of(&photo), shape, "The harbour.").unwrap();
+        stories::signed(
+            second,
+            at.as_secs(),
+            StoryContent::Image { manifest, image },
+        )
+    };
+    let (draft, runs) = (story(None).await, story(Some(at.saturating_add(DAY))).await);
+    let body = json!({ "number": 1, "part": 0, "story": URL_SAFE_NO_PAD.encode(&draft) });
+    told(setup, second, &format!("{path}/drafts"), &body).await;
+    let id = stories::id(&draft);
+    let approve = format!("{path}/drafts/{id}/approval");
+    let approved = setup.call(first, "POST", &approve).await;
+    assert_eq!(approved.status, StatusCode::OK, "{:?}", approved.body);
+    let live = stories::put_with(setup, second, &runs, json!({ "draft": id })).await;
+    assert_eq!(live.status, StatusCode::CREATED, "{:?}", live.body);
+
+    let author = hex(second.account.as_bytes());
+    let content = json!({ "kind": "story", "story_id": stories::id(&runs), "author": author });
+    let named = json!({ "story_id": stories::id(&runs) });
+    let case = site.case_of(named, content).await;
+    let ends = "UPDATE stories.stories SET published_at = published_at - 86400";
+    sqlx::query(ends).execute(&pool).await.unwrap();
+    ws_stories::remove_ended_now(&setup.state).await.unwrap();
+    // Whether the hub's storage serves the photo, and whether the relay would
+    // ask a node for it.
+    let served = async || {
+        site.run_outbox().await;
+        let renewal = ws_media::renew_leases(&setup.state).await;
+        assert!(renewal.is_ok_and(|report| report.failed == 0));
+        let object = ContentId::of(&photo).to_text();
+        let object = common::get(&format!("/hosted-storage/v1/objects/{object}"));
+        let object = setup.send(object).await.status == StatusCode::OK;
+        let mut conn = pool.acquire().await.unwrap();
+        let draft = ContentId::of(&draft);
+        let author = DraftRecords.draft_author(&setup.state, &mut conn, &draft, &first.account);
+        (object, author.await.unwrap().is_some())
+    };
+    assert_eq!(served().await, (true, true));
+    site.decide(&case, removed()).await;
+    assert_eq!(served().await, (false, false));
+    let words = format!("{path}/drafts/{id}");
+    let words = setup.call(first, "GET", &words).await.json();
+    assert_eq!(words["story"], URL_SAFE_NO_PAD.encode(&draft));
+    site.reverse(second, json!({ "case_id": case }), None).await;
+    assert_eq!(served().await, (true, true));
 }
 
 /// The media module takes a longer video for a manifest that lasts, since a post

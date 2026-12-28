@@ -6,11 +6,12 @@
 
 use std::collections::HashMap;
 
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
-    ActingRole, AppState, CollaborationChange, CollaborationDrafts, DraftStanding, ForPartnership,
-    GoesLive, LookupError, LookupFuture, ManifestReleased, ManifestUse, ManifestUsers, PaidPart,
-    PartStage, ShowsImage, SignedAnswers, SignedRequest, Standing, begin_write, hex, publish,
+    ActingRole, AppState, CollaborationChange, CollaborationDrafts, ContentCases, DraftStanding,
+    ForPartnership, GoesLive, LookupError, LookupFuture, ManifestReleased, ManifestUse,
+    ManifestUsers, PaidPart, PartStage, ShowsImage, SignedAnswers, SignedRequest, Standing,
+    begin_write, hex, publish,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::story::SignedStory;
@@ -574,8 +575,8 @@ pub(crate) async fn read_one(
 }
 
 /// The manifest `id` of a draft, and the key that signed it. For the other side
-/// a picture that a list of known pictures knows is delisted: the hub would
-/// withhold the published post for it.
+/// a picture that a list of known pictures knows is delisted: the hub serves it
+/// to nobody, but cannot stop somebody's own computer that holds it.
 async fn manifest_of(
     state: &AppState,
     conn: &mut PgConnection,
@@ -604,6 +605,9 @@ async fn manifest_of(
     };
     Ok((manifest, receipt.signer))
 }
+
+/// The two sides of a request, the one whose draft it is, and the story that ran it.
+type Reader = ([u8; 16], [u8; 16], i16, Option<Vec<u8>>);
 
 /// The module's [`CollaborationDrafts`], for the app state.
 #[derive(Debug, Clone, Copy, Default)]
@@ -680,6 +684,17 @@ impl CollaborationDrafts for DraftRecords {
         })
     }
 
+    fn story_removal_changed<'a>(
+        &'a self,
+        tx: &'a mut Transaction<'static, Postgres>,
+        story: &'a ContentId,
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move {
+            let changed = parts::story_removal_changed(tx, story);
+            changed.await.map_err(lookup)
+        })
+    }
+
     fn counts_for_partnership<'a>(
         &'a self,
         state: &'a AppState,
@@ -710,17 +725,22 @@ impl CollaborationDrafts for DraftRecords {
         person: &'a AccountId,
     ) -> LookupFuture<'a, Option<AccountId>> {
         Box::pin(async move {
-            let row: Option<([u8; 16], [u8; 16], i16)> = sqlx::query_as(
-                "SELECT r.sender, r.recipient, d.side
+            let row: Option<Reader> = sqlx::query_as(
+                "SELECT r.sender, r.recipient, d.side, d.story_id
                  FROM collaborations.drafts d JOIN collaborations.requests r ON r.id = d.request
                  WHERE d.content_id = $1 AND d.envelope IS NOT NULL AND r.removed_by = '{}'",
             )
             .bind(&content.to_bytes()[..])
             .fetch_optional(&mut *conn)
             .await?;
-            let Some((sender, recipient, side)) = row else {
+            let Some((sender, recipient, side, story)) = row else {
                 return Ok(None);
             };
+            let cases = state.content_cases();
+            let cases = cases.ok_or(LookupError::Internal("the app has no cases"))?;
+            if parts::is_removed(conn, cases, story).await? {
+                return Ok(None);
+            }
             let sides = [sender, recipient].map(AccountId::from_bytes);
             let [first, second] = sides;
             let author = if side == 1 { first } else { second };
@@ -829,29 +849,35 @@ pub(crate) fn read_id(stored: &[u8]) -> Result<ContentId, Failure> {
 }
 
 /// The module's word on top of `P`, the answers of the posts module, to the
-/// media module: a draft that the hub holds needs its manifest as a post does.
-/// The app wraps the posts module's answers in it.
+/// media module: a draft that the hub holds needs its manifest as a post does,
+/// and as a withheld one while `C`, the answers of the moderation module, say
+/// that a removal of the story that ran it stands. The app wraps the posts
+/// module's answers in it.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct DraftManifests<P>(pub P);
+pub struct DraftManifests<P, C>(pub P, pub C);
 
-impl<P: ManifestUsers> ManifestUsers for DraftManifests<P> {
+impl<P: ManifestUsers, C: ContentCases> ManifestUsers for DraftManifests<P, C> {
     fn manifest_use<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         manifest_id: &'a ContentId,
     ) -> LookupFuture<'a, ManifestUse> {
         Box::pin(async move {
-            let named: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM collaborations.drafts WHERE manifest_id = $1)",
+            let drafts: Vec<Option<Vec<u8>>> = sqlx::query_scalar(
+                "SELECT story_id FROM collaborations.drafts WHERE manifest_id = $1",
             )
             .bind(&manifest_id.to_bytes()[..])
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(LookupError::Database)?;
-            if named {
-                return Ok(ManifestUse::Served);
+            .fetch_all(&mut *conn)
+            .await?;
+            let mut needed = self.0.manifest_use(conn, manifest_id).await?;
+            for story in drafts {
+                needed = needed.max(if parts::is_removed(conn, &self.1, story).await? {
+                    ManifestUse::Withheld
+                } else {
+                    ManifestUse::Served
+                });
             }
-            self.0.manifest_use(conn, manifest_id).await
+            Ok(needed)
         })
     }
 

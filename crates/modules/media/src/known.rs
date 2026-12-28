@@ -300,14 +300,30 @@ pub(crate) async fn hold_pictures(state: &AppState) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Whether nobody gets the object `id`: it is a picture that is on a list, or
-/// the hub made it from one. For [`ws_storage::PgStateStore::withheld_by`], on
-/// the provider's own connection.
+/// Whether nobody gets the object `id`: it is a picture that is on a list, or it
+/// stands beside one, such as the video of a poster, or the hub made it from
+/// either. An object stands beside one if a manifest lists both, unless a live
+/// manifest without such a picture lists it too: else whoever names somebody
+/// else's photo beside a known picture would take that photo from everybody.
+/// For [`ws_storage::PgStateStore::withheld_by`], on the provider's own
+/// connection.
 pub fn withheld(conn: &mut PgConnection, id: ContentId) -> ws_storage::WithheldFuture<'_> {
     Box::pin(async move {
+        // A manifest lists its own objects below position 64, and after them up
+        // to thousands that the hub made, of which none is on a list.
         sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM media.known_images WHERE state = 'match' AND content_id
-                 IN (SELECT $1 UNION SELECT source FROM media.derived_objects WHERE content_id = $1))",
+            "WITH known AS (SELECT content_id FROM media.known_images WHERE state = 'match'),
+                  one AS (SELECT $1 AS content_id
+                          UNION SELECT source FROM media.derived_objects WHERE content_id = $1),
+                  listing AS (SELECT o.manifest_id, m.deleted_at IS NULL AS live,
+                                     EXISTS (SELECT 1 FROM media.manifest_objects b
+                                             JOIN known USING (content_id)
+                                             WHERE b.manifest_id = o.manifest_id AND b.position < 64) AS beside
+                              FROM one JOIN media.manifest_objects o USING (content_id)
+                              JOIN media.manifests m USING (manifest_id))
+             SELECT CASE WHEN EXISTS (SELECT 1 FROM one JOIN known USING (content_id)) THEN true
+                         WHEN EXISTS (SELECT 1 FROM listing WHERE live AND NOT beside) THEN false
+                         ELSE EXISTS (SELECT 1 FROM listing WHERE beside) END",
         )
         .bind(id.to_bytes().to_vec())
         .fetch_one(conn)
