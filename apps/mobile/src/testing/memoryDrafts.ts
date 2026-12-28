@@ -29,6 +29,10 @@ export function memorySharedDrafts(
         text: shows.parts.flatMap((part) => (part.kind === "text" ? part.text : [])).join(""),
         paidPartnership: shows.paidPartnership,
         photos: shows.parts.filter(({ kind }) => kind === "image").length,
+        recording:
+          shows.parts.flatMap((part) =>
+            part.kind === "recording" ? part.recording.medium : [],
+          )[0] ?? null,
       }));
       return (await hub.queued("sharedDrafts.list")) ?? { ok: true, value };
     },
@@ -59,7 +63,7 @@ export function memorySharedDrafts(
   const save = (
     organisation: string,
     shared: SharedDraftOf,
-    { language, paidPartnership }: PendingPost,
+    { language, paidPartnership, uploads }: PendingPost,
     parts: SharedDraft["shows"]["parts"],
   ): { readonly version: number; readonly list: string | null } | Refusal["code"] => {
     const now = of(organisation).get(shared.id);
@@ -71,18 +75,19 @@ export function memorySharedDrafts(
       return now !== undefined && same ? { version: now.version, list: now.list } : refused;
     }
     const version = (shared.version ?? 0) + 1;
-    const images = parts.flatMap((part) => (part.kind === "image" ? [part.image] : []));
-    const list = images.length === 0 ? null : (shared.list ?? `list-${shared.id}-${version}`);
+    const files = Object.keys(uploads);
+    const hasFiles = files.length > 0;
+    const list = hasFiles ? (shared.list ?? `list-${shared.id}-${version}`) : null;
     const savedAt = 1_800_000_000;
     const drafts = of(organisation);
     held.set(organisation, drafts);
     drafts.set(shared.id, {
-      ...{ id: shared.id, version, list },
+      ...{ id: shared.id, version, list, files },
       ...{ savedBy: hub.own, savedAt, endsAt: savedAt + 184 * DAY },
       shows: {
         ...{ id: `${shared.id}/${version}`, kind: "text", author: organisation, parts },
         ...{ language, paidPartnership, publishedAt: savedAt },
-        held: images[0] ? { provider: "b".repeat(64), signer: "", blocks: [] } : null,
+        held: hasFiles ? { provider: "b".repeat(64), signer: "", blocks: [] } : null,
       },
     });
     return { version, list };

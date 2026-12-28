@@ -471,9 +471,11 @@ export function videoOf(original: string, altText = "", durationMillis = 5000): 
   };
 }
 
-/** The files of a block that are uploaded: a photo, or a video and its poster. */
+/** The files of a block that are uploaded: a photo, a video and its poster, or a sound with its cover. */
 function filesOf(block: PendingPost["blocks"][number]) {
   if (block.kind === "image") return [block.image];
+  if (block.kind === "sound")
+    return [block.sound, ...(block.sound.cover ? [block.sound.cover] : [])];
   if (block.kind !== "video") return [];
   const { video } = block;
   return [video, { contentId: video.poster, size: video.posterSize }];
@@ -736,6 +738,17 @@ export function memoryApi(
     if (drafts?.some((held) => held.id === id) === false) drafts.unshift({ id, ...times });
   };
   /** A block of a photo as a post shows it, and nothing of another block. */
+  const recordingPart = (
+    block: Extract<PendingPost["blocks"][number], { kind: "video" | "sound" }>,
+  ) => {
+    const isSound = block.kind === "sound";
+    const { contentId, durationMillis } = isSound ? block.sound : block.video;
+    const altText = isSound ? block.sound.cover?.altText : block.video.altText;
+    const film = videoOf(contentId, altText, durationMillis);
+    const title = isSound ? block.sound.title : "";
+    const sound = { ...film, medium: "sound", title, picture: null, ratio: 1 } as const;
+    return { kind: "recording" as const, recording: isSound ? sound : film };
+  };
   const partOf = (block: PendingPost["blocks"][number]) => {
     if (block.kind !== "image") return [];
     const { contentId, width, height, altText } = block.image;
@@ -1701,6 +1714,11 @@ export function memoryApi(
         const file = { contentId, size, durationMillis, width, height, ...picture };
         blocks.push({ kind: "video", video: { ...file, altText: constructText(words) } });
       }
+      if (post.recording?.poster === null) {
+        const { contentId, size, durationMillis, words, cover } = post.recording;
+        const file = { contentId, size, durationMillis, title: constructText(words) };
+        blocks.push({ kind: "sound", sound: { ...file, ...(cover && { cover }) } });
+      }
       const text = constructText(post.text);
       if (text !== "") blocks.push({ kind: "text", text });
       if (blocks.length === 0) return { ok: false, fault: { code: "empty", block: null } };
@@ -1810,9 +1828,10 @@ export function memoryApi(
           `PUT /organisations/${by}/drafts/${draft.id} replaces ${draft.version} list ${draft.list}`,
         );
         if (step?.kind === "refused") return refusal(step.code, [], null);
-        const parts = pending.blocks.flatMap((block): PostPart[] =>
-          block.kind === "text" ? [{ kind: "text" as const, text: block.text }] : partOf(block),
-        );
+        const parts = pending.blocks.flatMap((block): PostPart[] => {
+          if (block.kind === "text") return [{ kind: "text", text: block.text }];
+          return block.kind === "image" ? partOf(block) : [recordingPart(block)];
+        });
         const saved = shared.save(by, draft, pending, parts);
         if (typeof saved === "string") return refusal(saved, [], null);
         if (step?.kind === "stored_then_lost")
@@ -1868,11 +1887,7 @@ export function memoryApi(
         const newest = Math.max(1_800_000_000, ...own.map(publishedOf)) + 60;
         const parts = pending.blocks.flatMap((block): Parameters<typeof imagePost>[2] => {
           if (block.kind === "text") return [block.text];
-          if (block.kind === "video") {
-            const { contentId, altText = "", durationMillis } = block.video;
-            const recording = videoOf(contentId, altText, durationMillis);
-            return [{ kind: "recording", recording }];
-          }
+          if (block.kind !== "image") return [recordingPart(block)];
           return partOf(block).map(({ image }) => image);
         });
         const { language, paidPartnership, topic, highlight } = pending;

@@ -7,7 +7,7 @@
 
 use sqlx::PgConnection;
 use ws_core::{
-    AppState, ConnectedNodes, DerivationView, HeldImage, HeldPicture, LookupError, LookupFuture,
+    AppState, ConnectedNodes, DerivationView, HeldOriginal, HeldPicture, LookupError, LookupFuture,
     ManifestReceipt, ManifestRecords, ManifestUsers, MatchedImage, MediaDelisting,
     MessageAttachments, NodeAddress, ObjectHints, PagePictures, Recording,
 };
@@ -138,12 +138,12 @@ impl ManifestRecords for MediaRecords {
         })
     }
 
-    fn images<'a>(
+    fn originals<'a>(
         &'a self,
         state: &'a AppState,
         manifest_id: ContentId,
         account: AccountId,
-    ) -> LookupFuture<'a, Vec<HeldImage>> {
+    ) -> LookupFuture<'a, Vec<HeldOriginal>> {
         Box::pin(async move {
             if state.extension::<HostedMedia>().is_none() {
                 return Ok(Vec::new());
@@ -156,11 +156,11 @@ impl ManifestRecords for MediaRecords {
             // A manifest has one lease, so its objects have one provider.
             let provider = served.objects.first().map(|object| object.provider_id);
             let location = location(state, provider).await.map_err(lookup)?;
-            let image = |object: store::ServedObject| {
+            let original = |object: store::ServedObject| {
                 let media_type = MediaType::from_code(object.media_type).ok();
-                let media_type = media_type.filter(|kind| kind.is_image())?.mime()?;
-                let original = object.role == ObjectRole::Original.code();
-                original.then(|| HeldImage {
+                let media_type = media_type?.mime()?;
+                let is_original = object.role == ObjectRole::Original.code();
+                is_original.then(|| HeldOriginal {
                     content_id: object.content_id,
                     size: object.size,
                     media_type,
@@ -172,7 +172,7 @@ impl ManifestRecords for MediaRecords {
                     delisted: object.delisted,
                 })
             };
-            Ok(served.objects.into_iter().filter_map(image).collect())
+            Ok(served.objects.into_iter().filter_map(original).collect())
         })
     }
 

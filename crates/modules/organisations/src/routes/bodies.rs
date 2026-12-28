@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use ws_core::{LegalNotice, LocationView};
+use ws_core::{DerivationView, LegalNotice, LocationView};
 
 use crate::drafts::DraftContent;
 
@@ -398,7 +398,8 @@ pub struct DraftInput {
     pub content: DraftContent,
 }
 
-/// The file of a photo of a draft.
+/// A file of a draft: a photo, the video or the sound, or the picture that stands
+/// for one.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct DraftFile {
     /// The content id, 66 lowercase hex digits. Check the bytes against it.
@@ -409,9 +410,27 @@ pub struct DraftFile {
     pub media_type: String,
     /// Where to fetch it. Empty while no provider has it.
     pub locations: Vec<LocationView>,
-    /// Whether a decision took the photo off the platform. A post with it is
+    /// Whether a decision took the file off the platform. A post with it is
     /// refused.
     pub removed: bool,
+}
+
+/// What a viewer verifies the video or the sound of a draft with, and plays it from.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DraftPlayback {
+    /// The upload list of the draft, signed with the organisation's key, in base64url
+    /// without padding (section 8 of docs/protocol/storage.md).
+    pub manifest: String,
+    /// When the hub received the list, in seconds since the Unix epoch.
+    pub manifest_received_at: u64,
+    /// What the hub derived from the file.
+    pub derivation: DerivationView,
+    /// The standing of the key that signed the list (structure type 49 of
+    /// docs/protocol/directory.md), in base64url without padding.
+    pub key_standings: Vec<String>,
+    /// The certificates (structure type 48) of the hub keys that signed the derivation
+    /// and the standing, in base64url without padding.
+    pub hub_key_certificates: Vec<String>,
 }
 
 /// A draft that the members of an organisation share.
@@ -423,8 +442,12 @@ pub struct SharedDraftView {
     pub version: u32,
     /// What it holds.
     pub content: DraftContent,
-    /// The files of its photos. One is absent that the hub does not serve.
+    /// Its files. One is absent that the hub does not serve.
     pub files: Vec<DraftFile>,
+    /// What plays its video or its sound. Null without one, for one that the hub does
+    /// not serve, and once a decision took its file or the poster of the video off the
+    /// platform.
+    pub playback: Option<DraftPlayback>,
     /// Who saved this version, 32 lowercase hex digits. Null for somebody who is no
     /// member any more or hides their membership from the caller. The answer does
     /// not say which.
@@ -449,6 +472,8 @@ pub struct SharedDraftEntry {
     pub paid_partnership: bool,
     /// How many photos it has.
     pub photos: u32,
+    /// `video` or `sound` if it has one, otherwise null.
+    pub recording: Option<String>,
     /// Who saved it last, as in [`SharedDraftView`].
     pub saved_by: Option<String>,
     /// Seconds since the Unix epoch when somebody saved it last.

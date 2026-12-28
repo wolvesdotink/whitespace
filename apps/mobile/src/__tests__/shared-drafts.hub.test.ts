@@ -1,15 +1,18 @@
-// A shared draft with a photo against the real hub and its hosted provider: a
-// member who has read nothing else loads the photo, and the owner makes a post
-// of the draft, which ends it. Run with `pnpm test:hub`.
+// Shared drafts with files against the real hub and its hosted provider: a
+// member who has read nothing else loads the photo and plays the sound, and
+// the owner makes a post of the draft, which ends it. Run with `pnpm test:hub`.
 
+import { readFileSync } from "node:fs";
 import * as core from "@whitespace/crypto";
 import { headerSize } from "@whitespace/crypto/image-header";
+import { soundOf } from "@whitespace/crypto/test-author";
 import { startHub, stopAllHubs, type TestHub } from "@whitespace/crypto/test-hub";
 import { scene } from "@whitespace/crypto/test-png";
 import { IDBFactory } from "fake-indexeddb";
 import type { PostImage } from "../images/read";
 import { type AccountApi, SessionController } from "../session/controller";
 import { storesFor } from "../state/accountStores";
+import type { RecordingWay } from "../state/images";
 import { nodeFetch } from "../testing/nodeFetch";
 import { nodePhotoEncoder } from "../testing/nodePhotos";
 
@@ -30,18 +33,23 @@ jest.mock("../session/config", () => ({
 const globals = globalThis as { indexedDB?: unknown; fetch?: unknown; BroadcastChannel?: unknown };
 const original = { ...globals };
 
+let north: Awaited<ReturnType<typeof newOrganisation>>;
+
 beforeAll(async () => {
   const env = { WS_TEST_HUB_VOICES: "yes", WS_TEST_HUB_PROVES_WEBSITES: "yes" };
   const hub: TestHub = await startHub({ env });
   mockSettings = { url: hub.url, rootKey: Buffer.from(hub.rootKey).toString("base64url") };
   globals.fetch = nodeFetch;
   globals.BroadcastChannel = undefined;
+  north = await newOrganisation();
 });
 
 afterAll(async () => {
   Object.assign(globals, original);
   await stopAllHubs();
 });
+
+const SOUND = readFileSync(`${__dirname}/../../../../crates/ws-video/tests/fixtures/sound.m4a`);
 
 /** A new account in a browser profile of its own, whose picker answers one photo. */
 async function newAccount(): Promise<AccountApi> {
@@ -57,6 +65,20 @@ async function newAccount(): Promise<AccountApi> {
     },
     pickPhotos: async () => [{ name: "ridge.png", blob: new Blob([scene(300, 400, 1)]) }],
     encodePhoto: nodePhotoEncoder([]),
+    recordings: (crypto) => ({
+      stories: false,
+      pick: async () => ({ name: "sound.m4a", blob: new Blob([SOUND]) }),
+      copy: async () => {
+        const { bytes, block } = soundOf(crypto, new Uint8Array(SOUND));
+        const { size, durationMillis } = block.sound;
+        const file = { contentId: crypto.contentIdText(bytes), blob: new Blob([bytes]) };
+        return {
+          ...{ ...file, size, durationMillis, picture: null, hiddenStart: false },
+          ...{ uri: "copy", release: () => {} },
+        };
+      },
+      poster: async () => null,
+    }),
   });
   await session.start();
   await session.create();
@@ -83,7 +105,16 @@ const settled = (api: AccountApi, image: PostImage) =>
     check();
   });
 
-it("shows a member the photo of a draft, and the post that is made of it", async () => {
+/** A player that asks no provider for leave. */
+const WAY: RecordingWay = {
+  gate: async () => () => {},
+  isRelayed: () => false,
+  notRelayed: () => {},
+  relayIsOff: () => {},
+};
+
+/** An organisation with its owner and a member. */
+async function newOrganisation() {
   const [owner, member] = [await newAccount(), await newAccount()];
   const { organisations, voice } = owner;
   const words = { name: "North", description: "" };
@@ -96,7 +127,11 @@ it("shows a member the photo of a draft, and the post that is made of it", async
   done(await organisations.invite(id, member.account, "member"));
   const [invitation] = done(await member.organisations.readReceivedInvitations(null)).items;
   done(await member.organisations.acceptInvitation(id, invitation?.id ?? ""));
+  return { id, owner, member };
+}
 
+it("shows a member the photo of a draft, and the post that is made of it", async () => {
+  const { id, owner, member } = north;
   const form = storesFor(owner).partDrafts.of("draft", { sharedBy: id });
   if (owner.photos === undefined) throw new Error("no photo kit");
   await form.addPhotos(await owner.photos.pick());
@@ -124,5 +159,39 @@ it("shows a member the photo of a draft, and the post that is made of it", async
   const [post] = done(await member.readPostsOf(id, null)).posts;
   expect(post).toMatchObject({
     parts: [{ kind: "image", image: { altText: "Green hills." } }, { text: "The hills." }],
+  });
+});
+
+it("plays a member the sound of a draft, which an editor posts from another device", async () => {
+  const { id, owner, member } = north;
+  const { partDrafts, loadPicture } = storesFor(owner);
+  const form = partDrafts.of("sound", { sharedBy: id });
+  await form.addRecording({ name: "sound.m4a", blob: new Blob([SOUND]) });
+  form.setWords("Bells");
+  form.setRights(true);
+  expect(await form.save("en")).toBe(true);
+
+  expect(done(await member.sharedDrafts.list(id))[0]).toMatchObject({ recording: "sound" });
+  const draft = done(await member.sharedDrafts.read(id, form.shared.id));
+  const play = async (from: typeof draft.shows) => {
+    const [part] = from.parts;
+    if (part?.kind !== "recording" || typeof part.recording.open !== "object") return part;
+    if (!("read" in part.recording.open)) return part;
+    return part.recording.open.read(new AbortController().signal, WAY);
+  };
+  expect(await play(draft.shows)).toMatchObject({ kind: "ready" });
+
+  // The form of somebody who has the draft from the hub alone, and not the file.
+  const other = partDrafts.of("other", { sharedBy: id });
+  await other.take(done(await owner.sharedDrafts.read(id, form.shared.id)), loadPicture);
+  other.setText("At noon.");
+  expect(await other.save("en")).toBe(true);
+  other.speaksAs({ id, name: "North", language: "en", manages: true });
+  expect(await other.publish("en")).toBe(false);
+  other.setRights(true);
+  expect(await other.publish("en")).toBe(true);
+  const [post] = done(await member.readPostsOf(id, null)).posts;
+  expect(post).toMatchObject({
+    parts: [{ kind: "recording", recording: { title: "Bells" } }, { text: "At noon." }],
   });
 });

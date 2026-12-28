@@ -95,7 +95,7 @@ import { PLACES_OFFERED, VOICES_OFFERED } from "../members/offered";
 import { type MoneyApi, moneyApi } from "../money/api";
 import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
-import { type SharedDraftsApi, sharedDraftsApi } from "../organisations/drafts";
+import { type SharedDraftsApi, type SharedFiles, sharedDraftsApi } from "../organisations/drafts";
 import type { Payer } from "../page/advertising";
 import type { Camera } from "../photos/camera";
 import { PUBLISH_TYPE } from "../photos/plan";
@@ -107,7 +107,7 @@ import {
   type PreparedPhoto,
   preparePhoto,
 } from "../photos/prepare";
-import type { PostRecording } from "../player/read";
+import { type PostRecording, videoRatio } from "../player/read";
 import {
   type OrganisationProjectsApi,
   type ProjectsApi,
@@ -2941,6 +2941,42 @@ export class SessionController {
       const shownBy = { id: postId, inProject: asMember };
       return mediaOf(viewer).start(shownBy, { ...derived, objects }, signal, way);
     };
+    /** Verifies what plays the video or the sound of a draft that members share, which nobody signed. */
+    const verifyShared: SharedFiles["verify"] = async (organisation, file, playback) => {
+      const { core } = env;
+      const viewer = await ownPins();
+      if (viewer === null) return "unreachable";
+      const directory = { hub_key_certificates: playback.hub_key_certificates };
+      addCertificates(core, viewer, { directory });
+      const author = core.fromHex(organisation);
+      await core.pinAccounts(hub, viewer, [organisation], undefined);
+      if (!live() || this.#othersPins !== viewer) return "unreachable";
+      const refused: Refused = new Map();
+      const check = (failed: (author: string, error: unknown) => void) => {
+        try {
+          const receivedAt = core.unixSeconds(playback.manifest_received_at);
+          const manifest = { envelope: core.fromBase64(playback.manifest), receivedAt };
+          const standings = playback.key_standings.map((one) => core.fromBase64(one));
+          const given = { manifest, standings, account: author };
+          return viewer.verifySharedDerivation(
+            given,
+            file,
+            core.fromBase64(playback.derivation.derivation),
+          );
+        } catch (error: unknown) {
+          refused.set(organisation, viewer.pinnedRootKey(author));
+          failed(organisation, error);
+          return null;
+        }
+      };
+      let objects = await core.checkWithPins(hub, viewer, undefined, check);
+      if (objects === null && (await learnKeys(viewer, refused))) objects = check(() => {});
+      if (!live() || this.#othersPins !== viewer) return "unreachable";
+      if (objects === null)
+        return viewer.pinnedRootKey(author) === null ? "unreachable" : "altered";
+      const verified = { ...playback.derivation, objects };
+      return (signal, way) => mediaOf(viewer).start(null, verified, signal, way);
+    };
     const mediaOf = (viewer: ViewerState): PostMedia => ({
       addresses: lookupOf(viewer),
       open: openRecording,
@@ -2949,7 +2985,7 @@ export class SessionController {
           crypto,
           addresses: lookupOf(viewer),
           way: { ...way, gate: gateOf(way.gate) },
-          relay: (id: string) => relayOf(shownBy, id),
+          relay: shownBy && ((id: string) => relayOf(shownBy, id)),
           playback: { objects, locations: locations.map((location) => location.provider_id) },
         };
         return readRecording(env.core, read, signal, env.core.peaksOf(peaks));
@@ -3156,14 +3192,17 @@ export class SessionController {
       voice: voices,
       projects: projectsApi(hub),
       projectsOf: (organisation) => projectsOf(hub, organisation),
-      sharedDrafts: sharedDraftsApi(hub, async () => {
-        const viewer = await ownPins();
-        if (viewer === null) return { ok: false, problem: { kind: "unexpected" } };
-        const keys = await hub.get("/directory/hub-keys");
-        if (!keys.ok) return { ok: false, problem: problemOf(keys.error) };
-        const { certificates } = keys.data;
-        addCertificates(env.core, viewer, { directory: { hub_key_certificates: certificates } });
-        return { ok: true, value: lookupOf(viewer) };
+      sharedDrafts: sharedDraftsApi(hub, {
+        addresses: async () => {
+          const viewer = await ownPins();
+          if (viewer === null) return { ok: false, problem: { kind: "unexpected" } };
+          const keys = await hub.get("/directory/hub-keys");
+          if (!keys.ok) return { ok: false, problem: problemOf(keys.error) };
+          const { certificates } = keys.data;
+          addCertificates(env.core, viewer, { directory: { hub_key_certificates: certificates } });
+          return { ok: true, value: lookupOf(viewer) };
+        },
+        verify: verifyShared,
       }),
       collaborations: collaborationsApi(hub, {
         readTerms: (request, organisation) =>
@@ -5613,7 +5652,8 @@ type PostMedia = {
   ) => Promise<RecordingRead>;
   /** Reads what to play of a derivation with the `objects` that verified. */
   readonly start: (
-    shownBy: ShownBy,
+    /** `null` for a draft that members share: the relay gives out what a post or a story shows. */
+    shownBy: ShownBy | null,
     derived: Pick<Derivation, "locations" | "peaks"> & {
       readonly objects: ReturnType<ViewerState["verifyDerivation"]>;
     },
@@ -5899,7 +5939,7 @@ async function readRecording(
   }: Pick<DownloadOptions, "crypto" | "addresses"> & {
     readonly way: Omit<RecordingWay, "gate"> & { readonly gate: ProviderGate };
     /** How a download gets the object of a content id from the hub's relay. */
-    readonly relay: (original: string) => ReturnType<RelayOf>;
+    readonly relay: ((original: string) => ReturnType<RelayOf>) | null;
     readonly playback: NonNullable<ShownStory["playback"]>;
   },
   signal: AbortSignal,
@@ -5912,11 +5952,11 @@ async function readRecording(
     let node: string | null = null;
     const gate: ProviderGate = async (provider, ...rest) => {
       const leave = await way.gate(provider, ...rest);
-      if (leave === null && way.isRelayed(provider)) node = provider;
+      if (leave === null && relay !== null && way.isRelayed(provider)) node = provider;
       return leave;
     };
     const direct = await core.downloadImage({ crypto, image, addresses, signal: stop, gate });
-    if (direct.ok || node === null || stop.aborted) return direct;
+    if (direct.ok || node === null || relay === null || stop.aborted) return direct;
     const through = relay(contentId);
     const relayed = await core.downloadImage({
       ...{ crypto, signal: stop, ...through },
@@ -5950,7 +5990,7 @@ function recordingOf(
   // A block of a verified post names its original and its length.
   if (original === null || durationMs === null) throw new Error("a recording without its fields");
   const video = width !== null && height !== null;
-  const ratio = video ? Math.min(16 / 9, Math.max(9 / 16, width / height)) : 1;
+  const ratio = video ? videoRatio(width, height) : 1;
   const altText = block.altText ?? "";
   return {
     medium: video ? "video" : "sound",

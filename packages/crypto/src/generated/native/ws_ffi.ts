@@ -6407,6 +6407,44 @@ export class ViewerState extends UniffiAbstractObject {
     }
     
 /**
+ * Verifies the `derivation` that the hub signed for `original`, 33 bytes, the
+ * video, or with `is_sound` the recording, of a draft that the members of the
+ * organisation `account`, 16 bytes, share, and returns what a player may load
+ * for it (storage section 9.2). Nobody signed the draft, so it verifies its upload
+ * list, `manifest`, alone. Pin the root key of `account` first.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an id of the wrong length,
+ * then the errors of posts section 10.3 for the list, then those of
+ * [`verify_derivation`](Self::verify_derivation) after its post.
+ */
+    verifySharedDerivation(manifest: Uint8Array, manifestReceivedAt: bigint, standings: Array<Uint8Array>, account: Uint8Array, original: Uint8Array, isSound: boolean, derivation: Uint8Array, systemTime: bigint): Array<DerivedObject> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_shared_derivation(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(manifest, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(manifestReceivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(original, nativeModule().rustbuffer_alloc),
+        FfiConverterBool.lower(isSound, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(derivation, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceTypeDerivedObject.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Verifies a key standing answer (directory section 11.3) and keeps
  * it as revocation evidence if it carries a revocation. Returns when
  * the hub recorded the key's certificate, or `None` if the answer does
@@ -10777,6 +10815,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_provider_entry() !== 64406) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_provider_entry");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_shared_derivation() !== 31815) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_shared_derivation");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_standing() !== 44743) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_standing");

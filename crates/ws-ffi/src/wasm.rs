@@ -1518,6 +1518,35 @@ impl ViewerState {
         Ok(objects.into_iter().map(DerivedObject).collect())
     }
 
+    /// Verifies the derivation of a video or a recording of a draft that the
+    /// members of an organisation share.
+    #[wasm_bindgen(js_name = verifySharedDerivation)]
+    #[expect(clippy::too_many_arguments, reason = "the inputs of the check")]
+    pub fn verify_shared_derivation(
+        &self,
+        manifest: &[u8],
+        manifest_received_at: f64,
+        standings: Vec<Uint8Array>,
+        account: &[u8],
+        original: &[u8],
+        is_sound: bool,
+        derivation: &[u8],
+        system_time: f64,
+    ) -> JsResult<Vec<DerivedObject>> {
+        let standings = standings.iter().map(Uint8Array::to_vec).collect();
+        let objects = wrap(self.0.verify_shared_derivation(
+            manifest,
+            time(manifest_received_at)?,
+            standings,
+            account,
+            original,
+            is_sound,
+            derivation,
+            time(system_time)?,
+        ))?;
+        Ok(objects.into_iter().map(DerivedObject).collect())
+    }
+
     /// Verifies the derivation of a video or a recording of a post.
     #[wasm_bindgen(js_name = verifyDerivation)]
     #[expect(

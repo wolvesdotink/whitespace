@@ -217,9 +217,17 @@ export function SharedDraftsScreen({
           {answer.value.drafts.map((draft) => (
             <Panel key={draft.id} gap="sm" testID="shared-draft">
               <Text>{words(draft.text)}</Text>
-              {(draft.photos > 0 || draft.paidPartnership) && (
+              {(draft.photos > 0 || draft.recording !== null || draft.paidPartnership) && (
                 <Text variant="caption" tone="muted">
                   {[
+                    ...(draft.recording !== null
+                      ? [
+                          intl.formatMessage(
+                            { id: "sharedDrafts.recording" },
+                            { medium: draft.recording },
+                          ),
+                        ]
+                      : []),
                     ...(draft.photos > 0
                       ? [
                           intl.formatMessage(

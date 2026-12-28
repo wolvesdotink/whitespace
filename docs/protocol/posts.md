@@ -614,7 +614,7 @@ What this gives:
 - The hub cannot attach other media. Another manifest has another manifest id, and a viewer refuses the pair with `manifest_mismatch`.
 - The hub cannot reuse a manifest under another post. A post of another account that names the manifest fails with `wrong_account`. A post of the same account that names it is the creator's own choice, signed by the creator.
 
-What remains possible: a manifest is still a valid storage structure on its own, and the hub can serve it without a post, as it always could. A viewer that follows this document shows an original only through a block of a post that names the manifest (section 10.3), so such a manifest shows nothing. The creator can name one manifest in several posts; each is a post the creator signed.
+What remains possible: a manifest is still a valid storage structure on its own, and the hub can serve it without a post, as it always could. A viewer that follows this document shows an original only through a block of a post that names the manifest (section 10.3), so such a manifest shows nothing. The one exception is the video or the recording of a draft that the members of an organisation share (storage section 9.2): nobody signs that draft, and its page says that the hub could read it. The creator can name one manifest in several posts; each is a post the creator signed.
 
 Rejected alternatives:
 

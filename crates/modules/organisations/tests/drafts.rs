@@ -20,7 +20,7 @@ fn content(text: &str) -> Value {
     let photos: [Value; 0] = [];
     json!({
         "text": text, "language": "en", "paid_partnership": false, "photos": photos,
-        "manifest": null,
+        "recording": null, "manifest": null,
     })
 }
 

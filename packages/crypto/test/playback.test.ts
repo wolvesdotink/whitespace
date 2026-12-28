@@ -56,17 +56,24 @@ async function opened() {
       original,
       fromHex(recordings.derivations[index]),
     );
+  // Its upload list alone, as the hub serves it with a draft that an organisation shares.
+  const ofShared = (index: 0 | 1, original: string, isSound: boolean) =>
+    viewer.verifySharedDerivation(
+      { ...received, standings: input.standings, account: f.account },
+      { original, isSound },
+      fromHex(recordings.derivations[index]),
+    );
   const load = async ({ contentId }: DerivedObject) => {
     const bytes = stored.get(contentId);
     if (bytes === undefined) throw new Error(`nothing stored for ${contentId}`);
     return { ok: true as const, bytes, mediaType: null };
   };
   const versions = (derivation: string) => viewer.verifyImageVersions(input, [fromHex(derivation)]);
-  return { viewer, blocks, objectsOf, ofDraft, load, versions };
+  return { viewer, blocks, objectsOf, ofDraft, ofShared, load, versions };
 }
 
 test("a post says what a video and a recording show, and its derivations what they play", async () => {
-  const { blocks, objectsOf, ofDraft, load } = await opened();
+  const { blocks, objectsOf, ofDraft, ofShared, load } = await opened();
   expect(blocks.filter((block) => block.kind !== "text")).toMatchObject([
     { kind: "video", width: 320, height: 240, altText: "A test pattern.", title: null },
     { kind: "audio", title: "A test tone", imageOriginal: null, width: null },
@@ -76,6 +83,9 @@ test("a post says what a video and a recording show, and its derivations what th
   const originals = blocks.map((block) => block.recordingOriginal ?? "");
   expect(blocks[0]?.recordingSize).toBeGreaterThan(0);
   expect([ofDraft(0, originals[0] ?? ""), ofDraft(1, originals[1] ?? "")]).toEqual([video, sound]);
+  const shared = [ofShared(0, originals[0] ?? "", false), ofShared(1, originals[1] ?? "", true)];
+  expect(shared).toEqual([video, sound]);
+  expect(() => ofShared(0, originals[0] ?? "", true)).toThrow("media_mismatch");
   expect(await readPlayback(video, load)).toEqual({
     kind: "ready",
     versions: [
