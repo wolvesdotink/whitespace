@@ -196,7 +196,8 @@ export function StoriesScreen({
   const focused = useIsFocused();
   const inView = useLatest(focused);
   const router = useRouter();
-  const { announcer, opened, images, storyLikes, archive, highlights, keeper } = storesFor(api);
+  const { announcer, opened, images, storyLikes, archive, highlights, keeper, ownStories } =
+    storesFor(api);
   const kept = useSnapshot(archive);
   const row = useSnapshot(highlights);
   const [read, setRead] = useState<Read>({ kind: "loading" });
@@ -238,11 +239,12 @@ export function StoriesScreen({
           const name = nameOf(author.value, intl);
           const authors = new Map([[account, author.value]]);
           setRead({ kind: "ready", name, project: null, authors, ...stories.value });
+          if (account === api.account) ownStories.set(stories.value.stories);
         }
       },
     );
     return () => stop.abort();
-  }, [api, account, inProject, organisation, attempt]);
+  }, [api, account, inProject, organisation, attempt, ownStories]);
 
   const all = read.kind === "ready" ? read.stories : NONE;
   const shown = useShownStories(api, all);
@@ -389,6 +391,7 @@ export function StoriesScreen({
     const dropped = own ? await archive.remove(id) : answer;
     if (!dropped.ok) return dropped;
     announcer.say("stories.deleted");
+    ownStories.drop(id);
     leaveOut(id);
     return answer;
   };

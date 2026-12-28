@@ -176,7 +176,7 @@ describe("the sentences of a statement", () => {
       "Whitespace removed your comment on January 15, 2027.",
       en["statements.reachPlatform"],
       en["statements.noEnd"],
-      "The decision says the comment breaks the platform's guidelines on hate.",
+      "The decision says the comment breaks Whitespace's guidelines on hate.",
     ]);
     expect(say(text.facts)).toEqual([
       en["statements.startedByReport"],
@@ -235,7 +235,7 @@ describe("the sentences of a statement", () => {
       "Whitespace marked your story as advertising on January 15, 2027, because the label was missing.",
       expect.stringMatching(/^The story itself stays visible, .+ Published again with the label, /),
       en["statements.topicReach"],
-      "The decision says the story breaks the platform's guidelines on labelling advertising.",
+      "The decision says the story breaks Whitespace's guidelines on labelling advertising.",
     ]);
     expect(text.complete).toBe(true);
     expect(ids(inVoice(text).decision)[0]).toBe("statements.voice.markedAsAd");

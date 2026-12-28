@@ -8,6 +8,8 @@ export type StoryRowItem = {
   key: string;
   name: string;
   uri?: string;
+  /** See `StoryRing`: without letters the preview shows a person icon. */
+  avatarName?: string;
   /** Whether the person opened the newest story, which the ring shows. */
   state: StoryState;
   /** What screen readers announce, already translated. See `StoryRing`. */
@@ -74,6 +76,7 @@ export function StoryRow({ items, onOpen, label, add, more, testID }: StoryRowPr
                 testID={`story-${item.key}`}
                 name={item.name}
                 {...(item.uri !== undefined && { uri: item.uri })}
+                {...(item.avatarName !== undefined && { avatarName: item.avatarName })}
                 state={item.state}
                 label={item.label}
                 onPress={() => onOpen(item.key)}

@@ -2,7 +2,7 @@ import { Notice, Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import { useIsFocused } from "expo-router";
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import { Keyboard, View } from "react-native";
+import { View } from "react-native";
 import { PostArea } from "../areas/PostArea";
 import { BottomBar } from "../components/BottomBar";
 import { type FocusTarget, focus } from "../components/focus";
@@ -10,7 +10,6 @@ import { useSystemBack } from "../components/systemBack";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
-import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { useLatest } from "../page/LikeControl";
 import { listMore, listStatus } from "../page/lists";
 import { BylineView, Timeline } from "../page/Timeline";
@@ -528,15 +527,7 @@ export function CommentsScreen({
       ownShown.comments.some((comment) => comment.id === replacing && canReplace(comment));
     if (closed || above === null || !found) endReplace(replacing);
   }, [ownShown, replacing, endReplace, closed, above]);
-  const { unsent, mayArrive } = mode;
-  const { confirming, ask, cancel, trigger } = useConfirmation(unsent ? mayArrive : undefined);
-  const back = () => {
-    if (!unsent) return leave();
-    // The bar with the question is away while the keyboard is up.
-    Keyboard.dismiss();
-    ask();
-  };
-  const leaveAnyway = useSystemBack(() => (confirming ? cancel() : back()), unsent);
+  useSystemBack(leave, false);
   const title = intl.formatMessage({ id: "comments.title" });
   return (
     <View style={{ flex: 1 }} testID="comments">
@@ -654,27 +645,7 @@ export function CommentsScreen({
         more={listMore(snapshot, list, intl, LABELS)}
       />
       <BottomBar>
-        {confirming ? (
-          <View style={{ width: "100%" }}>
-            <Confirm
-              question={intl.formatMessage({
-                id: mayArrive ? "comments.leaveOpen" : "comments.leaveConfirm",
-              })}
-              confirmLabel={intl.formatMessage({
-                id: mayArrive ? "common.back" : "comments.leave",
-              })}
-              cancelLabel={intl.formatMessage({ id: "comments.stay" })}
-              onConfirm={() => leaveAnyway(leave)}
-              onCancel={cancel}
-            />
-          </View>
-        ) : (
-          <PillButton
-            ref={trigger}
-            label={intl.formatMessage({ id: "common.back" })}
-            onPress={back}
-          />
-        )}
+        <PillButton label={intl.formatMessage({ id: "common.back" })} onPress={leave} />
       </BottomBar>
     </View>
   );

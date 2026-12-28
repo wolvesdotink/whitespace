@@ -75,15 +75,13 @@ export function useCommentMode(
   const [text, setText] = useState(() => kept.read(name).text);
   // The words `replace` put in the field, which a reload does not lose.
   const [given, setGiven] = useState("");
-  /** Whether leaving would lose words the person wrote. */
+  /** Whether the field holds words the person wrote, which closing the tab would lose. */
   const unsent = text.trim() !== "" && text !== given;
   useUnloadGuard(unsent);
-  // Whoever leaves the screen was asked, and lets the words go.
-  useEffect(() => () => kept.keep(name, NO_WORDS), [kept, name]);
   const [sending, setSending] = useState<Sending>(OPEN);
   /** The hub may take these words, or have them, without an answer here. */
   const mayArrive = sending.kind === "sending" || sending.kept !== null;
-  /** The last run of the app ended before the answer to these words. */
+  /** The person left, or the app ended, before the answer to these words. */
   const [cutOff, setCutOff] = useState(() => kept.read(name).sent !== null);
   const maybe = mayArrive || cutOff;
   useEffect(
@@ -137,8 +135,15 @@ export function useCommentMode(
     }
     setSending({ kind: "sending" });
     setCutOff(false);
-    const answer = await api.sendComment(request.comment, signal, request.replaces);
-    if (signal.aborted) return;
+    // Leaving does not stop it: the hub may have the comment already.
+    const answer = await api.sendComment(request.comment, request.replaces);
+    if (signal.aborted) {
+      const words = kept.read(name);
+      const open = !answer.ok && keepsComment(answer.problem);
+      if (words.text === text && !open)
+        kept.keep(name, answer.ok ? NO_WORDS : { ...words, sent: null });
+      return;
+    }
     if (!answer.ok) return fail(answer.problem, keepsComment(answer.problem) ? request : null);
     landing.current = field.current;
     setText("");
@@ -146,7 +151,7 @@ export function useCommentMode(
     setReplacing(null);
     announcer.say(request.replaces !== undefined ? "comments.replaced" : "comments.sent");
     onSent(request.comment.commentIdText);
-  }, [sending, text, replacing, api, post, language, signal, fail, announcer, onSent]);
+  }, [sending, text, replacing, api, post, language, signal, fail, announcer, onSent, kept, name]);
 
   /** Drops the problem and the kept request, unless a send runs. */
   const reset = useCallback(
@@ -188,8 +193,6 @@ export function useCommentMode(
 
   return {
     text,
-    unsent,
-    mayArrive,
     cutOff,
     changeText,
     sending,
@@ -209,8 +212,8 @@ export type CommentMode = ReturnType<typeof useCommentMode>;
 
 /**
  * The field and the send control of the comments screen. The text lives
- * in `useCommentMode`, which the screen owns, for as long as the screen
- * is open; leaving it asks first while words would be lost. Sending signs
+ * in `useCommentMode`, which the screen owns, and in `KeptWords`, where it
+ * waits for the person to come back to the post. Sending signs
  * the comment on this device and sends it; while it runs, the field and the
  * control are off and the control says so. Afterwards focus goes back to
  * the field, or to the control after a failure, if it fell to the page, and

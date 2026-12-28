@@ -783,109 +783,6 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
           {...(hint !== undefined && { hint })}
           {...(fieldError !== undefined && { error: fieldError })}
         />
-        <LanguageChoice
-          language={language}
-          offered={languages.offered}
-          editable={editable}
-          why={intl.formatMessage({ id: "compose.languageWhy" })}
-          onChoose={(choice) => draft.setLanguage(choice)}
-          buttonRef={focusRef("language")}
-          blockRef={focusRef("languages")}
-        />
-        {part === undefined && (
-          <TopicChoice
-            chosen={intl.formatMessage(
-              { id: "topic.is" },
-              {
-                topic: intl.formatMessage({
-                  id: state.topic === null ? "topic.none" : TOPIC_NAMES[state.topic],
-                }),
-              },
-            )}
-            editable={editable}
-            onChoose={(topic) => draft.setTopic(topic)}
-            blockRef={focusRef("topic")}
-          />
-        )}
-        {part === undefined && (
-          <AreaChoice
-            api={api}
-            chosen={intl.formatMessage(
-              { id: "area.is" },
-              {
-                place:
-                  state.area === null
-                    ? intl.formatMessage({ id: "area.none" })
-                    : inWords(state.area.name, intl.locale),
-              },
-            )}
-            editable={editable}
-            onChoose={(area) => draft.setArea(area)}
-            blockRef={focusRef("area")}
-          />
-        )}
-        {voice === null && unreadVoice === null && part === undefined && (
-          <PartnershipChoice
-            api={api}
-            partnership={state.partnership}
-            editable={editable}
-            onChoose={(chosen) => {
-              draft.setPartnership(chosen);
-              if (chosen !== null) setPickingPage({ organisation: false, project: false });
-            }}
-            blockRef={focusRef("partnership")}
-          />
-        )}
-        <AdvertisingChoice
-          words="compose"
-          checked={state.paidPartnership}
-          paidFor={state.partnership !== null ? "partnership" : part?.isPaid ? "part" : null}
-          editable={editable}
-          onChange={(paid) => draft.setPaidPartnership(paid)}
-          blockRef={focusRef("advertising")}
-        />
-        {kinds.map((kind) => (
-          <PageChoice
-            key={`${kind}-${voice?.id}`}
-            api={api}
-            kind={kind}
-            voice={voice}
-            page={pages[kind]}
-            unread={unread[kind]}
-            hidden={hidden && kind === "organisation"}
-            editable={editable}
-            onOpen={(on) => setPickingPage((now) => ({ ...now, [kind]: on }))}
-            onChoose={(page) => draft.setPage(kind, page)}
-            blockRef={focusRef(kind)}
-          />
-        ))}
-        {!hidden && voice === null && (pages.organisation !== null || pages.project !== null) && (
-          <Text variant="caption" tone="muted">
-            {intl.formatMessage({ id: "compose.alsoProfile" })}
-          </Text>
-        )}
-        {part === undefined && (
-          <Choice
-            testID="compose-comments"
-            chosen={intl.formatMessage(
-              { id: "compose.comments" },
-              {
-                from:
-                  voice !== null && state.commentsFrom === "followers"
-                    ? "voiceFollowers"
-                    : state.commentsFrom,
-              },
-            )}
-            change={intl.formatMessage({ id: "compose.changeComments" })}
-            choices={commentChoices(voice !== null).map(({ from, label }) => ({
-              key: from,
-              label: intl.formatMessage({ id: label }),
-            }))}
-            editable={editable}
-            onChoose={(from) => draft.setCommentsFrom(from)}
-            blockRef={focusRef("comments")}
-          />
-        )}
         {(state.refused.length > 0 || state.leftOut > 0) && (
           // Above what the post holds, where a person looks after a pick,
           // however many photos there are. One calm alert for the whole pick,
@@ -1037,6 +934,109 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
               )}
             </Text>
           </View>
+        )}
+        <LanguageChoice
+          language={language}
+          offered={languages.offered}
+          editable={editable}
+          why={intl.formatMessage({ id: "compose.languageWhy" })}
+          onChoose={(choice) => draft.setLanguage(choice)}
+          buttonRef={focusRef("language")}
+          blockRef={focusRef("languages")}
+        />
+        {part === undefined && (
+          <TopicChoice
+            chosen={intl.formatMessage(
+              { id: "topic.is" },
+              {
+                topic: intl.formatMessage({
+                  id: state.topic === null ? "topic.none" : TOPIC_NAMES[state.topic],
+                }),
+              },
+            )}
+            editable={editable}
+            onChoose={(topic) => draft.setTopic(topic)}
+            blockRef={focusRef("topic")}
+          />
+        )}
+        {part === undefined && (
+          <AreaChoice
+            api={api}
+            chosen={intl.formatMessage(
+              { id: "area.is" },
+              {
+                place:
+                  state.area === null
+                    ? intl.formatMessage({ id: "area.none" })
+                    : inWords(state.area.name, intl.locale),
+              },
+            )}
+            editable={editable}
+            onChoose={(area) => draft.setArea(area)}
+            blockRef={focusRef("area")}
+          />
+        )}
+        {voice === null && unreadVoice === null && part === undefined && (
+          <PartnershipChoice
+            api={api}
+            partnership={state.partnership}
+            editable={editable}
+            onChoose={(chosen) => {
+              draft.setPartnership(chosen);
+              if (chosen !== null) setPickingPage({ organisation: false, project: false });
+            }}
+            blockRef={focusRef("partnership")}
+          />
+        )}
+        <AdvertisingChoice
+          words="compose"
+          checked={state.paidPartnership}
+          paidFor={state.partnership !== null ? "partnership" : part?.isPaid ? "part" : null}
+          editable={editable}
+          onChange={(paid) => draft.setPaidPartnership(paid)}
+          blockRef={focusRef("advertising")}
+        />
+        {kinds.map((kind) => (
+          <PageChoice
+            key={`${kind}-${voice?.id}`}
+            api={api}
+            kind={kind}
+            voice={voice}
+            page={pages[kind]}
+            unread={unread[kind]}
+            hidden={hidden && kind === "organisation"}
+            editable={editable}
+            onOpen={(on) => setPickingPage((now) => ({ ...now, [kind]: on }))}
+            onChoose={(page) => draft.setPage(kind, page)}
+            blockRef={focusRef(kind)}
+          />
+        ))}
+        {!hidden && voice === null && (pages.organisation !== null || pages.project !== null) && (
+          <Text variant="caption" tone="muted">
+            {intl.formatMessage({ id: "compose.alsoProfile" })}
+          </Text>
+        )}
+        {part === undefined && (
+          <Choice
+            testID="compose-comments"
+            chosen={intl.formatMessage(
+              { id: "compose.comments" },
+              {
+                from:
+                  voice !== null && state.commentsFrom === "followers"
+                    ? "voiceFollowers"
+                    : state.commentsFrom,
+              },
+            )}
+            change={intl.formatMessage({ id: "compose.changeComments" })}
+            choices={commentChoices(voice !== null).map(({ from, label }) => ({
+              key: from,
+              label: intl.formatMessage({ id: label }),
+            }))}
+            editable={editable}
+            onChoose={(from) => draft.setCommentsFrom(from)}
+            blockRef={focusRef("comments")}
+          />
         )}
       </Panel>
     </ActionScreen>
