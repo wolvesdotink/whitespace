@@ -873,6 +873,7 @@ Who may set it: only the creator, by signing. The creator SHOULD set it for any 
 What the hub does:
 
 - For the part of a collaboration that has a price, the hub takes no draft without the label: `missing_partnership_label`, when the draft is submitted. So nobody approves a post that lacks it. A part of which a draft was submitted keeps its price, so no approved draft needs the label later. A part without a price needs no label, and its creator can set it. The same holds for a story.
+- A post that its creator counts for a partnership is published without a yes of the other side, and the hub refuses it without the label with the same code. Which partnership that is stands in the request alone, not in the signed post. The same holds for a story.
 - The brand's name next to the label comes from the hub's collaboration record. It is hub data: `paid_by`, the account id of the organisation that paid, beside the post in every read of it. It is absent while the page of the organisation is not public. The viewer MUST NOT show it as the creator's word. Without it, the viewer shows the label without a brand. The same holds for a story.
 - The hub marks a post that a moderator found to be an undisclosed advertisement, by a decision `marked_as_ad` ([moderation](moderation.md), section 4). That mark is hub data beside the post, `"marked_as_ad": true` in every read of it, and the viewer MUST show it as the platform's, not as the creator's label. A post with the signed label never gets it. The creator cannot add the label to a published post. They publish it again with the label, under a new id, and delete the first. The same holds for a story.
 - The app localises the label's text per country (plan, "Advertising labels"). The post carries only the flag.
@@ -1002,6 +1003,7 @@ The hub refuses a post that verified with these codes, in the `code` member of a
 | `page_not_public` | the post names, or its author attaches it to, an organisation whose website is not verified, whose page a moderator removed, or none of whose owners has an open account. Or the post is a part with a price for another project than that of its collaboration, which not everybody reads |
 | `draft_not_approved` | the post is a draft of a collaboration ([collaborations protocol](collaborations.md), section 10) that the other side did not approve, or a newer draft or newer terms took its place, or the money for its part is not there |
 | `project_opens_later` | the post is a part with a price for the project of its collaboration, which goes public only from the time in `until` on |
+| `partnership_not_running` | the request counts the post for a partnership ([collaborations protocol](collaborations.md), section 5.7) of which no paid month runs, or in which its author does not deliver |
 | `unsupported_block` | a block the hub cannot show, or one that names an original of an unknown media type |
 | `invalid_characters` | a text, title or alt text with a character the publish rule refuses (section 9.2) |
 | `not_normalized` | a text, title or alt text not in NFC |
@@ -1015,7 +1017,7 @@ The hub refuses a post that verified with these codes, in the `code` member of a
 | `duration_mismatch` | a video or a recording that plays for another time than its block states |
 | `unsupported_ratio` | a video narrower than 9:16 or wider than 16:9 |
 | `poster_missing` | a video block without a poster |
-| `missing_partnership_label` | the draft of a part with a price, a post or a story, without the label. The answer to the draft, not to a publication |
+| `missing_partnership_label` | without the label: the draft of a part with a price, a post or a story, and one of either that the request counts for a partnership. For a part it is the answer to the draft, not to a publication |
 
 The hub also refuses a post with the verification codes of section 18.1. The hub also refuses a post with `wrong_signer` when its receipt time is at or after the key's recorded revocation time.
 

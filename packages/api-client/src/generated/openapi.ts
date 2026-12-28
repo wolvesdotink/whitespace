@@ -113,6 +113,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/collaborations/partnerships/{account}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The partnerships that a page shows.
+         * @description With whom the account has one that runs now, if it chose to show it. Whoever
+         *     is signed in reads it. It leaves out an account that the reader cannot see,
+         *     and says neither the fee nor what a month owes.
+         */
+        get: operations["read_partners"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/collaborations/reach/{account}": {
         parameters: {
             query?: never;
@@ -436,6 +458,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/collaborations/requests/{id}/partnership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where a partnership stands.
+         * @description Whether it goes on, and the paid months with their money, for the two sides
+         *     alone.
+         */
+        get: operations["read_partnership"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/requests/{id}/partnership/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a month of a partnership.
+         * @description The side that pays does it once the month is over, and its money goes out.
+         *     Without a word it goes out 7 days after the end. A repeat changes nothing.
+         */
+        post: operations["confirm_month"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/requests/{id}/partnership/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End a partnership.
+         * @description Either side does it, and needs no reason. The paid month runs to its end and
+         *     stays paid, and no other follows. The sides can sign another version and
+         *     begin anew. A repeat changes nothing.
+         */
+        post: operations["end_partnership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/requests/{id}/partnership/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose whether the own page shows a partnership.
+         * @description Each side speaks for its own page alone, and that page names the other side
+         *     also if the other one hides it. A repeat changes nothing.
+         */
+        put: operations["show_partnership"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/collaborations/requests/{id}/parts": {
         parameters: {
             query?: never;
@@ -494,7 +601,7 @@ export interface paths {
          *     version keeps the other side from signing this one. The version holds once
          *     both sides signed it. The first one that holds creates the project, private
          *     and with its title as the name: the side that the terms name owns it, and the
-         *     other is an admin. The money of a paid part that the version leaves out goes
+         *     other is an admin. A partnership creates none. The money of a paid part that the version leaves out goes
          *     back to whoever paid.
          */
         post: operations["sign_collaboration_terms"];
@@ -3373,10 +3480,10 @@ export interface paths {
          *     `collaboration_requested`, `collaboration_accepted`, `terms_written`,
          *     `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
          *     `draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,
-         *     `objection_decided`, `support_received`, `support_given_back`,
+         *     `objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`, `support_received`, `support_given_back`,
          *     `support_taken_back`, `monthly_charge_failed`, `monthly_ended`,
          *     `monthly_terms_changed` and `monthly_commission_changed`.
-         *     Those from `comment_not_published` to `objection_decided` are left out while the
+         *     Those from `comment_not_published` to `partnership_ended` are left out while the
          *     comments, the mention, the follow, the invitation, the ownership, the announcement, the
          *     role or the request do not stand, a mention, a follow, an invitation and a request that
          *     waits for an answer also while a block stands between the caller and the
@@ -4182,7 +4289,7 @@ export interface paths {
          * @description An owner does it for the organisation that pays, on a device that is not
          *     new. Answers the provider's page to pay on, to every owner and at each
          *     repeat the same one, so nobody pays twice. The platform holds the money
-         *     until the part is done.
+         *     until the part is done, or the month of a partnership.
          */
         post: operations["pay"];
         delete?: never;
@@ -6419,6 +6526,8 @@ export interface paths {
          *     it shows the same, and mentions the same account. The hub reads `draft` when
          *     it publishes the story: one that is published already stays what it was, and
          *     sending it again with `draft` does not make the part live.
+         *     With `partnership` it counts for the paid month of that partnership, and names
+         *     who paid. A retry changes nothing there either.
          *     For a text story, the hub checks the
          *     publish rule of the text. For an image or a video story, the manifest
          *     must already be published (`PUT /media/manifests/{id}`), must have an
@@ -6809,6 +6918,21 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "objection_decided";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
+            kind: "month_over";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
+            kind: "month_not_charged";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
+            kind: "partnership_ended";
             /** @description The request's id, 32 lowercase hex digits. */
             request: string;
         } | {
@@ -7780,6 +7904,74 @@ export interface components {
          * @enum {string}
          */
         CollaborationMoney: "not_paid" | "paid" | "objected" | "disputed" | "released" | "returned";
+        /** @description A paid month of a partnership. */
+        CollaborationMonth: {
+            /**
+             * Format: int64
+             * @description When it began, in seconds since the Unix epoch.
+             */
+            begins_at: number;
+            /**
+             * Format: int64
+             * @description Until when the payer can object, once the month is over. Silence
+             *     confirms it then. Null before that and once the money moves.
+             */
+            confirm_by?: number | null;
+            /**
+             * Format: int64
+             * @description When it ends. Null in the minutes after the payment.
+             */
+            ends_at?: number | null;
+            /**
+             * @description Names the month, 64 lowercase hex digits, as `part` does in
+             *     `GET /payments/parts`.
+             */
+            id: string;
+            /** @description Where its money is. It waits until the month is over. */
+            money: components["schemas"]["CollaborationMoney"];
+            /**
+             * @description What counts for it, the newest first. The terms say what it owes, and
+             *     more than that is no fault.
+             */
+            posts: components["schemas"]["CollaborationMonthPost"][];
+        };
+        /** @description The body of `POST /collaborations/requests/{id}/partnership/confirm`. */
+        CollaborationMonthInput: {
+            /** @description The month, 64 lowercase hex digits. */
+            month: string;
+        };
+        /**
+         * @description A post or story that its author published for a partnership. It names one of
+         *     the two. The hub keeps its id when its author deletes it, and `GET` of it
+         *     answers 404 then, as it does for a story after its day.
+         */
+        CollaborationMonthPost: {
+            /** @description The id of the post, 66 lowercase hex digits, or null for a story. */
+            post_id?: string | null;
+            /**
+             * Format: int64
+             * @description In seconds since the Unix epoch.
+             */
+            published_at: number;
+            /** @description The id of the story, 66 lowercase hex digits, or null for a post. */
+            story_id?: string | null;
+        };
+        /** @description What makes the terms a partnership. */
+        CollaborationMonthlyInput: {
+            /**
+             * Format: int32
+             * @description What the side in `payer` pays for each month in advance, in euro cents,
+             *     1000 to 200000.
+             */
+            fee: number;
+            /**
+             * Format: int32
+             * @description The last day on which a month begins, in days since 1970-01-01, in UTC.
+             *     It has not passed and is at most 366 days ahead, unless the version that
+             *     holds has the same day. Absent for a partnership without an end.
+             */
+            last_start?: number | null;
+        };
         /** @description What the side that paid for a part has against it. */
         CollaborationObjection: {
             /**
@@ -7930,7 +8122,8 @@ export interface components {
              * Format: int32
              * @description The last day on which it goes live, in days since 1970-01-01, in UTC. It
              *     has not passed and is at most 366 days ahead, unless the version that
-             *     holds has the same part.
+             *     holds has the same part. 0 in a partnership, which owes the part in each
+             *     month.
              */
             last_day: number;
             /**
@@ -7948,6 +8141,51 @@ export interface components {
          * @enum {string}
          */
         CollaborationPartKind: "post" | "story";
+        /** @description With whom an account has partnerships that its page shows. */
+        CollaborationPartners: {
+            /** @description At most 20 accounts, 32 lowercase hex digits each. */
+            accounts: string[];
+        };
+        /**
+         * @description A partnership whose terms hold. The fee and what each month owes are in the
+         *     terms.
+         */
+        CollaborationPartnership: {
+            ended_by?: components["schemas"]["CollaborationSide"] | null;
+            /**
+             * Format: int32
+             * @description The number of the version that holds.
+             */
+            holds: number;
+            /**
+             * @description The paid months, the newest first and at most 24. `GET /payments/parts`
+             *     has the older ones.
+             */
+            months: components["schemas"]["CollaborationMonth"][];
+            /**
+             * @description Whether the side that pays can pay a first month now, with
+             *     `POST /payments/parts` without an `index`.
+             */
+            payable: boolean;
+            /**
+             * @description Whether the page of the side that reads shows it while it runs, see
+             *     `GET /collaborations/partnerships/{account}`. False until that side says
+             *     otherwise. It does not say what the other side chose.
+             */
+            shown: boolean;
+            /** @description Where it stands. */
+            state: components["schemas"]["CollaborationPartnershipState"];
+        };
+        /** @description The body of `PUT /collaborations/requests/{id}/partnership/page`. */
+        CollaborationPartnershipPage: {
+            /** @description Whether the page of the caller shows the partnership while it runs. */
+            shown: boolean;
+        };
+        /**
+         * @description Where a partnership stands.
+         * @enum {string}
+         */
+        CollaborationPartnershipState: "not_paid" | "running" | "waiting" | "ending" | "over";
         /** @description Where the parts of the terms that hold stand. */
         CollaborationParts: {
             /**
@@ -8122,14 +8360,16 @@ export interface components {
             agreed: string;
             /**
              * Format: int32
-             * @description In how many days the other side answers a draft, 3 to 14.
+             * @description In how many days the other side answers a draft, 3 to 14. 0 in a
+             *     partnership, which has no drafts.
              */
             answer_days: number;
             /**
              * Format: int32
-             * @description How often it may ask for changes, 0 to 5.
+             * @description How often it may ask for changes, 0 to 5. 0 in a partnership.
              */
             change_rounds: number;
+            monthly?: components["schemas"]["CollaborationMonthlyInput"] | null;
             /**
              * @description What the writer says about this version, up to 500 grapheme clusters.
              *     May be empty. Both sides read it, and neither signs it.
@@ -8143,7 +8383,8 @@ export interface components {
             number: number;
             /**
              * @description The side that will own the project. Once the project is there, the side
-             *     that the version that holds names.
+             *     that the version that holds names. A partnership has no project, and
+             *     names the side in `payer`.
              */
             owner: components["schemas"]["CollaborationSide"];
             /** @description 1 to 10 parts. */
@@ -10482,6 +10723,12 @@ export interface components {
             highlight?: boolean;
             pages?: components["schemas"]["PostPlaces"] | null;
             /**
+             * @description The partnership that the post counts for, as the id of its request, 32
+             *     lowercase hex digits. The post carries the paid-partnership label, and
+             *     `pages` and `highlight` are absent: it shows on its author's timeline.
+             */
+            partnership?: string | null;
+            /**
              * @description The post envelope the creator's device key signed, structure type
              *     32 of docs/protocol/posts.md, in base64url without padding.
              */
@@ -10699,6 +10946,12 @@ export interface components {
              *     and the 32 of the opening key, in base64url without padding.
              */
             mention?: string | null;
+            /**
+             * @description The partnership that the story counts for, as the id of its request, 32
+             *     lowercase hex digits. The story carries the paid-partnership label, and
+             *     `project` and `draft` are absent: it is on its account's page.
+             */
+            partnership?: string | null;
             /**
              * @description The project to show it in, 32 lowercase hex digits. Without it the story
              *     is on its account's page.
@@ -11567,9 +11820,11 @@ export interface components {
         PartInput: {
             /**
              * Format: int32
-             * @description The place of the part in it, from 0.
+             * @description The place of the part in it, from 0. Absent for a partnership: the
+             *     organisation pays its first month, and the hub asks for each one after
+             *     that until the partnership ends.
              */
-            index: number;
+            index?: number | null;
             /** @description The request that the terms belong to, 32 lowercase hex digits. */
             request: string;
             /**
@@ -11608,6 +11863,8 @@ export interface components {
             fee?: number | null;
             /** @description The payment, 32 lowercase hex digits. */
             id: string;
+            /** @description Whether it pays a month of a partnership. */
+            is_month: boolean;
             /**
              * Format: int64
              * @description When the payer asked for the page, in Unix seconds.
@@ -11625,7 +11882,7 @@ export interface components {
             paid_at?: number | null;
             /**
              * @description Which part it is, 64 lowercase hex digits, the same in each version of
-             *     the terms.
+             *     the terms. Each month of a partnership has one of its own.
              */
             part: string;
             /** @description Whether the reader pays. Otherwise they deliver the part. */
@@ -14750,6 +15007,65 @@ export interface operations {
             };
         };
     };
+    read_partners: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The account whose page it is, 32 lowercase hex digits. */
+                account: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The other sides. None also for an unknown account. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationPartners"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `organisation_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     read_reach: {
         parameters: {
             query?: {
@@ -15891,6 +16207,256 @@ export interface operations {
             };
         };
     };
+    read_partnership: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The partnership. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationPartnership"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. `partnership_not_found`: the terms that hold are none. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    confirm_month: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationMonthInput"];
+            };
+        };
+        responses: {
+            /** @description The month is confirmed. The partnership as it stands now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationPartnership"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`, `partnership_not_found`. `month_not_found`: the caller paid for no such month. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `month_open`: it is not over. `part_not_paid`: its money went back. `part_disputed`: the payer's bank asks for it. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    end_partnership: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No month follows. The partnership as it stands now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationPartnership"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. `partnership_not_found`: the terms that hold are none. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    show_partnership: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationPartnershipPage"];
+            };
+        };
+        responses: {
+            /** @description The partnership as it stands now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationPartnership"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`, `partnership_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     read_collaboration_parts: {
         parameters: {
             query?: {
@@ -16202,7 +16768,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `paid_work_closed`: the hub takes no prices. */
+            /** @description `paid_work_closed`: the hub takes neither prices nor partnerships. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -25712,7 +26278,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `part_paid`: it was paid, also if the money went back. `parts_limit_reached`: the hub holds as much of the payer as it takes. `cannot_receive`: it cannot be paid now. The hub does not say why. */
+            /** @description `part_paid`: it was paid, also if the money went back, or a month of the partnership runs or is to follow. `parts_limit_reached`: the hub holds as much of the payer as it takes. `cannot_receive`: it cannot be paid now. The hub does not say why. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -28114,7 +28680,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `project_opens_later`: the post is a part with a price, and its project is public only from the time in `until` on. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
+            /** @description `post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `project_opens_later`: the post is a part with a price, and its project is public only from the time in `until` on. `partnership_not_running`: no paid month runs in `partnership`, or the author does not deliver in it. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -28132,7 +28698,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: the manifest's expiry has passed. `expiring_manifest`: the manifest is a story's, with an expiry. `unknown_source`: a block names no original of the manifest. `media_mismatch`: a block names an original of another kind than it shows. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters, an alt text more than 1500 or a title more than 200. `unused_media`: no block names an original of the manifest. The rest name the block in `block`. `aspect_mismatch`: an image's pixel size does not match its block's aspect ratio, a video is shown at another size than its block states, or a poster has another shape than its video. `media_refused`: the hub refused or delisted the video or the recording and publishes no post with it. `duration_mismatch`: it plays for another time than the block states. `unsupported_ratio`: a video is narrower than 9:16 or wider than 16:9. `poster_missing`: a video has no poster. */
+            /** @description `missing_partnership_label`: a post with `partnership` lacks the paid-partnership label. `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: the manifest's expiry has passed. `expiring_manifest`: the manifest is a story's, with an expiry. `unknown_source`: a block names no original of the manifest. `media_mismatch`: a block names an original of another kind than it shows. `unsupported_block`, `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: a block breaks the publish rule, with the block's index from 0 in `block`. `too_long`: the text blocks together have more than 5000 grapheme clusters, an alt text more than 1500 or a title more than 200. `unused_media`: no block names an original of the manifest. The rest name the block in `block`. `aspect_mismatch`: an image's pixel size does not match its block's aspect ratio, a video is shown at another size than its block states, or a poster has another shape than its video. `media_refused`: the hub refused or delisted the video or the recording and publishes no post with it. `duration_mismatch`: it plays for another time than the block states. `unsupported_ratio`: a video is narrower than 9:16 or wider than 16:9. `poster_missing`: a video has no poster. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -32141,7 +32707,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not in the private project the story is for, or in a block with whoever publishes. The answer does not say which. `draft_not_approved`: the other side of the collaboration did not approve `draft`, the story shows something else, or the story is a draft itself. `project_opens_later`: the story is a part with a price, and its project is public only from the time in `until` on. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
+            /** @description `manifest_mismatch`: a story names a manifest the hub does not hold, or whose account deleted it. `story_deleted`: the story id was deleted and is never published again. `page_not_public`: the website of the organisation the story names is not verified, a moderator removed its page, or none of its owners has an open account. `mention_refused`: the story cannot mention this account, which is the story's own, no person with an open account, not in the private project the story is for, or in a block with whoever publishes. The answer does not say which. `draft_not_approved`: the other side of the collaboration did not approve `draft`, the story shows something else, or the story is a draft itself. `project_opens_later`: the story is a part with a price, and its project is public only from the time in `until` on. `partnership_not_running`: no paid month runs in `partnership`, or the story's account does not deliver in it. `media_not_scanned`: the hub holds no pixel size for the image or the poster, or has not finished with the video. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -32159,7 +32725,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `unsupported_block`: the story's block is one this version cannot show, or a video while the hub takes no video stories. `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: created at is 300 seconds or more before the hub clock, the manifest is too old, or the story of a retry has ended. `unknown_source`: the block names no original of the manifest. `media_mismatch`: an original has a known type that is not what the block shows it as. `poster_missing`: the video has none. `media_refused`: the scan refused the video, or the hub delisted it. `duration_mismatch`: the video does not play for as long as the block states. `lasting_manifest`: the manifest has no expiry time. `aspect_mismatch`: the image does not match 9:16, the video is not shown at the size its block states, or the poster has another shape. `unused_media`: the manifest lists an original the story does not show. `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: the text or alt text breaks the publish rule. `too_long`: the text or alt text exceeds its limit. */
+            /** @description `missing_partnership_label`: a story with `partnership` lacks the paid-partnership label. `unsupported_block`: the story's block is one this version cannot show, or a video while the hub takes no video stories. `not_yet_valid`: created at is more than 300 seconds after the hub clock. `expired`: created at is 300 seconds or more before the hub clock, the manifest is too old, or the story of a retry has ended. `unknown_source`: the block names no original of the manifest. `media_mismatch`: an original has a known type that is not what the block shows it as. `poster_missing`: the video has none. `media_refused`: the scan refused the video, or the hub delisted it. `duration_mismatch`: the video does not play for as long as the block states. `lasting_manifest`: the manifest has no expiry time. `aspect_mismatch`: the image does not match 9:16, the video is not shown at the size its block states, or the poster has another shape. `unused_media`: the manifest lists an original the story does not show. `invalid_characters`, `not_normalized`, `invalid_format`, `cluster_too_long`: the text or alt text breaks the publish rule. `too_long`: the text or alt text exceeds its limit. */
             422: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

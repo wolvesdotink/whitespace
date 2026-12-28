@@ -8,9 +8,9 @@ use std::collections::HashMap;
 
 use sqlx::PgConnection;
 use ws_core::{
-    ActingRole, AppState, CollaborationChange, CollaborationDrafts, DraftStanding, GoesLive,
-    LookupError, LookupFuture, ManifestReleased, ManifestUse, ManifestUsers, PaidPart, PartStage,
-    ShowsImage, SignedAnswers, SignedRequest, Standing, begin_write, hex, publish,
+    ActingRole, AppState, CollaborationChange, CollaborationDrafts, DraftStanding, ForPartnership,
+    GoesLive, LookupError, LookupFuture, ManifestReleased, ManifestUse, ManifestUsers, PaidPart,
+    PartStage, ShowsImage, SignedAnswers, SignedRequest, Standing, begin_write, hex, publish,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::story::SignedStory;
@@ -22,6 +22,7 @@ use crate::error::{Code, Failure, unverified};
 use crate::figures::{self, Figures};
 use crate::moderation::lookup;
 use crate::objections::{self, Objection};
+use crate::partnership;
 use crate::parts;
 use crate::prices;
 use crate::store::{Others, id, published, reading};
@@ -40,8 +41,12 @@ pub(crate) struct PartKey {
     pub(crate) nth: i16,
 }
 
-/// The keys of the parts of `terms`, in their order.
+/// The keys of the parts of `terms`, in their order. None for a partnership,
+/// whose parts are owed in each month and have neither a draft nor a price.
 pub(crate) fn keys(terms: &Terms) -> Vec<PartKey> {
+    if terms.fields().monthly.is_some() {
+        return Vec::new();
+    }
     let mut seen = HashMap::<[u8; 32], i16>::new();
     let key = |part: &Part| {
         let mut words = vec![part.kind.code(), part.by.code()];
@@ -635,6 +640,15 @@ impl CollaborationDrafts for DraftRecords {
             let taken = figures::take_last(state, conn, ended, now);
             taken.await.map_err(lookup)
         })
+    }
+
+    fn counts_for_partnership<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        post: ForPartnership<'a>,
+    ) -> LookupFuture<'a, Option<AccountId>> {
+        Box::pin(async move { partnership::count(state, conn, post).await.map_err(lookup) })
     }
 
     fn has_open_part<'a>(

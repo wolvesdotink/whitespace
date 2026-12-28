@@ -7,13 +7,17 @@ use std::sync::{Arc, Mutex};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
-use ws_collaborations::SignedParts;
+use ws_collaborations::{DraftRecords, SignedParts};
 use ws_core::{
-    AgreedParts, BasisPoints, CommissionRate, LookupFuture, PaidPart, PaidWorkOpen, PartMoney,
-    PartName, PartStage, PartToPay, PartsMoney, ProjectsOpen, parse_hex,
+    AgreedParts, BasisPoints, CollaborationDrafts, CommissionRate, ForPartnership, LookupFuture,
+    MonthMoney, MonthsMoney, NextMonth, PaidMonths, PaidPart, PaidWorkOpen, PartMoney, PartName,
+    PartStage, PartToPay, PartsMoney, ProjectsOpen, parse_hex,
 };
 
-use super::table::{ORGANISATION, TODAY, Table, TestKeys, version};
+use ws_protocol::terms::PartKind;
+use ws_protocol::{AccountId, ContentId, UnixTime};
+
+use super::table::{ORGANISATION, START, TODAY, Table, TestKeys, version};
 use super::{Reply, account};
 
 /// Until when somebody can object to a part, or staff decide about one.
@@ -34,6 +38,7 @@ impl CommissionRate for Rate {
 pub struct Money {
     pub paid: Arc<Mutex<Vec<PaidPart>>>,
     pub moved: Arc<Mutex<Vec<Moved>>>,
+    pub months: Arc<Mutex<PaidMonths>>,
 }
 
 pub type Moved = ([u8; 32], PartStage);
@@ -87,6 +92,21 @@ impl PartMoney for Money {
     }
 }
 
+impl MonthMoney for Money {
+    fn months<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+    ) -> LookupFuture<'a, PaidMonths> {
+        Box::pin(async { Ok(self.months.lock().unwrap().clone()) })
+    }
+
+    fn end<'a>(&'a self, _: &'a mut PgConnection, _: &'a [u8; 16]) -> LookupFuture<'a, ()> {
+        self.months.lock().unwrap().next = Some(NextMonth::Ended(START.cast_signed()));
+        Box::pin(async { Ok(()) })
+    }
+}
+
 /// The account of seed 1 works for [`ORGANISATION`], on a hub that is open for
 /// paid work.
 pub struct Work {
@@ -102,9 +122,10 @@ impl Work {
         let (rate, money) = (Arc::new(AtomicU16::new(500)), Money::default());
         let open = PaidWorkOpen(Arc::new(Rate(rate.clone())));
         let moves = PartsMoney(Arc::new(money.clone()));
+        let months = MonthsMoney(Arc::new(money.clone()));
         let add = |state: ws_core::AppState| {
             let state = state.with_extension(open).with_extension(ProjectsOpen);
-            state.with_extension(moves)
+            state.with_extension(moves).with_extension(months)
         };
         let mut table = Table::start_with(pool, add).await;
         Self {
@@ -138,7 +159,46 @@ impl Work {
         self.sign(number).await;
     }
 
+    /// `who` calls the route `path` of the partnership, for the organisation if
+    /// they are its admin.
+    pub async fn partnership(&self, method: &str, who: u8, path: &str, body: Value) -> Reply {
+        let query = if who == 3 {
+            self.organisation.as_str()
+        } else {
+            ""
+        };
+        let path = format!("/requests/{}/partnership{path}{query}", self.table.id);
+        let site = &self.table.site;
+        if body.is_null() {
+            return site.ask(method, account(who), &path).await;
+        }
+        site.tell(method, account(who), &path, body).await
+    }
+
+    /// `author` publishes the content `name` for the partnership at `at`.
+    /// Answers its id and who paid.
+    pub async fn counts(&self, author: u8, name: &[u8], at: u64) -> (String, Option<AccountId>) {
+        let months = MonthsMoney(Arc::new(self.money.clone()));
+        let state = self.table.state().with_extension(months);
+        let (request, content) = (parse_hex(self.table.id.as_bytes()), ContentId::of(name));
+        let post = ForPartnership {
+            request: &request.unwrap(),
+            author: &account(author),
+            content: &content,
+            kind: PartKind::Story,
+            at: UnixTime::from_secs(at),
+        };
+        let mut conn = self.table.site.pool.acquire().await.unwrap();
+        let payer = DraftRecords.counts_for_partnership(&state, &mut conn, post);
+        (content.to_text(), payer.await.unwrap())
+    }
+
     pub async fn to_pay(&self, payer: u8, version: i32, index: u16) -> Option<PartToPay> {
+        self.asks(payer, version, Some(index)).await
+    }
+
+    /// What `payer` has to pay for a part, or for a first month.
+    pub async fn asks(&self, payer: u8, version: i32, index: Option<u16>) -> Option<PartToPay> {
         let request = parse_hex(self.table.id.as_bytes()).unwrap();
         let part = PartName {
             request,

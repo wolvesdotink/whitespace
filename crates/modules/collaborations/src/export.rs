@@ -4,6 +4,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Serialize;
+use serde_json::json;
 use sqlx::PgConnection;
 use ws_core::{
     AccountDeleted, AccountExport, AccountStanding, AppState, BlockCheck, Delivery, ExportError,
@@ -17,6 +18,8 @@ use crate::drafts_routes::{CollaborationDraft, draft_view};
 use crate::figures::Figures;
 use crate::objections;
 use crate::objections_routes::{CollaborationObjection, objection_view};
+use crate::partnership;
+use crate::partnership_routes::CollaborationMonthPost;
 use crate::routes::{RequestsFromSetting, view};
 use crate::store::{self, List, RequestState};
 use crate::terms;
@@ -28,9 +31,9 @@ const EXPORT_BATCH: i64 = 100;
 
 /// Writes the setting, if the account chose one, its entry in the directory,
 /// every request it sent, and of those it received the ones its own list
-/// shows, each followed by the versions of its terms, the drafts and the
-/// objections, and the names of members for a thread: the account's own, and
-/// those that it gave.
+/// shows, each followed by the versions of its terms, what became of its
+/// partnership, the drafts and the objections, and the names of members for a
+/// thread: the account's own, and those that it gave.
 pub(crate) struct CollaborationsExport;
 
 /// The entry in the directory in the export.
@@ -60,6 +63,28 @@ struct TermsRecord {
     request: String,
     #[serde(flatten)]
     version: CollaborationVersion,
+}
+
+/// That a side ended a partnership, in the export.
+#[derive(Serialize)]
+struct PartnershipEnd {
+    /// The request.
+    request: String,
+    /// The number of the version that a side ended.
+    number: i32,
+    /// The side.
+    by: CollaborationSide,
+    /// In seconds since the Unix epoch.
+    ended_at: i64,
+}
+
+/// What counts for a partnership, in the export.
+#[derive(Serialize)]
+struct PartnershipPost {
+    /// The request.
+    request: String,
+    #[serde(flatten)]
+    post: CollaborationMonthPost,
 }
 
 /// One draft in the export.
@@ -145,6 +170,26 @@ async fn write(
                     let request = hex(&id);
                     sink.record("terms", &TermsRecord { request, version })
                         .await?;
+                }
+                for (number, by, ended_at) in partnership::ends(conn, &id).await? {
+                    let end = PartnershipEnd {
+                        request: hex(&id),
+                        number,
+                        by: by.into(),
+                        ended_at,
+                    };
+                    sink.record("partnership_end", &end).await?;
+                }
+                if partnership::is_shown(conn, &id, account).await? {
+                    let page = json!({ "request": hex(&id) });
+                    sink.record("partnership_on_page", &page).await?;
+                }
+                for post in partnership::all_counted(conn, &id).await? {
+                    let post = PartnershipPost {
+                        request: hex(&id),
+                        post: CollaborationMonthPost::from(&post),
+                    };
+                    sink.record("partnership_post", &post).await?;
                 }
                 for draft in drafts::exported(conn, account, &id).await? {
                     let draft = DraftRecord {

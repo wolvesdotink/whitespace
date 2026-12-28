@@ -31,6 +31,8 @@ The conventions of posts section 1 apply. A **string** is a `u16` with a length 
 
 Two sides agree on up to ten parts. A part is a post or a story that one of them delivers by a day. Either side writes a version of the terms. The hub keeps it and shows it to the other. A side that agrees signs these exact bytes on a device of the person who acts. When both sides have signed the same version, it holds, until both sign a later one.
 
+Terms can also be a **partnership**: one side pays a fee for each month in advance, and the parts say what the other delivers in each month (section 5.7).
+
 A side is a person or an organisation. An organisation has no key that signs terms: a member signs for it, with a device key of their own account. The organisation's own account never signs.
 
 ## 3. Roles and trust
@@ -134,17 +136,43 @@ Rejected alternative: version 2 of the terms. Every app would refuse it too, but
 
 Both sides sign what the platform keeps. Rejected alternative: only the prices, and the commission from the hub on the day of the payment. The side that delivers would agree to work without knowing what arrives, and nothing it holds would show a change.
 
+### 5.7 Partnerships
+
+Terms that are a partnership have the extension type 4. Its value:
+
+| Field | Type | Rule |
+|---|---|---|
+| payer | `u8` | the side that pays: 1 first, 2 second |
+| commission | `u16` | what the platform keeps of each fee, in hundredths of a percent, at most 10,000 |
+| fee | `u32` | what the payer pays for one month, in euro cents, not 0 |
+| last start | day | the last day on which a month begins, 0 for a partnership without an end |
+
+The parts are what the other side delivers in each month. The rest of the terms has no use for a partnership, so each field has one value: every last day, the days to answer and the rounds of changes are 0, and the owner is the payer. Any other value there, a part that the payer delivers, a fee of 0, a commission above 10,000, the extension type 2 beside this one, a short read and trailing bytes are `malformed`.
+
+The last month runs on to its end after the last start. The commission on a fee is rounded down to a whole cent, as in section 5.4.
+
+Before a person signs, an app MUST show who pays, the fee, the commission, what is left after it, what is owed in each month and when the last month begins, or that there is no end. It MUST say that each month is paid in advance, that either side ends the partnership to the end of the paid month, and that silence for seven days after a month confirms it. An app that cannot show a partnership refuses its terms with `unknown_critical_extension`.
+
+### 5.8 Decision: a partnership is a kind of terms
+
+It is written, signed and replaced as other terms are, so a side needs no second format, signature or check. Rejected alternative: a structure of its own, with a type code of its own. Most of its fields would be those of section 5.
+
+### 5.9 Decision: the partnership ends with a day on which a month begins
+
+Every month is then a whole one with the whole fee. Rejected alternative: the day on which the partnership ends. It falls into a month, and the terms would have to say what a part of a month costs.
+
 ## 6. What the sides may agree on
 
 The hub checks these rules before it stores a version, and the app before it signs one. A reader does not apply them, so terms that were signed stay readable when a limit changes.
 
 | Item | Limit | Code |
 |---|---|---|
-| days to answer | 3 to 14 | `out_of_range` |
+| days to answer | 3 to 14, but 0 in a partnership | `out_of_range` |
 | rounds of changes | 0 to 5 | `out_of_range` |
 | days public | 0 to 365 | `out_of_range` |
 | price of a paid part | 1,000 to 200,000 cents | `out_of_range` |
-| extensions | none but that of section 5.4 | `out_of_range` |
+| fee of a month | 1,000 to 200,000 cents | `out_of_range` |
+| extensions | none but those of sections 5.4 and 5.7 | `out_of_range` |
 | title | 60 grapheme clusters, no line break | `too_long`, `invalid_format` |
 | agreed | 2000 grapheme clusters | `too_long` |
 | what a part shows | 500 grapheme clusters | `too_long` |

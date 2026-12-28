@@ -108,7 +108,10 @@ async fn ended(
             | Subject::PartPaid(id)
             | Subject::PartReturned(id)
             | Subject::PartObjected(id)
-            | Subject::ObjectionDecided(id) => requests.push(id),
+            | Subject::ObjectionDecided(id)
+            | Subject::MonthOver(id)
+            | Subject::MonthNotCharged(id)
+            | Subject::PartnershipEnded(id) => requests.push(id),
             Subject::ThreadOffered(id) => threads.push(id),
             // What a person got stays theirs to read of, also when it went back.
             Subject::SupportReceived(_) => stands.push((row.subject, None)),
@@ -245,6 +248,9 @@ async fn ended(
                     (Subject::PartReturned(id), None),
                     (Subject::PartObjected(id), None),
                     (Subject::ObjectionDecided(id), None),
+                    (Subject::MonthOver(id), None),
+                    (Subject::MonthNotCharged(id), None),
+                    (Subject::PartnershipEnded(id), None),
                 ]),
             }
         }

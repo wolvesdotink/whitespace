@@ -86,11 +86,16 @@ pub(crate) fn side(code: u8) -> Result<Side> {
 ///
 /// # Errors
 ///
-/// The parse errors of section 5.
+/// The parse errors of section 5, and `unknown_critical_extension` for a
+/// partnership, whose fee [`CollaborationTerms`] cannot show yet: an app would
+/// show it as work without a price.
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn read_terms(terms: &[u8]) -> Result<CollaborationTerms> {
     let terms = Terms::from_bytes(terms)?;
     let fields = terms.fields();
+    if fields.monthly.is_some() {
+        return Err(ErrorCode::UnknownCriticalExtension.into());
+    }
     let account = |side| hex(terms.account(side).as_bytes());
     Ok(CollaborationTerms {
         terms_id_text: terms.id().to_text(),

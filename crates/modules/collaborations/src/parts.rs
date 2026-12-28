@@ -44,7 +44,7 @@ pub(crate) async fn lock_draft(
     let request: Option<([u8; 16], bool)> = sqlx::query_as(
         "SELECT id, removed_by <> '{}' FROM collaborations.requests
          WHERE id = (SELECT request FROM collaborations.drafts WHERE content_id = $1)
-         FOR UPDATE",
+         FOR NO KEY UPDATE",
     )
     .bind(&draft[..])
     .fetch_optional(&mut *conn)

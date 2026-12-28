@@ -52,7 +52,7 @@ const PART_LIVE_BY: i64 = 62 * 24 * 60 * 60 - TRANSFER_DELAY;
 
 /// For how many seconds after a part went live its money waits for an objection.
 /// The app repeats it in `MoneyOfPart.tsx` and in its sentences.
-const OBJECT_FOR: i64 = 7 * 24 * 60 * 60;
+pub(crate) const OBJECT_FOR: i64 = 7 * 24 * 60 * 60;
 
 /// How many seconds after its transfer was due the money of a part goes back
 /// that is done and that the recipient still cannot receive, or to which the
@@ -215,8 +215,10 @@ pub(crate) struct Part {
     #[serde(skip)]
     pub(crate) is_off: bool,
     pub(crate) stage: PartStage,
-    /// When it went live.
+    /// When it went live, or when the hub saw that the month was over.
     pub(crate) live_at: Option<i64>,
+    /// When the month of a partnership ends.
+    ends_at: Option<i64>,
 }
 
 /// One payment with everything the hub knows about it.
@@ -242,7 +244,7 @@ pub(crate) struct Book {
     /// When the account of the giver and of the payee was deleted, if it was.
     giver_left: Option<i64>,
     pub(crate) payee_left: Option<i64>,
-    /// When the monthly support ended of which this is a month, if it did.
+    /// When what repeats each month ended of which this is a month, if it did.
     #[serde(default)]
     stopped_at: Option<i64>,
     /// Whether the hub still has to ask for a refund of the charge.
@@ -588,8 +590,15 @@ impl Book {
 
     /// Lets the money of a part go once its days to object are over. Gives it back
     /// if nobody decided about an objection in time, or by the rules of
-    /// [`return_part`](Self::return_part).
-    pub(crate) fn look_at_part(&mut self, now: i64) {
+    /// [`return_part`](Self::return_part). A month of a
+    /// partnership goes live by itself at its end, unless whoever delivers left
+    /// before that. Answers whether it did now.
+    pub(crate) fn look_at_part(&mut self, now: i64) -> bool {
+        let until = self.payee_left.map_or(now, |left| left.min(now));
+        let month = self.part.as_ref();
+        let month = month.filter(|part| part.stage == PartStage::Waits);
+        let is_over = month.is_some_and(|part| part.ends_at.is_some_and(|at| at <= until))
+            && self.move_part(PartStage::Live, now);
         if self.part_until().is_some_and(|until| now >= until) {
             let is_live = (self.part.as_ref()).is_some_and(|part| part.stage == PartStage::Live);
             let to = if is_live {
@@ -600,6 +609,7 @@ impl Book {
             self.move_part(to, now);
         }
         self.return_part(now);
+        is_over
     }
 
     /// Where the part is for its two sides, and whether the giver's bank asks for

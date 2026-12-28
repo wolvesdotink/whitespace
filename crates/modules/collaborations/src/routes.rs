@@ -21,7 +21,7 @@ use crate::directory_routes;
 use crate::error::{Code, Failure};
 use crate::figures::{RequestFigures, RequestFiguresInput};
 use crate::store::{self, Draft, List, Request, RequestState, RequestsFrom};
-use crate::{drafts_routes, objections_routes, terms_routes, thread_routes};
+use crate::{drafts_routes, objections_routes, partnership_routes, terms_routes, thread_routes};
 
 /// The most grapheme clusters of a title.
 const TITLE_MAX: usize = 100;
@@ -47,6 +47,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(send_collaboration_request),
         ))
         .merge(terms_routes::with_body())
+        .merge(partnership_routes::with_body())
         .merge(directory_routes::with_body())
         .merge(objections_routes::with_body())
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
@@ -86,6 +87,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .merge(directory_routes::without_body())
         .merge(drafts_routes::without_body())
         .merge(objections_routes::without_body())
+        .merge(partnership_routes::without_body())
         .merge(thread_routes::router())
         .layer(DefaultBodyLimit::max(0));
     with_body.merge(without_body).layer(map_response(no_store))

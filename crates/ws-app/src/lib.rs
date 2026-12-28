@@ -27,7 +27,7 @@ pub use ws_process::{connect, init_logging, listen_for_shutdown};
 use std::sync::Arc;
 
 use sqlx::PgPool;
-use ws_core::{Agreements, AppState, ModuleRegistry, PartsMoney};
+use ws_core::{Agreements, AppState, ModuleRegistry, MonthsMoney, PartsMoney};
 
 use crate::legal::LegalTexts;
 
@@ -143,6 +143,11 @@ pub fn handler_state(pool: PgPool) -> AppState {
 pub fn agreements() -> Agreements {
     let clock = ws_identity::IdentityDirectory::new();
     Agreements(Arc::new(ws_collaborations::SignedParts(clock)))
+}
+
+/// The payments module's months of the partnerships.
+pub fn months_money() -> MonthsMoney {
+    MonthsMoney(Arc::new(ws_payments::PartPayments))
 }
 
 /// The payments module's money of the parts.

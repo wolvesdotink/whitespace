@@ -583,6 +583,9 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
   ["the money for a part", "part_returned", { request: CASE }, /went back/, [PARTS]],
   ["an objection", "part_objected", { request: CASE }, /objected/, [PARTS]],
   ["what staff decided", "objection_decided", { request: CASE }, /decided/, [PARTS]],
+  ["a month that is over", "month_over", { request: CASE }, /month .* is over/, [PARTS]],
+  ["a month without a charge", "month_not_charged", { request: CASE }, /not go through/, [PARTS]],
+  ["an ended partnership", "partnership_ended", { request: CASE }, /no further month/, [PARTS]],
   ["what no organisation gets", "followed", { account: ADA }, /this version of the app/, []],
 ])(
   "an entry of an organisation for %s does not speak of the reader",

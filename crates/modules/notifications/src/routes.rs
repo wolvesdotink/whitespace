@@ -410,6 +410,26 @@ pub enum About {
         /// The request's id, 32 lowercase hex digits.
         request: String,
     },
+    /// A month of a partnership that the caller pays for is over. They can object
+    /// for 7 days, and silence confirms it. One notification for the request.
+    /// The months stand in `GET /collaborations/requests/{id}/partnership`.
+    MonthOver {
+        /// The request's id, 32 lowercase hex digits.
+        request: String,
+    },
+    /// The next month of a partnership that the caller pays for could not be
+    /// charged. If that stays so, no month follows. One notification for the
+    /// request.
+    MonthNotCharged {
+        /// The request's id, 32 lowercase hex digits.
+        request: String,
+    },
+    /// No month follows in a partnership: the other side ended it, or the hub
+    /// asks for no other, and does not say why. One notification for the request.
+    PartnershipEnded {
+        /// The request's id, 32 lowercase hex digits.
+        request: String,
+    },
     /// An organisation added the caller to the message thread of a request, and
     /// the caller hides being its member. So they belong to the thread only once
     /// they say so at
@@ -642,6 +662,15 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::ObjectionDecided(request) => About::ObjectionDecided {
             request: hex(&request),
         },
+        Subject::MonthOver(request) => About::MonthOver {
+            request: hex(&request),
+        },
+        Subject::MonthNotCharged(request) => About::MonthNotCharged {
+            request: hex(&request),
+        },
+        Subject::PartnershipEnded(request) => About::PartnershipEnded {
+            request: hex(&request),
+        },
         Subject::ThreadOffered(request) => About::ThreadOffered {
             request: hex(&request),
             organisation: (known.offered.iter())
@@ -708,10 +737,10 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `collaboration_requested`, `collaboration_accepted`, `terms_written`,
 /// `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
 /// `draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,
-/// `objection_decided`, `support_received`, `support_given_back`,
+/// `objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`, `support_received`, `support_given_back`,
 /// `support_taken_back`, `monthly_charge_failed`, `monthly_ended`,
 /// `monthly_terms_changed` and `monthly_commission_changed`.
-/// Those from `comment_not_published` to `objection_decided` are left out while the
+/// Those from `comment_not_published` to `partnership_ended` are left out while the
 /// comments, the mention, the follow, the invitation, the ownership, the announcement, the
 /// role or the request do not stand, a mention, a follow, an invitation and a request that
 /// waits for an answer also while a block stands between the caller and the

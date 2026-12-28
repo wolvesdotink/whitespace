@@ -10,12 +10,13 @@ use ws_core::{
     SignedRequest, begin_write,
 };
 use ws_crypto::ContentHash;
-use ws_protocol::terms::{Payment, Terms};
-use ws_protocol::{AccountId, ContentId};
+use ws_protocol::terms::{Side, Terms};
+use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use crate::drafts::{DAY, PartKey, keys, part_of};
 use crate::error::{Code, Failure};
 use crate::moderation::lookup;
+use crate::partnership::{begins_on, ended_by};
 use crate::parts::newest_drafts;
 use crate::store::{ACCEPTED, id};
 use crate::terms::{acting_side, changed, held, stored};
@@ -34,18 +35,20 @@ impl PartKey {
 }
 
 /// The commission that the terms after `held` state: the one of the terms that
-/// hold while they have a price, since a part is paid by it, and otherwise the
-/// rate of now.
+/// hold while they have a price or are a partnership, since a part or a month is
+/// paid by it, and otherwise the rate of now.
 pub(crate) async fn commission(
     state: &AppState,
     conn: &mut PgConnection,
     held: Option<&Terms>,
 ) -> Result<u16, Failure> {
     let PaidWorkOpen(rates) = open(state)?;
-    match held.and_then(|held| held.fields().payment) {
-        Some(Payment {
-            commission_rate, ..
-        }) => Ok(commission_rate),
+    let stated = held.and_then(|held| {
+        let of_parts = held.fields().payment.map(|p| p.commission_rate);
+        of_parts.or(held.fields().monthly.map(|m| m.commission_rate))
+    });
+    match stated {
+        Some(rate) => Ok(rate),
         None => Ok(rates.rate(conn).await?.value()),
     }
 }
@@ -310,29 +313,79 @@ pub(crate) async fn give_back(
 /// The module's [`AgreedParts`], for the app state, with the hub clock.
 pub struct SignedParts<K>(pub K);
 
+/// The version that holds and its number, if somebody can pay for `request`
+/// now. Locks it.
+async fn payable(
+    conn: &mut PgConnection,
+    request: &[u8; 16],
+) -> Result<Option<(u32, Terms)>, Failure> {
+    let open: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM collaborations.requests
+         WHERE id = $1 AND state = $2 AND removed_by = '{}' FOR NO KEY UPDATE",
+    )
+    .bind(&request[..])
+    .bind(ACCEPTED)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match open {
+        Some(_) => held(conn, request).await,
+        None => Ok(None),
+    }
+}
+
+fn signed_rate(rate: u16) -> Result<BasisPoints, Failure> {
+    BasisPoints::new(rate).ok_or(Failure::Internal("a commission is above the whole"))
+}
+
+/// What `payer` has to pay for a month of a partnership that begins on `day`,
+/// and who delivers in it, by the version that holds, unless a side ended it.
+/// Locks `request`.
+async fn month(
+    conn: &mut PgConnection,
+    payer: &AccountId,
+    request: &[u8; 16],
+    day: u64,
+) -> Result<Option<(u32, AccountId, PartToPay)>, Failure> {
+    let Some((number, terms)) = payable(conn, request).await? else {
+        return Ok(None);
+    };
+    let monthly = terms.fields().monthly;
+    let monthly = monthly.filter(|m| terms.account(m.payer) == *payer);
+    let monthly = monthly.filter(|m| begins_on(m, day));
+    let Some((monthly, partner)) = monthly.zip(partner(&terms)) else {
+        return Ok(None);
+    };
+    if ended_by(conn, request, number).await?.is_some() {
+        return Ok(None);
+    }
+    let to_pay = PartToPay {
+        key: None,
+        price: monthly.fee,
+        commission: signed_rate(monthly.commission_rate)?,
+    };
+    Ok(Some((number, partner, to_pay)))
+}
+
+/// Who delivers in a partnership: the side that does not pay.
+pub(crate) fn partner(terms: &Terms) -> Option<AccountId> {
+    let monthly = terms.fields().monthly?;
+    let mut sides = [Side::First, Side::Second].into_iter();
+    let partner = sides.find(|side| *side != monthly.payer)?;
+    Some(terms.account(partner))
+}
+
 impl<K: KeyDirectory> SignedParts<K> {
     /// The part that `wanted` finds, by the number of the version that holds,
     /// the place of the part in it and its key, with who delivers it, if
     /// `payer` has to pay for it now. Locks `request`.
-    async fn payable(
+    async fn part(
         &self,
         conn: &mut PgConnection,
         payer: &AccountId,
         request: &[u8; 16],
         wanted: impl Fn(u32, usize, &[u8; 32]) -> bool,
     ) -> Result<Option<(AccountId, PartToPay)>, Failure> {
-        let open: Option<i32> = sqlx::query_scalar(
-            "SELECT 1 FROM collaborations.requests
-             WHERE id = $1 AND state = $2 AND removed_by = '{}' FOR UPDATE",
-        )
-        .bind(&request[..])
-        .bind(ACCEPTED)
-        .fetch_optional(&mut *conn)
-        .await?;
-        if open.is_none() {
-            return Ok(None);
-        }
-        let Some((number, terms)) = held(conn, request).await? else {
+        let Some((number, terms)) = payable(conn, request).await? else {
             return Ok(None);
         };
         let fields = terms.fields();
@@ -349,12 +402,10 @@ impl<K: KeyDirectory> SignedParts<K> {
         let Some((key, part, price)) = found.and_then(|(_, (k, p))| Some((k, p, p.price?))) else {
             return Ok(None);
         };
-        let commission = BasisPoints::new(payment.commission_rate)
-            .ok_or(Failure::Internal("a commission is above the whole"))?;
         let to_pay = PartToPay {
-            key,
+            key: Some(key),
             price,
-            commission,
+            commission: signed_rate(payment.commission_rate)?,
         };
         Ok(Some((terms.account(part.by), to_pay)))
     }
@@ -378,7 +429,12 @@ impl<K: KeyDirectory> AgreedParts for SignedParts<K> {
                 return Ok(None);
             };
             let terms = stored(&bytes).map_err(lookup)?;
-            let part = terms.fields().parts.get(usize::from(part.index));
+            let Some(index) = part.index else {
+                return Ok(partner(&terms));
+            };
+            let part = terms.fields().parts.get(usize::from(index));
+            // What a month owes is no part to pay for.
+            let part = part.filter(|_| terms.fields().monthly.is_none());
             Ok(part.map(|part| terms.account(part.by)))
         })
     }
@@ -390,10 +446,17 @@ impl<K: KeyDirectory> AgreedParts for SignedParts<K> {
         part: &'a PartName,
     ) -> LookupFuture<'a, Option<PartToPay>> {
         Box::pin(async move {
-            let named = |number: u32, at: usize, _: &[u8; 32]| {
-                i64::from(number) == i64::from(part.version) && at == usize::from(part.index)
+            let is_named = |number: u32| i64::from(number) == i64::from(part.version);
+            let Some(index) = part.index else {
+                let today = self.0.peek_hub_clock(conn).await?.as_secs() / DAY;
+                let month = month(conn, payer, &part.request, today).await;
+                let month = month.map_err(lookup)?;
+                let month = month.filter(|(number, ..)| is_named(*number));
+                return Ok(month.map(|(.., month)| month));
             };
-            let found = self.payable(conn, payer, &part.request, named).await;
+            let named =
+                |number: u32, at: usize, _: &[u8; 32]| is_named(number) && at == usize::from(index);
+            let found = self.part(conn, payer, &part.request, named).await;
             Ok(found.map_err(lookup)?.map(|(_, part)| part))
         })
     }
@@ -406,8 +469,22 @@ impl<K: KeyDirectory> AgreedParts for SignedParts<K> {
         key: &'a [u8; 32],
     ) -> LookupFuture<'a, Option<(AccountId, PartToPay)>> {
         Box::pin(async move {
-            let found = self.payable(conn, payer, request, |_, _, part| part == key);
+            let found = self.part(conn, payer, request, |_, _, part| part == key);
             found.await.map_err(lookup)
+        })
+    }
+
+    fn month<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        payer: &'a AccountId,
+        request: &'a [u8; 16],
+        begins_at: UnixTime,
+    ) -> LookupFuture<'a, Option<(AccountId, PartToPay)>> {
+        Box::pin(async move {
+            let month = month(conn, payer, request, begins_at.as_secs() / DAY).await;
+            let month = month.map_err(lookup)?;
+            Ok(month.map(|(_, partner, month)| (partner, month)))
         })
     }
 }

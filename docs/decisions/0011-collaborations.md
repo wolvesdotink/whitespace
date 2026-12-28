@@ -216,12 +216,18 @@ Rejected: letting staff divide the money. It needs partial refunds with a rule f
 
 The terms name a monthly fee, up to 10 posts or stories a month, and an end or none. Only a verified organisation pays, and a person delivers, as the plan says.
 
-1. The organisation pays each month in advance. This uses the monthly support of 0006: one month at a time, ended by the first failed charge, never paused.
+1. The organisation pays each month in advance. This uses the monthly support of 0006: one month at a time, never paused, and ended once the provider gives up on a charge that failed.
 2. When the creator writes a post or story, they can choose the running partnership. That sets the label, names the partner and counts it for the month. No draft has to be approved, since the plan does not ask for it.
 3. At the end of the month the organisation confirms the work or objects. After 7 days without an answer it is confirmed. Section 8 decides an objection. The money is then at most 45 days old, so the 90 days hold.
 4. Either side ends it, to the end of the paid month. A new version of the terms holds from the next month.
 
+**The terms of a partnership** are terms as in section 4, with a fee for a month in place of prices, and the parts say what is owed in each month. The end is the last day on which a month begins, so every month is whole. Partnership and single parts do not change into each other. **No project is founded**, because the person posts on their own page. Rejected: a project as for parts, which would keep the posts off that page. Rejected: a signed structure of its own, a second format for the same words (questions 27 and 28 for the owner).
+
+**The money of a month** waits until the month is over, and then the seven days of a part begin. The hub asks for the next month only while the terms that hold name the same fee for the same person. After another fee the organisation pays the first month again, on a page that shows the new amount, once the paid month is over. The [payments module](../../crates/modules/payments/README.md) holds the rules (question 29 for the owner). An end by a side belongs to the version that both signed, so another version can begin the partnership anew. The organisation hears that a month is over, and that a charge failed. While the provider tries that charge again, for up to two weeks, no paid month runs, and both sides read that the partnership waits. Both hear that the hub asks for no further month, without the reason.
+
 **On the pages.** Each side chooses whether its own page shows the partnership while it runs. It starts hidden. A page names the other side even if that one hides it, because each speaks only for its own page and every marked post names the partner anyway. The fee is never shown.
+
+**What counts for a month.** The hub counts what the creator publishes for the partnership and shows it to both, beside what the terms owe. It never refuses a post for being one more, and it draws no conclusion from one less: the organisation judges the month. A deleted post stays in the list by its id. A story is gone after a day, and the hub keeps no copy of it for an objection (question 30 for the owner).
 
 **A missing label.** Reports get a category "Advertising without a label", for any post or story. If a moderator agrees, the hub adds the platform's mark that the posts protocol allows, and the creator gets the reasons and can contest them. The creator cannot add the label to what they signed. They publish it again with the label and delete the first, and the mark goes with it. The [moderation module](../../crates/modules/moderation/README.md) holds the decisions. Rejected: removing the post at the first time.
 
@@ -256,7 +262,7 @@ It needs one trait of the social module that answers a band for an account, neve
 
 ## 12. What stays switched off
 
-One switch in `ws-core`, `PaidWorkOpen`, which no hub sets. Without it, nobody pays for a part, terms with a price and partnerships answer 403 `paid_work_closed`, and the app shows neither. Requests, work without a price and the directory do not ask it.
+One switch in `ws-core`, `PaidWorkOpen`, which no hub sets. The worker needs it too, or no partnership goes on for another month. Without it, nobody pays for a part, terms with a price and partnerships answer 403 `paid_work_closed`, and the app shows neither. Requests, work without a price and the directory do not ask it.
 
 | | Before it opens | From whom |
 |---|---|---|
@@ -295,7 +301,7 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | 15 | App: writing terms with prices, the label on a draft of a paid part, paying a part, the states of a paid part with the way to take its money back, the yearly line for this work, and who paid beside the label, all built | 8, 14 | 400 |
 | 16 | Objections. Built: both texts, the case for `Finance` and its days. Not yet: the post or story that the hub withholds as it is published, because it shows a known picture: its part counts as live today, and its money leaves after 7 days. And the last day of a part whose money the bank asks for (question 22), and what the payer hears when a live part is deleted or withheld within its 7 days | 14 | 900 |
 | 17 | Admin app and app: the screens of step 16 | 15, 16 | 450 |
-| 18 | Partnerships in the hub, on the monthly support | 14, 16 | 1,000 |
+| 18 | Partnerships in the hub, on the monthly support. Built: their terms (350), the payment of each month (350), its reading, its end and the confirmation of a month (500), and the posts and stories that count for a month, with the partnership on the pages (450) | 14, 16 | 1,000 |
 | 19 | Partnerships in the app, on both pages and in the composer | 17, 18 | 500 |
 | 20 | The report category for a missing label, and the platform's mark, in the hub (500) and in both apps (250). Built | Nothing | 750 |
 | 22 | Figures attached to a request (section 2), in the hub (250) and in the app (200). Built | 2, 3 | 450 |
@@ -333,6 +339,13 @@ For the owner to confirm, built as section 2 says under "Reports":
 24. **Can only the side that paid object?** Recommendation: yes, and it is built. Silence pays whoever delivers, so there is nothing for them to ask staff for. The alternative is that either side can, as the first text of section 8 had it: staff would then read cases about work that nobody disputes.
 25. **Does whoever delivers get the money when staff decide for them about a draft that never went live?** Recommendation: yes, and it is built. They did what the terms say, and the other side did not want it published. The alternative is that staff can only let the draft go live, which puts an advertisement out against the will of the side that paid for it.
 
+For the owner to confirm, built as section 9 says:
+
+27. **Does a partnership go without a project?** Recommendation: yes, since the plan has the marked posts among the others of the creator. The two still have their request, their terms and their thread. The alternative is a project as for parts, on whose page the posts stand.
+28. **Does a partnership end with the last day on which a month begins?** Recommendation: yes, because each month then costs the whole fee. The alternative is any day, which needs a rule for a part of a month.
+29. **Does another fee end the payment that repeats?** Recommendation: yes. The organisation pays again on a page with the new amount, after the paid month. The alternative changes the amount by itself, with a notice before it.
+30. **Does a story of a partnership leave no copy at the hub?** Recommendation: yes. It is gone for everyone after a day, and an organisation that wants to object has to look at it while it runs. The alternative keeps a copy for the two sides until the days to object are over, as the approved draft of a part is kept, for a story that nobody approved.
+
 For the owner to confirm, built as section 10 says:
 
 14. **May a band begin up to a tenth above its round number, so that nobody can work out the number?** Recommendation: yes. Some people then read one band too low.
@@ -341,7 +354,7 @@ For the owner to confirm, built as section 10 says:
 
 For the owner to confirm, built as section 7 says:
 
-20. **Does the hub take the figures that the terms share 7 days after a post went live, once, and not when the author says so?** Recommendation: yes. The alternative is the day that the author chooses, which is the best one for them.
+26. **Does the hub take the figures that the terms share 7 days after a post went live, once, and not when the author says so?** Recommendation: yes. The alternative is the day that the author chooses, which is the best one for them.
 
 ## What this changes elsewhere
 

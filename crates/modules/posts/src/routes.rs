@@ -141,6 +141,11 @@ pub struct NewPost {
     /// What the post is about from the start. Without it, it has no topic.
     #[serde(default)]
     pub topic: Option<Topic>,
+    /// The partnership that the post counts for, as the id of its request, 32
+    /// lowercase hex digits. The post carries the paid-partnership label, and
+    /// `pages` and `highlight` are absent: it shows on its author's timeline.
+    #[serde(default)]
+    pub partnership: Option<String>,
 }
 
 /// What a post is about.
@@ -966,6 +971,8 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
                            took its place. \
                            `project_opens_later`: the post is a part with a price, and its \
                            project is public only from the time in `until` on. \
+                           `partnership_not_running`: no paid month runs in `partnership`, or \
+                           the author does not deliver in it. \
                            `too_many_highlights`: the caller has 50 highlights. One that a \
                            moderator removed counts until they delete it. \
                            `manifest_mismatch`: the hub holds no manifest of the id the post \
@@ -993,7 +1000,9 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
         ),
         (
             status = 422,
-            description = "`not_yet_valid`: created at is more than 300 seconds after the hub \
+            description = "`missing_partnership_label`: a post with `partnership` lacks the \
+                           paid-partnership label. \
+                           `not_yet_valid`: created at is more than 300 seconds after the hub \
                            clock. `expired`: the manifest's expiry has passed. \
                            `expiring_manifest`: the manifest is a story's, with an expiry. \
                            `unknown_source`: a block names no original of the manifest. \
@@ -1042,8 +1051,8 @@ async fn put_post(
     pick(signed.query_pairs(), [])?;
     let body: NewPost = serde_json::from_slice(signed.body()).map_err(|_| {
         malformed(
-            "The body is not a JSON object with a post, its pages, its limit of comments and \
-             its topic.",
+            "The body is not a JSON object with a post, its pages, its limit of comments, its \
+             topic and its partnership.",
         )
     })?;
     let mut wanted = body.pages.map(PostPlaces::places).transpose()?;
@@ -1052,6 +1061,15 @@ async fn put_post(
     }
     if body.highlight && wanted.replace(Places::HIGHLIGHT).is_some() {
         return Err(malformed("A highlight shows on no other page."));
+    }
+    let partnership = body.partnership.map(|id| text::parse_hex(id.as_bytes()));
+    let partnership = partnership
+        .map(|id| id.ok_or_else(|| malformed("partnership is not 32 lowercase hex digits.")))
+        .transpose()?;
+    if partnership.is_some() && wanted.is_some() {
+        return Err(malformed(
+            "A post for a partnership begins on its author's timeline alone.",
+        ));
     }
     let envelope = text::parse_base64(&body.post)
         .ok_or_else(|| malformed("post is not base64url without padding."))?;
@@ -1073,6 +1091,7 @@ async fn put_post(
         wanted,
         body.comments,
         body.topic,
+        partnership,
         &shared.env,
     )
     .await?;
@@ -1105,7 +1124,7 @@ pub(crate) async fn check_draft(
     let (directory, hub, records) = (directory(state)?, hub(state)?, records(state)?);
     let env = Env::default();
     let outcome = store::publish(
-        state, directory, hub, records, None, asked, post, None, None, None, &env,
+        state, directory, hub, records, None, asked, post, None, None, None, None, &env,
     );
     Ok(match outcome.await? {
         Outcome::Draft(passed_at) => Some(passed_at),
@@ -2739,6 +2758,7 @@ mod tests {
             highlight: false,
             comments: Some(CommentLimit::Followers),
             topic: Some(Topic::Photography),
+            partnership: Some("0".repeat(32)),
         })
         .unwrap_or_default();
         assert!(body.len() <= BODY_LIMIT_BYTES, "{}", body.len());

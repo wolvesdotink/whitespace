@@ -38,6 +38,8 @@ mod figures;
 mod moderation;
 mod objections;
 mod objections_routes;
+mod partnership;
+mod partnership_routes;
 mod parts;
 mod prices;
 mod routes;
@@ -70,6 +72,10 @@ pub use objections_routes::{
     CollaborationObjectionCase, CollaborationObjectionDraft, CollaborationObjectionInput,
     CollaborationObjectionList, CollaborationObjectionSummary, CollaborationOutcome,
 };
+pub use partnership_routes::{
+    CollaborationMonth, CollaborationMonthInput, CollaborationMonthPost, CollaborationPartners,
+    CollaborationPartnership, CollaborationPartnershipPage, CollaborationPartnershipState,
+};
 pub use prices::SignedParts;
 pub use routes::{
     CollaborationReach, CollaborationRequest, CollaborationRequestInput, CollaborationRequestPage,
@@ -77,8 +83,9 @@ pub use routes::{
 };
 pub use store::{RequestState, RequestsFrom};
 pub use terms_routes::{
-    CollaborationPartInput, CollaborationPartKind, CollaborationSide, CollaborationSignature,
-    CollaborationSignatureInput, CollaborationTerms, CollaborationTermsInput, CollaborationVersion,
+    CollaborationMonthlyInput, CollaborationPartInput, CollaborationPartKind, CollaborationSide,
+    CollaborationSignature, CollaborationSignatureInput, CollaborationTerms,
+    CollaborationTermsInput, CollaborationVersion,
 };
 pub use thread_routes::{CollaborationThread, CollaborationThreadPerson};
 
@@ -194,6 +201,16 @@ impl Module for Collaborations {
                 18,
                 "objections",
                 include_str!("../migrations/0018_objections.sql"),
+            ),
+            Migration::new(
+                19,
+                "ended partnerships",
+                include_str!("../migrations/0019_partnership_ends.sql"),
+            ),
+            Migration::new(
+                20,
+                "posts of partnerships",
+                include_str!("../migrations/0020_partnership_posts.sql"),
             ),
         ]
     }

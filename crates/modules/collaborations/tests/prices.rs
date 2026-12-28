@@ -10,19 +10,20 @@ use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::table::{
-    DAY, ORGANISATION, START, TODAY, Table, device, labelled_post, post, terms_of,
+    DAY, ORGANISATION, START, STUDIO, TODAY, Table, device, labelled_post, post, terms_of, version,
 };
 use common::work::{Rate, Work, priced};
-use common::{Reply, TestBlockCheck, account};
+use common::{Reply, TestBlockCheck, account, hex};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_collaborations::DraftRecords;
 use ws_core::{
-    AgreedParts, CollaborationDrafts, DraftStanding, PaidWorkOpen, PartStage, PartsMoney, parse_hex,
+    AgreedParts, BasisPoints, CollaborationDrafts, DraftStanding, NextMonth, PaidMonth, PaidMonths,
+    PaidWorkOpen, PartStage, PartToPay, PartsMoney, parse_hex,
 };
 use ws_protocol::post::TextBlock;
 use ws_protocol::story::{Story, StoryContent};
-use ws_protocol::terms::{Payment, Side, Terms};
+use ws_protocol::terms::{Monthly, Payment, Side, Terms};
 use ws_protocol::{ContentId, UnixTime};
 
 /// The project that the table stands in for.
@@ -34,6 +35,8 @@ async fn a_hub_whose_projects_do_not_go_public_takes_no_price(pool: PgPool) {
     let mut table = Table::start_with(pool, |state| state.with_extension(open)).await;
     table.ask_organisation().await;
     let refused = table.write(1, priced(1, &[("A", Some(5000))])).await;
+    refused.assert_refused(StatusCode::FORBIDDEN, "paid_work_closed");
+    let refused = table.write(1, partnership(1)).await;
     refused.assert_refused(StatusCode::FORBIDDEN, "paid_work_closed");
     let read = table.parts(1).await.body;
     assert_eq!(
@@ -57,6 +60,407 @@ async fn a_hub_whose_projects_do_not_go_public_takes_no_price(pool: PgPool) {
         .unwrap();
     let refused = table.sign(1, 1).await;
     refused.assert_refused(StatusCode::FORBIDDEN, "paid_work_closed");
+}
+
+/// The version `number` of a partnership: the other side pays 300 euros a month,
+/// for a post and a story of the first in each.
+fn partnership(number: u32) -> Value {
+    let mut version = version(number);
+    version["answer_days"] = json!(0);
+    version["change_rounds"] = json!(0);
+    version["payer"] = json!("second");
+    version["monthly"] = json!({ "fee": 30_000 });
+    version["parts"] = json!([
+        { "kind": "post", "by": "first", "last_day": 0, "shows": "The studio." },
+        { "kind": "story", "by": "first", "last_day": 0, "shows": "A day in it." },
+    ]);
+    version
+}
+
+#[sqlx::test(migrations = false)]
+async fn both_sides_sign_a_partnership_that_founds_no_project(pool: PgPool) {
+    let work = Work::start(pool).await;
+    work.agree(partnership(1)).await;
+    let read = work.table.read(1).await.body;
+    assert_eq!(
+        (&read["holds"], &read["project"]),
+        (&json!(1), &Value::Null)
+    );
+    assert!(work.table.projects.made().is_empty());
+    let monthly = |body: &Value, number| terms_of(body, number).fields().monthly;
+    let agreed = Monthly {
+        payer: Side::Second,
+        commission_rate: 500,
+        fee: 30_000,
+        last_start: None,
+    };
+    assert_eq!(monthly(&read, 1), Some(agreed));
+    // What a month owes is no part that somebody pays or submits a draft for.
+    assert_eq!(work.table.parts(1).await.body["parts"], json!([]));
+    let draft = labelled_post(1, "A", true);
+    let refused = work.table.submit(1, (1, 0), &draft).await;
+    refused.assert_refused(StatusCode::NOT_FOUND, "part_not_found");
+    assert_eq!(work.to_pay(ORGANISATION, 1, 0).await, None);
+
+    // It stays a partnership, and keeps the commission that both signed.
+    let parts = work.table.write(1, priced(2, &[("A", Some(5000))])).await;
+    parts.assert_refused(StatusCode::BAD_REQUEST, "invalid_terms");
+    work.rate.store(700, SeqCst);
+    let mut ends = partnership(2);
+    ends["monthly"] = json!({ "fee": 40_000, "last_start": TODAY });
+    work.agree(ends).await;
+    let changed = Monthly {
+        fee: 40_000,
+        last_start: Some(TODAY),
+        ..agreed
+    };
+    assert_eq!(monthly(&work.table.read(1).await.body, 2), Some(changed));
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_month_costs_the_fee_that_holds_until_the_last_day_on_which_one_begins(pool: PgPool) {
+    let work = Work::start(pool).await;
+    let mut ends = partnership(1);
+    ends["monthly"]["last_start"] = json!(TODAY + 1);
+    work.agree(ends).await;
+    let begins = async |days: u32, payer: u8| {
+        let at = UnixTime::from_secs(u64::from(TODAY + days) * 86_400 + 86_399);
+        let request = parse_hex(work.table.id.as_bytes()).unwrap();
+        let mut conn = work.table.site.pool.acquire().await.unwrap();
+        let payer = account(payer);
+        let month = work.terms.month(&mut conn, &payer, &request, at);
+        month.await.unwrap()
+    };
+    let month = PartToPay {
+        key: None,
+        price: 30_000,
+        commission: BasisPoints::new(500).unwrap(),
+    };
+    assert_eq!(work.asks(ORGANISATION, 1, None).await, Some(month));
+    for (payer, version) in [(1, 1), (ORGANISATION, 2)] {
+        assert_eq!(work.asks(payer, version, None).await, None);
+    }
+    assert_eq!(begins(1, ORGANISATION).await, Some((account(1), month)));
+    assert_eq!(begins(2, ORGANISATION).await, None, "none begins after it");
+    assert_eq!(begins(1, 1).await, None);
+
+    let mut dearer = partnership(2);
+    dearer["monthly"]["fee"] = json!(40_000);
+    work.agree(dearer).await;
+    let (_, now) = begins(2, ORGANISATION).await.unwrap();
+    assert_eq!(now.price, 40_000);
+    let remove = "UPDATE collaborations.requests SET removed_by = '{\\x00}'";
+    work.table.site.run(&[remove]).await;
+    assert_eq!(begins(2, ORGANISATION).await, None);
+}
+
+/// The month `key`, which began at the start of the clock.
+fn a_month(key: u8, ends_at: Option<u64>, stage: PartStage) -> PaidMonth {
+    PaidMonth {
+        key: [key; 32],
+        begins_at: START.cast_signed(),
+        ends_at: ends_at.map(u64::cast_signed),
+        confirm_by: None,
+        stage,
+        is_disputed: false,
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn either_side_ends_a_partnership_and_a_new_version_begins_another(pool: PgPool) {
+    let work = Work::start(pool.clone()).await;
+    let read = async |who| work.partnership("GET", who, "", Value::Null).await;
+    let end = async |who| work.partnership("POST", who, "/end", Value::Null).await;
+    // The state, whether the first month can be paid, and who ended it.
+    let stands = async || {
+        let body = read(1).await.body;
+        assert_eq!(read(3).await.body, body, "both sides read the same");
+        [&body["state"], &body["payable"], &body["ended_by"]].map(Value::clone)
+    };
+    let none = read(1).await;
+    none.assert_refused(StatusCode::NOT_FOUND, "partnership_not_found");
+    work.agree(partnership(1)).await;
+    assert_eq!(
+        stands().await,
+        [json!("not_paid"), json!(true), Value::Null]
+    );
+    let over = START + 30 * DAY;
+    let set = |stage, next| {
+        *work.money.months.lock().unwrap() = PaidMonths {
+            months: vec![a_month(7, Some(over), stage)],
+            next: Some(next),
+        };
+    };
+    for (stage, next, state) in [
+        (PartStage::Back, NextMonth::Asked, "over"),
+        (PartStage::Waits, NextMonth::Failed, "waiting"),
+        (PartStage::Waits, NextMonth::Asked, "running"),
+    ] {
+        set(stage, next);
+        assert_eq!(stands().await, [json!(state), json!(false), Value::Null]);
+    }
+    for refused in [read(2).await, end(2).await] {
+        refused.assert_refused(StatusCode::NOT_FOUND, "request_not_found");
+    }
+
+    // A block holds nobody in it, and the other side hears of it once.
+    TestBlockCheck::block(&pool, account(ORGANISATION), account(1)).await;
+    let ended = [json!("ending"), json!(false), json!("first")];
+    for who in [1, 1, 3] {
+        end(who).await.assert_status(StatusCode::OK);
+        assert_eq!(stands().await, ended);
+    }
+    let mut told = work.table.site.told(&work.table.id).await;
+    told.retain(|(_, change)| change == "partnership_ended");
+    assert_eq!(
+        told,
+        [(account(ORGANISATION), "partnership_ended".to_owned())]
+    );
+    assert_eq!(work.asks(ORGANISATION, 1, None).await, None);
+    work.table.keys.clock.store(over, SeqCst);
+    assert_eq!(
+        stands().await,
+        [json!("over"), json!(false), json!("first")]
+    );
+    TestBlockCheck::unblock(&pool).await;
+    work.agree(partnership(2)).await;
+    assert_eq!(stands().await, [json!("over"), json!(true), Value::Null]);
+    assert!(work.asks(ORGANISATION, 2, None).await.is_some());
+    set(PartStage::Done, NextMonth::Failed);
+    assert_eq!(
+        stands().await,
+        [json!("waiting"), json!(false), Value::Null]
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_payer_confirms_a_month_that_is_over(pool: PgPool) {
+    let work = Work::start(pool).await;
+    work.agree(partnership(1)).await;
+    let over = START + 30 * DAY;
+    let set = |month: PaidMonth| {
+        work.money.months.lock().unwrap().months = vec![month];
+    };
+    let confirm = async |who, key: u8| {
+        let body = json!({ "month": format!("{key:02x}").repeat(32) });
+        work.partnership("POST", who, "/confirm", body).await
+    };
+    set(a_month(7, Some(over), PartStage::Waits));
+    let malformed = json!({ "month": "07" });
+    let malformed = work.partnership("POST", 3, "/confirm", malformed).await;
+    malformed.assert_refused(StatusCode::BAD_REQUEST, "malformed");
+    // Whoever delivers does not confirm their own month.
+    for refused in [confirm(1, 7).await, confirm(3, 8).await] {
+        refused.assert_refused(StatusCode::NOT_FOUND, "month_not_found");
+    }
+    confirm(3, 7)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "month_open");
+    work.table.keys.clock.store(over, SeqCst);
+    set(a_month(7, None, PartStage::Waits));
+    confirm(3, 7)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "month_open");
+    set(a_month(7, Some(over), PartStage::Back));
+    confirm(3, 7)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "part_not_paid");
+    set(PaidMonth {
+        is_disputed: true,
+        ..a_month(7, Some(over), PartStage::Live)
+    });
+    confirm(3, 7)
+        .await
+        .assert_refused(StatusCode::CONFLICT, "part_disputed");
+    assert_eq!(*work.money.moved.lock().unwrap(), []);
+
+    set(a_month(7, Some(over), PartStage::Waits));
+    confirm(3, 7).await.assert_status(StatusCode::OK);
+    let moved = [PartStage::Live, PartStage::Done].map(|to| ([7; 32], to));
+    assert_eq!(*work.money.moved.lock().unwrap(), moved);
+    set(a_month(7, Some(over), PartStage::Done));
+    let again = confirm(3, 7).await;
+    again.assert_status(StatusCode::OK);
+    assert_eq!(again.body["months"][0]["money"], "released");
+    assert_eq!(work.money.moved.lock().unwrap().len(), 2);
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_the_person_publishes_counts_for_the_paid_month_that_ends_next(pool: PgPool) {
+    let work = Work::start(pool).await;
+    work.agree(partnership(1)).await;
+    let ended = NextMonth::Ended(START.cast_signed());
+    let set = |months: Vec<PaidMonth>, next| {
+        let next = Some(next);
+        *work.money.months.lock().unwrap() = PaidMonths { months, next };
+    };
+    let over = START + 30 * DAY;
+    assert_eq!(work.counts(1, b"unpaid", START).await.1, None);
+    set(
+        vec![a_month(1, Some(over), PartStage::Back)],
+        NextMonth::Asked,
+    );
+    assert_eq!(work.counts(1, b"returned", START).await.1, None);
+    let first = a_month(1, Some(over), PartStage::Waits);
+    set(vec![first], ended);
+    assert_eq!(work.counts(ORGANISATION, b"payer", START).await.1, None);
+    assert_eq!(work.counts(1, b"late", over).await.1, None);
+    let payer = Some(account(ORGANISATION));
+    let (early, paid_by) = work.counts(1, b"early", over - 1).await;
+    assert_eq!(paid_by, payer);
+
+    // The hub asks for the next month, and its charge comes an hour later. One
+    // that failed pays for nothing.
+    set(vec![first], NextMonth::Failed);
+    assert_eq!(work.counts(1, b"unpaid", over).await.1, None);
+    set(vec![first], NextMonth::Asked);
+    let (between, paid_by) = work.counts(1, b"between", over).await;
+    assert_eq!(paid_by, payer);
+    let second = PaidMonth {
+        begins_at: (over + 3600).cast_signed(),
+        ..a_month(2, Some(over + 30 * DAY), PartStage::Waits)
+    };
+    set(vec![second, first], NextMonth::Asked);
+    for who in [1, 3] {
+        let read = work.partnership("GET", who, "", Value::Null).await.body;
+        let posts = [0, 1].map(|month| read["months"][month]["posts"].clone());
+        let story =
+            |id: &str, at: u64| json!([{ "post_id": null, "story_id": id, "published_at": at }]);
+        assert_eq!(posts, [story(&between, over), story(&early, over - 1)]);
+    }
+    let site = &work.table.site;
+    let export = json!(site.export(account(1)).await).to_string();
+    for id in [&early, &between] {
+        assert!(export.contains(id), "{export}");
+    }
+    site.erase(1).await;
+    let left = "SELECT count(*) FROM collaborations.partnership_posts";
+    assert_eq!(site.count(left).await, 0);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_page_names_the_other_side_of_a_partnership_while_it_runs(pool: PgPool) {
+    let work = Work::start(pool.clone()).await;
+    work.agree(partnership(1)).await;
+    let site = &work.table.site;
+    let follows = |next| {
+        *work.money.months.lock().unwrap() = PaidMonths {
+            months: vec![a_month(1, Some(START), PartStage::Done)],
+            next: Some(next),
+        };
+    };
+    follows(NextMonth::Asked);
+    let show = async |who, shown: bool| {
+        let body = json!({ "shown": shown });
+        let set = work.partnership("PUT", who, "/page", body).await;
+        set.assert_status(StatusCode::OK);
+        assert_eq!(set.body["shown"], shown);
+    };
+    // What the account of seed 2 reads on the page of the person and on that of
+    // the organisation.
+    let read = async || {
+        let mut named = Vec::new();
+        for page in [1, ORGANISATION] {
+            let path = format!("/partnerships/{}", hex(account(page).as_bytes()));
+            let read = site.ask("GET", account(2), &path).await;
+            read.assert_status(StatusCode::OK);
+            named.push(read.body["accounts"].clone());
+        }
+        named
+    };
+    let [person, organisation] = [1, ORGANISATION].map(|who| json!([hex(account(who).as_bytes())]));
+    let none = json!([]);
+    assert_eq!(read().await, [none.clone(), none.clone()]);
+    show(1, true).await;
+    assert_eq!(read().await, [organisation.clone(), none.clone()]);
+    show(3, true).await;
+    show(1, false).await;
+    assert_eq!(read().await, [none.clone(), person.clone()]);
+    show(1, true).await;
+
+    let hidden = [none.clone(), none.clone()];
+    for next in [NextMonth::Failed, NextMonth::Ended(START.cast_signed())] {
+        follows(next);
+        assert_eq!(read().await, hidden);
+    }
+    follows(NextMonth::Asked);
+    TestBlockCheck::block(&pool, account(2), account(ORGANISATION)).await;
+    assert_eq!(read().await, hidden);
+    TestBlockCheck::unblock(&pool).await;
+    work.table.page.0.store(false, SeqCst);
+    assert_eq!(read().await, hidden);
+    work.table.page.0.store(true, SeqCst);
+    assert_eq!(read().await, [organisation, person]);
+
+    // Twenty more with the same person, and then one with somebody else.
+    site.person(4).await;
+    let copies = r"INSERT INTO collaborations.requests
+        SELECT (jsonb_populate_record(r, jsonb_build_object('id', key, 'client_key', key,
+            'sender', CASE WHEN n = 21 THEN '\x' || repeat('04', 16) ELSE '\x' || repeat('01', 16) END))).*
+        FROM collaborations.requests r, generate_series(1, 21) n,
+            LATERAL (SELECT '\x' || CASE WHEN n = 21 THEN repeat('ff', 16) ELSE lpad(to_hex(n + 256), 32, '0') END AS key) k
+        WHERE r.id IN (SELECT request FROM collaborations.partnership_pages)";
+    let pages = "INSERT INTO collaborations.partnership_pages
+        SELECT recipient, id FROM collaborations.requests ON CONFLICT DO NOTHING";
+    site.run(&[copies, pages]).await;
+    let both = [1, 4].map(|who| hex(account(who).as_bytes()));
+    assert_eq!(read().await[1], json!(both));
+    let remove = "UPDATE collaborations.requests SET removed_by = '{\\x00}'";
+    site.run(&[remove]).await;
+    assert_eq!(read().await, hidden);
+}
+
+#[sqlx::test(migrations = false)]
+async fn agreed_parts_do_not_become_a_partnership(pool: PgPool) {
+    let work = Work::start(pool).await;
+    work.agree(priced(1, &[("A", None)])).await;
+    let refused = work.table.write(1, partnership(2)).await;
+    refused.assert_refused(StatusCode::BAD_REQUEST, "invalid_terms");
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_organisation_pays_for_a_partnership_and_a_person_delivers_it(pool: PgPool) {
+    let work = Work::start(pool).await;
+    let mut person_pays = partnership(1);
+    (person_pays["payer"], person_pays["owner"]) = (json!("first"), json!("first"));
+    person_pays["parts"][0]["by"] = json!("second");
+    person_pays["parts"][1]["by"] = json!("second");
+    let with = |field: &str, value: Value| {
+        let mut changed = partnership(1);
+        changed[field] = value;
+        changed
+    };
+    let mut priced_part = partnership(1);
+    priced_part["parts"][0]["price"] = json!(5000);
+    for refused in [
+        person_pays,
+        priced_part,
+        with("payer", Value::Null),
+        with("owner", json!("first")),
+        with("answer_days", json!(7)),
+        with("monthly", json!({ "fee": 999 })),
+        with(
+            "monthly",
+            json!({ "fee": 30_000, "last_start": TODAY + 367 }),
+        ),
+    ] {
+        let refused = work.table.write(1, refused).await;
+        refused.assert_refused(StatusCode::BAD_REQUEST, "invalid_terms");
+    }
+    let passed = with("monthly", json!({ "fee": 30_000, "last_start": TODAY - 1 }));
+    let refused = work.table.write(1, passed).await;
+    refused.assert_refused(StatusCode::UNPROCESSABLE_ENTITY, "last_day_passed");
+    work.table.page.0.store(false, SeqCst);
+    let refused = work.write_for(partnership(1)).await;
+    refused.assert_refused(StatusCode::CONFLICT, "page_not_public");
+
+    work.table.page.0.store(true, SeqCst);
+    work.table.site.person(STUDIO).await;
+    let of_two = "UPDATE collaborations.requests
+                  SET sender = decode(repeat('09', 16), 'hex'), sender_is_organisation = true";
+    work.table.site.run(&[of_two]).await;
+    let refused = work.write_for(partnership(1)).await;
+    refused.assert_refused(StatusCode::BAD_REQUEST, "invalid_terms");
 }
 
 #[sqlx::test(migrations = false)]
@@ -174,7 +578,8 @@ async fn a_part_is_paid_by_the_terms_that_hold_and_near_its_day(pool: PgPool) {
     let still = async || {
         let mut conn = pool.acquire().await.unwrap();
         let payer = account(ORGANISATION);
-        let to_pay = (work.terms).still_to_pay(&mut conn, &payer, &request, &part.key);
+        let key = part.key.unwrap();
+        let to_pay = (work.terms).still_to_pay(&mut conn, &payer, &request, &key);
         to_pay.await.unwrap()
     };
     assert_eq!(still().await, Some((account(1), now)));
@@ -225,7 +630,13 @@ async fn what_is_paid_or_has_a_draft_keeps_its_price_or_goes(pool: PgPool) {
     let work = Work::start(pool).await;
     let (a, b, c) = (("A", Some(5000)), ("B", Some(5000)), ("C", None));
     work.agree(priced(1, &[a, b, c, ("D", Some(5000))])).await;
-    let key = async |index| work.to_pay(ORGANISATION, 1, index).await.unwrap().key;
+    let key = async |index| {
+        work.to_pay(ORGANISATION, 1, index)
+            .await
+            .unwrap()
+            .key
+            .unwrap()
+    };
     let (key_a, key_b, key_d) = (key(0).await, key(1).await, key(3).await);
     work.money.at(key_a, PartStage::Waits);
     let draft = work.table.submit(1, (1, 2), &post(1, "C")).await;
@@ -291,7 +702,13 @@ async fn a_part_with_a_price_takes_a_labelled_draft_once_it_is_paid(pool: PgPool
         money().await,
         [json!("not_paid"), json!("not_paid"), Value::Null]
     );
-    let keys = [0, 1].map(async |index| work.to_pay(ORGANISATION, 1, index).await.unwrap().key);
+    let keys = [0, 1].map(async |index| {
+        work.to_pay(ORGANISATION, 1, index)
+            .await
+            .unwrap()
+            .key
+            .unwrap()
+    });
     let [first, second] = keys;
     let keys = [first.await, second.await];
     let all = async |stage| {
@@ -349,7 +766,12 @@ async fn the_payer_takes_the_money_back_for_what_did_not_come(pool: PgPool) {
     work.agree(terms).await;
     let mut keys = Vec::new();
     for index in 0..3 {
-        let key = work.to_pay(ORGANISATION, 1, index).await.unwrap().key;
+        let key = work
+            .to_pay(ORGANISATION, 1, index)
+            .await
+            .unwrap()
+            .key
+            .unwrap();
         work.money.at(key, PartStage::Waits);
         keys.push(key);
     }
@@ -438,7 +860,7 @@ async fn the_payer_takes_the_money_back_for_what_did_not_come(pool: PgPool) {
 async fn a_part_whose_money_waits_for_nothing_more_holds_nobody_in_the_project(pool: PgPool) {
     let work = Work::start(pool.clone()).await;
     work.agree(priced(1, &[("A", Some(5000))])).await;
-    let key = work.to_pay(ORGANISATION, 1, 0).await.unwrap().key;
+    let key = work.to_pay(ORGANISATION, 1, 0).await.unwrap().key.unwrap();
     let moves = PartsMoney(Arc::new(work.money.clone()));
     let state = work.table.state().with_extension(moves);
     for (stage, held) in [
@@ -475,7 +897,7 @@ async fn a_part_that_left_comes_back_with_a_price_only_if_nothing_began(pool: Pg
     );
     let approved = work.table.site.ask("POST", account(3), &approval).await;
     approved.assert_status(StatusCode::OK);
-    let key = work.to_pay(ORGANISATION, 1, 2).await.unwrap().key;
+    let key = work.to_pay(ORGANISATION, 1, 2).await.unwrap().key.unwrap();
     work.money.at(key, PartStage::Waits);
     work.agree(priced(2, &[stays])).await;
 
@@ -492,7 +914,7 @@ async fn a_part_that_left_comes_back_with_a_price_only_if_nothing_began(pool: Pg
     // So does a part whose money went back: it is open like any other.
     work.agree(priced(4, &[("C", None), ("D", Some(6000))]))
         .await;
-    let other = work.to_pay(ORGANISATION, 4, 1).await.unwrap().key;
+    let other = work.to_pay(ORGANISATION, 4, 1).await.unwrap().key.unwrap();
     work.money.at(other, PartStage::Back);
     let moves = PartsMoney(Arc::new(work.money.clone()));
     let state = work.table.state().with_extension(moves);

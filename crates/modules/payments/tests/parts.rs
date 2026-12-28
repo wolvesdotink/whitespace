@@ -303,6 +303,31 @@ async fn a_deleted_account_gets_the_money_of_a_part_that_was_live(pool: PgPool) 
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_month_is_live_at_its_end_unless_who_delivers_left_before(pool: PgPool) {
+    let site = Site::start(pool).await;
+    for (left, stage) in [(20 * DAY - 1, Back), (20 * DAY, Live)] {
+        let payment = part(&site).await;
+        let at = |after: u64| i64::try_from(common::START + after).unwrap();
+        let ends = "UPDATE payments.parts SET ends_at = $1 WHERE payment = $2";
+        let ends = sqlx::query(ends).bind(at(20 * DAY)).bind(payment.id);
+        ends.execute(&site.pool).await.unwrap();
+        site.work(20 * DAY - 1).await;
+        assert_eq!(read(&site, &payment).await, [Waits]);
+        let delete = "UPDATE payments.payees SET account = NULL, deleted_at = $1 \
+                      WHERE connected_account IS NOT NULL";
+        let delete = sqlx::query(delete).bind(at(left)).execute(&site.pool);
+        delete.await.unwrap();
+        // The worker looks late.
+        site.work(21 * DAY).await;
+        assert_eq!(read(&site, &payment).await, [stage]);
+        assert_eq!(is_back(&site, &payment).await, stage == Back);
+        // The next one is of somebody else with the same account.
+        let next = "UPDATE payments.payees SET connected_account = NULL";
+        sqlx::query(next).execute(&site.pool).await.unwrap();
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn what_is_decided_about_a_part_holds_after_a_dispute(pool: PgPool) {
     let site = Site::start(pool).await;
     for (objects, stage) in [(false, Done), (false, Back), (true, Done)] {

@@ -30,25 +30,25 @@ use ws_core::payment_double::{Fault, InMemoryProvider};
 use ws_core::{
     AccountStatus, AccountSuspended, AgreedParts, Agreements, AppState, BalanceOwner,
     BalanceTransactionKind, BasisPoints, ChargeId, CheckoutId, CheckoutState, ConnectedAccountId,
-    Currency, DisputeStatus, FixedRate, LimitClass, LookupError, LookupFuture, Money,
-    OrganisationAccounts, PaidWorkOpen, PartName, PartStage, PartToPay, PaymentProvider,
-    PayoutStatus, ProjectsOpen, SubscriptionId, SubscriptionState, UsageKind, VoicesOpen,
-    WebhookEvent, begin_write, parse_hex,
+    Currency, DisputeStatus, FixedRate, ForPartnership, LimitClass, LookupError, LookupFuture,
+    Money, MonthMoney, OrganisationAccounts, PaidWorkOpen, PartMoney, PartName, PartStage,
+    PartToPay, PaymentProvider, PayoutStatus, ProjectsOpen, SubscriptionId, SubscriptionState,
+    UsageKind, VoicesOpen, WebhookEvent, begin_write, parse_hex,
 };
 use ws_crypto::{DecapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey};
 use ws_fetch::{CheckedAddress, NodeObject, Trial};
 use ws_identity::{IdentityDirectory, IdentityVerifier, ManualClock};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
 use ws_payments::{
-    PaymentService, Seen, SupportKind, apply, closing_step, monthly_step, move_part, part_step,
-    payout_step, refund_step, transfer_step,
+    PartPayments, PaymentService, Seen, SupportKind, apply, closing_step, monthly_step, move_part,
+    part_step, payout_step, refund_step, transfer_step,
 };
 use ws_protocol::http::LeaseResult;
 use ws_protocol::identity::{DeviceRevocation, KeyShare, ReceivingKey};
 use ws_protocol::limits::NEW_DEVICE_SECS;
 use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post, TextBlock};
 use ws_protocol::story::{Story, StoryContent};
-use ws_protocol::terms::{Side, Terms as SignedWords, TermsSignature};
+use ws_protocol::terms::{PartKind, Side, Terms as SignedWords, TermsSignature};
 use ws_protocol::{
     AccountId, ConnectionStatement, ContentId, KeyId, MediaType, ProviderId, UnixTime,
     encode_connect_code,
@@ -2595,6 +2595,11 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     "POST /collaborations/requests/{id}/drafts",
     // The drafts of a part, for staff who decide about an objection to it.
     "GET /collaborations/objections/{id}",
+    // The ids of what its author counted for a partnership, for the two sides.
+    "GET /collaborations/requests/{id}/partnership",
+    "POST /collaborations/requests/{id}/partnership/confirm",
+    "POST /collaborations/requests/{id}/partnership/end",
+    "PUT /collaborations/requests/{id}/partnership/page",
     // What the caller wrote, liked or reported, or a decision about it.
     "DELETE /social/post-likes/{post_id}",
     "GET /comments/mine",
@@ -3752,6 +3757,7 @@ async fn an_organisation_and_a_person_ask_each_other_to_work_together(pool: PgPo
             "creation_key": "0a".repeat(16), "requests_from": "everyone",
             "number": 1, "owner": "first", "answer_days": 7, "change_rounds": 2,
             "public_days": 90, "shares_figures": false, "agreed": "", "note": "Later.",
+            "month": "07".repeat(32), "shown": true,
             "parts": [{"kind": "post", "by": "first", "shows": "The door.", "last_day": 20_833}],
         })
     };
@@ -3763,7 +3769,7 @@ async fn an_organisation_and_a_person_ask_each_other_to_work_together(pool: PgPo
     ];
     let below = ("/collaborations", &filled[..]);
     let asked = refused_to(&site, &org, [&editor, person], below, &words(person)).await;
-    assert_eq!(asked, 27);
+    assert_eq!(asked, 32);
 
     // Whoever chose nothing takes requests from an organisation while its page
     // is public, and none from its admin.
@@ -4465,6 +4471,11 @@ const NO_READ_OF_ANOTHERS_STORY: &[&str] = &[
     "POST /collaborations/requests/{id}/drafts",
     // The drafts of a part, for staff who decide about an objection to it.
     "GET /collaborations/objections/{id}",
+    // The ids of what its author counted for a partnership, for the two sides.
+    "GET /collaborations/requests/{id}/partnership",
+    "POST /collaborations/requests/{id}/partnership/confirm",
+    "POST /collaborations/requests/{id}/partnership/end",
+    "PUT /collaborations/requests/{id}/partnership/page",
     // What the caller reported, or a decision about it.
     "GET /moderation/reports",
     "GET /moderation/held",
@@ -5085,6 +5096,7 @@ impl Till {
         site.setup.app = with_payments(&state, &service);
         let worker = ws_app::worker_state(pool.clone(), Some(texts));
         let worker = worker.with_extension(service.clone());
+        let worker = worker.with_extension(VoicesOpen);
         let mut versions = Vec::new();
         for document in ["/legal/terms/en", "/legal/support/en"] {
             let shown = site.setup.send(get(document)).await;
@@ -5256,7 +5268,12 @@ impl Till {
         let session = self.page(payment, true).await;
         self.pay(&session).await;
         self.renew(0).await;
-        let read = self.provider.read_checkout(&session).await.unwrap();
+        self.subscription(&session).await
+    }
+
+    /// What repeats since they paid in `session`.
+    async fn subscription(&self, session: &CheckoutId) -> SubscriptionId {
+        let read = self.provider.read_checkout(session).await.unwrap();
         let CheckoutState::Paid { subscription, .. } = read.state else {
             panic!("{read:?}");
         };
@@ -6214,7 +6231,7 @@ impl AgreedParts for Terms {
         _: &'a mut PgConnection,
         part: &'a PartName,
     ) -> LookupFuture<'a, Option<AccountId>> {
-        let known = part.request == REQUEST && part.index < 9;
+        let known = part.request == REQUEST && part.index.is_none_or(|index| index < 9);
         Box::pin(async move { Ok(known.then_some(*self.delivers.lock().unwrap())) })
     }
 
@@ -6226,7 +6243,7 @@ impl AgreedParts for Terms {
     ) -> LookupFuture<'a, Option<PartToPay>> {
         let (version, price, commission) = *self.holds.lock().unwrap();
         let to_pay = PartToPay {
-            key: [u8::try_from(part.index).unwrap(); 32],
+            key: (part.index).map(|index| [u8::try_from(index).unwrap(); 32]),
             price,
             commission: BasisPoints::new(commission).unwrap(),
         };
@@ -6242,7 +6259,7 @@ impl AgreedParts for Terms {
         key: &'a [u8; 32],
     ) -> LookupFuture<'a, Option<(AccountId, PartToPay)>> {
         let (version, ..) = *self.holds.lock().unwrap();
-        let (request, index) = (*request, key[0].into());
+        let (request, index) = (*request, Some(key[0].into()));
         Box::pin(async move {
             if version < 0 {
                 return Err(LookupError::Busy);
@@ -6254,6 +6271,25 @@ impl AgreedParts for Terms {
             };
             let to_pay = self.to_pay(conn, payer, &part).await?;
             let to_pay = to_pay.filter(|_| version > 0);
+            Ok(to_pay.map(|part| (*self.delivers.lock().unwrap(), part)))
+        })
+    }
+
+    fn month<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        payer: &'a AccountId,
+        request: &'a [u8; 16],
+        _: UnixTime,
+    ) -> LookupFuture<'a, Option<(AccountId, PartToPay)>> {
+        let (version, ..) = *self.holds.lock().unwrap();
+        Box::pin(async move {
+            let part = PartName {
+                request: *request,
+                version,
+                index: None,
+            };
+            let to_pay = self.to_pay(conn, payer, &part).await?;
             Ok(to_pay.map(|part| (*self.delivers.lock().unwrap(), part)))
         })
     }
@@ -6282,9 +6318,10 @@ impl Till {
     async fn open_paid_work(&mut self) {
         let rate = BasisPoints::new(1000).unwrap();
         let open = PaidWorkOpen(Arc::new(FixedRate::new(rate)));
-        self.state = (self.state.clone())
-            .with_extension(open)
-            .with_extension(ProjectsOpen);
+        for state in [&mut self.state, &mut self.worker] {
+            let opened = state.clone().with_extension(open.clone());
+            *state = opened.with_extension(ProjectsOpen);
+        }
         let till = self;
         till.opens(&[]);
         let set_up = till.set_up(&till.site.reporter, ONBOARDING, false).await;
@@ -6304,6 +6341,43 @@ impl Till {
         assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
         let url = reply.json()["url"].as_str().unwrap().to_owned();
         CheckoutId::new(url.rsplit('/').next().unwrap().to_owned())
+    }
+
+    /// The owner pays for the first month of the partnership `version`.
+    async fn pay_month(&self, version: i32) -> Reply {
+        let month = json!({"request": hex(&REQUEST), "version": version});
+        let (owner, path) = (&self.site.owner, self.of_org(PARTS));
+        self.site.send(owner, "POST", &path, &month).await
+    }
+
+    /// The session in which the owner can pay for it.
+    async fn month(&self, version: i32) -> CheckoutId {
+        let reply = self.pay_month(version).await;
+        assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+        let url = reply.json()["url"].as_str().unwrap().to_owned();
+        CheckoutId::new(url.rsplit('/').next().unwrap().to_owned())
+    }
+
+    /// The same once they paid at the start.
+    async fn begin_partnership(&self, version: i32) -> (SubscriptionId, ChargeId) {
+        self.provider.set_time(self.now);
+        let session = self.month(version).await;
+        let charge = self.pay(&session).await;
+        self.renew(0).await;
+        (self.subscription(&session).await, charge)
+    }
+
+    async fn is_running(&self, id: &SubscriptionId) -> bool {
+        let read = self.provider.read_subscription(id).await.unwrap();
+        read.state != SubscriptionState::Ended
+    }
+
+    /// Where the money of each month is, the first one first.
+    async fn months(&self) -> Vec<PartStage> {
+        let mut conn = self.site.setup.state.pool().acquire().await.unwrap();
+        let mut months = PartPayments.paid(&mut conn, &REQUEST).await.unwrap();
+        months.sort_by_key(|month| month.key);
+        months.into_iter().map(|month| month.stage).collect()
     }
 
     async fn is_open(&self, session: &CheckoutId) -> bool {
@@ -6596,6 +6670,157 @@ async fn a_hub_that_cannot_ask_the_terms_takes_no_charge_for_a_part(pool: PgPool
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_partnership_is_paid_each_month_and_its_money_waits_until_the_month_is_over(
+    pool: PgPool,
+) {
+    let (till, _) = Till::paid_work(pool).await;
+    let (one, two) = tokio::join!(till.pay_month(1), till.pay_month(1));
+    assert_eq!(one.status, StatusCode::OK, "{:?}", one.body);
+    assert_eq!(one.json(), two.json(), "nobody pays twice");
+    let (running, _) = till.begin_partnership(1).await;
+    refused(&till.pay_month(1).await, 409, "part_paid");
+    till.work(MONTH - 1).await;
+    assert_eq!(till.months().await, [PartStage::Waits]);
+
+    till.renew(MONTH - ONE_DAY).await;
+    till.provider.set_time(till.now + MONTH);
+    let charge = till.provider.charge_month(&running, true).unwrap().unwrap();
+    let fee = Money::new(50, Currency::Eur);
+    till.provider.settle_charge(&charge, fee).unwrap();
+    till.renew(MONTH + ONE_DAY).await;
+    till.work(MONTH + ONE_DAY).await;
+    assert_eq!(till.months().await, [PartStage::Live, PartStage::Waits]);
+    refused(&till.pay_month(1).await, 409, "part_paid");
+    for day in [9, 10] {
+        till.work(MONTH + day * ONE_DAY).await;
+    }
+    assert_eq!(till.months().await, [PartStage::Done, PartStage::Waits]);
+
+    // Whoever delivers reads two payments of the same amount, the newest first,
+    // and has the money of the month that is over.
+    let read = till.site.own(&till.site.reporter, PARTS).await["payments"].clone();
+    let mut sent = Vec::new();
+    for month in read.as_array().unwrap() {
+        assert_eq!(
+            (&month["is_month"], &month["amount"], &month["request"]),
+            (&json!(true), &json!(10_000), &json!(hex(&REQUEST)))
+        );
+        let group = uuid::Uuid::parse_str(month["id"].as_str().unwrap()).unwrap();
+        let transfers = till.provider.list_transfers(&group.to_string()).await;
+        sent.push(transfers.unwrap().len());
+    }
+    assert_eq!(sent, [0, 1]);
+    assert_ne!(read[0]["part"], read[1]["part"]);
+    assert_eq!(till.given_back().await, []);
+}
+
+#[sqlx::test(migrations = false)]
+async fn no_month_follows_one_that_the_terms_the_sides_or_the_hub_do_not_ask_for(pool: PgPool) {
+    let (mut till, terms) = Till::paid_work(pool.clone()).await;
+    for (version, cause) in [
+        (1, "the fee is another"),
+        (2, "the page of the payer is not public"),
+        (2, "the hub is closed for paid work"),
+        (2, "the money of a month went back"),
+    ] {
+        let (running, charge) = till.begin_partnership(version).await;
+        let worker = till.worker.clone();
+        match version {
+            1 => *terms.holds.lock().unwrap() = (2, 20_000, 1000),
+            _ if cause.contains("page") => {
+                run(&pool, "DELETE FROM organisations.verified_websites").await;
+            }
+            _ if cause.contains("hub") => {
+                let closed = ws_app::worker_state(pool.clone(), None);
+                till.worker = closed.with_extension(Agreements(terms.clone()));
+            }
+            _ => {
+                let refund = till.provider.create_refund(&charge, "key").await;
+                till.hear(WebhookEvent::RefundChanged(refund.unwrap().id))
+                    .await;
+            }
+        }
+        till.renew(MONTH - 4 * ONE_DAY).await;
+        assert!(till.is_running(&running).await, "{cause}: it is early");
+        till.renew(MONTH - ONE_DAY).await;
+        assert!(!till.is_running(&running).await, "{cause}");
+        till.worker = worker;
+        if cause.contains("page") {
+            verify(&till.site.setup, &till.org).await;
+        }
+
+        // The month that was paid runs on. After it the organisation can begin
+        // anew.
+        refused(&till.pay_month(2).await, 409, "part_paid");
+        run(&pool, "UPDATE payments.parts SET ends_at = 1").await;
+    }
+    let (running, _) = till.begin_partnership(2).await;
+    till.renew(MONTH - ONE_DAY).await;
+    till.provider.set_time(till.now + MONTH);
+    till.provider.charge_month(&running, false).unwrap();
+    till.renew(MONTH).await;
+
+    // Both sides hear that the hub asked for no further month, and the payer
+    // that a charge failed. A partnership is no support.
+    let told = "SELECT count(*), payload ->> 'account', payload ->> 'change' \
+                FROM ws_core.events WHERE topic = 'payments.monthly_support_changed' \
+                    OR payload ->> 'change' IN ('month_not_charged', 'partnership_ended') \
+                GROUP BY 2, 3 ORDER BY 3, 2";
+    let told: Vec<(i64, String, String)> = sqlx::query_as(told).fetch_all(&pool).await.unwrap();
+    let ended = |by: &Device| (4, id(by), "partnership_ended".to_owned());
+    let mut heard = vec![ended(&till.org), ended(&till.site.reporter)];
+    heard.sort();
+    heard.insert(0, (1, id(&till.org), "month_not_charged".to_owned()));
+    assert_eq!(told, heard);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_first_month_whose_terms_changed_goes_back_and_none_follows(pool: PgPool) {
+    let (till, terms) = Till::paid_work(pool).await;
+    let fee = Money::new(50, Currency::Eur);
+    let mut back = Vec::new();
+    // The hub hears of the charge from the provider or, if no event comes, the
+    // worker finds it. The second time only the commission is another.
+    for (version, is_told) in [(1, true), (2, false)] {
+        till.provider.set_time(till.now);
+        let session = till.month(version).await;
+        *terms.holds.lock().unwrap() = (version + 1, 20_000, 1000 - 100 * u16::from(is_told));
+        back.push(if is_told {
+            till.pay(&session).await
+        } else {
+            let charge = till.provider.complete_checkout(&session).unwrap();
+            till.provider.settle_charge(&charge, fee).unwrap();
+            charge
+        });
+        till.renew(60 * 60).await;
+        assert!(!till.is_running(&till.subscription(&session).await).await);
+        till.work(60 * 60).await;
+        assert_eq!(till.given_back().await, back);
+    }
+    let (running, _) = till.begin_partnership(3).await;
+    till.renew(MONTH - ONE_DAY).await;
+    assert!(till.is_running(&running).await);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_page_from_before_an_end_is_not_the_one_for_the_same_terms_after_it(pool: PgPool) {
+    let (till, _) = Till::paid_work(pool.clone()).await;
+    till.provider.set_time(till.now);
+    let before = till.month(1).await;
+    let mut conn = pool.acquire().await.unwrap();
+    MonthMoney::end(&PartPayments, &mut conn, &REQUEST)
+        .await
+        .unwrap();
+    let after = till.month(1).await;
+    assert!(!till.is_open(&before).await);
+    till.pay(&after).await;
+    till.renew(0).await;
+    let running = till.subscription(&after).await;
+    till.renew(MONTH - ONE_DAY).await;
+    assert!(till.is_running(&running).await);
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_side_that_goes_before_a_part_is_paid_ends_its_page(pool: PgPool) {
     let (till, _) = Till::paid_work(pool.clone()).await;
     let (site, reporter) = (&till.site, &till.site.reporter);
@@ -6777,8 +7002,13 @@ impl Work {
         shown: &[&str],
         price: Option<u32>,
     ) -> [Request<Body>; 2] {
-        let (setup, person, owner) = (&till.site.setup, &till.site.reporter, &till.site.owner);
         let written = self.write(till, number, shown, price).await;
+        self.signatures(till, number, &written)
+    }
+
+    /// The signatures of both sides under the version `number`, as `written`.
+    fn signatures(&self, till: &Till, number: u32, written: &Reply) -> [Request<Body>; 2] {
+        let (setup, person, owner) = (&till.site.setup, &till.site.reporter, &till.site.owner);
         assert_eq!(written.status, StatusCode::CREATED, "{:?}", written.body);
         let bytes = written.json()["versions"][0]["terms"].clone();
         let bytes = URL_SAFE_NO_PAD.decode(bytes.as_str().unwrap()).unwrap();
@@ -6799,11 +7029,39 @@ impl Work {
     /// The session in which the owner can pay for a part.
     async fn page(&self, till: &Till, version: i32, index: u16) -> CheckoutId {
         let part = json!({"request": self.request, "version": version, "index": index});
+        self.session(till, &part).await
+    }
+
+    /// The same for what `part` names.
+    async fn session(&self, till: &Till, part: &Value) -> CheckoutId {
         let (owner, parts) = (&till.site.owner, till.of_org(PARTS));
-        let reply = till.site.send(owner, "POST", &parts, &part).await;
+        let reply = till.site.send(owner, "POST", &parts, part).await;
         assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
         let url = reply.json()["url"].as_str().unwrap().to_owned();
         CheckoutId::new(url.rsplit('/').next().unwrap().to_owned())
+    }
+
+    /// The reporter writes the version `number` as a partnership for 100.00 euros
+    /// a month. Returns the signatures of both sides.
+    async fn partnership(&self, till: &Till, number: u32) -> [Request<Body>; 2] {
+        let part = json!({"kind": "post", "by": "first", "shows": "A lake.", "last_day": 0});
+        let body = json!({"number": number, "owner": "second", "answer_days": 0,
+            "change_rounds": 0, "public_days": 90, "shares_figures": false, "title": "Walks",
+            "agreed": "", "note": "", "payer": "second", "monthly": {"fee": 10_000},
+            "parts": [part]});
+        let (setup, terms) = (&till.site.setup, format!("{}/terms", self.path));
+        let written = tell(setup, &till.site.reporter, "POST", &terms, &body).await;
+        self.signatures(till, number, &written)
+    }
+
+    /// The owner pays the first month of the version 1 at the start.
+    async fn first_month(&self, till: &Till) -> SubscriptionId {
+        till.provider.set_time(till.now);
+        let month = json!({"request": self.request, "version": 1});
+        let session = self.session(till, &month).await;
+        till.pay(&session).await;
+        till.renew(0).await;
+        till.subscription(&session).await
     }
 
     /// The owner pays for the part `index` of the version `version`.
@@ -6858,6 +7116,210 @@ impl Work {
     }
 }
 
+/// Puts the clock of the hub `days` ahead. The hub that goes on takes no new
+/// prices.
+async fn later(till: &mut Till, days: u64) {
+    let later = till.site.setup.now().as_secs() + days * 86_400;
+    sqlx::query("UPDATE identity.clock SET value = $1")
+        .bind(i64::try_from(later).unwrap())
+        .execute(till.site.setup.state.pool())
+        .await
+        .unwrap();
+    let clock = Arc::new(ManualClock::new(later));
+    let verifier = IdentityVerifier::with_clock(till.site.setup.audience, clock.clone());
+    let state = till.site.setup.state.clone().with_extension(VoicesOpen);
+    let state = state.with_request_verifier(verifier);
+    till.site.setup.app = with_payments(&state, &till.service);
+    till.site.setup.clock = Some(clock);
+}
+
+/// With what both modules hold.
+#[sqlx::test(migrations = false)]
+async fn a_side_ends_a_partnership_and_the_payer_confirms_the_paid_month(pool: PgPool) {
+    let mut till = Till::start(pool).await;
+    let work = Work::without_terms(&mut till).await;
+    for signature in work.partnership(&till, 1).await {
+        worked(&till.site.setup.send(signature).await);
+    }
+    let (setup, person) = (&till.site.setup, &till.site.reporter);
+    let at = format!("{}/partnership", work.path);
+    let of_org = as_org(&at, &till.org);
+    let read = async |till: &Till| till.site.own(&till.site.owner, &of_org).await;
+    let before = read(&till).await;
+    assert_eq!(
+        (&before["state"], &before["payable"], &before["months"]),
+        (&json!("not_paid"), &json!(true), &json!([]))
+    );
+
+    let running = work.first_month(&till).await;
+    let paid = read(&till).await;
+    assert_eq!(
+        (&paid["state"], &paid["payable"]),
+        (&json!("running"), &json!(false))
+    );
+    let paid = &paid["months"][0];
+    assert_eq!(
+        (&paid["money"], &paid["ends_at"], &paid["confirm_by"]),
+        (&json!("paid"), &json!(till.now + MONTH), &Value::Null)
+    );
+
+    // The person publishes for it. The label and the partnership are asked for a
+    // post and for a story alike.
+    let partnership = json!(work.request);
+    let post = |has_label| {
+        let blocks = vec![Block::Text(TextBlock::new("A lake.").unwrap())];
+        let post = Post::new(person.account, setup.now(), None, blocks).unwrap();
+        published(&post.with_paid_partnership(has_label), person)
+    };
+    let story = |has_label| {
+        let text = StoryContent::Text(TextBlock::new("At the lake.").unwrap());
+        let story = Story::new(person.account, setup.now(), text).unwrap();
+        let story = story.with_paid_partnership(has_label).sign(&person.key);
+        story.unwrap().as_bytes().to_vec()
+    };
+    let put_both = async |has_label, partnership: &Value| {
+        let (path, body) = post(has_label);
+        let mut body: Value = serde_json::from_str(&body).unwrap();
+        body["partnership"] = partnership.clone();
+        let post = put(setup, person, &(path, body.to_string())).await;
+        let beside = json!({"partnership": partnership});
+        let story = stories::put_with(setup, person, &story(has_label), beside).await;
+        [post, story]
+    };
+    for reply in put_both(false, &partnership).await {
+        refused(&reply, 422, "missing_partnership_label");
+    }
+    for reply in put_both(true, &json!("0b".repeat(16))).await {
+        refused(&reply, 409, "partnership_not_running");
+    }
+    let mut ids = Vec::new();
+    for (reply, name) in (put_both(true, &partnership).await.iter()).zip(["post_id", "story_id"]) {
+        assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+        ids.push(json!([name, reply.json()[name]]));
+    }
+    let payer = json!(id(&till.org));
+    let one = format!("/posts/{}", ids[0][1].as_str().unwrap());
+    let read_post = till.site.own(person, &one).await;
+    assert_eq!(read_post["paid_by"], payer);
+    assert_eq!(
+        stories::live(setup, person).await["stories"][0]["paid_by"],
+        payer
+    );
+    let counted = read(&till).await["months"][0]["posts"].clone();
+    let mut counted: Vec<_> = (counted.as_array().unwrap().iter())
+        .map(|post| match &post["post_id"] {
+            Value::Null => json!(["story_id", post["story_id"]]),
+            id => json!(["post_id", id]),
+        })
+        .collect();
+    counted.sort_by_key(Value::to_string);
+    assert_eq!(counted, ids);
+
+    let confirm = as_org(&format!("{at}/confirm"), &till.org);
+    let month = json!({"month": paid["id"]});
+    let early = tell(setup, &till.site.owner, "POST", &confirm, &month).await;
+    refused(&early, 409, "month_open");
+
+    let ended = setup.call(person, "POST", &format!("{at}/end")).await;
+    worked(&ended);
+    assert_eq!(ended.json()["state"], "ending");
+    till.renew(ONE_DAY).await;
+    assert!(!till.is_running(&running).await);
+    let over = MONTH + ONE_DAY;
+    till.work(over).await;
+    let read_now = read(&till).await["months"][0].clone();
+    assert_eq!(
+        (&read_now["money"], &read_now["confirm_by"]),
+        (&json!("paid"), &json!(till.now + over + 7 * ONE_DAY))
+    );
+    let site = &till.site;
+    site.run_outbox().await;
+    let heard = told(site, &site.owner, &as_org(NOTIFICATIONS, &till.org)).await;
+    for kind in ["month_over", "partnership_ended"] {
+        let about = json!({"kind": kind, "request": work.request}).to_string();
+        assert!(heard.contains(&about), "{heard:?}");
+    }
+
+    let export = site.export(&site.reporter).await;
+    assert!(export.contains("partnership_end"), "{export}");
+
+    later(&mut till, 32).await;
+    let (setup, owner) = (&till.site.setup, &till.site.owner);
+    let confirmed = tell(setup, owner, "POST", &confirm, &month).await;
+    worked(&confirmed);
+    let confirmed = confirmed.json();
+    assert_eq!(
+        (&confirmed["state"], &confirmed["months"][0]["money"]),
+        (&json!("over"), &json!("released"))
+    );
+    till.work(over).await;
+    assert_eq!(till.given_back().await, []);
+}
+
+/// A publication holds the hub clock when it counts for the partnership, and a
+/// signature under new terms holds the request when it moves the clock.
+#[sqlx::test(migrations = false)]
+async fn a_publication_for_a_partnership_and_a_signature_do_not_block_each_other(pool: PgPool) {
+    let mut till = Till::start(pool.clone()).await;
+    let work = Work::without_terms(&mut till).await;
+    for signature in work.partnership(&till, 1).await {
+        worked(&till.site.setup.send(signature).await);
+    }
+    work.first_month(&till).await;
+    let [signature, _] = work.partnership(&till, 2).await;
+    run(&pool, "UPDATE identity.clock SET value = value - 60").await;
+    let mut publication = pool.begin().await.unwrap();
+    let clock = "SELECT 1 FROM identity.clock FOR NO KEY UPDATE";
+    sqlx::query(clock).execute(&mut *publication).await.unwrap();
+    let publishes = async {
+        lock_waiters(&pool, 1).await;
+        let post = ForPartnership {
+            request: &parse_hex(work.request.as_bytes()).unwrap(),
+            author: &till.site.reporter.account,
+            content: &ContentId::of(b"A lake."),
+            kind: PartKind::Post,
+            at: till.site.setup.now(),
+        };
+        let drafts = till.state.collaboration_drafts().unwrap();
+        let payer = drafts.counts_for_partnership(&till.state, &mut publication, post);
+        assert_eq!(payer.await.unwrap(), Some(till.org.account));
+        publication.commit().await.unwrap();
+    };
+    let (signed, ()) = tokio::join!(till.site.setup.send(signature), publishes);
+    worked(&signed);
+}
+
+/// With what both modules hold.
+#[sqlx::test(migrations = false)]
+async fn a_partnership_waits_while_the_charge_for_the_next_month_fails(pool: PgPool) {
+    let mut till = Till::start(pool).await;
+    let work = Work::without_terms(&mut till).await;
+    for signature in work.partnership(&till, 1).await {
+        worked(&till.site.setup.send(signature).await);
+    }
+    let running = work.first_month(&till).await;
+    till.renew(MONTH - ONE_DAY).await;
+    till.provider.set_time(till.now + MONTH);
+    till.provider.charge_month(&running, false).unwrap();
+    till.renew(MONTH).await;
+    later(&mut till, 31).await;
+    let at = format!("{}/partnership", work.path);
+    let stands = async |till: &Till| {
+        let person = till.site.own(&till.site.reporter, &at).await;
+        let of_org = as_org(&at, &till.org);
+        assert_eq!(till.site.own(&till.site.owner, &of_org).await, person);
+        let months = person["months"].as_array().unwrap().len();
+        json!([person["state"], person["payable"], months])
+    };
+    assert_eq!(stands(&till).await, json!(["waiting", false, 1]));
+
+    let charge = till.provider.charge_month(&running, true).unwrap().unwrap();
+    let fee = Money::new(50, Currency::Eur);
+    till.provider.settle_charge(&charge, fee).unwrap();
+    till.renew(MONTH + ONE_DAY).await;
+    assert_eq!(stands(&till).await, json!(["running", false, 2]));
+}
+
 /// The reporter publishes an approved part and the organisation takes its money
 /// back at the same time, in either order. The first of the two counts.
 #[sqlx::test(migrations = false)]
@@ -6878,23 +7340,7 @@ async fn a_paid_part_goes_live_or_its_money_goes_back(pool: PgPool) {
     }
     // The days to publish what was approved are over, and the hub takes no new
     // prices any more.
-    let later = till.site.setup.now().as_secs() + 4 * 86_400;
-    sqlx::query("UPDATE identity.clock SET value = $1")
-        .bind(i64::try_from(later).unwrap())
-        .execute(&pool)
-        .await
-        .unwrap();
-    let clock = Arc::new(ManualClock::new(later));
-    let verifier = IdentityVerifier::with_clock(till.site.setup.audience, clock.clone());
-    let state = till
-        .site
-        .setup
-        .state
-        .clone()
-        .with_extension(VoicesOpen)
-        .with_request_verifier(verifier);
-    till.site.setup.app = with_payments(&state, &till.service);
-    till.site.setup.clock = Some(clock);
+    later(&mut till, 4).await;
     let (setup, person, owner) = (&till.site.setup, &till.site.reporter, &till.site.owner);
     let mut refunded = Vec::new();
     let ran = parts[0].1.clone();
