@@ -53,7 +53,7 @@ import {
   StoryDraftStore,
   unfinishedStory,
 } from "./storyDraft";
-import { StoryRowStore } from "./storyRow";
+import { OwnStories, StoryRowStore } from "./storyRow";
 
 /** Who wrote a post of the feed, as far as the app could tell. */
 export type Byline =
@@ -138,6 +138,8 @@ export type AccountStores = {
   readonly nodes: NodeChoices;
   /** The followed accounts with a live story, above the feed. */
   readonly storyRow: StoryRowStore;
+  /** The own live stories, the first preview of that row. */
+  readonly ownStories: OwnStories;
   /** The stories this account opened on this device, which draw the row's ring. */
   readonly opened: OpenedStories;
   /** The statements of reasons about this account's content, each with the content it is about, if the hub still serves it. */
@@ -195,13 +197,16 @@ export function storesFor(api: AccountApi): AccountStores {
       ),
     opened.getSnapshot,
   );
+  const { signal } = new AbortController();
+  const ownStories = new OwnStories(() => api.readStories(api.account, signal));
   const feedSeen = api.feedSeenStorage();
   const feed = entryList<SeenUntil>(api, async (cursor) => {
-    // The row is read with the feed's first page, and at no other time: a
+    // Both are read with the feed's first page, and at no other time: a
     // read on coming back from a viewer would tell the hub how long the
     // person looked at an account's stories (principle 3).
     if (cursor === null) {
       void storyRow.read();
+      void ownStories.read();
       readAhead();
     }
     const answer = await api.readFeed(cursor);
@@ -332,6 +337,7 @@ export function storesFor(api: AccountApi): AccountStores {
     loadPicture: pictureLoader(images, api.decodeImage),
     nodes,
     storyRow,
+    ownStories,
     opened,
     statements: new PagedList((cursor) => readStatementsPage(api, cursor)),
     reports: new PagedList((cursor) =>

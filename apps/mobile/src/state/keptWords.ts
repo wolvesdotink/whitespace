@@ -1,6 +1,7 @@
-// The words a person did not send, kept on a phone, whose system ends an app
-// behind others to free memory. Their owners write them here and read them
-// back at the next start, which also tells what that end cut off.
+// The words a person did not send. Their owners write them here and read them
+// back. They are held in memory for the session, and a phone, whose system ends
+// an app behind others to free memory, also keeps them for the next start,
+// which tells what that end cut off.
 
 import { AppState } from "react-native";
 import { type Area, areaIn } from "../areas/areas";
@@ -93,7 +94,7 @@ export class KeptWords {
   /** The storage did not take the last write. */
   #stale = false;
 
-  /** Without a storage, as in a browser, it keeps nothing. */
+  /** Without a storage, as in a browser, they stay in memory alone. */
   constructor(storage: AccountValue<Kept> | null = null) {
     this.#storage = storage;
     this.#all = storage?.read() ?? {};
@@ -142,7 +143,7 @@ export class KeptWords {
     const { [name]: before, ...others } = this.#all;
     const { text, photos, sent } = words;
     const empty = text.trim() === "" && photos === 0 && sent === null;
-    if (this.#storage === null || (empty && before === undefined)) return;
+    if (empty && before === undefined) return;
     this.#all = empty ? others : { ...others, [name]: words };
     // The person sent it again.
     if (sent !== null) this.#settle(name);

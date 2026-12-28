@@ -1,4 +1,11 @@
-import { IconButton, PillButton, StoryRow, Text, useTheme } from "@whitespace/ui";
+import {
+  IconButton,
+  PillButton,
+  StoryRow,
+  type StoryRowItem,
+  Text,
+  useTheme,
+} from "@whitespace/ui";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useIntl } from "react-intl";
@@ -13,6 +20,7 @@ import { personName, pictureOfPerson } from "../people/PeopleList";
 import { projectStoriesHref, storiesHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
+import { useShownStories } from "../stories/useStories";
 import { OpenMainKeys } from "../voice/OpenMainKeys";
 import { endOfNew, firstSeen, newestOf, unopenedFirst } from "./rules";
 import { useEntryItems } from "./useEntryItems";
@@ -28,10 +36,11 @@ export function FeedScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const router = useRouter();
   const theme = useTheme();
-  const { feed, images, likes, seen, storyRow, opened } = storesFor(api);
+  const { feed, images, likes, seen, storyRow, ownStories, opened } = storesFor(api);
   const focused = useIsFocused();
   const snapshot = useSnapshot(feed);
   const row = useSnapshot(storyRow);
+  const live = useShownStories(api, useSnapshot(ownStories)).length > 0;
   const openedIds = useSnapshot(opened);
   const start = useRef<FocusTarget>(null);
   // The store takes a post that is gone out of the feed. On the screen in
@@ -98,6 +107,13 @@ export function FeedScreen({ api }: { api: AccountApi }) {
     if (newest !== null && newest > (storage.read() ?? 0)) storage.write(newest);
   }, [api, newest]);
 
+  const own: StoryRowItem = {
+    key: api.account,
+    name: intl.formatMessage({ id: "storyRow.own" }),
+    avatarName: "",
+    state: "none",
+    label: intl.formatMessage({ id: "storyRow.openOwn" }),
+  };
   return (
     <Timeline
       testID="home-feed"
@@ -121,23 +137,26 @@ export function FeedScreen({ api }: { api: AccountApi }) {
           <StoryRow
             testID="story-row"
             label={intl.formatMessage({ id: "storyRow.label" })}
-            items={stories.map(({ account, newestStoryId, person }) => {
-              const name = personName(person, intl);
-              // The ring shows a new story to the eye only, so the name says it too.
-              const seen = openedIds.has(newestStoryId);
-              const { picture } = pictureOfPerson(person);
-              const uri = picture && pictureUri(picture);
-              return {
-                key: account,
-                name,
-                ...(uri !== undefined && { uri }),
-                state: seen ? "none" : "unopened",
-                label: intl.formatMessage(
-                  { id: seen ? "storyRow.open" : "storyRow.openNew" },
-                  { name: isolate(name) },
-                ),
-              };
-            })}
+            items={[
+              ...(live ? [own] : []),
+              ...stories.map(({ account, newestStoryId, person }): StoryRowItem => {
+                const name = personName(person, intl);
+                // The ring shows a new story to the eye only, so the name says it too.
+                const seen = openedIds.has(newestStoryId);
+                const { picture } = pictureOfPerson(person);
+                const uri = picture && pictureUri(picture);
+                return {
+                  key: account,
+                  name,
+                  ...(uri !== undefined && { uri }),
+                  state: seen ? "none" : "unopened",
+                  label: intl.formatMessage(
+                    { id: seen ? "storyRow.open" : "storyRow.openNew" },
+                    { name: isolate(name) },
+                  ),
+                };
+              }),
+            ]}
             onOpen={(id) => {
               const isProject = stories.some((entry) => entry.account === id && entry.isProject);
               router.push(isProject ? projectStoriesHref(id) : storiesHref(id));

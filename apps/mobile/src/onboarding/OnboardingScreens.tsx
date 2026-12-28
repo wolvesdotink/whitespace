@@ -13,6 +13,7 @@ import { type LegalState, type LegalText, useLegalText } from "../legal/useLegal
 import { useLinkTo } from "../navigation/useLinkTo";
 import { PageNeedsAccount } from "../navigation/wanted";
 import { ProfileForm } from "../profile/ProfileForm";
+import { RECORDINGS_OFFERED } from "../recordings/offered";
 import type { AccountApi, Outcome, SessionController, SessionState } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import type { Ended, GoneReason } from "../session/progress";
@@ -201,7 +202,11 @@ export function Welcome({
             />
           </View>
         )}
-        <Text>{intl.formatMessage({ id: "welcome.body" })}</Text>
+        <Text>
+          {intl.formatMessage({
+            id: RECORDINGS_OFFERED ? "welcome.bodyRecordings" : "welcome.body",
+          })}
+        </Text>
         <Text tone="muted">{intl.formatMessage({ id: "welcome.keys" })}</Text>
         {closed && <Text>{intl.formatMessage({ id: "welcome.closed" })}</Text>}
         {invited && (

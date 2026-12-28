@@ -195,35 +195,44 @@ it("stops its read when the person leaves", async () => {
   expect(memory.commentSignals.map((signal) => signal.aborted)).toEqual([true, true]);
 });
 
-it("asks on every way back before a comment is lost", async () => {
+it("keeps an unsent comment for its post on every way back, and asks nothing", async () => {
   const back = systemBack();
-  await renderComments(memoryApi(world()));
+  const memory = memoryApi(world());
+  await renderComments(memory);
   // From the screen that led here, so there is a page to swipe back to.
   await act(() => router.replace("/"));
-  await act(() => router.push(`/post-comments/${P}`));
-  await screen.findByText("The light is lovely.");
+  const open = async () => {
+    await act(() => router.push(`/post-comments/${P}`));
+    await screen.findByText("The light is lovely.");
+  };
+  await open();
   await write("A start");
   for (const leave of [() => press(en["common.back"]), back.button, back.swipe]) {
     await leave();
-    expect(screen.getByText(en["comments.leaveConfirm"])).toBeOnTheScreen();
-    await press(en["comments.stay"]);
+    expect(await screen.findByText(HOME)).toBeOnTheScreen();
+    await open();
     expect(screen.getByLabelText(en["comments.label"])).toHaveProp("value", "A start");
   }
-  await back.swipe();
-  await press(en["comments.leave"]);
-  expect(await screen.findByText(HOME)).toBeOnTheScreen();
+  expect(storesFor(memory.api).kept.read(`comment:${P}`)).toMatchObject({ text: "A start" });
 });
 
-it("does not say that a comment on its way is not sent", async () => {
+it.each([
+  ["taken, and lets its words go", { ok: true, value: "waiting" } as const, ""],
+  ["refused, and keeps its words", refused({ kind: "comments_closed" }), "On its way"],
+])("lets a comment on its way arrive after the person left: %s", async (_name, answer, text) => {
   const memory = memoryApi(world());
   await renderComments(memory);
   await screen.findByText("The light is lovely.");
   await write("On its way");
-  memory.queue("sendComment", new Promise(() => {}));
+  const sent = deferred<Outcome<"waiting">>();
+  memory.queue("sendComment", sent.promise);
   await press(en["comments.send"]);
   await press(en["common.back"]);
-  expect(screen.getByText(en["comments.leaveOpen"])).toBeOnTheScreen();
-  expect(screen.queryByText(en["comments.leave"])).toBeNull();
+  expect(await screen.findByText(HOME)).toBeOnTheScreen();
+  const words = () => storesFor(memory.api).kept.read(`comment:${P}`);
+  expect(words()).toMatchObject({ text: "On its way", sent: "maybe" });
+  await act(async () => sent.resolve(answer));
+  expect(words()).toMatchObject({ text, sent: null });
 });
 
 it("holds the comment field until the post stands above it, under its own heading", async () => {

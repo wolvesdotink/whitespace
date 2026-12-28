@@ -487,6 +487,9 @@ it("deletes the own story on screen after the question, keeps it when that fails
   await fireEvent.press(await screen.findByRole("button", { name: en["stories.delete"] }));
   expect(screen.getByTestId("confirm-question")).toHaveTextContent(en["stories.deleteConfirm"]);
   expect(screen.queryByRole("button", { name: /^Report/ })).toBeNull();
+  // What the story row at home shows of the own ones.
+  const live = () => storesFor(memory.api).ownStories.getSnapshot();
+  expect(live()).toEqual(mine);
   await fireEvent.press(
     within(screen.getByTestId("confirm")).getByRole("button", { name: en["stories.delete"] }),
   );
@@ -506,6 +509,7 @@ it("deletes the own story on screen after the question, keeps it when that fails
   expect(screen).toHavePathname("/profile");
   expect(memory.count("DELETE /stories/")).toBe(3);
   expect(memory.world.stories.get(OWN)).toEqual([]);
+  expect(live()).toEqual([]);
 });
 
 it("deletes the device's copy with the own story, says so before, and says of a story that it has none", async () => {

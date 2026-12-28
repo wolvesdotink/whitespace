@@ -30,9 +30,9 @@ async function commented(verdict: "pass" | "rephrase", fetch: FetchFunction = no
   const signed = api.signComment(postId, "Answering myself.", "en");
   if (!signed.ok) throw new Error(signed.problem.kind);
   const signal = new AbortController().signal;
-  expect(await api.sendComment(signed.comment, signal)).toEqual({ ok: true, value: "waiting" });
+  expect(await api.sendComment(signed.comment)).toEqual({ ok: true, value: "waiting" });
   // A lost answer: the same signed bytes name the same comment.
-  expect(await api.sendComment(signed.comment, signal)).toMatchObject({ ok: true });
+  expect(await api.sendComment(signed.comment)).toMatchObject({ ok: true });
   return { api, postId, comment: signed.comment, signal };
 }
 
@@ -150,12 +150,12 @@ it("refuses a send as the author sets who can comment, says so in the list, and 
   // A writer's send is refused.
   const signed = api.signComment(postId, "After closing.", "en");
   if (!signed.ok) throw new Error(signed.problem.kind);
-  const refused = await api.sendComment(signed.comment, signal);
+  const refused = await api.sendComment(signed.comment);
   expect(refused).toEqual({ ok: false, problem: { kind: "comments_closed" } });
   expect(await from()).toBe("nobody");
   expect(await api.setCommentsFrom(postId, "everyone")).toEqual({ ok: true, value: "done" });
   // A send is taken.
-  const taken = await api.sendComment(signed.comment, signal);
+  const taken = await api.sendComment(signed.comment);
   expect(taken).toMatchObject({ ok: true });
 });
 
@@ -171,7 +171,7 @@ it("replaces a comment the reviewer sent back, and the retry of a lost answer en
   }
   const replacement = api.signComment(postId, "A kinder answer.", "en");
   if (!replacement.ok) throw new Error(replacement.problem.kind);
-  const first = await api.sendComment(replacement.comment, signal, comment.commentIdText);
+  const first = await api.sendComment(replacement.comment, comment.commentIdText);
   expect(first).toEqual({ ok: true, value: "waiting" });
   // The old comment is now deleted; the new one waits.
   const own = await api.readOwnComments(postId, signal);
@@ -181,6 +181,6 @@ it("replaces a comment the reviewer sent back, and the retry of a lost answer en
   // A lost answer: the same signed comment with the same replaces.
   // The hub finds the comment it already holds (the `earlier` check in
   // the store's send path) and answers with it.
-  const retry = await api.sendComment(replacement.comment, signal, comment.commentIdText);
+  const retry = await api.sendComment(replacement.comment, comment.commentIdText);
   expect(retry).toMatchObject({ ok: true });
 });

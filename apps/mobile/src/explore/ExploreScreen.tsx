@@ -1,5 +1,5 @@
 import { IconButton, PillButton, Text, useTheme } from "@whitespace/ui";
-import { useIsFocused } from "expo-router";
+import { useIsFocused, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -50,11 +50,13 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const theme = useTheme();
   const linkTo = useLinkTo();
+  const router = useRouter();
   const focused = useIsFocused();
   const { images, likes, seen, blockStore } = storesFor(api);
   const start = useRef<FocusTarget>(null);
   const [search, setSearch] = useState<SearchText | null>(null);
   const searching = search !== null;
+  const [ruleOpen, setRuleOpen] = useState(false);
 
   const [list] = useState(() => entryList(api, api.readExplore, blockStore));
   useLeaveOut(blockStore, list, entryAuthor);
@@ -110,6 +112,21 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
           onPress={() => void refreshSample()}
         />
       </View>
+      <Text variant="caption" tone="muted">
+        {intl.formatMessage({ id: "explore.ruleShort" })}
+      </Text>
+      <View style={{ alignItems: "flex-start" }}>
+        <PillButton
+          label={intl.formatMessage({ id: "explore.ruleOpen" })}
+          expanded={ruleOpen}
+          onPress={() => setRuleOpen(!ruleOpen)}
+        />
+      </View>
+      {ruleOpen && (
+        <Text variant="caption" tone="muted">
+          {intl.formatMessage({ id: "explore.rule" })}
+        </Text>
+      )}
     </View>
   );
 
@@ -140,9 +157,16 @@ export function ExploreScreen({ api }: { api: AccountApi }) {
     : {
         testID: "explore-sample",
         items,
-        rule: intl.formatMessage({ id: "explore.rule" }),
+        // The heading states it, with the whole of it a press away.
+        rule: "",
         label: intl.formatMessage({ id: "explore.label" }),
-        empty: { title: intl.formatMessage({ id: "explore.empty" }) },
+        empty: {
+          title: intl.formatMessage({ id: "explore.empty" }),
+          action: {
+            label: intl.formatMessage({ id: "timeline.emptyAction" }),
+            onPress: () => router.push("/create"),
+          },
+        },
         status: listStatus(snapshot, list, intl, EXPLORE_LABELS),
         more: listMore(snapshot, list, intl, EXPLORE_LABELS),
         refreshing: snapshot.refreshing,

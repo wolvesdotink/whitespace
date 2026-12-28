@@ -15,7 +15,7 @@ import type { SessionEnvironment } from "../session/environment-types";
 import { SessionEnvironmentContext, SessionProvider, useSession } from "../session/SessionProvider";
 import { endStores, storesFor } from "../state/accountStores";
 import { storedWords } from "../state/keptWords";
-import { confirm, HOME, P, press, renderComments, world, write } from "../testing/comments";
+import { P, press, renderComments, world, write } from "../testing/comments";
 import { fakeHub } from "../testing/fakeHub";
 import { flush } from "../testing/manualClock";
 import { memoryApi, OWN, type PublishStep, refused } from "../testing/memoryApi";
@@ -158,7 +158,7 @@ it("holds no words in the storage of a blocked device, until the block is lifted
   expect(stored()).toBe("");
 });
 
-it("keeps a comment under its post until the person leaves it", async () => {
+it("keeps a comment under its post until it is sent", async () => {
   const first = start();
   await renderComments(first.memory);
   await write("A start");
@@ -177,9 +177,7 @@ it("keeps a comment under its post until the person leaves it", async () => {
   await turn("background");
   const kept = { text: "A start, and more", sent: "maybe" };
   expect(start(last.storage).kept.read(`comment:${P}`)).toMatchObject(kept);
-  await press(en["common.back"]);
-  await confirm(en["comments.leave"]);
-  expect(await screen.findByText(HOME)).toBeOnTheScreen();
+  await press(en["comments.send"]);
   expect(start(last.storage).kept.read(`comment:${P}`)).toMatchObject({ text: "" });
 });
 
