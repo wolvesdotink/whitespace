@@ -107,6 +107,7 @@ It is simpler than a provider in four ways. A month has 30 days, and a test deci
 
 | Decision | Chosen | Rejected |
 |---|---|---|
+| A program nobody hears of | Its row in `programs` stays for 30 days, then the next report of another removes it | Keeping rows for good: a server given back would stay on the operators' page until somebody deletes it by hand |
 | Money type | `Money`: u64 minor units with an ISO 4217 `Currency`. Checked arithmetic for add and subtract | A decimal type: more complex, and all provider APIs use integer minor units |
 | Commission rounding | `floor` (round down): the recipient gets the rest, and commission plus remainder always equals the amount | `ceil` (round up): the platform would take up to one minor unit more than the rate says |
 | Provider error enum | Four variants, for what a caller must tell apart | A single string error: a caller cannot branch on what happened without parsing text |

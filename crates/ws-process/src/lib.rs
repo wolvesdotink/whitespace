@@ -1,7 +1,8 @@
 //! Process setup that every Whitespace binary shares: configuration from
 //! environment variables ([`config`]), logging ([`init_logging`]), the
 //! database pool ([`connect`]) and shutdown on SIGTERM or Ctrl-C
-//! ([`listen_for_shutdown`]).
+//! ([`listen_for_shutdown`]), and what tells one running program from another:
+//! its [`VERSION`] and its [`host`].
 
 pub mod config;
 
@@ -20,6 +21,18 @@ use crate::config::{CommonConfig, LogFormat};
 /// error. Short, so a database outage shows up as fast errors and failed
 /// readiness checks rather than requests that hang.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The version of the release this program was built for, such as
+/// `20261224-0123456789ab`, with `-modified` at its end if a file differed
+/// from the commit. `deploy/release.sh` names it to the build as
+/// `WHITESPACE_VERSION`; `None` in every other build.
+pub const VERSION: Option<&str> = option_env!("WHITESPACE_VERSION");
+
+/// The name of the host this program runs on.
+pub fn host() -> String {
+    let system = rustix::system::uname();
+    system.nodename().to_string_lossy().into_owned()
+}
 
 /// Sets up the global `tracing` subscriber that writes to standard output.
 ///

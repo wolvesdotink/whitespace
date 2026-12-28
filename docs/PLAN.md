@@ -472,7 +472,7 @@ Every staff action writes an entry to the staff log: who, what, when, on which c
 
 ### Infrastructure in the admin app
 
-Operators manage the servers from the admin app. The three steps below are a proposal, see open question 9. They are built so that a stolen staff session cannot delete a volume or a backup, or any server beyond what a pool's declared minimum allows, and no server that holds data.
+Operators manage the servers from the admin app. The three steps below are a proposal, see open question 9. They are built so that a stolen staff session cannot delete a volume or a backup, or any server beyond what a pool's declared minimum allows, and no server that holds data. [Decision 0013](decisions/0013-operating-from-the-admin-app.md) proposes that the first version shows the servers and changes none, and says what each missing part needs. Until the owner has answered it, the steps stand as they are.
 
 1. **The servers are declared in the repository.** `infra/` declares them with OpenTofu and its provider for Hetzner Cloud, as far as that provider reaches. What it does not reach is written down beside it, and so is whether the provider's API gives the bill. The open source promise then covers how the platform runs, and anyone can run their own.
 2. **A service of its own holds the provider's API token.** That service is `ws-ops`. The hub never holds the token, and no browser ever sees it. The admin app reaches `ws-ops` with the same staff sign-in and roles, and only operators and owners get through.

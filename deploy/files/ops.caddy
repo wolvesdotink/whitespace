@@ -1,0 +1,6 @@
+# ws-ops, on an origin of its own. setup.sh puts this file beside the Caddyfile
+# only where the service runs.
+{$OPS_HOST} {
+	import site
+	reverse_proxy 127.0.0.1:8090
+}

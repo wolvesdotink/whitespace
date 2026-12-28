@@ -171,6 +171,21 @@ impl Drop for Worker {
     }
 }
 
+/// Waits until the worker has recorded itself among the programs.
+async fn wait_until_reported(pool: &PgPool) {
+    let deadline = Instant::now() + WAIT_LIMIT;
+    loop {
+        let programs = ws_core::running_programs(pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        if programs.iter().any(|p| p.name == "ws-worker" && !p.silent) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the worker recorded no version");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 #[sqlx::test(migrations = false)]
 async fn runs_until_sigterm_then_exits_cleanly(pool: PgPool) {
     let mut worker = Worker::start(&database_url(&pool));
@@ -182,6 +197,7 @@ async fn runs_until_sigterm_then_exits_cleanly(pool: PgPool) {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert!(migrated);
+    wait_until_reported(&pool).await;
 
     worker.terminate();
     let status = worker.wait_for_exit();

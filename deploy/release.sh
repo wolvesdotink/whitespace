@@ -9,6 +9,8 @@
 #
 # Needs the toolchain of rust-toolchain.toml, Node 24, `pnpm install`, and
 # gcc, make, git and curl for deploy/ffmpeg.sh.
+# EXPO_PUBLIC_OPS_URL, if set, is where the admin app finds ws-ops, such as
+# https://ops.example.org.
 # CARGO wraps cargo and pnpm if set, such as in a queue for a shared machine.
 # EXPO_PUBLIC_SOURCE_URL, if set, is where the apps say the source is: set it
 # if you changed Whitespace.
@@ -26,6 +28,8 @@ mkdir -p "$to/bin"
 # A panic names the source path of a dependency. The remap keeps the
 # builder's home folder out of the binaries.
 export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+# What the hub, the worker and ws-ops say they are.
+export WHITESPACE_VERSION=$version
 ${CARGO:-} cargo build --release --locked ${CARGO_JOBS:+-j "$CARGO_JOBS"} -p ws-api -p ws-worker -p ws-ops -p ws-rootkey -p ws-fetch -p ws-transcode
 for bin in ws-api ws-worker ws-ops ws-rootkey ws-fetch ws-transcode; do
   install -m 755 "${CARGO_TARGET_DIR:-target}/release/$bin" "$to/bin/$bin"

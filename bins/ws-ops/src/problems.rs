@@ -89,6 +89,8 @@ impl Code {
 /// problem, where a read has no such reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActionCode {
+    /// The service only shows the servers: `WS_OPS_ACTIONS` is off.
+    ActionsOff,
     /// The list has no server with this id, or the provider has none.
     ServerNotFound,
     /// The server carries no label `service`: nobody declared it in
@@ -105,6 +107,7 @@ impl ActionCode {
     /// The code as the problem names it.
     pub const fn as_str(self) -> &'static str {
         match self {
+            ActionCode::ActionsOff => "actions_off",
             ActionCode::ServerNotFound => "server_not_found",
             ActionCode::ServerNotDeclared => "server_not_declared",
             ActionCode::ServerBusy => "server_busy",
@@ -114,6 +117,10 @@ impl ActionCode {
 
     const fn detail(self) -> &'static str {
         match self {
+            ActionCode::ActionsOff => {
+                "The service only shows the servers and acts on none. An owner restarts a \
+                 server over SSH or in the provider's console."
+            }
             ActionCode::ServerNotFound => "The project has no server with this id.",
             ActionCode::ServerNotDeclared => {
                 "The server carries no label service: nobody declared it in infra/, and the \
@@ -132,6 +139,7 @@ impl ActionCode {
 
     const fn status(self) -> StatusCode {
         match self {
+            ActionCode::ActionsOff => StatusCode::FORBIDDEN,
             ActionCode::ServerNotFound => StatusCode::NOT_FOUND,
             ActionCode::ServerNotDeclared | ActionCode::ServerBusy => StatusCode::CONFLICT,
             ActionCode::TokenReadOnly => StatusCode::BAD_GATEWAY,

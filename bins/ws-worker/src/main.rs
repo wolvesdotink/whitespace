@@ -143,6 +143,8 @@ async fn run(
         }
         state = payments.install(push.install(state));
         let dispatcher = Dispatcher::new(state.clone(), &registry, dispatcher_config)?;
+        let program = ws_app::this_program("ws-worker");
+        let reporting = tokio::spawn(program.keep_reporting(pool.clone()));
         // `stop` ends the dispatcher and the tasks: on the signal, or when
         // a task fails.
         let stop = shutdown.child_token();
@@ -206,6 +208,7 @@ async fn run(
             ),
         }
         drop(tasks);
+        reporting.abort();
     }
 
     if tokio::time::timeout(POOL_CLOSE_TIMEOUT, pool.close())

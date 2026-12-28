@@ -353,6 +353,11 @@ pub(crate) fn validate_migrations(module: &str, migrations: &[Migration]) -> Res
 pub(crate) const CORE_MIGRATIONS: &[Migration] = &[
     Migration::new(1, "outbox", include_str!("../migrations/0001_outbox.sql")),
     Migration::new(2, "erasure", include_str!("../migrations/0002_erasure.sql")),
+    Migration::new(
+        3,
+        "programs",
+        include_str!("../migrations/0003_programs.sql"),
+    ),
 ];
 
 /// ws-core's own migrations, for tests that keep a migrated database and

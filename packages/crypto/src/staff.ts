@@ -886,6 +886,14 @@ export class StaffOpsClient {
   }
 
   /**
+   * `GET /ops/programs`: which of the hub's programs runs on which server in
+   * which version, for a member with `operate_infrastructure`.
+   */
+  programs(signal?: AbortSignal): Promise<ApiResult<Operation<"/ops/programs", "get", opsPaths>>> {
+    return this.#client.get("/ops/programs", withSignal(signal));
+  }
+
+  /**
    * `POST /ops/servers/{id}/reboot`: asks the provider to reboot the server
    * `id` of the list gracefully. Within five minutes of an accepted reboot
    * the service answers every request for that server with the same action.

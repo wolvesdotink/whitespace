@@ -102,3 +102,6 @@
 	# The page carries its own policy; a page cannot state this part.
 	header Content-Security-Policy "frame-ancestors 'none'"
 }
+
+# ops.caddy, where ws-ops runs. A pattern that finds nothing is no error.
+import /etc/caddy/whitespace/*.caddy

@@ -12,6 +12,7 @@ publish.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
+time.workspace = true
 ws-core.workspace = true
 ws-process.workspace = true
 ws-identity.workspace = true

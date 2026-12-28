@@ -283,7 +283,11 @@ async fn registry_migrates_core_and_modules_and_records_subscriptions(pool: PgPo
 
     assert_eq!(
         applied(&pool, "ws_core").await,
-        [(1, "outbox".to_owned()), (2, "erasure".to_owned())]
+        [
+            (1, "outbox".to_owned()),
+            (2, "erasure".to_owned()),
+            (3, "programs".to_owned())
+        ]
     );
     assert!(table_exists(&pool, "ws_core.erasures").await);
     assert!(table_exists(&pool, "ws_core.events").await);

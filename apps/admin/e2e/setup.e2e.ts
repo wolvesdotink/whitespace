@@ -1529,6 +1529,14 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
   await expect(volumes.first()).toContainText("Attached to server example-hub-1.");
   await expect(volumes.first()).toContainText("Deletion is protected.");
   await expect(volumes.first()).toContainText("For service example, role database");
+  // The programs: the operations service itself, built without a version, and a worker of a release.
+  const programs = page.getByTestId("programs").getByRole("listitem");
+  await expect(programs).toHaveCount(2);
+  await expect(programs.first()).toContainText(en["infra.prog.unversioned"]);
+  await expect(programs.last()).toHaveText(
+    "ws-workerStatus: runningOn server example-hub-1Version 20261201-aaaaaaaaaaaaStarted Nov 2, 2026, 9:30 AM",
+  );
+  await expect(page.getByText(en["infra.prog.differ"])).toBeVisible();
   const infraStops = await checkStep(page, "infrastructure", shoot);
   expect(infraStops).toContain(`button "${en["infra.read"]}"`);
   expect(infraStops).toContain(`button "${en["infra.reboot"]}: example-hub-1"`);
@@ -1562,16 +1570,33 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
   await expect(checkReboot).toBeFocused();
   await expect(servers.first()).toContainText(en["infra.reboot.end.success"]);
   await checkStep(page, "reboot checked", shoot);
-  // The service gets the servers and volumes lists, signed, on opening and
+  // The service gets the reads of its three lists, signed, on opening and
   // on "Read again", the reboot, and the read of the action the reboot answered.
   expect(opsSent).toEqual([
     { line: "GET /ops/servers", signed: true },
     { line: "GET /ops/volumes", signed: true },
+    { line: "GET /ops/programs", signed: true },
     { line: "GET /ops/servers", signed: true },
     { line: "GET /ops/volumes", signed: true },
+    { line: "GET /ops/programs", signed: true },
     { line: "POST /ops/servers/4711/reboot", signed: true },
     { line: "GET /ops/servers/4711/reboot/13", signed: true },
   ]);
+  // A service that acts on no server says so in its list, and the page then
+  // offers no reboot and says who restarts a server.
+  await page.route(`${admin.opsUrl}/ops/servers`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), actions: false } });
+  });
+  await readAgain.click();
+  await expect(page.getByText(en["infra.reboot.actions_off"])).toBeVisible();
+  await expect(servers).toHaveText([
+    `example-hub-1${made}${placed}For service example, role hub`,
+    `made-by-hand${made.replace("running", "off")}${placed}${en["infra.unlabelled"]}`,
+  ]);
+  await expect(page.getByRole("button", { name: /reboot/i })).toHaveCount(0);
+  await checkStep(page, "infrastructure without actions", shoot);
+  await page.unroute(`${admin.opsUrl}/ops/servers`);
   // The staff log shows the reboot's entry, the server's id in 8 bytes of hex.
   // A repeat of this test in the same worker finds the reboot of its first
   // run: the service answers a repeat within five minutes without an entry.
@@ -1740,8 +1765,8 @@ test("an owner reads the servers, reboots one and enters a cost, until the role 
     [],
     [],
   ]);
-  // Nothing went to the service after the two reads of each list, the reboot and its read.
-  expect(opsSent).toHaveLength(6);
+  // Nothing went to the service after the three reads of each list, the reboot and its read.
+  expect(opsSent).toHaveLength(11);
   expect(unsigned()).toEqual([]);
   expect(violations).toEqual([]);
 });

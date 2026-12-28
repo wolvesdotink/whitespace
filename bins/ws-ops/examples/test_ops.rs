@@ -14,8 +14,9 @@
 //! with the labels `infra/` gives it, every reboot with an accepted action of the first server that
 //! is `running`, and every read of an action with that action ended in
 //! `success`: it ends by the time anyone reads it, so a test needs no clock.
-//! No token reaches it but a made-up one, and nothing is sent to the
-//! provider's real address.
+//! Actions are on, so that the test can reboot. No token reaches it but a made-up one, and nothing is sent to the
+//! provider's real address. A made-up worker reports a version of its own, so the
+//! programs of the page differ: the service itself is built without one.
 //!
 //! Once it accepts connections it prints one line of JSON to stdout,
 //! `{"url":"http://127.0.0.1:PORT"}`, and when stdin closes it stops.
@@ -33,8 +34,10 @@ use serde_json::json;
 use sqlx::PgPool;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use ws_core::Program;
 use ws_crypto::VerifyingKey;
 use ws_hetzner::{Hetzner, Token};
+use ws_ops::config::Actions;
 use ws_protocol::KeyId;
 use ws_protocol::identity::Audience;
 
@@ -148,8 +151,18 @@ async fn run() -> Result<(), Error> {
     let audience = Audience::from_bytes(*KeyId::of(&root_key).as_bytes());
     let origin = var("WS_OPS_ADMIN_ORIGIN")?.parse()?;
     let pool = PgPool::connect(&var("DATABASE_URL")?).await?;
+    let worker = Program {
+        name: "ws-worker",
+        host: "example-hub-1".to_owned(),
+        version: Some("20261201-aaaaaaaaaaaa"),
+        started: time::OffsetDateTime::from_unix_timestamp(1_793_611_800)?,
+    };
+    let reporting = tokio::spawn(worker.keep_reporting(pool.clone()));
     let hetzner = Hetzner::with_base(&provider().await?, Token::new("stand-in-token")?)?;
-    let app = ws_ops::app(ws_ops::state(pool.clone(), audience, hetzner), Some(origin));
+    let app = ws_ops::app(
+        ws_ops::state(pool.clone(), audience, hetzner, Actions::On),
+        Some(origin),
+    );
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     println!(
         "{}",
@@ -166,6 +179,7 @@ async fn run() -> Result<(), Error> {
             let _ = stdin_closed.await;
         })
         .await?;
+    reporting.abort();
     pool.close().await;
     Ok(())
 }
