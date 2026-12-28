@@ -115,3 +115,43 @@ run "a_limit_that_is_not_a_whole_number_is_refused" {
 
   expect_failures = [var.reviewer]
 }
+
+# These two runs share a state. The mock never plans a replacement by itself,
+# so the second looks at what causes one: the server's keys and its image. Only
+# the pools are made, since nothing may destroy the other servers after the run.
+run "servers_are_made_with_the_key_and_image_of_their_day" {
+  plan_options {
+    target = [hcloud_server.pool]
+  }
+  variables {
+    ssh_public_keys = ["ssh-ed25519 AAAA first"]
+    hub             = { image = "older" }
+    transcoder      = { size = 1, image = "older" }
+  }
+
+  assert {
+    condition     = alltrue([for server in hcloud_server.pool : length(server.ssh_keys) == 1 && server.image == "older"])
+    error_message = "Each server gets the declared key and image when it is made."
+  }
+}
+
+run "a_second_key_or_a_newer_image_changes_no_server_that_runs" {
+  command = plan
+  plan_options {
+    target = [hcloud_server.pool]
+  }
+  variables {
+    ssh_public_keys = ["ssh-ed25519 AAAA first", "ssh-ed25519 BBBB second"]
+    hub             = { image = "newer" }
+    transcoder      = { size = 2, image = "newer" }
+  }
+
+  assert {
+    condition     = { for name, server in hcloud_server.pool : name => length(server.ssh_keys) } == { "hub-1" = 1, "transcoder-1" = 1, "transcoder-2" = 2 }
+    error_message = "A new key reaches new servers alone: on one that runs, it would replace it."
+  }
+  assert {
+    condition     = { for name, server in hcloud_server.pool : name => server.image } == { "hub-1" = "older", "transcoder-1" = "older", "transcoder-2" = "newer" }
+    error_message = "A newer image reaches new servers alone: on one that runs, it would replace it."
+  }
+}

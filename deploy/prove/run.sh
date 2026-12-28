@@ -220,6 +220,19 @@ fails on database /opt/whitespace/staff-log.sh compare
 staff_log "UPDATE staff.log SET actor = NULL WHERE seq = 1"
 fits
 say "an entry of the staff log that was changed in the database is noticed"
+changes() { on database sh -c 'systemctl reset-failed whitespace-staff-changes; systemctl start whitespace-staff-changes'; }
+on database sh -c 'systemctl stop whitespace-staff-changes.timer; systemctl start whitespace-staff-changes'
+staff_log "INSERT INTO staff.members VALUES ('\x$(printf 'aa%.0s' {1..16})', 0);
+INSERT INTO staff.roles SELECT staff, 'owner' FROM staff.members;
+INSERT INTO staff.log SELECT 3, 1798100000, staff, 'set_roles', staff, sha256('a'), sha256('b') FROM staff.members"
+on box touch /deaf
+fails changes
+on box rm /deaf
+changes
+changes
+[ "$(on box grep -c "^database: staff: member $(printf 'aa%.0s' {1..16}) changed the roles of member $(printf 'aa%.0s' {1..16}) at 2026-12-24 08:13 UTC, now owner\." /alerts)" = 1 ]
+on database systemctl start whitespace-staff-changes.timer
+say "a change of staff reaches the operator once, also after an alert that did not arrive"
 on database systemctl stop whitespace-orders.timer
 # Whether a look at the mailbox, or at what $unit names, $1 minutes from now
 # ends as $2 says, and the first and the second person have then been called $3
@@ -513,6 +526,31 @@ if [ "$apart" = 1 ]; then
   seen database 'over: a video waits for its smaller versions for more than an hour' 1
 fi
 say "while that server is away a video plays as posted, and the operator hears of it once"
+# Until here the admin app shows no servers, as everybody starts.
+echo OPS_HOST=ops.example.org >>"$work/site.env"
+fails ../keys.sh pack "$keys" "$work/site.env"
+echo made-up-token >"$keys/secrets/hetzner.token"
+../keys.sh pack "$keys" "$work/site.env"
+fails grep -rF -e made-up-token -e ws_ops "$keys"/hub/{api,worker}.env "$keys/transcoder"
+# The provider is away: no request of this run leaves for it.
+on hub sh -c 'echo 127.0.0.1 api.hetzner.cloud >>/etc/hosts'
+fails setup hub "" hub worker 2>/dev/null
+grep -q 'ws-ops does not start' "$work/hub.log"
+setup database "" database
+setup hub "" hub worker
+grep -q 'nobody can tell whether the token for ws-ops may only read' "$work/hub.log"
+member=$(printf 'aa%.0s' {1..16})
+read -r key public < <(node client.mjs staff-key)
+staff_log "INSERT INTO staff.keys VALUES ('\x$key', '\x$member', '\x$public', 0)"
+[ "$(node client.mjs ops "$member")" = provider_unavailable ]
+[ "$(node client.mjs ops "${member//a/b}")" = not_staff ]
+[ "$(node client.mjs programs "$member")" = "$(printf "%s hub $first runs\n" ws-api ws-ops ws-worker)" ]
+as_ops() { on database runuser -u postgres -- psql -qAt -v ON_ERROR_STOP=1 whitespace <<<"SET ROLE ws_ops; $1"; }
+as_ops "SELECT staff FROM staff.members" | grep -q "$member"
+for closed in identity.accounts staff.log; do fails as_ops "SELECT FROM $closed"; done
+for other in ws-api ws-ops; do fails on hub runuser -u "$other" -- cat /etc/whitespace/hetzner.token; done
+seen hub 'ws@ops failed or does not run' 0
+say "ws-ops takes a signed request of staff up to the provider, says which program runs in which version, and reads no account; its token is closed to the hub"
 fails on hub sh -c "journalctl -u caddy | grep -F $net.1"
 for server in hub database; do
   on "$server" journalctl --no-pager -o cat >"$work/journal"
@@ -521,3 +559,11 @@ for server in hub database; do
   fails grep -q ^ALERT_URL= "$work/journal"
 done
 say "no secret in a journal, no visitor's address in the proxy's"
+rm "$keys/secrets/hetzner.token"
+sed -i /^OPS_HOST/d "$work/site.env"
+../keys.sh pack "$keys" "$work/site.env"
+setup database "" database
+setup hub "" hub worker
+fails on hub systemctl is-active ws@ops
+[ "$(on database runuser -u postgres -- psql -qAt whitespace <<<"SELECT rolcanlogin FROM pg_roles WHERE rolname = 'ws_ops'")" = f ]
+say "without its token ws-ops and its login are off again"

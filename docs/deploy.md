@@ -6,18 +6,18 @@ This page takes one person from an empty Hetzner Cloud project to an owner signe
 
 | Server | Runs | Holds |
 | --- | --- | --- |
-| hub | Caddy on port 443, `ws-api` on 127.0.0.1, `ws-worker`, and `ws-fetch` for the moment of a fetch | The photos, on a volume. The hub's working keys |
+| hub | Caddy on port 443, `ws-api` on 127.0.0.1, `ws-worker`, `ws-ops` once you add its token, and `ws-fetch` for the moment of a fetch | The photos, on a volume. The hub's working keys |
 | database | Postgres 19 on its private address | Everything else, on a volume |
 | transcoder, once you rent one | `ws-transcode` and ffmpeg, for the moment of a conversion | Nothing |
 | Storage Box, in another location | Nothing of ours | The backups, encrypted before they arrive |
 
 You need:
 
-- a Hetzner Cloud project with an API token that may read and write, and a domain whose DNS you control. This page uses `example.org`;
+- a Hetzner Cloud project, and a domain whose DNS you control. This page uses `example.org`;
 - an **offline machine** with Linux on x86-64 and an encrypted disk. It holds every secret, and it never goes online;
 - the operator's **legal texts**, checked by a lawyer: [What the operator must write](legal-texts.md);
 - a **build machine** with Linux on x86-64, a checkout of this repository, Rust, Node 24, pnpm, gcc, make and OpenTofu (versions in [CONTRIBUTING.md](../CONTRIBUTING.md) and `infra/versions.tf`). Its C library must be no newer than the servers': Ubuntu 26.04 or 24.04 will do;
-- an address that takes a `POST` with a line of text and shows it to you, such as a webhook of your chat. The servers send it what is overdue, that a case waits for a moderator and that an authority waits for an answer: the host's name and one sentence, never a person's data. It need not wake anybody;
+- an address that takes a `POST` with a line of text and shows it to you, such as a webhook of your chat. The servers send it what is overdue, that a case waits for a moderator, that an authority waits for an answer and that staff was changed: the host's name and one sentence, never a person's data, only the staff ids of the people who run the hub. It need not wake anybody;
 - a **mailbox for authorities** that nothing else uses, at a mail provider that offers IMAP, and for each person on call an address of the same kind that makes a phone ring at night: an order to remove terrorist content leaves one hour. "The mailbox for authorities" below sets both up.
 
 Commands start with the machine they run on in a comment.
@@ -56,13 +56,16 @@ ssh_allowed_ips = ["192.0.2.10/32"]
 backup = { ssh_public_keys = ["$(cat /media/stick/hub.ssh.pub)", "$(cat /media/stick/database.ssh.pub)"] }
 backup_password = "$(openssl rand -base64 30)Aa1!"
 EOF
+# the token, see below
 read -rs HCLOUD_TOKEN && export HCLOUD_TOKEN
 tofu -chdir=infra init
 tofu -chdir=infra apply -var-file="$HOME/whitespace.tfvars"
 tofu -chdir=infra output
 ```
 
-`192.0.2.10` stands for the address you work from. Keep `~/whitespace.tfvars` beside the state, and as secret: it holds the Storage Box's password, and every later `apply` needs the file.
+**The token lives for one change.** Make it in the provider's console, in the project under "Security" and "API tokens", with "Read & Write". When `apply` is done, delete it there and run `unset HCLOUD_TOKEN`. Make a new one for each later change: whoever has such a token can read and delete every server, every volume and with them all data.
+
+`192.0.2.10` stands for the address you work from. If two people run the servers, name both keys and both addresses now, with a comma between them. Keep `~/whitespace.tfvars` beside the state, and as secret: it holds the Storage Box's password, and every later `apply` needs the file.
 
 ## 3. Point the names at the hub
 
@@ -123,6 +126,7 @@ The hub opens without these, and you can add each one later. What is no secret g
 | Pushes to iPhones | `apple.p8`, the key file as Apple gives it out | `WS_APPLE_PUSH_KEY_ID`, `WS_APPLE_PUSH_TEAM_ID`, `WS_APPLE_PUSH_TOPIC` | The same on an iPhone |
 | Pushes to Android phones | `google.json`, the key file as Google gives it out | Nothing | The same on an Android phone |
 | [List of known pictures of child abuse](#a-list-of-known-pictures-of-child-abuse) | `shield.password` | `WS_SHIELD_USER` | Nobody asks whether a picture is a known one. Moderators learn of it from a report alone |
+| [The servers in the admin app](#the-servers-in-the-admin-app) | `hetzner.token`, which may only read | `OPS_HOST` | The Infrastructure section says that it is not connected. The provider's console shows the same |
 | Comment reviewer | `reviewer.token`, if the model server asks for one | `WS_REVIEWER_URL`, `WS_REVIEWER_MODEL` | **Every comment waits, and nobody but its writer sees it** |
 
 [`ws-phone-push`](../crates/ws-phone-push/README.md) says step by step where Apple and Google give out the files and the ids. Which model reviews comments, and on which server, is not decided yet, so on a new hub comments wait. The worker sends their text to `WS_REVIEWER_URL` unencrypted: the model server belongs on the private network.
@@ -169,6 +173,24 @@ Set the server up after the two others:
 4. Carry `database` and `hub` over in the same way and run `setup.sh hub worker` again. The database server needs no more than the new site file: it tells you of a video that waits. The hub then converts the videos it has, the newest first.
 
 A lost server is set up anew: it holds nothing. Without it, videos play as before, and those that wait are converted once it is back.
+
+### The servers in the admin app
+
+`ws-ops` lists the project's servers and volumes for owners and operators, and changes none ([decision 0013](decisions/0013-operating-from-the-admin-app.md)). Add it once the first owner is enrolled:
+
+1. In the console, make an API token with **"Read"**. Write it into `~/whitespace-keys/secrets/hetzner.token` on the offline machine. `setup.sh` stops if the provider lets this token write.
+2. Give `ops.example.org` the same DNS records as the hub, and write `OPS_HOST=ops.example.org` into the site file.
+3. Pack a release whose admin app knows the address, and do so for every later one:
+
+   ```sh
+   # build machine
+   export EXPO_PUBLIC_OPS_URL=https://ops.example.org
+   deploy/release.sh https://hub.example.org /media/stick/root.public ~/releases
+   ```
+
+4. Delete `~/whitespace-tools`, copy it anew as in step 1 and run `pack`. Carry `database`, `hub` and the release over as in step 6, and run `setup.sh database` first: it makes the login. Then run `setup.sh hub worker`.
+
+To take it away, delete the token in the console and its file, take `OPS_HOST` out of the site file, and repeat the last step.
 
 ### The mailbox for authorities
 
@@ -293,6 +315,7 @@ You can go back a step at any time, for example to `nobody` while spam comes in.
 | Every minute, day and night | The database server looks into the mailbox for authorities and calls the people on call while a mail lies in its inbox |
 | Every four minutes, day and night | The database server calls the people on call while an order of an authority is entered and not decided, or a post or a story is withheld for a picture that a list of known pictures of child abuse knows |
 | Every four minutes, day and night | The database server posts one line when a new case or complaint waits for a moderator: how many wait, whether one was reported as against the law, and how many orders of authorities have no answer. Again when a waiting case is first reported so, when an order is decided and has no answer a day after its entry, and a day after the last alert if anything still waits. An alert that did not arrive is tried again |
+| Every minute | The database server posts one line for each change of staff: a member enrolled or revoked, a key added or revoked, other roles. "When staff was changed" says what to do. An alert that did not arrive is tried again, before any later one |
 | Every five minutes | The database server keeps the hash of the staff log's newest entry in a file of root, and looks whether the log still says what it said at the last one. "When the staff log was changed" says what to do if not |
 | Every five minutes | `watch.sh` on each server looks whether its services and background steps run, whether the hub answers at its public address with something from the database, and, on the database server, whether a comment waits for its review or a video for its smaller versions for more than an hour, whether the payments add up, and whether an objection to a paid part waits for a decision for more than ten days. A fault that is still there a minute later is posted once when it begins and once, with `over:` before it, when it ends. A line that did not arrive is tried again |
 | Every hour | New files go to the backups |
@@ -332,6 +355,52 @@ ssh root@<server> 'resize2fs "$(findmnt -nro SOURCE /srv/whitespace)"'
 ```
 
 A volume never shrinks again. How many accounts fill one depends on `WS_STORAGE_MAX_ACCOUNT_BYTES`: the site file has the arithmetic.
+
+## When something hangs, or gets too small
+
+systemd starts again what fails, and `watch.sh` tells you what stays away. For the rest an owner has these commands:
+
+| What | How |
+| --- | --- |
+| A service hangs | `ssh root@<server> systemctl restart ws@api`, or `ws@worker`, `ws@ops`, `caddy`, `postgresql@19-main` |
+| A server hangs | `ssh root@<server> reboot`. If SSH does not answer: the console, the server, "Power", "Reset" |
+| A server is too small | Write the larger `server_type` into `~/whitespace.tfvars` and apply. The server is off meanwhile, and since its disk grows too, it cannot go back to a smaller type |
+| A transcoder too many | Take its address out of `WS_TRANSCODER_URLS`, run `pack`, carry `hub` over and run `setup.sh hub worker`. Then lower `size` in `~/whitespace.tfvars` and apply. It holds nothing |
+
+**Each `apply` needs a token of its own**, as in step 2, and a second person who has read the plan:
+
+```sh
+# build machine
+umask 077
+read -rs HCLOUD_TOKEN && export HCLOUD_TOKEN
+tofu -chdir=infra plan -var-file="$HOME/whitespace.tfvars" -out="$HOME/change.tfplan"
+tofu -chdir=infra apply "$HOME/change.tfplan"
+tofu -chdir=infra plan -var-file="$HOME/whitespace.tfvars"
+rm ~/change.tfplan
+```
+
+The last plan must find nothing to change. The file of the first one holds the Storage Box's password. Then delete the token in the console.
+
+Both people need a key on every server, a login of their own to the console with two-factor authentication, and the offline keys within reach. If only one has them, nobody can help while that one is away.
+
+## Another person's SSH key
+
+The provider puts the keys of `ssh_public_keys` on a server when it makes it, and never again. Add the new one there for the servers to come, and by hand on each that runs:
+
+```sh
+# build machine
+ssh root@<server> 'cat >> ~/.ssh/authorized_keys' < new-person.pub
+```
+
+Add the person's address to `ssh_allowed_ips` and run `tofu apply`, which changes the firewalls while everything runs. To take a key away, delete its line in `/root/.ssh/authorized_keys` on every server, and the key in `ssh_public_keys`.
+
+## When staff was changed
+
+The line `staff: member ... enrolled member ..., now owner` names who did it, to whom and when, by staff ids: the hub knows no names, so write down on paper which id belongs to whom. A key has the short id that the admin app shows. The roles after `now` are those at the time of the line. Ask whoever did it, not in the chat that shows the line.
+
+If none of you did it, somebody else has the key of the member that the line names first. At once, as another owner: revoke that member in the admin app under "Staff", then every member and key this one added, and read in the staff log what else they did. If no other owner is left, or every owner's key may be in strange hands, stop the hub with `systemctl stop ws@api` first.
+
+While the alert address is away the lines wait on the server and arrive later, all of them and in their order. `whitespace-staff-changes failed or does not run` waits with them, so nothing tells you meanwhile: that is why the drill of step 8 matters. A database server that is set up anew tells only what changes from then on. A member that somebody writes into the database without the hub has no entry in the log and gets no line.
 
 ## When the staff log was changed
 
@@ -384,7 +453,7 @@ rsync ~/releases/whitespace-<version>.tar.gz root@<hub>:
 ssh root@<hub> 'tar xzf whitespace-<version>.tar.gz && whitespace-<version>/deploy/setup.sh hub worker'
 ```
 
-`setup.sh` stops the worker, starts the new hub, which migrates the database, and then starts the new worker. With a worker on a server of its own, stop it there first and set it up last. Run `setup.sh database` from the new release too when `deploy` changed. Run `setup.sh transcoder` last: conversions that run go on, and a hub and a transcoder of different versions make a video wait at worst.
+`setup.sh` stops the worker and `ws-ops`, starts the new hub, which migrates the database, and then starts the new ones. With a worker on a server of its own, stop it there first and set it up last. Run `setup.sh database` from the new release too when `deploy` changed, after the hub: it gives rights to tables that the new hub makes. Run `setup.sh transcoder` last: conversions that run go on, and a hub and a transcoder of different versions make a video wait at worst. With [`ws-ops`](#the-servers-in-the-admin-app), the Infrastructure section then says whether every program runs the same version.
 
 ### The way back
 
@@ -510,6 +579,7 @@ So what a person deletes is gone from the backups after at most 22 days: 14 unti
 - the provider's firewall, network and volumes, and mounting them after a reboot;
 - a Storage Box's SFTP server and its snapshots;
 - a phone that rings at night, and the mail provider's IMAP server and spam filter;
+- what the provider answers `ws-ops`, and to `setup.sh` when it asks whether the token may only read;
 - a push that arrives, which needs the services of Apple, Google and the browsers' makers;
 - how much two cores and four GB carry.
 
@@ -518,7 +588,7 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 ## Decisions
 
 - **The hub server runs the worker too.** Each is a service with a user of its own, and the worker holds no secret but the database login, the push keys, the reviewer's token and what payments need. Rejected for the start: a worker server, which costs a machine before any load asks for it. `setup.sh worker` sets one up once `worker.size` is 1 and its address is in `APP_IPS`; copy `worker.env`, `site.env` and `legal-texts` to it.
-- **systemd units, not containers.** Five programs on two servers, and a sixth on a third, need restart, limits, a user and a sandbox, which systemd gives, and Ubuntu updates the libraries under them. Rejected: containers, which add a registry, a daemon that runs as root and images to rebuild for each security update.
+- **systemd units, not containers.** Six programs on two servers, and a seventh on a third, need restart, limits, a user and a sandbox, which systemd gives, and Ubuntu updates the libraries under them. Rejected: containers, which add a registry, a daemon that runs as root and images to rebuild for each security update.
 - **Postgres 19 from the Postgres project's repository**, the version CI tests against. Rejected: Ubuntu's 18, which no test of ours runs on.
 - **Caddy from its own repository.** It renews certificates over port 443 alone, prefers ML-KEM and is one file to configure. The plan says rustls; Caddy uses Go's TLS, which has the same key exchange. Rejected: Ubuntu's Caddy, too old for ML-KEM; nginx, which needs a second program for certificates and port 80 open.
 - **Postgres traffic crosses the provider's private network without TLS.** The hub's database driver is built without it. The private network is separate from other customers', not encrypted. Rejected for now: TLS in the driver, which adds dependencies to every binary; WireGuard between the servers, which is one more key to keep.
@@ -528,7 +598,7 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 - **The server for videos holds the site file and no secret, and its own firewall keeps it from the private network.** The rule stops whoever breaks out of a conversion without becoming root. Root can delete it, and then stands before what the other servers' own firewalls let in, SSH, for which it has no key. Rejected: a rule at the provider, whose firewalls do not see the private network; and the conversion on the hub's server, beside its keys.
 - **A video that waits is told by the database server**, from the number of times its job was put off. Rejected: a look at port 8090 from the hub, which starts a job for each look and still does not see a job that is refused.
 - **Secrets are files only root reads.** systemd passes each service its own. Rejected: a secret store, one more service to run and to unlock.
-- **`ws-ops` is in the archive but not set up.** Its token can delete every server, so it does not belong on the server the public reaches. Until it has one of its own, use the provider's console; the admin app says that infrastructure is not connected.
+- **`ws-ops` runs on the hub's server, with a token that may only read.** Rejected: a server of its own, one more to pay for and to update, to guard a list of names; and a token that may write, which can delete every server and does not belong on the one the public reaches.
 - **Exporting or deleting an account without its keys is a command on the server.** Whoever has root there can read the database anyway. Rejected: a staff route, with which a stolen staff key could take every account.
 - **The keys of Apple and Google and the reviewer's token are files beside the other secrets.** `pack` reads them each time, so a renewal of the certificates keeps them, and it says what is missing. Rejected: lines in the site file, which goes to both servers and which people send around.
 - **The database server says that a case waits.** It has the tables, the alert address and `curl`, and it speaks also while the hub or the worker is down. Rejected: the worker, which would need the address, a client for `https` and a table for what it has said. The cost: a script reads the moderation module's tables, and `deploy/prove/run.sh` is what notices when they change.
@@ -536,6 +606,7 @@ So reboot both servers once after step 6, and read `systemctl --failed` and the 
 - **A fault is told when it begins and when it ends.** `watch.sh` keeps on each server the lines it has told. Rejected: a line at each look, which teaches people to ignore them; and a monitoring system, one more service to run, which would be lost with the servers it watches.
 - **Without a reviewer in the site file, waiting comments are no fault.** `pack` and the start of `ws-worker` say so already. A comment the review puts off, because comments are closed or somebody blocks somebody, does not count either: the script repeats the queue's conditions, and `deploy/prove/run.sh` notices when the tables change. Rejected: an alert from the worker, which cannot speak when it is down.
 - **The head of the staff log lies in a file of root on the database server**, and the server compares it by itself. No login to the database, the hub's and the superuser's included, can write there; whoever has root on that server can, as [the plan](PLAN.md) allows. The SHA-256 beside it covers every field, so a changed entry shows although its own hash was left alone. Not noticed are a change within five minutes of the entry, and one by somebody who owns the tables, knows this check and puts a view with the old entries in the log's place. The file goes with the server: a rebuilt one starts anew from the restored log. Rejected: a daily line to `ALERT_URL`, which somebody would have to compare by hand; a file on the hub, which holds the login that could change the log; the Storage Box, whose files both servers can overwrite; and a copy of the whole log, a second place with the ids of staff and accounts.
+- **Each change of staff is told, whoever made it.** Whoever holds an owner's key can otherwise enrol somebody of their own, and only the staff log shows it, to whoever looks. Rejected: a line for each entry of the staff log, which tells people of every case a moderator opens and teaches them to ignore it; and an alert from the hub, which would need the address and a place for what it has told.
 - **The database server says that the payments do not add up**, with the words the payments module wrote. A line names an object at the provider and an amount, and no person. Rejected: a line that only says that something differs, which a second fault would not change.
 - **Calls for a mail of an authority go to addresses of their own**, `WAKE_URLS`, so that nobody takes one for a full disk. Rejected: `ALERT_URL` for both, which either wakes people for a disk or lets them sleep through an order.
 - **An order calls until it is decided, from the next call after its entry.** Whoever entered it is awake, and it can wait for somebody else: a forged mail takes a second moderator. An order that needs an answer stands in the daily alert instead: the content is dealt with, and nobody gets up for a letter. Rejected: a call at the entry; and calls for orders about terrorist content alone, since a moderator can enter the wrong kind.

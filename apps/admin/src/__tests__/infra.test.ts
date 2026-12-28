@@ -8,6 +8,12 @@ import {
 import { ADMIN_MESSAGES } from "@whitespace/i18n/admin";
 import { createIntl } from "react-intl";
 import {
+  type OpsProgram,
+  programLines,
+  programStatusWord,
+  versionsSentence,
+} from "../infra/programs";
+import {
   acceptedSaid,
   endRefusedSaid,
   endSaid,
@@ -189,6 +195,7 @@ test.each<[string, ApiError, InfraRefusal, number | null]>([
 });
 
 test.each<[string, ApiError, string, number | null]>([
+  ["actions_off", problem(403, "actions_off"), "infra.reboot.actions_off", null],
   ["server_not_found", problem(404, "server_not_found"), "infra.reboot.server_not_found", null],
   ["token_read_only", problem(502, "token_read_only", waits), "infra.reboot.token_read_only", null],
   ["token_refused", problem(502, "token_refused", waits), "infra.refusal.token_refused", null],
@@ -449,4 +456,61 @@ test.each<[string, ApiError, string, number | null, boolean]>([
     true,
     readMe,
   ]);
+});
+
+// --- Programs ---
+
+function program(version: string | null, silent = false): OpsProgram {
+  return {
+    name: "ws-api",
+    host: "example-hub-1",
+    version,
+    started: 1793611800,
+    last_seen: 1793615400,
+    silent,
+  };
+}
+
+test.each<[string, OpsProgram, RegExp, string[]]>([
+  [
+    "runs",
+    program("20261224-0123456789ab"),
+    /^running$/,
+    ["On server example-hub-1", "Version 20261224-0123456789ab", "Started Nov 2, 2026, 9:30 AM"],
+  ],
+  [
+    "runs from files nobody committed",
+    program("20261224-0123456789ab-modified"),
+    /^running$/,
+    [
+      "On server example-hub-1",
+      "Version 20261224-0123456789ab-modified",
+      "Packed from files that nobody committed, so no commit shows what runs.",
+      "Started Nov 2, 2026, 9:30 AM",
+    ],
+  ],
+  [
+    "is silent and has no version",
+    program(null, true),
+    /^not heard from/,
+    [
+      "On server example-hub-1",
+      "No version: deploy/release.sh did not build this program.",
+      "Started Nov 2, 2026, 9:30 AM",
+      "Last seen Nov 2, 2026, 10:30 AM",
+    ],
+  ],
+])("a program that %s says so", (_, shown, status, lines) => {
+  expect(intl.en.formatMessage({ id: programStatusWord(shown) })).toMatch(status);
+  expect(programLines(intl.en, shown)).toEqual(lines);
+  expect(programLines(intl.de, shown)).toHaveLength(lines.length);
+});
+
+test.each<[string, OpsProgram[], ReturnType<typeof versionsSentence>]>([
+  ["one version", [program("a"), program("a")], "infra.prog.same"],
+  ["two versions", [program("a"), program("b")], "infra.prog.differ"],
+  ["a version and none", [program("a"), program(null)], "infra.prog.differ"],
+  ["another version that is silent", [program("a"), program("b", true)], "infra.prog.same"],
+])("programs with %s", (_, programs, sentence) => {
+  expect(versionsSentence(programs)).toBe(sentence);
 });

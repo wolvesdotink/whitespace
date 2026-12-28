@@ -2,6 +2,22 @@
 // Run `pnpm --filter @whitespace/api-client generate` after the spec changes.
 
 export interface paths {
+    "/ops/programs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["programs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ops/servers": {
         parameters: {
             query?: never;
@@ -75,6 +91,34 @@ export interface components {
          * @enum {string}
          */
         ActionStatus: "running" | "success" | "error" | "unrecognised";
+        /** @description One program of the platform, as an operator sees it. */
+        OpsProgram: {
+            /** @description The name of the server it runs on. */
+            host: string;
+            /**
+             * Format: int64
+             * @description When it last reported, in seconds since the Unix epoch.
+             */
+            last_seen: number;
+            /** @description Its name: `ws-api`, `ws-ops` or `ws-worker`. */
+            name: string;
+            /**
+             * @description Whether it has not reported for more than three minutes. It reports
+             *     every minute, so it is stopped or cannot reach the database.
+             */
+            silent: boolean;
+            /**
+             * Format: int64
+             * @description When it started, in seconds since the Unix epoch.
+             */
+            started: number;
+            /**
+             * @description The version of its release, such as `20261224-0123456789ab`, with
+             *     `-modified` at its end if a file differed from the commit. Null for a
+             *     program that `deploy/release.sh` did not build.
+             */
+            version?: string | null;
+        };
         /** @description One server of the project, as an operator sees it. */
         OpsServer: {
             /**
@@ -237,6 +281,11 @@ export interface components {
              */
             until?: number | null;
         };
+        /** @description The answer of `GET /ops/programs`. */
+        ProgramList: {
+            /** @description The programs that reported in the last 30 days, by name and host. */
+            programs: components["schemas"]["OpsProgram"][];
+        };
         /**
          * @description The answer of `POST /ops/servers/{id}/reboot`: the provider accepted
          *     the reboot. The action runs on after the answer.
@@ -271,6 +320,11 @@ export interface components {
         };
         /** @description The answer of `GET /ops/servers`. */
         ServerList: {
+            /**
+             * @description Whether the service acts on servers. If not, it refuses each action
+             *     with `actions_off`.
+             */
+            actions: boolean;
             /** @description The servers, by rising id. */
             servers: components["schemas"]["OpsServer"][];
         };
@@ -293,6 +347,35 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    programs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hub, its worker and this service, by name and host, each with the version it runs. The service that converts videos has no database and is not among them. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["ProgramList"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `operate_infrastructure`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     servers: {
         parameters: {
             query?: never;
@@ -302,7 +385,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The project's servers, by rising id, as the provider answered at most 60 seconds ago. */
+            /** @description The project's servers, by rising id, as the provider answered at most 60 seconds ago, and whether the service acts on them. */
             200: {
                 content: {
                     "application/json": components["schemas"]["ServerList"];
@@ -352,7 +435,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `missing_permission`: the signer does not hold `operate_infrastructure`. */
+            /** @description `missing_permission`: the signer does not hold `operate_infrastructure`. `actions_off`: the service only shows the servers, as `actions` in the answer of `GET /ops/servers` says. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -474,6 +557,14 @@ export interface operations {
  * body is bytes, and which success statuses carry a JSON body.
  */
 export const opsOperationTable = {
+  "/ops/programs": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/ops/servers": {
     "get": {
       "signed": true,

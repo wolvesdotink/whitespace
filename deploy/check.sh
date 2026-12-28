@@ -28,7 +28,7 @@ if [ -d /etc/whitespace/certificates ]; then
       /opt/whitespace/current/root.public | sed -n 's/^valid until //p')
     ! before "$end" 240 || late+=("the $role key's certificate ends on $(date -d "@${end:-0}" +%F): run keys.sh certify")
   done
-  for host in "$HUB_HOST" "$APP_HOST" "$ADMIN_HOST"; do
+  for host in "$HUB_HOST" "$APP_HOST" "$ADMIN_HOST" ${OPS_HOST:+"$OPS_HOST"}; do
     end=$(openssl s_client -connect 127.0.0.1:443 -servername "$host" </dev/null 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)
     ! before "$(date -d "${end:-1970-01-01}" +%s)" "${TLS_WARN_HOURS:-240}" || late+=("the TLS certificate of $host ends on ${end:-an unknown day}")
   done

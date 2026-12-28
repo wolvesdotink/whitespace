@@ -3,10 +3,14 @@
 // the hub's public address. State between the steps lives in the file STATE
 // names. INVITATION is the link that lets `publish` in. `film` posts a video of
 // the media module's fixtures as anna, and `versions` waits until a viewer can
-// load it in these sizes and no other.
+// load it in these sizes and no other. `staff-key` makes a staff key and prints
+// its id and its public part, and `ops` reads the servers with it from ws-ops as
+// that member, and prints the code of the refusal. `programs` prints which
+// program runs on which server in which version, as ws-ops answers that member.
 //
 //   node client.mjs publish | delete <name> | check <name>... --gone <name>...
 //   node client.mjs film <fixture> | versions <fixture> <width>x<height>...
+//   node client.mjs staff-key | ops <staff id> | programs <staff id>
 
 import assert from "node:assert/strict";
 import dns from "node:dns";
@@ -191,6 +195,25 @@ if (command === "publish") {
   writeFileSync(STATE, JSON.stringify({ anna, ben }));
 } else if (command === "delete") {
   await remove(state()[names[0]]);
+} else if (command === "staff-key") {
+  const key = crypto.generateStaffKey();
+  const staff = core.toBase64Url(key.exportForDeviceStorage());
+  writeFileSync(STATE, JSON.stringify({ ...state(), staff }));
+  console.log(core.toHex(key.keyId), core.toHex(core.fromBase64(key.verifyingKeyText)));
+} else if (command === "ops" || command === "programs") {
+  const key = crypto.restoreStaffKey(core.fromBase64(state().staff));
+  const signer = key.staffSigner({ hubRootKey, staffId: names[0] });
+  const ops = new core.StaffOpsClient({ baseUrl: "https://ops.example.org", signer });
+  if (command === "programs") {
+    const { data, error } = await ops.programs();
+    assert(data, `${error}`);
+    for (const { name, host, version, silent } of data.programs) {
+      console.log(name, host, version, silent ? "silent" : "runs");
+    }
+  } else {
+    const { error } = await ops.servers();
+    console.log(error?.kind === "problem" ? error.read().code : `${error}`);
+  }
 } else if (command === "film") {
   const { films, ...people } = state();
   const post = await film(people.anna, names[0]);

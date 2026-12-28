@@ -19,12 +19,13 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tower::ServiceExt;
-use ws_core::{AppState, ModuleRegistry, StaffId};
+use ws_core::{AppState, ModuleRegistry, Program, StaffId};
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_hetzner::{Hetzner, Token};
+use ws_ops::config::Actions;
 use ws_protocol::identity::{Audience, HttpRequest, RequestDomain, RequestNonce, RequestSignature};
 use ws_protocol::{AccountId, UnixTime};
 use ws_staff::{FirstOwner, Staff, StaffVerifier};
@@ -137,10 +138,14 @@ fn volume_page(page: u32, next: Option<u32>, total: u64, volumes: Vec<Value>) ->
 }
 
 fn ops(pool: &PgPool, provider: &Provider) -> Router {
+    ops_with(pool, provider, Actions::On)
+}
+
+fn ops_with(pool: &PgPool, provider: &Provider, actions: Actions) -> Router {
     let token = Token::new(SECRET).unwrap();
     let hetzner = Hetzner::with_base(&provider.base, token).unwrap();
     ws_ops::app(
-        ws_ops::state(pool.clone(), audience(), hetzner),
+        ws_ops::state(pool.clone(), audience(), hetzner, actions),
         Some(HeaderValue::from_static(ADMIN)),
     )
 }
@@ -272,7 +277,7 @@ async fn an_operator_and_an_owner_get_the_servers_from_one_read(pool: PgPool) {
             "service": service, "role": role,
         })
     };
-    let expected = json!({"servers": [
+    let expected = json!({"actions": true, "servers": [
         view(4711, "running", json!("example"), json!("hub")),
         view(4712, "unrecognised", Value::Null, Value::Null),
     ]});
@@ -368,7 +373,7 @@ async fn the_staff_check_refuses_before_the_provider_is_asked(pool: PgPool) {
     let provider = provider(Vec::new()).await;
     let ops = ops(&pool, &provider);
 
-    for path in ["/ops/servers", "/ops/volumes"] {
+    for path in ["/ops/servers", "/ops/volumes", "/ops/programs"] {
         for (label, who, expected) in [
             ("unsigned", None, "401 not_staff"),
             ("a moderator", Some(&moderator), "403 missing_permission"),
@@ -579,6 +584,84 @@ async fn a_reboot_refused_before_the_provider_is_asked_logs_nothing(pool: PgPool
 }
 
 #[sqlx::test(migrations = false)]
+async fn with_actions_off_the_list_says_so_and_a_reboot_reaches_nobody(pool: PgPool) {
+    let _hub = hub(&pool).await;
+    let owner = owner(&pool).await;
+    let provider = provider(vec![declared_and_not()]).await;
+    let ops = ops_with(&pool, &provider, Actions::Off);
+
+    let (status, body) = reboot(&ops, &owner, "4711").await;
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::FORBIDDEN, &json!("actions_off"))
+    );
+    assert_eq!(provider.asked.load(Ordering::SeqCst), 0);
+    assert_eq!(reboots_logged(&pool).await, []);
+    let (status, _, body) = call(&ops, &owner, "GET", "/ops/servers").await;
+    assert_eq!(
+        (status, &body["actions"], &body["servers"][0]["id"]),
+        (StatusCode::OK, &json!(false), &json!(4711))
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_ninth_request_at_once_is_refused_and_a_slow_body_takes_no_place(pool: PgPool) {
+    let _hub = hub(&pool).await;
+    let owner = Arc::new(owner(&pool).await);
+    let gate = Arc::new(Semaphore::new(0));
+    let provider = gated(vec![declared_and_not()], Arc::clone(&gate)).await;
+    let ops = ops(&pool, &provider);
+    // Eight callers whose body never comes. The server's 100 says that the
+    // service waits for it.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(axum::serve(listener, ops.clone()).into_future());
+    let mut slow = Vec::new();
+    for _ in 0..8 {
+        let mut socket = TcpStream::connect(addr).await.unwrap();
+        let head = "GET /ops/servers HTTP/1.1\r\nhost: ops\r\ncontent-length: 9\r\nexpect: 100-continue\r\n\r\n";
+        socket.write_all(head.as_bytes()).await.unwrap();
+        let mut answer = [0; 12];
+        socket.read_exact(&mut answer).await.unwrap();
+        assert_eq!(&answer, b"HTTP/1.1 100");
+        slow.push(socket);
+    }
+    // Eight more, who wait for the provider.
+    let waiting: Vec<_> = (0..8)
+        .map(|_| {
+            let (ops, owner) = (ops.clone(), Arc::clone(&owner));
+            tokio::spawn(async move { call(&ops, &owner, "GET", "/ops/servers").await.0 })
+        })
+        .collect();
+    // Unsigned, so it gets 401 for as long as a place is free.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let refused = loop {
+        let answer = send(
+            &ops,
+            "GET",
+            "/ops/servers",
+            &[("origin", ADMIN)],
+            Vec::new(),
+        )
+        .await;
+        if answer.0 != StatusCode::UNAUTHORIZED {
+            break answer;
+        }
+        assert!(Instant::now() < deadline, "eight callers took no place");
+        tokio::task::yield_now().await;
+    };
+    assert_eq!(refused.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(refused.1["retry-after"], "1");
+    assert_eq!(refused.1["access-control-allow-origin"], ADMIN);
+    gate.add_permits(1);
+    for caller in waiting {
+        assert_eq!(caller.await.unwrap(), StatusCode::OK);
+    }
+    let (status, _, _) = send(&ops, "GET", "/ops/servers", &[], vec![0; 2000]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[sqlx::test(migrations = false)]
 async fn each_refusal_of_a_reboot_has_its_code_and_is_kept_with_its_entry(pool: PgPool) {
     let captured = Captured::default();
     let writer = captured.clone();
@@ -782,6 +865,57 @@ async fn a_client_that_asks_again_and_again_costs_one_read_a_minute(pool: PgPool
         2,
         "one list, one read"
     );
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_operator_reads_which_program_runs_in_which_version(pool: PgPool) {
+    let hub = hub(&pool).await;
+    let owner = owner(&pool).await;
+    let operator = member(&hub, &owner, "operator").await;
+    let provider = provider(Vec::new()).await;
+    let ops = ops(&pool, &provider);
+    for (name, version) in [
+        ("ws-worker", "20261201-aaaaaaaaaaaa"),
+        ("ws-api", "20261224-bbbbbbbbbbbb-modified"),
+    ] {
+        let program = Program {
+            name,
+            host: "example-hub-1".to_owned(),
+            version: Some(version),
+            started: time::OffsetDateTime::UNIX_EPOCH + time::Duration::days(20_000),
+        };
+        program.report(&pool).await.unwrap();
+    }
+    sqlx::query(
+        "UPDATE ws_core.programs SET last_seen = last_seen - interval '4 minutes' \
+         WHERE name = 'ws-worker'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, _, body) = call(&ops, &operator, "GET", "/ops/programs").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let programs = body["programs"].as_array().unwrap();
+    let seen: Vec<_> = programs
+        .iter()
+        .map(|p| (&p["name"], &p["version"], &p["silent"]))
+        .collect();
+    assert_eq!(
+        json!(seen),
+        json!([
+            ["ws-api", "20261224-bbbbbbbbbbbb-modified", false],
+            // Tests are not built by deploy/release.sh.
+            ["ws-ops", Value::Null, false],
+            ["ws-worker", "20261201-aaaaaaaaaaaa", true],
+        ])
+    );
+    assert_eq!(programs[0]["host"], "example-hub-1");
+    assert_eq!(programs[0]["started"], 1_728_000_000);
+    let since = |program: &Value| now() - program["last_seen"].as_u64().unwrap();
+    assert!(since(&programs[0]) < 60, "{body}");
+    assert!((240..300).contains(&since(&programs[2])), "{body}");
+    assert_eq!(provider.asked.load(Ordering::SeqCst), 0);
 }
 
 #[sqlx::test(migrations = false)]

@@ -1168,6 +1168,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     let questions = tokio::spawn(ask_about_waiting_pictures(state.clone()));
     let looks = tokio::spawn(look_at_websites(state.clone()));
     let closing = tokio::spawn(close_cost_months(state.clone()));
+    let reporting = tokio::spawn(ws_app::this_program("ws-api").keep_reporting(pool.clone()));
     let served = CancellationToken::new();
     let writing = tokio::spawn(write_views_until(state, served.clone()));
 
@@ -1198,6 +1199,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     questions.abort();
     looks.abort();
     closing.abort();
+    reporting.abort();
     let tasks = scans.iter().chain(&conversions).chain(&photos);
     tasks.for_each(tokio::task::JoinHandle::abort);
     if let Some(hosted) = hosted {

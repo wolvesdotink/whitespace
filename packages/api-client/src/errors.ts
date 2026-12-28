@@ -625,6 +625,7 @@ export type OpsProblemCode = (typeof opsProblemCodes)[number];
  * checked against it by a test.
  */
 export const opsActionProblemCodes = [
+  "actions_off",
   "server_not_found",
   "server_not_declared",
   "server_busy",

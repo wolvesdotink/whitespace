@@ -89,6 +89,8 @@
 //! - [`Event`], [`publish`] and [`Dispatcher`]: a transactional outbox.
 //!   Modules publish events in the same transaction as their domain change,
 //!   and the dispatcher delivers them to subscribed handlers.
+//! - [`Program`] and [`running_programs`]: which program runs on which host
+//!   in which version.
 //!
 //! # Module boundaries
 //!
@@ -185,6 +187,7 @@ pub mod payment_double;
 mod pictures;
 mod posts;
 mod problem;
+mod programs;
 mod project_members;
 mod push;
 mod reading;
@@ -271,6 +274,7 @@ pub use parts::{
 pub use pictures::{HeldPicture, PagePictures, shown_pictures};
 pub use posts::{ManifestReleased, PostCollected, PostDeleted, StoryEnded, StoryMentionChanged};
 pub use problem::{PROBLEM_JSON, Problem};
+pub use programs::{Program, SeenProgram, running_programs};
 pub use project_members::{ProjectFounder, ProjectFounding, ProjectMember, ProjectMembers};
 pub use push::{MessagePushes, PushError, PushKind, PushProvider, PushText, Wake, WakeFuture};
 pub use reading::{

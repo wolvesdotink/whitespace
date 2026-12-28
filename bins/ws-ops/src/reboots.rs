@@ -21,7 +21,8 @@ use ws_core::{
 };
 use ws_hetzner::{Error as ProviderError, Hetzner};
 
-use crate::lists::{OpsServer, ServerList, list};
+use crate::config::Actions;
+use crate::lists::{KeptServers, OpsServer, list};
 use crate::problems::{
     ActionCode, ReadCode, extension, failure, internal, retry_after, seconds_until,
 };
@@ -194,7 +195,7 @@ async fn log_reboot(
     responses(
         (status = 202, description = "The provider accepted a graceful reboot: an ACPI request that the server's operating system must act on. The action runs on; the list's status shows the server stopping and starting. Each accepted request writes an entry `server_reboot` to the staff log before the provider is asked. Asking again within five minutes of an accepted reboot answers the same action, asks the provider nothing and writes no entry. One operator's request is enough: no second operator confirms.", body = RebootAccepted),
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `operate_infrastructure` or was revoked before the log entry.", body = Problem, content_type = PROBLEM_JSON),
-        (status = 403, description = "`missing_permission`: the signer does not hold `operate_infrastructure`.", body = Problem, content_type = PROBLEM_JSON),
+        (status = 403, description = "`missing_permission`: the signer does not hold `operate_infrastructure`. `actions_off`: the service only shows the servers, as `actions` in the answer of `GET /ops/servers` says.", body = Problem, content_type = PROBLEM_JSON),
         (status = 404, description = "`server_not_found`: the list, or the provider, has no server with this id.", body = Problem, content_type = PROBLEM_JSON),
         (status = 409, description = "`server_not_declared`: the server carries no label `service`, so nobody declared it in `infra/`. `server_busy`: the provider takes no action on the server now, because one already runs or the server is protected or unavailable; `Retry-After` says when the service asks again.", body = Problem, content_type = PROBLEM_JSON),
         (status = 502, description = "The provider gave no list, or accepted no reboot, with the codes of `GET /ops/servers` and `token_read_only`: an owner must replace the token with one that may write. After a failure the provider answered late or unclearly to, it may still have accepted the reboot; the list's status shows it. `Retry-After` says when the service asks the provider again.", body = Problem, content_type = PROBLEM_JSON),
@@ -205,12 +206,15 @@ pub(crate) async fn reboot(
     id: Result<Path<String>, PathRejection>,
     staff: StaffRequest<require::OperateInfrastructure>,
 ) -> Result<Response, Response> {
+    if *extension::<Actions>(&state)? == Actions::Off {
+        return Err(ActionCode::ActionsOff.problem());
+    }
     let rebooter = extension::<Rebooter>(&state)?;
     let server = id
         .ok()
         .and_then(|Path(id)| id.parse::<NonZeroU64>().ok())
         .ok_or_else(|| ActionCode::ServerNotFound.problem())?;
-    let list = list::<ServerList>(&state).await?;
+    let list = list::<KeptServers>(&state).await?;
     let found = list
         .servers
         .iter()
@@ -338,7 +342,7 @@ pub(crate) async fn reboot_read(
         .ok()
         .and_then(|Path((server, action))| Some((parse(server)?, parse(action)?)))
         .ok_or_else(not_found)?;
-    let list = list::<ServerList>(&state).await?;
+    let list = list::<KeptServers>(&state).await?;
     if !list
         .servers
         .iter()

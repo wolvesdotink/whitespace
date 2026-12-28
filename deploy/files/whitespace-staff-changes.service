@@ -1,0 +1,11 @@
+[Unit]
+Description=Tells the operator of each change of staff
+After=postgresql.service network-online.target
+
+[Service]
+Type=oneshot
+User=postgres
+EnvironmentFile=/etc/whitespace/site.env
+StateDirectory=whitespace-staff-changes
+StateDirectoryMode=0700
+ExecStart=/opt/whitespace/staff-changes.sh

@@ -1,9 +1,11 @@
 // The Infrastructure section: the project's servers as the operations
 // service answers `GET /ops/servers`, the project's volumes as it answers
-// `GET /ops/volumes`, a reboot of a declared server through
+// `GET /ops/volumes`, the hub's programs and their versions as it answers
+// `GET /ops/programs`, a reboot of a declared server through
 // `POST /ops/servers/{id}/reboot`, and how it ended through
-// `GET /ops/servers/{id}/reboot/{action_id}`. The two lists are read apart:
-// a failure of one does not hide the other, and each failure says its
+// `GET /ops/servers/{id}/reboot/{action_id}`, if the service says that it
+// acts on servers. The lists are read apart:
+// a failure of one does not hide the others, and each failure says its
 // sentence in its own place. The answers live in the screen's state alone
 // and go with it; nothing reaches storage. Every string of the answer is
 // shown as text.
@@ -17,6 +19,12 @@ import { useIntl } from "react-intl";
 import { type Pressable, View } from "react-native";
 import { useDevice } from "../device/DeviceProvider";
 import { useText } from "../i18n";
+import {
+  type OpsProgram,
+  programLines,
+  programStatusWord,
+  versionsSentence,
+} from "../infra/programs";
 import {
   acceptedSaid,
   endRefusedSaid,
@@ -78,7 +86,7 @@ export default function Infrastructure() {
  * One read of each list when the section opens and one for each "Read
  * again", never on a timer. The button stays where it is and usable in
  * every state, so focus stays on it, and a press while a read is out does
- * nothing. The two reads are apart: a failure of one does not hide the other.
+ * nothing. The reads are apart: a failure of one does not hide the others.
  */
 function Lists({ ops }: { ops: StaffOpsClient }) {
   const t = useText();
@@ -86,6 +94,8 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
   const { announce, readMe } = useDevice();
   const [servers, setServers] = useState<Read<OpsServer>>(LOADING);
   const [volumes, setVolumes] = useState<Read<OpsVolume>>(LOADING);
+  const [programs, setPrograms] = useState<Read<OpsProgram & { readonly id: string }>>(LOADING);
+  const [actions, setActions] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const reading = useRef(false);
   const held = useRef(new Map<number, Held>());
@@ -93,7 +103,7 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
   useEffect(() => {
     const abort = new AbortController();
     const { signal } = abort;
-    /** Shows a list as soon as it is read, whatever the other one does. */
+    /** Shows a list as soon as it is read, whatever the others do. */
     const show = <T,>(read: Read<T>, set: (read: Read<T>) => void) => {
       if (!signal.aborted) set(read);
       return read;
@@ -101,15 +111,15 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
     reading.current = true;
     setServers(LOADING);
     setVolumes(LOADING);
+    setPrograms(LOADING);
     void Promise.all([
-      ops
-        .servers(signal)
-        .then((answer) =>
-          show(
-            answer.ok ? { kind: "ready", items: answer.data.servers } : refusedRead(answer.error),
-            setServers,
-          ),
-        ),
+      ops.servers(signal).then((answer) => {
+        if (answer.ok && !signal.aborted) setActions(answer.data.actions);
+        return show(
+          answer.ok ? { kind: "ready", items: answer.data.servers } : refusedRead(answer.error),
+          setServers,
+        );
+      }),
       ops
         .volumes(signal)
         .then((answer) =>
@@ -118,6 +128,20 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
             setVolumes,
           ),
         ),
+      ops.programs(signal).then((answer) =>
+        show(
+          answer.ok
+            ? {
+                kind: "ready",
+                items: answer.data.programs.map((program) => ({
+                  ...program,
+                  id: `${program.name} ${program.host}`,
+                })),
+              }
+            : refusedRead(answer.error),
+          setPrograms,
+        ),
+      ),
     ]).then((reads) => {
       if (signal.aborted) return;
       reading.current = false;
@@ -125,10 +149,9 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
         void readMe();
       }
       if (attempt === 0) return;
-      const [serversRead, volumesRead] = reads.map((read) => read.kind === "ready");
-      if (serversRead && volumesRead) announce("infra.read_again");
-      else if (serversRead) announce("infra.servers_read_again");
-      else if (volumesRead) announce("infra.volumes_read_again");
+      const ready = reads.filter((read) => read.kind === "ready").length;
+      if (ready === reads.length) announce("infra.read_again");
+      else if (ready > 0) announce("infra.part_read_again");
     });
     return () => abort.abort();
   }, [ops, attempt]);
@@ -143,6 +166,7 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
       <View style={{ alignItems: "flex-start" }}>
         <PillButton label={t("infra.read")} onPress={again} />
       </View>
+      {servers.kind === "ready" && !actions && <Text>{t("infra.reboot.actions_off")}</Text>}
       <List
         read={servers}
         empty="infra.empty"
@@ -151,7 +175,7 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
         status={(server) => statusWord(server.status)}
         lines={(server) => serverLines(intl, server)}
         end={(server) =>
-          rebootable(server) ? (
+          !actions ? null : rebootable(server) ? (
             <Reboot ops={ops} server={server} held={held.current} />
           ) : (
             <Text tone="muted">{t("infra.reboot.undeclared")}</Text>
@@ -170,6 +194,18 @@ function Lists({ ops }: { ops: StaffOpsClient }) {
         lines={(volume) =>
           volumeLines(intl, volume, servers.kind === "ready" ? servers.items : null)
         }
+      />
+      <Text variant="title" level={2}>
+        {t("infra.prog_title")}
+      </Text>
+      <Text>{t("infra.prog_intro")}</Text>
+      {programs.kind === "ready" && <Text>{t(versionsSentence(programs.items))}</Text>}
+      <List
+        read={programs}
+        name="program"
+        level={3}
+        status={programStatusWord}
+        lines={(program) => programLines(intl, program)}
       />
     </>
   );
@@ -194,7 +230,7 @@ function RefusalBlock({ refusal, at }: { refusal: InfraRefusal; at: number | nul
 }
 
 /** One list: that it is read, why it is not here, that it is empty, or its entries. */
-function List<T extends { readonly id: number; readonly name: string }>({
+function List<T extends { readonly id: number | string; readonly name: string }>({
   read,
   empty,
   name,
@@ -204,9 +240,10 @@ function List<T extends { readonly id: number; readonly name: string }>({
   end,
 }: {
   read: Read<T>;
-  empty: AdminMessageId;
+  /** What an empty list says; none for a list that never is. */
+  empty?: AdminMessageId;
   /** The test id of an entry; the list's is its plural. */
-  name: "server" | "volume";
+  name: "server" | "volume" | "program";
   level: 2 | 3;
   status: (item: T) => AdminMessageId;
   lines: (item: T) => readonly string[];
@@ -217,7 +254,7 @@ function List<T extends { readonly id: number; readonly name: string }>({
   const theme = useTheme();
   if (read.kind === "loading") return <Text>{t("loading")}</Text>;
   if (read.kind === "refused") return <RefusalBlock refusal={read.refusal} at={read.retryAt} />;
-  if (read.items.length === 0) return <Text>{t(empty)}</Text>;
+  if (read.items.length === 0 && empty !== undefined) return <Text>{t(empty)}</Text>;
   return (
     <Panel>
       <View role="list" testID={`${name}s`} style={{ gap: theme.space.lg }}>
