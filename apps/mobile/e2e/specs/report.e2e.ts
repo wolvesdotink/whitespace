@@ -191,6 +191,8 @@ test("a person reports the story on screen, comes back to it, and reads its remo
   const story = author.session.signStory(words, { language: "en", createdAt: systemClock() });
   expect(await publishStory({ client: author.client, story })).toEqual({ ok: true });
   await signedInAccount(page);
+  // With reduced motion a story waits, so none ends while the test goes on.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await openApp(page, `/account-stories/${author.account}`);
   const report = page.getByRole("button", {
     name: text("report.openStoryName", { name: isolated(profile.name) }),

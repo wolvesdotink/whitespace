@@ -377,9 +377,6 @@ fn case_read(case_id: [u8; 16]) -> StaffLogEntry {
 /// case, and a minute leaves room for a slow connection.
 const SAME_OPENING_SECS: i64 = 60;
 
-/// Nobody's staff id, since ids are random: leaving it out leaves out no one.
-const NOBODY: StaffId = StaffId::from_bytes([0; 16]);
-
 /// Commits a read of the case's content with an entry `case_read` for
 /// `caller`, unless the last such entry of the case is theirs, at most
 /// [`SAME_OPENING_SECS`] old and written since the decision. That entry has
@@ -393,7 +390,7 @@ async fn commit_read(
     let entry = case_read(case_id);
     let decided = StaffAction::CaseDecide;
     let last = log
-        .last_by_other(&mut tx, NOBODY, entry, decided, SAME_OPENING_SECS)
+        .last_by_anyone(&mut tx, entry, decided, SAME_OPENING_SECS)
         .await?;
     if last.is_none_or(|(staff, _)| staff != caller.staff()) {
         log.append(&mut tx, caller, entry).await?;

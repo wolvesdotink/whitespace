@@ -98,6 +98,11 @@ export function TextField({
   const surface = useSurface();
   const [focused, setFocused] = useState(false);
   const strong = focused || error !== undefined;
+  // The border grows by one point on focus and on an error. The margin shrinks
+  // by the same, and the limits of the height grow with both borders. So
+  // neither the text nor what stands around the field moves, also under the
+  // finger that takes the focus away.
+  const grown = strong ? theme.borderWidth.thin * 2 : 0;
   // Screen readers hear the label as the name, then the error and the hint.
   // On the web the input points at both with `aria-describedby`, because
   // react-native-web drops `accessibilityHint`. Native platforms read
@@ -144,20 +149,18 @@ export function TextField({
           ...theme.typeScale.body,
           fontFamily: theme.fontFamily,
           color: disabled ? surface.muted : surface.foreground,
-          minHeight: multiline ? theme.touch.min * 2 : theme.touch.min,
+          minHeight: (multiline ? theme.touch.min * 2 : theme.touch.min) + grown,
           ...(multiline && {
-            maxHeight: theme.typeScale.body.lineHeight * MOST_LINES + theme.space.md * 2,
+            maxHeight: theme.typeScale.body.lineHeight * MOST_LINES + theme.space.md * 2 + grown,
           }),
           ...(multiline && Platform.OS === "web" && { fieldSizing: "content" }),
           paddingHorizontal: theme.space.lg,
           paddingVertical: theme.space.md,
           borderRadius: theme.radius.thumbnail,
-          borderWidth: strong ? theme.borderWidth.thin * 2 : theme.borderWidth.thin,
+          borderWidth: theme.borderWidth.thin + grown / 2,
           borderColor: strong ? surface.foreground : surface.muted,
           textAlignVertical: multiline ? "top" : "center",
-          // The border grows by one point on focus and on an error. The
-          // margin shrinks by the same, so the text does not move.
-          margin: strong ? 0 : theme.borderWidth.thin,
+          margin: theme.borderWidth.thin - grown / 2,
         }}
       />
       {error !== undefined && (

@@ -1,5 +1,6 @@
 import { fireEvent, screen } from "@testing-library/react-native";
 import { useState } from "react";
+import { StyleSheet } from "react-native";
 import { Checkbox } from "../components/Checkbox";
 import { Notice } from "../components/Notice";
 import { Panel } from "../components/Panel";
@@ -52,6 +53,25 @@ describe("form controls in dark and rtl", () => {
     expect(input).toHaveProp("value", LONG_RTL_NAME);
     expect(findClippingRisks(screen.toJSON())).toEqual([]);
   });
+
+  it.each([false, true])(
+    "takes the same room with and without the focus, multiline %s",
+    async (multiline) => {
+      await renderWithTheme(<Field multiline={multiline} />, SETUP);
+      const input = screen.getByTestId("field");
+      const room = () => {
+        const { minHeight, maxHeight, borderWidth, margin } = StyleSheet.flatten(
+          input.props["style"],
+        );
+        const around = 2 * margin;
+        return [minHeight + around, maxHeight && maxHeight + around, borderWidth + margin];
+      };
+      const without = room();
+      await fireEvent(input, "focus");
+      expect(input).toHaveStyle({ borderColor: colors.onPanel });
+      expect(room()).toEqual(without);
+    },
+  );
 
   it("shows an error with an icon, a strong outline and an alert", async () => {
     await renderWithTheme(<Field error={LONG_NAME} multiline />, SETUP);

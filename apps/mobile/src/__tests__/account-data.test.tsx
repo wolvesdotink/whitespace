@@ -29,6 +29,10 @@ import {
   type TestDevice,
 } from "../testing/session";
 
+// Each test walks the whole app through many screens: under two seconds on
+// a quiet machine, and over Jest's limit of five beside other work.
+jest.setTimeout(20_000);
+
 let mockLanguageTags: string[] = ["en-US"];
 
 jest.mock("expo-localization", () => ({

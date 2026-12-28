@@ -134,6 +134,8 @@ test("a member sends a story into the project from its page, and reads that it w
     text(`storyWriter.project.${what}`, {
       ...{ project: isolated("Night Shift"), voice: "none", name: isolated("") },
     });
+  // With reduced motion a story waits, so none ends while the test goes on.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await openApp(page, `/project/${id}`);
   await page.getByRole("link", { name: text("storyWriter.title"), exact: true }).click();
   await expect(page.getByTestId("story-readers")).toHaveText(`${said("members")}${said("off")}`);

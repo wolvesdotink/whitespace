@@ -676,6 +676,19 @@ pub trait StaffLog: Send + Sync + 'static {
         within_secs: i64,
     ) -> LookupFuture<'a, Option<(StaffId, i64)>>;
 
+    /// As [`last_by_other`](Self::last_by_other), of any member.
+    fn last_by_anyone<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        entry: StaffLogEntry,
+        since: StaffAction,
+        within_secs: i64,
+    ) -> LookupFuture<'a, Option<(StaffId, i64)>> {
+        // Ids are random, so nobody has this one.
+        let nobody = StaffId::from_bytes([0; 16]);
+        self.last_by_other(conn, nobody, entry, since, within_secs)
+    }
+
     /// The members other than `staff` who hold `permission` and can sign,
     /// since neither they nor every key of theirs is revoked, in the order
     /// of their ids. Asked after [`append`](Self::append) in the same
