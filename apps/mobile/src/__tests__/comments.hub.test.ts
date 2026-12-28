@@ -5,19 +5,20 @@
 // own comments with its reason, and its text if a decision removed it. Run with `pnpm test:hub`.
 
 import type { FetchFunction } from "@whitespace/api-client";
-import { startHub, stopAllHubs } from "@whitespace/crypto/test-hub";
-import { type AccountApi, SessionController } from "../session/controller";
+import { startHub, stopAllHubs, type TestHub } from "@whitespace/crypto/test-hub";
+import { commentList } from "../comments/CommentsScreen";
+import { type AccountApi, type Outcome, SessionController } from "../session/controller";
+import { storesFor } from "../state/accountStores";
 import { nodeFetch } from "../testing/nodeFetch";
-import { publishText } from "../testing/publish";
+import { publishText, publishThrough } from "../testing/publish";
 import { environmentFor, newDevice } from "../testing/session";
 
 afterAll(async () => {
   await stopAllHubs();
 });
 
-/** A signed-in session against a hub whose reviewer gives `verdict`, and a comment it sent on its own post. */
-async function commented(verdict: "pass" | "rephrase", fetch: FetchFunction = nodeFetch) {
-  const hub = await startHub({ env: { WS_TEST_HUB_REVIEWER: verdict } });
+/** A new account on `hub`, signed in, and `start`, which opens the app on its device again. */
+async function signedUp(hub: TestHub, fetch: FetchFunction = nodeFetch) {
   const device = newDevice();
   const start = async () => {
     const controller = new SessionController(
@@ -30,7 +31,13 @@ async function commented(verdict: "pass" | "rephrase", fetch: FetchFunction = no
   await controller.create();
   const state = controller.getState();
   if (state.status !== "signed_in") throw new Error(state.status);
-  const api: AccountApi = state.api;
+  return { api: state.api, start };
+}
+
+/** A signed-in session against a hub whose reviewer gives `verdict`, and a comment it sent on its own post. */
+async function commented(verdict: "pass" | "rephrase", fetch: FetchFunction = nodeFetch) {
+  const hub = await startHub({ env: { WS_TEST_HUB_REVIEWER: verdict } });
+  const { api, start } = await signedUp(hub, fetch);
   const postId = await publishText(api, "A post to answer.");
   const signed = api.signComment(postId, "Answering myself.", "en");
   if (!signed.ok) throw new Error(signed.problem.kind);
@@ -205,4 +212,71 @@ it("replaces a comment the reviewer sent back, and the retry of a lost answer en
   // the store's send path) and answers with it.
   const retry = await api.sendComment(replacement.comment, comment.commentIdText);
   expect(retry).toMatchObject({ ok: true });
+});
+
+it("shows a member what was commented while the project was private once everybody reads it, and nobody else", async () => {
+  // Paid work opens projects, and with a provider the test moves the hub's days.
+  const env = {
+    WS_TEST_HUB_REVIEWER: "pass",
+    WS_TEST_HUB_PAID_WORK: "yes",
+    WS_TEST_HUB_PAYMENTS: "http://127.0.0.1",
+  };
+  const hub = await startHub({ env });
+  const [{ api: owner }, { api: member }, { api: stranger }] = await Promise.all([
+    signedUp(hub),
+    signedUp(hub),
+    signedUp(hub),
+  ]);
+  const done = <T>(outcome: Outcome<T>): T => {
+    if (!outcome.ok) throw new Error(outcome.problem.kind);
+    return outcome.value;
+  };
+  const draft = { name: "Night Shift", description: "", links: [], creationKey: "1".repeat(32) };
+  const { id: project } = done(await owner.projects.create(draft));
+  done(await owner.projects.invite(project, member.account, "contributor"));
+  const [invitation] = done(await member.projects.readReceivedInvitations(null)).items;
+  done(await member.projects.acceptInvitation(project, invitation?.id ?? ""));
+  const sent = await publishThrough(owner, {
+    text: "The rough cut.",
+    language: "en",
+    paidPartnership: false,
+    photos: [],
+    recording: null,
+    places: { organisation: null, project, onTimeline: true, membersOnly: true },
+    commentsFrom: "everyone",
+    topic: null,
+    organisation: null,
+  });
+  if (sent.kind !== "published") throw new Error(sent.kind);
+  const signed = member.signComment(sent.postId, "Among us.", "en");
+  if (!signed.ok) throw new Error(signed.problem.kind);
+  done(await member.sendComment(signed.comment));
+  const { signal } = new AbortController();
+  let tries = 0;
+  while (true) {
+    const page = done(await member.readComments(sent.postId, null, signal, true));
+    if (page?.comments.length === 1) break;
+    if (++tries > 100) throw new Error("the comment was not published");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  done(await owner.projects.announce(project));
+  const week = 7 * 24 * 3600 + 60;
+  const later = await nodeFetch(`${hub.url}/test-provider/later/${week}`, { method: "POST" });
+  expect(later.ok).toBe(true);
+
+  /** What the page of the post lists for `api`. */
+  const listed = async (api: AccountApi) => {
+    const list = commentList(
+      api,
+      (cursor, asMember) => api.readComments(sent.postId, cursor, signal, asMember),
+      { id: sent.postId, signal, isMember: (id) => storesFor(api).projects.includes(id) },
+    );
+    await list.refresh();
+    expect(list.getSnapshot().meta?.above?.post).toMatchObject({ id: sent.postId, project });
+    return list.getSnapshot().items;
+  };
+  expect(await listed(member)).toMatchObject([
+    { comment: { text: "Among us." }, forMembers: true },
+  ]);
+  expect(await listed(stranger)).toEqual([]);
 });
