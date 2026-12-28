@@ -1,8 +1,9 @@
-//! How the posts, comments, stories and media modules get records signed
-//! with the hub media key, without holding it.
+//! How the posts, comments, stories, media and collaborations modules get
+//! records signed with the hub media key, without holding it.
 
 use ws_crypto::VerifyingKey;
 use ws_protocol::comment::{CommentRecord, SignedCommentRecord};
+use ws_protocol::figures::{FiguresRecord, SignedFiguresRecord};
 use ws_protocol::post::{Publication, SignedPublication};
 use ws_protocol::{Derivation, KeyId, SignedDerivation, UnixTime};
 
@@ -83,4 +84,31 @@ pub trait DerivationSigner: Send + Sync + 'static {
     ///
     /// As for [`Derivation::sign`].
     fn sign_derivation(&self, record: &Derivation) -> Result<SignedDerivation, ws_protocol::Error>;
+}
+
+/// Signs figures records (section 11 of `docs/protocol/collaborations.md`)
+/// with the hub media key, for the collaborations module, and nothing else.
+///
+/// The binary that holds the key implements it and puts it into the app
+/// state with
+/// [`AppState::with_figures_signer`](crate::AppState::with_figures_signer).
+pub trait FiguresSigner: Send + Sync + 'static {
+    /// Checks that the key may sign at `at`, as
+    /// [`HubRecordSigner::check_signing`]. A caller asks for the time it signs
+    /// at, because the record may state an earlier one.
+    ///
+    /// # Errors
+    ///
+    /// The reason, for the log, if the key may not sign then.
+    fn check_signing(&self, at: UnixTime) -> Result<(), String>;
+
+    /// Signs a figures record.
+    ///
+    /// # Errors
+    ///
+    /// As for [`FiguresRecord::sign`].
+    fn sign_figures(
+        &self,
+        record: &FiguresRecord,
+    ) -> Result<SignedFiguresRecord, ws_protocol::Error>;
 }

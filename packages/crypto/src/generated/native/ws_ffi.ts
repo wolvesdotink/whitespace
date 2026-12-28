@@ -2632,6 +2632,65 @@ const FfiConverterTypeVerifiedComment = (() => {
 })();
 
 /**
+ * The likes and views of a part, as the hub signed them.
+ */
+export type VerifiedFigures = {
+    /**
+     * How many accounts liked it.
+     */
+    likes: bigint,
+    /**
+     * How often it was viewed.
+     */
+    views: bigint,
+    /**
+     * When the hub took both numbers, by its clock.
+     */
+    takenAt: bigint
+}
+
+/**
+ * Generated factory for {@link VerifiedFigures} record objects.
+ */
+export const VerifiedFigures = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<VerifiedFigures, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<VerifiedFigures>,
+    });
+})();
+
+const FfiConverterTypeVerifiedFigures = (() => {
+    type TypeName = VerifiedFigures;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                likes: FfiConverterUInt64.readFromCursor(c), 
+                views: FfiConverterUInt64.readFromCursor(c), 
+                takenAt: FfiConverterUInt64.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterUInt64.writeIntoCursor(value.likes, c);
+            FfiConverterUInt64.writeIntoCursor(value.views, c);
+            FfiConverterUInt64.writeIntoCursor(value.takenAt, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterUInt64.allocationSize(value.likes) +
+             FfiConverterUInt64.allocationSize(value.views) +
+             FfiConverterUInt64.allocationSize(value.takenAt);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * A post that passed every check of posts section 11, with what a viewer
  * shows.
  */
@@ -6707,6 +6766,37 @@ export class ViewerState extends UniffiAbstractObject {
     }
     
 /**
+ * Verifies the figures of `draft`, 33 bytes, the id of the draft that went
+ * live, of `account`, 16 bytes, the side that delivered the part. The hub
+ * signs them, so no root key is pinned for it.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an id of the wrong length,
+ * then the errors of collaborations section 11.1.
+ */
+    verifyFigures(record: Uint8Array, draft: Uint8Array, account: Uint8Array, systemTime: bigint): VerifiedFigures /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_figures(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(record, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(draft, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeVerifiedFigures.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Verifies the derivations the hub signed for the images of the post
  * `requested_post`, and returns the smaller versions they list (storage
  * section 9.4), those of one derivation in its order. A derivation that
@@ -7906,6 +7996,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_draft() !== 10076) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_draft");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_figures() !== 5396) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_figures");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_image_versions() !== 54744) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_image_versions");
     }
@@ -7975,6 +8068,7 @@ export default Object.freeze({
     FfiConverterTypeStoryWords,
     FfiConverterTypeTermsPart,
     FfiConverterTypeVerifiedComment,
+    FfiConverterTypeVerifiedFigures,
     FfiConverterTypeVerifiedPost,
     FfiConverterTypeVerifiedStory,
     FfiConverterTypeVerifiedStoryContent,

@@ -2,18 +2,21 @@
 //! signatures verify against the device keys the identity module holds, and
 //! the second one makes a project in the projects module. And what each of the
 //! two learns of the other in their notifications. And the figures that a
-//! sender attaches, from the social and the posts module, and the directory
+//! sender attaches and those of a part, from the social and the posts module,
+//! and the directory
 //! with the accounts, profiles and followers of the hub.
 
 use crate::common;
 
 use std::num::NonZeroU32;
+use std::pin::pin;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::devices::{Device, Setup, hex};
+use common::hub::{DIRECTORY_SEED, MEDIA_SEED};
 use common::images::png;
 use common::notifications::{self, a_minute_later};
 use common::recordings::video;
@@ -29,12 +32,17 @@ use sqlx::PgPool;
 use ws_collaborations::RequestRecords;
 use ws_core::CollaborationRequests;
 use ws_core::{AccountSuspension, ProfileField, ProfileWords, PublishedProfiles};
+use ws_directory::CertificateFile;
 use ws_identity::IdentityDirectory;
 use ws_identity::ManualClock;
 use ws_profiles::ProfileRecords;
-use ws_protocol::post::{AspectRatio, Block, ImageBlock, Post, TextBlock, VideoBlock};
+use ws_protocol::directory::{HubKeyRole, HubKeyState};
+use ws_protocol::figures::SignedFiguresRecord;
+use ws_protocol::post::{
+    AspectRatio, Block, DirectoryAnswers, ImageBlock, KeyStatus, Post, TextBlock, VideoBlock,
+};
 use ws_protocol::story::{Story, StoryContent, StoryWords, WordsPlace};
-use ws_protocol::terms::{Side, Terms, TermsSignature};
+use ws_protocol::terms::{PartKind, Side, Terms, TermsSignature};
 use ws_protocol::{ContentId, MediaType, UnixTime};
 use ws_stories::VideoStories;
 
@@ -87,10 +95,18 @@ async fn agreed(setup: &Setup, first: &Device, second: &Device, kinds: &[&str]) 
         "public_days": 90, "shares_figures": false, "title": "Harbour", "agreed": "",
         "parts": parts, "note": "",
     });
-    let written = told(setup, first, &format!("{path}/terms"), &words).await;
-    let signed = sign(setup, first, Side::First, &path, &written).await;
-    sign(setup, second, Side::Second, &path, &signed).await;
+    agree(setup, [first, second], &path, &words).await;
     path
+}
+
+/// The first of `sides` writes the version `words` of the terms, and both sign
+/// it.
+async fn agree(setup: &Setup, sides: [&Device; 2], path: &str, words: &Value) {
+    let mut terms = told(setup, sides[0], &format!("{path}/terms"), words).await;
+    for (device, side) in sides.into_iter().zip([Side::First, Side::Second]) {
+        terms = sign(setup, device, side, path, &terms).await;
+    }
+    assert_eq!(terms["holds"], words["number"]);
 }
 
 /// Everyone may ask `device` from now on.
@@ -105,6 +121,31 @@ async fn publish(setup: &Setup, device: &Device, post: &[u8]) -> Reply {
     let path = format!("/posts/{}", ContentId::of(post).to_text());
     let body = json!({ "post": URL_SAFE_NO_PAD.encode(post) }).to_string();
     setup.send(setup.signed(device, "PUT", &path, &body)).await
+}
+
+/// The second of `sides` submits a post with `text` for the part `part` of the
+/// request at `path`, the first approves it, and it goes live. Returns its id.
+async fn delivered(
+    setup: &Setup,
+    [other, author]: [&Device; 2],
+    path: &str,
+    (part, text): (u32, &str),
+) -> String {
+    let text = Block::Text(TextBlock::new(text).unwrap());
+    let post = Post::new(author.account, setup.now(), None, vec![text]).unwrap();
+    let post = post.sign(&author.key).unwrap().as_bytes().to_vec();
+    let draft = json!({ "number": 1, "part": part, "post": URL_SAFE_NO_PAD.encode(&post) });
+    told(setup, author, &format!("{path}/drafts"), &draft).await;
+    let id = ContentId::of(&post).to_text();
+    let early = format!("{path}/drafts/{id}/figures");
+    let early = setup.call(author, "POST", &early).await.json();
+    assert_eq!(early["code"], "draft_not_found");
+    let approve = format!("{path}/drafts/{id}/approval");
+    let approved = setup.call(other, "POST", &approve).await;
+    assert_eq!(approved.status, StatusCode::OK, "{:?}", approved.body);
+    let live = publish(setup, author, &post).await;
+    assert_eq!(live.status, StatusCode::CREATED, "{:?}", live.body);
+    id
 }
 
 /// The kinds of the notifications of `device` about the request `id`, newest
@@ -396,6 +437,309 @@ async fn a_request_carries_the_figures_its_sender_chose_as_they_were(pool: PgPoo
         .await
         .unwrap();
     assert_eq!(left, 1);
+}
+
+/// How many transactions wait for a lock.
+async fn waiting(pool: &PgPool) -> i64 {
+    let waiting = "SELECT count(*) FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    sqlx::query_scalar(waiting).fetch_one(pool).await.unwrap()
+}
+
+/// A collaboration on a hub with a clock, whose media key may sign for 80 days.
+struct Shared {
+    setup: Setup,
+    clock: Arc<ManualClock>,
+    start: u64,
+    /// The side that reads, and the one that delivers all parts.
+    sides: [Device; 2],
+    path: String,
+}
+
+impl Shared {
+    async fn start(pool: PgPool, kinds: &[&str]) -> Self {
+        let start = 2_000_000_000;
+        let certificate = |name: &str, seed, role, days| CertificateFile {
+            name: name.to_owned(),
+            bytes: hub::certificate(seed, role, start, start + days * DAY, HubKeyState::Active),
+        };
+        let settings = hub::settings(vec![
+            certificate("media.cert", &MEDIA_SEED, HubKeyRole::Media, 80),
+            certificate("directory.cert", &DIRECTORY_SEED, HubKeyRole::Directory, 90),
+        ]);
+        let clock = Arc::new(ManualClock::new(start));
+        let setup = Setup::start_manual(pool, clock.clone(), settings).await;
+        let setup = setup.unwrap_or_else(|err| panic!("{err}"));
+        let sides = [setup.device().await, setup.device().await];
+        let path = agreed(&setup, &sides[0], &sides[1], kinds).await;
+        Self {
+            setup,
+            clock,
+            start,
+            sides,
+            path,
+        }
+    }
+
+    async fn deliver(&self, part: u32, text: &str) -> String {
+        let [other, author] = &self.sides;
+        delivered(&self.setup, [other, author], &self.path, (part, text)).await
+    }
+
+    /// Both sides agree on the version `number`, which has the same parts.
+    async fn agree(&self, number: u32, shares: bool) {
+        let [first, second] = &self.sides;
+        let path = format!("{}/terms", self.path);
+        let bytes =
+            self.setup.call(first, "GET", &path).await.json()["versions"][0]["terms"].clone();
+        let terms = URL_SAFE_NO_PAD.decode(bytes.as_str().unwrap()).unwrap();
+        let terms = Terms::from_bytes(&terms).unwrap();
+        let parts = terms.fields().parts.iter().map(|part| {
+            let kind = match part.kind {
+                PartKind::Post => "post",
+                PartKind::Story => "story",
+            };
+            json!({ "kind": kind, "by": "second", "shows": part.shows, "last_day": part.last_day })
+        });
+        let words = json!({
+            "number": number, "owner": "second", "answer_days": 7, "change_rounds": 2,
+            "public_days": 90, "shares_figures": shares, "title": "Harbour", "agreed": "",
+            "parts": parts.collect::<Vec<_>>(), "note": "",
+        });
+        agree(&self.setup, [first, second], &self.path, &words).await;
+    }
+
+    /// `device` shares the figures of `post`: the code of the refusal, if any.
+    async fn share(&self, device: &Device, post: &str) -> Option<String> {
+        let path = format!("{}/drafts/{post}/figures", self.path);
+        let code = &self.setup.call(device, "POST", &path).await.json()["code"];
+        code.as_str().map(str::to_owned)
+    }
+
+    /// The worker looks for figures, `days` after the start.
+    async fn round(&self, days: u64) {
+        self.clock.set(self.start + days * DAY);
+        let round = ws_collaborations::take_figures(&self.setup.state);
+        round.await.unwrap();
+    }
+
+    /// When the hub takes the figures of the part `part`, and the likes, the
+    /// views and the day after the start in the record it signed, as the side
+    /// that did not deliver it reads both.
+    async fn figures(&self, part: usize) -> (Option<u64>, Option<(u64, u64, u64)>) {
+        let parts = format!("{}/parts", self.path);
+        let parts = self.setup.call(&self.sides[0], "GET", &parts).await.json();
+        let draft = &parts["parts"][part]["drafts"][0];
+        let day = |at: u64| (at - self.start) / DAY;
+        let record = draft["figures_record"].as_str().map(|record| {
+            let directory = DirectoryAnswers::from_hub_records()
+                .with_hub_media_key(self.setup.media_key.verifying_key(), KeyStatus::Active);
+            let post = ContentId::from_text(draft["id"].as_str().unwrap()).unwrap();
+            let of = (&post, &self.sides[1].account);
+            let record = URL_SAFE_NO_PAD.decode(record).unwrap();
+            let record = SignedFiguresRecord::from_bytes(&record).unwrap();
+            let record = record.verify(&directory, of, self.setup.now()).unwrap();
+            let record = record.contents();
+            (
+                record.likes(),
+                record.views(),
+                day(record.taken_at().as_secs()),
+            )
+        });
+        (draft["figures_due"].as_u64().map(day), record)
+    }
+
+    /// `device` views and likes `post`.
+    async fn like(&self, device: &Device, post: &str) {
+        self.like_one(device, ("posts", "post-likes"), post).await;
+    }
+
+    /// `device` views and likes `id`, one of the posts or of the stories.
+    async fn like_one(&self, device: &Device, (views, likes): (&str, &str), id: &str) {
+        let view = json!({"ids": [id]}).to_string();
+        let view = self
+            .setup
+            .signed(device, "POST", &format!("/{views}/views"), &view);
+        assert!(self.setup.send(view).await.status.is_success());
+        ws_api::write_views(&self.setup.state).await;
+        let like = format!("/social/{likes}/{id}");
+        let like = self.setup.call(device, "PUT", &like).await;
+        assert!(like.status.is_success(), "{:?}", like.body);
+    }
+
+    /// The author submits a story for the part `part` of the version `number`, the
+    /// other side approves it, and it runs. Returns the id of the story, which is
+    /// not that of the draft.
+    async fn run_story(&self, number: u32, part: u32, text: &str) -> String {
+        let [other, author] = &self.sides;
+        let now = self.setup.now().as_secs();
+        let story = |at| {
+            let text = StoryContent::Text(TextBlock::new(text).unwrap());
+            stories::signed(author, at, text)
+        };
+        let (draft, runs) = (story(now - 1), story(now));
+        let body =
+            json!({ "number": number, "part": part, "story": URL_SAFE_NO_PAD.encode(&draft) });
+        told(&self.setup, author, &format!("{}/drafts", self.path), &body).await;
+        let draft = stories::id(&draft);
+        let approve = format!("{}/drafts/{draft}/approval", self.path);
+        let approved = self.setup.call(other, "POST", &approve).await;
+        assert_eq!(approved.status, StatusCode::OK, "{:?}", approved.body);
+        let live = stories::put_with(&self.setup, author, &runs, json!({ "draft": draft })).await;
+        assert_eq!(live.status, StatusCode::CREATED, "{:?}", live.body);
+        stories::id(&runs)
+    }
+
+    /// The worker removes the stories that ended by `days` after the start.
+    async fn end_stories(&self, days: u64) -> u64 {
+        self.clock.set(self.start + days * DAY);
+        let removed = ws_stories::remove_ended_now(&self.setup.state).await;
+        removed.unwrap()
+    }
+
+    /// A moderator withholds `post`, or puts it back.
+    async fn withhold(&self, post: &str, withheld: bool) {
+        let post = ContentId::from_text(post).unwrap();
+        sqlx::query("UPDATE posts.posts SET withheld_by = $2 WHERE post_id = $1")
+            .bind(&post.to_bytes()[..])
+            .bind(withheld.then_some(&[7u8; 16][..]))
+            .execute(self.setup.state.pool())
+            .await
+            .unwrap();
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_side_shares_the_figures_of_its_part_once(pool: PgPool) {
+    let shared = Shared::start(pool, &["post"; 3]).await;
+    let [other, author] = &shared.sides;
+    let post = shared.deliver(0, "Moss.").await;
+    let deleted = shared.deliver(1, "Fern.").await;
+    let withheld = shared.deliver(2, "Bark.").await;
+    shared.like(other, &post).await;
+    let refused = |code: &str| Some(code.to_owned());
+    assert_eq!(shared.share(other, &post).await, refused("draft_not_found"));
+    assert_eq!(shared.figures(0).await, (None, None));
+    assert_eq!(shared.share(author, &post).await, None);
+    assert_eq!(shared.figures(0).await, (None, Some((1, 1, 0))));
+    // Later numbers reach nobody.
+    let late = shared.setup.device().await;
+    shared.like(&late, &post).await;
+    assert_eq!(shared.share(author, &post).await, None);
+
+    shared.withhold(&withheld, true).await;
+    for post in [&post, &deleted] {
+        let path = format!("/posts/{post}");
+        let gone = shared.setup.call(author, "DELETE", &path).await;
+        assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    }
+    for post in [&deleted, &withheld] {
+        assert_eq!(shared.share(author, post).await, refused("post_not_found"));
+    }
+    // Terms that share the figures come too late for this part.
+    shared.agree(2, true).await;
+    shared.round(7).await;
+    assert_eq!(shared.figures(0).await, (None, Some((1, 1, 0))));
+    // While the hub's key may not sign, both read their parts without the record.
+    shared.clock.set(shared.start + 80 * DAY);
+    let parts = format!("{}/parts", shared.path);
+    let parts = shared.setup.call(other, "GET", &parts).await.json();
+    let part = &parts["parts"][0]["drafts"][0];
+    assert_eq!(part["figures_at"], shared.start);
+    assert_eq!(part["figures_record"], Value::Null);
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_hub_takes_the_figures_that_the_terms_share_after_a_week(pool: PgPool) {
+    let shared = Shared::start(pool.clone(), &["post"; 4]).await;
+    let [other, author] = &shared.sides;
+    let mut posts = Vec::new();
+    for (part, text) in (0..).zip(["Moss.", "Fern.", "Bark.", "Root."]) {
+        posts.push(shared.deliver(part, text).await);
+    }
+    for post in &posts[1..3] {
+        shared.withhold(post, true).await;
+    }
+    shared.agree(2, true).await;
+    shared.like(other, &posts[0]).await;
+    // Its author does not choose the day.
+    let refused = shared.share(author, &posts[0]).await;
+    assert_eq!(refused.as_deref(), Some("figures_agreed"));
+    shared.round(6).await;
+    assert_eq!(shared.figures(0).await, (Some(7), None));
+    // The sides agree otherwise, and once more.
+    shared.agree(3, false).await;
+    shared.round(7).await;
+    assert_eq!(shared.figures(0).await, (None, None));
+    shared.agree(4, true).await;
+    // The author of the fourth part came first by a moment.
+    let mut tx = pool.begin().await.unwrap();
+    let lock = "SELECT 1 FROM collaborations.requests FOR UPDATE";
+    sqlx::query(lock).execute(&mut *tx).await.unwrap();
+    let mut round = pin!(shared.round(8));
+    loop {
+        tokio::select! {
+            () = &mut round => panic!("the round waited for nobody"),
+            waiters = waiting(&pool) => if waiters > 0 { break },
+        }
+    }
+    let post = ContentId::from_text(&posts[3]).unwrap();
+    let share = "UPDATE collaborations.drafts SET figures_due = NULL, figures_at = live_at,
+                 likes = 5, views = 6 WHERE content_id = $1";
+    let share = sqlx::query(share).bind(post.to_bytes().to_vec());
+    share.execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    round.await;
+    assert_eq!(shared.figures(0).await, (None, Some((1, 1, 8))));
+    assert_eq!(shared.figures(3).await, (None, Some((5, 6, 0))));
+
+    // A moderator puts one post back, and the other never.
+    assert_eq!(shared.figures(1).await, (Some(9), None));
+    shared.withhold(&posts[1], false).await;
+    for days in 9..60 {
+        shared.round(days).await;
+    }
+    assert_eq!(shared.figures(1).await, (None, Some((0, 0, 9))));
+    assert_eq!(shared.figures(2).await, (None, None));
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_hub_takes_the_figures_of_a_story_when_it_ends(pool: PgPool) {
+    let shared = Shared::start(pool.clone(), &["story"; 4]).await;
+    let [other, author] = &shared.sides;
+    let of_stories = ("stories", "story-likes");
+    // The terms do not share these, and share them too late.
+    let early = shared.run_story(1, 0, "Moss.").await;
+    shared.like_one(other, of_stories, &early).await;
+    assert_eq!(shared.figures(0).await, (None, None));
+    assert_eq!(shared.end_stories(1).await, 1);
+    shared.agree(2, true).await;
+    assert_eq!(shared.figures(0).await, (None, None));
+
+    let story = shared.run_story(2, 1, "Fern.").await;
+    let withheld = shared.run_story(2, 2, "Bark.").await;
+    let deleted = shared.run_story(2, 3, "Root.").await;
+    for story in [&story, &withheld, &deleted] {
+        shared.like_one(other, of_stories, story).await;
+    }
+    let withheld = ContentId::from_text(&withheld).unwrap();
+    sqlx::query("UPDATE stories.stories SET withheld_by = $2 WHERE story_id = $1")
+        .bind(&withheld.to_bytes()[..])
+        .bind(&[7u8; 16][..])
+        .execute(&pool)
+        .await
+        .unwrap();
+    let path = format!("/stories/{deleted}");
+    let gone = shared.setup.call(author, "DELETE", &path).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    // The task for posts leaves it alone.
+    shared.round(2).await;
+    assert_eq!(shared.figures(1).await, (Some(2), None));
+    assert_eq!(shared.end_stories(2).await, 3);
+    assert_eq!(shared.figures(1).await, (None, Some((1, 1, 2))));
+    for part in [0, 2, 3] {
+        assert_eq!(shared.figures(part).await, (None, None), "part {part}");
+    }
 }
 
 #[sqlx::test(migrations = false)]

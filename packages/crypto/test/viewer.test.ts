@@ -229,6 +229,27 @@ test("a draft of a collaboration verifies without a record of the hub", () => {
   }
 });
 
+test("the figures of a part verify with a key of the hub, for one post of one account", () => {
+  const state = ready();
+  const { postId } = f.active;
+  expect(state.verifyFigures(f.figuresRecord, postId, f.account)).toEqual({
+    likes: 12,
+    views: 340,
+    takenAt: f.now - 60,
+  });
+  for (const [post, account, code] of [
+    [f.image.postId, f.account, "publication_mismatch"],
+    [postId, new Uint8Array(16), "publication_mismatch"],
+    [postId.slice(1), f.account, "invalid_input"],
+  ] as const) {
+    expect(codeOf(() => state.verifyFigures(f.figuresRecord, post, account))).toBe(code);
+  }
+  const unknown = crypto.createViewerState(f.hubRootKey, () => f.now);
+  expect(codeOf(() => unknown.verifyFigures(f.figuresRecord, postId, f.account))).toBe(
+    "wrong_signer",
+  );
+});
+
 test("the clock floor never goes back", () => {
   let time: UnixSeconds = f.now;
   const state = ready(() => time);

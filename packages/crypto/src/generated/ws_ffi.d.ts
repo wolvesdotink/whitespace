@@ -892,6 +892,27 @@ export class VerifiedComment {
 }
 
 /**
+ * The verified likes and views of a part, each checked by [`number`].
+ */
+export class VerifiedFigures {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * How many accounts liked it.
+     */
+    readonly likes: number;
+    /**
+     * When the hub took both numbers, by its clock.
+     */
+    readonly takenAt: number;
+    /**
+     * How often it was viewed.
+     */
+    readonly views: number;
+}
+
+/**
  * A verified post, with its times checked by [`number`].
  */
 export class VerifiedPost {
@@ -1155,6 +1176,10 @@ export class ViewerState {
      */
     verifyDraft(post: Uint8Array | number[], manifest: Uint8Array | number[] | null | undefined, manifest_received_at: number | null | undefined, standings: Uint8Array[], requested_post: Uint8Array | number[], account: Uint8Array | number[], received_at: number, system_time: number): VerifiedPost;
     /**
+     * Verifies the likes and views of a part of a collaboration.
+     */
+    verifyFigures(record: Uint8Array | number[], draft: Uint8Array | number[], account: Uint8Array | number[], system_time: number): VerifiedFigures;
+    /**
      * Verifies the derivations of the images of a post.
      */
     verifyImageVersions(record: Uint8Array | number[], post: Uint8Array | number[], manifest: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], derivations: Uint8Array[], system_time: number): ImageVersion[];
@@ -1302,6 +1327,7 @@ export interface InitOutput {
     readonly __wbg_storydraft_free: (a: number, b: number) => void;
     readonly __wbg_termspart_free: (a: number, b: number) => void;
     readonly __wbg_verifiedcomment_free: (a: number, b: number) => void;
+    readonly __wbg_verifiedfigures_free: (a: number, b: number) => void;
     readonly __wbg_verifiedpost_free: (a: number, b: number) => void;
     readonly __wbg_verifiedstory_free: (a: number, b: number) => void;
     readonly __wbg_verifiedtermssignature_free: (a: number, b: number) => void;
@@ -1480,6 +1506,9 @@ export interface InitOutput {
     readonly verifiedcomment_receivedAt: (a: number) => [number, number];
     readonly verifiedcomment_signerKeyId: (a: number) => [number, number];
     readonly verifiedcomment_text: (a: number) => [number, number];
+    readonly verifiedfigures_likes: (a: number) => number;
+    readonly verifiedfigures_takenAt: (a: number) => number;
+    readonly verifiedfigures_views: (a: number) => number;
     readonly verifiedpost_account: (a: number) => [number, number];
     readonly verifiedpost_accountText: (a: number) => [number, number];
     readonly verifiedpost_blocks: (a: number) => [number, number];
@@ -1536,6 +1565,7 @@ export interface InitOutput {
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly viewerstate_verifyDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number, number];
     readonly viewerstate_verifyDraft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => [number, number, number];
+    readonly viewerstate_verifyFigures: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly viewerstate_verifyImageVersions: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
     readonly viewerstate_verifyOwnComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];

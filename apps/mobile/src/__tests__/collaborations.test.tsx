@@ -266,12 +266,12 @@ it.each([
         const { pathname } = new URL(String(url));
         if (pathname === "/collaborations/requests")
           sent.push(await new Response(init?.body).json());
-        if (/requests$|approval$|changes$|^.posts/.test(pathname)) {
+        if (/requests$|approval$|changes$|figures$|^.posts/.test(pathname)) {
           const { status, body } = pathname.startsWith("/posts")
             ? problem(409, "page_not_public")
-            : sent.length < 2 || !pathname.endsWith("requests")
-              ? problem(422, "not_reachable")
-              : problem(404, "post_not_found");
+            : pathname.includes("/3/") || (sent.length > 1 && pathname.endsWith("requests"))
+              ? problem(404, "post_not_found")
+              : problem(422, "not_reachable");
           return new Response(JSON.stringify(body), {
             status,
             headers: { "Content-Type": "application/problem+json" },
@@ -283,6 +283,7 @@ it.each([
       },
     }),
     {
+      verifyFigures: () => null,
       readTerms: async (id, organisation) => {
         asked.push(`terms of ${id} for ${organisation}`);
         return refused({ kind: "unreachable" });
@@ -344,6 +345,11 @@ it.each([
   const unreachable = { problem: { code: "draft_not_reachable" } };
   expect(await api.approveDraft("1", "2")).toMatchObject(unreachable);
   expect(await api.askForChanges("1", "2", "Darker.")).toMatchObject(unreachable);
+  for (const [draft, code] of [
+    ["2", "figures_not_reachable"],
+    ["3", "part_post_gone"],
+  ] as const)
+    expect(await api.shareFigures("1", draft)).toMatchObject({ problem: { code } });
   // The post itself names the organisation it is by.
   const post = { id: "2", kind: "text", author: MIRA, parts: [], language: null } as const;
   const signature = { paidPartnership: false, publishedAt: 1, envelope: "signed" } as const;
@@ -379,6 +385,8 @@ it.each([
     `2 for ${by}`,
     at("POST /collaborations/requests/1/drafts/2/approval"),
     at("POST /collaborations/requests/1/drafts/2/changes"),
+    at("POST /collaborations/requests/1/drafts/2/figures"),
+    at("POST /collaborations/requests/1/drafts/3/figures"),
     "PUT /posts/2",
     ...[1, 2].flatMap(() => [`a story for ${by}`, at("GET /collaborations/requests/1/parts")]),
   ]);

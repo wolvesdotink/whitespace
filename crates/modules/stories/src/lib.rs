@@ -297,7 +297,7 @@ pub async fn remove_ended_now(state: &AppState) -> Result<u64, String> {
     let cases = state
         .content_cases()
         .ok_or("the app cannot tell which stories a case needs")?;
-    store::remove_ended(state.pool(), directory, cases)
+    store::remove_ended(state, directory, cases)
         .await
         .map_err(|failure| error::loggable(&failure))
 }

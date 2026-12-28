@@ -72,18 +72,21 @@ pub(crate) async fn add(pool: &PgPool, views: BTreeMap<ContentId, i64>) -> Resul
 }
 
 /// The views of those of `post_ids` that are posts of `author` and that they
-/// did not delete.
+/// did not delete. `withheld` says whether those that a moderator withholds are
+/// among them.
 pub(crate) async fn of(
     conn: &mut PgConnection,
     author: &AccountId,
     post_ids: &[ContentId],
+    withheld: bool,
 ) -> Result<Vec<(ContentId, u64)>, Failure> {
     let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
         "SELECT v.post_id, v.views FROM posts.views v JOIN posts.posts p USING (post_id)
-         WHERE v.post_id = ANY($1) AND p.account = $2",
+         WHERE v.post_id = ANY($1) AND p.account = $2 AND ($3 OR p.withheld_by IS NULL)",
     )
     .bind(db_ids(post_ids))
     .bind(&author.as_bytes()[..])
+    .bind(withheld)
     .fetch_all(&mut *conn)
     .await?;
     let count = |(id, views): (Vec<u8>, i64)| {

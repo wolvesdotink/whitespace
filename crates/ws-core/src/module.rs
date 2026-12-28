@@ -22,7 +22,7 @@ use crate::pictures::PagePictures;
 use crate::project_members::ProjectFounding;
 use crate::push::{MessagePushes, PushKind, PushProvider};
 use crate::reading::ReadingAccess;
-use crate::record_signer::{DerivationSigner, HubRecordSigner};
+use crate::record_signer::{DerivationSigner, FiguresSigner, HubRecordSigner};
 use crate::records::{
     AccountStanding, AccountSuspension, BlockCheck, ConnectedNodes, ContentCases, Conversations,
     FollowGraph, HubDirectory, KeyDirectory, KeyRecords, ManifestRecords, ManifestUsers,
@@ -72,6 +72,7 @@ pub struct AppState {
     export_signer: Option<Arc<dyn ExportHeaderSigner>>,
     record_signer: Option<Arc<dyn HubRecordSigner>>,
     derivation_signer: Option<Arc<dyn DerivationSigner>>,
+    figures_signer: Option<Arc<dyn FiguresSigner>>,
     message_tagger: Option<Arc<dyn MessageTagger>>,
     message_checker: Option<Arc<dyn MessageChecker>>,
     conversations: Option<Arc<dyn Conversations>>,
@@ -128,6 +129,7 @@ impl AppState {
             export_signer: None,
             record_signer: None,
             derivation_signer: None,
+            figures_signer: None,
             message_tagger: None,
             message_checker: None,
             conversations: None,
@@ -303,6 +305,13 @@ impl AppState {
     /// key. Without one, the media module attaches no derivation.
     pub fn with_derivation_signer(mut self, signer: impl DerivationSigner) -> Self {
         self.derivation_signer = Some(Arc::new(signer));
+        self
+    }
+
+    /// Sets the signer of figures records, which holds the hub media key.
+    /// Without one, a route that would sign answers 500.
+    pub fn with_figures_signer(mut self, signer: impl FiguresSigner) -> Self {
+        self.figures_signer = Some(Arc::new(signer));
         self
     }
 
@@ -572,6 +581,11 @@ impl AppState {
     /// The signer of derivation records, if one is set.
     pub fn derivation_signer(&self) -> Option<&dyn DerivationSigner> {
         self.derivation_signer.as_deref()
+    }
+
+    /// The signer of figures records, if one is set.
+    pub fn figures_signer(&self) -> Option<&dyn FiguresSigner> {
+        self.figures_signer.as_deref()
     }
 
     /// The tagger of encrypted messages, if one is set.

@@ -464,6 +464,7 @@ pub fn state(
             IdentityDirectory::new(),
         )))
         .with_derivation_signer(media_key.clone())
+        .with_figures_signer(media_key.clone())
         .with_record_signer(media_key)
         .with_message_checker(franking_keys.clone())
         .with_message_tagger(franking_keys)

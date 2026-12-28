@@ -127,7 +127,7 @@ pub use root::RootKey;
 pub use session::{Session, StoryDraft, story_words_fault};
 pub use staff::StaffKey;
 pub use terms::{CollaborationTerms, TermsPart, VerifiedTermsSignature, read_terms};
-pub use viewer::ViewerState;
+pub use viewer::{VerifiedFigures, ViewerState};
 
 use sha2::{Digest, Sha256};
 use ws_crypto::VerifyingKey;

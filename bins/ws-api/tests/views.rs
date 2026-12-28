@@ -193,7 +193,14 @@ async fn the_number_is_in_the_export_and_goes_with_what_it_counts(pool: PgPool) 
     let (post, story) = (post(&setup, &quill).await, story(&setup, &quill).await);
     see(&setup, &moss, "posts", &[&post]).await;
     see(&setup, &moss, "stories", &[&story]).await;
-    ws_api::write_views(&setup.state).await;
+    // A post that a moderator withholds keeps its number for its author.
+    let withhold = "UPDATE posts.posts SET withheld_by = $1";
+    let withheld = sqlx::query(withhold).bind(&[1_u8; 16][..]);
+    withheld.execute(&pool).await.unwrap();
+    assert_eq!(
+        views(&setup, &quill, "posts", &[&post]).await,
+        [(post.clone(), 1)]
+    );
     let bundle = String::from_utf8(setup.export(&quill).await.1.unwrap()).unwrap();
     let records = bundle
         .lines()
@@ -203,6 +210,8 @@ async fn the_number_is_in_the_export_and_goes_with_what_it_counts(pool: PgPool) 
         .map(|record| record["data"]["views"].clone())
         .collect();
     assert_eq!(counted, [1, 1]);
+    let lifted = sqlx::query(withhold).bind(None::<&[u8]>);
+    lifted.execute(&pool).await.unwrap();
 
     let tablet = setup.second_device(&moss).await;
     for (of, id) in [("posts", post), ("stories", story)] {

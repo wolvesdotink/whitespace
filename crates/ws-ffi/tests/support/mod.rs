@@ -16,6 +16,7 @@ use ws_protocol::directory::{
     HubKeyCertificate, HubKeyRole, HubKeyState, KeyStanding, ProviderEntry, Revocation,
     RootKeyStatement, SignedKeyStanding,
 };
+use ws_protocol::figures::FiguresRecord;
 use ws_protocol::identity::{
     DeviceCertificate, DeviceRevocation, SignedDeviceCertificate, SignedDeviceRevocation,
     SignedReceivingKey,
@@ -154,6 +155,8 @@ pub struct Fixture {
     /// device key in good standing.
     pub terms: Vec<u8>,
     pub terms_signature: Vec<u8>,
+    /// The likes and views of `active`, signed by the hub media key.
+    pub figures_record: Vec<u8>,
     /// As `image_story`, with a manifest that expires at `NOW` plus 600
     /// seconds. Not in the JSON.
     pub short_story: PublishedStory,
@@ -664,6 +667,13 @@ impl Fixture {
             &k.device,
         );
 
+        let figures = FiguresRecord::new(active.post_id, k.account, (12, 340), at(NOW, -60));
+        let figures_record = envelope(
+            StructureType::FiguresRecord,
+            &figures.to_payload_bytes().unwrap(),
+            &k.media,
+        );
+
         let hub_root_key = k.hub_root.verifying_key().as_bytes().to_vec();
         let receiving_key = session(&hub_root_key, k.account, DEVICE)
             .receiving_key(NOW)
@@ -697,6 +707,7 @@ impl Fixture {
             image_story,
             terms: terms.as_bytes().to_vec(),
             terms_signature,
+            figures_record,
             short_story,
         }
     }
@@ -730,6 +741,7 @@ impl Fixture {
             },
             "terms": hex(&self.terms),
             "terms_signature": hex(&self.terms_signature),
+            "figures_record": hex(&self.figures_record),
             "provider": provider_json(),
             "boundary": boundary.to_json(),
         })

@@ -2,7 +2,13 @@
 // (crates/modules/collaborations/README.md).
 
 import type { ApiClient, components } from "@whitespace/api-client";
-import type { TermsRead, TermsSide, TermsVersion, VerifiedStory } from "@whitespace/crypto";
+import type {
+  TermsRead,
+  TermsSide,
+  TermsVersion,
+  VerifiedFigures,
+  VerifiedStory,
+} from "@whitespace/crypto";
 import { isPageId } from "../members/api";
 import type { Outcome, Post, StoryContent } from "../session/controller";
 import { type Problem, problemOf } from "../session/problems";
@@ -103,14 +109,27 @@ export interface CollaborationsApi {
    * or a story that shows the same. Doing it twice is safe.
    */
   publishDraft(request: string, draft: ApprovedDraft): Promise<Outcome<null>>;
+  /**
+   * Shows the other side the likes and views of an own part that is public, as
+   * the hub counts them now. Nothing takes that back. Doing it twice is safe.
+   */
+  shareFigures(request: string, draft: string): Promise<Outcome<null>>;
   /** Accepts or declines a received request. Doing the same twice is safe. */
   answerRequest(id: string, answer: "accept" | "decline"): Promise<Outcome<null>>;
   /** Takes back a sent request. Doing it twice is safe. */
   takeBackRequest(id: string): Promise<Outcome<null>>;
 }
 
+/** The figures of a part as the hub signed them, in base64url. The ids are in hex. */
+export type FiguresToVerify = Readonly<Record<"draft" | "author" | "record", string>>;
+
 /** What the account does for itself. */
 export interface OwnCollaborationsApi extends CollaborationsApi {
+  /**
+   * The numbers in a record of the draft that `author` delivered, or `null` if
+   * this device cannot verify it. The terms, read before, bring the hub's keys.
+   */
+  verifyFigures(figures: FiguresToVerify): VerifiedFigures | null;
   /** The messages about a request, for somebody who belongs to them on either side, or would without hiding the membership. */
   readThread(request: string): Promise<Outcome<CollaborationThread>>;
   /** What it does for `organisation` (hex), or with `null` for itself. */
@@ -127,6 +146,7 @@ export interface OwnCollaborationsApi extends CollaborationsApi {
 
 /** Reads and signs with the keys the session holds. */
 type Held = {
+  verifyFigures(figures: FiguresToVerify): VerifiedFigures | null;
   readDraft(draft: DraftToRead, organisation: string | null): Promise<Outcome<DraftRead>>;
   /** Signs and publishes a story that shows the same as the approved draft `story`. */
   publishStory(story: VerifiedStory, organisation: string | null): Promise<Outcome<null>>;
@@ -153,6 +173,7 @@ const instead = (sent: Outcome<null>, code: string, problem: Problem): Outcome<n
     : sent;
 // The hub answers `not_reachable` also of terms that nobody can sign.
 const draftUnreachable = { kind: "collaboration", code: "draft_not_reachable" } as const;
+const figuresUnreachable = { kind: "collaboration", code: "figures_not_reachable" } as const;
 const mentionRefused = {
   ok: false,
   problem: { kind: "collaboration", code: "story_mention_refused" },
@@ -162,6 +183,7 @@ export function collaborationsApi(hub: ApiClient, held: Held): OwnCollaborations
   const own = sideApi(hub, held, null);
   return {
     ...own,
+    verifyFigures: held.verifyFigures,
     readThread: async (id) => {
       const gone = { kind: "collaboration", code: "not_in_thread" } as const;
       if (!isPageId(id)) return { ok: false, problem: gone };
@@ -296,6 +318,14 @@ function sideApi(hub: ApiClient, held: Held, organisation: string | null): Colla
       const drafts = parts.ok ? parts.value.parts.flatMap((part) => part.drafts) : [];
       const isLive = drafts.some(({ id, live_at }) => id === draft.id && live_at != null);
       return isLive ? { ok: true, value: null } : sent;
+    },
+    shareFigures: async (id, draft) => {
+      const path = { id, draft };
+      const sent = done(
+        await hub.post("/collaborations/requests/{id}/drafts/{draft}/figures", { path, query }),
+      );
+      const gone = { kind: "collaboration", code: "part_post_gone" } as const;
+      return instead(instead(sent, "not_reachable", figuresUnreachable), "post_not_found", gone);
     },
     answerRequest: async (id, answer) =>
       done(await hub.post(`/collaborations/requests/{id}/${answer}`, { path: { id }, query })),

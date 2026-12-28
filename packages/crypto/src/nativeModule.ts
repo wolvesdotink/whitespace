@@ -609,6 +609,18 @@ class ViewerState extends Owned implements wasm.ViewerState {
     return owned({ signedAt: Number(signedAt), forItself });
   }
 
+  verifyFigures(
+    ...given: Given<Parameters<wasm.ViewerState["verifyFigures"]>>
+  ): wasm.VerifiedFigures {
+    const [record, draft, account, at] = given;
+    const figures = run(() => this.#state.verifyFigures(record, draft, account, BigInt(at)));
+    return owned({
+      likes: Number(figures.likes),
+      views: Number(figures.views),
+      takenAt: Number(figures.takenAt),
+    });
+  }
+
   verifyStory(...given: Given<Parameters<wasm.ViewerState["verifyStory"]>>): wasm.VerifiedStory {
     const [record, envelope, manifest, standings, account, mention, at] = given;
     const media = manifest ?? undefined;

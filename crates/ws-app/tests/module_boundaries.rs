@@ -86,9 +86,10 @@ fn check(metadata: &Value) -> (Vec<String>, Vec<String>) {
 /// The accessors of `AppState` that lead to a signer with the hub media key
 /// or to the franking keys, each with the modules allowed to name it: those
 /// that sign its records, tag its messages or check a reported one.
-const SIGNERS: [(&str, &[&str]); 4] = [
+const SIGNERS: [(&str, &[&str]); 5] = [
     ("record_signer", &["ws-comments", "ws-posts", "ws-stories"]),
     ("derivation_signer", &["ws-media"]),
+    ("figures_signer", &["ws-collaborations"]),
     ("message_tagger", &["ws-messaging"]),
     ("message_checker", &["ws-moderation"]),
 ];

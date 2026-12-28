@@ -122,6 +122,7 @@ use crate::{
         standing::check_embedded,
     },
     envelope,
+    figures::{SignedFiguresRecord, VerifiedFiguresRecord},
     limits::MAX_REVOCATION_CANDIDATES,
     post::{
         DeviceKeyStanding, DirectoryAnswers, KeyStatus, PublishedPost, Receipts, SignedPost,
@@ -1097,6 +1098,29 @@ impl DirectoryState {
             account,
             expected,
             received_at,
+            now,
+        )
+    }
+
+    /// Verifies the likes and views of the content `content` of `account`, which
+    /// the hub took for the two sides of a collaboration: section 11 of
+    /// `docs/protocol/collaborations.md`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ClockWentBack`] if `now` is earlier than the clock floor,
+    /// then the errors of [`SignedFiguresRecord::verify`](crate::Signed::verify).
+    pub fn verify_figures(
+        &mut self,
+        record: &[u8],
+        content: &ContentId,
+        account: &AccountId,
+        now: UnixTime,
+    ) -> Result<VerifiedFiguresRecord, Error> {
+        let resolved = self.resolve([], now)?;
+        SignedFiguresRecord::from_bytes(record)?.verify(
+            &resolved.answers(),
+            (content, account),
             now,
         )
     }

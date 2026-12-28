@@ -107,6 +107,29 @@ pub(crate) async fn of(
     rows.into_iter().map(count).collect()
 }
 
+/// How often each of `stories`, which end now, was viewed: `None` for one that
+/// its author deleted, that a moderator withholds or that was taken off its
+/// project.
+pub(super) async fn last(
+    conn: &mut PgConnection,
+    stories: &[Vec<u8>],
+) -> Result<Vec<(ContentId, Option<u64>)>, Failure> {
+    let rows: Vec<(Vec<u8>, Option<i64>)> = sqlx::query_as(
+        "SELECT s.story_id, CASE WHEN s.withheld_by IS NULL AND NOT s.taken_off THEN v.views END
+         FROM stories.stories s LEFT JOIN stories.views v USING (story_id)
+         WHERE s.story_id = ANY($1)",
+    )
+    .bind(stories)
+    .fetch_all(conn)
+    .await?;
+    let last = |(id, views): (Vec<u8>, Option<i64>)| {
+        let views = views.map(u64::try_from).transpose();
+        let views = views.map_err(|_| Failure::Internal("a negative number of views"))?;
+        Ok((content_id_from_db(&id)?, views))
+    };
+    rows.into_iter().map(last).collect()
+}
+
 /// Forgets the views of `stories`, which their authors delete or which ended.
 pub(super) async fn forget(conn: &mut PgConnection, stories: &[Vec<u8>]) -> Result<(), Failure> {
     sqlx::query(

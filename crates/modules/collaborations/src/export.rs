@@ -14,6 +14,7 @@ use ws_protocol::AccountId;
 use crate::directory::{self, DirectoryWords};
 use crate::drafts;
 use crate::drafts_routes::{CollaborationDraft, draft_view};
+use crate::figures::Figures;
 use crate::routes::{RequestsFromSetting, view};
 use crate::store::{self, List, RequestState};
 use crate::terms;
@@ -69,6 +70,9 @@ struct DraftRecord {
     last_day: i32,
     #[serde(flatten)]
     draft: CollaborationDraft,
+    /// The likes and views of its part, if the hub took them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    figures: Option<Figures>,
     /// The signed post or story, in base64url without padding, if the account
     /// submitted it and the hub still holds it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -130,6 +134,7 @@ async fn write(
                         request: hex(&id),
                         by: draft.by.into(),
                         last_day: draft.last_day,
+                        figures: draft.draft.figures,
                         draft: draft_view(draft.draft),
                         envelope: draft.envelope.map(|bytes| URL_SAFE_NO_PAD.encode(bytes)),
                         mention: draft.mention.map(|bytes| URL_SAFE_NO_PAD.encode(bytes)),
