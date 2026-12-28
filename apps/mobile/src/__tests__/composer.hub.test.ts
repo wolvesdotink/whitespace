@@ -6,6 +6,7 @@
 // of it the composer wrote. A sign-out with a post still on its way gives
 // it up first, so the hub keeps no manifest of it. Run with `pnpm test:hub`.
 
+import type { PublishProgress } from "@whitespace/crypto";
 import * as core from "@whitespace/crypto";
 import { headerSize } from "@whitespace/crypto/image-header";
 import { startHub, stopAllHubs, type TestHub } from "@whitespace/crypto/test-hub";
@@ -16,9 +17,10 @@ import type { PickedPhoto } from "../photos/prepare";
 import { type AccountApi, SessionController } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import type { ImageState } from "../state/images";
+import { memoryApi } from "../testing/memoryApi";
 import { nodeFetch } from "../testing/nodeFetch";
 import { hasApp1, nodePhotoEncoder } from "../testing/nodePhotos";
-import { CORE_PROGRESS, ON_PROFILE, publishThrough } from "../testing/publish";
+import { ON_PROFILE, publishThrough } from "../testing/publish";
 
 // This project runs with the native preset, which would pick
 // environment.native.ts. The web build's file is named in full.
@@ -159,18 +161,22 @@ it("refuses the picked file with GPS data as it is, and takes the composer's cop
   draft.setAltText("photo-2", "Green hills under a pale sun.");
   draft.setText("Two pictures, no location.");
   draft.setPaidPartnership(true);
-  // What the real core reports while it runs, which the memory API repeats.
-  const seen: string[] = [];
-  const unsubscribe = draft.subscribe(() => {
-    const { publishing } = draft.getSnapshot();
-    if (publishing.kind === "sending" && publishing.progress !== null) {
-      const { stage, held, total } = publishing.progress;
-      seen.push(`${stage} ${held}/${total}`);
-    }
+  // The memory API tells the same of the same post as the real core.
+  const { publishPost } = author.api;
+  const reports: PublishProgress[][] = [];
+  jest.spyOn(author.api, "publishPost").mockImplementationOnce(async (run) => {
+    const listen = () => {
+      const heard: PublishProgress[] = [];
+      reports.push(heard);
+      return { onProgress: (progress: PublishProgress) => heard.push(progress) };
+    };
+    await memoryApi().api.publishPost({ ...run, save: async () => true, ...listen() });
+    return publishPost({ ...run, ...listen() });
   });
   expect(await draft.publish("en")).toBe(true);
-  unsubscribe();
-  expect(seen).toEqual(CORE_PROGRESS);
+  const [memory, real] = reports;
+  expect(real?.map(({ stage }) => stage)).toContain("uploading");
+  expect(memory).toEqual(real);
   expect(author.written).toHaveLength(2);
   for (const copy of author.written) {
     expect(hasApp1(copy)).toBe(false);

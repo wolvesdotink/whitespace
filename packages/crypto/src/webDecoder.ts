@@ -16,6 +16,8 @@ export type DecodedImage = {
    * holds decoded while it draws the image is its own and not counted.
    */
   readonly bytes: number;
+  /** Those bytes, until `release`. */
+  readonly read?: () => Promise<ArrayBuffer>;
   readonly release: () => void;
 };
 
@@ -58,6 +60,7 @@ export const webDecoder: ImageDecoder = async (bytes, mediaType) => {
     width: element.naturalWidth,
     height: element.naturalHeight,
     bytes: blob.size,
+    read: () => blob.arrayBuffer(),
     release,
   };
   return decoded;

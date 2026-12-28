@@ -9,7 +9,7 @@ import {
 } from "@whitespace/crypto";
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
-import type { DraftRead, PartsStand } from "../collaborations/api";
+import type { DraftRead, HeldFiles, PartsStand } from "../collaborations/api";
 import { DraftScreen } from "../collaborations/DraftScreen";
 import { PartDraftScreen } from "../collaborations/PartDraftScreen";
 import { PartsScreen } from "../collaborations/PartsScreen";
@@ -17,7 +17,7 @@ import { partKey } from "../collaborations/parts";
 import type { PostRecording } from "../player/read";
 import { storesFor } from "../state/accountStores";
 import { inSentence } from "../testing/fixtures";
-import { memoryApi, OWN, photo, profileOf, refused } from "../testing/memoryApi";
+import { memoryApi, OWN, photo, profileOf, refused, videoOf } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 jest.mock("../members/offered", () => ({ PLACES_OFFERED: true, VOICES_OFFERED: true }));
@@ -27,6 +27,7 @@ const player = jest.requireMock<{ PLAYS: boolean }>("../player/RecordingPlayer")
 
 const en = MESSAGES.en;
 const MIRA = "b".repeat(32);
+const NORTH = "c".repeat(32);
 const REQUEST = "1".repeat(32);
 const PARTS = `GET /collaborations/requests/${REQUEST}/parts`;
 
@@ -100,8 +101,17 @@ function hub(
     removed,
     organisations: { first: false, second: false },
   };
-  return memoryApi({
+  const world = {
     images,
+    organisations: new Map([
+      [
+        NORTH,
+        {
+          ...{ name: "Studio North", description: "", invitations: [], verifiedAt: 1 },
+          members: [{ account: OWN, role: "editor" } as const],
+        },
+      ],
+    ]),
     profiles: new Map([
       [OWN, profileOf(OWN, "quill", "Quill")],
       ...(isGone ? [] : [[MIRA, profileOf(MIRA, "mira", "Mira")] as const]),
@@ -114,6 +124,11 @@ function hub(
       ],
     ]),
     drafts: new Map(drafts.map((draft) => [draft.id, draft])),
+  };
+  return memoryApi(world, {
+    decodeImage: async ({ length: bytes }) => {
+      return { uri: "memory:again", width: 1080, height: 1080, bytes, release: () => {} };
+    },
   });
 }
 
@@ -427,6 +442,7 @@ const shows: Extract<DraftRead, { kind: "text" }> = {
   publishedAt: 1_800_000_000,
   envelope: "signed",
   playable: true,
+  held: null,
 };
 const DRAFT = `/collaborations/requests/${REQUEST}/drafts/draft-1`;
 const hers = part("The way home.", { by: "first" });
@@ -590,6 +606,7 @@ const tells = (author: string, mentioned: string | null): DraftRead => ({
   id: "draft-1",
   kind: "story",
   playable: true,
+  held: null,
   content: { kind: "text", text: "At the door." },
   shows: {
     storyIdText: "draft-1",
@@ -678,3 +695,164 @@ it.each(["photo", "name"])(
     expect(screen.getByTestId("story-mention")).toBeOnTheScreen();
   },
 );
+
+const asked = {
+  ...waiting,
+  answer: "changes",
+  answered_at: 1_800_086_400,
+  note: "Say when.",
+} as const;
+const heldBy = (...blocks: HeldFiles["blocks"]): HeldFiles => {
+  return { provider: "e".repeat(64), signer: "key", blocks };
+};
+const FILM = {
+  ...{ imageOriginal: "poster-film", aspectRatio: null },
+  ...{ recordingOriginal: "film", recordingSize: 9, durationMs: 5000 },
+};
+const DOOR = { imageOriginal: "door", aspectRatio: 1 };
+const door = photo("door", 1, "A blue door.");
+const film = {
+  kind: "recording",
+  recording: { ...videoOf("film", "A walk."), open: { account: OWN, read: jest.fn() } },
+} as const;
+const last: DraftRead = {
+  ...{ ...shows, author: OWN, paidPartnership: false },
+  parts: [film, { kind: "image", image: door }, ...shows.parts],
+  held: heldBy(FILM, DOOR),
+};
+const own = part("The loft at night.");
+/** The form for another draft, as a tab opens it that knows nothing of the last one. */
+const again = ({ api }: ReturnType<typeof hub>, organisation: string | null = null) =>
+  renderScreens(api, {
+    index: () => <PartDraftScreen api={api} request={REQUEST} at={0} organisation={organisation} />,
+    "request-parts/[request]": () => <PartsScreen api={api} request={REQUEST} />,
+  });
+const submit = () =>
+  fireEvent.press(screen.getByRole("button", { name: en["collaborations.draft.submit"] }));
+const rights = () => screen.getByRole("checkbox", { name: en["compose.recording.rights"] });
+
+it("begins another draft of a post after a reload with the last one, and uploads none of its files", async () => {
+  const memory = hub([[own, [asked]]], { drafts: [last] });
+  await again(memory);
+  expect(await screen.findByTestId("compose-text")).toHaveProp("value", "Half past two.");
+  expect(await screen.findByTestId("compose-recording-words")).toHaveProp("value", "A walk.");
+  expect(screen.getByTestId("compose-alt-1")).toHaveProp("value", "A blue door.");
+  expect(storesFor(memory.api).partDrafts.getSnapshot()).toBe("none");
+  // The video stays at the storage, so the page says why it offers no other picture.
+  const notHere = en["compose.recording.notHere"];
+  expect(screen.getByText(notHere)).toBeOnTheScreen();
+  expect(screen.queryByText(en["compose.recording.pictureHint"])).toBeNull();
+  expect(rights()).not.toBeChecked();
+  await fireEvent.press(rights());
+  // The storage lost the video.
+  jest.spyOn(memory.api, "publishPost").mockImplementationOnce(async ({ bytes }) => {
+    await bytes("film");
+    throw new Error("this device has no such file");
+  });
+  await submit();
+  await waitFor(() => expect(screen.getAllByText(notHere)).toHaveLength(2));
+  await submit();
+  await waitFor(async () => expect((await states())[0]).toHaveTextContent(/waits for an answer/));
+  expect(memory.requests.filter((sent) => sent.startsWith("POST /v1/uploads"))).toEqual([]);
+  expect(memory.prepared.at(-1)?.blocks).toMatchObject([
+    { image: { contentId: "door", size: door.size, aspectRatio: 1 } },
+    { video: { contentId: "film", size: 9, durationMillis: 5000, poster: "poster-film" } },
+    { text: "Half past two." },
+  ]);
+});
+
+it.each(["image", "video"] as const)(
+  "begins another draft of a story with its %s, its words and whom it mentions",
+  async (kind) => {
+    const words = { place: "top", text: "Five o'clock" } as const;
+    const block = kind === "image" ? DOOR : FILM;
+    const content =
+      kind === "image"
+        ? { kind, words, image: door }
+        : { kind, words, recording: film.recording, signed: null };
+    const draft = { ...tells(OWN, MIRA), content, held: heldBy(block) } as DraftRead;
+    const memory = hub([[{ ...own, kind: "story" }, [asked]]], { drafts: [draft] });
+    await again(memory);
+    expect(await screen.findByTestId("story-words")).toHaveProp("value", "Five o'clock");
+    expect(screen.getByTestId("story-mention")).toHaveTextContent(/Mira/);
+    if (kind === "video") {
+      await waitFor(() => expect(rights()).toBeOnTheScreen());
+      await fireEvent.press(rights());
+      jest.spyOn(memory.api, "publishVideoStory").mockImplementationOnce(async (run) => {
+        await expect(run.bytes("film")).rejects.toThrow();
+        return { ...run, kind: "refused", problem: { kind: "unexpected" } };
+      });
+      await submit();
+      await waitFor(() =>
+        expect(screen.getAllByText(en["compose.recording.notHere"])).toHaveLength(2),
+      );
+    }
+    await submit();
+    await waitFor(async () => expect((await states())[0]).toHaveTextContent(/waits for an answer/));
+    const runs = kind === "image" ? memory.imageStoryRuns : memory.videoStoryRuns;
+    const held = { step: "held" };
+    expect(runs.at(-1)).toMatchObject({
+      ...{ words, mention: MIRA },
+      resumable: {
+        ...{ signer: "key", provider: { id: "e".repeat(64) } },
+        uploads: kind === "image" ? { door: held } : { film: held, "poster-film": held },
+      },
+    });
+  },
+);
+
+it("says that a picture of the last draft did not load, and keeps the rest", async () => {
+  const failure = { kind: "failed", failure: "missing" } as const;
+  const images = new Map([
+    ["door", failure],
+    ["poster-film", failure],
+  ]);
+  await again(hub([[own, [asked]]], { drafts: [last], images }));
+  expect(await screen.findAllByText(new RegExp(en["compose.refused.notLoaded"]))).not.toEqual([]);
+  expect(screen.getByTestId("compose-text")).toHaveProp("value", "Half past two.");
+  expect(screen.queryByTestId("compose-recording")).toBeNull();
+  expect(screen.queryByTestId("compose-photo-1")).toBeNull();
+});
+
+it("leaves the form empty where the hub no longer gives the last draft out", async () => {
+  await again(hub([[own, [asked]]]));
+  expect(await screen.findByTestId("compose-text")).toHaveProp("value", "");
+});
+
+it("asks for the last draft again after a lost answer, and not once the person wrote something", async () => {
+  const memory = hub([[own, [asked]]], { drafts: [last] });
+  memory.queue("readDraft", { ok: false, problem: { kind: "unreachable" } });
+  const { unmount } = await again(memory);
+  await fireEvent.press(await screen.findByRole("button", { name: en["common.tryAgain"] }));
+  await fireEvent.changeText(await screen.findByTestId("compose-text"), "Three.");
+  await unmount();
+  memory.queue("readDraft", { ok: false, problem: { kind: "unreachable" } });
+  await again(memory);
+  expect(await screen.findByTestId("compose-text")).toHaveProp("value", "Three.");
+});
+
+const line = /^The form starts with the last draft/;
+
+it("keeps what the person writes in the form while the last draft is still read", async () => {
+  const memory = hub([[own, [asked]]], { drafts: [last] });
+  let answer = (_: { ok: true; value: DraftRead }) => {};
+  memory.queue("readDraft", new Promise((resolve) => (answer = resolve)));
+  await again(memory, NORTH);
+  await waitFor(() => expect(memory.requests).toContain(`GET ${DRAFT} by ${OWN} for ${NORTH}`));
+  // In another view of the same form.
+  await act(async () => storesFor(memory.api).partDrafts.all()[0]?.setText("Three."));
+  await act(async () => answer({ ok: true, value: last }));
+  expect(await screen.findByTestId("compose-text")).toHaveProp("value", "Three.");
+  expect(screen.queryByTestId("compose-recording")).toBeNull();
+  expect(screen.queryByText(line)).toBeNull();
+});
+
+it("says for an organisation that another of its editors may have written the last draft", async () => {
+  const memory = hub([[own, [asked]]], { drafts: [last] });
+  const { unmount } = await again(memory);
+  expect(await screen.findByTestId("compose-text")).toBeOnTheScreen();
+  expect(screen.queryByText(line)).toBeNull();
+  await unmount();
+  await again(hub([[own, [asked]]], { drafts: [last] }), NORTH);
+  expect(await screen.findByText(line)).toBeOnTheScreen();
+});

@@ -37,6 +37,7 @@ import { FollowStore } from "./follows";
 import { HighlightKeeper } from "./highlights";
 import { ImageStore } from "./images";
 import { KeptWords } from "./keptWords";
+import { type LoadPicture, pictureLoader } from "./lastDraft";
 import { LikedStories } from "./likedStories";
 import { LikeStore, postLikes } from "./likes";
 import { NodeChoices } from "./nodeChoices";
@@ -131,6 +132,8 @@ export type AccountStores = {
   readonly announcer: Announcer;
   /** The images of posts, by what their author signed of them: the one owner of their bytes. */
   readonly images: ImageStore;
+  /** Brings a picture of a last draft back to its form, by way of `images`. */
+  readonly loadPicture: LoadPicture;
   /** From whose own computers the images may come. The account screen takes an answer back. */
   readonly nodes: NodeChoices;
   /** The followed accounts with a live story, above the feed. */
@@ -326,6 +329,7 @@ export function storesFor(api: AccountApi): AccountStores {
     keptImages: keptImages(archive, api.decodeImage),
     announcer,
     images,
+    loadPicture: pictureLoader(images, api.decodeImage),
     nodes,
     storyRow,
     opened,

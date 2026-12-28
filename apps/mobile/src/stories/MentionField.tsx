@@ -5,9 +5,16 @@ import { View } from "react-native";
 import { type FocusTarget, refocus } from "../components/focus";
 import { isolate } from "../i18n/isolate";
 import { profileByHandle } from "../people/resolvePage";
-import type { AccountApi } from "../session/controller";
+import type { AccountApi, PublicProfile } from "../session/controller";
 import { messageOf } from "../session/problems";
 import type { Mentioned } from "../state/storyDraft";
+
+/** The person of `profile` as somebody whom a story mentions. */
+export const mentionOf = ({ account, display_name, handle }: PublicProfile): Mentioned => ({
+  account,
+  name: display_name.trim() || handle,
+  handle,
+});
 
 /**
  * Whom a story mentions: a field for a handle, and "Mention", which asks the
@@ -60,14 +67,14 @@ export function MentionField({
       setError(intl.formatMessage({ id }, values));
       return;
     }
-    const { account, display_name, handle: current } = found.value;
-    if (account === own) {
+    const chosen = mentionOf(found.value);
+    if (chosen.account === own) {
       setError(intl.formatMessage({ id: "storyWriter.mention.own" }));
       return;
     }
     setMoved(true);
     type("");
-    onMention({ account, name: display_name.trim() || current, handle: current });
+    onMention(chosen);
   };
   if (mention !== null) {
     const { name } = mention;

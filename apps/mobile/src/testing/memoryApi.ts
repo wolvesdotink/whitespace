@@ -781,6 +781,7 @@ export function memoryApi(
         width: image.hints?.width ?? 1,
         height: image.hints?.height ?? 1,
         bytes: image.size,
+        read: async () => new ArrayBuffer(image.size),
         release: () => released.push(uri),
       },
       hintsFit: image.hints !== null,
@@ -1680,11 +1681,12 @@ export function memoryApi(
         part: post.part ?? null,
         partnership: post.partnership ?? null,
         provider: null,
-        uploads: post.heldAt
-          ? Object.fromEntries(
-              blocks.flatMap(filesOf).map((one) => [one.contentId, { step: "held" }]),
-            )
-          : (from?.uploads ?? {}),
+        uploads: Object.fromEntries(
+          blocks.flatMap(filesOf).map(({ contentId: id }) => {
+            const begun = from?.uploads[id] ?? { step: "needs_grant", altered: 0 };
+            return [id, post.heldAt ? { step: "held" } : begun];
+          }),
+        ),
         manifest: null,
         post: null,
         retired: [],
