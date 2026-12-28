@@ -18,8 +18,8 @@ use ws_protocol::directory::{
 };
 use ws_protocol::figures::FiguresRecord;
 use ws_protocol::identity::{
-    DeviceCertificate, DeviceRevocation, SignedDeviceCertificate, SignedDeviceRevocation,
-    SignedReceivingKey,
+    Audience, DeviceCertificate, DeviceRevocation, Opener, OpenerKind, OpenerRequest,
+    SignedDeviceCertificate, SignedDeviceRevocation, SignedReceivingKey,
 };
 use ws_protocol::post::{
     AspectRatio, AudioBlock, Block, ImageBlock, KeyStatus, LanguageTag, Post, Publication,
@@ -139,6 +139,8 @@ pub struct Fixture {
     pub successor_statement: Vec<u8>,
     /// The receiving key envelope of the device in good standing.
     pub receiving_key: Vec<u8>,
+    /// The request of the same device for the key file of 32 bytes 2.
+    pub opener_request: Vec<u8>,
     /// A post by a device key in good standing.
     pub active: Published,
     /// A post by a device key that the root key revoked before the hub
@@ -688,6 +690,16 @@ impl Fixture {
                 UnixTime::from_secs(NOW),
             )
             .unwrap();
+        let audience = Audience::of(k.hub_root.verifying_key());
+        let entry = Opener::from_secret(&[2; 32]).entry(
+            &audience,
+            k.account,
+            k.account_root.verifying_key(),
+            OpenerKind::KeyFile,
+            "two",
+            at(NOW, 0),
+        );
+        let opener_request = OpenerRequest::new(audience, k.account, entry.unwrap(), at(NOW, 0));
 
         Self {
             hub_root_key,
@@ -700,6 +712,11 @@ impl Fixture {
             receiving_key: envelope(
                 StructureType::ReceivingKey,
                 &receiving_key.contents().to_payload_bytes().unwrap(),
+                &k.device,
+            ),
+            opener_request: envelope(
+                StructureType::OpenerRequest,
+                &opener_request.to_payload_bytes().unwrap(),
                 &k.device,
             ),
             active,
@@ -729,6 +746,7 @@ impl Fixture {
             "successor_phrase": phrase(&self.successor_root_key),
             "successor_statement": hex(&self.successor_statement),
             "receiving_key": hex(&self.receiving_key),
+            "opener_request": hex(&self.opener_request),
             "active": published(&self.active),
             "revoked": published(&self.revoked),
             "image": published(&self.image),

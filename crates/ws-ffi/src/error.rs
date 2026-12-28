@@ -89,6 +89,8 @@ codes! {
     HashMismatch => "hash_mismatch",
     /// A structure names another account than expected.
     WrongAccount => "wrong_account",
+    /// A structure names another hub or service than expected.
+    WrongAudience => "wrong_audience",
     /// A key standing answer carries a revocation of another key.
     RevocationMismatch => "revocation_mismatch",
     /// The directory names another root key than the one pinned.
@@ -102,6 +104,8 @@ codes! {
     BrokenChain => "broken_chain",
     /// A hub key certificate names a key held for another role.
     RoleConflict => "role_conflict",
+    /// The list of openers does not have this opener, or not as it was made.
+    OpenerMismatch => "opener_mismatch",
     /// A directory time went back. [`ViewerState`](crate::ViewerState)
     /// keeps its own floor, so a caller of this crate does not see it.
     ClockWentBack => "clock_went_back",
@@ -236,11 +240,13 @@ impl From<ws_protocol::Error> for ClientError {
             E::SizeMismatch => ErrorCode::SizeMismatch,
             E::HashMismatch => ErrorCode::HashMismatch,
             E::WrongAccount => ErrorCode::WrongAccount,
+            E::WrongAudience => ErrorCode::WrongAudience,
             E::RevocationMismatch => ErrorCode::RevocationMismatch,
             E::RootKeyChanged => ErrorCode::RootKeyChanged,
             E::RootKeyReplaced => ErrorCode::RootKeyReplaced,
             E::BrokenChain => ErrorCode::BrokenChain,
             E::RoleConflict => ErrorCode::RoleConflict,
+            E::OpenerMismatch => ErrorCode::OpenerMismatch,
             E::ClockWentBack => ErrorCode::ClockWentBack,
             E::MissingSignature => ErrorCode::MissingSignature,
             E::Replayed => ErrorCode::Replayed,
@@ -345,10 +351,12 @@ mod tests {
             E::SizeMismatch,
             E::HashMismatch,
             E::WrongAccount,
+            E::WrongAudience,
             E::RevocationMismatch,
             E::RootKeyChanged,
             E::RootKeyReplaced,
             E::BrokenChain,
+            E::OpenerMismatch,
             E::RoleConflict,
             E::ClockWentBack,
             E::MissingSignature,

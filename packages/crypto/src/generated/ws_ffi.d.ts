@@ -304,6 +304,111 @@ export class ObjectCheck {
 }
 
 /**
+ * An account that an opener opened.
+ */
+export class OpenedAccount {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The account id.
+     */
+    account(): Uint8Array;
+    /**
+     * The openers of the account.
+     */
+    openers(): OpenerList;
+    /**
+     * The root key.
+     */
+    rootKey(): RootKey;
+}
+
+/**
+ * What the holder of a passkey or a key file has in hand.
+ */
+export class Opener {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The entry of this opener for the list of `account`.
+     */
+    entry(account: Uint8Array | number[], hub_root_key: Uint8Array | number[], root_key: Uint8Array | number[], credential_id: Uint8Array | number[] | null | undefined, name: string, made_at: number): OpenerEntry;
+    /**
+     * The opener with these 32 secret bytes.
+     */
+    static fromSecret(secret: Uint8Array | number[]): Opener;
+    /**
+     * The hash of the public key.
+     */
+    id(): Uint8Array;
+    /**
+     * Opens the copy of the root secret on a device that knows the account.
+     */
+    openShare(account: Uint8Array | number[], root_key: Uint8Array | number[], share: Uint8Array | number[]): RootKey;
+}
+
+/**
+ * An opener that is to come into the list.
+ */
+export class OpenerEntry {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * What the person reads of it.
+     */
+    info(): OpenerInfo;
+}
+
+/**
+ * An opener as the person reads it in the list.
+ */
+export class OpenerInfo {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The credential id of a passkey.
+     */
+    readonly credentialId: Uint8Array | undefined;
+    /**
+     * The hash of the public key.
+     */
+    readonly id: Uint8Array;
+    /**
+     * The day on which it was made, in days since 1970.
+     */
+    readonly madeOn: number;
+    /**
+     * The name.
+     */
+    readonly name: string;
+}
+
+/**
+ * The verified list of an account's openers, or that it has none yet.
+ */
+export class OpenerList {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The envelope.
+     */
+    envelope(): Uint8Array | undefined;
+    /**
+     * The list of an account that has none yet.
+     */
+    static none(account: Uint8Array | number[], hub_root_key: Uint8Array | number[]): OpenerList;
+    /**
+     * The openers.
+     */
+    openers(): OpenerInfo[];
+}
+
+/**
  * The root key or the voice key of an organisation.
  */
 export class OrganisationKey {
@@ -534,9 +639,35 @@ export class RootKey {
      */
     signBackupKey(account: Uint8Array | number[], number: number, signed_at: number): SignedStatement;
     /**
+     * As `signOpeners`, and adds `opener`.
+     */
+    signOpenersWith(before: OpenerList, keep: Uint8Array[], opener: OpenerEntry, signed_at: number): SignedOpenerList;
+    /**
+     * Signs the list that follows `before`, with the openers that `keep`
+     * names.
+     */
+    signOpeners(before: OpenerList, keep: Uint8Array[], signed_at: number): SignedOpenerList;
+    /**
      * The encoded verifying key.
      */
     verifyingKey(): Uint8Array;
+}
+
+/**
+ * The copy of the root secret for one opener.
+ */
+export class SealedToOpener {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The hash of the opener's public key.
+     */
+    readonly id: Uint8Array;
+    /**
+     * The copy.
+     */
+    readonly share: Uint8Array;
 }
 
 /**
@@ -598,6 +729,10 @@ export class Session {
      * The receiving key envelope of the device.
      */
     receivingKey(issued_at: number): Uint8Array;
+    /**
+     * Asks the other devices of the account to add `opener`.
+     */
+    requestOpener(opener: OpenerEntry, signed_at: number): Uint8Array;
     /**
      * Loads a session from its stored form. The buffer is wiped.
      *
@@ -707,6 +842,23 @@ export class SignedManifest {
      * The manifest id, 33 bytes.
      */
     readonly manifestId: Uint8Array;
+}
+
+/**
+ * A new list, with the copies that the hub does not have yet.
+ */
+export class SignedOpenerList {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The envelope of the list.
+     */
+    readonly envelope: Uint8Array;
+    /**
+     * The copies.
+     */
+    readonly shares: SealedToOpener[];
 }
 
 /**
@@ -1173,6 +1325,10 @@ export class ViewerState {
      */
     rootKeyReplacedAt(account: Uint8Array | number[], root_key: Uint8Array | number[]): number | undefined;
     /**
+     * Signs in with `opener` on a device that knows nothing of the account.
+     */
+    signIn(opener: Opener, share: Uint8Array | number[], openers: Uint8Array | number[], statement: Uint8Array | number[], changes: Uint8Array[], system_time: number): OpenedAccount;
+    /**
      * The root key that a root key statement names.
      */
     statedRootKey(account: Uint8Array | number[], envelope: Uint8Array | number[], system_time: number): Uint8Array;
@@ -1200,6 +1356,14 @@ export class ViewerState {
      * Verifies the derivations of the images of a post.
      */
     verifyImageVersions(record: Uint8Array | number[], post: Uint8Array | number[], manifest: Uint8Array | number[], standings: Uint8Array[], requested_post: Uint8Array | number[], derivations: Uint8Array[], system_time: number): ImageVersion[];
+    /**
+     * Verifies that a device of `account` asks for an opener.
+     */
+    verifyOpenerRequest(account: Uint8Array | number[], standing: Uint8Array | number[], request: Uint8Array | number[], system_time: number): OpenerEntry;
+    /**
+     * Verifies the list of the openers of `account`.
+     */
+    verifyOpeners(account: Uint8Array | number[], envelope: Uint8Array | number[], newest: Uint8Array | number[] | null | undefined, system_time: number): OpenerList;
     /**
      * Verifies a comment of the viewer's own account.
      */
@@ -1329,14 +1493,21 @@ export interface InitOutput {
     readonly __wbg_imageversion_free: (a: number, b: number) => void;
     readonly __wbg_messengerkeys_free: (a: number, b: number) => void;
     readonly __wbg_objectcheck_free: (a: number, b: number) => void;
+    readonly __wbg_openedaccount_free: (a: number, b: number) => void;
+    readonly __wbg_opener_free: (a: number, b: number) => void;
+    readonly __wbg_openerentry_free: (a: number, b: number) => void;
+    readonly __wbg_openerinfo_free: (a: number, b: number) => void;
+    readonly __wbg_openerlist_free: (a: number, b: number) => void;
     readonly __wbg_organisationkey_free: (a: number, b: number) => void;
     readonly __wbg_phrasefault_free: (a: number, b: number) => void;
     readonly __wbg_postblock_free: (a: number, b: number) => void;
     readonly __wbg_postdraft_free: (a: number, b: number) => void;
     readonly __wbg_rootkey_free: (a: number, b: number) => void;
+    readonly __wbg_sealedtoopener_free: (a: number, b: number) => void;
     readonly __wbg_session_free: (a: number, b: number) => void;
     readonly __wbg_signedcomment_free: (a: number, b: number) => void;
     readonly __wbg_signedmanifest_free: (a: number, b: number) => void;
+    readonly __wbg_signedopenerlist_free: (a: number, b: number) => void;
     readonly __wbg_signedpost_free: (a: number, b: number) => void;
     readonly __wbg_signedstatement_free: (a: number, b: number) => void;
     readonly __wbg_signedstory_free: (a: number, b: number) => void;
@@ -1408,6 +1579,21 @@ export interface InitOutput {
     readonly objectcheck_new: (a: number, b: number, c: number) => [number, number, number];
     readonly objectcheck_received: (a: number) => number;
     readonly objectcheck_update: (a: number, b: number, c: number) => [number, number];
+    readonly openedaccount_account: (a: number) => [number, number];
+    readonly openedaccount_openers: (a: number) => number;
+    readonly openedaccount_rootKey: (a: number) => number;
+    readonly opener_entry: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
+    readonly opener_fromSecret: (a: number, b: number) => [number, number, number];
+    readonly opener_id: (a: number) => [number, number];
+    readonly opener_openShare: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
+    readonly openerentry_info: (a: number) => number;
+    readonly openerinfo_credentialId: (a: number) => [number, number];
+    readonly openerinfo_id: (a: number) => [number, number];
+    readonly openerinfo_madeOn: (a: number) => number;
+    readonly openerinfo_name: (a: number) => [number, number];
+    readonly openerlist_envelope: (a: number) => [number, number];
+    readonly openerlist_none: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly openerlist_openers: (a: number) => [number, number];
     readonly organisationkey_generateRoot: (a: number, b: number) => [number, number, number];
     readonly organisationkey_generateVoice: (a: number, b: number) => [number, number, number];
     readonly organisationkey_keyId: (a: number) => [number, number];
@@ -1456,7 +1642,11 @@ export interface InitOutput {
     readonly rootkey_restore: (a: number, b: number) => [number, number, number];
     readonly rootkey_revokeDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly rootkey_signBackupKey: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly rootkey_signOpeners: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly rootkey_signOpenersWith: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly rootkey_verifyingKey: (a: number) => [number, number];
+    readonly sealedtoopener_id: (a: number) => [number, number];
+    readonly sealedtoopener_share: (a: number) => [number, number];
     readonly session_account: (a: number) => [number, number];
     readonly session_accountText: (a: number) => [number, number];
     readonly session_addDeviceBody: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
@@ -1470,6 +1660,7 @@ export interface InitOutput {
     readonly session_messengerKeys: (a: number, b: number, c: bigint) => [number, number, number];
     readonly session_openShare: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly session_receivingKey: (a: number, b: number) => [number, number, number, number];
+    readonly session_requestOpener: (a: number, b: number, c: number) => [number, number, number, number];
     readonly session_restore: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly session_sealBackup: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly session_signComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
@@ -1492,6 +1683,8 @@ export interface InitOutput {
     readonly signedmanifest_envelope: (a: number) => [number, number];
     readonly signedmanifest_manifestId: (a: number) => [number, number];
     readonly signedmanifest_manifestIdText: (a: number) => [number, number];
+    readonly signedopenerlist_envelope: (a: number) => [number, number];
+    readonly signedopenerlist_shares: (a: number) => [number, number];
     readonly signedpost_body: (a: number) => [number, number];
     readonly signedpost_envelope: (a: number) => [number, number];
     readonly signedpost_postId: (a: number) => [number, number];
@@ -1581,6 +1774,7 @@ export interface InitOutput {
     readonly viewerstate_rootKeyChanges: (a: number, b: number, c: number) => [number, number, number, number];
     readonly viewerstate_rootKeyChangesNaming: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_rootKeyReplacedAt: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly viewerstate_signIn: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number];
     readonly viewerstate_statedRootKey: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly viewerstate_verifyComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number];
     readonly viewerstate_verifyDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number) => [number, number, number, number];
@@ -1588,6 +1782,8 @@ export interface InitOutput {
     readonly viewerstate_verifyDraftDerivation: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number) => [number, number, number, number];
     readonly viewerstate_verifyFigures: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly viewerstate_verifyImageVersions: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number, number];
+    readonly viewerstate_verifyOpenerRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
+    readonly viewerstate_verifyOpeners: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly viewerstate_verifyOwnComment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number];
     readonly viewerstate_verifyPost: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => [number, number, number];
     readonly viewerstate_verifyProviderEntry: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];

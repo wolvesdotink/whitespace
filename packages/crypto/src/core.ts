@@ -12,6 +12,7 @@ import { fromBase64, fromHex, toHex } from "./bytes.ts";
 import { CryptoError, call, type ErrorCode, errorCodes, isErrorCode } from "./errors.ts";
 import type { Messenger } from "./generated/messenger.js";
 import type * as wasm from "./generated/ws_ffi.js";
+import { isNew } from "./newSecret.ts";
 
 type Schemas = components["schemas"];
 export type ReservationBody = Schemas["ReservationRequest"];
@@ -79,6 +80,8 @@ export type Module = Calls<
   readonly OrganisationKey: Calls<
     Pick<typeof wasm.OrganisationKey, "generateRoot" | "generateVoice">
   >;
+  readonly Opener: Calls<Pick<typeof wasm.Opener, "fromSecret">>;
+  readonly OpenerList: Calls<Pick<typeof wasm.OpenerList, "none">>;
   readonly StaffKey: Calls<Pick<typeof wasm.StaffKey, "generate" | "restore">>;
   readonly ExportRequest: Calls<Pick<typeof wasm.ExportRequest, "generate">>;
   readonly ViewerState: Calls<Pick<typeof wasm.ViewerState, "restore">> &
@@ -1305,6 +1308,43 @@ export class RootKey {
   }
 
   /**
+   * Signs the list of openers that follows `before` (identity protocol section
+   * 21.4): those of it that `keep` names by id, and `add`. Seals this root key
+   * to each opener whose copy the hub does not have: to `add`, and to every one
+   * if `before` is of another root key. So the same call adds an opener,
+   * removes one, and takes those that stay along to a new root key.
+   *
+   * Call it only because the person changes something, after they saw every
+   * opener of `before`. An `add` that was made for another root key fails with
+   * `opener_mismatch`.
+   */
+  signOpeners(input: {
+    readonly before: OpenerList;
+    readonly keep: readonly Uint8Array[];
+    readonly add: OpenerEntry | null;
+    readonly signedAt: UnixSeconds;
+  }): SignedOpenerList {
+    const { before, add } = input;
+    const keep = [...input.keep];
+    const time = unixSeconds(input.signedAt);
+    const made = before.use((list) =>
+      add === null
+        ? this.#key.signOpeners(list, keep, time)
+        : add.use((entry) => this.#key.signOpenersWith(list, keep, entry, time)),
+    );
+    try {
+      return Object.freeze({
+        envelope: made.envelope,
+        shares: made.shares.map((sealed) =>
+          freed(sealed, ({ id, share }) => Object.freeze({ id, share })),
+        ),
+      });
+    } finally {
+      made.free();
+    }
+  }
+
+  /**
    * @internal Opens the index of a backup and checks that `deviceKey`, a key
    * that acts or acted for `account`, signed it. The result is for
    * `Messenger.readIndex`. An index sealed to the key of another phrase fails
@@ -1521,6 +1561,16 @@ export class Session {
       call(() => this.#session.openShare(organisation, expected, share)),
       this.#module,
     );
+  }
+
+  /**
+   * Asks the other devices of the account to add `opener`, for a device that
+   * has no opener at hand (identity protocol section 21.6). Returns the
+   * envelope. It adds nothing by itself.
+   */
+  requestOpener(opener: OpenerEntry, signedAt: UnixSeconds): Uint8Array {
+    const time = unixSeconds(signedAt);
+    return opener.use((entry) => this.#session.requestOpener(entry, time));
   }
 
   /** @internal For the calls of an `OrganisationKey` that take the device. */
@@ -1897,6 +1947,190 @@ export class OrganisationKey {
   }
 }
 
+/** An opener as a person reads it in the list. */
+export interface OpenerInfo {
+  /** The `id` of its `Opener`. */
+  readonly id: Uint8Array;
+  /** The credential id of a passkey, or `null` for a key file. */
+  readonly credentialId: Uint8Array | null;
+  /** The name that whoever made it chose. Show it as such. */
+  readonly name: string;
+  /** The day it was made, by that device's clock, in days since 1970 in UTC. */
+  readonly madeOn: number;
+}
+
+/** The copy of the root key for the opener `id`, which only this opener opens. */
+export interface SealedToOpener {
+  readonly id: Uint8Array;
+  readonly share: Uint8Array;
+}
+
+/** A new list of openers, with the copies that the hub does not have yet. */
+export interface SignedOpenerList {
+  readonly envelope: Uint8Array;
+  readonly shares: readonly SealedToOpener[];
+}
+
+/** An account that an opener opened on a device that knew nothing of it. */
+export interface OpenedAccount {
+  readonly account: Uint8Array;
+  /** To certify this device's key. Never store or show what it exports. */
+  readonly rootKey: RootKey;
+  readonly openers: OpenerList;
+}
+
+/** What `read` takes out of `made`, which it frees. */
+function freed<M extends { free(): void }, T>(made: M, read: (made: M) => T): T {
+  try {
+    return read(made);
+  } finally {
+    made.free();
+  }
+}
+
+const openerInfo = (made: wasm.OpenerInfo): OpenerInfo =>
+  freed(made, ({ id, credentialId, name, madeOn }) =>
+    Object.freeze({ id, credentialId: credentialId ?? null, name, madeOn }),
+  );
+
+/**
+ * What the holder of a passkey or a key file has in hand (identity protocol
+ * section 21.1). It opens the account and has no stored form: make one for the
+ * act that needs it, and dispose of it.
+ */
+export class Opener {
+  #opener: wasm.Opener;
+  /** Made of the secret that came with the creation of a passkey. */
+  #isNew: boolean;
+
+  /** @internal */
+  constructor(given: symbol, opener: wasm.Opener, isNew: boolean) {
+    check(given);
+    this.#opener = opener;
+    this.#isNew = isNew;
+  }
+
+  /** Names the opener, and says nothing of its secret. A device that signs in asks the hub with it. */
+  get id(): Uint8Array {
+    return call(() => this.#opener.id());
+  }
+
+  /**
+   * The entry of this opener for the list of `account`. `rootKey` is the root
+   * key that is to sign the list: the one this device pinned, or the new one
+   * that is about to take its place. `name` has 1 to 64 bytes of UTF-8.
+   */
+  entry(input: {
+    readonly account: Uint8Array;
+    readonly hubRootKey: Uint8Array;
+    readonly rootKey: Uint8Array;
+    /** The credential id of the passkey, or `null` for a key file. */
+    readonly credentialId: Uint8Array | null;
+    readonly name: string;
+    readonly madeAt: UnixSeconds;
+  }): OpenerEntry {
+    const { account, hubRootKey, rootKey, credentialId } = input;
+    const name = wellFormed(input.name);
+    const time = unixSeconds(input.madeAt);
+    return new OpenerEntry(
+      token,
+      call(() => this.#opener.entry(account, hubRootKey, rootKey, credentialId, name, time)),
+    );
+  }
+
+  /**
+   * Opens the copy of the root key that is sealed to this opener, on a device
+   * that pinned `rootKey` for `account`. A device that signs in calls
+   * `ViewerState.signIn`. A copy for another opener fails with
+   * `bad_signature`, one of another root key with `wrong_signer`.
+   *
+   * An opener with the secret of `Passkeys.create` fails with `invalid_input`:
+   * only one from `Passkeys.open` shows that the passkey opens the copy.
+   */
+  openShare(account: Uint8Array, rootKey: Uint8Array, share: Uint8Array): RootKey {
+    return new RootKey(
+      token,
+      this.use((opener) => opener.openShare(account, rootKey, share)),
+    );
+  }
+
+  /** @internal For `ViewerState.signIn`, too. */
+  use<T>(run: (opener: wasm.Opener) => T): T {
+    if (this.#isNew) throw new CryptoError("invalid_input");
+    return call(() => run(this.#opener));
+  }
+
+  /** Disposal wipes the secret, after which operations that require it fail. */
+  dispose(): void {
+    this.#opener.free();
+  }
+
+  toJSON(): { readonly type: "Opener"; readonly id: string } {
+    return { type: "Opener", id: toHex(this.id) };
+  }
+
+  [inspect](): string {
+    return `Opener { id: ${toHex(this.id)} }`;
+  }
+}
+
+/**
+ * An opener that is to come into the list of its account, from `Opener.entry`
+ * or from another device that asks (`ViewerState.verifyOpenerRequest`).
+ */
+export class OpenerEntry {
+  #entry: wasm.OpenerEntry;
+
+  /** @internal */
+  constructor(given: symbol, entry: wasm.OpenerEntry) {
+    check(given);
+    this.#entry = entry;
+  }
+
+  get info(): OpenerInfo {
+    return openerInfo(call(() => this.#entry.info()));
+  }
+
+  /** @internal */
+  use<T>(run: (entry: wasm.OpenerEntry) => T): T {
+    return call(() => run(this.#entry));
+  }
+
+  dispose(): void {
+    this.#entry.free();
+  }
+}
+
+/** The verified list of an account's openers, or that it has none yet. */
+export class OpenerList {
+  #list: wasm.OpenerList;
+
+  /** @internal */
+  constructor(given: symbol, list: wasm.OpenerList) {
+    check(given);
+    this.#list = list;
+  }
+
+  /** All of them. The person has to see each one before a list that follows is signed. */
+  get openers(): readonly OpenerInfo[] {
+    return call(() => this.#list.openers()).map(openerInfo);
+  }
+
+  /** What to keep as the newest list this device has seen, or `null` if there is none yet. */
+  get envelope(): Uint8Array | null {
+    return call(() => this.#list.envelope()) ?? null;
+  }
+
+  /** @internal */
+  use<T>(run: (list: wasm.OpenerList) => T): T {
+    return call(() => run(this.#list));
+  }
+
+  dispose(): void {
+    this.#list.free();
+  }
+}
+
 /**
  * What one viewer knows of the key directory of one hub: hub keys, pinned
  * root keys, revocations and a time floor. Store it with
@@ -2027,6 +2261,63 @@ export class ViewerState {
     } finally {
       made.free();
     }
+  }
+
+  /**
+   * Signs in with `opener` on a device that knows nothing of the account
+   * (identity protocol section 21.5). The rest is what the hub answered to
+   * `opener.id`: the sealed copy, the list of openers, the root key statement
+   * and the root key changes, oldest first. Pins the root key.
+   *
+   * It throws if the answer does not fit the opener. Then nothing is pinned,
+   * and the device stops: it sends nothing more and offers no way to go on.
+   */
+  signIn(input: {
+    readonly opener: Opener;
+    readonly share: Uint8Array;
+    readonly openers: Uint8Array;
+    readonly statement: Uint8Array;
+    readonly changes: readonly Uint8Array[];
+  }): OpenedAccount {
+    const { share, openers, statement } = input;
+    const changes = [...input.changes];
+    const now = this.#now();
+    const made = input.opener.use((opener) =>
+      this.#state.signIn(opener, share, openers, statement, changes, now),
+    );
+    return freed(made, (opened) =>
+      Object.freeze({
+        account: opened.account(),
+        rootKey: new RootKey(token, opened.rootKey()),
+        openers: new OpenerList(token, opened.openers()),
+      }),
+    );
+  }
+
+  /**
+   * Verifies the list of the openers of `account` with its pinned root key.
+   * `newest` is the `envelope` of the newest list that this device has seen, or
+   * `null`: an older one of the same root key fails with `broken_chain`.
+   */
+  verifyOpeners(account: Uint8Array, envelope: Uint8Array, newest: Uint8Array | null): OpenerList {
+    const now = this.#now();
+    return new OpenerList(
+      token,
+      call(() => this.#state.verifyOpeners(account, envelope, newest, now)),
+    );
+  }
+
+  /**
+   * Verifies that the device of `standing` asks for an opener of `account`
+   * (identity protocol section 21.6). Show the person what it asks for, and
+   * sign a list with it only after their consent.
+   */
+  verifyOpenerRequest(account: Uint8Array, standing: Uint8Array, request: Uint8Array): OpenerEntry {
+    const now = this.#now();
+    return new OpenerEntry(
+      token,
+      call(() => this.#state.verifyOpenerRequest(account, standing, request, now)),
+    );
   }
 
   pinnedRootKey(account: Uint8Array): Uint8Array | null {
@@ -2593,6 +2884,26 @@ export class WhitespaceCrypto {
       token,
       call(() => this.#module.OrganisationKey.generateVoice(organisation)),
       this.#module,
+    );
+  }
+
+  /**
+   * The opener with these 32 secret bytes: what a passkey computed, or what a
+   * key file holds. The array is not changed: wipe it with `fill(0)`.
+   */
+  opener(secret: Uint8Array): Opener {
+    return new Opener(
+      token,
+      withSecret(secret, (copy) => call(() => this.#module.Opener.fromSecret(copy))),
+      isNew(secret),
+    );
+  }
+
+  /** The list of an account that has no openers yet, for the first `RootKey.signOpeners`. */
+  noOpeners(account: Uint8Array, hubRootKey: Uint8Array): OpenerList {
+    return new OpenerList(
+      token,
+      call(() => this.#module.OpenerList.none(account, hubRootKey)),
     );
   }
 

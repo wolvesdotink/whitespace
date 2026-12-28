@@ -1,6 +1,6 @@
 // packages/crypto/src/passkey.ts against the browser's own WebAuthn, with
 // Chromium's virtual authenticator in place of a person and a provider. No
-// screen uses it yet, so the page is empty and takes the module alone.
+// screen uses it yet, so the page is empty and takes the sources of the package alone.
 
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
@@ -10,7 +10,7 @@ import type * as PasskeyModule from "@whitespace/crypto/passkey";
 import { expect, test } from "../fixtures";
 import { appDir } from "../harness/paths";
 
-const source = join(appDir, "../../packages/crypto/src/passkey.ts");
+const sources = join(appDir, "../../packages/crypto/src");
 // Passkeys refuse an address in numbers, and Chromium takes this name as secure.
 const PAGE = "http://localhost/";
 
@@ -22,12 +22,17 @@ declare global {
 
 /** A page with `window.passkeys`, and an authenticator that always says yes. */
 async function open(page: Page, { hasPrf = true, host = "localhost" } = {}) {
-  const module = stripTypeScriptTypes(readFileSync(source, "utf8"));
-  await page.route("**/*", (route) =>
-    new URL(route.request().url()).pathname === "/passkey.js"
-      ? route.fulfill({ contentType: "text/javascript", body: module })
-      : route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Passkeys</title>" }),
-  );
+  await page.route("**/*", (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (!pathname.endsWith(".ts")) {
+      return route.fulfill({
+        contentType: "text/html",
+        body: "<!doctype html><title>Passkeys</title>",
+      });
+    }
+    const body = stripTypeScriptTypes(readFileSync(join(sources, pathname), "utf8"));
+    return route.fulfill({ contentType: "text/javascript", body });
+  });
   await page.goto(PAGE);
   const devtools = await page.context().newCDPSession(page);
   await devtools.send("WebAuthn.enable");
@@ -44,7 +49,7 @@ async function open(page: Page, { hasPrf = true, host = "localhost" } = {}) {
   });
   await page.addScriptTag({
     type: "module",
-    content: `import { browserPasskeys } from "/passkey.js"; window.passkeys = browserPasskeys("${host}");`,
+    content: `import { browserPasskeys } from "/passkey.ts"; window.passkeys = browserPasskeys("${host}");`,
   });
   await page.waitForFunction(() => window.passkeys !== undefined);
   /** Whether the person proves who they are at the next sheet. */
