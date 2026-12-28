@@ -104,6 +104,38 @@ test("another device with the phrase reads what this one backed up, and nobody e
   expect(() => root.openBackup(sealed, tablet.deviceKey, f.account, f.now)).toThrow("wrong_signer");
 });
 
+test("a new root key takes the earlier backup keys along, and they open what is older", async () => {
+  const crypto = await loadCrypto();
+  const phone = crypto.generateSession(f.account, f.hubRootKey);
+  const messenger = await messengerOf(phone);
+  const index = { account: phone.accountText, written_at: f.now, conversations: [], parts: [] };
+  const payload = messenger.writeIndex(JSON.stringify(index));
+  const [first, second, third] = [0, 1, 2].map(() => crypto.generateRootKey());
+  if (!first || !second || !third) throw new Error("no root keys");
+  const [oldest, older] = [first, second].map((root) => phone.sealBackup(payload, root.backupKey));
+  if (!oldest || !older) throw new Error("no backups");
+
+  const kept = first.backupKeys(f.account, null).sealFor(second);
+  const next = second.backupKeys(f.account, kept).sealFor(third);
+  const keys = third.backupKeys(f.account, next);
+  for (const sealed of [oldest, older]) {
+    expect(keys.open(sealed, phone.deviceKey, f.now)).toEqual(payload);
+    const anew = keys.reseal(sealed, phone.deviceKey, f.now, third.backupKey);
+    expect(third.openBackup(anew, phone.deviceKey, f.account, f.now)).toEqual(payload);
+  }
+  const alone = third.backupKeys(f.account, null);
+  expect(() => alone.open(older, phone.deviceKey, f.now)).toThrow("bad_signature");
+
+  expect(() => second.backupKeys(f.account, next)).toThrow("wrong_signer");
+  expect(() => third.backupKeys(new Uint8Array(16).fill(7), next)).toThrow("wrong_account");
+  const changed = next.map((byte, at) => (at === next.length - 1 ? byte ^ 1 : byte));
+  expect(() => third.backupKeys(f.account, changed)).toThrow("bad_signature");
+
+  expect(JSON.stringify(keys)).toBe('{"type":"BackupKeys"}');
+  keys.dispose();
+  expect(() => keys.open(oldest, phone.deviceKey, f.now)).toThrow();
+});
+
 test("a device signs nothing as its backup but an index of its own account", async () => {
   const crypto = await loadCrypto();
   const session = crypto.generateSession(f.account, f.hubRootKey);

@@ -846,6 +846,36 @@ fresh.dispose();
 
 Rejected: one call for each act, "add", "remove" and "replace". A new root key can do all three at once, and each call would have to say what happens to the rest. Rejected: `signIn` as separate steps, of which an app could leave one out.
 
+### What a screen calls, in which order
+
+"Reads the openers" is `GET /identity/openers`, then `verifyOpeners` with the newest list this device knows of. "Touch" is `passkeys.open`, then the lookup of the opener and its `openShare`, which gives the root key. "Wipes" means `dispose()` of every key and `fill(0)` of every secret.
+
+| The person | The calls, in this order |
+|---|---|
+| gives the account a passkey | Reads the openers. `passkeys.create`, `entry`, `signOpeners` with all ids and the new entry, `PUT /identity/openers`. Then a second touch with the new passkey, on the copy that the hub gives out now, and `PUT /identity/openers/opened`. Only after that the last other way in may go. Wipes |
+| signs in | Touch without `openShare`: `POST /identity/opener-lookups`, `GET /directory/accounts/{account}/root-key`, `signIn`. Then it certifies and enrols the device, `PUT /identity/openers/opened`. Wipes |
+| removes an opener | Reads the openers and shows them all. After the choice a touch with one that stays, `signOpeners` without the id, `PUT /identity/openers`. Wipes |
+| wants a passkey on a device that was let in without one | `passkeys.create`, `entry`, `session.requestOpener`, `PUT /identity/opener-request`. It shows that another device has to agree within 7 days |
+| answers such a request | Reads the openers with their `requests`. `verifyOpenerRequest` with the standing of the device that asks, from the directory. Shows which device asks and the opener's name. Yes: touch, `signOpeners` with all ids and the entry, `PUT /identity/openers`, which ends the request. No: `DELETE /identity/opener-requests/{device}`. Wipes |
+| replaces the root key | Reads the openers and the devices. The person picks which of both stay. Touch, which gives the old root key. `old.backupKeys(account, earlier)`, `crypto.generateRootKey()`, then on the new one `signOpeners` with those that stay and `signBackupKey` with number 1, `keys.sealFor(new)`, and `old.change`. It stores the whole body, sends it as `POST /identity/accounts/{account}/root-key-changes`, and sends the same bytes again until the directory shows the change. Then it seals the backups anew, as in the next row. Wipes |
+| comes back to backups that were not sealed anew | Touch, `root.backupKeys(account, earlier)`. For each entry of `GET /media/backups` whose `recipient` is not the hash of `root.backupKey`: read it, `keys.reseal`, `PUT` it back. Once a new list names no other recipient, `DELETE /identity/earlier-backups/{key id of the root key}`. Wipes |
+
+The body of the change is `{ change, openers: { openers, shares }, backup_key, earlier_backups }`. `openers` is needed if the account has a list, also when none of them stays, and `earlier_backups` if the hub has some. An account that has its backups turned off sends no `backup_key`, but `earlier_backups` all the same if the hub still has some: a change without them gets `earlier_backups_missing`.
+
+**What a screen must never do**
+
+- **Sign a list by itself.** It signs only because the person changed something, after they saw every opener, and only over a list whose number is the newest this device can know. It never "repairs" a list that looks wrong, and signs nothing at a start or in the background.
+- **Count up after `broken_chain`.** Another device was first. It reads the openers again, shows them, and asks the person again.
+- **Sign a second time for a lost answer.** It sends the same bytes again. The hub takes a repeat, and a second list with the same number is another list.
+- **Go on after `signIn` or `openShare` threw.** It tells the hub nothing more, and offers no "continue anyway".
+- **Give up a way in before the proof.** The secret that comes with a new passkey proves nothing, and neither does a 204.
+- **Answer a request without the person,** or show the name in it as if it were proven. Whoever asks chose it. What is certain is which device signed it.
+- **Keep a secret.** The 32 bytes, the opener, the root key and the backup keys live for one act. None goes into the store, a log, a message or an address. The hash of an opener goes into the body of the lookup and of `opened`, and nowhere else.
+- **Take the notes for proof.** `taken_on`, `taken_by` and `first_opened_on` are what the hub says. They help a person to recognise an opener.
+- **Drop earlier backup keys in silence.** If `backupKeys` throws for what the hub keeps, the screen says that older backups may be lost, and only then goes on with `null`. It deletes them at the hub only after a list of the backups that names no other recipient, or once the person gave up the rest.
+
+A device in its first 14 days gets `device_too_new` for a removal, a new root key, the end of another device's request and of the earlier backup keys. A screen says so before the touch, not after it.
+
 ## Approving a new device
 
 A device that is signed in lets a new one in (identity protocol section 22). One of the two shows a QR code, the other scans it, and their messages lie in a box at the hub. No screen uses this yet.
@@ -984,7 +1014,7 @@ The Rust side is tested in `crates/ws-ffi`: against the protocol's test vectors 
 
 ## The interface of ws-ffi
 
-`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey`, `OrganisationKey`, `StaffKey` `NewDevice`, `OfferedDevice` and the types of openers are immutable, `Session`, `ViewerState`, `ObjectCheck`, `ExportRequest`, `ShownApproval` and `Messenger` protect mutable state with a `Mutex`, and all of them are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock, the storage and, behind the trait `CopyHost`, the two files of a clean copy, whose refusals are a set of their own (`CopyRefusal`). So are the faults of a recovery phrase (`PhraseFault`), one of which carries a position.
+`crates/ws-ffi` is written for binding generators. The binding interface uses byte slices, strings, integers, options, booleans, collections, handles and plain records; there is no async, no I/O and no global state. The Rust handles expose synchronous instance methods taking `&self`, with the platform's secure random source used by cryptographic operations. `RootKey`, `OrganisationKey`, `StaffKey`, `NewDevice`, `OfferedDevice`, `BackupKeys` and the types of openers are immutable, `Session`, `ViewerState`, `ObjectCheck`, `ExportRequest`, `ShownApproval` and `Messenger` protect mutable state with a `Mutex`, and all of them are `Send + Sync`. Rust exposes `ClientError`, which carries one `ErrorCode`. The callers do all I/O: the hub requests, the clock, the storage and, behind the trait `CopyHost`, the two files of a clean copy, whose refusals are a set of their own (`CopyRefusal`). So are the faults of a recovery phrase (`PhraseFault`), one of which carries a position.
 
 `Messenger` runs `ws_mls::Messenger` for `src/messages.ts`. Its methods take and return strings, some of them JSON, so `wasm-bindgen` and UniFFI are on the same methods. Rejected: a type for each answer with an adapter for each binding, which would repeat the interface twice.
 

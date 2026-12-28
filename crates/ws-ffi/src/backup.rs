@@ -3,10 +3,12 @@
 //! `Messenger`, which holds neither the root key nor the device key. So an
 //! index crosses between the two as the payload of its envelope.
 
-use ws_crypto::EncapsulationKey;
-use ws_protocol::UnixTime;
+use core::fmt;
+
+use ws_crypto::{ContentHash, DecapsulationKey, EncapsulationKey};
 use ws_protocol::backup::{BackupIndex, SealedBackupIndex, VerifiedBackupIndex};
-use ws_protocol::identity::{BackupKey, SignedBackupKey, backup_key_pair};
+use ws_protocol::identity::{BackupKey, EarlierBackups, SignedBackupKey, backup_key_pair};
+use ws_protocol::{AccountId, UnixTime};
 
 use crate::encoding::{self, base64url};
 use crate::error::{ErrorCode, Result};
@@ -84,8 +86,8 @@ impl RootKey {
         account: &[u8],
         now: u64,
     ) -> Result<Vec<u8>> {
-        let signed = self.open_signed(sealed, device_key, account, now)?;
-        Ok(signed.contents().to_payload_bytes()?)
+        self.backup_keys(account, None)?
+            .open(sealed, device_key, now)
     }
 
     /// Seals an index that [`open_backup`](Self::open_backup) opens, with the
@@ -104,25 +106,115 @@ impl RootKey {
         now: u64,
         backup_key: &[u8],
     ) -> Result<Vec<u8>> {
+        self.backup_keys(account, None)?
+            .reseal(sealed, device_key, now, backup_key)
+    }
+}
+
+/// The backup keys of an account that somebody with its root key has in hand:
+/// that of the root key itself and those of the root keys before it (identity
+/// section 21.8).
+///
+/// They open every backup of the account and have no stored form. Make them for
+/// the act that needs them, and drop them.
+#[cfg_attr(feature = "uniffi", derive(uniffi::Object))]
+pub struct BackupKeys {
+    account: AccountId,
+    /// Newest first.
+    pairs: Vec<DecapsulationKey>,
+}
+
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl RootKey {
+    /// The backup keys of `account`, whose root key this is. `earlier` is what
+    /// the hub keeps sealed for this root key, if anything.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+    /// 16 bytes. For `earlier` the parse errors of identity section 21.8,
+    /// [`WrongAccount`](ErrorCode::WrongAccount),
+    /// [`WrongSigner`](ErrorCode::WrongSigner) if it is sealed for another
+    /// root key, and [`BadSignature`](ErrorCode::BadSignature) if it does not
+    /// open. Without `earlier` the call then still gives this root key's own.
+    pub fn backup_keys(&self, account: &[u8], earlier: Option<Vec<u8>>) -> Result<BackupKeys> {
+        let account = encoding::account(account)?;
+        let mut pairs = vec![backup_key_pair(self.signing_key())?];
+        if let Some(earlier) = earlier {
+            let earlier = EarlierBackups::from_bytes(&earlier)?;
+            pairs.extend(earlier.open(&account, self.signing_key())?);
+        }
+        Ok(BackupKeys { account, pairs })
+    }
+}
+
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+impl BackupKeys {
+    /// All of them, sealed for `new_root_key`, which is about to take the place
+    /// of the root key they came from: `earlier_backups` of the change.
+    ///
+    /// # Errors
+    ///
+    /// [`SigningFailed`](ErrorCode::SigningFailed) if the random source fails.
+    pub fn seal_for(&self, new_root_key: &RootKey) -> Result<Vec<u8>> {
+        let sealed = EarlierBackups::seal(self.account, new_root_key.signing_key(), &self.pairs)?;
+        Ok(sealed.as_bytes().to_vec())
+    }
+
+    /// Opens an index as [`RootKey::open_backup`] does, whichever of the keys
+    /// it is sealed to.
+    ///
+    /// # Errors
+    ///
+    /// [`BadSignature`](ErrorCode::BadSignature) for an index that is sealed to
+    /// none of them, and the other errors of that call.
+    pub fn open(&self, sealed: &[u8], device_key: &[u8], now: u64) -> Result<Vec<u8>> {
+        let signed = self.open_signed(sealed, device_key, now)?;
+        Ok(signed.contents().to_payload_bytes()?)
+    }
+
+    /// Seals an index that [`open`](Self::open) opens to `backup_key`, as
+    /// [`RootKey::reseal_backup`] does.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`open`](Self::open), and
+    /// [`InvalidInput`](ErrorCode::InvalidInput) for a key that does not decode.
+    pub fn reseal(
+        &self,
+        sealed: &[u8],
+        device_key: &[u8],
+        now: u64,
+        backup_key: &[u8],
+    ) -> Result<Vec<u8>> {
         let key = EncapsulationKey::from_bytes(backup_key).map_err(|_| ErrorCode::InvalidInput)?;
-        let signed = self.open_signed(sealed, device_key, account, now)?;
+        let signed = self.open_signed(sealed, device_key, now)?;
         Ok(signed.signed().seal_to(&key)?.as_bytes().to_vec())
     }
 }
 
-impl RootKey {
+impl BackupKeys {
     fn open_signed(
         &self,
         sealed: &[u8],
         device_key: &[u8],
-        account: &[u8],
         now: u64,
     ) -> Result<VerifiedBackupIndex> {
-        let account = encoding::account(account)?;
         let device_key = identity_device_key(device_key)?;
-        let signed =
-            SealedBackupIndex::from_bytes(sealed)?.open(&backup_key_pair(self.signing_key())?)?;
-        Ok(signed.verify(&device_key, &account, UnixTime::from_secs(now))?)
+        let sealed = SealedBackupIndex::from_bytes(sealed)?;
+        let recipient = sealed.recipient();
+        let mut pairs = self.pairs.iter();
+        let pair = pairs
+            .find(|pair| ContentHash::of(pair.encapsulation_key().as_bytes()) == recipient)
+            .ok_or(ErrorCode::BadSignature)?;
+        let signed = sealed.open(pair)?;
+        Ok(signed.verify(&device_key, &self.account, UnixTime::from_secs(now))?)
+    }
+}
+
+impl fmt::Debug for BackupKeys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BackupKeys").finish_non_exhaustive()
     }
 }
 
