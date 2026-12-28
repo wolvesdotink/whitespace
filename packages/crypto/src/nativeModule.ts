@@ -51,6 +51,56 @@ function missing(): never {
 /** The native key of each root key that this module made, for a call that takes two. */
 const nativeKeys = new WeakMap<object, native.RootKey>();
 
+/** The native handles of openers, for the calls that take one. */
+const nativeOpeners = new WeakMap<object, native.Opener>();
+const nativeEntries = new WeakMap<object, native.OpenerEntry>();
+const nativeLists = new WeakMap<object, native.OpenerList>();
+
+function handleOf<T>(handles: WeakMap<object, T>, made: object): T {
+  const handle = handles.get(made);
+  if (handle === undefined) throw new TypeError("an opener of another module");
+  return handle;
+}
+
+function opener(key: native.Opener): wasm.Opener {
+  const made: wasm.Opener = owned(
+    {
+      id: () => key.id(),
+      entry: (...given: Given<Parameters<wasm.Opener["entry"]>>) => {
+        const [account, hub, root, credential, name, at] = given;
+        const id = credential ?? undefined;
+        return openerEntry(run(() => key.entry(account, hub, root, id, name, BigInt(at))));
+      },
+      openShare: (account: Uint8Array, root: Uint8Array, share: Uint8Array) =>
+        rootKey(run(() => key.openShare(account, root, share))),
+    },
+    key,
+  );
+  nativeOpeners.set(made, key);
+  return made;
+}
+
+function openerEntry(entry: native.OpenerEntry): wasm.OpenerEntry {
+  const made: wasm.OpenerEntry = owned({ info: () => openerInfo(entry.info()) }, entry);
+  nativeEntries.set(made, entry);
+  return made;
+}
+
+const openerInfo = (made: native.OpenerInfo): wasm.OpenerInfo =>
+  owned({ ...made, credentialId: made.credentialId });
+
+function openerList(list: native.OpenerList): wasm.OpenerList {
+  const made: wasm.OpenerList = owned(
+    { openers: () => list.openers().map(openerInfo), envelope: () => list.envelope() },
+    list,
+  );
+  nativeLists.set(made, list);
+  return made;
+}
+
+const signedOpeners = ({ envelope, shares }: native.SignedOpenerList): wasm.SignedOpenerList =>
+  owned({ envelope, shares: shares.map((share) => owned(share)) });
+
 function rootKey(key: native.RootKey): wasm.RootKey {
   const made: wasm.RootKey = owned(
     {
@@ -77,6 +127,13 @@ function rootKey(key: native.RootKey): wasm.RootKey {
         at: number,
         backupKey: Uint8Array,
       ) => run(() => key.resealBackup(sealed, device, account, BigInt(at), backupKey)),
+      signOpeners: (before: wasm.OpenerList, keep: Uint8Array[], at: number) =>
+        signedOpeners(run(() => key.signOpeners(handleOf(nativeLists, before), keep, BigInt(at)))),
+      signOpenersWith: (...given: Given<Parameters<wasm.RootKey["signOpenersWith"]>>) => {
+        const [before, keep, entry, at] = given;
+        const [list, added] = [handleOf(nativeLists, before), handleOf(nativeEntries, entry)];
+        return signedOpeners(run(() => key.signOpenersWith(list, keep, added, BigInt(at))));
+      },
       change: (...given: Given<Parameters<wasm.RootKey["change"]>>) => {
         const [account, hub, next, previous, keep, end, at] = given;
         const newKey = nativeKeys.get(next);
@@ -299,6 +356,8 @@ function session(key: native.Session): wasm.Session {
       receivingKey: (at: number) => run(() => key.receivingKey(BigInt(at))),
       openShare: (organisation: Uint8Array, expected: Uint8Array, share: Uint8Array) =>
         organisationKey(run(() => key.openShare(organisation, expected, share))),
+      requestOpener: (entry: wasm.OpenerEntry, at: number) =>
+        run(() => key.requestOpener(handleOf(nativeEntries, entry), BigInt(at))),
       sealBackup: (index: Uint8Array, backupKey: Uint8Array) =>
         run(() => key.sealBackup(index, backupKey)),
       signOut: (at: number) => owned(run(() => key.signOut(BigInt(at)))),
@@ -473,6 +532,43 @@ class ViewerState extends Owned implements wasm.ViewerState {
   ): wasm.HeldBackupKey {
     return owned(
       run(() => this.#state.backupKey(account, statement, held ?? undefined, BigInt(at))),
+    );
+  }
+
+  signIn(...given: Given<Parameters<wasm.ViewerState["signIn"]>>): wasm.OpenedAccount {
+    const [by, share, openers, statement, changes, at] = given;
+    const key = handleOf(nativeOpeners, by);
+    const opened = run(() =>
+      this.#state.signIn(key, share, openers, statement, changes, BigInt(at)),
+    );
+    return owned(
+      {
+        account: () => opened.account(),
+        rootKey: () => rootKey(opened.rootKey()),
+        openers: () => openerList(opened.openers()),
+      },
+      opened,
+    );
+  }
+
+  verifyOpeners(
+    account: Uint8Array,
+    envelope: Uint8Array,
+    newest: Uint8Array | null | undefined,
+    at: number,
+  ): wasm.OpenerList {
+    const held = newest ?? undefined;
+    return openerList(run(() => this.#state.verifyOpeners(account, envelope, held, BigInt(at))));
+  }
+
+  verifyOpenerRequest(
+    account: Uint8Array,
+    standing: Uint8Array,
+    request: Uint8Array,
+    at: number,
+  ): wasm.OpenerEntry {
+    return openerEntry(
+      run(() => this.#state.verifyOpenerRequest(account, standing, request, BigInt(at))),
     );
   }
 
@@ -706,6 +802,10 @@ export const nativeModule: Module = {
   OrganisationKey: {
     generateRoot: (id) => organisationKey(run(() => native.OrganisationKey.generateRoot(id))),
     generateVoice: (id) => organisationKey(run(() => native.OrganisationKey.generateVoice(id))),
+  },
+  Opener: { fromSecret: (secret) => opener(run(() => native.Opener.fromSecret(secret))) },
+  OpenerList: {
+    none: (account, hub) => openerList(run(() => native.OpenerList.none(account, hub))),
   },
   StaffKey: { generate: missing, restore: missing },
   ExportRequest: {

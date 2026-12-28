@@ -5,6 +5,8 @@
 //
 // Each call shows the system's sheet once, so an app makes it from a press.
 
+import { markNew } from "./newSecret.ts";
+
 /** What the PRF of every passkey is asked for. Another input gives other secrets. */
 const PRF_INPUT = new TextEncoder().encode("whitespace/identity/v1/opener");
 
@@ -43,6 +45,7 @@ export type CreatedPasskey = {
   /**
    * `null` if the provider gave none yet. Many give it only when the passkey
    * is used, whatever they say of it now, so `open` it before giving up.
+   * An opener made of it gives an entry for the list and opens nothing.
    */
   readonly secret: Uint8Array | null;
 };
@@ -156,7 +159,8 @@ function passkeysOf(
   return {
     async create(passkey) {
       const made = await create(passkey);
-      return "reason" in made ? made : { ok: true, id: made.id, secret: made.secret };
+      if ("reason" in made) return made;
+      return { ok: true, id: made.id, secret: made.secret && markNew(made.secret) };
     },
     async open(ids = []) {
       const used = await open(ids);

@@ -11,7 +11,7 @@
 //! A phrase that comes in ([`RootKey::from_phrase`]) is a JavaScript
 //! string, which nobody can wipe; Rust wipes its own copy. Any other
 //! secret that comes in ([`RootKey::restore`], [`Session::restore`],
-//! [`StaffKey::restore`]) arrives as an owned buffer in WebAssembly memory,
+//! [`StaffKey::restore`], [`openers::Opener::from_secret`]) arrives as an owned buffer in WebAssembly memory,
 //! which Rust wipes when the call reaches cleanup. The restore glue copies
 //! the public hub key first, so a failure converting that argument occurs
 //! before the secret is copied into WebAssembly memory. Key derivation can
@@ -27,6 +27,7 @@
 //! can carry, fails the call that would return it with the same code.
 
 mod messenger;
+mod openers;
 mod results;
 
 use js_sys::Uint8Array;

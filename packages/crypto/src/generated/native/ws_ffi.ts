@@ -934,6 +934,10 @@ export enum ErrorCode {
      */
     WrongAccount,
     /**
+     * A structure names another hub or service than expected.
+     */
+    WrongAudience,
+    /**
      * A key standing answer carries a revocation of another key.
      */
     RevocationMismatch,
@@ -956,6 +960,10 @@ export enum ErrorCode {
      * A hub key certificate names a key held for another role.
      */
     RoleConflict,
+    /**
+     * The list of openers does not have this opener, or not as it was made.
+     */
+    OpenerMismatch,
     /**
      * A directory time went back. [`ViewerState`](crate::ViewerState)
      * keeps its own floor, so a caller of this crate does not see it.
@@ -1088,34 +1096,36 @@ const FfiConverterTypeErrorCode = (() => {
                 case 21: return ErrorCode.SizeMismatch;
                 case 22: return ErrorCode.HashMismatch;
                 case 23: return ErrorCode.WrongAccount;
-                case 24: return ErrorCode.RevocationMismatch;
-                case 25: return ErrorCode.RootKeyChanged;
-                case 26: return ErrorCode.RootKeyReplaced;
-                case 27: return ErrorCode.BrokenChain;
-                case 28: return ErrorCode.RoleConflict;
-                case 29: return ErrorCode.ClockWentBack;
-                case 30: return ErrorCode.MissingSignature;
-                case 31: return ErrorCode.Replayed;
-                case 32: return ErrorCode.TermsMismatch;
-                case 33: return ErrorCode.SigningFailed;
-                case 34: return ErrorCode.UnsupportedBlock;
-                case 35: return ErrorCode.UnusedMedia;
-                case 36: return ErrorCode.InvalidCharacters;
-                case 37: return ErrorCode.NotNormalized;
-                case 38: return ErrorCode.InvalidFormat;
-                case 39: return ErrorCode.ClusterTooLong;
-                case 40: return ErrorCode.TooLong;
-                case 41: return ErrorCode.MissingPartnershipLabel;
-                case 42: return ErrorCode.AspectMismatch;
-                case 43: return ErrorCode.OutOfRange;
-                case 44: return ErrorCode.MediaTypeNotSupported;
-                case 45: return ErrorCode.InvalidInput;
-                case 46: return ErrorCode.WrongKeyKind;
-                case 47: return ErrorCode.WrongHub;
-                case 48: return ErrorCode.SignedOut;
-                case 49: return ErrorCode.StateCorrupt;
-                case 50: return ErrorCode.Randomness;
-                case 51: return ErrorCode.Unexpected;
+                case 24: return ErrorCode.WrongAudience;
+                case 25: return ErrorCode.RevocationMismatch;
+                case 26: return ErrorCode.RootKeyChanged;
+                case 27: return ErrorCode.RootKeyReplaced;
+                case 28: return ErrorCode.BrokenChain;
+                case 29: return ErrorCode.RoleConflict;
+                case 30: return ErrorCode.OpenerMismatch;
+                case 31: return ErrorCode.ClockWentBack;
+                case 32: return ErrorCode.MissingSignature;
+                case 33: return ErrorCode.Replayed;
+                case 34: return ErrorCode.TermsMismatch;
+                case 35: return ErrorCode.SigningFailed;
+                case 36: return ErrorCode.UnsupportedBlock;
+                case 37: return ErrorCode.UnusedMedia;
+                case 38: return ErrorCode.InvalidCharacters;
+                case 39: return ErrorCode.NotNormalized;
+                case 40: return ErrorCode.InvalidFormat;
+                case 41: return ErrorCode.ClusterTooLong;
+                case 42: return ErrorCode.TooLong;
+                case 43: return ErrorCode.MissingPartnershipLabel;
+                case 44: return ErrorCode.AspectMismatch;
+                case 45: return ErrorCode.OutOfRange;
+                case 46: return ErrorCode.MediaTypeNotSupported;
+                case 47: return ErrorCode.InvalidInput;
+                case 48: return ErrorCode.WrongKeyKind;
+                case 49: return ErrorCode.WrongHub;
+                case 50: return ErrorCode.SignedOut;
+                case 51: return ErrorCode.StateCorrupt;
+                case 52: return ErrorCode.Randomness;
+                case 53: return ErrorCode.Unexpected;
                 default: throw new UniffiInternalError.UnexpectedEnumCase();
             }
         }
@@ -1144,34 +1154,36 @@ const FfiConverterTypeErrorCode = (() => {
                 case ErrorCode.SizeMismatch: return c.writeI32(21);
                 case ErrorCode.HashMismatch: return c.writeI32(22);
                 case ErrorCode.WrongAccount: return c.writeI32(23);
-                case ErrorCode.RevocationMismatch: return c.writeI32(24);
-                case ErrorCode.RootKeyChanged: return c.writeI32(25);
-                case ErrorCode.RootKeyReplaced: return c.writeI32(26);
-                case ErrorCode.BrokenChain: return c.writeI32(27);
-                case ErrorCode.RoleConflict: return c.writeI32(28);
-                case ErrorCode.ClockWentBack: return c.writeI32(29);
-                case ErrorCode.MissingSignature: return c.writeI32(30);
-                case ErrorCode.Replayed: return c.writeI32(31);
-                case ErrorCode.TermsMismatch: return c.writeI32(32);
-                case ErrorCode.SigningFailed: return c.writeI32(33);
-                case ErrorCode.UnsupportedBlock: return c.writeI32(34);
-                case ErrorCode.UnusedMedia: return c.writeI32(35);
-                case ErrorCode.InvalidCharacters: return c.writeI32(36);
-                case ErrorCode.NotNormalized: return c.writeI32(37);
-                case ErrorCode.InvalidFormat: return c.writeI32(38);
-                case ErrorCode.ClusterTooLong: return c.writeI32(39);
-                case ErrorCode.TooLong: return c.writeI32(40);
-                case ErrorCode.MissingPartnershipLabel: return c.writeI32(41);
-                case ErrorCode.AspectMismatch: return c.writeI32(42);
-                case ErrorCode.OutOfRange: return c.writeI32(43);
-                case ErrorCode.MediaTypeNotSupported: return c.writeI32(44);
-                case ErrorCode.InvalidInput: return c.writeI32(45);
-                case ErrorCode.WrongKeyKind: return c.writeI32(46);
-                case ErrorCode.WrongHub: return c.writeI32(47);
-                case ErrorCode.SignedOut: return c.writeI32(48);
-                case ErrorCode.StateCorrupt: return c.writeI32(49);
-                case ErrorCode.Randomness: return c.writeI32(50);
-                case ErrorCode.Unexpected: return c.writeI32(51);
+                case ErrorCode.WrongAudience: return c.writeI32(24);
+                case ErrorCode.RevocationMismatch: return c.writeI32(25);
+                case ErrorCode.RootKeyChanged: return c.writeI32(26);
+                case ErrorCode.RootKeyReplaced: return c.writeI32(27);
+                case ErrorCode.BrokenChain: return c.writeI32(28);
+                case ErrorCode.RoleConflict: return c.writeI32(29);
+                case ErrorCode.OpenerMismatch: return c.writeI32(30);
+                case ErrorCode.ClockWentBack: return c.writeI32(31);
+                case ErrorCode.MissingSignature: return c.writeI32(32);
+                case ErrorCode.Replayed: return c.writeI32(33);
+                case ErrorCode.TermsMismatch: return c.writeI32(34);
+                case ErrorCode.SigningFailed: return c.writeI32(35);
+                case ErrorCode.UnsupportedBlock: return c.writeI32(36);
+                case ErrorCode.UnusedMedia: return c.writeI32(37);
+                case ErrorCode.InvalidCharacters: return c.writeI32(38);
+                case ErrorCode.NotNormalized: return c.writeI32(39);
+                case ErrorCode.InvalidFormat: return c.writeI32(40);
+                case ErrorCode.ClusterTooLong: return c.writeI32(41);
+                case ErrorCode.TooLong: return c.writeI32(42);
+                case ErrorCode.MissingPartnershipLabel: return c.writeI32(43);
+                case ErrorCode.AspectMismatch: return c.writeI32(44);
+                case ErrorCode.OutOfRange: return c.writeI32(45);
+                case ErrorCode.MediaTypeNotSupported: return c.writeI32(46);
+                case ErrorCode.InvalidInput: return c.writeI32(47);
+                case ErrorCode.WrongKeyKind: return c.writeI32(48);
+                case ErrorCode.WrongHub: return c.writeI32(49);
+                case ErrorCode.SignedOut: return c.writeI32(50);
+                case ErrorCode.StateCorrupt: return c.writeI32(51);
+                case ErrorCode.Randomness: return c.writeI32(52);
+                case ErrorCode.Unexpected: return c.writeI32(53);
             }
         }
         allocationSize(value: TypeName): number {
@@ -1630,6 +1642,73 @@ const FfiConverterTypeImageVersion = (() => {
              FfiConverterUInt16.allocationSize(value.width) +
              FfiConverterUInt16.allocationSize(value.height) +
              FfiConverterSequenceString.allocationSize(value.locations);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * An opener as the person reads it in the list.
+ */
+export type OpenerInfo = {
+    /**
+     * What [`Opener::id`] gives for this opener.
+     */
+    id: Uint8Array,
+    /**
+     * The credential id of a passkey, or `None` for a key file.
+     */
+    credentialId?: Uint8Array,
+    /**
+     * The name that whoever made the entry chose.
+     */
+    name: string,
+    /**
+     * The day on which it was made, by the clock of that device, in days
+     * since 1 January 1970 in UTC.
+     */
+    madeOn: number
+}
+
+/**
+ * Generated factory for {@link OpenerInfo} record objects.
+ */
+export const OpenerInfo = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<OpenerInfo, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<OpenerInfo>,
+    });
+})();
+
+const FfiConverterTypeOpenerInfo = (() => {
+    type TypeName = OpenerInfo;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                id: FfiConverterUint8Array.readFromCursor(c), 
+                credentialId: FfiConverterOptionalBytes.readFromCursor(c), 
+                name: FfiConverterString.readFromCursor(c), 
+                madeOn: FfiConverterUInt32.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterUint8Array.writeIntoCursor(value.id, c);
+            FfiConverterOptionalBytes.writeIntoCursor(value.credentialId, c);
+            FfiConverterString.writeIntoCursor(value.name, c);
+            FfiConverterUInt32.writeIntoCursor(value.madeOn, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterUint8Array.allocationSize(value.id) +
+             FfiConverterOptionalBytes.allocationSize(value.credentialId) +
+             FfiConverterString.allocationSize(value.name) +
+             FfiConverterUInt32.allocationSize(value.madeOn);
             
         }
     };
@@ -2151,6 +2230,58 @@ const FfiConverterTypePostDraft = (() => {
 })();
 
 /**
+ * The copy of the root secret for one opener.
+ */
+export type SealedToOpener = {
+    /**
+     * What [`Opener::id`] gives for the opener.
+     */
+    id: Uint8Array,
+    /**
+     * The copy, which only this opener opens.
+     */
+    share: Uint8Array
+}
+
+/**
+ * Generated factory for {@link SealedToOpener} record objects.
+ */
+export const SealedToOpener = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<SealedToOpener, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<SealedToOpener>,
+    });
+})();
+
+const FfiConverterTypeSealedToOpener = (() => {
+    type TypeName = SealedToOpener;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                id: FfiConverterUint8Array.readFromCursor(c), 
+                share: FfiConverterUint8Array.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterUint8Array.writeIntoCursor(value.id, c);
+            FfiConverterUint8Array.writeIntoCursor(value.share, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterUint8Array.allocationSize(value.id) +
+             FfiConverterUint8Array.allocationSize(value.share);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * A signed comment: the envelope, its comment id and the JSON body of
  * `PUT /comments/{comment_id}` without `replaces`, which the hub keeps
  * outside the signed bytes (comments section 5.2).
@@ -2280,6 +2411,59 @@ const FfiConverterTypeSignedManifest = (() => {
              FfiConverterUint8Array.allocationSize(value.manifestId) +
              FfiConverterString.allocationSize(value.manifestIdText) +
              FfiConverterString.allocationSize(value.body);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
+ * A new list, with the copies that the hub does not have yet.
+ */
+export type SignedOpenerList = {
+    /**
+     * The envelope of the list.
+     */
+    envelope: Uint8Array,
+    /**
+     * A copy for each opener that needs one: the new one, and with another
+     * root key than before every one.
+     */
+    shares: Array<SealedToOpener>
+}
+
+/**
+ * Generated factory for {@link SignedOpenerList} record objects.
+ */
+export const SignedOpenerList = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<SignedOpenerList, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<SignedOpenerList>,
+    });
+})();
+
+const FfiConverterTypeSignedOpenerList = (() => {
+    type TypeName = SignedOpenerList;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                envelope: FfiConverterUint8Array.readFromCursor(c), 
+                shares: FfiConverterSequenceTypeSealedToOpener.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterUint8Array.writeIntoCursor(value.envelope, c);
+            FfiConverterSequenceTypeSealedToOpener.writeIntoCursor(value.shares, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterUint8Array.allocationSize(value.envelope) +
+             FfiConverterSequenceTypeSealedToOpener.allocationSize(value.shares);
             
         }
     };
@@ -5059,6 +5243,290 @@ const uniffiTypeObjectCheckObjectFactory: UniffiObjectFactory<ObjectCheckLike> =
 }})();
 const FfiConverterTypeObjectCheck = new FfiConverterObject(uniffiTypeObjectCheckObjectFactory);
 
+export type OpenerListLike = OpenerList;
+
+
+/**
+ * The verified list of an account's openers, or that it has none yet.
+ */
+export class OpenerList extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "OpenerList";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeOpenerListObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * The list of an account that has no list yet, on the hub whose root key
+ * is `hub_root_key`.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) and
+ * [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm).
+ */
+    static none(account: Uint8Array, hubRootKey: Uint8Array): OpenerListLike /*throws*/ {
+    return FfiConverterTypeOpenerList.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_openerlist_none(
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(hubRootKey, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * The envelope, to keep as the newest list that this device has seen.
+ */
+    envelope(): Uint8Array | undefined {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_openerlist_envelope(
+                uniffiTypeOpenerListObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalBytes.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The openers. Before anybody signs a list that follows this one, the
+ * person has to see each of them (identity section 21.6).
+ */
+    openers(): Array<OpenerInfo> {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_openerlist_openers(
+                uniffiTypeOpenerListObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceTypeOpenerInfo.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeOpenerListObjectFactory.pointer(this);
+            uniffiTypeOpenerListObjectFactory.freePointer(pointer);
+            uniffiTypeOpenerListObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is OpenerList {
+        return uniffiTypeOpenerListObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeOpenerListObjectFactory: UniffiObjectFactory<OpenerListLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeOpenerListObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): OpenerListLike {
+        const instance = Object.create(OpenerList.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "OpenerList";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: OpenerListLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: OpenerListLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_openerlist(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_openerlist(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is OpenerListLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "OpenerList";
+    },
+}})();
+const FfiConverterTypeOpenerList = new FfiConverterObject(uniffiTypeOpenerListObjectFactory);
+
+export type OpenerEntryLike = OpenerEntry;
+
+
+/**
+ * An opener that is to come into the list of its account: made on this
+ * device by [`Opener::entry`], or asked for by another device of the
+ * account ([`ViewerState::verify_opener_request`]).
+ */
+export class OpenerEntry extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "OpenerEntry";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeOpenerEntryObjectFactory.bless(pointer);
+}
+
+    
+
+    
+/**
+ * What the person reads of it.
+ */
+    info(): OpenerInfo {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_openerentry_info(
+                uniffiTypeOpenerEntryObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeOpenerInfo.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeOpenerEntryObjectFactory.pointer(this);
+            uniffiTypeOpenerEntryObjectFactory.freePointer(pointer);
+            uniffiTypeOpenerEntryObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is OpenerEntry {
+        return uniffiTypeOpenerEntryObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeOpenerEntryObjectFactory: UniffiObjectFactory<OpenerEntryLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeOpenerEntryObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): OpenerEntryLike {
+        const instance = Object.create(OpenerEntry.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "OpenerEntry";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: OpenerEntryLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: OpenerEntryLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_openerentry(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_openerentry(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is OpenerEntryLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "OpenerEntry";
+    },
+}})();
+const FfiConverterTypeOpenerEntry = new FfiConverterObject(uniffiTypeOpenerEntryObjectFactory);
+
 export type RootKeyLike = RootKey;
 
 
@@ -5481,6 +5949,76 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
+ * Signs the list that follows `before`, with the openers of it that
+ * `keep` names by id, and seals this root key to them if `before` is of
+ * another root key. So the same call removes an opener and takes those
+ * that stay along to a new root key.
+ *
+ * Call it only because the person changed something, after they saw every
+ * opener of `before` (identity section 21.6). `signed_at` is the device's
+ * clock.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an id that `before` does
+ * not have, [`Malformed`](ErrorCode::Malformed) for one that is there
+ * twice, [`OverLimit`](ErrorCode::OverLimit), and the signing errors.
+ */
+    signOpeners(before: OpenerListLike, keep: Array<Uint8Array>, signedAt: bigint): SignedOpenerList /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_rootkey_sign_openers(
+                uniffiTypeRootKeyObjectFactory.clonePointer(this),
+        FfiConverterTypeOpenerList.lower(before, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(keep, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(signedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeSignedOpenerList.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * As [`sign_openers`](Self::sign_openers), and adds `opener`, which was
+ * made for this root key.
+ *
+ * # Errors
+ *
+ * Those of [`sign_openers`](Self::sign_openers),
+ * [`WrongAccount`](ErrorCode::WrongAccount) for an opener of another
+ * account, [`WrongAudience`](ErrorCode::WrongAudience) for one that was
+ * made for another hub, [`OpenerMismatch`](ErrorCode::OpenerMismatch)
+ * for one that was made for another root key, and
+ * [`Malformed`](ErrorCode::Malformed) for one that `keep` names already.
+ */
+    signOpenersWith(before: OpenerListLike, keep: Array<Uint8Array>, opener: OpenerEntryLike, signedAt: bigint): SignedOpenerList /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_rootkey_sign_openers_with(
+                uniffiTypeRootKeyObjectFactory.clonePointer(this),
+        FfiConverterTypeOpenerList.lower(before, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(keep, nativeModule().rustbuffer_alloc),
+        FfiConverterTypeOpenerEntry.lower(opener, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(signedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeSignedOpenerList.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * The encoded ML-DSA-87 verifying key, tag byte `0x41` included.
  */
     verifyingKey(): Uint8Array {
@@ -5578,6 +6116,367 @@ const uniffiTypeRootKeyObjectFactory: UniffiObjectFactory<RootKeyLike> = (() => 
     },
 }})();
 const FfiConverterTypeRootKey = new FfiConverterObject(uniffiTypeRootKeyObjectFactory);
+
+export type OpenedAccountLike = OpenedAccount;
+
+
+/**
+ * An account that a passkey or a key file opened on a device that knew
+ * nothing of it.
+ */
+export class OpenedAccount extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "OpenedAccount";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeOpenedAccountObjectFactory.bless(pointer);
+}
+
+    
+
+    
+/**
+ * The account id, 16 bytes.
+ */
+    account(): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_openedaccount_account(
+                uniffiTypeOpenedAccountObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The openers of the account.
+ */
+    openers(): OpenerListLike {
+    return FfiConverterTypeOpenerList.lift(uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_openedaccount_openers(
+                uniffiTypeOpenedAccountObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * The root key, to certify this device's key. Neither store it nor show
+ * its phrase.
+ */
+    rootKey(): RootKeyLike {
+    return FfiConverterTypeRootKey.lift(uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_openedaccount_root_key(
+                uniffiTypeOpenedAccountObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeOpenedAccountObjectFactory.pointer(this);
+            uniffiTypeOpenedAccountObjectFactory.freePointer(pointer);
+            uniffiTypeOpenedAccountObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is OpenedAccount {
+        return uniffiTypeOpenedAccountObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeOpenedAccountObjectFactory: UniffiObjectFactory<OpenedAccountLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeOpenedAccountObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): OpenedAccountLike {
+        const instance = Object.create(OpenedAccount.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "OpenedAccount";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: OpenedAccountLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: OpenedAccountLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_openedaccount(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_openedaccount(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is OpenedAccountLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "OpenedAccount";
+    },
+}})();
+const FfiConverterTypeOpenedAccount = new FfiConverterObject(uniffiTypeOpenedAccountObjectFactory);
+
+export type OpenerLike = Opener;
+
+
+/**
+ * What the holder of a passkey or a key file has in hand (identity section
+ * 21.1).
+ *
+ * It opens the account, and has no stored form. Make one for the act that
+ * needs it, and drop it.
+ */
+export class Opener extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "Opener";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeOpenerObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * The opener with these 32 secret bytes: what the passkey computed, or
+ * what the key file holds. Wipes `secret`.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for another length.
+ */
+    static fromSecret(secret: Uint8Array): OpenerLike /*throws*/ {
+    return FfiConverterTypeOpener.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_opener_from_secret(
+        FfiConverterUint8Array.lower(secret, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * The entry of this opener for the list of `account` on the hub whose
+ * root key is `hub_root_key`. `root_key` is the encoded root key that is
+ * to sign the list: the one this device pinned, or the new one that is
+ * about to take its place.
+ *
+ * `credential_id` is that of the passkey, or `None` for a key file.
+ * `name` is what the person reads in the list, 1 to 64 bytes. Of
+ * `made_at`, the device's clock, the entry keeps the day.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) or
+ * [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for an
+ * account or a key that does not decode or is of another kind,
+ * [`OverLimit`](ErrorCode::OverLimit) for a name or a credential id that
+ * is too long, and [`Malformed`](ErrorCode::Malformed) for an empty one
+ * or a name that the list refuses.
+ */
+    entry(account: Uint8Array, hubRootKey: Uint8Array, rootKey: Uint8Array, credentialId: Uint8Array | undefined, name: string, madeAt: bigint): OpenerEntryLike /*throws*/ {
+    return FfiConverterTypeOpenerEntry.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_opener_entry(
+                uniffiTypeOpenerObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(hubRootKey, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(rootKey, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(credentialId, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(madeAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * The hash of the public key, 32 bytes. It names the opener in the list,
+ * and a device that signs in asks the hub with it. It says nothing of
+ * the secret.
+ */
+    id(): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_opener_id(
+                uniffiTypeOpenerObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Opens the copy of the root secret that is sealed to this opener, on a
+ * device that knows the account. `root_key` is the encoded root key it
+ * pinned. A device that signs in calls [`ViewerState::sign_in`].
+ *
+ * # Errors
+ *
+ * The parse errors of a share,
+ * [`WrongAccount`](ErrorCode::WrongAccount) for one of another account,
+ * [`WrongSigner`](ErrorCode::WrongSigner) for one of another root key,
+ * and [`BadSignature`](ErrorCode::BadSignature) for one that is sealed to
+ * another opener or was changed.
+ */
+    openShare(account: Uint8Array, rootKey: Uint8Array, share: Uint8Array): RootKeyLike /*throws*/ {
+    return FfiConverterTypeRootKey.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_opener_open_share(
+                uniffiTypeOpenerObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(rootKey, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(share, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeOpenerObjectFactory.pointer(this);
+            uniffiTypeOpenerObjectFactory.freePointer(pointer);
+            uniffiTypeOpenerObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is Opener {
+        return uniffiTypeOpenerObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeOpenerObjectFactory: UniffiObjectFactory<OpenerLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeOpenerObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): OpenerLike {
+        const instance = Object.create(Opener.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "Opener";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: OpenerLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: OpenerLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_opener(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_opener(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is OpenerLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "Opener";
+    },
+}})();
+const FfiConverterTypeOpener = new FfiConverterObject(uniffiTypeOpenerObjectFactory);
 
 export type SessionLike = Session;
 
@@ -5879,6 +6778,37 @@ private constructor(pointer: UniffiHandle) {
                 return nativeModule().uniffi_ws_ffi_fn_method_session_receiving_key(
                 uniffiTypeSessionObjectFactory.clonePointer(this),
         FfiConverterUInt64.lower(issuedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Asks the other devices of the account to add `opener`, which this
+ * device made and cannot add itself, because it has no opener at hand
+ * (identity section 21.6). Returns the envelope.
+ *
+ * # Errors
+ *
+ * [`WrongAccount`](ErrorCode::WrongAccount) for an opener of another
+ * account, [`WrongAudience`](ErrorCode::WrongAudience) for one that was
+ * made for another hub, [`SignedOut`](ErrorCode::SignedOut) after a
+ * sign-out, and [`SigningFailed`](ErrorCode::SigningFailed).
+ */
+    requestOpener(opener: OpenerEntryLike, signedAt: bigint): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_request_opener(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterTypeOpenerEntry.lower(opener, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(signedAt, nativeModule().rustbuffer_alloc),
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
@@ -6888,6 +7818,40 @@ export class ViewerState extends UniffiAbstractObject {
     }
     
 /**
+ * Signs in with `opener` on a device that knows nothing of the account
+ * (identity section 21.5). The rest is what the hub answered to the
+ * opener's id: the sealed copy, the list of openers, the root key
+ * statement and the root key changes, oldest first. Pins the root key.
+ *
+ * On an error the device stops: it sends nothing more, and does not
+ * offer to go on. Nothing is pinned then.
+ *
+ * # Errors
+ *
+ * The code of the first step of section 21.5 that fails, and
+ * [`Expired`](ErrorCode::Expired) or
+ * [`RootKeyChanged`](ErrorCode::RootKeyChanged) if this state knows the
+ * account with a later or another root key.
+ */
+    signIn(opener: OpenerLike, share: Uint8Array, openers: Uint8Array, statement: Uint8Array, changes: Array<Uint8Array>, systemTime: bigint): OpenedAccountLike /*throws*/ {
+    return FfiConverterTypeOpenedAccount.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_sign_in(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterTypeOpener.lower(opener, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(share, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(openers, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(statement, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(changes, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
  * The root key that the hub's statement `envelope` names for `account`,
  * to show its code. Pins nothing, and says nothing about who holds it.
  *
@@ -7149,6 +8113,66 @@ export class ViewerState extends UniffiAbstractObject {
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
+    }
+    
+/**
+ * Verifies that a device of `account` asks for an opener: the device of
+ * `standing`, a fresh key standing answer of the directory. Show the
+ * person what it asks for, and sign a list with it only after their
+ * consent.
+ *
+ * # Errors
+ *
+ * The errors of a standing answer,
+ * [`WrongAccount`](ErrorCode::WrongAccount) for one about another
+ * account, [`WrongSigner`](ErrorCode::WrongSigner) for a device that is
+ * revoked or did not sign the request,
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes or has no pin, and the errors of identity section 21.6.
+ */
+    verifyOpenerRequest(account: Uint8Array, standing: Uint8Array, request: Uint8Array, systemTime: bigint): OpenerEntryLike /*throws*/ {
+    return FfiConverterTypeOpenerEntry.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_opener_request(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(standing, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(request, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * Verifies the list of the openers of `account` against the root key
+ * pinned for it. `newest` is the envelope of the newest list that this
+ * device has seen: an older one of the same root key never takes its
+ * place. One of an earlier root key does not count.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes or has no pin, the errors of identity section 21.4, and
+ * [`BrokenChain`](ErrorCode::BrokenChain) for a list that is older than
+ * `newest`.
+ */
+    verifyOpeners(account: Uint8Array, envelope: Uint8Array, newest: Uint8Array | undefined, systemTime: bigint): OpenerListLike /*throws*/ {
+    return FfiConverterTypeOpenerList.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_openers(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(envelope, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalBytes.lower(newest, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
     }
     
 /**
@@ -7915,6 +8939,9 @@ const FfiConverterSequenceString = new FfiConverterArray(FfiConverterString);
 // FfiConverter for DraftCover | undefined
 const FfiConverterOptionalTypeDraftCover = new FfiConverterOptional(FfiConverterTypeDraftCover);
 
+// FfiConverter for Uint8Array | undefined
+const FfiConverterOptionalBytes = new FfiConverterOptional(FfiConverterUint8Array);
+
 // FfiConverter for string | undefined
 const FfiConverterOptionalString = new FfiConverterOptional(FfiConverterString);
 
@@ -7924,17 +8951,20 @@ const FfiConverterOptionalUInt64 = new FfiConverterOptional(FfiConverterUInt64);
 // FfiConverter for Array<DraftBlock>
 const FfiConverterSequenceTypeDraftBlock = new FfiConverterArray(FfiConverterTypeDraftBlock);
 
+// FfiConverter for Array<SealedToOpener>
+const FfiConverterSequenceTypeSealedToOpener = new FfiConverterArray(FfiConverterTypeSealedToOpener);
+
 // FfiConverter for StoryWords | undefined
 const FfiConverterOptionalTypeStoryWords = new FfiConverterOptional(FfiConverterTypeStoryWords);
-
-// FfiConverter for Uint8Array | undefined
-const FfiConverterOptionalBytes = new FfiConverterOptional(FfiConverterUint8Array);
 
 // FfiConverter for Array<PostBlock>
 const FfiConverterSequenceTypePostBlock = new FfiConverterArray(FfiConverterTypePostBlock);
 
 // FfiConverter for Array<string> | undefined
 const FfiConverterOptionalSequenceString = new FfiConverterOptional(FfiConverterSequenceString);
+
+// FfiConverter for Array<OpenerInfo>
+const FfiConverterSequenceTypeOpenerInfo = new FfiConverterArray(FfiConverterTypeOpenerInfo);
 
 // FfiConverter for Array<Uint8Array>
 const FfiConverterSequenceBytes = new FfiConverterArray(FfiConverterUint8Array);
@@ -8138,6 +9168,39 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_objectcheck_update() !== 38570) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_objectcheck_update");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_openedaccount_account() !== 31116) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_openedaccount_account");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_openedaccount_openers() !== 49662) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_openedaccount_openers");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_openedaccount_root_key() !== 59255) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_openedaccount_root_key");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_constructor_opener_from_secret() !== 30803) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_opener_from_secret");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_opener_entry() !== 58646) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_opener_entry");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_opener_id() !== 1781) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_opener_id");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_opener_open_share() !== 8543) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_opener_open_share");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_openerentry_info() !== 31175) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_openerentry_info");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_constructor_openerlist_none() !== 18731) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_openerlist_none");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_openerlist_envelope() !== 12365) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_openerlist_envelope");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_openerlist_openers() !== 61957) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_openerlist_openers");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_organisationkey_generate_root() !== 63893) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_organisationkey_generate_root");
     }
@@ -8198,6 +9261,12 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_sign_backup_key() !== 43427) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_sign_backup_key");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_sign_openers() !== 27978) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_sign_openers");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_sign_openers_with() !== 20754) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_sign_openers_with");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_verifying_key() !== 30100) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_verifying_key");
     }
@@ -8233,6 +9302,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_receiving_key() !== 23600) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_receiving_key");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_session_request_opener() !== 27448) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_request_opener");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_seal_backup() !== 23646) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_seal_backup");
@@ -8315,6 +9387,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_root_key_replaced_at() !== 55590) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_root_key_replaced_at");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_sign_in() !== 30518) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_sign_in");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_stated_root_key() !== 6050) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_stated_root_key");
     }
@@ -8335,6 +9410,12 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_image_versions() !== 54744) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_image_versions");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_opener_request() !== 57721) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_opener_request");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_openers() !== 25831) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_openers");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_own_comment() !== 61229) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_own_comment");
@@ -8388,14 +9469,21 @@ export default Object.freeze({
     FfiConverterTypeImageVersion,
     FfiConverterTypeMessenger,
     FfiConverterTypeObjectCheck,
+    FfiConverterTypeOpenedAccount,
+    FfiConverterTypeOpener,
+    FfiConverterTypeOpenerEntry,
+    FfiConverterTypeOpenerInfo,
+    FfiConverterTypeOpenerList,
     FfiConverterTypeOrganisationKey,
     FfiConverterTypePhraseFault,
     FfiConverterTypePostBlock,
     FfiConverterTypePostDraft,
     FfiConverterTypeRootKey,
+    FfiConverterTypeSealedToOpener,
     FfiConverterTypeSession,
     FfiConverterTypeSignedComment,
     FfiConverterTypeSignedManifest,
+    FfiConverterTypeSignedOpenerList,
     FfiConverterTypeSignedPost,
     FfiConverterTypeSignedStatement,
     FfiConverterTypeSignedStory,

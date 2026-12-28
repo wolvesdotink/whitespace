@@ -253,6 +253,22 @@ impl ViewerState {
         (inner.state.pins().root_key(account).cloned(), now)
     }
 
+    /// The hub of this state, as the audience of what is signed for it.
+    pub(crate) fn audience(&self) -> Audience {
+        Audience::from_bytes(*self.hub.as_bytes())
+    }
+
+    /// Runs `f` on the directory state, at one reading of the floor.
+    pub(crate) fn with_state<T>(
+        &self,
+        system_time: u64,
+        f: impl FnOnce(&mut DirectoryState, UnixTime) -> Result<T>,
+    ) -> Result<T> {
+        let mut inner = self.lock();
+        let now = inner.now(system_time);
+        f(&mut inner.state, now)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         // Every method leaves the state consistent before it can fail, so
         // a poisoned lock still holds a consistent value.
