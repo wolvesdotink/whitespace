@@ -3,7 +3,7 @@
 // The operator's own numbers belong on paper: nobody signs in to look one up.
 
 import { type StaffClient, systemClock } from "@whitespace/crypto";
-import { Panel, PillButton, Text, TextField, webElement } from "@whitespace/ui";
+import { Panel, PillButton, Text, TextField, useTheme, webElement } from "@whitespace/ui";
 import { type ComponentRef, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
@@ -21,7 +21,7 @@ import {
   sentOf,
 } from "./crime";
 import { SendControls, useSending } from "./form";
-import { timeText } from "./order";
+import { pathOf, timeText } from "./order";
 import { type CaseView, when } from "./words";
 
 const STEPS = [
@@ -44,6 +44,8 @@ export function Danger({
   const t = useText();
   const intl = useIntl();
   const [open, setOpen] = useState(() => inDanger(view));
+  const theme = useTheme();
+  const path = pathOf(view.content);
   const notes = view.crime_reports ?? [];
   const last = useRef<ComponentRef<typeof View>>(null);
   // The form goes with what it noted, so focus moves to the note, which stands last.
@@ -64,6 +66,7 @@ export function Danger({
         />
       </View>
       {open && STEPS.map((step) => <Text key={step}>{t(step)}</Text>)}
+      {open && path !== null && <Text selectable>{t("danger.link", { path })}</Text>}
       {notes.map(({ noted_at, report, staff }, index) => (
         // No two notes of a case say the same.
         <View
@@ -86,7 +89,8 @@ export function Danger({
           <Quoted label={t("danger.sent")} text={report.sent} />
         </View>
       ))}
-      {open && (
+      {/* Hidden, not gone: it keeps what somebody wrote, and an answer still on its way. */}
+      <View style={{ gap: theme.space.lg, display: open ? "flex" : "none" }}>
         <NoteForm
           client={client}
           caseId={view.case_id}
@@ -95,7 +99,7 @@ export function Danger({
             setNoted((times) => times + 1);
           }}
         />
-      )}
+      </View>
     </Panel>
   );
 }

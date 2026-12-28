@@ -96,6 +96,14 @@ it.each<[string, string | null]>([
   expect(download).not.toHaveBeenCalled();
 });
 
+it("fetches nothing of an image that was taken down, and says so without another try", async () => {
+  const { run, download } = setup({ ok: true, bytes: PNG, mediaType: "image/png" });
+  const image = { ...photo("c1"), mediaType: "image/png", removed: true };
+  expect(await run(image)).toEqual({ kind: "failed", failure: "removed" });
+  expect(download).not.toHaveBeenCalled();
+  expect(canRetry("removed")).toBe(false);
+});
+
 it("fetches nothing on a platform without a decoder", async () => {
   const { run, download } = setup({ ok: true, bytes: PNG, mediaType: "image/png" }, null);
   expect(await run()).toEqual({ kind: "failed", failure: "platform" });

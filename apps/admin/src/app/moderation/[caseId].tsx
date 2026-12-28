@@ -60,6 +60,7 @@ import {
   closed,
   type Decision,
   decisionNotes,
+  heldOr,
   type Kind,
   kindOf,
   otherReader,
@@ -467,7 +468,7 @@ function CaseBody({
       {kind === "post" && (
         <ReportedPost
           post={read}
-          state={post.shown?.state ?? null}
+          state={heldOr(view, post.shown?.state ?? null)}
           topic={post.shown?.topic}
           area={post.shown?.area && areaName(post.shown.area, intl.locale)}
           markedAsAd={post.shown?.markedAsAd}

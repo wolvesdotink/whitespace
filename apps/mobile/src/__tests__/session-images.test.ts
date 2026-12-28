@@ -153,6 +153,17 @@ describe("an image of another account's post", () => {
   });
 });
 
+it("says of an image that a reversal left off the platform that it was taken down", async () => {
+  const { hub, api } = await signedIn(OTHER);
+  const page = signedPage({ entries: ["image"] });
+  const image = firstImage(await api.readPostsOf(AUTHOR, null));
+  expect(image.removed).toBe(false);
+  const posts = page.posts.map((post) => ({ ...post, delisted: [image.original] }));
+  hub.pages.set(AUTHOR, { ...page, posts });
+  const gone = firstImage(await api.readPostsOf(AUTHOR, null));
+  expect(await shown(api, gone)).toEqual({ kind: "failed", failure: "removed" });
+});
+
 it("gives a photo the smaller versions the hub signed, and none for an answer that does not decode", async () => {
   const { hub, api } = await signedIn(OTHER);
   const page = signedPage();

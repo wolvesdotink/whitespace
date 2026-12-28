@@ -198,17 +198,19 @@ on box rm /deaf
 # The alert, and how often it has arrived after another run. systemd refuses
 # a sixth start within ten seconds unless the count is reset.
 told() { on database sh -c 'systemctl reset-failed whitespace-cases; systemctl start whitespace-cases' && [ "$(on box grep -cx "database: waiting for a moderator: $1" /alerts)" = "$2" ]; }
-report='cases 1, complaints 0; reported as against the law: yes; orders without an answer for a day: 0; orders after which a person is to be told: 0'
+report='cases 1, complaints 0; reported as a danger to a child, to life or to safety: no; reported as against the law: yes; orders without an answer for a day: 0; orders after which a person is to be told: 0'
 told "$report" 1
 told "$report" 1
 on database touch -d '25 hours ago' /var/lib/whitespace-cases/told
 told "$report" 2
+on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"UPDATE moderation.reports SET category = 'self_harm'"
+told "${report/safety: no/safety: yes}" 1
 on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"SET search_path = moderation; UPDATE cases SET state = 'closed';
 INSERT INTO decisions SELECT case_id, 'no_action', NULL, NULL, NULL, 'x', 'report', false, 'platform', NULL, case_id, 0, false, false FROM cases;
 INSERT INTO complaints (complaint_id, case_id, party, received_at, explanation, state) SELECT case_id, case_id, 'author', 0, 'x', 'open' FROM cases"
-report='cases 0, complaints 1; reported as against the law: no; orders without an answer for a day: 0; orders after which a person is to be told: 0'
+report='cases 0, complaints 1; reported as a danger to a child, to life or to safety: no; reported as against the law: no; orders without an answer for a day: 0; orders after which a person is to be told: 0'
 told "$report" 1
-say "a case and a complaint reach the operator, once each, again after a day, and again after a failed alert"
+say "a case and a complaint reach the operator, once each, again after a day, when somebody reports a danger, and again after a failed alert"
 # What a login could do that may switch the log's triggers off.
 staff_log() { on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"SET session_replication_role = replica; $1"; }
 fits() { on database sh -c 'systemctl reset-failed whitespace-staff-log; systemctl start whitespace-staff-log'; }

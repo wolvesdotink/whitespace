@@ -50800,7 +50800,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Until when the hub keeps a copy of what it removed as terrorist content,\nor what an authority ordered removed as such, or longer if an authority\nor a court asks for that, in seconds since the Unix epoch. Never says\nwhether one asked for longer. Absent after that time and when it keeps\nnone, also once a complaint reversed the decision."
+            "description": "Until when the hub keeps a copy of what it removed as terrorist content,\nwhat an authority ordered removed as such, or what shows a known picture\nof child abuse, or longer if an authority\nor a court asks for that, in seconds since the Unix epoch. Never says\nwhether one asked for longer. Absent after that time and when it keeps\nnone, also once a complaint reversed the decision."
           },
           "law": {
             "type": [

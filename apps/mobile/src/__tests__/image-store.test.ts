@@ -60,6 +60,8 @@ it("downloads an image once for every screen that shows it", async () => {
   page();
   store.want(photo("c1"));
   expect(calls).toHaveLength(1);
+  // A read of the post that says it was taken down does not get it from here.
+  expect(store.stateOf({ ...photo("c1"), removed: true })).toEqual({ kind: "waiting" });
 });
 
 it("stops a download whose image left every screen, and starts it again when it comes back", async () => {

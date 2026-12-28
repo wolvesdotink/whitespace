@@ -24,7 +24,7 @@ fn order(site: &Site) -> Order {
 }
 
 /// What the operator hands out of `case`, with the bytes of its media.
-async fn handed_out(
+pub(crate) async fn handed_out(
     site: &Site,
     storage: Option<&TempDir>,
     case: &str,
