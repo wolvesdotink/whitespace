@@ -36,19 +36,40 @@ const VOICE = {
   checks: "exportData.voice.checks",
   export: "exportData.voice.export",
 } as const;
-/** What the file of an organisation holds, each as an item of a list. */
+/** What the file holds, each as an item of a list. */
+const OWN_HOLDS = [
+  "exportData.holds.account",
+  "exportData.holds.profile",
+  "exportData.holds.follows",
+  "exportData.holds.likes",
+  "exportData.holds.posts",
+  "exportData.holds.figures",
+  "exportData.holds.files",
+  "exportData.holds.reports",
+  "exportData.holds.decisions",
+  "exportData.holds.authorities",
+  "exportData.holds.groups",
+  "exportData.holds.notifications",
+  "exportData.holds.conversations",
+  "exportData.holds.collaborations",
+  "exportData.holds.money",
+  "exportData.holds.usage",
+] as const;
 const VOICE_HOLDS = [
-  "page",
-  "members",
-  "keys",
-  "posts",
-  "figures",
-  "follows",
-  "complaints",
-  "authorities",
-  "projects",
-  "money",
-  "usage",
+  "exportData.voice.page",
+  "exportData.voice.members",
+  "exportData.voice.keys",
+  "exportData.voice.posts",
+  "exportData.voice.figures",
+  "exportData.voice.files",
+  "exportData.voice.follows",
+  "exportData.voice.complaints",
+  "exportData.voice.decisions",
+  "exportData.voice.authorities",
+  "exportData.voice.projects",
+  "exportData.voice.collaborations",
+  "exportData.voice.money",
+  "exportData.voice.usage",
 ] as const;
 
 /**
@@ -58,7 +79,7 @@ const VOICE_HOLDS = [
  * the person left.
  */
 export function ExportScreen({ api, organisation }: { api: AccountApi; organisation?: string }) {
-  const words = organisation === undefined ? OWN : VOICE;
+  const [words, holds] = organisation === undefined ? [OWN, OWN_HOLDS] : [VOICE, VOICE_HOLDS];
   const intl = useIntl();
   const leave = useLeave("/account");
   const [state, setState] = useState<ExportState>({ kind: "idle" });
@@ -133,12 +154,7 @@ export function ExportScreen({ api, organisation }: { api: AccountApi; organisat
           {intl.formatMessage({ id: words.title })}
         </Text>
         <Text>{intl.formatMessage({ id: words.body })}</Text>
-        {organisation !== undefined && (
-          <List
-            testID="export-holds"
-            items={VOICE_HOLDS.map((one) => intl.formatMessage({ id: `exportData.voice.${one}` }))}
-          />
-        )}
+        <List testID="export-holds" items={holds.map((id) => intl.formatMessage({ id }))} />
         <Text>{intl.formatMessage({ id: words.leavesOut })}</Text>
         <Text>{intl.formatMessage({ id: words.notBackup })}</Text>
         <Text tone="muted">{intl.formatMessage({ id: words.checks })}</Text>

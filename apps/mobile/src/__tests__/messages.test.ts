@@ -129,7 +129,7 @@ describe("message files", () => {
           ...(["readers.limitPhoto", "statements.mediaKept", "postMenu.confirm"] as const),
           ...(["stories.deleteConfirm", "highlights.takeOffConfirm"] as const),
           ...(["deleteAccount.goesData", "deleteAccount.goesMedia"] as const),
-          ...(["exportData.body", "exportData.leavesOut"] as const),
+          ...(["exportData.holds.posts", "exportData.leavesOut"] as const),
           ...(["exportData.voice.posts", "exportData.voice.leavesOut"] as const),
           ...(["footprint.explain", "footprint.voice.explain"] as const),
           ...(["footprint.storageNote", "footprint.voice.storageNote"] as const),
