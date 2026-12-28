@@ -2,7 +2,7 @@ import type { CollaborationTerms, TermsPart, VerifiedFigures } from "@whitespace
 import type { AccountApi, Outcome } from "../session/controller";
 import type { PartDraft, PartMoney, Partnership, PartnershipMonth, PartObjection } from "./api";
 import { readShown, type Shown } from "./TermsScreen";
-import { samePart } from "./TermsText";
+import { sameWords } from "./TermsText";
 import { today } from "./termsDraft";
 
 /** A part of the terms that hold, with how far it is. */
@@ -204,8 +204,12 @@ export const isApproved = ({ answer, live_at }: PartDraft): boolean =>
   (answer === "approved" || answer === "approved_by_silence") && live_at == null;
 
 /** What names the part at `at` in every version of the terms: its words, and which one of several alike. */
-export function partKey(request: string, parts: readonly PartShown[], at: number): string {
+export function partKey(
+  request: string,
+  parts: readonly Pick<PartShown, "part">[],
+  at: number,
+): string {
   const part = parts[at]?.part;
-  const alike = parts.slice(0, at).filter((other) => part && samePart(other.part, part)).length;
+  const alike = parts.slice(0, at).filter((other) => part && sameWords(other.part, part)).length;
   return JSON.stringify([request, part?.kind, part?.by, part?.lastDay, part?.shows, alike]);
 }

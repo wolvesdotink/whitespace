@@ -51,8 +51,9 @@
 //! back there: the double of `ws-core` with its pages and the controls of
 //! a test under `/test-provider`. The test moves the database's clock and
 //! with it the time of the payments module, and no worker runs the steps of
-//! that module: a control does. Without the setting the
-//! hub takes no payments, as every hub does today.
+//! that module: a control does. It also takes the likes and views of parts
+//! that are due by then, and moves the months of a partnership into the past.
+//! Without the setting the hub takes no payments, as every hub does today.
 //! `WS_TEST_HUB_PAID_WORK=yes` opens all paid work between two sides that
 //! signed terms, which no hub does yet (decision 0011, section 12): the parts
 //! with a price and the partnerships, at the commission the ledger holds. It
@@ -520,7 +521,9 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         None => None,
     };
     let state = match &provider {
-        Some(provider) => state.with_extension(provider.service.clone()),
+        Some(provider) => state
+            .with_extension(provider.service.clone())
+            .with_extension(ws_core::MonthsMoney(std::sync::Arc::new(payments::Months))),
         None => state,
     };
     let state = match std::env::var("WS_TEST_HUB_VOICES").as_deref() {

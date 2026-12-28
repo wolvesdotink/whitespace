@@ -344,6 +344,8 @@ export const test = base.extend<{ people: boolean }, { admin: Admin }>({
           WS_STAFF_FIRST_OWNER_KEY: ownerKey.verifyingKeyText,
           WS_TEST_HUB_REVIEWER: "pass",
           WS_TEST_HUB_PROVES_WEBSITES: "yes",
+          WS_TEST_HUB_VOICES: "yes",
+          WS_TEST_HUB_PAID_WORK: "yes",
         },
       });
       try {
@@ -639,6 +641,8 @@ export const test = base.extend<{ people: boolean }, { admin: Admin }>({
                 rootKey,
                 hubUrl: hub.url,
                 ownComputer: false,
+                pages: true,
+                collaborations: true,
                 dir: peopleDir,
               });
             })();
