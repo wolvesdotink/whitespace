@@ -180,7 +180,7 @@ export function commentList(
     if (top?.ok === false) return top;
     const shown = top?.value.items[0];
     if (shown?.kind === "text") {
-      const project = shown.readers === "project" ? null : (shown.places?.project ?? null);
+      const project = shown.readers === "project" ? null : (shown.project ?? null);
       asMember = project !== null && (await post?.isMember?.(project)) === true;
       if (asMember && !before) answer = await readShown(cursor);
     }

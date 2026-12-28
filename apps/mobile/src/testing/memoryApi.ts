@@ -691,7 +691,10 @@ export function memoryApi(
   };
 
   const feed = () =>
-    state.following.flatMap(listed).sort((a, b) => publishedOf(b) - publishedOf(a));
+    state.following
+      .flatMap(listed)
+      .map(publicly)
+      .sort((a, b) => publishedOf(b) - publishedOf(a));
 
   /** The id stands for the signed bytes: a text signed twice is two stories, as with a real signature. */
   const signStory = (story: StoryToSign): SignedStory => {
@@ -790,10 +793,17 @@ export function memoryApi(
       hintsFit: image.hints !== null,
     };
   };
+  /** A post as the hub gives it to others: where else it shows and who reads it, only the author's own list says. */
+  const publicly = (post: Post): Post => {
+    if (post.kind !== "text" || post.places === undefined) return post;
+    const { places, readers: _, ...rest } = post;
+    return { ...rest, ...(places.project !== null && { project: places.project }) };
+  };
   /** What everybody reads, newest first. */
   const everybodys = () =>
     [...state.posts.keys()]
       .flatMap(listed)
+      .map(publicly)
       .filter((post) => post.kind === "text" && !state.deleted.has(post.author))
       .sort((a, b) => publishedOf(b) - publishedOf(a));
   const api: AccountApi = {
@@ -1067,19 +1077,22 @@ export function memoryApi(
       requests.push(`GET /posts/by-account/${account}`);
       const answer = queued<{ posts: Post[]; nextCursor: string | null }>("readPostsOf");
       if (answer !== undefined) return answer;
-      const { items, nextCursor } = page(listed(account), cursor);
+      const { items, nextCursor } = page(listed(account).map(publicly), cursor);
       return { ok: true, value: { posts: items, nextCursor } };
     },
     readHighlights: async (account) => {
       requests.push(`GET /posts/highlights/${account}`);
       const answer = queued<readonly Post[]>("readHighlights");
       if (answer !== undefined) return answer;
-      return { ok: true, value: (state.posts.get(account) ?? []).filter(isHighlight) };
+      return {
+        ok: true,
+        value: (state.posts.get(account) ?? []).filter(isHighlight).map(publicly),
+      };
     },
     readPagePosts: (page, cursor) => api.readPostsOf(page, cursor),
     readProjectPosts: async (project, cursor, membersOnly) => {
       requests.push(`GET /posts/by-project/${project}`);
-      const { items, nextCursor } = page(state.posts.get(project) ?? [], cursor);
+      const { items, nextCursor } = page((state.posts.get(project) ?? []).map(publicly), cursor);
       const readers: "project" | null = membersOnly ? "project" : null;
       const posts = items.map((post) => (post.kind === "text" ? { ...post, readers } : post));
       return { ok: true, value: { posts, nextCursor } };
@@ -1093,7 +1106,7 @@ export function memoryApi(
       const post = [...state.posts.values()].flat().find((one) => one.id === postId);
       if (post === undefined) return { ok: false, problem: { kind: "post_gone" } };
       requests.push(`GET /posts/${postId}`);
-      return { ok: true, value: post };
+      return { ok: true, value: publicly(post) };
     },
     readExplore: async (cursor) => {
       requests.push(`GET /posts/explore${cursor === null ? "" : `?cursor=${cursor}`}`);
@@ -1188,6 +1201,7 @@ export function memoryApi(
           const held = text.toLowerCase().split(/\s+/);
           return words.every((word) => held.some((one) => one.startsWith(word)));
         })
+        .map(publicly)
         .sort((a, b) => publishedOf(a) - publishedOf(b));
       const { items, nextCursor } = page(order === "oldest" ? oldest : oldest.reverse(), cursor);
       return { ok: true, value: { posts: items, nextCursor } };
