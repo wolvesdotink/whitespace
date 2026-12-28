@@ -262,6 +262,16 @@ const DEFINITIONS = {
       ret: FfiType.Void,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_fn_clone_approveddevice": {
+      args: [FfiType.Handle],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_free_approveddevice": {
+      args: [FfiType.Handle],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_clone_clienterror": {
       args: [FfiType.Handle],
       ret: FfiType.Handle,
@@ -292,12 +302,32 @@ const DEFINITIONS = {
       ret: FfiType.Void,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_clone_newdevice": {
+      args: [FfiType.Handle],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_free_newdevice": {
+      args: [FfiType.Handle],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_clone_objectcheck": {
       args: [FfiType.Handle],
       ret: FfiType.Handle,
       hasRustCallStatus: true,
     },
     "uniffi_ws_ffi_fn_free_objectcheck": {
+      args: [FfiType.Handle],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_clone_offereddevice": {
+      args: [FfiType.Handle],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_free_offereddevice": {
       args: [FfiType.Handle],
       ret: FfiType.Void,
       hasRustCallStatus: true,
@@ -372,6 +402,26 @@ const DEFINITIONS = {
       ret: FfiType.Void,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_clone_shownapproval": {
+      args: [FfiType.Handle],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_free_shownapproval": {
+      args: [FfiType.Handle],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_clone_unconfirmeddevice": {
+      args: [FfiType.Handle],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_free_unconfirmeddevice": {
+      args: [FfiType.Handle],
+      ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_clone_viewerstate": {
       args: [FfiType.Handle],
       ret: FfiType.Handle,
@@ -397,6 +447,11 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_func_draw_code": {
+      args: [FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_func_hub_audience": {
       args: [FfiType.RustBuffer],
       ret: FfiType.RustBuffer,
@@ -417,6 +472,16 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_func_read_approval_code": {
+      args: [FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_func_read_code": {
+      args: [FfiType.RustBuffer, FfiType.UInt32, FfiType.UInt32],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_func_read_terms": {
       args: [FfiType.RustBuffer],
       ret: FfiType.RustBuffer,
@@ -430,6 +495,26 @@ const DEFINITIONS = {
     "uniffi_ws_ffi_fn_func_story_words_fault": {
       args: [FfiType.RustBuffer],
       ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_approveddevice_account": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_approveddevice_certificate": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_approveddevice_root_key": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_approveddevice_session": {
+      args: [FfiType.Handle],
+      ret: FfiType.Handle,
       hasRustCallStatus: true,
     },
     "uniffi_ws_ffi_fn_method_clienterror_uniffi_trait_display": {
@@ -642,6 +727,41 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_constructor_newdevice_scan": {
+      args: [FfiType.RustBuffer, FfiType.RustBuffer],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_constructor_newdevice_show": {
+      args: [FfiType.RustBuffer],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_newdevice_box_name": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_newdevice_code": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_newdevice_digits": {
+      args: [FfiType.Handle, FfiType.RustBuffer],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_newdevice_offer": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_newdevice_open_answer": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.UInt64],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_constructor_objectcheck_new": {
       args: [FfiType.RustBuffer, FfiType.UInt64],
       ret: FfiType.Handle,
@@ -660,6 +780,16 @@ const DEFINITIONS = {
     "uniffi_ws_ffi_fn_method_objectcheck_update": {
       args: [FfiType.Handle, FfiType.RustBuffer],
       ret: FfiType.Void,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_constructor_offereddevice_from_code": {
+      args: [FfiType.RustBuffer, FfiType.RustBuffer, FfiType.RustBuffer],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_offereddevice_approve": {
+      args: [FfiType.Handle, FfiType.Handle, FfiType.RustBuffer, FfiType.UInt64],
+      ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
     "uniffi_ws_ffi_fn_method_openedaccount_account": {
@@ -947,6 +1077,36 @@ const DEFINITIONS = {
       ret: FfiType.RustBuffer,
       hasRustCallStatus: true,
     },
+    "uniffi_ws_ffi_fn_constructor_shownapproval_show": {
+      args: [FfiType.RustBuffer, FfiType.UInt64],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_shownapproval_box_name": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_shownapproval_code": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_shownapproval_take_offer": {
+      args: [FfiType.Handle, FfiType.RustBuffer, FfiType.UInt64],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_unconfirmeddevice_confirm": {
+      args: [FfiType.Handle, FfiType.RustBuffer],
+      ret: FfiType.Handle,
+      hasRustCallStatus: true,
+    },
+    "uniffi_ws_ffi_fn_method_unconfirmeddevice_nonce": {
+      args: [FfiType.Handle],
+      ret: FfiType.RustBuffer,
+      hasRustCallStatus: true,
+    },
     "uniffi_ws_ffi_fn_constructor_viewerstate_new": {
       args: [FfiType.RustBuffer],
       ret: FfiType.Handle,
@@ -1142,6 +1302,11 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_checksum_func_draw_code": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_ffi_checksum_func_hub_audience": {
       args: [],
       ret: FfiType.UInt16,
@@ -1162,6 +1327,16 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_checksum_func_read_approval_code": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_func_read_code": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_ffi_checksum_func_read_terms": {
       args: [],
       ret: FfiType.UInt16,
@@ -1173,6 +1348,26 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_ffi_checksum_func_story_words_fault": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_approveddevice_account": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_approveddevice_certificate": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_approveddevice_root_key": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_approveddevice_session": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -1382,6 +1577,41 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_checksum_constructor_newdevice_scan": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_constructor_newdevice_show": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_newdevice_box_name": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_newdevice_code": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_newdevice_digits": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_newdevice_offer": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_newdevice_open_answer": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_ffi_checksum_constructor_objectcheck_new": {
       args: [],
       ret: FfiType.UInt16,
@@ -1398,6 +1628,16 @@ const DEFINITIONS = {
       hasRustCallStatus: false,
     },
     "uniffi_ws_ffi_checksum_method_objectcheck_update": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_constructor_offereddevice_from_code": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_offereddevice_approve": {
       args: [],
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
@@ -1687,6 +1927,36 @@ const DEFINITIONS = {
       ret: FfiType.UInt16,
       hasRustCallStatus: false,
     },
+    "uniffi_ws_ffi_checksum_constructor_shownapproval_show": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_shownapproval_box_name": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_shownapproval_code": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_shownapproval_take_offer": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_unconfirmeddevice_confirm": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
+    "uniffi_ws_ffi_checksum_method_unconfirmeddevice_nonce": {
+      args: [],
+      ret: FfiType.UInt16,
+      hasRustCallStatus: false,
+    },
     "uniffi_ws_ffi_checksum_constructor_viewerstate_new": {
       args: [],
       ret: FfiType.UInt16,
@@ -1936,14 +2206,20 @@ interface NativeModuleInterface {
     ffi_ws_ffi_rust_future_cancel_void(handle: bigint): void;
     ffi_ws_ffi_rust_future_complete_void(handle: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     ffi_ws_ffi_rust_future_free_void(handle: bigint): void;
+    uniffi_ws_ffi_fn_clone_approveddevice(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_free_approveddevice(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_clone_clienterror(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_free_clienterror(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_clone_exportrequest(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_free_exportrequest(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_clone_messenger(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_free_messenger(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_ffi_fn_clone_newdevice(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_free_newdevice(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_clone_objectcheck(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_free_objectcheck(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_ffi_fn_clone_offereddevice(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_free_offereddevice(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_clone_openedaccount(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_free_openedaccount(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_clone_opener(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
@@ -1958,18 +2234,29 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_free_rootkey(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_clone_session(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_free_session(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_ffi_fn_clone_shownapproval(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_free_shownapproval(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_ffi_fn_clone_unconfirmeddevice(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_free_unconfirmeddevice(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_clone_viewerstate(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_free_viewerstate(ptr: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_func_check_post_draft(draft: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_func_content_id(data: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_func_content_id_text(data: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_func_draw_code(text: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_func_hub_audience(hubRootKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_func_media_type_code(mime: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_func_media_type_mime(code: number, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_func_post_id_text(envelope: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_func_read_approval_code(text: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_func_read_code(luma: Uint8Array, width: number, height: number, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_func_read_terms(terms: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_func_sha256_text(data: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_func_story_words_fault(words: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_approveddevice_account(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_approveddevice_certificate(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_approveddevice_root_key(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_approveddevice_session(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_clienterror_uniffi_trait_display(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_constructor_exportrequest_generate(account: Uint8Array, hubRootKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_exportrequest_body(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
@@ -2012,10 +2299,19 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_messenger_seal_lines(uniffiSelf: bigint, lines: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_unseal(uniffiSelf: bigint, name: Uint8Array, sealed: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_messenger_write_index(uniffiSelf: bigint, index: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_constructor_newdevice_scan(code: Uint8Array, hubRootKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_constructor_newdevice_show(hubRootKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_method_newdevice_box_name(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_newdevice_code(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_newdevice_digits(uniffiSelf: bigint, nonce: Uint8Array, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_newdevice_offer(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_newdevice_open_answer(uniffiSelf: bigint, answer: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_constructor_objectcheck_new(contentId: Uint8Array, size: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_objectcheck_finish(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): void;
     uniffi_ws_ffi_fn_method_objectcheck_received(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_objectcheck_update(uniffiSelf: bigint, data: Uint8Array, uniffi_out_err: UniffiRustCallStatus): void;
+    uniffi_ws_ffi_fn_constructor_offereddevice_from_code(code: Uint8Array, offer: Uint8Array, hubRootKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_method_offereddevice_approve(uniffiSelf: bigint, rootKey: bigint, account: Uint8Array, issuedAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_openedaccount_account(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_openedaccount_openers(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_openedaccount_root_key(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
@@ -2073,6 +2369,12 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_fn_method_session_sign_terms(uniffiSelf: bigint, terms: Uint8Array, side: number, signedAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_video_story(uniffiSelf: bigint, video: Uint8Array, manifest: Uint8Array, draft: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_method_session_sign_video_story_manifest(uniffiSelf: bigint, video: Uint8Array, provider: Uint8Array, createdAt: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_constructor_shownapproval_show(hubRootKey: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_method_shownapproval_box_name(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_shownapproval_code(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
+    uniffi_ws_ffi_fn_method_shownapproval_take_offer(uniffiSelf: bigint, offer: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_method_unconfirmeddevice_confirm(uniffiSelf: bigint, digits: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
+    uniffi_ws_ffi_fn_method_unconfirmeddevice_nonce(uniffiSelf: bigint, uniffi_out_err: UniffiRustCallStatus): Uint8Array;
     uniffi_ws_ffi_fn_constructor_viewerstate_new(hubRootKey: Uint8Array, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_constructor_viewerstate_restore(hubRootKey: Uint8Array, stored: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): bigint;
     uniffi_ws_ffi_fn_method_viewerstate_add_hub_key_certificate(uniffiSelf: bigint, envelope: Uint8Array, systemTime: bigint, uniffi_out_err: UniffiRustCallStatus): void;
@@ -2112,13 +2414,20 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_func_check_post_draft(): number;
     uniffi_ws_ffi_checksum_func_content_id(): number;
     uniffi_ws_ffi_checksum_func_content_id_text(): number;
+    uniffi_ws_ffi_checksum_func_draw_code(): number;
     uniffi_ws_ffi_checksum_func_hub_audience(): number;
     uniffi_ws_ffi_checksum_func_media_type_code(): number;
     uniffi_ws_ffi_checksum_func_media_type_mime(): number;
     uniffi_ws_ffi_checksum_func_post_id_text(): number;
+    uniffi_ws_ffi_checksum_func_read_approval_code(): number;
+    uniffi_ws_ffi_checksum_func_read_code(): number;
     uniffi_ws_ffi_checksum_func_read_terms(): number;
     uniffi_ws_ffi_checksum_func_sha256_text(): number;
     uniffi_ws_ffi_checksum_func_story_words_fault(): number;
+    uniffi_ws_ffi_checksum_method_approveddevice_account(): number;
+    uniffi_ws_ffi_checksum_method_approveddevice_certificate(): number;
+    uniffi_ws_ffi_checksum_method_approveddevice_root_key(): number;
+    uniffi_ws_ffi_checksum_method_approveddevice_session(): number;
     uniffi_ws_ffi_checksum_constructor_exportrequest_generate(): number;
     uniffi_ws_ffi_checksum_method_exportrequest_body(): number;
     uniffi_ws_ffi_checksum_constructor_messenger_open(): number;
@@ -2160,10 +2469,19 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_messenger_seal_lines(): number;
     uniffi_ws_ffi_checksum_method_messenger_unseal(): number;
     uniffi_ws_ffi_checksum_method_messenger_write_index(): number;
+    uniffi_ws_ffi_checksum_constructor_newdevice_scan(): number;
+    uniffi_ws_ffi_checksum_constructor_newdevice_show(): number;
+    uniffi_ws_ffi_checksum_method_newdevice_box_name(): number;
+    uniffi_ws_ffi_checksum_method_newdevice_code(): number;
+    uniffi_ws_ffi_checksum_method_newdevice_digits(): number;
+    uniffi_ws_ffi_checksum_method_newdevice_offer(): number;
+    uniffi_ws_ffi_checksum_method_newdevice_open_answer(): number;
     uniffi_ws_ffi_checksum_constructor_objectcheck_new(): number;
     uniffi_ws_ffi_checksum_method_objectcheck_finish(): number;
     uniffi_ws_ffi_checksum_method_objectcheck_received(): number;
     uniffi_ws_ffi_checksum_method_objectcheck_update(): number;
+    uniffi_ws_ffi_checksum_constructor_offereddevice_from_code(): number;
+    uniffi_ws_ffi_checksum_method_offereddevice_approve(): number;
     uniffi_ws_ffi_checksum_method_openedaccount_account(): number;
     uniffi_ws_ffi_checksum_method_openedaccount_openers(): number;
     uniffi_ws_ffi_checksum_method_openedaccount_root_key(): number;
@@ -2221,6 +2539,12 @@ interface NativeModuleInterface {
     uniffi_ws_ffi_checksum_method_session_sign_terms(): number;
     uniffi_ws_ffi_checksum_method_session_sign_video_story(): number;
     uniffi_ws_ffi_checksum_method_session_sign_video_story_manifest(): number;
+    uniffi_ws_ffi_checksum_constructor_shownapproval_show(): number;
+    uniffi_ws_ffi_checksum_method_shownapproval_box_name(): number;
+    uniffi_ws_ffi_checksum_method_shownapproval_code(): number;
+    uniffi_ws_ffi_checksum_method_shownapproval_take_offer(): number;
+    uniffi_ws_ffi_checksum_method_unconfirmeddevice_confirm(): number;
+    uniffi_ws_ffi_checksum_method_unconfirmeddevice_nonce(): number;
     uniffi_ws_ffi_checksum_constructor_viewerstate_new(): number;
     uniffi_ws_ffi_checksum_constructor_viewerstate_restore(): number;
     uniffi_ws_ffi_checksum_method_viewerstate_add_hub_key_certificate(): number;

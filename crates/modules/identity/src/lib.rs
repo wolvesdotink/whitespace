@@ -30,6 +30,7 @@
 //! | `PUT /identity/key-shares/{device}` | a device key of an owner or admin of the organisation | A role lets somebody pass on the voice key, and only an owner the root key. |
 //! | `GET /identity/key-shares` | a device key of whoever may publish in the organisation's voice | It gets the shares sealed to itself, which no other device can open. |
 //! | `GET /identity/voice-key` | a device key of an owner of the organisation | The next approval names it. |
+//! | `PUT /identity/approval-boxes/{name}/messages/{number}`, `GET` and `DELETE /identity/approval-boxes/{name}` | nobody | The hub does not learn who lets which device in. The messages are sealed (section 22). |
 //! | `POST /identity/accounts/{account}/export` | a device key of this account | Only the account exports its own data, sealed for the device that asks. |
 //!
 //! An account is created in two steps, because the hub assigns account ids
@@ -71,8 +72,8 @@
 //! `export_busy`, `export_unavailable`, `terms_not_current`,
 //! `sign_up_closed`, `invitation_unknown`, `invitation_over`, `not_approved`,
 //! `voice_key_replaced`, `last_voice_key`, `organisation_not_found`,
-//! `not_a_recipient`, `opener_not_found`, `opener_in_use` and
-//! `openers_missing`. The status
+//! `not_a_recipient`, `opener_not_found`, `opener_in_use`, `openers_missing`,
+//! `approval_used` and `approval_not_found`. The status
 //! depends on the code and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
@@ -85,8 +86,8 @@
 //! | `device_paused` | 403 | |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
-//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient`, `opener_in_use`, `openers_missing` | | 409 |
-//! | `unknown_account`, `not_deleted`, `organisation_not_found`, `opener_not_found` | | 404 |
+//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient`, `opener_in_use`, `openers_missing`, `approval_used` | | 409 |
+//! | `unknown_account`, `not_deleted`, `organisation_not_found`, `opener_not_found`, `approval_not_found` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
 //! | `export_unavailable` | | 503 |
@@ -168,6 +169,7 @@
 //! `identity.clock`. It never goes back. The system time comes from a
 //! [`Clock`], which tests replace with a [`ManualClock`].
 
+mod approval;
 mod backup_key;
 mod clock;
 mod directory;
@@ -201,6 +203,7 @@ use ws_core::{AccountExport, AppState, CancellationToken, Migration, Module, Tas
 
 use crate::env::Env;
 
+pub use approval::{ApprovalBoxView, NewApprovalMessage};
 pub use backup_key::{BackupKeyView, NewBackupKey};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use directory::IdentityDirectory;
@@ -283,7 +286,8 @@ impl Default for Identity {
 }
 
 /// How often the worker writes down the waiting revocations that are due, and
-/// deletes the approvals of voice keys that expired. Both count without it.
+/// deletes the approvals of voice keys and the boxes of new devices that
+/// expired. All count without it.
 const DUE_INTERVAL: Duration = Duration::from_secs(60);
 
 async fn write_due_revocations(env: Env, state: AppState, shutdown: CancellationToken) -> TaskExit {
@@ -291,7 +295,8 @@ async fn write_due_revocations(env: Env, state: AppState, shutdown: Cancellation
         let round = async {
             let written = store::write_due_revocations(state.pool(), &env).await;
             let cleaned = store::organisations::delete_expired_approvals(state.pool(), &env).await;
-            for done in [written, cleaned] {
+            let boxes = approval::delete_expired(state.pool(), &env).await;
+            for done in [written, cleaned, boxes] {
                 match done {
                     Ok(()) => {}
                     Err(error::Failure::Database(error)) => tracing::warn!(
@@ -423,6 +428,11 @@ impl Module for Identity {
                 25,
                 "openers of an account",
                 include_str!("../migrations/0025_openers.sql"),
+            ),
+            Migration::new(
+                26,
+                "boxes for the approval of a new device",
+                include_str!("../migrations/0026_approval_boxes.sql"),
             ),
         ]
     }

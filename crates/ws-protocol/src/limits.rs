@@ -342,3 +342,15 @@ pub const MAX_BACKUP_PART_SIZE: usize = 1024 * 1024;
 /// Largest index of a message backup, sealed, in bytes: the largest envelope,
 /// and 1646 bytes that the seal adds to it (messaging section 11.3).
 pub const MAX_SEALED_BACKUP_INDEX_LEN: usize = 1646 + MAX_ENVELOPE_LEN;
+
+/// How long a box lies at the hub, and a code shown by a device that is signed
+/// in counts, in seconds: 10 minutes (identity section 22).
+pub const APPROVAL_LIFETIME_SECS: u64 = 600;
+
+/// Largest offer of a new device in bytes: the version, both keys and what the
+/// seal adds to them.
+pub const MAX_APPROVAL_OFFER_LEN: usize = 4096;
+
+/// Largest later message in a box, in bytes: an answer, with room for
+/// extensions of the certificate in it.
+pub const MAX_APPROVAL_ANSWER_LEN: usize = 12_288;

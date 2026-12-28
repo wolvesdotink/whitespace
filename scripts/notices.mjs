@@ -40,7 +40,7 @@ const HUB_TARGET = "x86_64-unknown-linux-gnu";
  * without a text is an error.
  */
 const WITHOUT_TEXT =
-  /^(@react-native\/|@ubjs\/|expo-router$|metro-runtime$|standard-navigation|libcrux-|openmls|hpke-rs|uniffi|jni$)/;
+  /^(@react-native\/|@ubjs\/|expo-router$|metro-runtime$|standard-navigation|libcrux-|openmls|hpke-rs|uniffi|jni$|qrcodegen$)/;
 
 export const read = (path) => fs.readFileSync(path, "utf8");
 const run = (command, args, options) =>

@@ -40,6 +40,10 @@ const NO_CONTENT_OF_AN_ACCOUNT: &[&str] = &[
     "GET /directory/hub-root-key",
     "GET /directory/key-standings/{key_id}",
     "GET /directory/providers/{provider_id}",
+    // Sealed messages between two devices, whose accounts nobody names.
+    "DELETE /identity/approval-boxes/{name}",
+    "GET /identity/approval-boxes/{name}",
+    "PUT /identity/approval-boxes/{name}/messages/{number}",
     "GET /identity/accounts/{account}/deletion",
     "GET /identity/sign-up",
     "GET /healthz",

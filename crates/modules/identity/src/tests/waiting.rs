@@ -394,3 +394,29 @@ async fn expired_approvals_go_without_waiting_for_one_in_use(pool: PgPool) {
     let left: Vec<[u8; 16]> = sqlx::query_scalar(left).fetch_all(&pool).await.unwrap();
     assert_eq!(left, [*held.as_bytes(), *open.as_bytes()]);
 }
+
+/// The worker deletes the boxes that expired, and no open one with them.
+#[sqlx::test(migrations = false)]
+async fn a_box_for_a_new_device_goes_once_its_time_is_over(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let env = Env::new(hub.clock.clone());
+    let put = async |name: &str| {
+        let path = format!("/identity/approval-boxes/{name}/messages/1");
+        let request = axum::http::Request::put(path).body(r#"{"message":"AA"}"#.into());
+        hub.send(request.unwrap_or_else(|err| panic!("{err}")))
+            .await
+            .status
+    };
+    let (old, open) = (hex(&[1; 32]), hex(&[2; 32]));
+    assert_eq!(put(&old).await, StatusCode::CREATED);
+    hub.clock.advance(1);
+    assert_eq!(put(&open).await, StatusCode::CREATED);
+    hub.clock.advance(599);
+    let deleted = crate::approval::delete_expired(&pool, &env).await;
+    assert!(deleted.is_ok(), "{deleted:?}");
+    let left: Vec<Vec<u8>> = sqlx::query_scalar("SELECT name FROM identity.approval_boxes")
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(left, [vec![2; 32]]);
+}

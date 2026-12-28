@@ -22,6 +22,7 @@ ws-crypto = { path = "../crates/ws-crypto", features = ["deterministic-signing"]
 ws-imaging = { path = "../crates/ws-imaging" }
 ws-mls = { path = "../crates/ws-mls" }
 ws-protocol = { path = "../crates/ws-protocol" }
+ws-qr = { path = "../crates/ws-qr" }
 ws-video = { path = "../crates/ws-video" }
 
 [[bin]]
@@ -51,6 +52,10 @@ path = "targets/mls.rs"
 [[bin]]
 name = "post"
 path = "targets/post.rs"
+
+[[bin]]
+name = "qr"
+path = "targets/qr.rs"
 
 [[bin]]
 name = "storage"

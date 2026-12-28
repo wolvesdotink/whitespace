@@ -31,9 +31,12 @@
 //!   to one receiving key. It is not signed.
 //! - [`OpenerShare`]: the root secret of a person, sealed to one opener in the
 //!   same format. It is not signed.
+//! - [`ApprovalCode`]: what a QR code holds with which a device that is signed
+//!   in lets a new one in. The messages between the two are sealed and not
+//!   signed.
 //! - [`RequestSignature`]: a device key signs one API request.
 //!
-//! All but the last three travel in the signed envelope that the storage
+//! All but the last four travel in the signed envelope that the storage
 //! structures use, with their own structure types and signing contexts. As
 //! there, parsing gives a [`Signed`](crate::Signed) value whose contents
 //! cannot be read, and only `verify` gives a [`Verified`](crate::Verified)
@@ -124,6 +127,7 @@
 //!   records of requests need storage. [`VerifiedRequest`] lists the replay
 //!   check step by step.
 
+mod approval;
 mod backup_key;
 mod certificate;
 mod deletion;
@@ -135,6 +139,11 @@ mod request;
 mod revocation;
 mod root_key_change;
 
+pub use approval::{
+    APPROVAL_BOX_CONTEXT, APPROVAL_DIGITS_CONTEXT, APPROVAL_KEM_ALGORITHM, APPROVAL_KEY_CONTEXT,
+    APPROVAL_SECRET_LEN, APPROVAL_VERSION, ApprovalCode, Approved, NewDevice, OfferedDevice,
+    ShownApproval, ShownBy, UnconfirmedOffer,
+};
 pub use backup_key::{
     BACKUP_KEY_ALGORITHM, BACKUP_KEY_CONTEXT, BACKUP_KEY_VERSION, BackupKey, SignedBackupKey,
     VerifiedBackupKey, backup_key_pair,
