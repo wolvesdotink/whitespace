@@ -71,6 +71,7 @@ function wordsOf(
     case "waiting":
       words.push(intl.formatMessage({ id: "collaborations.partnership.waiting" }));
       if (!runs) words.push(intl.formatMessage({ id: "collaborations.partnership.countsNot" }));
+      if (isPayer) words.push(intl.formatMessage({ id: "collaborations.partnership.sameCard" }));
       break;
     case "ending":
       words.push(intl.formatMessage({ id: "collaborations.partnership.ending" }));
@@ -390,6 +391,8 @@ function Month({
   const mayConfirm = !isOwn && month.money === "paid" && month.confirm_by != null;
   const confirming = useConfirmation(mayConfirm);
   const money = moneyWords(intl, shown, { other, own });
+  // A month whose money went back gets nothing more, also before its last day.
+  const over = isMonthOver(month) || month.money === "returned";
   return (
     <Panel testID="partnership-month">
       <Text variant="label" level={3}>
@@ -399,7 +402,7 @@ function Month({
       <Text>
         {intl.formatMessage(
           { id: "collaborations.partnership.published" },
-          { count: month.posts.length, over: isMonthOver(month) ? "yes" : "no" },
+          { count: month.posts.length, over: over ? "yes" : "no" },
         )}
       </Text>
       {month.posts.map(({ post_id, story_id, published_at }) =>

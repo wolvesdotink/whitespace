@@ -378,8 +378,9 @@ function Versions({
   if (version === undefined || newest === undefined) return null;
   const { number, writtenBy, writtenAt, note, terms, signatures } = version;
   // What signing would change: against what holds, otherwise against the version before.
+  // What holds itself has nobody left to sign it.
   const before =
-    version === newest
+    version === newest && version !== holding
       ? (holding ?? versions.find((earlier) => earlier.number === number - 1))
       : undefined;
   const writer = who(writtenBy);

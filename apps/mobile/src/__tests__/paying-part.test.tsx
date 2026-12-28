@@ -462,7 +462,7 @@ it.each<[Role | null, RegExp, RegExp]>([
   [
     null,
     /7 days after everybody can read this part.*it goes to your side/,
-    /done, and its money goes to your side/,
+    /done, and its money goes to the account of your side.*says when it goes on to the bank/,
   ],
 ])("says where the money of a live part goes: %s", async (role, waits, gone) => {
   const drafts = [{ ...approvedAt(-4), live_at: at(-3) }];

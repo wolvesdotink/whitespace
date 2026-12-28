@@ -254,6 +254,12 @@ it.each([
   expect(changes()).toHaveTextContent(/^Nothing changed in the terms since version 2[^.]*\.$/);
 });
 
+it("compares the version that holds with nothing", async () => {
+  await open(hub([version(2, {}, { signatures: BOTH }), version(1)], { holds: 2 }));
+  expect(state()).toHaveTextContent(new RegExp(en["collaborations.terms.holds"]));
+  expect(screen.queryByTestId("terms-changes")).toBeNull();
+});
+
 it("counts a part that stands there twice, and not the order of the parts", async () => {
   const other = { ...PART, shows: "The street." };
   await open(
