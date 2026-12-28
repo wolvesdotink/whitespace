@@ -24,7 +24,7 @@ import {
   unixSeconds,
   type WhitespaceCrypto,
 } from "./core.ts";
-import { addCertificates, pinServedRootKey } from "./directory.ts";
+import { addCertificates, pinServedRootKey, shaped } from "./directory.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
 import type { SecretStore } from "./store.ts";
 
@@ -214,6 +214,9 @@ export interface SignInOptions extends CreateAccountOptions {
   /** The recovery phrase as the person typed it. */
   readonly phrase: string;
 }
+
+/** Any answer of the hub, or why there is none. */
+export type HubAnswer = { readonly ok: true } | { readonly ok: false; readonly error: ApiError };
 
 /** The results after the request that enrols the device was built. */
 type EnrolmentResult = Exclude<CreateAccountResult, { readonly step: "reservation" }>;
@@ -417,24 +420,42 @@ async function findAccount(
     return { ok: false, step: "no_account" };
   }
   const { account } = found.data;
+  const id = fromHex(account);
+  const not = await notStated(crypto, options, id, rootKey.verifyingKey);
+  return not ?? id;
+}
+
+/**
+ * Reads the root key that the hub's directory states for `account`, and answers
+ * why it is not `rootPublic`, or `null` if it is. `ask` sends each request, for
+ * a caller that sends one again.
+ */
+export async function notStated(
+  crypto: WhitespaceCrypto,
+  options: Omit<CreateAccountOptions, "store"> & { readonly signal?: AbortSignal },
+  account: Uint8Array,
+  rootPublic: Uint8Array,
+  ask: <T extends HubAnswer>(request: () => Promise<T>) => Promise<T> = (request) => request(),
+): Promise<Extract<SignInResult, { readonly step: "lookup" | "replaced" | "unverified" }> | null> {
+  const client = createApiClient({ baseUrl: options.baseUrl, ...transportOf(options) });
   // A browser can keep an answer from before the words were replaced for 12 hours.
   const cache = "reload";
-  const keys = await client.get("/directory/hub-keys", { cache });
-  if (!keys.ok) return lookup(keys.error);
-  const statement = await client.get("/directory/accounts/{account}/root-key", {
-    path: { account },
-    cache,
-  });
-  if (!statement.ok) return lookup(statement.error);
+  const signal = options.signal && { signal: options.signal };
+  const keys = await ask(() => client.get("/directory/hub-keys", { cache, ...signal }));
+  if (!keys.ok) return { ok: false, step: "lookup", error: keys.error };
+  const path = { account: toHex(account) };
+  const statement = await ask(() =>
+    client.get("/directory/accounts/{account}/root-key", { path, cache, ...signal }),
+  );
+  if (!statement.ok) return { ok: false, step: "lookup", error: statement.error };
 
-  const id = fromHex(account);
   const viewer = crypto.createViewerState(options.hubRootKey, options.clock);
   try {
-    addCertificates(viewer, keys.data.certificates);
-    viewer.pinOwnRootKey(id, rootKey.verifyingKey);
-    pinServedRootKey(viewer, id, statement.data);
-    const at = viewer.rootKeyReplacedAt(id, rootKey.verifyingKey);
-    return at === null ? id : { ok: false, step: "replaced", at };
+    shaped(() => addCertificates(viewer, keys.data.certificates));
+    viewer.pinOwnRootKey(account, rootPublic);
+    pinServedRootKey(viewer, account, statement.data);
+    const at = viewer.rootKeyReplacedAt(account, rootPublic);
+    return at === null ? null : { ok: false, step: "replaced", at };
   } catch (error: unknown) {
     if (!(error instanceof CryptoError)) throw error;
     return { ok: false, step: "unverified", code: error.code };
@@ -443,11 +464,41 @@ async function findAccount(
   }
 }
 
+/**
+ * Stores a device that another one let in, and that is enrolled already, as a
+ * `finalized` record without the root key. Throws `StoreOccupiedError` if the
+ * store holds a record.
+ */
+export async function storeApproved(
+  store: SecretStore,
+  session: Session,
+  rootPublic: Uint8Array,
+): Promise<AccountRecord> {
+  const id = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const header: Header = {
+    id,
+    revision: 0,
+    attempts: 0,
+    state: "finalized",
+    account: session.account,
+    rootKey: "phrase_only",
+  };
+  const device = session.exportForDeviceStorage();
+  const record = encode(header, [rootPublic, device, new Uint8Array(), new Uint8Array()]);
+  try {
+    if (!(await store.replace("account", null, record))) throw new StoreOccupiedError();
+    return infoOf(record);
+  } finally {
+    device.fill(0);
+    record.fill(0);
+  }
+}
+
 function acceptanceOf(crypto: WhitespaceCrypto, { text, minimumAge }: AcceptedTerms): Acceptance {
   return { version: crypto.legalTextVersion(text), minimum_age: minimumAge };
 }
 
-async function checkSlotFree(store: SecretStore): Promise<void> {
+export async function checkSlotFree(store: SecretStore): Promise<void> {
   const existing = await store.get("account");
   // No new root key is sealed under a key that is due to end.
   if (existing === null && (await store.forgetRootKey?.(null)) !== false) return;
@@ -917,7 +968,7 @@ export async function loadSession(
  * invalid key fails with its own code and is never taken for a damaged
  * record.
  */
-function checkHubKey(crypto: WhitespaceCrypto, hubRootKey: Uint8Array): void {
+export function checkHubKey(crypto: WhitespaceCrypto, hubRootKey: Uint8Array): void {
   if (!(hubRootKey instanceof Uint8Array)) throw new CryptoError("invalid_input");
   crypto.hubAudience(hubRootKey);
 }
@@ -1061,7 +1112,9 @@ interface Held {
   readonly parsed: Parsed;
 }
 
-function transportOf(options: CreateAccountOptions): { fetch?: FetchFunction } {
+export function transportOf(options: Pick<CreateAccountOptions, "fetch">): {
+  fetch?: FetchFunction;
+} {
   return options.fetch === undefined ? {} : { fetch: options.fetch };
 }
 

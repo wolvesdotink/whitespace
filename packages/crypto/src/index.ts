@@ -27,6 +27,15 @@ export {
   StoreOccupiedError,
   signInWithPhrase,
 } from "./account.ts";
+export {
+  type ApproveDeviceOptions,
+  approveDevice,
+  type NotApproved,
+  type ShownCode,
+  type SignInByApprovalOptions,
+  type SignInByApprovalResult,
+  signInByApproval,
+} from "./approval.ts";
 export { fromBase64, fromHex, toBase64Url, toHex } from "./bytes.ts";
 export {
   type AppealState,
