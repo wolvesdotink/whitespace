@@ -64,20 +64,22 @@ async function open(page: Page, { hasPrf = true, host = "localhost" } = {}) {
   return { verified, touches };
 }
 
+const AUTHENTICATOR = {
+  protocol: "ctap2",
+  ctap2Version: "ctap2_1",
+  transport: "internal",
+  hasResidentKey: true,
+  hasUserVerification: true,
+  hasPrf: true,
+  isUserVerified: true,
+} as const;
+
 /** An authenticator for `page`, whose person proves who they are unless told otherwise. axe ends it. */
 async function authenticator(page: Page, { hasPrf = true, isUserVerified = true } = {}) {
   const devtools = await page.context().newCDPSession(page);
   await devtools.send("WebAuthn.enable");
   const { authenticatorId } = await devtools.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      ctap2Version: "ctap2_1",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      hasPrf,
-      isUserVerified,
-    },
+    options: { ...AUTHENTICATOR, hasPrf, isUserVerified },
   });
   return { devtools, authenticatorId };
 }
@@ -203,7 +205,7 @@ test("a passkey made at the sign-up opens the account at the next start, gives i
   await page.getByRole("button", { name: text("passkey.save.press") }).press("Enter");
   await expect(page.getByRole("button", { name: text("passkey.save.press") })).toBeFocused();
   await check("no passkey yet");
-  const { devtools } = await authenticator(page);
+  const { devtools, authenticatorId } = await authenticator(page);
   // The page here is open, so another tab makes no passkey beside it.
   const beside = await page.context().newPage();
   await openApp(beside, url);
@@ -243,14 +245,47 @@ test("a passkey made at the sign-up opens the account at the next start, gives i
   await page.getByRole("button", { name: text("replace.done") }).click();
   await expectTabs(page);
 
+  // A security key gets another passkey, which the first one puts on the list and takes off again.
+  const passkeysUrl = new URL("/passkeys", url).href;
+  const list = await page.context().newPage();
+  await openApp(list, passkeysUrl);
+  await expect(list.getByTestId("passkey")).toHaveCount(1);
+  await check("your passkeys", list);
+  await list.close();
+  await openApp(page, passkeysUrl);
+  // The person touches the one that they mean.
+  const touches = (which: string, enabled: boolean) =>
+    devtools.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId: which, enabled });
+  await touches(authenticatorId, false);
+  const other = await devtools.send("WebAuthn.addVirtualAuthenticator", {
+    options: { ...AUTHENTICATOR, transport: "usb" },
+  });
+  await page.getByRole("button", { name: text("passkeys.add") }).click();
+  const connect = page.getByRole("button", { name: text("passkeys.connect") });
+  const again = page.getByRole("button", { name: text("passkeys.useNew") });
+  await expect(connect.or(again)).toBeVisible();
+  if (await again.isVisible()) await again.click();
+  await expect(connect).toBeVisible();
+  await shoot(page, "another passkey made");
+  await devtools.send("WebAuthn.removeVirtualAuthenticator", other);
+  await touches(authenticatorId, true);
+  await connect.click();
+  await expect(page.getByTestId("passkey")).toHaveCount(2);
+  const unused = page.getByTestId("passkey").filter({ hasText: text("replace.passkeyUnused") });
+  await unused.getByRole("button", { name: text("passkeys.remove") }).click();
+  await shoot(page, "a passkey about to go");
+  await unused.getByRole("button", { name: text("passkeys.nobodyElse") }).click();
+  await unused.getByRole("button", { name: text("passkeys.removeWith") }).click();
+  await expect(page.getByTestId("passkey")).toHaveCount(1);
+  await expect(unused).toHaveCount(0);
+
   // The secret of a passkey stays in the authenticator, also where its owner
   // asks for it, so the browser forgets the account and keeps the passkey.
   await devtools.send("Storage.clearDataForOrigin", {
     origin: new URL(url).origin,
     storageTypes: "all",
   });
-  await page.reload();
-  await appReady(page);
+  await openApp(page, url);
   await expectWelcome(page);
   expect((await stored(page)).keys).toEqual([]);
   await page.getByRole("link", { name: text("welcome.signIn") }).click();

@@ -8,6 +8,7 @@ import { PhraseField } from "../onboarding/PhraseField";
 import type { AccountApi, Outcome } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
+import type { Passkey } from "./passkeys";
 import { useQuestion } from "./useQuestion";
 
 /**
@@ -15,15 +16,24 @@ import { useQuestion } from "./useQuestion";
  * button of the act opens, or the 24 words, where the account has no passkey,
  * this device cannot use one or the person asks for them, also while the
  * sheet is open. The sheet does not say what it is for, so the button names
- * the act.
+ * the act. `among` tells which passkeys do, or all of them.
  */
 export function useOwnKey(
   api: AccountApi,
-  { problem, busy }: { readonly problem: Problem | null; readonly busy: boolean },
+  {
+    problem,
+    busy,
+    among = () => true,
+  }: {
+    readonly problem: Problem | null;
+    readonly busy: boolean;
+    readonly among?: (passkey: Passkey) => boolean;
+  },
 ) {
   const intl = useIntl();
   const { passkeys } = storesFor(api);
-  const { first, items } = useSnapshot(passkeys);
+  const { first, items: all } = useSnapshot(passkeys);
+  const items = all.filter((one) => one.credentialId !== null && among(one));
   const [asked, setAsked] = useState(false);
   const [typed, setTyped] = useState("");
   const field = useRef<ComponentRef<typeof TextInput>>(null);

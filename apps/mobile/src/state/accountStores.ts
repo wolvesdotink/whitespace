@@ -13,7 +13,7 @@ import { ConversationStore } from "../messages/store";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
 import type { OrganisationEntry } from "../organisations/api";
-import { type Passkey, passkeyList } from "../passkeys/passkeys";
+import { type Passkey, type PasskeyList, passkeyList } from "../passkeys/passkeys";
 import { PushStore } from "../push/push";
 import type { ReportDraft } from "../report/report";
 import { type ReportEntry, readReportsPage } from "../reports/reports";
@@ -180,7 +180,7 @@ export type AccountStores = {
   /** The devices that signed in to the account. */
   readonly devices: PagedList<Device, DeviceList>;
   /** The passkeys that open the account. */
-  readonly passkeys: PagedList<Passkey>;
+  readonly passkeys: PagedList<Passkey, PasskeyList>;
   /** What became of a replacement of the recovery words. */
   readonly replacement: ReplacementStore;
   /** Whether the hub wakes this browser. */

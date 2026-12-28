@@ -402,6 +402,10 @@ function Routes({
           options={{ title: intl.formatMessage({ id: "node.title" }) }}
         />
         <Stack.Screen
+          name="passkeys"
+          options={{ title: intl.formatMessage({ id: "passkeys.title" }) }}
+        />
+        <Stack.Screen
           name="signed-in-devices"
           options={{ title: intl.formatMessage({ id: "devices.title" }) }}
         />

@@ -8,6 +8,7 @@ import type { MessageStore, SecretStore } from "@whitespace/crypto";
 import type { Passkeys } from "@whitespace/crypto/passkey";
 import type { ImageDecoder } from "../images/read";
 import type { DeviceSeen } from "../notifications/seen";
+import type { KnownPasskey } from "../passkeys/known";
 import type { Camera } from "../photos/camera";
 import type { PhotoEncoder, PickedPhoto } from "../photos/prepare";
 import type { PushPlatform } from "../push/push";
@@ -27,6 +28,7 @@ export type CryptoCore = Pick<
   | "signInWithPhrase"
   | "signInWithPasskey"
   | "readOpeners"
+  | "signOpeners"
   | "signPasskey"
   | "sendOpeners"
   | "provePasskey"
@@ -159,6 +161,8 @@ export type SessionEnvironment =
       readonly nodes: DeviceValue<readonly string[]>;
       /** The device keys whose sign-in the person dismissed on this device. */
       readonly dismissed: DeviceValue<readonly string[]>;
+      /** The passkeys of the signed-in account that the person knows of on this device. */
+      readonly knownPasskeys: DeviceValue<readonly KnownPasskey[]>;
       /** What the person chose about pushes on this device (`push/push.ts`). */
       readonly pushChoice: DeviceValue<string>;
       /** The id of the payment that the signed-in account has under way (`money/api.ts`). */

@@ -1,0 +1,196 @@
+// The page of the passkeys that open the account: what it says of each, how
+// another one comes on the list, and how one goes. What the hub keeps is in
+// packages/crypto/test/openers.hub.test.ts.
+
+import { MESSAGES } from "@whitespace/i18n";
+import { fireEvent, screen } from "expo-router/testing-library";
+import { Text } from "react-native";
+import type { Device } from "../devices/devices";
+import { PasskeysScreen } from "../passkeys/PasskeysScreen";
+import { type NewPasskey, PASSKEYS_PATH, type Passkey } from "../passkeys/passkeys";
+import type { Outcome } from "../session/controller";
+import { memoryApi, profileOf, refused } from "../testing/memoryApi";
+import { renderScreens } from "../testing/screens";
+
+const en = MESSAGES.en;
+const AT = 1_800_000_000;
+const DAY = 86_400;
+
+const own: Device = {
+  ...{ id: "own", own: true, signedInAt: AT, newUntil: null, pausedUntil: null, endedAt: null },
+};
+const passkey = (id: string, more: Partial<Passkey> = {}): Passkey => ({
+  ...{ id, credentialId: new Uint8Array([id.length]), name: id, madeAt: AT, opened: true },
+  ...{ takenAt: AT, takenBy: "own" },
+  ...more,
+});
+const phone = passkey("phone");
+const key = passkey("security key");
+
+async function open(passkeys: Passkey[], devices: Device[] = [own], names: Outcome<never>[] = []) {
+  const memory = memoryApi({ passkeys, devices });
+  const { api } = memory;
+  const profile = {
+    ...profileOf("own", "quill", "Quill"),
+    ...{ updated_at: AT, removed_fields: [], held_handles: [] },
+  };
+  memory.queue("readProfile", ...names, { ok: true, value: profile });
+  await renderScreens(
+    api,
+    {
+      passkeys: () => <PasskeysScreen api={api} />,
+      "new-recovery-words": () => <Text>a new key</Text>,
+    },
+    PASSKEYS_PATH,
+  );
+  expect(await screen.findAllByTestId("passkey")).toHaveLength(passkeys.length);
+  /** What the page did, without its reads. */
+  const did = () => memory.requests.filter((one) => /^(make|sign|send)/.test(one));
+  return { ...memory, did };
+}
+
+const press = async (id: keyof typeof en, at = 0) => {
+  const button = (await screen.findAllByRole("button", { name: en[id] }))[at];
+  if (button === undefined) throw new Error(`no ${id}`);
+  await fireEvent.press(button);
+};
+const announced = (id: keyof typeof en) => screen.findByText(en[id]);
+
+it("says of each who added it and when, and what it could not know", async () => {
+  await open(
+    [
+      phone,
+      passkey("tablet", { takenBy: "other", opened: false }),
+      passkey("gone", { takenBy: "somebody", name: "\u200b" }),
+      passkey("file", { credentialId: null }),
+    ],
+    [own, { ...own, id: "other", own: false, signedInAt: AT + DAY }],
+  );
+  const texts = screen.getAllByTestId("passkey");
+  expect(texts[0]).toHaveTextContent(/This device added it to your account on January 15, 2027/);
+  expect(texts[1]).toHaveTextContent(/The device that signed in on January 16, 2027 added it/);
+  expect(texts[1]).toHaveTextContent(new RegExp(en["replace.passkeyUnused"]));
+  expect(texts[2]).toHaveTextContent(new RegExp(en["passkeys.noName"]));
+  expect(texts[2]).toHaveTextContent(/Added to your account on January 15, 2027/);
+  expect(texts[3]).toHaveTextContent(new RegExp(en["passkeys.keyFile"]));
+  expect(screen.queryByText(en["passkeys.single"])).toBeNull();
+});
+
+describe("another passkey", () => {
+  it("comes on the list with one that opens the account already", async () => {
+    const { did, api } = await open([phone]);
+    api.knownPasskeys().write([phone]);
+    expect(screen.getByText(en["passkeys.single"])).toBeOnTheScreen();
+    await press("passkeys.add");
+    expect(did()).toEqual(["make a passkey for quill beside phone"]);
+    await press("passkeys.connect");
+    expect(await announced("passkeys.added")).toBeOnTheScreen();
+    expect(did().slice(1)).toEqual(["sign with a passkey", "send add"]);
+    // No notice tells the person of their own passkey.
+    expect(api.knownPasskeys().read()).toEqual([
+      { id: "phone", name: "phone" },
+      { id: "new", name: "new" },
+    ]);
+    expect(screen.getAllByTestId("passkey")).toHaveLength(2);
+    expect(await screen.findByRole("button", { name: en["passkeys.add"] })).toBeEnabled();
+  });
+
+  it("is used once more where its provider gives the secret only then", async () => {
+    const memory = await open([phone]);
+    const use = jest.spyOn(memory.api.passkeys, "use");
+    const made: NewPasskey = { id: new Uint8Array([9]), secret: null };
+    memory.queue("makePasskey", { ok: true, value: made });
+    await press("passkeys.add");
+    await press("passkeys.useNew");
+    expect(use).toHaveBeenLastCalledWith([{ credentialId: made.id }]);
+    await press("passkeys.connect");
+    expect(use).toHaveBeenLastCalledWith([phone]);
+    expect(await announced("passkeys.added")).toBeOnTheScreen();
+  });
+
+  it("waits for the handle to name it by", async () => {
+    await open([phone], [own], [refused({ kind: "unreachable" })]);
+    expect(screen.queryByRole("button", { name: en["passkeys.add"] })).toBeNull();
+    await press("common.tryAgain");
+    expect(await screen.findByRole("button", { name: en["passkeys.add"] })).toBeEnabled();
+  });
+
+  it("opens nothing if the person stops before it is on the list", async () => {
+    const { did } = await open([phone]);
+    await press("passkeys.add");
+    await press("common.cancel");
+    expect(await screen.findByRole("button", { name: en["passkeys.add"] })).toBeEnabled();
+    expect(did()).toHaveLength(1);
+  });
+
+  it("is sent again after a lost answer, and nobody touches a passkey for that", async () => {
+    const memory = await open([phone]);
+    const use = jest.spyOn(memory.api.passkeys, "use");
+    memory.queue("sendPasskeys", refused({ kind: "unreachable" }));
+    await press("passkeys.add");
+    await press("passkeys.connect");
+    expect(await screen.findByText(en["passkeys.unsent"])).toBeOnTheScreen();
+    await press("common.tryAgain");
+    expect(await announced("passkeys.added")).toBeOnTheScreen();
+    expect(use).toHaveBeenCalledTimes(1);
+    expect(memory.did().slice(1)).toEqual(["sign with a passkey", "send add", "send add"]);
+  });
+
+  it("needs a new choice after somebody else changed the list", async () => {
+    const memory = await open([phone]);
+    memory.queue("sendPasskeys", refused({ kind: "passkey", why: "list_changed" }));
+    memory.world.passkeys = [phone, key];
+    await press("passkeys.add");
+    await press("passkeys.connect");
+    expect(await screen.findByText(en["passkey.error.list_changed"])).toBeOnTheScreen();
+    expect(screen.queryByText(en["passkeys.unsent"])).toBeNull();
+    expect(screen.getAllByTestId("passkey")).toHaveLength(2);
+    await press("passkeys.connect");
+    expect(await announced("passkeys.added")).toBeOnTheScreen();
+  });
+});
+
+describe("removing a passkey", () => {
+  it("takes one of the others, once the person said that nobody else has it", async () => {
+    const memory = await open([phone, key]);
+    memory.api.knownPasskeys().write([phone, key]);
+    const use = jest.spyOn(memory.api.passkeys, "use");
+    await press("passkeys.remove", 1);
+    expect(screen.getByText(en["passkeys.removeAsk"])).toBeOnTheScreen();
+    await press("passkeys.nobodyElse");
+    await press("passkeys.removeWith");
+    expect(await announced("passkeys.removed")).toBeOnTheScreen();
+    expect(use).toHaveBeenCalledWith([phone]);
+    expect(memory.did()).toEqual(["sign with a passkey", "send remove security key"]);
+    expect(screen.getAllByTestId("passkey")).toHaveLength(1);
+    expect(memory.api.knownPasskeys().read()).toEqual([{ id: "phone", name: "phone" }]);
+  });
+
+  it("leads to a new key where somebody else may have it", async () => {
+    const { did } = await open([phone, key]);
+    await press("passkeys.remove");
+    await fireEvent.press(screen.getByRole("link", { name: en["passkeys.somebodyElse"] }));
+    expect(await screen.findByText("a new key")).toBeOnTheScreen();
+    expect(did()).toEqual([]);
+  });
+
+  it("takes the 24 words for the last one that this device can ask for", async () => {
+    const file = passkey("file", { credentialId: null });
+    const { did } = await open([phone, file]);
+    await press("passkeys.remove");
+    await press("passkeys.nobodyElse");
+    expect(screen.queryByRole("button", { name: en["passkeys.removeWith"] })).toBeNull();
+    expect(screen.getByRole("button", { name: en["passkeys.removeWords"] })).toBeDisabled();
+    await fireEvent.changeText(screen.getByTestId("phrase"), "the words");
+    await press("passkeys.removeWords");
+    expect(await announced("passkeys.removed")).toBeOnTheScreen();
+    expect(did()).toEqual(["sign with the words", "send remove phone"]);
+  });
+
+  it("waits until this device is not new", async () => {
+    await open([phone, key], [{ ...own, newUntil: AT + 14 * DAY }]);
+    expect(screen.queryByRole("button", { name: en["passkeys.remove"] })).toBeNull();
+    expect(screen.getAllByText(/It can remove passkeys from January 29, 2027/)).toHaveLength(2);
+    expect(screen.getByRole("button", { name: en["passkeys.add"] })).toBeEnabled();
+  });
+});

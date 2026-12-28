@@ -433,6 +433,8 @@ export type SignInFault = "no_account" | "other_root_key" | "unverified" | "dele
  *   account, where the same means something else.
  * - `not_done`: the same at an act that needs the key to the account.
  * - `other_tab`: another tab of this browser is at the passkey right now.
+ * - `list_changed`, `in_use`, `too_new`, `full`: the hub took no list with it,
+ *   see `problemOfOpeners`.
  */
 export type PasskeyFault =
   | PasskeyFailure["reason"]
@@ -443,7 +445,11 @@ export type PasskeyFault =
   | "not_fitting"
   | "not_done"
   | "other_account"
-  | "other_tab";
+  | "other_tab"
+  | "list_changed"
+  | "in_use"
+  | "too_new"
+  | "full";
 
 export type Problem =
   /** No answer: offline, a dropped connection or a timeout. */
@@ -1145,6 +1151,20 @@ export function problemOfOpening(result: NotOpened): Problem {
   return result.step === "read" ? problemOf(result.error) : { kind: "passkey", why: result.step };
 }
 
+/** What the hub says of a list of passkeys, and what else can go wrong with a signed request. */
+export function problemOfOpeners(error: ApiError): Problem {
+  if (error.kind === "problem") {
+    // Another device or tab changed the list since it was read.
+    if (error.is("broken_chain") || error.is("opener_not_found")) {
+      return { kind: "passkey", why: "list_changed" };
+    }
+    if (error.is("opener_in_use")) return { kind: "passkey", why: "in_use" };
+    if (error.is("device_too_new")) return { kind: "passkey", why: "too_new" };
+    if (error.is("over_limit")) return { kind: "passkey", why: "full" };
+  }
+  return problemOf(error, "signed");
+}
+
 /** Why the words or a passkey do not open the account of this device for an act. Nothing was done. */
 export function problemOfOwnKey(
   result: NotOwn | Exclude<OpenRootKeyResult, { readonly ok: true }>,
@@ -1154,7 +1174,7 @@ export function problemOfOwnKey(
     case "other_root_key":
       return problemOfSignIn(result);
     case "read":
-      return problemOf(result.error, "signed");
+      return problemOfOpeners(result.error);
     case "unverified":
       return { kind: "passkey", why: "not_done" };
     case "closed":

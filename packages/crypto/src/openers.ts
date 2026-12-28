@@ -108,6 +108,10 @@ export async function signInWithPasskey(
 export interface OwnOpener extends OpenerInfo {
   /** Whether a device ever told the hub that it opened the account. */
   readonly opened: boolean;
+  /** When the hub took it, in days since 1 January 1970, or `null` if it does not say. */
+  readonly takenOn: number | null;
+  /** The key id in hex of the device that sent it, by the hub's word, or `null`. */
+  readonly takenBy: string | null;
 }
 
 /** The hub's list of the account's openers. */
@@ -151,10 +155,16 @@ export async function listOpeners(
     // Another tab saw a list meanwhile, which this answer may be older than.
     if (verified === null) continue;
     if ("ok" in verified) return verified;
-    const opened = new Set(
-      notes.filter((note) => note.first_opened_on !== null).map((note) => note.opener),
-    );
-    const openers = verified.openers.map((one) => ({ ...one, opened: opened.has(toHex(one.id)) }));
+    const noted = new Map(notes.map((note) => [note.opener, note]));
+    const openers = verified.openers.map((one) => {
+      const note = noted.get(toHex(one.id));
+      return {
+        ...one,
+        opened: typeof note?.first_opened_on === "number",
+        takenOn: note?.taken_on ?? null,
+        takenBy: note?.taken_by ?? null,
+      };
+    });
     verified.dispose();
     const holdsRootKey = own.info.rootKey === "held";
     return { ok: true, openers, list, holdsRootKey, earlierBackups };
@@ -197,13 +207,14 @@ async function keepNewest(
   return null;
 }
 
-/** A signed list with a new opener in it, as the hub takes it. It holds no secret. */
+/** A signed list, as the hub takes it. It holds no secret. */
 export interface NewOpeners {
   readonly openers: string;
   readonly shares: readonly string[];
 }
 
-export interface PasskeyToAdd extends CreateAccountOptions {
+/** A passkey that no list has yet. */
+export interface PasskeyToAdd {
   /**
    * What `Passkeys.create` gave, with the secret of `Passkeys.open` where the
    * creation gave none, and the account it was made for. The call wipes the
@@ -216,11 +227,24 @@ export interface PasskeyToAdd extends CreateAccountOptions {
   };
   /** What the list of passkeys calls it, 1 to 64 bytes. */
   readonly name: string;
+}
+
+export interface SignPasskeyOptions extends CreateAccountOptions, PasskeyToAdd {
   /** The list that comes before, from `readOpeners`. The person has seen it. */
   readonly before: string | null;
   /** The openers that go, by id in hex: those that this passkey takes the place of. */
   readonly replaces: readonly string[];
 }
+
+export type SignedOpeners =
+  | {
+      readonly ok: true;
+      readonly list: NewOpeners;
+      /** Who opens the account once the hub has the list. */
+      readonly openers: readonly OpenerInfo[];
+    }
+  | NotSignedIn
+  | NotVerified;
 
 /**
  * Signs the list that gives the account a passkey, with the root key that this
@@ -231,62 +255,87 @@ export interface PasskeyToAdd extends CreateAccountOptions {
  */
 export async function signPasskey(
   crypto: WhitespaceCrypto,
-  options: PasskeyToAdd,
-): Promise<
-  | {
-      readonly ok: true;
-      readonly list: NewOpeners;
-      /** Who opens the account once the hub has the list. */
-      readonly openers: readonly OpenerInfo[];
-    }
-  | NotSignedIn
-  | NoRootKey
-  | NotVerified
-> {
-  const opener = openerOf(crypto, options.passkey.secret);
+  options: SignPasskeyOptions,
+): Promise<SignedOpeners | NoRootKey> {
   try {
     return await holding(crypto, options, async (own, rootKey) => {
-      // Another tab can put another account here while the sheet is open.
-      if (!sameBytes(options.passkey.account, own.session.account)) {
-        return { ok: false, step: "not_signed_in" };
-      }
-      const before = verifiedOpeners(crypto, options, own, options.before);
-      if ("ok" in before) return before;
-      const signedAt = (options.clock ?? systemClock)();
-      const add = opener.entry({
-        account: own.session.account,
-        hubRootKey: options.hubRootKey,
-        rootKey: rootKey.verifyingKey,
-        credentialId: options.passkey.id,
-        name: options.name,
-        madeAt: signedAt,
-      });
-      try {
-        const keep = before.openers
-          .map(({ id }) => id)
-          .filter((id) => !options.replaces.includes(toHex(id)));
-        const { envelope, shares } = rootKey.signOpeners({ before, keep, add, signedAt });
-        const list = {
-          openers: toBase64Url(envelope),
-          shares: shares.map(({ share }) => toBase64Url(share)),
-        };
-        const after = verifiedOpeners(crypto, options, own, list.openers);
-        if ("ok" in after) return after;
-        const { openers } = after;
-        after.dispose();
-        return { ok: true, list, openers };
-      } finally {
-        add.dispose();
-        before.dispose();
-      }
+      const { before, replaces: remove } = options;
+      return signList(crypto, options, own, { rootKey, before, add: options, remove });
     });
   } finally {
-    opener.dispose();
+    options.passkey.secret.fill(0);
+  }
+}
+
+export interface OpenersChange {
+  /** The account's root key, opened for this change. The caller disposes it. */
+  readonly rootKey: RootKey;
+  /** The list that comes before, from `readOpeners`. The person has seen it. */
+  readonly before: string | null;
+  readonly add: PasskeyToAdd | null;
+  /** The ids in hex of the openers that go. What opened `rootKey` must stay, or nothing shows that anything opens the account. */
+  readonly remove: readonly string[];
+}
+
+/** `signPasskey`, on a device that holds no root key, and for removing openers too. */
+export async function signOpeners(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions & OpenersChange,
+): Promise<SignedOpeners> {
+  try {
+    return await signedIn(crypto, options, async (own) => signList(crypto, options, own, options));
+  } finally {
+    options.add?.passkey.secret.fill(0);
+  }
+}
+
+/** Signs the list after `before`. */
+function signList(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  own: Own,
+  { rootKey, before: list, add, remove }: OpenersChange,
+): SignedOpeners {
+  // Another tab can put another account here while the sheet is open.
+  if (add !== null && !sameBytes(add.passkey.account, own.session.account)) {
+    return { ok: false, step: "not_signed_in" };
+  }
+  const before = verifiedOpeners(crypto, options, own, list);
+  if ("ok" in before) return before;
+  const signedAt = (options.clock ?? systemClock)();
+  const opener = add && openerOf(crypto, add.passkey.secret);
+  const entry =
+    add &&
+    opener &&
+    opener.entry({
+      account: own.session.account,
+      hubRootKey: options.hubRootKey,
+      rootKey: rootKey.verifyingKey,
+      credentialId: add.passkey.id,
+      name: add.name,
+      madeAt: signedAt,
+    });
+  try {
+    const keep = before.openers.map(({ id }) => id).filter((id) => !remove.includes(toHex(id)));
+    const { envelope, shares } = rootKey.signOpeners({ before, keep, add: entry, signedAt });
+    const signed = {
+      openers: toBase64Url(envelope),
+      shares: shares.map(({ share }) => toBase64Url(share)),
+    };
+    const after = verifiedOpeners(crypto, options, own, signed.openers);
+    if ("ok" in after) return after;
+    const { openers } = after;
+    after.dispose();
+    return { ok: true, list: signed, openers };
+  } finally {
+    entry?.dispose();
+    opener?.dispose();
+    before.dispose();
   }
 }
 
 /**
- * Sends a list that `signPasskey` signed. The hub takes the one it has as often
+ * Sends a list that `signPasskey` or `signOpeners` signed. The hub takes the one it has as often
  * as it comes, and from then on this device takes no older one from it.
  */
 export async function sendOpeners(

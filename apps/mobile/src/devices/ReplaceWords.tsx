@@ -11,7 +11,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { KeepPhrase } from "../onboarding/KeepPhrase";
 import { PhraseField } from "../onboarding/PhraseField";
-import type { Passkey } from "../passkeys/passkeys";
+import { namedOr, type Passkey } from "../passkeys/passkeys";
 import { useQuestion } from "../passkeys/useQuestion";
 import type { AccountApi } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
@@ -386,7 +386,7 @@ export function ReplaceWords({
                   testID="keep-passkey"
                   label={intl.formatMessage(
                     { id: "replace.passkey" },
-                    { name, date: dateOf(madeAt) },
+                    { name: namedOr(name, say("passkeys.noName")), date: dateOf(madeAt) },
                   )}
                   {...(!opened && { hint: say("replace.passkeyUnused") })}
                   {...tick(id)}

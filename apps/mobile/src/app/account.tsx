@@ -19,6 +19,7 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { PhotoComputerPanel } from "../node/PhotoComputer";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { ORGANISATIONS_PATH } from "../organisations/routes";
+import { PASSKEYS_PATH } from "../passkeys/passkeys";
 import { useLeave } from "../people/useLeave";
 import { PROJECTS_PATH } from "../projects/routes";
 import { PushControl } from "../push/PushControl";
@@ -237,6 +238,16 @@ function SignedInDevice({
             {...linkTo("/recovery-phrase")}
             disabled={busy}
           />
+        )}
+        {!needsOnboarding(state) && (
+          <>
+            <Text>{intl.formatMessage({ id: "passkeys.accountBody" })}</Text>
+            <PillButton
+              label={intl.formatMessage({ id: "passkeys.title" })}
+              {...linkTo(PASSKEYS_PATH)}
+              disabled={busy}
+            />
+          </>
         )}
       </Panel>
       {MESSAGES_OFFERED && !needsOnboarding(state) && (

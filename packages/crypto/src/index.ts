@@ -190,6 +190,7 @@ export {
   type NewOpeners,
   type NotOpened,
   type NotOwn,
+  type OpenersChange,
   type OwnOpener,
   type OwnOpeners,
   openRootKeyFrom,
@@ -199,8 +200,11 @@ export {
   type ProofResult,
   provePasskey,
   readOpeners,
+  type SignedOpeners,
+  type SignPasskeyOptions,
   sendOpeners,
   signInWithPasskey,
+  signOpeners,
   signPasskey,
 } from "./openers.ts";
 export {

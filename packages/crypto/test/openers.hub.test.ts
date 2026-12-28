@@ -12,6 +12,7 @@ import {
   loadRootKey,
   loadSession,
   MemorySecretStore,
+  type OpenersChange,
   openRootKeyFrom,
   prepareReplacement,
   provePasskey,
@@ -23,6 +24,7 @@ import {
   sendOpeners,
   signInWithPasskey,
   signInWithPhrase,
+  signOpeners,
   signPasskey,
   toHex,
   type WhitespaceCrypto,
@@ -407,6 +409,64 @@ describe("a new root key", () => {
     expect(await signsIn(newPhrase)).toBe("signed in");
     expect(await signsIn(passkeys)).toBe("signed in");
     expect(await signsIn(ended)).toBe("closed");
+  });
+});
+
+test("a passkey adds another one and takes it off again, on a device without the root key", async () => {
+  const { store, account, passkeys } = await withPasskey();
+  const proven = await provePasskey(crypto, { ...settings(store), passkey: await used(passkeys) });
+  expect(proven).toMatchObject({ ok: true });
+  const change = async (
+    on: SecretStore,
+    by: MemoryPasskeys,
+    { add = null, remove = [] }: Partial<Pick<OpenersChange, "add" | "remove">>,
+  ) => {
+    const read = await readOpeners(crypto, settings(on));
+    const opened = await openRootKeyFrom(crypto, settings(on), await used(by));
+    if (!read.ok || !opened.ok) throw new Error("no root key");
+    const { rootKey } = opened;
+    const before = read.list;
+    const made = await signOpeners(crypto, { ...settings(on), rootKey, before, add, remove });
+    rootKey.dispose();
+    if (!made.ok) throw new Error(made.step);
+    return sendOpeners(crypto, { ...settings(on), list: made.list });
+  };
+  const other = memoryPasskeys();
+  const made = await other.create({ account, name: "alice", existing: [] });
+  if (!made.ok || made.secret === null) throw new Error("no passkey");
+  const add = { passkey: { id: made.id, account, secret: made.secret }, name: "two" };
+  expect(await change(store, passkeys, { add })).toEqual(done);
+  expect(made.secret).toEqual(new Uint8Array(32));
+
+  const read = await readOpeners(crypto, settings(store));
+  if (!read.ok) throw new Error(read.step);
+  const [first, second] = ["one", "two"].map((name) => read.openers.find((o) => o.name === name));
+  const { deviceKeyId } = (await loadSession(crypto, store, hub.rootKey)) ?? {};
+  if (first === undefined || second === undefined || deviceKeyId === undefined) {
+    throw new Error("not both are on the list");
+  }
+  expect(second).toMatchObject({
+    ...{ opened: false, takenBy: toHex(deviceKeyId) },
+    takenOn: expect.any(Number),
+  });
+
+  // The new one signs in, and a device that did so a moment ago removes none.
+  const laptop = new MemorySecretStore();
+  const options = { ...settings(laptop), passkey: await used(other) };
+  const signedIn = await signInWithPasskey(crypto, options);
+  if (!signedIn.ok) throw new Error(signedIn.step);
+  await finalizeAccount(crypto, laptop, hub.rootKey, signedIn.record);
+  const refused = await change(laptop, other, { remove: [toHex(first.id)] });
+  const error = !refused.ok && refused.step === "read" ? refused.error : null;
+  expect(error instanceof ApiProblem && error.is("device_too_new")).toBe(true);
+
+  expect(await change(store, passkeys, { remove: [toHex(second.id)] })).toEqual(done);
+  expect(await readOpeners(crypto, settings(laptop))).toMatchObject({
+    openers: [{ name: "one", opened: true }],
+  });
+  const gone = { ...settings(laptop), passkey: await used(other) };
+  expect(await openRootKeyFrom(crypto, settings(laptop), gone.passkey)).toEqual({
+    ...{ ok: false, step: "closed" },
   });
 });
 

@@ -368,6 +368,7 @@ describe("deleting the account", () => {
 it("deletes the account with a passkey, whose sheet the last button opens", async () => {
   const passkey = {
     ...{ id: "p", credentialId: new Uint8Array([7]), name: "iPhone", madeAt: 0, opened: true },
+    ...{ takenAt: null, takenBy: null },
   };
   const memory = memoryApi({ passkeys: [passkey] });
   const { api } = memory;

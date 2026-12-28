@@ -16,7 +16,7 @@ import type { OpenedPasskey, PasskeyQuestion, Passkeys } from "@whitespace/crypt
 import type { Outcome } from "./controller";
 import { deviceName } from "./deviceName";
 import type { CryptoCore, OneTab } from "./environment-types";
-import { type Problem, problemOf, problemOfPasskey } from "./problems";
+import { type Problem, problemOfOpeners, problemOfPasskey } from "./problems";
 
 /** What the next press does, or how it ended. */
 export type SetupStep =
@@ -55,6 +55,8 @@ export interface SetupParts {
   readonly handle: () => Promise<Outcome<string | null>>;
   /** Hears whether the hub has a passkey of the account that nobody saw fail. */
   readonly onListed: (listed: boolean) => void;
+  /** Hears what the list holds that the hub took from here. */
+  readonly onStored: (openers: readonly OpenerInfo[]) => void;
 }
 
 export class PasskeySetup {
@@ -289,6 +291,7 @@ export class PasskeySetup {
     this.#isRead = true;
     this.#dead.clear();
     this.#parts.onListed(true);
+    this.#parts.onStored(openers);
     return used === null ? this.#at("saved") : this.#prove(used);
   }
 
@@ -349,7 +352,7 @@ type Failure = Exclude<
 function problemOfCheck(result: Failure): Problem {
   switch (result.step) {
     case "read":
-      return problemOf(result.error, "signed");
+      return problemOfOpeners(result.error);
     case "unverified":
       return { kind: "passkey", why: "not_fitting" };
     case "closed":

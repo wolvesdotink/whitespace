@@ -11,6 +11,7 @@ import {
   type MediaStoryResumable,
   MemoryPendingStore,
   MemorySecretStore,
+  type NewOpeners,
   type PartOfTerms,
   type PendingPost,
   type ProviderAddresses,
@@ -60,7 +61,8 @@ import {
 import { storedSeen } from "../notifications/seen";
 import type { SharedDraftsApi } from "../organisations/drafts";
 import { edits } from "../organisations/voiceMenu";
-import type { Passkey } from "../passkeys/passkeys";
+import { storedKnown } from "../passkeys/known";
+import type { NewPasskey, Passkey, PasskeyList } from "../passkeys/passkeys";
 import type { PostRecording } from "../player/read";
 import { type News, NO_PUSH, storedPushChoice } from "../push/push";
 import type { RecordingKit } from "../recordings/prepare";
@@ -182,7 +184,10 @@ type Method = Exclude<
   | PagesMethod
   | `sharedDrafts.${keyof SharedDraftsApi}`
   | "readPasskeys"
-  | "usePasskey",
+  | "usePasskey"
+  | "makePasskey"
+  | "signPasskeys"
+  | "sendPasskeys",
   | "account"
   | "hub"
   | "money"
@@ -539,6 +544,7 @@ export function memoryApi(
   const feedSeen = storedFeedSeen(options.storage ?? memoryStorage());
   const nodes = storedNodes(options.storage ?? memoryStorage());
   const dismissed = storedDismissed(options.storage ?? memoryStorage());
+  const knownPasskeys = storedKnown(options.storage ?? memoryStorage());
   const pushChoice = storedPushChoice(options.storage ?? memoryStorage());
   const payment = storedPayment(options.storage ?? memoryStorage());
   const state: World = {
@@ -1968,7 +1974,10 @@ export function memoryApi(
       offered: world.passkeys !== undefined && world.passkeys !== null,
       question: sheet.question,
       read: async () =>
-        queued<readonly Passkey[]>("readPasskeys") ?? { ok: true, value: state.passkeys ?? [] },
+        queued<PasskeyList>("readPasskeys") ?? {
+          ok: true,
+          value: { passkeys: state.passkeys ?? [], list: null, holdsRootKey: false },
+        },
       use: async ([first]) => {
         const id = first?.credentialId ?? new Uint8Array();
         const used = { ok: true, id, account: null, secret: new Uint8Array(32) } as const;
@@ -1977,6 +1986,36 @@ export function memoryApi(
             Promise.resolve<Outcome<OpenedPasskey>>({ ok: true, value: used }),
         );
         return "reason" in answer ? refused({ kind: "passkey", why: answer.reason }) : answer;
+      },
+      make: async (handle, known) => {
+        requests.push(`make a passkey for ${handle} beside ${known.map(({ id }) => id)}`);
+        const value = { id: new Uint8Array([9]), secret: new Uint8Array(32) };
+        const answer = await sheet.asking(
+          queued<NewPasskey>("makePasskey") ??
+            Promise.resolve<Outcome<NewPasskey>>({ ok: true, value }),
+        );
+        return "reason" in answer ? refused({ kind: "passkey", why: answer.reason }) : answer;
+      },
+      // The list names what it changes, and `send` does that.
+      sign: async (from, { add, remove }) => {
+        const by = typeof from === "string" ? from : "a passkey";
+        requests.push(`sign with ${by}`);
+        const openers = add === undefined ? `remove ${remove}` : "add";
+        return queued<NewOpeners>("signPasskeys") ?? { ok: true, value: { openers, shares: [] } };
+      },
+      send: async ({ openers }) => {
+        requests.push(`send ${openers}`);
+        const answer = queued<null>("sendPasskeys");
+        if (answer !== undefined) return answer;
+        const all = state.passkeys ?? [];
+        const added: Passkey = {
+          ...{ id: "new", credentialId: new Uint8Array([9]), name: "new" },
+          ...{ madeAt: state.time, opened: false },
+          ...{ takenAt: state.time, takenBy: state.devices.find(({ own }) => own)?.id ?? null },
+        };
+        state.passkeys =
+          openers === "add" ? [...all, added] : all.filter(({ id }) => openers !== `remove ${id}`);
+        return { ok: true, value: null };
       },
     },
     blockDevice: async (id, from) => {
@@ -2001,6 +2040,7 @@ export function memoryApi(
       reseal: async () => ({ behind: false }),
     },
     dismissedStorage: () => dismissed.of(OWN),
+    knownPasskeys: () => knownPasskeys.of(OWN),
     // A hub that sends no push. The push tests bring their own.
     readPush: async () => ({ ok: true, value: { kinds: [], news, messages: messagePushes } }),
     registerPush: async () => ({ ok: true, value: false }),

@@ -444,6 +444,7 @@ it("a new device says from which day it can, and leads to the devices until then
 describe("by a passkey", () => {
   const passkey = (id: string, more: Partial<Passkey> = {}): Passkey => ({
     ...{ id, credentialId: new Uint8Array([id.length]), name: id, madeAt: AT, opened: true },
+    ...{ takenAt: AT, takenBy: null },
     ...more,
   });
   const passkeys = [passkey("phone"), passkey("lost one", { opened: false })];

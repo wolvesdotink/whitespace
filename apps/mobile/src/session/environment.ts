@@ -8,6 +8,7 @@ import { storedDismissed } from "../devices/devices";
 import { storedFeedSeen } from "../feed/rules";
 import { storedPayment } from "../money/api";
 import { storedSeen } from "../notifications/seen";
+import { storedKnown } from "../passkeys/known";
 import { webCamera } from "../photos/webCamera";
 import { webPhotoEncoder, webPickPhotos } from "../photos/webPhotos";
 import { storedPushChoice } from "../push/push";
@@ -49,6 +50,7 @@ export function defaultEnvironment(): SessionEnvironment {
     feedSeen: storedFeedSeen(storage),
     nodes: storedNodes(storage),
     dismissed: storedDismissed(storage),
+    knownPasskeys: storedKnown(storage),
     pushChoice: storedPushChoice(storage),
     payment: storedPayment(storage),
     hub: hub.config,

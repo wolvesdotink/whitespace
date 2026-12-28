@@ -6,6 +6,7 @@
 
 import * as core from "@whitespace/crypto";
 import { type MemoryPasskeys, memoryPasskeys } from "@whitespace/crypto/test-passkeys";
+import type { PasskeyChange } from "../passkeys/passkeys";
 import type { SessionController, SessionState } from "../session/controller";
 import type { OneTab } from "../session/environment-types";
 import type { PasskeySetup } from "../session/passkeySetup";
@@ -150,6 +151,10 @@ it("keeps the root key until the next start has seen the passkey open the accoun
   expect(list(one)).toBeDefined();
   expect(signedIn(controller)).toMatchObject({ step: "done", phraseDue: true, passkeySaved: true });
   expect(await holdsKey(place)).toBe(true);
+  // So no notice tells the person of the passkey that they made here.
+  expect(signedIn(controller).api.knownPasskeys().read()).toMatchObject([
+    { id: expect.stringMatching(/^[0-9a-f]{64}$/) },
+  ]);
 
   const next = await start(place);
   expect(signedIn(next).step).toBe("recovery");
@@ -511,17 +516,19 @@ describe("an act that needs the key to the account", () => {
   /** A device that has no root key any more, with the passkey of its account. */
   async function without(openRootKeyFrom: typeof core.openRootKeyFrom) {
     const one = await named();
+    const root = await core.loadRootKey(crypto, one.place.device.store);
     await press(one.controller, one.setup, "save");
     const controller = await start(one.place, { openRootKeyFrom });
     await press(controller, (await opened(controller)).setup, "check");
     const { api } = signedIn(controller);
     const listed = await api.passkeys.read();
     if (!listed.ok) throw new Error(listed.problem.kind);
-    expect(listed.value).toMatchObject([{ id: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
-    const used = await api.passkeys.use(listed.value);
+    const { passkeys } = listed.value;
+    expect(passkeys).toMatchObject([{ id: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
+    const used = await api.passkeys.use(passkeys);
     if (!used.ok) throw new Error(used.problem.kind);
-    expect(one.place.passkeys.open).toHaveBeenLastCalledWith([listed.value[0]?.credentialId]);
-    return { ...one, controller, api, passkey: used.value };
+    expect(one.place.passkeys.open).toHaveBeenLastCalledWith([passkeys[0]?.credentialId]);
+    return { ...one, controller, api, passkey: used.value, phrase: root?.phrase() ?? "" };
   }
 
   it.each([
@@ -535,6 +542,43 @@ describe("an act that needs the key to the account", () => {
     await controller.deleteAccount(passkey);
     expect(signedIn(controller)).toMatchObject({ busy: null, problem });
     expect(place.hub.count("POST /identity/accounts/{account}/deletion")).toBe(0);
+  });
+
+  it("puts another passkey on the list with the first one, and takes it off again", async () => {
+    let words = "";
+    const { api, place, phrase } = await without(async () => {
+      const root = crypto.readPhrase(words);
+      if (!root.ok) throw new Error("no key");
+      return { ok: true, rootKey: root.rootKey };
+    });
+    words = phrase;
+    const list = async () => {
+      const read = await api.passkeys.read();
+      if (!read.ok) throw new Error(read.problem.kind);
+      return read.value;
+    };
+    const change = async (what: Omit<PasskeyChange, "before">, before: string | null) => {
+      const signed = await api.passkeys.sign("", { ...what, before });
+      return signed.ok ? api.passkeys.send(signed.value) : signed;
+    };
+    const [first] = (await list()).passkeys;
+    const another = memoryPasskeys();
+    const account = new Uint8Array(16);
+    const made = await another.create({ account, name: "quill", existing: [] });
+    if (!made.ok || made.secret === null) throw new Error("no passkey");
+    const { id, secret } = made;
+    const seen = (await list()).list;
+    expect(await change({ add: { id, secret } }, seen)).toEqual({ ok: true, value: null });
+    const { passkeys, list: next } = await list();
+    expect(passkeys.map(({ credentialId }) => credentialId)).toContainEqual(id);
+    // Whoever looked at the older list has to look again.
+    place.hub.queue("PUT /identity/openers", problem(409, "broken_chain"));
+    expect(await change({ remove: first?.id ?? "" }, seen)).toEqual({
+      ok: false,
+      problem: { kind: "passkey", why: "list_changed" },
+    });
+    expect(await change({ remove: first?.id ?? "" }, next)).toEqual({ ok: true, value: null });
+    expect((await list()).passkeys).toHaveLength(1);
   });
 
   it("deletes the account with the passkey", async () => {

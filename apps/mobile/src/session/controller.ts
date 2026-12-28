@@ -100,6 +100,7 @@ import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import { type SharedDraftsApi, type SharedFiles, sharedDraftsApi } from "../organisations/drafts";
 import type { Payer } from "../page/advertising";
+import type { KnownPasskey } from "../passkeys/known";
 import { type PasskeyApi, passkeyOf } from "../passkeys/passkeys";
 import type { Camera } from "../photos/camera";
 import { PUBLISH_TYPE } from "../photos/plan";
@@ -136,6 +137,7 @@ import {
   exportFileName,
 } from "./accountExport";
 import type { HubConfig } from "./config";
+import { deviceName } from "./deviceName";
 import type { AccountValue } from "./deviceValue";
 import type { CryptoCore, SessionEnvironment, Unavailable } from "./environment-types";
 import { PasskeySetup } from "./passkeySetup";
@@ -1275,6 +1277,8 @@ export interface AccountApi extends BlocksApi {
   ): Promise<Outcome<T>>;
   /** What the person dismissed on this device (`devices/devices.ts`). */
   dismissedStorage(): AccountValue<readonly string[]>;
+  /** The passkeys that the person knows of on this device (`passkeys/known.ts`). */
+  knownPasskeys(): AccountValue<readonly KnownPasskey[]>;
   /** What the hub can wake, and whether it wakes this device. */
   readPush(): Promise<Outcome<components["schemas"]["PushSettings"]>>;
   /** Registers a browser's `endpoint` for this device. `false`: the hub takes none of that service. */
@@ -1627,6 +1631,7 @@ export class SessionController {
     this.#ready?.feedSeen.clear(account);
     this.#ready?.nodes.clear(account);
     this.#ready?.dismissed.clear(account);
+    this.#ready?.knownPasskeys.clear(account);
     this.#ready?.pushChoice.clear(account);
     this.#ready?.kept?.clear(account);
     this.#ready?.removeRecordings?.().catch(() => {});
@@ -2142,6 +2147,10 @@ export class SessionController {
           return read.ok ? { ok: true, value: read.value?.handle ?? null } : read;
         },
         onListed: (listed) => this.#passkeyIs(state.record, listed),
+        onStored: (openers) =>
+          api
+            .knownPasskeys()
+            .write(openers.map(({ id, name }) => ({ id: env.core.toHex(id), name }))),
       });
       this.#setup = { record: state.record, setup };
     }
@@ -4644,7 +4653,9 @@ export class SessionController {
           try {
             const read = await env.core.readOpeners(crypto, this.#options(env));
             if (!read.ok) return { ok: false, problem: problemOfOwnKey(read) };
-            return { ok: true, value: read.openers.map(passkeyOf(env.core.toHex)) };
+            const passkeys = read.openers.map(passkeyOf(env.core.toHex));
+            const { list, holdsRootKey } = read;
+            return { ok: true, value: { passkeys, list, holdsRootKey } };
           } catch (error: unknown) {
             return { ok: false, problem: problemOfThrown(error) };
           }
@@ -4656,8 +4667,43 @@ export class SessionController {
             ? { ok: true, value: used }
             : { ok: false, problem: problemOfPasskey(used) };
         },
+        make: async (handle, known) => {
+          const existing = known.flatMap(({ credentialId }) => credentialId ?? []);
+          const to = { account: env.core.fromHex(account), name: handle, existing };
+          const made = await (env.passkeys?.create(to) ?? NO_PASSKEYS);
+          return made.ok
+            ? { ok: true, value: made }
+            : { ok: false, problem: problemOfPasskey(made) };
+        },
+        sign: async (from, { before, add, remove }) => {
+          const signed = await withRootKey(from, async (rootKey) => {
+            if (rootKey === null) throw new Error("no root key");
+            const passkey = add && { ...add, account: env.core.fromHex(account) };
+            return env.core.signOpeners(crypto, {
+              ...{ ...this.#options(env), rootKey, before },
+              add: passkey === undefined ? null : { passkey, name: deviceName() },
+              remove: remove === undefined ? [] : [remove],
+            });
+          });
+          if (!signed.ok) return signed;
+          const { value } = signed;
+          return value.ok
+            ? { ok: true, value: value.list }
+            : { ok: false, problem: problemOfOwnKey(value) };
+        },
+        send: async (list) => {
+          try {
+            const sent = await env.core.sendOpeners(crypto, { ...this.#options(env), list });
+            return sent.ok
+              ? { ok: true, value: null }
+              : { ok: false, problem: problemOfOwnKey(sent) };
+          } catch (error: unknown) {
+            return { ok: false, problem: problemOfThrown(error) };
+          }
+        },
       },
       dismissedStorage: () => whileLive(env.dismissed.of(account)),
+      knownPasskeys: () => whileLive(env.knownPasskeys.of(account)),
       readPush: async () => {
         const answer = await hub.get("/notifications/push");
         return answer.ok

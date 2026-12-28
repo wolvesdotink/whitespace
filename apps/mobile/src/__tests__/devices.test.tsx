@@ -41,6 +41,8 @@ const passkey = {
   name: "iPhone",
   madeAt: AT,
   opened: true,
+  takenAt: AT,
+  takenBy: null,
 };
 
 const onStopped = jest.fn();
@@ -477,3 +479,66 @@ it.each([
     expect(await screen.findByTestId("account-notice")).toBeOnTheScreen();
   },
 );
+
+describe("the notices of the passkeys", () => {
+  // The hub says that this device sent it, which nobody signed.
+  const key = { ...passkey, id: "k", name: "Security key", takenBy: "own" };
+  const alerts = () => screen.queryAllByTestId("account-notice");
+
+  async function start(storage = memoryStorage()) {
+    const memory = memoryApi({ devices: [own], passkeys: [passkey] }, { storage });
+    const page = () => <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />;
+    const routes = { index: page, "new-recovery-words": () => null, passkeys: () => null };
+    const { unmount } = await renderScreens(memory.api, routes);
+    return { memory, unmount, storage };
+  }
+
+  it("tell of one that came and one that went, until the person dismisses it for good", async () => {
+    const { memory, unmount, storage } = await start();
+    // What was there at the first look is no news.
+    expect(alerts()).toHaveLength(0);
+    memory.world.passkeys = [key];
+    await toFront();
+    expect(
+      await screen.findByText(/^A new passkey opens your account: .*Security key/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/^A passkey does not open your account any more: .*iPhone/),
+    ).toBeVisible();
+    for (const how of [1, 0]) {
+      await fireEvent.press((await screen.findAllByText(en["devices.dismiss"]))[0] as never);
+      expect(alerts()).toHaveLength(how);
+    }
+    expect(alerts()).toHaveLength(0);
+    await unmount();
+    const again = memoryApi({ devices: [own], passkeys: [key] }, { storage });
+    await renderScreens(again.api, {
+      index: () => <AccountNotices api={again.api} onShown={() => {}} onStopped={onStopped} />,
+    });
+    await screen.findByTestId("push-offer").catch(() => null);
+    expect(alerts()).toHaveLength(0);
+  });
+
+  it("lead to a new key for the account if somebody else added it", async () => {
+    const { memory } = await start();
+    memory.world.passkeys = [passkey, key];
+    await toFront();
+    await fireEvent.press(await screen.findByRole("button", { name: en["devices.someoneElse"] }));
+    expect(screen).toHavePathname("/new-recovery-words");
+    expect(memory.api.knownPasskeys().read()).toEqual([
+      { id: "p", name: "iPhone" },
+      { id: "k", name: "Security key" },
+    ]);
+  });
+
+  it("say nothing of those that a new key of this device left out", async () => {
+    const { memory } = await start();
+    memory.world.passkeys = [key];
+    memory.api.replacement.resume = async () => ({ kind: "replaced", at: AT, byPasskey: true });
+    await toFront();
+    await fireEvent.press(await screen.findByRole("button", { name: en["replace.done"] }));
+    memory.api.replacement.resume = async () => null;
+    await toFront();
+    expect(alerts()).toHaveLength(0);
+  });
+});
