@@ -5,14 +5,14 @@ use std::sync::Arc;
 
 use sqlx::PgConnection;
 use ws_core::{
-    GoalWordRecords, GoalWords, GoalWordsRefused, HeldProfile, LookupError, LookupFuture,
-    ProfileField, ProfileWords, PublishedProfiles,
+    ContentCases, GoalWordRecords, GoalWords, GoalWordsRefused, HeldProfile, LookupError,
+    LookupFuture, ProfileField, ProfileWords, PublishedProfiles,
 };
 use ws_protocol::AccountId;
 
 use super::{
-    hold, load_profile, load_shown, lock_account, module_clock, read_clock, removed,
-    removed_fields, shown, to_db, withholds_handle,
+    Removed, hold, load_profile, load_shown, lock_account, module_clock, read_clock, removed,
+    removed_fields, removed_from, shown, to_db,
 };
 use crate::clock::SystemClock;
 use crate::env::Env;
@@ -22,20 +22,29 @@ use crate::fields::Bio;
 /// The module's [`PublishedProfiles`] and [`GoalWordRecords`].
 pub struct ProfileRecords {
     env: Env,
+    cases: Arc<dyn ContentCases>,
 }
 
 impl ProfileRecords {
-    /// The profiles, reading the system time from the operating system.
-    pub fn new() -> Self {
+    /// The profiles, reading the system time from the operating system. `cases`
+    /// says of which removal the owner of a goal may know.
+    pub fn new(cases: impl ContentCases) -> Self {
         Self {
             env: Env::new(Arc::new(SystemClock)),
+            cases: Arc::new(cases),
         }
     }
-}
 
-impl Default for ProfileRecords {
-    fn default() -> Self {
-        Self::new()
+    /// What decisions removed of `words` from `account`.
+    async fn removed(
+        &self,
+        conn: &mut PgConnection,
+        account: &AccountId,
+        words: &ProfileWords,
+    ) -> Result<Removed, LookupError> {
+        removed_from(conn, Some(&*self.cases), account, words)
+            .await
+            .map_err(lookup_error)
     }
 }
 
@@ -203,16 +212,17 @@ impl GoalWordRecords for ProfileRecords {
             let Some(profile) = load_profile(conn, account).await.map_err(lookup_error)? else {
                 return Ok(None);
             };
-            let withheld = removed_fields(conn, account, &profile.words()).await;
-            let withheld = withheld.map_err(lookup_error)?;
-            let removed = withheld
-                .iter()
-                .any(|(field, _)| *field == ProfileField::Goal);
+            let Removed { told, silent } = self.removed(conn, account, &profile.words()).await?;
+            let removed = told.iter().any(|(field, _)| *field == ProfileField::Goal);
+            let hides =
+                |field: &ProfileField| matches!(field, ProfileField::Goal | ProfileField::Handle);
             Ok(profile.goal.map(|words| GoalWords {
                 words,
                 public: profile.goal_public,
                 removed,
-                shown: profile.goal_public && !removed && !withholds_handle(&withheld),
+                shown: profile.goal_public
+                    && !told.iter().any(|(field, _)| hides(field))
+                    && !silent.iter().any(hides),
             }))
         })
     }
@@ -252,8 +262,7 @@ impl GoalWordRecords for ProfileRecords {
             if words.goal.is_none() {
                 return Ok(Err(GoalWordsRefused::Invalid("Say what the goal is for.")));
             }
-            let removed = removed_fields(conn, account, &words).await;
-            let mut removed = removed.map_err(lookup_error)?.into_iter();
+            let mut removed = self.removed(conn, account, &words).await?.told.into_iter();
             if new.is_some() && removed.any(|(field, _)| field == ProfileField::Goal) {
                 return Ok(Err(GoalWordsRefused::Removed));
             }

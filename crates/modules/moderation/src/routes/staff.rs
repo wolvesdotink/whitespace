@@ -31,8 +31,8 @@ use super::{
     staff_log, standing, stories, wired, words_view,
 };
 use crate::error::{Code, Failure};
+use crate::hex;
 use crate::store::{self, AFTER_URGENT, Decided, Earlier, NO_DEADLINE, NO_ORDER, PageOf};
-use crate::{NOTICE_WAITS_SECS, hex};
 
 fn decision_view(decided: Decided) -> DecisionView {
     let (outcome, ground, law, rule) = decided.decision.ruling.columns();
@@ -61,9 +61,9 @@ fn decision_view(decided: Decided) -> DecisionView {
         account_closed,
         not_followed: decided.decision.ruling.not_followed(),
         matched: decided.decision.matched,
-        untold_until: decided
-            .untold
-            .then(|| decided.decided_at.saturating_add(NOTICE_WAITS_SECS)),
+        untold_until: decided.untold_until,
+        silent: decided.silent,
+        fell_at: decided.fell_at,
         staff: hex(decided.staff.as_bytes()),
         decided_at: decided.decided_at,
     }
@@ -1138,7 +1138,7 @@ pub(super) async fn end_suspension(
 /// For when the police agree. The author gets a notification and the statement,
 /// and can complain. The hub does the same by itself 28 days after the decision.
 /// Writes `match_tell` to the staff log. Once they can read it, a repeat
-/// changes nothing.
+/// changes nothing. While an authority forbids to tell them, nobody can.
 #[utoipa::path(
     post,
     path = "/cases/{case_id}/notice",
@@ -1151,6 +1151,7 @@ pub(super) async fn end_suspension(
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `manage_staff`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`case_not_found`: no case with this id has a removal that says `matched`.", body = Problem, content_type = PROBLEM),
+        (status = 409, description = "`order_silent`: an authority forbids to tell the author.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn tell_author(

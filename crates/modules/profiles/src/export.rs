@@ -65,6 +65,13 @@ async fn write(
         .await
         .map_err(export_error)?
     {
+        if sink
+            .told_among(conn, vec![case_id.clone()])
+            .await?
+            .is_empty()
+        {
+            continue;
+        }
         sink.record(
             "removed_value",
             &json!({ "field": field, "value": value, "case_id": text::hex(&case_id) }),

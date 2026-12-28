@@ -92,8 +92,8 @@ pub enum Code {
     WebsiteMissing,
     /// `website_changed`: the website changed while the hub checked it.
     WebsiteChanged,
-    /// `website_held`: a moderator removed the page of an organisation that
-    /// was verified with this website.
+    /// `website_held`: the hub verifies no organisation with this website now,
+    /// because a moderator removed the page of one. The answer does not say so.
     WebsiteHeld,
     /// `website_unreachable`: the hub got no answer from the website.
     WebsiteUnreachable,

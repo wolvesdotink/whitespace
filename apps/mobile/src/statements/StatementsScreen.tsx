@@ -20,6 +20,7 @@ import { PagedList } from "../state/pagedList";
 import { isTopic, TOPIC_NAMES } from "../topics/topics";
 import { Complaint } from "./Complaint";
 import { DecisionsPage, type DecisionsWords, say, UNKNOWN_LANGUAGE } from "./DecisionsPage";
+import { OrdersNamed } from "./OrdersNamed";
 import {
   type ContentOfStatement,
   type DecisionEntry,
@@ -162,6 +163,7 @@ function StatementPanel({
       {text.facts.map((line) => (
         <Text key={line.id}>{say(intl, line)}</Text>
       ))}
+      <OrdersNamed orders={entry.statement.orders ?? []} />
       {entry.statement.profile != null && (
         <RemovedProfile
           words={entry.statement.profile}

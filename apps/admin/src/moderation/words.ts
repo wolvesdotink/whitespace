@@ -662,9 +662,12 @@ export type AreaView = components["schemas"]["AreaView"];
 export const areaName = ({ name }: AreaView, locale: string) =>
   locale === "de" ? name.de : name.en;
 
-/** Whether a complaint reversed the case's decision. */
+/** Whether the case's decision no longer holds: a complaint reversed it, or the order it rested on ended. */
 export function reversedOf(view: CaseView): boolean {
-  return view.complaints.some((complaint) => complaint.decision?.outcome === "reversed");
+  return (
+    view.decision?.fell_at != null ||
+    view.complaints.some((complaint) => complaint.decision?.outcome === "reversed")
+  );
 }
 
 /**
@@ -675,7 +678,8 @@ export function reversedOf(view: CaseView): boolean {
  * which, by its name in `locale`, and that the post stays or that a complaint reversed it; for the mark of an advertisement the same; for a warning, the messages it is
  * about, or that a complaint reversed it; for a removal, that it withholds the content, or that a
  * complaint reversed it; for both, that it orders the media delisted,
- * which a reversal leaves; or, for a removal of content already gone
+ * which a reversal leaves; in place of a complaint, that the order ended on
+ * which it rested; or, for a removal of content already gone
  * (`withheld` false), that it withheld and delisted nothing, whatever it
  * chose. Then that it is terrorist content. Last, until when it suspended the author, or that it closed their
  * account and why, and that a reversal or a moderator ended that.
@@ -692,7 +696,10 @@ export function decisionNotes(
   if (decision.matched != null)
     notes.push([decision.matched ? "case.matched" : "case.not_matched", {}]);
   if (decision.untold_until != null)
-    notes.push(["case.untold", { until: decision.untold_until * 1000 }]);
+    notes.push([
+      decision.silent ? "case.silent" : "case.untold",
+      { until: decision.untold_until * 1000 },
+    ]);
   if (outcome === "no_action") {
     if (reversed) notes.push(["case.reversed_no_action", { kind }]);
     const reason = decision.not_followed ?? null;
@@ -719,6 +726,9 @@ export function decisionNotes(
     notes.push(reversed ? ["case.reversed", { kind }] : ["case.warned", warned]);
   } else if (!decision.withheld) {
     notes.push(["case.not_withheld", { kind: of, delist: decision.delist_media ? "yes" : "no" }]);
+    if (decision.fell_at != null) notes.push(["case.fell", {}]);
+  } else if (decision.fell_at != null) {
+    notes.push(["case.fell", {}]);
   } else {
     const closed = basis === null ? "no" : "yes";
     const hidden = fieldValues(t, decision.withheld_fields ?? []);

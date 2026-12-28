@@ -191,16 +191,15 @@ async fn a_page_shows_the_picture_it_was_given_last_and_no_earlier_one(pool: PgP
     assert_eq!(held.status, StatusCode::NOT_FOUND);
     site.left(&dir, 1).await;
 
-    // The export names both of a page that had two until the sweep.
+    // The export names the one that the page has, also before the sweep.
     site.sets(owner, &page, &first).await;
     let export = site.export(owner).await;
-    for (picture, ended) in [(&first, false), (&second, true)] {
-        let mut lines = export.lines();
-        let line = lines.find(|line| line.contains(&named(picture)));
-        let line: Value = serde_json::from_str(line.unwrap_or("null")).unwrap();
-        assert_eq!(line["data"]["ended"], ended, "{line}");
-        assert_eq!(line["data"]["page"], page, "{line}");
-    }
+    let mut lines = export.lines();
+    let line = lines.find(|line| line.contains(&named(&first)));
+    let line: Value = serde_json::from_str(line.unwrap_or("null")).unwrap();
+    assert_eq!(line["data"]["ended"], false, "{line}");
+    assert_eq!(line["data"]["page"], page, "{line}");
+    assert!(!export.contains(&named(&second)));
 
     let path = format!("/media/pictures/{page}");
     let gone = site.setup.call(owner, "DELETE", &path).await;

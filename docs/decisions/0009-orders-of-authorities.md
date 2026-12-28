@@ -1,6 +1,6 @@
 # 0009: Orders of authorities, and who is woken
 
-Status: proposed, 2026-12-23. The decision that "Orders and suspicion of crimes" and "Illegal content" in [the plan](../PLAN.md) ask for. Applies to `crates/modules/moderation`, `bins/ws-api`, `apps/admin`, `apps/mobile` and `deploy/`. It builds on the copies of removed terrorist content (moderation migration 0029). Steps 1 to 3 of section 10 are built. Steps 4 to 8 are not: the hub refuses an order that demands silence, and has no kind for one that asks for information about a person.
+Status: proposed, 2026-12-23. The decision that "Orders and suspicion of crimes" and "Illegal content" in [the plan](../PLAN.md) ask for. Applies to `crates/modules/moderation`, `bins/ws-api`, `apps/admin`, `apps/mobile` and `deploy/`. It builds on the copies of removed terrorist content (moderation migration 0029). Steps 1 to 5 of section 10 are built. Steps 6 to 8 are not: the hub has no kind for an order that asks for information about a person.
 
 Marks: **[R]** read in the linked source on 2026-12-23, **[code]** read in this repository at `7e8b5527`, **[?]** not checked. Everything else is a decision or follows from the marked facts. This is our reading of the law, not legal advice, and it assumes an operator in Germany. Section 11 is for a lawyer.
 
@@ -105,11 +105,32 @@ How it was read: EUR-Lex answered our tool with an empty page, so the texts came
 
 - the author gets no notification, no statement and no entry in the export. The hub answers the author about this content as it answers everyone: not found. Rejected: showing the author the post as if it were still public, which is a lie;
 - a reporter of the same content reads "not decided yet";
-- the removal does not count as a warning, and the decision cannot suspend or close the account: that would tell.
+- the removal does not count as a warning, and the decision cannot suspend or close the account, or delist the media, whose next upload would be refused as delisted: that would tell;
+- who does the same again gets the ordinary answer: for the same words, the same picture, the same post or comment sent again.
 
-On that day the worker tells everybody by itself. Nobody has to remember it, and the 184 days of the kept content count from then if that is longer. For `terrorist` the hub accepts at most 42 days from the order, and once 42 more. For others at most 184 days at a time, longer only with a new word of the authority. Each extension is in the staff log. Rejected: an open field without a day, which is how a silence never ends.
+On that day the worker tells everybody by itself. Nobody has to remember it, and the 184 days of the kept content count from then if that is longer. For `terrorist` the hub accepts at most 42 days from the order, and once 42 more. For others at most 184 days at a time, longer only with a new word of the authority. Each extension is in the staff log. If the authority lets us speak earlier, the moderator enters that day the same way, with the reference of its letter, today included. Rejected: an open field without a day, which is how a silence never ends.
 
-**When an order falls.** An authority or a court withdraws it, or ours finds a violation. The moderator presses "The order no longer holds", with the reason. The content comes back in the state it had, as after a successful complaint. The keeping ends too, unless the moderator still holds the content to be against the rules and says so in a report.
+**Money under silence.** The page of a removed organisation or project takes no new support, as for any removal, and the giver reads only that nothing can be given there. A payment begun before the removal can still be paid for its 35 minutes. That money, and what was paid before, is the recipient's and goes to them by the ordinary rules, also before the silence ends: holding it back would tell them, and nothing in an order against content takes money away.
+
+**What still shows under silence.** The author can see that something is gone, and these things let them guess more:
+
+- Whoever checks a website reads for any removal that no organisation can be verified with it now, but not why. The page was verified before, so its owners can guess.
+- The members of a removed organisation or project still open its page, as for any removal. The hub says that it was public and is not now (`page_down`), and the app says the same: "The page is not public now", with no reason. It offers nothing that the hub would refuse. Rejected: the words for a public page, or for one that becomes public on a day that is over, which are false.
+- A new post that names the photos of a silently removed one is refused as if that one had been deleted, which its author did not do.
+- A story that was removed is gone for its author after its day, as every other. A post that waited for a look at its picture, and was removed for the order instead, waits no more and is not found.
+- A highlight that was removed does not count towards the 50 of its author, since a refusal at 49 would tell them. If the order falls after they published others, their profile shows all of them, so 51 or more. Rejected: counting it, as after an ordinary removal.
+- An author whose profile lost its handle does not find the old one among the handles kept for them.
+- The words of a removed goal of support stay visible to their owner, as they wrote them, and those about the fund of a removed project to its members.
+- Whoever sends a post or story for the members of a removed project alone hears that the project is public, as before the removal. The app does not send that while the page is down.
+- The answer to somebody who asks us directly is a person's, not the hub's. Question 2 for the lawyer.
+
+**When an order falls.** An authority or a court withdraws it, or ours finds a violation. The moderator presses "The order no longer holds", with the reason. The content comes back in the state it had, as after a successful complaint. The keeping ends too, unless the moderator still holds the content to be against the rules and says so in a report. The author is told, and the statement names the order and its end. Rules for the cases between:
+
+- Content that another order names stays removed until that one falls too. What we removed before the order came is our own decision and stays.
+- A mail that turns out to be forged takes its removals with it in the same way, and the statement then names no order. Nobody can say it of an order that somebody ended already: what was removed for it is back, and its author goes on reading of an order that ended. Rejected: leaving them to a complaint of the author, who cannot know that the mail was forged.
+- A removal of a picture that a list of known pictures knows stays: the match stands without the order.
+- Whether a removal rested on an order is written down when a moderator decides it, or when the order comes after it. Rejected: comparing the times of the decision, of the entry and of the end. They come from two clocks and in whole seconds, so an order could undo our own removal of the same second.
+- The end of the order does not end the silence, since only the authority can. The content comes back at once, and the author reads why on that day.
 
 ## 5. Who is woken
 
@@ -215,10 +236,10 @@ Each is one change with its tests. The sizes are estimates. Before the hub opens
 | Step | What | Needs | Tested by | Lines |
 |---|---|---|---|---|
 | 1 | **The waking. Done.** `orders.sh` with its unit and timer, `WAKE_URLS`, the mailbox's password through `keys.sh pack`; `docs/deploy.md` with the list, the drill and the calls; `docs/legal-texts.md` with the two notifications of section 1 | A mailbox | `deploy/prove/run.sh` with a real IMAP server: the calls at each time, silence once the mail is moved, a mailbox that is away | 400 |
-| 2 | **Orders against content. Done.** A migration with the next free number, `POST` and `GET /moderation/orders`, the place in the queue, the decision's rules, `order_enter` and `order_answer` in the staff log, the late calls in `cases.sh`. A silent order is refused until step 4 | `terror-kept` merged | Postgres, through the routes; the calls in `deploy/prove/run.sh` | 700 |
+| 2 | **Orders against content. Done.** A migration with the next free number, `POST` and `GET /moderation/orders`, the place in the queue, the decision's rules, `order_enter` and `order_answer` in the staff log, the late calls in `cases.sh`. | `terror-kept` merged | Postgres, through the routes; the calls in `deploy/prove/run.sh` | 700 |
 | 3 | The page "Orders" in the admin app: the form, the time left, the texts for the authority | 2 | Component tests; one path in the browser suite | 600 |
-| 4 | **Silence.** One question, "may this be told", in every read that names a removal to its author or a reporter; the end by the worker, with an event of its own, since the media module acts on the present one at once | 2 | One test that walks every such read, and fails for a new one that does not ask | 600 |
-| 5 | What the person reads: the order in the statement, in both languages; the order that falls | 2, 4 | Postgres; component tests | 450 |
+| 4 | **Silence. Done.** One question, "may this be told", in every read that names a removal to its author or a reporter; the end by the worker. No event of its own: the present one goes out at the decision without an account, for the media module, and again with one at the end | 2 | One test that walks every such read, and fails for a new one that does not ask | 600 |
+| 5 | **What the person reads. Done.** The order in the statement, in both languages; the order that falls | 2, 4 | Postgres; component tests | 450 |
 | 6 | **Information.** `--order`, `--records`, `--for-the-person`, telling the person, the day on which the alert asks | 2 | The command against Postgres | 600 |
 | 7 | The box and the note of section 7 | 2 | Postgres; component tests | 300 |
 | 8 | The numbers of section 8 | 2, 4 to 7 | As the present numbers | 400 |
@@ -234,6 +255,7 @@ Each is one change with its tests. The sizes are estimates. Before the hub opens
 3. **Should reports of a threat to life ring at night too?** Recommendation: no, they come as today, through `ALERT_URL`. The app tells people who report a danger to call the police themselves, which step 7 adds.
 4. **May the yearly report show orders from 1 to 4 as they are?** Recommendation: yes.
 5. **Who runs the mailbox?** Recommendation: a provider in the Union, with a password for this one mailbox.
+6. **Does one owner alone answer an order for information, as section 6 says?** What is given away never comes back. Recommendation: yes while there are two people, since an order can come when the other sleeps, and the staff log names who did it. The alternative is a second person's yes before the command writes the file.
 
 ### For the lawyer
 

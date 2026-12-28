@@ -4,7 +4,7 @@
 // state alone and goes with the screen.
 
 import { createApiClient } from "@whitespace/api-client";
-import type { StaffClient } from "@whitespace/crypto";
+import { type StaffClient, systemClock } from "@whitespace/crypto";
 import {
   Checkbox,
   Notice,
@@ -30,15 +30,23 @@ import {
   bodyOf,
   type Draft,
   EMPTY_DRAFT,
+  endSentOf,
   errorAt,
   type Field,
   KINDS,
+  type Letter,
+  letterErrorAt,
+  letterSentOf,
   linesOf,
   type NamedContent,
   type NewOrder,
+  type NewSilence,
   namedBy,
   questionOf,
   sentOf,
+  silenceOf,
+  silenceOpen,
+  timeText,
   wrongIn,
 } from "../../moderation/order";
 import { OrderPanel } from "../../moderation/orders";
@@ -220,6 +228,7 @@ function OrderForm({
         {text("links", t("orders.links"), t("orders.links_hint"), true)}
         {text("territory", t("order.territory"), t("orders.person_reads"), true)}
         {text("redress", t("order.redress"), t("orders.person_reads"), true)}
+        {text("silentUntil", t("orders.silence"), t("orders.silence_hint"))}
         {looking && <Text>{t("loading")}</Text>}
         <SendControls
           sending={sending}
@@ -291,6 +300,11 @@ function EnteredOrders({
     void readAfter(null);
     return () => abort.current.abort();
   }, [readAfter, entered]);
+  const change = (view: OrderView) =>
+    setList((list) => ({
+      ...list,
+      orders: list.orders.map((order) => (order.order_id === view.order_id ? view : order)),
+    }));
   const { orders, next, read } = list;
   return (
     <>
@@ -302,17 +316,15 @@ function EnteredOrders({
         <View key={view.order_id} style={{ gap: theme.space.sm }}>
           <OrderPanel view={view} now={null} />
           <OrderedContent content={view.content} />
-          <OrderAnswer
+          <OrderAnswer client={client} me={me} view={view} onAnswered={change} />
+          <OrderSilence
+            // Another day starts anew from there.
+            key={view.silent_until ?? 0}
             client={client}
-            me={me}
             view={view}
-            onAnswered={(answered) =>
-              setList((list) => ({
-                ...list,
-                orders: list.orders.map((o) => (o.order_id === view.order_id ? answered : o)),
-              }))
-            }
+            onChanged={change}
           />
+          <OrderEnd client={client} view={view} onEnded={change} />
         </View>
       ))}
       {read === "loading" && <Text>{t("loading")}</Text>}
@@ -403,7 +415,8 @@ function OrderAnswer({
               {say(true)}
             </Panel>
           ) : (
-            view.staff !== me && (
+            view.staff !== me &&
+            view.ended == null && (
               <View style={{ alignItems: "flex-start" }}>
                 <PillButton label={t("orders.forged")} onPress={() => show("forged")} />
               </View>
@@ -478,6 +491,206 @@ function SayAnswered({
       values={{}}
       onSubmit={() => sending.ask(forged)}
     />
+  );
+}
+
+/**
+ * A way to say that a letter of the authority changes until when nobody tells
+ * the person, while that can change.
+ */
+function OrderSilence({
+  client,
+  view,
+  onChanged,
+}: {
+  client: StaffClient;
+  view: OrderView;
+  onChanged: (view: OrderView) => void;
+}) {
+  const t = useText();
+  const intl = useIntl();
+  const { announce } = useDevice();
+  const until = view.silent_until ?? null;
+  const [letter, setLetter] = useState<Letter | null>(null);
+  const [errors, setErrors] = useState<readonly (keyof Letter)[]>([]);
+  const form = useRef<ComponentRef<typeof View>>(null);
+  const sending = useSending(
+    (body: NewSilence, signal) => client.silenceOrder(view.order_id, body, signal),
+    letterSentOf,
+    {
+      done: (changed: OrderView) => {
+        announce("orders.silence_done");
+        setLetter(null);
+        sending.reset();
+        onChanged(changed);
+      },
+      first: () => undefined,
+      field: (field) => setErrors([field]),
+    },
+  );
+  const open = letter !== null;
+  useEffect(() => {
+    if (open) webElement(form.current)?.focus();
+  }, [open]);
+  if (!silenceOpen(view, systemClock())) return null;
+  if (letter === null) {
+    return (
+      <View style={{ alignItems: "flex-start" }}>
+        <PillButton
+          label={t(until === null ? "orders.silence_set" : "orders.silence_change")}
+          onPress={() => setLetter({ until: until === null ? "" : timeText(until), reference: "" })}
+        />
+      </View>
+    );
+  }
+  const text = (field: keyof Letter, label: string, hint?: string) => {
+    const error = letterErrorAt(field, errors);
+    return (
+      <TextField
+        testID={`silence-${field}`}
+        label={label}
+        {...(hint !== undefined && { hint })}
+        {...(error !== undefined && { error: t(error) })}
+        value={letter[field]}
+        onChangeText={(value) => {
+          setLetter({ ...letter, [field]: value });
+          setErrors(errors.filter((wrong) => wrong !== field));
+          sending.clear();
+        }}
+        autoCorrect={false}
+        disabled={sending.stage.kind !== "editing"}
+      />
+    );
+  };
+  const ask = () => {
+    const body = silenceOf(letter);
+    if ("silent_until" in body) sending.ask(body);
+    else setErrors(body);
+  };
+  return (
+    <Panel gap="lg">
+      <View ref={form} tabIndex={-1}>
+        <Text>{t("orders.silence_letter")}</Text>
+      </View>
+      {text("until", t("orders.silence"), t("orders.silence_letter_hint"))}
+      {text("reference", t("orders.silence_reference"))}
+      <SendControls
+        sending={sending}
+        question={({ silent_until }) =>
+          t("orders.silence_question", {
+            over: silent_until > systemClock() ? "no" : "yes",
+            until: when(intl, silent_until),
+          })
+        }
+        words={{
+          submit: "orders.silence_submit",
+          confirm: "orders.silence_confirm",
+          sending: "orders.answer_sending",
+          lost: "orders.answer_lost",
+        }}
+        values={{}}
+        onSubmit={ask}
+      />
+    </Panel>
+  );
+}
+
+type NewOrderEnd = Parameters<StaffClient["endOrder"]>[1];
+
+/** A way to say that the order no longer holds, once. */
+function OrderEnd({
+  client,
+  view,
+  onEnded,
+}: {
+  client: StaffClient;
+  view: OrderView;
+  onEnded: (view: OrderView) => void;
+}) {
+  const t = useText();
+  const { announce } = useDevice();
+  const [draft, setDraft] = useState<Partial<NewOrderEnd> | null>(null);
+  const [missing, setMissing] = useState(false);
+  const [said, setSaid] = useState(false);
+  const form = useRef<ComponentRef<typeof View>>(null);
+  const sending = useSending(
+    (body: NewOrderEnd, signal) => client.endOrder(view.order_id, body, signal),
+    endSentOf,
+    {
+      done: (ended: OrderView) => {
+        announce("orders.end_done");
+        setSaid(true);
+        onEnded(ended);
+      },
+      first: () => undefined,
+      field: () => undefined,
+    },
+  );
+  const open = draft !== null;
+  // The button that was pressed goes with the form, so focus goes to what stands there now.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `said` is a step.
+  useEffect(() => {
+    if (open) webElement(form.current)?.focus();
+  }, [open, said]);
+  if (said) {
+    return (
+      <View ref={form} tabIndex={-1} testID="order-end">
+        <Text>{t("orders.end_done")}</Text>
+      </View>
+    );
+  }
+  if (view.not_an_order || view.ended != null) return null;
+  if (draft === null) {
+    return (
+      <View style={{ alignItems: "flex-start" }}>
+        <PillButton label={t("orders.end")} onPress={() => setDraft({})} />
+      </View>
+    );
+  }
+  const { ended, keep = false } = draft;
+  const locked = sending.stage.kind !== "editing";
+  const change = (next: Partial<NewOrderEnd>) => {
+    setDraft({ ...draft, ...next });
+    setMissing(false);
+    sending.clear();
+  };
+  return (
+    <Panel gap="lg">
+      <View ref={form} tabIndex={-1}>
+        <Text>{t("orders.end_hint")}</Text>
+      </View>
+      <Choice
+        label={t("orders.end_why")}
+        options={(["withdrawn", "violation_found"] as const).map((value) => ({
+          value,
+          label: t(`orders.end_${value}`),
+        }))}
+        chosen={ended ?? null}
+        onChoose={(value) => change({ ended: value })}
+        error={missing ? t("orders.end_missing") : undefined}
+        disabled={locked}
+      />
+      {view.order.kind === "terrorist" && (
+        <Checkbox
+          label={t("orders.end_keep")}
+          checked={keep}
+          onChange={(value) => change({ keep: value })}
+          disabled={locked}
+        />
+      )}
+      <SendControls
+        sending={sending}
+        question={(body) => t("orders.end_question", { keep: body.keep ? "yes" : "no" })}
+        words={{
+          submit: "orders.end_submit",
+          confirm: "orders.end_confirm",
+          sending: "orders.answer_sending",
+          lost: "orders.answer_lost",
+        }}
+        values={{}}
+        onSubmit={() => (ended === undefined ? setMissing(true) : sending.ask({ ended, keep }))}
+      />
+    </Panel>
   );
 }
 

@@ -518,8 +518,9 @@ async fn put_own(
 ) -> Result<Response, Failure> {
     let new = new_profile(signed.body())?;
     let account = signed.caller().account();
+    let (standing, cases) = (standing(&state)?, state.content_cases());
     let (saved, own) =
-        store::put(state.pool(), standing(&state)?, &account, &new, &shared.env).await?;
+        store::put(state.pool(), standing, cases, &account, &new, &shared.env).await?;
     let view = own_view(&state, own).await?;
     Ok(match saved {
         Saved::Created => {
@@ -540,7 +541,9 @@ async fn put_own(
 ///
 /// The profile with what only its account sees: when it last changed,
 /// when the handle can change again, the handles held for the account, and
-/// the fields a moderation decision removed, each with its case.
+/// the fields a moderation decision removed, each with its case. What a
+/// decision removed of which nobody may tell the account yet reads as for
+/// everybody: not at all.
 #[utoipa::path(
     get,
     path = "/me",
@@ -574,7 +577,8 @@ async fn get_own(
     signed: SignedRequest,
 ) -> Result<Json<OwnProfileView>, Failure> {
     let account = signed.caller().account();
-    let own = store::own(state.pool(), standing(&state)?, &account, &shared.env)
+    let (standing, cases) = (standing(&state)?, state.content_cases());
+    let own = store::own(state.pool(), standing, cases, &account, &shared.env)
         .await?
         .ok_or_else(Failure::not_found)?;
     Ok(Json(own_view(&state, own).await?))

@@ -90,6 +90,14 @@ function decided(outcome: string) {
   return { state: "decided", complaint_id: "c".repeat(32), ...at, outcome, reasons: REASONS };
 }
 const REVERSED = { reversed_at: DECIDED + 2 * 86_400, complaint: decided("reversed") };
+/** The order of an authority of another country, as a statement names it. */
+const ORDERED = {
+  order: {
+    ...{ kind: "terrorist", authority: "Example Office", country: "AT", cross_border: true },
+    ...{ reference: "AO-17/2027", legal_basis: "Article 3 of the regulation" },
+    ...{ received_at: DECIDED - 60, territory: "The whole Union", redress: "A court in Vienna" },
+  },
+};
 const TOPIC = { outcome: "topic_removed", topic: "music", media_delisted: false };
 const AREA = {
   outcome: "area_removed",
@@ -425,6 +433,23 @@ describe("the sentences of a statement", () => {
     expect(text.complete).toBe(false);
   });
 
+  it("name the order of an authority as what started the case, and say that it is not whole for one without words", () => {
+    const said = (change: Change) =>
+      statementText(statement({ started_by: "order", orders: [{ ...ORDERED, ...change }] }));
+    expect(allIds(said({}))).toContain("statements.startedByOrder");
+    const forged = allIds(statementText(statement({ started_by: "order" })));
+    expect(forged).toContain("statements.startedByLetter");
+    expect(forged).not.toContain("statements.startedByOrder");
+    const staying = { ...TOPIC, ...GUIDELINE, started_by: "order" } as const;
+    const letter = statementText(statement(staying));
+    expect(allIds(letter)).toContain("statements.startedByLetter");
+    expect(allIds(letter)).not.toContain("statements.startedByReport");
+    expect(letter.complete).toBe(true);
+    expect(said({ ended: "withdrawn", ended_at: DECIDED }).complete).toBe(true);
+    expect(said({ order: { ...ORDERED.order, kind: "information" } }).complete).toBe(false);
+    expect(said({ ended: "lapsed", ended_at: DECIDED }).complete).toBe(false);
+  });
+
   it("name a list of known pictures as what started the case", () => {
     const text = statementText(statement({ started_by: "scan" }));
     expect(allIds(text)).toContain("statements.startedByScan");
@@ -461,6 +486,30 @@ describe("the sentences of a statement", () => {
 describe("the page", () => {
   const other = (id: string) =>
     statement({ case_id: id, content: { kind: "post", author: OWN, post_id: id } });
+
+  it("says which authority ordered a removal, where that holds and how to contest it there, also once it fell", async () => {
+    const memory = memoryApi({
+      statements: [
+        statement({ orders: [ORDERED] }),
+        statement({
+          case_id: "8".repeat(32),
+          orders: [{ ...ORDERED, ended: "withdrawn", ended_at: DECIDED + 60 }],
+          reversed_at: DECIDED + 60,
+        }),
+      ],
+    });
+    await renderScreens(memory.api, { index: () => <StatementsScreen api={memory.api} /> });
+    const panels = await screen.findAllByTestId("statement");
+    const says = (words: string | RegExp) =>
+      panels.map((panel) => within(panel).queryAllByText(words).length);
+    expect(says(/as terrorist content.*Example Office.*AO-17\/2027.*Article 3 of the/)).toEqual([
+      1, 1,
+    ]);
+    expect(says("The whole Union")).toEqual([1, 1]);
+    expect(says("A court in Vienna")).toEqual([1, 1]);
+    expect(says(en["statements.orderExamination"])).toEqual([1, 0]);
+    expect(says(/^The order was withdrawn\..*It no longer holds\.$/)).toEqual([0, 1]);
+  });
   const withPhoto: Post = {
     id: `01${"3".repeat(64)}`,
     kind: "text",

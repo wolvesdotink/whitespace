@@ -1293,6 +1293,13 @@ test("a removal that orders ask for is by the last one's law, keeps terrorist co
     ok: true,
     body: { ...body, law: "Section 130", delist_media: true },
   });
+  const silent = orders.slice(0, 1).map((view) => ({ ...view, silent_until: NOW + 1 }));
+  const suspended = { ...removed, sanction: "suspend", days: "7" } as const;
+  expect(bodyOf({ ...draftFor(silent, [], NOW), ...suspended }, content, NOW)).toEqual({
+    ok: true,
+    body: { ...body, law: "Section 130" },
+  });
+  expect(draftFor(silent, [], NOW + 1).silent).toBe(false);
   expect(draftFor([])).toEqual(EMPTY_DRAFT);
 });
 
@@ -1340,6 +1347,8 @@ test("every decision on a known picture names it, and a right match closes the a
   const notes = decisionNotes(t, waits, false, "post", "en").map(([id, values]) => t(id, values));
   expect(notes[0]).toContain("The match with the list was right.");
   expect(notes[1]).toContain("until Wednesday, January 20, 2027");
+  const silent = decisionNotes(t, { ...waits, silent: true }, false, "post", "en");
+  expect(silent[1]?.[0]).toBe("case.silent");
 });
 
 const delists = draft({ ...illegal, delist: true });
@@ -1562,6 +1571,18 @@ test.each<[string, Decision, boolean, string[], Kind?]>([
       "The decision orders the photos of the messages at fault taken off the platform (delisted). This cannot be undone.",
     ],
     "messages",
+  ],
+  [
+    "a removal with a suspension whose order ended",
+    decision({ outcome: "removed", withheld: true, suspended_until: NOW, fell_at: NOW }),
+    true,
+    [
+      "The order that this decision rested on no longer holds, so the hub reversed the decision: what it removed is shown again, as far as it still exists and no other decision withholds it.",
+      expect.stringMatching(
+        /^With this decision the hub had suspended .* The reversal ended that suspension\.$/,
+      ),
+    ],
+    "post",
   ],
 ])("a decision of %s says what it did", (_, given, reversed, expected, kind = "post") => {
   expect(

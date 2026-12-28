@@ -7,8 +7,10 @@
 import type { ApiError, components } from "@whitespace/api-client";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { type Format, type Rule, type Sent, sentWith } from "./decision";
+import type { OrderView } from "./words";
 
 export type NewOrder = components["schemas"]["NewOrder"];
+export type NewSilence = components["schemas"]["NewSilence"];
 export type NamedContent = components["schemas"]["NamedContent"];
 
 export const KINDS = ["terrorist", "content"] as const;
@@ -29,6 +31,8 @@ export interface Draft {
   readonly links: string;
   readonly territory: string;
   readonly redress: string;
+  /** Until when nobody may tell the person, as a time, or empty. */
+  readonly silentUntil: string;
 }
 
 export const EMPTY_DRAFT: Draft = {
@@ -44,6 +48,7 @@ export const EMPTY_DRAFT: Draft = {
   links: "",
   territory: "",
   redress: "",
+  silentUntil: "",
 };
 
 /** Each part of the form in its order, the hub's pointer to it, and the sentence that stands there. */
@@ -59,6 +64,7 @@ const FIELDS = [
   ["links", "/content", "orders.error.links"],
   ["territory", "/order/territory", "orders.error.text"],
   ["redress", "/order/redress", "orders.error.text"],
+  ["silentUntil", "/silent_until", "orders.error.silence"],
 ] as const satisfies readonly (readonly [keyof Draft, string, AdminMessageId])[];
 
 export type Field = (typeof FIELDS)[number][0];
@@ -150,6 +156,9 @@ export function wrongIn(draft: Draft): Field[] {
   if (draft.kind === "content" && draft.deadline.trim() !== "" && timeIn(draft.deadline) === null) {
     wrong.add("deadline");
   }
+  if (draft.silentUntil.trim() !== "" && timeIn(draft.silentUntil) === null) {
+    wrong.add("silentUntil");
+  }
   if (lines.length === 0 || lines.some((line) => namedBy(line) === null)) wrong.add("links");
   return FIELDS.flatMap(([field]) => (wrong.has(field) ? [field] : []));
 }
@@ -158,6 +167,7 @@ export function wrongIn(draft: Draft): Field[] {
 export function bodyOf(draft: Draft, content: NamedContent[]): NewOrder | null {
   const { kind } = draft;
   const received_at = timeIn(draft.received);
+  const silent_until = timeIn(draft.silentUntil);
   if (kind === null || received_at === null || wrongIn(draft).length > 0) return null;
   return {
     order: {
@@ -177,6 +187,7 @@ export function bodyOf(draft: Draft, content: NamedContent[]): NewOrder | null {
       redress: draft.redress.trim(),
     },
     content,
+    ...(silent_until !== null && { silent_until }),
   };
 }
 
@@ -195,6 +206,65 @@ export function sentOf(error: ApiError): Sent<Field> {
     if (!problem.is("invalid_order")) return null;
     const { pointer } = problem.read();
     const field = FIELDS.find(([, at]) => at === pointer);
+    return field === undefined ? null : { kind: "field", field: field[0] };
+  });
+}
+
+/**
+ * Whether a letter of the authority can change until when nobody tells the
+ * person of the order `view` at the time `now`: while its silence runs, and
+ * for an order without one that holds while none of its cases is decided.
+ */
+export function silenceOpen(
+  view: Pick<OrderView, "content" | "ended" | "not_an_order" | "silent_until">,
+  now: number,
+): boolean {
+  if (view.not_an_order) return false;
+  if (view.silent_until != null) return view.silent_until > now;
+  if (view.ended != null) return false;
+  return view.content.every(({ effect }) => effect === "undecided" || effect === "no_case");
+}
+
+/** What the hub's answer to the end of an order means: it names no field. */
+export const endSentOf = (error: ApiError): Sent<never> => sentWith(error, () => null);
+
+/** What a moderator typed of the letter that changes the silence. */
+export interface Letter {
+  readonly until: string;
+  readonly reference: string;
+}
+
+const LETTER = [
+  ["until", "/silent_until", "orders.error.silence"],
+  ["reference", "/reference", "orders.error.line"],
+] as const satisfies readonly (readonly [keyof Letter, string, AdminMessageId])[];
+
+/** The body for `letter`, or the fields that stop it. */
+export function silenceOf({ until, reference }: Letter): NewSilence | readonly (keyof Letter)[] {
+  const silent_until = timeIn(until);
+  if (silent_until !== null && reference.trim() !== "") {
+    return { silent_until, reference: reference.trim() };
+  }
+  return [
+    ...(silent_until === null ? (["until"] as const) : []),
+    ...(reference.trim() === "" ? (["reference"] as const) : []),
+  ];
+}
+
+/** The sentence at `field` if it is one of the `wrong` ones. */
+export function letterErrorAt(
+  field: keyof Letter,
+  wrong: readonly (keyof Letter)[],
+): AdminMessageId | undefined {
+  return wrong.includes(field) ? LETTER.find(([name]) => name === field)?.[2] : undefined;
+}
+
+/** What the hub's answer to a letter means. */
+export function letterSentOf(error: ApiError): Sent<keyof Letter> {
+  return sentWith(error, (problem) => {
+    if (!problem.is("invalid_order")) return null;
+    const { pointer } = problem.read();
+    const field = LETTER.find(([, at]) => at === pointer);
     return field === undefined ? null : { kind: "field", field: field[0] };
   });
 }

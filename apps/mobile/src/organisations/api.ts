@@ -1,6 +1,7 @@
 import type { ApiClient, components } from "@whitespace/api-client";
 import {
   type Entry,
+  isDown,
   isPageId,
   isRemoved,
   managesPage,
@@ -50,14 +51,16 @@ export type Organisation = OrganisationEntry &
     readonly links: readonly string[];
     readonly legalNotice: LegalNotice | null;
     readonly website: string | null;
-    /** When its website was verified, in seconds since the Unix epoch. The page is public since then, unless a moderator removed it. */
+    /** When its website was verified, in seconds since the Unix epoch. The page is public since then, unless `pageDown`. */
     readonly verifiedAt: number | null;
     /** Whether a moderator's decision removed the public page, which then only members see. */
     readonly pageRemoved: boolean;
+    /** Whether only members see the page for now though its website is verified: always while `pageRemoved`. */
+    readonly pageDown: boolean;
   };
 /** Whether everyone who is signed in reads the page now. */
-export const isPublic = ({ verifiedAt, pageRemoved }: Organisation) =>
-  verifiedAt !== null && !pageRemoved;
+export const isPublic = ({ verifiedAt, pageDown }: Organisation) =>
+  verifiedAt !== null && !pageDown;
 
 /** What everyone who is signed in sees of a verified organisation. */
 export type PublicPage = PublicWords & {
@@ -131,6 +134,7 @@ const pageOf = (sent: SentPage & SentEntry, role: Role): Organisation => ({
   website: sent.website ?? null,
   verifiedAt: sent.verified_at ?? null,
   pageRemoved: isRemoved(sent),
+  pageDown: isDown(sent),
   hidden: sent.hidden === true,
 });
 
@@ -158,7 +162,7 @@ export function organisationsApi(hub: ApiClient): OrganisationsApi {
       if (!answer.ok) return failed(problemOf(answer.error, "organisation"));
       const { name, description, links = [], picture = null } = answer.data;
       const { website, verified_at, legal_notice } = answer.data;
-      if (typeof verified_at !== "number" || isRemoved(answer.data)) return gone;
+      if (typeof verified_at !== "number" || isDown(answer.data)) return gone;
       if (!legal_notice || !website || !WEBSITE.test(website))
         return failed({ kind: "unexpected" });
       const page = {

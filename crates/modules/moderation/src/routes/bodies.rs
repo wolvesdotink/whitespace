@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use ws_core::{AreaView, DerivationView, PageWords, ProfileField, RequestWords};
 
-use super::orders::OrderView;
+use super::orders::{Order, OrderView};
 use crate::{
     CaseState, Category, Closing, Complaint, ComplaintOutcome, ContentKind, Ground, NotFollowed,
-    Outcome, Party, Reach, ReviewOutcome, StartedBy, UnfoundedMeasure,
+    OrderEnded, Outcome, Party, Reach, ReviewOutcome, StartedBy, UnfoundedMeasure,
 };
 
 /// A report of a post, of a comment under a post, of a story, of a profile,
@@ -1201,6 +1201,16 @@ pub struct DecisionView {
     /// seconds since the Unix epoch. Absent once they can read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub untold_until: Option<i64>,
+    /// Whether an authority forbids to tell of the decision, so that nobody can
+    /// let the author read it earlier. The reporters read nothing of it either,
+    /// unless the order came after the decision. Absent when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub silent: bool,
+    /// Since when the decision no longer holds because no order of an authority
+    /// does that it rested on, in seconds since the Unix epoch. Absent for
+    /// every other decision, also for one that a complaint reversed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fell_at: Option<i64>,
     /// The staff id of the moderator who decided, 32 lowercase hex digits.
     pub staff: String,
     /// When the hub recorded the decision, in seconds since the Unix
@@ -1347,14 +1357,33 @@ pub struct Statement {
     pub kept_until: Option<i64>,
     /// Whether the platform takes a complaint about the decision.
     pub complaint: Complaint,
-    /// When a moderator reversed the decision on a complaint, in seconds
-    /// since the Unix epoch, or null while it stands. A reversed removal no
-    /// longer withholds the post; media it delisted stays delisted.
+    /// Since when the decision no longer holds, in seconds since the Unix
+    /// epoch, or null while it stands: a moderator reversed it on a complaint,
+    /// or no order of an authority holds any more that it rested on. A reversed
+    /// removal no longer withholds the content; media it delisted stays delisted.
     pub reversed_at: Option<i64>,
+    /// The orders of authorities against the content, the one entered first
+    /// first: those the removal rests on, and any that came once it was removed.
+    /// Absent when there are none, or none that the hub may tell of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orders: Vec<StatementOrder>,
     /// For the decision of an appeal only: what the review had decided. Absent
     /// also when the hub no longer holds that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<StatementReview>,
+}
+
+/// An order of an authority, as the person reads it whose content it names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct StatementOrder {
+    /// The order, with where it holds and how to contest it there.
+    pub order: Order,
+    /// Why it no longer holds. Absent while it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<OrderEnded>,
+    /// Since when, in seconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
 }
 
 /// What the review decided of a comment that it did not publish. A program

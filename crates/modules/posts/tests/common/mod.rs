@@ -1943,6 +1943,9 @@ impl ws_core::AccountStanding for TestStanding {
     }
 }
 
+/// The case that an author may not know of.
+pub const UNTOLD: [u8; 16] = [9; 16];
+
 /// No moderation case needs any content.
 struct NoCases;
 
@@ -1954,5 +1957,13 @@ impl ws_core::ContentCases for NoCases {
         _deleted: bool,
     ) -> LookupFuture<'a, Vec<(ContentId, [u8; 16])>> {
         Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn told<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        case_id: [u8; 16],
+    ) -> LookupFuture<'a, bool> {
+        Box::pin(async move { Ok(case_id != UNTOLD) })
     }
 }

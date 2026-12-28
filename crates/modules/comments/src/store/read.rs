@@ -2,7 +2,8 @@
 
 use sqlx::{PgConnection, PgPool};
 use ws_core::{
-    AccountStanding, HubDirectory, KeyDirectory, Pages, PublishedPosts, Reader, read_as_member,
+    AccountStanding, ContentCases, HubDirectory, KeyDirectory, Pages, PublishedPosts, Reader,
+    read_as_member,
 };
 use ws_protocol::{AccountId, ContentId, KeyId, UnixTime};
 
@@ -72,11 +73,58 @@ pub(crate) async fn read_own(
         .ok_or_else(comment_not_found)
 }
 
+/// What a withheld comment was before the decision of a case withheld it.
+pub(crate) struct Before {
+    pub(crate) case_id: [u8; 16],
+    state: State,
+    record: Option<Vec<u8>>,
+}
+
+impl Before {
+    /// The withheld comment `own` in the state it had.
+    pub(crate) fn of(self, own: Own) -> Own {
+        Own {
+            state: self.state,
+            record: self.record.filter(|_| self.state == State::Published),
+            ..own
+        }
+    }
+}
+
+/// What the comment `id` was before a decision withheld it, if one does and its
+/// writer or its post did not delete it.
+pub(crate) async fn before_withheld(
+    conn: &mut PgConnection,
+    id: &ContentId,
+) -> Result<Option<Before>, Failure> {
+    let row: Option<(Vec<u8>, Option<bool>, _)> = sqlx::query_as(
+        "SELECT withheld_by, withheld_hidden, record FROM comments.comments
+         WHERE comment_id = $1 AND withheld_by IS NOT NULL AND kept_as IS NULL",
+    )
+    .bind(&id.to_bytes()[..])
+    .fetch_optional(conn)
+    .await?;
+    row.map(|(case_id, hidden, record)| {
+        Ok(Before {
+            case_id: <[u8; 16]>::try_from(case_id)
+                .map_err(|_| Failure::Internal("a stored case id is not 16 bytes"))?,
+            state: match hidden {
+                Some(true) => State::Hidden,
+                Some(false) | None => State::Published,
+            },
+            record,
+        })
+    })
+    .transpose()
+}
+
 /// The withheld comment `id` of `account`, with the case whose decision
-/// withholds it, or `comment_not_found` for any other comment id.
+/// withholds it, or `comment_not_found` for any other comment id and while its
+/// writer may not know of the case.
 pub(crate) async fn read_withheld(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    cases: &dyn ContentCases,
     account: &AccountId,
     id: &ContentId,
 ) -> Result<(Own, [u8; 16]), Failure> {
@@ -89,19 +137,14 @@ pub(crate) async fn read_withheld(
         return Err(account_deleted());
     }
     let found = own_of(&mut tx, account, id).await?;
-    let case: Option<Vec<u8>> =
-        sqlx::query_scalar("SELECT withheld_by FROM comments.comments WHERE comment_id = $1")
-            .bind(&id.to_bytes()[..])
-            .fetch_optional(&mut *tx)
-            .await?
-            .flatten();
+    let case = before_withheld(&mut tx, id).await?.map(|was| was.case_id);
+    let told = match case {
+        Some(case) => cases.told(&mut tx, case).await?,
+        None => false,
+    };
     tx.commit().await?;
     match (found, case) {
-        (Some(own), Some(case)) if own.state == State::Withheld => {
-            let case = <[u8; 16]>::try_from(case)
-                .map_err(|_| Failure::Internal("a stored case id is not 16 bytes"))?;
-            Ok((own, case))
-        }
+        (Some(own), Some(case)) if own.state == State::Withheld && told => Ok((own, case)),
         _ => Err(comment_not_found()),
     }
 }

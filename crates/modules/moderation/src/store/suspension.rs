@@ -62,13 +62,17 @@ pub(crate) async fn end_suspension(
     let account = author(account)?.ok_or_else(not_running)?;
     // A reversal under way holds this row, and a closing or a deletion of the
     // account its keys. What they did shows after the wait.
-    let reversed: Option<bool> = sqlx::query_scalar(
-        "SELECT outcome IS NOT DISTINCT FROM 'reversed' FROM moderation.complaints
-         WHERE case_id = $1 AND party = 'author' FOR SHARE",
+    sqlx::query(
+        "SELECT FROM moderation.complaints WHERE case_id = $1 AND party = 'author' FOR SHARE",
     )
     .bind(&case_id[..])
-    .fetch_optional(&mut *tx)
+    .execute(&mut *tx)
     .await?;
+    let reversed: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT FROM moderation.reversals WHERE case_id = $1)")
+            .bind(&case_id[..])
+            .fetch_one(&mut *tx)
+            .await?;
     let exists = with.suspension.lock(&mut tx, &account).await?;
     with.suspension.lift(&mut tx, case_id).await?;
     let now = i64::try_from(with.directory.hub_clock(&mut tx).await?.as_secs())
@@ -76,7 +80,7 @@ pub(crate) async fn end_suspension(
     let (until, _) = decided.decision.ruling.sanction_columns();
     let running = decided.suspension_end.is_none() && until.is_some_and(|until| until > now);
     let closed = !with.standing.hidden(&mut tx, &[account]).await?.is_empty();
-    if !exists || !running || reversed == Some(true) || closed {
+    if !exists || !running || reversed || closed {
         return Err(not_running());
     }
     let ended_at = now.max(decided.decided_at);

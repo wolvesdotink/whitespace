@@ -15,6 +15,9 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments::{comment, comment_id, review, send};
 use common::devices::{self, Device, Setup, hex, manual_registry};
+use common::organisations::{
+    b64, key_id, limited, organisation, path, reserve, tell, verify, with_account,
+};
 use common::reports::{Site, id, removal, removed, reversed, text};
 use common::staff::staff_call;
 use common::storage::{PROVIDER, TempDir, grant_body, manifest, photo_post, set_picture, upload};
@@ -55,44 +58,6 @@ use ws_protocol::{
 };
 use ws_storage::{UsageReport, UsageSink};
 
-fn b64(bytes: &[u8]) -> String {
-    URL_SAFE_NO_PAD.encode(bytes)
-}
-
-fn key_id(device: &Device) -> KeyId {
-    KeyId::of(device.key.verifying_key())
-}
-
-/// A new organisation of `owner`, as the account it will have: its root key
-/// and a first voice key, with the request that enrols the latter.
-async fn organisation(setup: &Setup, owner: &Device) -> (Device, Request<Body>) {
-    let key = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
-    let creation_key = hex(&KeyId::of(key.verifying_key()).as_bytes()[..16]);
-    let body = json!({"name": "Moss Works", "creation_key": creation_key});
-    let reply = tell(setup, owner, "POST", "/organisations", &body).await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
-    let id = parse_hex(reply.json()["id"].as_str().unwrap().as_bytes()).unwrap();
-    let root = Arc::new(SigningKey::generate(SignatureAlgorithm::MlDsa87).unwrap());
-    setup.enrolment(&Device {
-        account: AccountId::from_bytes(id),
-        key,
-        root,
-    })
-}
-
-async fn tell(setup: &Setup, by: &Device, method: &str, path: &str, body: &Value) -> Reply {
-    let request = setup.signed(by, method, path, &body.to_string());
-    setup.send(request).await
-}
-
-/// `by` approves the first voice key of `org`.
-async fn reserve(setup: &Setup, by: &Device, org: &Device) -> Reply {
-    let body = json!({"key_id": hex(key_id(org).as_bytes()),
-                      "root_key": b64(org.root.verifying_key().as_bytes())});
-    let path = format!("{}/voice-key/approval", path(org));
-    tell(setup, by, "PUT", &path, &body).await
-}
-
 /// `by` revokes the voice key `org.key`.
 async fn revoke(setup: &Setup, by: &Device, org: &Device) -> Reply {
     let revocation = DeviceRevocation::new(org.account, key_id(org), setup.now());
@@ -100,10 +65,6 @@ async fn revoke(setup: &Setup, by: &Device, org: &Device) -> Reply {
     let body = json!({"revocation": b64(envelope.as_bytes())});
     let path = format!("{}/voice-key/revocations", path(org));
     tell(setup, by, "POST", &path, &body).await
-}
-
-fn path(org: &Device) -> String {
-    format!("/organisations/{}", hex(org.account.as_bytes()))
 }
 
 /// `by` invites `who` with `role` to the organisation or project at `path`,
@@ -117,16 +78,6 @@ async fn join(setup: &Setup, by: &Device, who: &Device, path: &str, role: &str) 
     let accepted = setup.call(who, "POST", &accept).await;
     assert_eq!(accepted.status, StatusCode::OK, "{:?}", accepted.body);
     format!("{path}/members/{who_id}")
-}
-
-/// Verifies the website of `org`, which opens its page.
-async fn verify(setup: &Setup, org: &Device) {
-    sqlx::query("INSERT INTO organisations.verified_websites VALUES ($1, $2)")
-        .bind(format!("https://{}.example.org", id(org)))
-        .bind(&org.account.as_bytes()[..])
-        .execute(setup.state.pool())
-        .await
-        .unwrap();
 }
 
 /// What following `org`, reading whether `by` does, and reading how many do
@@ -1083,29 +1034,6 @@ fn not_acting(reply: &Reply) {
 /// can go public.
 async fn moderated(pool: PgPool) -> Site {
     limited(pool, RateLimits::off()).await
-}
-
-async fn limited(pool: PgPool, rate: RateLimits) -> Site {
-    let mut site = Site::start(pool).await;
-    let limits = Limits {
-        rate,
-        ..Limits::default()
-    };
-    let state = site.setup.state.clone().with_extension(VoicesOpen);
-    let state = state.with_extension(ProjectsOpen);
-    site.setup.app = ws_api::app(&ws_app::registry().unwrap(), state, limits).unwrap();
-    site
-}
-
-/// A new organisation of the owner with an account of its own and a public page.
-async fn with_account(site: &Site) -> Device {
-    let (org, enrolment) = organisation(&site.setup, &site.owner).await;
-    let reserved = reserve(&site.setup, &site.owner, &org).await;
-    assert_eq!(reserved.status, StatusCode::OK, "{:?}", reserved.body);
-    let enrolled = site.setup.send(enrolment).await;
-    assert_eq!(enrolled.status, StatusCode::CREATED, "{:?}", enrolled.body);
-    verify(&site.setup, &org).await;
-    org
 }
 
 /// The path and the body that publish the text `text` in the name of `author`,
@@ -2636,6 +2564,8 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     "GET /moderation/orders",
     "POST /moderation/orders",
     "POST /moderation/orders/{order_id}/answer",
+    "POST /moderation/orders/{order_id}/end",
+    "POST /moderation/orders/{order_id}/silence",
 ];
 
 /// Whether `part` of the API description `doc` has one of `names`, itself, as a
@@ -5017,6 +4947,8 @@ const NO_READ_OF_ANOTHERS_STORY: &[&str] = &[
     "GET /moderation/orders",
     "POST /moderation/orders",
     "POST /moderation/orders/{order_id}/answer",
+    "POST /moderation/orders/{order_id}/end",
+    "POST /moderation/orders/{order_id}/silence",
 ];
 
 /// What the hub answers `by`, who publishes a story of `author` in `project`,
@@ -5624,7 +5556,7 @@ impl Till {
             provider: provider.clone(),
             rates: Arc::new(FixedRate::new(BasisPoints::ZERO)),
             projects: Arc::new(ws_projects::MemberRecords),
-            goal_words: Arc::new(ws_profiles::ProfileRecords::new()),
+            goal_words: Arc::new(ws_profiles::ProfileRecords::new(ws_moderation::Cases)),
             onboarding_page: String::new(),
             support_page: String::new(),
             giver_cap: 100_000,

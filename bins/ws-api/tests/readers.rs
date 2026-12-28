@@ -12,6 +12,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments::{comment, comment_id, publish, review, send};
 use common::devices::{Device, Setup, hex, request};
+use common::payments::take_payments;
 use common::relay::PhotoNode;
 use common::scan::base64_forms;
 use common::staff::{enrolled_owner, staff_call};
@@ -20,7 +21,6 @@ use common::{Reply, images, relay, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use utoipa::openapi::security::SecurityRequirement;
-use ws_api::config::Limits;
 use ws_api::hosted::Hosted;
 use ws_core::AccountSuspension;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
@@ -88,30 +88,6 @@ const RELAYED: [&str; 2] = [
     "GET /media/relay/{post_or_story_id}/v1/objects/{object_id}",
     "GET /media/previews/{post_or_story_id}/{object_id}",
 ];
-
-/// Turns payments on.
-fn take_payments(setup: &mut Setup) {
-    let service = ws_payments::PaymentService {
-        provider: Arc::new(ws_core::payment_double::InMemoryProvider::new(b"secret")),
-        rates: Arc::new(ws_costs::StoredRate),
-        projects: Arc::new(ws_projects::MemberRecords),
-        goal_words: Arc::new(ws_profiles::ProfileRecords::new()),
-        onboarding_page: String::new(),
-        support_page: String::new(),
-        giver_cap: 0,
-        recipient_cap: 0,
-        platform_reserve: 0,
-        payout_from: 2500,
-        also: vec![
-            ws_payments::SupportKind::Goals,
-            ws_payments::SupportKind::Supporters,
-        ],
-    };
-    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
-    let state = setup.state.clone().with_extension(service);
-    let app = ws_api::app(&registry, state, Limits::default());
-    setup.app = app.unwrap_or_else(|err| panic!("{err}"));
-}
 
 /// Three accounts, oldest first, each with a profile, a picture, a post, a
 /// story, a goal and a comment under the first one's post. The second one

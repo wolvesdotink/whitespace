@@ -37,9 +37,10 @@ pub(super) fn unfounded(row: &PgRow) -> Result<Option<Unfounded>, Failure> {
 /// What counts for and against the reporter of each report of the case
 /// `case_id` that can be called unfounded: neither one in an urgent category,
 /// so that nobody hesitates to report a danger, nor one whose reporter has no
-/// account, nor any once an order of an authority names the content. Other cases count for as long as they can be contested. What a
-/// complaint lifted counts no more. A warning counts against what was sent
-/// after it, in whole seconds.
+/// account, nor any while an order of an authority that holds names the content.
+/// Other cases count for as long as they can be contested. What a complaint
+/// lifted counts no more. A warning counts against what was sent after it, in
+/// whole seconds.
 pub(super) async fn records(
     conn: &mut PgConnection,
     case_id: [u8; 16],
@@ -56,7 +57,8 @@ pub(super) async fn records(
               ) e ON e.reporter = r.reporter AND e.case_id <> r.case_id
                      AND e.decided_at >= floor(extract(epoch FROM now()))::bigint - $2
          WHERE r.case_id = $1 AND r.reporter IS NOT NULL AND r.category <> ALL($3)
-           AND NOT EXISTS (SELECT FROM moderation.ordered n WHERE n.case_id = r.case_id)
+           AND NOT EXISTS (SELECT FROM moderation.ordered n JOIN moderation.orders o USING (order_id)
+                           WHERE n.case_id = r.case_id AND o.holds)
          GROUP BY r.report_id",
     )
     .bind(&case_id[..])

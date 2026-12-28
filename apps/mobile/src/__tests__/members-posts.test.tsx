@@ -126,12 +126,15 @@ it("tells a former member that the project is gone or no longer theirs, and read
   expect(world.memory.count("GET /posts/by-project")).toBe(0);
 });
 
-it("does not call the posts private once a moderator removed the public page", async () => {
+it.each([
+  ["pageRemoved", "membersPosts.removed"],
+  ["pageDown", "membersPosts.down"],
+] as const)("does not call the posts private with %s", async (state, id) => {
   const world = hub();
-  Object.assign(world.project, { isPublic: true, pageRemoved: true });
+  Object.assign(world.project, { isPublic: true, [state]: true });
   await open(world, `/project/${ID}`);
   await press(en["membersPosts.title"]);
-  const means = en["membersPosts.removed"].replace("{name}", inSentence("Night Shift"));
+  const means = en[id].replace("{name}", inSentence("Night Shift"));
   expect(await screen.findByText(means)).toBeOnTheScreen();
   // Each can be public elsewhere, so each can be shared.
   expect(await screen.findAllByRole("button", { name: en["share.post"] })).toHaveLength(2);

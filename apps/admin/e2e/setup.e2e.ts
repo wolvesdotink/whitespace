@@ -1314,12 +1314,16 @@ test("a moderator enters an order of an authority and removes a post by it, and 
   await expect(page.getByText(en["orders.error.links"])).toBeVisible();
   await page.getByRole("button", { name: en["orders.kind_terrorist"] }).click();
   const law = "Article 3 of Regulation (EU) 2021/784";
+  // The browser's clock is UTC.
+  const typed = (days: number) =>
+    new Date((systemClock() + days * 86_400) * 1000).toISOString().slice(0, 16).replace("T", " ");
   for (const [field, text] of [
     ["authority", "Office of the Interior"],
     ["country", "de"],
     ["reference", "AO-17"],
     ["legalBasis", law],
-    ["received", "2026-01-01 00:00"],
+    ["received", typed(-1)],
+    ["silentUntil", typed(30)],
     ["links", `https://example.org/post-comments/${postId}\nhttps://example.org/u/${words.handle}`],
     ["territory", "All member states of the Union"],
     ["redress", "An action before the administrative court"],
@@ -1333,6 +1337,18 @@ test("a moderator enters an order of an authority and removes a post by it, and 
   await expectAnnounced(page, "announcement", en["orders.done"]);
   await expect(page.getByText(`by staff id ${staffId}.`)).toBeVisible();
   await checkStep(page, "orders entered", shoot);
+  // A letter of the authority lets the hub speak earlier.
+  await expect(page.getByText(/^Tell nobody of this order before /)).toBeVisible();
+  await page.getByRole("button", { name: en["orders.silence_change"] }).click();
+  await page.getByTestId("silence-until").fill(typed(10));
+  await page.getByRole("button", { name: en["orders.silence_submit"] }).click();
+  await expect(page.getByText(en["orders.error.line"])).toBeVisible();
+  await page.getByTestId("silence-reference").fill("AO-17b");
+  await checkStep(page, "silence of an order", shoot);
+  await page.getByRole("button", { name: en["orders.silence_submit"] }).click();
+  await page.getByRole("button", { name: en["orders.silence_confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["orders.silence_done"]);
+  await expect(page.getByText("AO-17b")).toBeVisible();
 
   // Both reported cases are ordered now. The post's shows the order, and its removal keeps a copy.
   await page.getByRole("link", { name: en["case.back"] }).click();
@@ -1356,6 +1372,7 @@ test("a moderator enters an order of an authority and removes a post by it, and 
   await page.getByRole("button", { name: en["decide.confirm"] }).click();
   await expectAnnounced(page, "announcement", en["decide.done"]);
   await expect(page.getByText(en["case.terrorist"])).toBeVisible();
+  await expect(page.getByText(/^An authority forbids telling anybody of this /)).toBeVisible();
 
   // The profile stays as it is, for a reason. Who entered the order cannot say that there was none.
   await page.getByRole("link", { name: en["case.back"] }).click();
@@ -1384,6 +1401,18 @@ test("a moderator enters an order of an authority and removes a post by it, and 
   await page.getByRole("button", { name: en["orders.answer_confirm"] }).click();
   await expectAnnounced(page, "announcement", en["orders.answer_done"]);
   await expect(page.getByText(`says staff id ${staffId}.`)).toBeVisible();
+
+  // The authority withdraws the order, and the post is there again.
+  await page.getByRole("button", { name: en["orders.end"] }).click();
+  await page.getByRole("button", { name: en["orders.end_submit"] }).click();
+  await expect(page.getByText(en["orders.end_missing"])).toBeVisible();
+  await page.getByRole("button", { name: en["orders.end_withdrawn"] }).click();
+  await checkStep(page, "end of an order", shoot);
+  await page.getByRole("button", { name: en["orders.end_submit"] }).click();
+  await page.getByRole("button", { name: en["orders.end_confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["orders.end_done"]);
+  await expect(page.getByTestId("order-end")).toBeFocused();
+  await expect(page.getByText(/^This order was withdrawn\./)).toBeVisible();
 
   expect(unsigned()).toEqual([
     `GET /profiles/${words.handle}`,

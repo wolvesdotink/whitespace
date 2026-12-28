@@ -80,7 +80,7 @@ export function DecisionForm({
   /** The content ids of the pictures that a list of known pictures knows, as the page names them. */
   known: readonly string[];
   reports: readonly ReportView[];
-  /** The orders of authorities that name the content. */
+  /** The orders of authorities that name the content and hold. */
   orders: readonly OrderView[];
   /** The staff id of who decides. */
   me: string;
@@ -139,7 +139,11 @@ export function DecisionForm({
   const unseen = unseenOf(t, content);
   const { outcome } = draft;
   const acts = findsFault(outcome);
-  const { suspend, closings } = offeredSanctions(acts ? draft.ground : null, record, draft.fields);
+  const { suspend, closings } = offeredSanctions(
+    acts && !draft.silent ? draft.ground : null,
+    record,
+    draft.fields,
+  );
   const wayOut = (refusal: AdminMessageId) => {
     const label = WITHOUT_SANCTION.get(refusal);
     if (label === undefined) return null;
@@ -761,7 +765,7 @@ export function RemovalFields({
               disabled={locked || draft.ordered === "terrorist"}
             />
           )}
-          {offersDelisting(content, draft.ordered) && (
+          {offersDelisting(content, draft) && (
             <View style={{ gap: theme.space.xs }}>
               <Checkbox
                 label={t("decide.delist", { kind })}

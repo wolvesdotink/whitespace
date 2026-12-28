@@ -44,6 +44,7 @@ pub(crate) enum Code {
     OrderEntered,
     OrderNotFound,
     OrderUndecided,
+    OrderSilent,
     CaseChanged,
     KnownImage,
     ConversationNotFound,
@@ -88,6 +89,7 @@ impl Code {
             Self::OrderEntered => "order_entered",
             Self::OrderNotFound => "order_not_found",
             Self::OrderUndecided => "order_undecided",
+            Self::OrderSilent => "order_silent",
             Self::CaseChanged => "case_changed",
             Self::KnownImage => "known_image",
             Self::ConversationNotFound => "conversation_not_found",
@@ -136,6 +138,7 @@ impl Code {
             | Self::NoPriorSuspension
             | Self::SuspensionNotRunning
             | Self::OrderUndecided
+            | Self::OrderSilent
             | Self::CaseChanged
             | Self::KnownImage
             | Self::YearNotOver => StatusCode::CONFLICT,

@@ -30,13 +30,15 @@ UNION ALL SELECT 'complaint ' || seq FROM moderation.complaints WHERE state = 'o
 UNION ALL SELECT concat_ws(' ', 'undecided', seq, received_at, entered_at) FROM moderation.orders o
 WHERE EXISTS (SELECT FROM moderation.ordered n JOIN moderation.cases c USING (case_id)
               WHERE n.order_id = o.order_id AND c.state = 'open')
+  -- Read this way, a database whose hub does not know the end of an order yet answers too.
+  AND to_jsonb(o) ->> 'ended' IS NULL
 UNION ALL SELECT concat_ws(' ', 'matched', 'match' || seq, min(held_at))
 FROM moderation.cases JOIN moderation.known_images USING (case_id)
 WHERE state = 'open' GROUP BY seq
--- An order needs no answer if no authority wrote it. A moderator says so of
--- the whole order, or of each case it has.
+-- An order needs no answer if it no longer holds, or if no authority wrote it.
+-- A moderator says that of the whole order, or of each case it has.
 UNION ALL SELECT 'unanswered ' || seq FROM moderation.orders o
-WHERE answered_at IS NULL AND entered_at <= :now - 86400
+WHERE answered_at IS NULL AND entered_at <= :now - 86400 AND to_jsonb(o) ->> 'ended' IS NULL
   AND NOT EXISTS (SELECT FROM moderation.ordered n JOIN moderation.cases c USING (case_id)
                   WHERE n.order_id = o.order_id AND c.state = 'open')
   AND (SELECT bool_and(d.not_followed IS NOT DISTINCT FROM 'not_an_order')

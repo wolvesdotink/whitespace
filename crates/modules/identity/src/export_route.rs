@@ -316,6 +316,7 @@ fn write(
         exported_at: prepared.exported_at.as_secs(),
     };
     let (sink, chunks) = ExportSink::channel(env.export.channel_chunks, env.export.chunk_len);
+    let sink = sink.with_cases(state.shared_content_cases());
     let writer = Writer {
         conn: prepared.conn,
         env: env.clone(),

@@ -177,6 +177,8 @@ pub(crate) enum Subject {
     AccountClosed([u8; 16]),
     /// A moderator ended the suspension by the decision of the case with this id.
     SuspensionEnded([u8; 16]),
+    /// A removal that no order of an authority carries any more, by its case id.
+    RemovalFell([u8; 16]),
     /// Another account commented under the account's post with this id.
     PostCommented([u8; 33]),
     /// Staff chose the account's post with this id for a collection in Explore.
@@ -300,6 +302,7 @@ impl Subject {
             Self::AccountSuspended(_) => "account_suspended",
             Self::AccountClosed(_) => "account_closed",
             Self::SuspensionEnded(_) => "suspension_ended",
+            Self::RemovalFell(_) => "removal_fell",
             Self::PostCommented(_) => "post_commented",
             Self::PostCollected(_) => COLLECTED,
             Self::CommentDecided(_) => "comment_decided",
@@ -363,6 +366,7 @@ impl Subject {
             | Self::AccountSuspended(id)
             | Self::AccountClosed(id)
             | Self::SuspensionEnded(id)
+            | Self::RemovalFell(id)
             | Self::Followed(id)
             | Self::OrganisationInvited(id)
             | Self::ProjectInvited(id)
@@ -434,6 +438,7 @@ impl Subject {
             "account_suspended" => Self::AccountSuspended,
             "account_closed" => Self::AccountClosed,
             "suspension_ended" => Self::SuspensionEnded,
+            "removal_fell" => Self::RemovalFell,
             "followed" => Self::Followed,
             "organisation_invited" => Self::OrganisationInvited,
             "project_invited" => Self::ProjectInvited,

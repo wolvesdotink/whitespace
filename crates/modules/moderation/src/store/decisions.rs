@@ -6,17 +6,17 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, AccountSuspended, AccountSuspension, AppState, Area, AreaView, BlockCheck,
-    CollaborationDrafts, CollaborationRequests, CommentRemoved, ManifestRecords, MarkedAsAd,
-    MediaDelisting, MessageAttachments, MessagesWarned, OrganisationRemoved, PagePictures,
-    PictureRemoved, PostAreaRemoved, PostRemoved, PostTopicRemoved, ProfileField, ProfileRemoved,
-    ProfileWords, ProjectRemoved, PublishedComments, PublishedPosts, PublishedProfiles,
-    PublishedStories, ReportDecided, RequestRemoved, StaffAction, StaffCaller, StaffId, StaffLog,
-    StaffLogEntry, StaffResource, Standing, StoryRemoved,
+    CollaborationDrafts, CollaborationRequests, ManifestRecords, MarkedAsAd, MediaDelisting,
+    MessageAttachments, MessagesWarned, PagePictures, PostAreaRemoved, PostTopicRemoved,
+    ProfileField, ProfileWords, PublishedComments, PublishedPosts, PublishedProfiles,
+    PublishedStories, ReportDecided, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
+    StaffResource, Standing,
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
 use super::earlier::{Footing, earlier, names};
 use super::known::{matched, refuse_match, refute};
+use super::notice::{Removal, publish_removal, silence};
 use super::orders::unanswered;
 use super::preserved::preserve;
 use super::suspension::ended;
@@ -27,8 +27,8 @@ use super::{
 };
 use crate::error::{Code, Failure};
 use crate::{
-    CaseState, Category, Closing, Ground, NotFollowed, Outcome, Reach, StartedBy, SuspensionEnd,
-    UnfoundedMeasure, hex,
+    CaseState, Category, Closing, Ground, NOTICE_WAITS_SECS, NotFollowed, Outcome, Reach,
+    StartedBy, SuspensionEnd, UnfoundedMeasure, hex,
 };
 
 /// What a removal does to the account of the content's author.
@@ -298,8 +298,14 @@ pub(crate) struct Decided {
     pub(crate) ends_at: Option<i64>,
     pub(crate) staff: StaffId,
     pub(crate) decided_at: i64,
-    /// Whether its author reads nothing of it yet, see [`super::tell`].
-    pub(crate) untold: bool,
+    /// Until when at the latest its author reads nothing of it, see
+    /// [`super::tell`]. `None` once they can.
+    pub(crate) untold_until: Option<i64>,
+    /// Whether nobody can let them read it before then, since an authority
+    /// forbids it.
+    pub(crate) silent: bool,
+    /// Since when it no longer holds because no order does that it rested on.
+    pub(crate) fell_at: Option<i64>,
 }
 
 impl Decided {
@@ -311,22 +317,57 @@ impl Decided {
     }
 }
 
+/// The columns of a decision `d` that say until when its author reads nothing of
+/// it, and whether an authority forbids it. `$2` is [`NOTICE_WAITS_SECS`].
+macro_rules! untold_columns {
+    () => {
+        "CASE WHEN d.untold THEN greatest(
+             d.decided_at + CASE WHEN d.matched THEN $2::bigint ELSE 0 END,
+             (SELECT max(o.silent_until)
+              FROM moderation.ordered n JOIN moderation.orders o USING (order_id)
+              WHERE n.case_id = d.case_id AND NOT o.not_an_order AND n.rests IS NOT NULL)) END AS untold_until,
+         d.untold AND (d.matched IS NOT TRUE OR EXISTS (
+             SELECT FROM moderation.ordered n JOIN moderation.orders o USING (order_id)
+             WHERE n.case_id = d.case_id AND NOT o.not_an_order AND n.rests IS NOT NULL
+               AND o.silent_until > extract(epoch FROM now()))) AS silent_now"
+    };
+}
+
 /// The decision of `case_id`, if a moderator decided it.
 pub(super) async fn decision_of(
     conn: &mut PgConnection,
     case_id: [u8; 16],
 ) -> Result<Option<Decided>, Failure> {
-    let row = sqlx::query(
+    let row = sqlx::query(concat!(
         "SELECT outcome, ground, law, rule, explanation, started_by, automated, reach, ends_at,
                 staff, decided_at, delist_media, withheld, suspended_until, closed, fields,
                 withheld_fields, counted_removals, suspension_ended_at, suspension_end_reasons,
-                suspension_end_staff, terrorist, not_followed, matched, untold, topic, area, messages
-         FROM moderation.decisions WHERE case_id = $1",
-    )
+                suspension_end_staff, terrorist, not_followed, matched, topic, area, messages, fell_at, ",
+        untold_columns!(),
+        " FROM moderation.decisions d WHERE case_id = $1",
+    ))
     .bind(&case_id[..])
+    .bind(NOTICE_WAITS_SECS)
     .fetch_optional(&mut *conn)
     .await?;
     row.as_ref().map(decided).transpose()
+}
+
+/// Until when the author of the decision of `case_id` reads nothing of it, and
+/// whether an authority forbids it.
+async fn untold(
+    conn: &mut PgConnection,
+    case_id: [u8; 16],
+) -> Result<(Option<i64>, bool), sqlx::Error> {
+    sqlx::query_as(concat!(
+        "SELECT ",
+        untold_columns!(),
+        " FROM moderation.decisions d WHERE case_id = $1",
+    ))
+    .bind(&case_id[..])
+    .bind(NOTICE_WAITS_SECS)
+    .fetch_one(conn)
+    .await
 }
 
 /// The decision a row of `moderation.decisions` holds.
@@ -419,7 +460,9 @@ pub(super) fn decided(row: &PgRow) -> Result<Decided, Failure> {
         ends_at: row.try_get("ends_at")?,
         staff: StaffId::from_bytes(id16(row.try_get("staff")?)?),
         decided_at: row.try_get("decided_at")?,
-        untold: row.try_get("untold")?,
+        untold_until: row.try_get("untold_until")?,
+        silent: row.try_get("silent_now")?,
+        fell_at: row.try_get("fell_at")?,
     })
 }
 
@@ -791,10 +834,7 @@ impl Restrictions<'_> {
 /// for a removal withholds the
 /// content through `with`, and for one that withheld it and delists media
 /// lists the media of the post or the story, then stores the decision, closes
-/// the case, publishes [`PostRemoved`], [`CommentRemoved`], [`StoryRemoved`]
-/// [`ProfileRemoved`], [`OrganisationRemoved`], [`ProjectRemoved`], [`PictureRemoved`] or
-/// [`RequestRemoved`] for a removal that withheld the content, [`PostTopicRemoved`], [`PostAreaRemoved`] or [`MarkedAsAd`], and
-/// [`ReportDecided`] for each report that still names its reporter, and
+/// the case and tells those it concerns, see [`record_decision`], and
 /// appends its entries to the staff log, see [`log_decision`], on one
 /// transaction. A removal that suspends the author or closes their account
 /// does so on the same transaction, see [`sanction_author`], whether or not
@@ -817,7 +857,8 @@ impl Restrictions<'_> {
 /// and refutes the match. A removal of it says whether the match is right, and
 /// refutes it if not, and shows the picture of a page again that it does not
 /// name; if it is, the author reads nothing of the removal until
-/// [`super::tell`]. Refuses with `case_changed` a decision of a case whose known
+/// [`super::tell`], and nobody does while an authority forbids to tell of it: then
+/// a removal does nothing to the author's account. Refuses with `case_changed` a decision of a case whose known
 /// pictures are others than `known`, those the moderator had before them.
 pub(crate) async fn decide(
     pool: &PgPool,
@@ -951,12 +992,29 @@ pub(crate) async fn decide(
     if let Some((pointer, detail)) = unanswered(&mut tx, case_id, caller, &decision.ruling).await? {
         return Err(Failure::invalid_decision(pointer, detail));
     }
+    // A suspension says why at once, and an upload of media on the delist list is
+    // refused with the reason.
+    let telling = match decision.ruling.sanction() {
+        Some(Sanction::Suspend(_)) => Some("/suspend_until"),
+        Some(Sanction::Close(_)) => Some("/close_account"),
+        None => decision.ruling.delists_media().then_some("/delist_media"),
+    };
+    if let Some(pointer) = telling
+        && silence(&mut tx, case_id).await?.is_some()
+    {
+        let detail = "An authority forbids to tell the author, who would notice a measure against \
+                      their account or their media. Decide about the content alone.";
+        return Err(Failure::invalid_decision(pointer, detail));
+    }
     // Only now, since a repeat finds the topic or the place gone or the mark there too.
     if let Some((pointer, detail)) = nothing_to_do {
         return Err(Failure::invalid_decision(pointer, detail));
     }
     mark(&mut tx, case_id, unfounded).await?;
-    if let Ruling::Removed(..) | Ruling::Warned(..) = decision.ruling {
+    // Who reported it before would read that. [`super::tell`] does it then.
+    if let Ruling::Removed(..) | Ruling::Warned(..) = decision.ruling
+        && silence(&mut tx, case_id).await?.is_none()
+    {
         lift_of_removed(&mut tx, &case_id).await?;
     }
     messages::at_fault(&mut tx, case_id, &decision.messages, "/messages").await?;
@@ -989,6 +1047,7 @@ pub(crate) async fn decide(
         };
         log.append(&mut tx, caller, entry).await?;
     }
+    let (untold_until, silent) = untold(&mut tx, case_id).await?;
     tx.commit().await?;
     Ok(Written::New(Decided {
         decision: decision.clone(),
@@ -1001,7 +1060,9 @@ pub(crate) async fn decide(
         ends_at: None,
         staff: caller.staff(),
         decided_at,
-        untold: decision.matched == Some(true),
+        untold_until,
+        silent,
+        fell_at: None,
     }))
 }
 
@@ -1319,19 +1380,13 @@ pub(super) fn refuse_warning(
     Err(Failure::invalid_decision(pointer, detail))
 }
 
-/// Stores `decision` of the case `case_id`, whose row the caller locked,
-/// closes the case, publishes [`PostRemoved`] for a removal that
-/// withheld a post, [`StoryRemoved`] for one that withheld a story,
-/// [`CommentRemoved`], [`ProfileRemoved`] or [`RequestRemoved`] for one that
-/// withheld a comment, a profile or a request whose author the case still names, [`OrganisationRemoved`],
-/// [`ProjectRemoved`] or, for its picture alone, [`PictureRemoved`] for each
-/// account it tells of a page it withheld,
-/// [`PostTopicRemoved`] for one that took a topic off a post, [`PostAreaRemoved`] for one that
-/// took its place off, [`MarkedAsAd`] for one that marked
-/// a post or a story as an advertisement,
-/// [`MessagesWarned`] for a warning whose author the case still names,
-/// and [`ReportDecided`] for each report that still names its reporter. Keeps
-/// what a removal as terrorist content removes, see [`preserve`].
+/// Stores `decision` of the case `case_id`, whose row the caller locked, and
+/// closes the case. Publishes what became of the content for its author, whose
+/// account the case still names, or for whom `withheld` names of a page, and
+/// [`ReportDecided`] for each report that still names its reporter. A removal of
+/// a known picture and one that an authority forbids to tell of tell the author
+/// later, and the second the reporters too ([`super::tell`]). Keeps what a removal
+/// as terrorist content removes, see [`preserve`].
 /// Returns when the hub recorded it: the latest of the database's clock, the
 /// hub clock, by which the modules time posts, comments and stories, and the
 /// last change of the author's profile, which has a clock of its own. So
@@ -1353,17 +1408,18 @@ pub(super) async fn record_decision(
     };
     let (outcome, ground, law, rule) = decision.ruling.columns();
     let (suspended_until, closed) = decision.ruling.sanction_columns();
-    let decided_at: i64 = sqlx::query_scalar(
+    let silenced = outcome == Outcome::Removed && silence(tx, case_id).await?.is_some();
+    let (decided_at, untold, silent): (i64, bool, bool) = sqlx::query_as(
         "INSERT INTO moderation.decisions
              (case_id, outcome, ground, law, rule, explanation, started_by, automated, reach,
               staff, decided_at, delist_media, withheld, suspended_until, fields,
               withheld_fields, closed, owners, terrorist, not_followed, matched, topic, messages,
-              area)
+              area, silent)
          VALUES ($1, $2, $3, $4, $5, $6,
                  (SELECT started_by FROM moderation.cases WHERE case_id = $1), false, $7, $8,
                  greatest($15, $16, floor(extract(epoch FROM now()))::bigint), $9, $10, $11,
-                 $12, $13, $14, $17, $18, $19, $20, $21, $22, $23)
-         RETURNING decided_at",
+                 $12, $13, $14, $17, $18, $19, $20, $21, $22, $23, $24)
+         RETURNING decided_at, untold, silent",
     )
     .bind(&case_id[..])
     .bind(outcome.as_str())
@@ -1388,7 +1444,15 @@ pub(super) async fn record_decision(
     .bind(decision.ruling.topic())
     .bind(&decision.messages)
     .bind(decision.ruling.area())
+    .bind(silenced)
     .fetch_one(&mut **tx)
+    .await?;
+    sqlx::query(
+        "UPDATE moderation.ordered n SET rests = true FROM moderation.orders o
+         WHERE n.case_id = $1 AND o.order_id = n.order_id AND o.holds",
+    )
+    .bind(&case_id[..])
+    .execute(&mut **tx)
     .await?;
     if decision.ruling.terrorist() || decision.matched == Some(true) {
         preserve(tx, with, case_id, content, decided_at).await?;
@@ -1403,152 +1467,57 @@ pub(super) async fn record_decision(
     .fetch_one(&mut **tx)
     .await?;
     let account = author(stored)?.map(|author| hex(author.as_bytes()));
-    let delists = decision.ruling.delists_media();
-    let restricts = withheld.any || matches!(decision.ruling, Ruling::Warned(..));
-    let published = match (restricts, &content.named, account) {
-        (false, _, Some(account)) if decision.ruling.topic().is_some() => {
+    let id = hex(&case_id);
+    let published = match (&decision.ruling, account) {
+        (Ruling::Removed(..), account) if withheld.any => {
+            let removal = Removal {
+                case_id,
+                content,
+                // They read nothing of it yet, see [`super::tell`].
+                account: account.filter(|_| !untold),
+                told: if untold { &[] } else { &withheld.told },
+                picture_alone: !withheld.fields.is_empty(),
+                delists: decision.ruling.delists_media(),
+            };
+            publish_removal(tx, removal).await?;
+            Ok(())
+        }
+        (Ruling::TopicRemoved(..), Some(account)) => {
             let event = PostTopicRemoved {
-                case_id: hex(&case_id),
+                case_id: id,
                 account,
             };
             ws_core::publish(tx, &event).await.map(drop)
         }
-        (false, _, Some(account)) if decision.ruling.area().is_some() => {
+        (Ruling::AreaRemoved(..), Some(account)) => {
             let event = PostAreaRemoved {
-                case_id: hex(&case_id),
+                case_id: id,
                 account,
             };
             ws_core::publish(tx, &event).await.map(drop)
         }
-        (false, _, Some(account)) if decision.ruling == Ruling::MarkedAsAd => {
+        (Ruling::MarkedAsAd, Some(account)) => {
             let event = MarkedAsAd {
-                case_id: hex(&case_id),
+                case_id: id,
                 account,
             };
             ws_core::publish(tx, &event).await.map(drop)
         }
-        (false, _, _)
-        | (
-            true,
-            Named::Comment { .. } | Named::Profile(_) | Named::Request { .. } | Named::Messages(_),
-            None,
-        ) => Ok(()),
-        (true, Named::Messages(_), Some(account)) => {
+        (Ruling::Warned(..), Some(account)) => {
             let event = MessagesWarned {
-                case_id: hex(&case_id),
+                case_id: id,
                 account,
                 delist_media: decision.ruling.delists_media(),
             };
             ws_core::publish(tx, &event).await.map(drop)
         }
-        // The author reads nothing of it yet, see [`super::tell`].
-        (true, Named::Page { .. } | Named::Profile(_), _) if decision.matched == Some(true) => {
-            Ok(())
-        }
-        // Whoever ends something with a page, such as its support, goes on while
-        // only the picture is gone.
-        (true, Named::Page { .. }, _) if !withheld.fields.is_empty() => {
-            publish_picture_removed(tx, case_id, &withheld.told).await
-        }
-        (true, Named::Page { of, .. }, _) => {
-            let told = withheld.told.iter().map(|to| hex(to.as_bytes()));
-            let case_id = hex(&case_id);
-            match of {
-                PageOf::Organisation => {
-                    let told = told.map(|account| OrganisationRemoved {
-                        case_id: case_id.clone(),
-                        account,
-                    });
-                    ws_core::publish_all(tx, &told.collect::<Vec<_>>()).await
-                }
-                PageOf::Project => {
-                    let told = told.map(|account| ProjectRemoved {
-                        case_id: case_id.clone(),
-                        account,
-                    });
-                    ws_core::publish_all(tx, &told.collect::<Vec<_>>()).await
-                }
-            }
-            .map(drop)
-        }
-        (true, Named::Story(_), account) => {
-            let told = account.filter(|_| decision.matched != Some(true));
-            publish_removed(tx, case_id, None, told, delists).await
-        }
-        (true, Named::Post(post_id), account) => {
-            let told = account.filter(|_| decision.matched != Some(true));
-            publish_removed(tx, case_id, Some(post_id), told, delists).await
-        }
-        (true, Named::Profile(_), Some(account)) => {
-            let event = ProfileRemoved {
-                case_id: hex(&case_id),
-                account,
-            };
-            ws_core::publish(tx, &event).await.map(drop)
-        }
-        (true, Named::Request { .. }, Some(account)) => {
-            let event = RequestRemoved {
-                case_id: hex(&case_id),
-                account,
-            };
-            ws_core::publish(tx, &event).await.map(drop)
-        }
-        (true, Named::Comment { .. }, Some(writer)) => {
-            let event = CommentRemoved {
-                case_id: hex(&case_id),
-                writer,
-            };
-            ws_core::publish(tx, &event).await.map(drop)
-        }
+        _ => Ok(()),
     };
     published.map_err(|_| Failure::Internal("publishing an event failed"))?;
-    tell_reporters(tx, case_id).await?;
-    Ok(decided_at)
-}
-
-/// Tells each of `told` that the case `case_id` removed the picture of a page.
-pub(super) async fn publish_picture_removed(
-    tx: &mut Transaction<'static, Postgres>,
-    case_id: [u8; 16],
-    told: &[AccountId],
-) -> Result<(), ws_core::Error> {
-    let told = told.iter().map(|account| PictureRemoved {
-        case_id: hex(&case_id),
-        account: hex(account.as_bytes()),
-    });
-    let events: Vec<_> = told.collect();
-    ws_core::publish_all(tx, &events).await.map(drop)
-}
-
-/// Publishes that the removal of the case `case_id` withheld the post
-/// `post_id`, or a story without one, and tells `account` of it, if given.
-pub(super) async fn publish_removed(
-    tx: &mut Transaction<'static, Postgres>,
-    case_id: [u8; 16],
-    post_id: Option<&ContentId>,
-    account: Option<String>,
-    delist_media: bool,
-) -> Result<(), ws_core::Error> {
-    let case_id = hex(&case_id);
-    match post_id {
-        Some(post_id) => {
-            let event = PostRemoved {
-                case_id,
-                post_id: post_id.to_text(),
-                account,
-                delist_media,
-            };
-            ws_core::publish(tx, &event).await.map(drop)
-        }
-        None => {
-            let event = StoryRemoved {
-                case_id,
-                account,
-                delist_media,
-            };
-            ws_core::publish(tx, &event).await.map(drop)
-        }
+    if !silent {
+        tell_reporters(tx, case_id).await?;
     }
+    Ok(decided_at)
 }
 
 /// Publishes [`ReportDecided`] for each report of the case `case_id` that
@@ -1556,7 +1525,7 @@ pub(super) async fn publish_removed(
 /// locked shared, so `moderation.unlink_reporter`, which an account's
 /// erasure waits for, either took the account off first or waits for this
 /// transaction, and the erasure sees the event.
-async fn tell_reporters(
+pub(super) async fn tell_reporters(
     tx: &mut Transaction<'static, Postgres>,
     case_id: [u8; 16],
 ) -> Result<(), Failure> {

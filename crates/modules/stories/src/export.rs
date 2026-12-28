@@ -51,7 +51,14 @@ async fn write(
             .map_err(export_error)?;
         for (story_id, row) in ids.iter().zip(&page) {
             let (_, published_at, envelope, record, published_by, ..) = row;
-            let (.., project, for_members, taken_off, mention, marked_as_ad, paid_by) = row;
+            let (.., project, for_members, taken_off, mention, marked_as_ad, paid_by, kept_by) =
+                row;
+            if let Some(case_id) = kept_by {
+                let case_id = store::case_from_db(case_id).map_err(export_error)?;
+                if !sink.told(conn, case_id).await? {
+                    continue;
+                }
+            }
             let id = story_id.to_text();
             let (kind, mut data) = match (envelope, record) {
                 (Some(envelope), Some(record)) => (

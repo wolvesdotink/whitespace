@@ -4,12 +4,12 @@
 use axum::http::StatusCode;
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{
-    MediaDelisting, StaffAction, StaffCaller, StaffLog, StaffLogEntry, StaffResource, parse_hex,
-};
+use ws_core::{StaffAction, StaffCaller, StaffLog, StaffLogEntry, StaffResource};
 
 use super::decisions::{Basis, Restrictions, Ruling};
-use super::preserved::{preserve, release_unordered};
+use super::fallen::fall;
+use super::notice::refuse_silence;
+use super::preserved::preserve;
 use super::reports::shown;
 use super::{
     PAGE, PageOf, Reported, Reporting, Written, begin, case_content, db_now, id16, open_case,
@@ -25,14 +25,17 @@ use crate::{
 /// `named` once, with its case, see [`case_of`]. The same order again finds the
 /// first, and only what has no case by now, or one whose removal a complaint
 /// reversed, gets one; another with its country, reference and time of receipt
-/// is refused. Writes `order_enter` to the staff log unless nothing changed.
+/// is refused, and one that no longer holds opens nothing. With `silent_until`
+/// nobody is told of a removal before then, see [`super::set_silence`], and the
+/// same order without it keeps the time it has. Writes `order_enter` to the
+/// staff log unless nothing changed.
 pub(crate) async fn enter_order(
     pool: &PgPool,
     with: Reporting<'_>,
     keep: &Restrictions<'_>,
     log: &dyn StaffLog,
     caller: StaffCaller,
-    order: &Order,
+    (order, silent_until): (&Order, Option<i64>),
     named: &[(NamedContent, Reported)],
 ) -> Result<Written<OrderView>, Failure> {
     let mut tx = begin(pool).await?;
@@ -41,12 +44,20 @@ pub(crate) async fn enter_order(
         let detail = "An order is received before it is entered.";
         return Err(Failure::invalid_order("/order/received_at", detail));
     }
+    if let Some(until) = silent_until {
+        refuse_silence(order.kind, order.received_at, None, until, now)?;
+        if until <= now {
+            let detail = "Silence ends after the entry of the order.";
+            return Err(Failure::invalid_order("/silent_until", detail));
+        }
+    }
     let order_id = random_id()?;
     let new = sqlx::query(
         "INSERT INTO moderation.orders
              (order_id, kind, authority, country, cross_border, reference, legal_basis,
-              received_at, deadline_at, category, territory, redress, staff, entered_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+              received_at, deadline_at, category, territory, redress, staff, entered_at,
+              silent_until)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
          ON CONFLICT (country, reference, received_at) DO NOTHING",
     )
     .bind(&order_id[..])
@@ -63,6 +74,7 @@ pub(crate) async fn enter_order(
     .bind(&order.redress)
     .bind(&caller.staff().as_bytes()[..])
     .bind(now)
+    .bind(silent_until)
     .execute(&mut *tx)
     .await?;
     let new = new.rows_affected() == 1;
@@ -88,7 +100,13 @@ pub(crate) async fn enter_order(
     let held = one(orders(&mut tx, Which::One(&order_id)).await?)?;
     let mut names: Vec<_> = held.content.iter().map(|content| &content.named).collect();
     names.sort();
-    if held.order != *order || !names.into_iter().eq(named.iter().map(|(name, _)| name)) {
+    let same_order = held.order == *order
+        && names.into_iter().eq(named.iter().map(|(name, _)| name))
+        && (silent_until.is_none() || silent_until == held.silent_until);
+    if !new && same_order && held.ended.is_some() {
+        return Ok(Written::Existing(held));
+    }
+    if !same_order {
         return Err(Failure::refuse(
             Code::OrderEntered,
             "Another order with this country, reference and time of receipt was entered before.",
@@ -109,7 +127,9 @@ pub(crate) async fn enter_order(
             continue;
         };
         sqlx::query(
-            "UPDATE moderation.ordered SET case_id = $3 WHERE order_id = $1 AND named = $2",
+            "UPDATE moderation.ordered SET case_id = $3, rests = CASE WHEN EXISTS (
+                 SELECT FROM moderation.decisions WHERE case_id = $3) THEN false END
+             WHERE order_id = $1 AND named = $2",
         )
         .bind(&order_id[..])
         .bind(Json(name))
@@ -217,8 +237,8 @@ async fn case_of(
          FROM moderation.decisions d
          WHERE d.case_id = ANY($1) AND d.outcome = 'removed' AND d.withheld
            AND (d.withheld_fields = '{}' OR 'handle' = ANY(d.withheld_fields))
-           AND NOT EXISTS (SELECT FROM moderation.complaints k
-                           WHERE k.case_id = d.case_id AND k.outcome = 'reversed')
+           AND NOT EXISTS (SELECT FROM moderation.reversals k
+                           WHERE k.case_id = d.case_id)
          ORDER BY d.decided_at, d.case_id LIMIT 1",
     )
     .bind(cases)
@@ -239,7 +259,7 @@ const ANOTHER_SAYS_SO: &str =
     "Somebody else than who entered the order says that no authority ordered this.";
 
 /// What the decision `ruling` of the case `case_id` leaves unanswered of the
-/// orders of authorities that name its content: the member at fault and why. No
+/// orders of authorities that name its content and hold: the member at fault and why. No
 /// action says why they are not followed, and `not_an_order` not by who entered
 /// one, since it takes a real order too out of what the hub tells of them. A
 /// removal is one of illegal content, and one as terrorist content where an
@@ -254,7 +274,7 @@ pub(super) async fn unanswered(
     let (own, terrorist): (Option<bool>, Option<bool>) = sqlx::query_as(
         "SELECT bool_or(o.staff = $2), bool_or(o.kind = 'terrorist')
          FROM moderation.ordered n JOIN moderation.orders o USING (order_id)
-         WHERE n.case_id = $1",
+         WHERE n.case_id = $1 AND o.holds",
     )
     .bind(&case_id[..])
     .bind(&caller.staff().as_bytes()[..])
@@ -309,12 +329,13 @@ pub(super) async fn unanswered(
 /// Records that `caller` sent the authority the answer to the order `order_id`,
 /// and writes `order_answer` to the staff log, or finds that somebody did.
 /// With `not_an_order` it records that no authority ordered this, also after an
-/// answer, and ends the keeping that only this order started. That is for
-/// somebody else than who entered it, as in [`unanswered`]. Refuses both while a
+/// answer, and undoes what was removed for this order alone, see [`fall`]. That is for
+/// somebody else than who entered it, as in [`unanswered`], and not of an order
+/// that ended, of which somebody said that an authority gave it. Refuses both while a
 /// case of the order is open: the answer says what became of each piece.
 pub(crate) async fn answer_order(
     pool: &PgPool,
-    delisting: &dyn MediaDelisting,
+    with: &Restrictions<'_>,
     log: &dyn StaffLog,
     caller: StaffCaller,
     order_id: [u8; 16],
@@ -322,8 +343,8 @@ pub(crate) async fn answer_order(
 ) -> Result<OrderView, Failure> {
     let mut tx = begin(pool).await?;
     // The same order entered again clears the answer by this row.
-    let found: Option<(bool, bool)> = sqlx::query_as(
-        "SELECT staff = $2, not_an_order OR (answered_at IS NOT NULL AND NOT $3)
+    let found: Option<(bool, bool, bool)> = sqlx::query_as(
+        "SELECT staff = $2, ended IS NOT NULL, not_an_order OR (answered_at IS NOT NULL AND NOT $3)
          FROM moderation.orders WHERE order_id = $1 FOR UPDATE",
     )
     .bind(&order_id[..])
@@ -331,13 +352,18 @@ pub(crate) async fn answer_order(
     .bind(not_an_order)
     .fetch_optional(&mut *tx)
     .await?;
-    let (own, said) = found.ok_or(Failure::refuse(
+    let (own, ended, said) = found.ok_or(Failure::refuse(
         Code::OrderNotFound,
         "No order has this id.",
     ))?;
     if !said {
         if own && not_an_order {
             return Err(Failure::invalid_order("/not_an_order", ANOTHER_SAYS_SO));
+        }
+        if ended && not_an_order {
+            let detail =
+                "Somebody said already that an authority gave this order and that it ended.";
+            return Err(Failure::invalid_order("/not_an_order", detail));
         }
         let undecided: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT FROM moderation.ordered n JOIN moderation.cases c USING (case_id)
@@ -364,14 +390,7 @@ pub(crate) async fn answer_order(
         .execute(&mut *tx)
         .await?;
         if not_an_order {
-            // In the order in which the entry of another order takes them.
-            let mut content = one(orders(&mut tx, Which::One(&order_id)).await?)?.content;
-            content.sort_by(|a, b| a.named.cmp(&b.named));
-            for case_id in content.into_iter().filter_map(|piece| piece.case_id) {
-                let case_id = parse_hex(case_id.as_bytes())
-                    .ok_or(Failure::Internal("a stored case id does not parse"))?;
-                release_unordered(&mut tx, delisting, case_id).await?;
-            }
+            fall(&mut tx, with, &order_id, false).await?;
         }
         let entry = StaffLogEntry {
             action: StaffAction::OrderAnswer,
@@ -384,11 +403,20 @@ pub(crate) async fn answer_order(
     Ok(view)
 }
 
-fn one(mut found: Vec<OrderView>) -> Result<OrderView, Failure> {
+pub(super) fn one(mut found: Vec<OrderView>) -> Result<OrderView, Failure> {
     found
         .pop()
         .ok_or(Failure::Internal("an entered order is gone"))
 }
+
+/// An order `o` as [`Order`](crate::Order) reads it, without what the hub adds.
+macro_rules! order_json {
+    () => {
+        "to_jsonb(o) - '{order_id,seq,staff,entered_at,answered_at,answered_by,not_an_order,\
+         silent_until,silence_extended,silence_reference,ended,ended_at,ended_by,holds}'::text[]"
+    };
+}
+pub(super) use order_json;
 
 /// Which orders [`orders`] reads.
 #[derive(Debug, Clone, Copy)]
@@ -413,13 +441,18 @@ pub(crate) async fn orders(
         Which::OfCase(case_id) => (None, Some(&case_id[..]), None),
         Which::One(order_id) => (None, None, Some(&order_id[..])),
     };
-    let rows: Vec<(Json<OrderView>,)> = sqlx::query_as(
+    let rows: Vec<(Json<OrderView>,)> = sqlx::query_as(concat!(
         "SELECT jsonb_build_object(
                     'order_id', encode(o.order_id, 'hex'), 'seq', o.seq,
                     'staff', encode(o.staff, 'hex'), 'entered_at', o.entered_at,
                     'answered_at', o.answered_at, 'answered_by', encode(o.answered_by, 'hex'),
                     'not_an_order', o.not_an_order,
-                    'order', to_jsonb(o) - '{order_id,seq,staff,entered_at,answered_at,answered_by,not_an_order}'::text[],
+                    'silent_until', o.silent_until, 'silence_reference', o.silence_reference,
+                    'ended', o.ended, 'ended_at', o.ended_at,
+                    'ended_by', encode(o.ended_by, 'hex'),
+                    'order', ",
+        order_json!(),
+        ",
                     'content', (SELECT jsonb_agg(jsonb_build_object(
                                     'named', n.named, 'case_id', encode(n.case_id, 'hex'),
                                     'not_followed', d.not_followed, 'decided_at', d.decided_at,
@@ -428,12 +461,11 @@ pub(crate) async fn orders(
                                         WHEN n.case_id IS NULL THEN 'no_case'
                                         WHEN d.case_id IS NULL THEN 'undecided'
                                         WHEN d.outcome = 'no_action' THEN 'not_followed'
-                                        WHEN EXISTS (SELECT FROM moderation.complaints k
-                                                     WHERE k.case_id = d.case_id
-                                                       AND k.outcome = 'reversed')
+                                        WHEN EXISTS (SELECT FROM moderation.reversals k
+                                                     WHERE k.case_id = d.case_id)
                                             THEN 'shown_again'
                                         WHEN NOT d.withheld THEN 'gone'
-                                        WHEN d.decided_at < o.entered_at THEN 'removed_before'
+                                        WHEN n.rests IS NOT TRUE THEN 'removed_before'
                                         ELSE 'removed' END)
                                     ORDER BY n.named::text)
                                 FROM moderation.ordered n
@@ -451,7 +483,7 @@ pub(crate) async fn orders(
                                                     WHERE case_id = $2))
            AND ($3::bytea IS NULL OR o.order_id = $3)
          ORDER BY o.seq DESC LIMIT $4",
-    )
+    ))
     .bind(before)
     .bind(case_id)
     .bind(order_id)

@@ -223,11 +223,12 @@ pub(crate) async fn unlink(pool: &PgPool, account: &AccountId) -> Result<(), Fai
 }
 
 /// Forgets who owned the organisation at each removal older than a decision can
-/// be contested, [`COMPLAINT_SECS`].
+/// be contested, [`COMPLAINT_SECS`] since they could read of it.
 pub(crate) async fn clear_owners(pool: &PgPool) -> Result<(), Failure> {
     sqlx::query(
         "UPDATE moderation.decisions SET owners = '{}'
-         WHERE owners <> '{}' AND decided_at < floor(extract(epoch FROM now()))::bigint - $1",
+         WHERE owners <> '{}' AND NOT untold
+           AND coalesce(told_at, decided_at) < floor(extract(epoch FROM now()))::bigint - $1",
     )
     .bind(COMPLAINT_SECS)
     .execute(pool)
@@ -236,7 +237,7 @@ pub(crate) async fn clear_owners(pool: &PgPool) -> Result<(), Failure> {
 }
 
 /// Clears the name and email address of every report whose case was decided
-/// more than `keep_secs` ago, unless a complaint against that decision, or
+/// more than `keep_secs` ago, and told if an authority kept it silent, unless a complaint against that decision, or
 /// against the removal that such a complaint brought, is open or was decided
 /// since, in batches, each its own transaction. The rest of the report stays. Returns how many reports it changed.
 pub(crate) async fn clear_contacts(pool: &PgPool, keep_secs: i64) -> Result<u64, Failure> {
@@ -247,7 +248,8 @@ pub(crate) async fn clear_contacts(pool: &PgPool, keep_secs: i64) -> Result<u64,
              UPDATE moderation.reports SET name = NULL, email = NULL WHERE report_id IN (
                  SELECT r.report_id
                  FROM ends, moderation.reports r JOIN moderation.decisions d USING (case_id)
-                 WHERE r.name IS NOT NULL AND d.decided_at < ends.at
+                 WHERE r.name IS NOT NULL AND NOT d.silenced
+                   AND CASE WHEN d.silent THEN d.told_at ELSE d.decided_at END < ends.at
                    AND NOT EXISTS (
                        SELECT FROM moderation.complaints k
                        LEFT JOIN moderation.cases removal USING (complaint_id)

@@ -77,7 +77,7 @@ pub(crate) async fn queue(
              SELECT c.case_id, c.seq,
                     coalesce((SELECT min(coalesce(o.deadline_at, $6)) FROM moderation.ordered n
                               JOIN moderation.orders o USING (order_id)
-                              WHERE n.case_id = c.case_id), $7) AS due,
+                              WHERE n.case_id = c.case_id AND o.holds), $7) AS due,
                     EXISTS (SELECT FROM moderation.reports r
                             WHERE r.case_id = c.case_id AND r.category = ANY($1))
                         OR EXISTS (SELECT FROM moderation.known_images k
@@ -348,8 +348,8 @@ async fn removals_by_owners(
         "SELECT count(*) FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
          WHERE d.owners <> '{}' AND d.case_id <> $1
            AND (d.owners && $2 OR c.author = $3 OR c.organisation = $3)
-           AND NOT EXISTS (SELECT FROM moderation.complaints k
-                           WHERE k.case_id = d.case_id AND k.outcome = 'reversed')",
+           AND NOT EXISTS (SELECT FROM moderation.reversals k
+                           WHERE k.case_id = d.case_id)",
     )
     .bind(&case_id[..])
     .bind(account_ids(owners))
@@ -803,10 +803,11 @@ pub(super) const COMPLAINT_SECS: i64 = COMPLAINT_DAYS as i64 * 86_400;
 macro_rules! still_needed {
     () => {
         "(d.case_id IS NULL
-          OR d.decided_at > floor(extract(epoch FROM now()))::bigint - $2
+          OR (d.untold OR coalesce(d.told_at, d.decided_at)
+                 > floor(extract(epoch FROM now()))::bigint - $2)
              AND (NOT $3 OR d.outcome = 'removed'
-                  AND NOT EXISTS (SELECT FROM moderation.complaints k
-                                  WHERE k.case_id = c.case_id AND k.outcome = 'reversed'))
+                  AND NOT EXISTS (SELECT FROM moderation.reversals k
+                                  WHERE k.case_id = c.case_id))
           OR EXISTS (SELECT FROM moderation.complaints k
                      WHERE k.case_id = c.case_id AND k.state = 'open'))"
     };
@@ -873,8 +874,8 @@ pub(crate) async fn story_removed(
              SELECT FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
              WHERE c.kind = 'story' AND c.content_id = $1
                AND d.outcome = 'removed'
-               AND NOT EXISTS (SELECT FROM moderation.complaints k
-                               WHERE k.case_id = d.case_id AND k.outcome = 'reversed'))",
+               AND NOT EXISTS (SELECT FROM moderation.reversals k
+                               WHERE k.case_id = d.case_id))",
     )
     .bind(story.to_bytes())
     .fetch_one(conn)
@@ -891,7 +892,8 @@ pub(crate) async fn removed_for_good(
              SELECT FROM moderation.cases c JOIN moderation.decisions d USING (case_id)
                   JOIN moderation.complaints k USING (case_id)
              WHERE c.kind IN ('post', 'story') AND c.content_id = $1
-               AND d.outcome = 'removed' AND k.party = 'author' AND k.outcome = 'upheld')",
+               AND d.outcome = 'removed' AND k.party = 'author' AND k.outcome = 'upheld'
+               AND NOT EXISTS (SELECT FROM moderation.reversals r WHERE r.case_id = d.case_id))",
     )
     .bind(content.to_bytes())
     .fetch_one(conn)

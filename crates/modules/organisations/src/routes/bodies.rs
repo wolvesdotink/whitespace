@@ -51,7 +51,7 @@ pub struct ReplacedWords {
 }
 
 /// One organisation: as a member sees it, or its public page, which leaves
-/// out `created_at`, `role` and `removed_by_cases`.
+/// out `created_at`, `role`, `removed_by_cases` and `page_down`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct OrganisationView {
     /// The id, 32 lowercase hex digits.
@@ -92,6 +92,13 @@ pub struct OrganisationView {
     /// while there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed_by_cases: Vec<String>,
+    /// Whether the website is verified and still only members read the page,
+    /// because a decision removed it. True also where `removed_by_cases` names
+    /// no case, since the hub may not tell of one yet: then a client says that
+    /// the page is not public now, and no reason. Only for a member, and absent
+    /// when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub page_down: bool,
     /// The caller's role: `owner`, `admin`, `editor` or `member`. Only for a
     /// member.
     #[serde(skip_serializing_if = "Option::is_none")]

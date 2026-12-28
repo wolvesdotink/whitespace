@@ -119,6 +119,31 @@ async fn a_year_counts_each_thing_once_in_the_year_it_happened(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_silent_removal_counts_in_the_year_in_which_the_hub_tells_of_it(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let id = post("removed");
+    site.publish(id, account(1)).await;
+    site.report(account(10), &illegal(id)).await;
+    let case_id = site.first_case().await;
+    site.decide(&case_id, "staff moderate", &removal()).await;
+    let counted = async |told: Option<i64>| {
+        let sql = "UPDATE moderation.decisions SET silent = true, delist_media = false,
+                       decided_at = 1735689700, told_at = $1::bigint";
+        let set = sqlx::query(sql).bind(told).execute(&site.pool).await;
+        set.unwrap_or_else(|err| panic!("{err}"));
+        let mut totals = Vec::new();
+        for year in [2025, 2026] {
+            let path = format!("/moderation/transparency/{year}");
+            let (_, draft) = site.staff_get(&path, "staff none").await;
+            totals.push(draft["exact"]["decisions"]["total"].clone());
+        }
+        totals
+    };
+    assert_eq!(counted(None).await, [0, 0]);
+    assert_eq!(counted(Some(1_767_225_700)).await, [0, 1]);
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_finished_year_is_published_once_and_only_then_read_by_all(pool: PgPool) {
     let site = Site::start(pool).await;
     let published = async || {

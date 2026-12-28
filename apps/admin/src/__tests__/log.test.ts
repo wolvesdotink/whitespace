@@ -81,6 +81,16 @@ test.each([
     A,
     `Member ${A} closed order ${R}: the authority has the answer, or no authority ordered it. The page "Orders of authorities" says which.`,
   ],
+  [
+    "order_silence",
+    A,
+    `Member ${A} changed until when an authority forbids telling the person of order ${R}. The page "Orders of authorities" has the reference of its letter.`,
+  ],
+  [
+    "order_end",
+    A,
+    `Member ${A} noted that order ${R} no longer holds. The page "Orders of authorities" says why. What was removed for it alone is shown again.`,
+  ],
   ["payment_refund", A, `Member ${A} asked for a refund of payment ${R}.`],
   [
     "refund_settle",

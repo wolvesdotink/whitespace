@@ -162,6 +162,13 @@ pub enum About {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
+    /// A removal of the caller's content no longer holds, since the order of an
+    /// authority that it rested on does not. The statement with this `case_id`
+    /// says which order.
+    RemovalFell {
+        /// The case id, 32 lowercase hex digits.
+        case_id: String,
+    },
     /// Others commented under one of the caller's posts: one notification
     /// for the post, whose `id` and `made_at` are those of the newest
     /// comment. The comments are at `GET /comments/by-post/{post_id}`.
@@ -545,6 +552,9 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::AccountClosed(case) => About::AccountClosed {
             case_id: hex(&case),
         },
+        Subject::RemovalFell(case) => About::RemovalFell {
+            case_id: hex(&case),
+        },
         Subject::SuspensionEnded(case) => About::SuspensionEnded {
             case_id: hex(&case),
         },
@@ -750,7 +760,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `project_removed`, `request_removed`,
 /// `picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
-/// `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
+/// `suspension_ended`, `removal_fell`, `payout_failed`, `website_unproven`, `verification_ended`,
 /// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
 /// `project_owned`, `project_named`, `project_announced`, `project_part_expected`, `key_shared`,

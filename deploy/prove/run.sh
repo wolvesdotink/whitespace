@@ -299,16 +299,22 @@ calls 13 0 11 6
 calls 20 0 12 7
 calls 40 0 13 8
 on box tail -n 1 /alerts.second | grep -qx 'database: orders of authorities wait for a decision: 1, the oldest for 40 minutes, the newest for 40. An order about terrorist content leaves 60'
-moderation "UPDATE cases SET state = 'closed'"
+# One that no longer holds calls nobody.
+moderation "UPDATE orders SET ended = 'withdrawn', ended_at = $began, ended_by = order_id"
 calls 60 0 13 8
+moderation "UPDATE cases SET state = 'closed'"
+moderation "UPDATE orders SET ended = NULL, ended_at = NULL, ended_by = NULL"
 calls 1452 0 13 8
 told "${report%0}1" 1
 # No authority wrote it, so nobody waits for an answer.
 moderation "UPDATE decisions SET not_followed = 'not_an_order'"
 on database rm /var/lib/whitespace-cases/told
 told "$report" 2
+moderation "UPDATE decisions SET not_followed = NULL; UPDATE orders SET ended = 'withdrawn', ended_at = $began, ended_by = order_id"
+on database rm /var/lib/whitespace-cases/told
+told "$report" 3
 on database sh -c 'systemctl unset-environment NOW; systemctl start whitespace-orders.timer whitespace-cases.timer'
-say "an order that nobody decides calls from its entry on, and one without an answer is told after a day"
+say "an order that nobody decides calls from its entry on, and one without an answer is told after a day, unless it no longer holds"
 waiting() { on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"UPDATE comments.comments SET position = NULL, published_at = NULL, received_at = received_at - 7200, $1"; }
 watch database
 waiting "state = 'waiting', failed_reviews = 1, review_after = 9999999999"

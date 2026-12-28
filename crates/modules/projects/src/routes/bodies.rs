@@ -97,6 +97,13 @@ pub struct ProjectViewResponse {
     /// Absent while there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed_by_cases: Vec<String>,
+    /// Whether the day in `public_at` came and still only members read the
+    /// project, because a decision removed the page. True also where
+    /// `removed_by_cases` names no case, since the hub may not tell of one yet:
+    /// then a client says that the page is not public now, and no reason. Absent
+    /// when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub page_down: bool,
     /// When the project was archived, in seconds since the Unix epoch, or
     /// null.
     pub archived_at: Option<i64>,

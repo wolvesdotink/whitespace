@@ -120,6 +120,12 @@ it.each<[string, Record<string, unknown> | null, MessageId, string[]]>([
     ["/decisions"],
   ],
   [
+    "a removal that an order carried no longer",
+    { kind: "removal_fell", case_id: CASE },
+    "notifications.removalFell",
+    ["/decisions"],
+  ],
+  [
     "a closed account",
     { kind: "account_closed", case_id: CASE },
     "notifications.accountClosed",

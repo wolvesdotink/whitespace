@@ -34,6 +34,8 @@
 //! or [`About::AccountClosed`] for one that closed it.
 //! [`About::SuspensionEnded`] and `moderation.suspension_ended`
 //! ([`ws_core::SuspensionEnded`]) say that a moderator ended a suspension early.
+//! [`About::RemovalFell`] and `moderation.removal_fell` ([`ws_core::RemovalFell`])
+//! say that a removal went with the order of an authority it rested on.
 //! [`About::ReportDecided`] says that a moderator decided the case of one
 //! of the account's reports and names the report, whose decision the
 //! account reads at `GET /moderation/reports`; the handler of
@@ -133,7 +135,7 @@ use ws_core::{
     KeyShared, MarkedAsAd, MessagesWarned, Migration, Module, MonthlySupportChanged,
     OrganisationRemoved, PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved,
     PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectNamed, ProjectPartExpected,
-    ProjectPlaceOffered, ProjectRemoved, ReportDecided, RequestRemoved, StoryEnded,
+    ProjectPlaceOffered, ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, StoryEnded,
     StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
     SuspensionEnded, Task, WebsiteUnproven,
 };
@@ -368,6 +370,11 @@ impl Module for Notifications {
                 "a name for a project",
                 include_str!("../migrations/0044_project_named.sql"),
             ),
+            Migration::new(
+                45,
+                "a removal that an order of an authority carried",
+                include_str!("../migrations/0045_removal_fell.sql"),
+            ),
         ]
     }
 
@@ -393,6 +400,7 @@ impl Module for Notifications {
             events::notify::<MessagesWarned>("notify_messages_warned"),
             events::notify::<AccountSuspended>("notify_account_suspended"),
             events::notify::<SuspensionEnded>("notify_suspension_ended"),
+            events::notify::<RemovalFell>("notify_removal_fell"),
             events::notify::<CommentPublished>("notify_post_commented"),
             events::notify::<PostCollected>("notify_post_collected"),
             events::notify::<CommentDecided>("notify_comment_decided"),

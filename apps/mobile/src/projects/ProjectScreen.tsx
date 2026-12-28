@@ -36,19 +36,30 @@ const HAND_OVER: HandOver<Role> = {
 
 /** Who sees the project, from when on, and that it is archived, to a member or to who is `acting` for one. */
 function note(
-  { archived, isPrivate, publicAt, publicIsFinal, publicWithPart, partFrom, pageRemoved }: Project,
+  {
+    archived,
+    isPrivate,
+    publicAt,
+    publicIsFinal,
+    publicWithPart,
+    partFrom,
+    pageRemoved,
+    pageDown,
+  }: Project,
   intl: IntlShape,
   acting = false,
 ): string {
   const seen = pageRemoved
     ? "project.pageRemoved"
-    : !isPrivate
-      ? "project.isPublic"
-      : publicAt === null
-        ? "project.private"
-        : publicIsFinal
-          ? "project.announcedFinal"
-          : "project.announced";
+    : pageDown
+      ? "project.pageDown"
+      : !isPrivate
+        ? "project.isPublic"
+        : publicAt === null
+          ? "project.private"
+          : publicIsFinal
+            ? "project.announcedFinal"
+            : "project.announced";
   const ids: MessageId[] = !archived
     ? [seen]
     : seen === "project.private"
@@ -166,16 +177,7 @@ function OwnProjectScreen({ api, id }: { api: AccountApi; id: string }) {
   const intl = useIntl();
   const { projects, announcer } = storesFor(api);
   const actions = (
-    {
-      name,
-      role,
-      archived,
-      isPrivate,
-      publicAt,
-      publicIsFinal,
-      publicWithPart,
-      pageRemoved,
-    }: Project,
+    { name, role, archived, isPrivate, publicAt, publicIsFinal, publicWithPart, pageDown }: Project,
     { change, leave, update, edit, toNote, toMembers }: Tools<ProjectEntry, Project>,
   ): readonly AskedAction[] => {
     const label = "project.leave";
@@ -201,9 +203,9 @@ function OwnProjectScreen({ api, id }: { api: AccountApi; id: string }) {
       const done = await api.projects.archive(id);
       return done.ok ? api.projects.read(id) : done;
     };
-    const announced = isPrivate && !pageRemoved && publicAt !== null;
+    const announced = isPrivate && !pageDown && publicAt !== null;
     const publication: readonly AskedAction[] =
-      !isPrivate || pageRemoved || publicIsFinal
+      !isPrivate || pageDown || publicIsFinal
         ? []
         : announced
           ? [

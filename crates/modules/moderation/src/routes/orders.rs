@@ -15,7 +15,7 @@ use super::parse::{
 use super::{PROBLEM, answer, reporting, restrictions, staff_log};
 use crate::error::Failure;
 use crate::store::{self, Which};
-use crate::{Category, NotFollowed, OrderEffect, OrderKind, hex};
+use crate::{Category, NotFollowed, OrderEffect, OrderEnded, OrderKind, hex};
 
 /// What an order names: a post by `post_id`, a comment by `post_id` and
 /// `comment_id`, and with one member alone a story, a profile by the id of its
@@ -94,8 +94,11 @@ pub struct NewOrder {
     pub order: Order,
     /// The content it names, 1 to 50.
     pub content: Vec<NamedContent>,
-    /// Until when the authority forbids to tell the person. This version
-    /// cannot keep silent and refuses it.
+    /// Until when the authority forbids to tell the person, in seconds since the
+    /// Unix epoch: in the future, for `terrorist` at most 42 days after
+    /// `received_at` and for `content` at most 184 days from now. Null for an
+    /// order that says nothing of it. The same order entered again keeps the
+    /// time it has, and is refused with another.
     #[serde(default)]
     pub silent_until: Option<i64>,
 }
@@ -107,6 +110,33 @@ pub struct OrderAnswer {
     /// False: the authority has the answer. True: no authority ordered this,
     /// the mail was forged or the entry a mistake, so there is nobody to answer.
     pub not_an_order: bool,
+}
+
+/// A new end of the silence that an order demands.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewSilence {
+    /// Until when the authority forbids to tell the person, in seconds since the
+    /// Unix epoch: today or later. A time that is over ends the silence now. A
+    /// later end than before lies for `terrorist` at most 42 days after that one,
+    /// once, and for `content` at most 184 days from now.
+    pub silent_until: i64,
+    /// The authority's reference of the letter that says so: 1 to 200 characters
+    /// on one line.
+    pub reference: String,
+}
+
+/// Why an order no longer holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewOrderEnd {
+    /// Who ended it, and how.
+    pub ended: OrderEnded,
+    /// Whether the hub keeps its copy of terrorist content for the time it has:
+    /// the moderator holds the content to be against the rules all the same, and
+    /// reports it once it is shown again.
+    #[serde(default)]
+    pub keep: bool,
 }
 
 /// Content an order names, and what the hub did with it.
@@ -157,6 +187,23 @@ pub struct OrderView {
     /// Whether they said that no authority ordered this. Absent when not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_an_order: bool,
+    /// Until when the authority forbids to tell the person, in seconds since the
+    /// Unix epoch, also once that is over. Absent if it does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silent_until: Option<i64>,
+    /// The authority's reference of the letter that changed that time last.
+    /// Absent while it is the one of the order itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silence_reference: Option<String>,
+    /// Why the order no longer holds. Absent while it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<OrderEnded>,
+    /// When somebody said so, in seconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
+    /// Who did: a staff id, 32 lowercase hex digits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_by: Option<String>,
     /// The order.
     pub order: Order,
     /// The content it names.
@@ -253,7 +300,10 @@ const TEXT: &str = "This is 1 to 2000 characters of plain text.";
 /// there. An order removes nothing by itself: a moderator decides each case. The
 /// same order again gets the first, and a case for each piece that had none or
 /// whose removal a complaint reversed, if it is public now. A piece whose case
-/// was decided otherwise keeps it: a new order opens another.
+/// was decided otherwise keeps it: a new order opens another. With
+/// `silent_until` nobody but staff reads until then that the hub removed the
+/// content: to its author and to everybody it is not found, and a report of it is
+/// not decided yet. The hub tells them by itself within the hour after that time.
 #[utoipa::path(
     post,
     path = "/orders",
@@ -267,7 +317,7 @@ const TEXT: &str = "This is 1 to 2000 characters of plain text.";
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry.", body = Problem, content_type = PROBLEM),
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`order_entered`: another order with this country, reference and time of receipt was entered before.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_order`: a member breaks a rule; `pointer` names it. At `/silent_until`: this version cannot keep silent towards the person.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_order`: a member breaks a rule; `pointer` names it.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn enter_order(
@@ -276,10 +326,6 @@ pub(super) async fn enter_order(
 ) -> Result<Response, Failure> {
     let mut body: NewOrder = staff.json()?;
     check(&mut body.order)?;
-    if body.silent_until.is_some() {
-        let detail = "This version of the hub cannot keep an order from the person.";
-        return Err(Failure::invalid_order("/silent_until", detail));
-    }
     body.content.sort();
     body.content.dedup();
     if !(1..=CONTENT_MAX).contains(&body.content.len()) {
@@ -295,7 +341,7 @@ pub(super) async fn enter_order(
         &restrictions(&state)?,
         staff_log(&state)?,
         staff.caller(),
-        &body.order,
+        (&body.order, body.silent_until),
         &named,
     )
     .await?;
@@ -308,9 +354,9 @@ pub(super) async fn enter_order(
 /// The hub sends nothing: a moderator sends the answer by mail and then says
 /// so. The staff log gets `order_answer`. Once it was said, by whomever, it
 /// changes nothing. Somebody else than who entered the order can say
-/// `not_an_order` instead, also after an answer. It ends the keeping of what a
-/// decision without `terrorist` removed, unless another order asks for it or an
-/// owner made it longer.
+/// `not_an_order` instead, also after an answer. What was removed for this order
+/// alone is then shown again, as when it no longer holds, see
+/// `POST /moderation/orders/{order_id}/end`.
 #[utoipa::path(
     post,
     path = "/orders/{order_id}/answer",
@@ -325,7 +371,8 @@ pub(super) async fn enter_order(
         (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
         (status = 404, description = "`order_not_found`: no order has this id.", body = Problem, content_type = PROBLEM),
         (status = 409, description = "`order_undecided`: a case of the order is open.", body = Problem, content_type = PROBLEM),
-        (status = 422, description = "`invalid_order` at `/not_an_order`: the signer entered the order.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_order` at `/not_an_order`: the signer entered the order, or it ended.", body = Problem, content_type = PROBLEM),
+        (status = 503, description = "`busy`: somebody decided a case of the order meanwhile, or entered another order for it. Send it again.", body = Problem, content_type = PROBLEM),
     ),
 )]
 pub(super) async fn answer_order(
@@ -333,14 +380,11 @@ pub(super) async fn answer_order(
     order_id: Result<Path<String>, PathRejection>,
     staff: StaffRequest<require::Moderate>,
 ) -> Result<Json<OrderView>, Failure> {
-    let order_id = order_id
-        .ok()
-        .and_then(|Path(text)| parse_hex::<16>(text.as_bytes()))
-        .ok_or_else(|| malformed("An order id is 32 lowercase hex digits."))?;
+    let order_id = order_id_of(order_id)?;
     let OrderAnswer { not_an_order } = staff.json()?;
     let order = store::answer_order(
         state.pool(),
-        restrictions(&state)?.delisting,
+        &restrictions(&state)?,
         staff_log(&state)?,
         staff.caller(),
         order_id,
@@ -348,6 +392,108 @@ pub(super) async fn answer_order(
     )
     .await?;
     Ok(Json(order))
+}
+
+/// Change until when an authority forbids to tell the person of its order.
+/// Requires `moderate`.
+///
+/// For a new letter of the authority: it asks for more time, or it lets the hub
+/// speak earlier, also today. The hub cannot tell whether there is one: the
+/// staff log gets `order_silence`, and the order keeps the letter's reference. An
+/// order that said nothing of silence can get one until one of its cases is
+/// decided. Once the silence is over and somebody was told, it has no other end.
+#[utoipa::path(
+    post,
+    path = "/orders/{order_id}/silence",
+    tag = "moderation",
+    params(("order_id" = String, Path, description = "The order id, 32 lowercase hex digits.")),
+    request_body = NewSilence,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The order with its new end, or with the same one if it had it.", body = OrderView),
+        (status = 400, description = "`malformed`: the order id does not parse, or the body is not JSON of this shape.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`order_not_found`: no order has this id.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_order` at `/silent_until`: the time is before today or too late, the silence was made longer before, or it is over. At `/reference`: that is empty, too long or not one line.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn set_silence(
+    State(state): State<AppState>,
+    order_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<OrderView>, Failure> {
+    let order_id = order_id_of(order_id)?;
+    let NewSilence {
+        silent_until,
+        reference,
+    } = staff.json()?;
+    if !one_line(&reference, 200) {
+        return Err(Failure::invalid_order("/reference", LINE));
+    }
+    let order = store::set_silence(
+        state.pool(),
+        staff_log(&state)?,
+        staff.caller(),
+        order_id,
+        (silent_until, &reference),
+    )
+    .await?;
+    Ok(Json(order))
+}
+
+/// Say that an order no longer holds: the authority or a court withdrew it, or
+/// it was found to break the law. Requires `moderate`.
+///
+/// What was removed for this order, and no other that holds, is shown again as
+/// after a successful complaint: whatever withheld it, suspended its author or
+/// closed their account is lifted, and media it delisted stays delisted. The hub
+/// tells the author, or later if it may not tell of the removal yet. What our own
+/// decision removed before the order stays removed. The copy that the hub keeps of
+/// terrorist content goes, unless `keep` or another order asks for it. An open
+/// case stays open, and is decided as if the order had not come. The staff log
+/// gets `order_end`. Once somebody said so, it changes nothing.
+#[utoipa::path(
+    post,
+    path = "/orders/{order_id}/end",
+    tag = "moderation",
+    params(("order_id" = String, Path, description = "The order id, 32 lowercase hex digits.")),
+    request_body = NewOrderEnd,
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The order, with who said it first, why and when.", body = OrderView),
+        (status = 400, description = "`malformed`: the order id does not parse, or the body is not JSON of this shape.", body = Problem, content_type = PROBLEM),
+        (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `moderate` or was revoked before the log entry.", body = Problem, content_type = PROBLEM),
+        (status = 403, description = "`missing_permission`: the signer does not hold `moderate`.", body = Problem, content_type = PROBLEM),
+        (status = 404, description = "`order_not_found`: no order has this id.", body = Problem, content_type = PROBLEM),
+        (status = 422, description = "`invalid_order` at `/ended`: somebody said that no authority ordered this.", body = Problem, content_type = PROBLEM),
+        (status = 503, description = "`busy`: somebody decided a case of the order meanwhile, or entered another order for it. Send it again.", body = Problem, content_type = PROBLEM),
+    ),
+)]
+pub(super) async fn end_order(
+    State(state): State<AppState>,
+    order_id: Result<Path<String>, PathRejection>,
+    staff: StaffRequest<require::Moderate>,
+) -> Result<Json<OrderView>, Failure> {
+    let order_id = order_id_of(order_id)?;
+    let NewOrderEnd { ended, keep } = staff.json()?;
+    let order = store::end_order(
+        state.pool(),
+        &restrictions(&state)?,
+        staff_log(&state)?,
+        staff.caller(),
+        order_id,
+        (ended, keep),
+    )
+    .await?;
+    Ok(Json(order))
+}
+
+fn order_id_of(order_id: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Failure> {
+    order_id
+        .ok()
+        .and_then(|Path(text)| parse_hex::<16>(text.as_bytes()))
+        .ok_or_else(|| malformed("An order id is 32 lowercase hex digits."))
 }
 
 /// The orders of authorities, the one entered last first. Requires

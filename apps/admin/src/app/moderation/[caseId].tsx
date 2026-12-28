@@ -163,7 +163,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                     startedBy={read.started_by}
                     known={read.known_images?.map(({ content_id }) => content_id) ?? []}
                     reports={read.reports}
-                    orders={read.orders}
+                    orders={read.orders.filter(({ ended }) => ended == null)}
                     me={step.me.staff}
                     record={read.author_record ?? null}
                     ownerRemovals={read.owner_removals ?? 0}
@@ -441,7 +441,7 @@ function CaseBody({
           onEnded={(decision) => onChanged(decision, "suspension.done")}
         />
       )}
-      {owner && decision?.untold_until != null && (
+      {owner && decision?.untold_until != null && !decision.silent && (
         <NoticeForm
           client={client}
           caseId={view.case_id}

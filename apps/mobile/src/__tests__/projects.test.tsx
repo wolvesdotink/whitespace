@@ -249,15 +249,18 @@ describe("going public", () => {
     expect(screen.queryByText(en["follow.pageGone"])).toBeNull();
   });
 
-  it("offers nothing where a moderator removed the page, and says so", async () => {
-    const hub = hubWith("owner");
-    Object.assign(hub.project, { pageRemoved: true, publicAt: 1 });
-    await openProject(hub);
-    expect(note()).toHaveTextContent(en["project.pageRemoved"]);
-    for (const name of [en["project.announce"], en["project.callOff"]])
-      expect(button(name)).toBeNull();
-    expect(screen.queryByRole("link", { name: en["organisation.seePublicPage"] })).toBeNull();
-  });
+  it.each(["pageRemoved", "pageDown"] as const)(
+    "offers nothing with %s, and says so",
+    async (state) => {
+      const hub = hubWith("owner");
+      Object.assign(hub.project, { [state]: true, publicAt: 1 });
+      await openProject(hub);
+      expect(note()).toHaveTextContent(en[`project.${state}`]);
+      for (const name of [en["project.announce"], en["project.callOff"]])
+        expect(button(name)).toBeNull();
+      expect(screen.queryByRole("link", { name: en["organisation.seePublicPage"] })).toBeNull();
+    },
+  );
 });
 
 /** What an archived project shows: that it is, and no control but the one to leave. */
