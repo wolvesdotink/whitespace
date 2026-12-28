@@ -262,6 +262,10 @@ it("keeps a post with a sound back until the person ticks that they may publish 
   const { api, draft, finish } = setup();
   await renderScreens(api, { index: () => <ComposeScreen api={api} /> }, "/");
   const post = () => screen.getByRole("button", { name: MESSAGES.en["compose.post"] });
+  // A video or a sound alone is a post here, and the sentence says so.
+  expect(screen.getByTestId("compose-blocked")).toHaveTextContent(
+    MESSAGES.en["compose.blocked.emptyAny"],
+  );
   await fireEvent.changeText(screen.getByTestId("compose-text"), "Listen.");
   // A text alone asks for nothing.
   expect(post()).toBeEnabled();
