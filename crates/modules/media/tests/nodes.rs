@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::Notify;
 use ws_core::ConnectedNodes;
-use ws_fetch::{CheckedAddress, FetchError, NodeCheckError, NodeObject, Step, Trial};
+use ws_fetch::{
+    CheckedAddress, FetchError, NodeCheckError, NodeObject, Pieces, Step, Trial, Upload,
+};
 use ws_media::{NodeAccess, NodeFuture, Nodes};
 use ws_protocol::http::LeaseResult;
 use ws_protocol::{AccountId, ContentId, ProviderId};
@@ -62,6 +64,10 @@ impl NodeAccess for FakeNode {
         _: ContentId,
         _: u64,
     ) -> NodeFuture<'a, NodeObject> {
+        panic!("no upload goes to a node here")
+    }
+
+    fn upload<'a>(&'a self, _: &'a CheckedAddress, _: String, _: Pieces) -> NodeFuture<'a, Upload> {
         panic!("no upload goes to a node here")
     }
 

@@ -458,6 +458,7 @@ export const mediaProblemCodes = [
   "node_unreachable",
   "node_mismatch",
   "node_refused",
+  "node_full",
   "node_check_failed",
   "node_conflict",
   "nodes_closed",

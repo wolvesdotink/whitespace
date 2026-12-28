@@ -1126,6 +1126,12 @@ export interface AccountApi extends BlocksApi {
    * sends nothing and answers `aborted`.
    */
   publishPost(run: PublishRun): Promise<PublishResult>;
+  /**
+   * Takes a video or a file of sound back that a draft uploaded, for
+   * `organisation` or the account itself. The hub drops one that no post
+   * names some hours later anyway, so nobody hears of a failure.
+   */
+  takeBackRecording(contentId: string, isSound: boolean, organisation: string | null): void;
   /** Gives a pending post up at the hub (`abandonPost`). */
   abandonPost(run: AbandonRun): Promise<Abandoned>;
   /** The content id of a photo's bytes, hex (`contentIdText` of `@whitespace/crypto`). */
@@ -4053,6 +4059,12 @@ export class SessionController {
           fetch: env.fetch,
           clock: this.#clock(env),
           voice,
+        });
+      },
+      takeBackRecording: (contentId, isSound, organisation) => {
+        void hub.delete("/media/scans/{media_type}/{content_id}", {
+          path: { media_type: isSound ? 20 : 16, content_id: contentId },
+          ...askedFor(organisation ?? undefined),
         });
       },
       abandonPost: (run) => env.core.abandonPost({ ...run, client: hub, clock: this.#clock(env) }),

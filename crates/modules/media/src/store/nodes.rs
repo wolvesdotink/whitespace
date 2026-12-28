@@ -343,7 +343,8 @@ async fn release(conn: &mut PgConnection, attempt: &Attempt, counts: bool) -> Re
     Ok(())
 }
 
-/// Ends the upload target of the account `acting` names, if it has one.
+/// Ends the upload target of the account `acting` names, if it has one, and
+/// what the hub keeps for its way there.
 pub(crate) async fn disconnect(acting: &Acting<'_>) -> Result<(), Failure> {
     let mut tx = begin(acting.state.pool()).await?;
     acting.lock(&mut tx).await?;
@@ -352,7 +353,7 @@ pub(crate) async fn disconnect(acting: &Acting<'_>) -> Result<(), Failure> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(())
+    end_uploads(acting.state.pool(), &acting.account, None).await
 }
 
 /// The node `account` uploads to. Locks nothing.
@@ -401,6 +402,31 @@ pub(crate) async fn target(
     )
     .bind(&account.as_bytes()[..])
     .fetch_optional(&mut *conn)
+    .await?;
+    row.map(|(provider, base_url, suspended)| {
+        Ok((text::provider_from_db(&provider)?, base_url, suspended))
+    })
+    .transpose()
+}
+
+/// The node that the lease of `manifest_id` is at, as [`target`] says, for
+/// [`crate::nodes::holder`]. Locks nothing.
+pub(crate) async fn holder(
+    pool: &PgPool,
+    manifest_id: &ContentId,
+    waiting: bool,
+) -> Result<Option<(ProviderId, String, bool)>, Failure> {
+    let row: Option<(Vec<u8>, String, bool)> = sqlx::query_as(
+        "SELECT n.provider_id, n.base_url, n.suspended
+         FROM media.leases l JOIN media.nodes n USING (provider_id)
+         WHERE manifest_id = $1 AND (NOT $2 OR EXISTS (
+             SELECT 1 FROM media.manifest_objects o
+             WHERE o.manifest_id = $1 AND o.role = 1 AND o.media_type IN (16, 20)
+               AND o.derivation IS NULL))",
+    )
+    .bind(&manifest_id.to_bytes()[..])
+    .bind(waiting)
+    .fetch_optional(pool)
     .await?;
     row.map(|(provider, base_url, suspended)| {
         Ok((text::provider_from_db(&provider)?, base_url, suspended))

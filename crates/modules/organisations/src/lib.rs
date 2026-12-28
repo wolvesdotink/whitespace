@@ -128,7 +128,9 @@ pub use routes::{
     OrganisationEntry, OrganisationPage, OrganisationView, SetRoleInput, VoiceKeyApproval,
     VoiceKeyInput, VoiceKeyRevocation, VoiceKeyRevoked, WebsiteCode, WebsiteInput, WordsInput,
 };
-pub use verification::{HubReader, ReadFuture, RecordFuture, WebsiteReader, look_again};
+pub use verification::{
+    HubReader, ReadFuture, RecordFuture, WEBSITE_FETCHES, WebsiteReader, look_again,
+};
 pub use voice::Roles;
 
 /// The organisations module.

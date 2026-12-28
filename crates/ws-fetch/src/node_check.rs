@@ -1,6 +1,6 @@
 //! What the hub asks a node: the check at connect time, which is checks 3
 //! and 4 of "The hub's checks" in `docs/decisions/0005-connect-a-node.md`,
-//! the daily one, an object to scan, and a lease.
+//! the daily one, an object to scan, an object to keep, and a lease.
 
 use std::time::Duration;
 
@@ -8,10 +8,13 @@ use bytes::Bytes;
 use hyper::Method;
 use tokio::time::Instant;
 use ws_protocol::http::{GRANT_HEADER, LeaseBatch, LeaseResult, ProviderDescription};
-use ws_protocol::limits::{MAX_ACKNOWLEDGEMENT_LEN, MAX_EXTENSION_LIST_LEN, MAX_PROTOCOL_VERSIONS};
+use ws_protocol::limits::{
+    MAX_ACKNOWLEDGEMENT_LEN, MAX_EXTENSION_LIST_LEN, MAX_GRANT_LIFETIME_SECS, MAX_PROTOCOL_VERSIONS,
+};
 use ws_protocol::{ContentId, ObjectState, ProviderId};
 
 use crate::address::CheckedAddress;
+use crate::pieces::Pieces;
 use crate::request::{Answer, FetchError, FetchRequest, Fetcher, after, deadline_for_size};
 use crate::trial::{Trial, lease_result};
 
@@ -200,6 +203,54 @@ pub async fn fetch_object(
     }
 }
 
+/// What a node did with an object that the hub sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Upload {
+    /// It holds the object.
+    Stored,
+    /// It takes no more now: the account is over its bytes there, or over
+    /// another limit. The protocol tells no difference.
+    NoMore,
+}
+
+/// Uploads the object that `body` brings to the node at `address`, under
+/// `grant`, the value of the `Whitespace-Grant` header. The node checks the
+/// bytes against the grant. It ends within the time that the size takes at
+/// 1 Mbit/s ([`deadline_for_size`]), and within the hour that a grant is good
+/// for.
+///
+/// # Errors
+///
+/// The [`NodeCheckError`] of what failed.
+pub async fn upload_object(
+    fetcher: &Fetcher,
+    address: &CheckedAddress,
+    grant: String,
+    body: Pieces,
+) -> Result<Upload, NodeCheckError> {
+    let time = deadline_for_size(body.left()).unwrap_or(Duration::MAX);
+    let node = Node {
+        fetcher,
+        address,
+        deadline: after(time.min(Duration::from_secs(MAX_GRANT_LIFETIME_SECS))),
+    };
+    let headers = [
+        (GRANT_HEADER.into(), grant),
+        content_type("application/octet-stream"),
+    ];
+    let request = FetchRequest {
+        headers: &headers,
+        ..node.request("/v1/uploads", MAX_ERROR_BODY)
+    };
+    let answer = fetcher.upload(&request, body).await;
+    let answer = answer.map_err(|error| failed(Some(Step::Upload), error))?;
+    match (answer.status, problem_code(&answer).as_str()) {
+        (204, _) => Ok(Upload::Stored),
+        (429, "rate_limited") => Ok(Upload::NoMore),
+        (_, code) => Err(by_code(code, Step::Upload)),
+    }
+}
+
 /// Delivers the lease `envelope` to the node at `address` within
 /// [`NODE_CHECK_TIME`]. The caller checks an acknowledgement against the
 /// lease.
@@ -298,9 +349,15 @@ fn failed(step: Option<Step>, error: FetchError) -> NodeCheckError {
     use FetchError as E;
     match (step, &error) {
         (_, E::NoSlot) => NodeCheckError::Busy,
-        (_, E::InvalidRequest | E::NoRoots | E::TlsSetup | E::HubAddress | E::NoProcess) => {
-            NodeCheckError::Hub(error.code())
-        }
+        (
+            _,
+            E::InvalidRequest
+            | E::NoRoots
+            | E::TlsSetup
+            | E::HubAddress
+            | E::NoProcess
+            | E::BodyCut,
+        ) => NodeCheckError::Hub(error.code()),
         // The name can lead elsewhere from one step to the next.
         (
             _,
@@ -329,9 +386,14 @@ fn failed(step: Option<Step>, error: FetchError) -> NodeCheckError {
 /// What a refusal of a whole request says: its problem code (binding
 /// section 9), if it has one.
 fn refused(answer: &Answer, step: Step) -> NodeCheckError {
+    by_code(&problem_code(answer), step)
+}
+
+/// The problem code in the body of `answer`, or nothing.
+fn problem_code(answer: &Answer) -> String {
     let problem = serde_json::from_slice::<serde_json::Value>(&answer.body).unwrap_or_default();
     let code = problem.get("code").and_then(serde_json::Value::as_str);
-    by_code(code.unwrap_or_default(), step)
+    code.unwrap_or_default().to_owned()
 }
 
 fn by_code(code: &str, step: Step) -> NodeCheckError {

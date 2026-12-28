@@ -2,6 +2,7 @@
 // is made, its picture, and the files of both. One `RecordingFiles` owns the
 // files of one draft; the draft holds what the screen shows of them.
 
+import type { PendingPost } from "@whitespace/crypto";
 import type { FileBytes, PhotoRefusal, PreparedPhoto } from "../photos/prepare";
 import type {
   PickedRecording,
@@ -11,7 +12,7 @@ import type {
   RecordingRefusal,
   RecordingUse,
 } from "../recordings/prepare";
-import type { ComposedRecording, PhotoKit } from "../session/controller";
+import type { AccountApi, ComposedRecording, PhotoKit } from "../session/controller";
 
 /** The video or the sound of a draft. */
 export type DraftRecording = {
@@ -48,6 +49,22 @@ const NEW = { words: "", rights: false, cover: null } as const;
 /** Whether nothing is left to make of it, so that it can be published. */
 export function recordingReady({ copy }: DraftRecording): boolean {
   return copy.kind === "ready" && !copy.drawing;
+}
+
+/**
+ * As `recording` leaves a draft: takes back what a run for the account or
+ * organisation of `run` uploaded of it.
+ */
+export function takeBack(
+  api: Pick<AccountApi, "takeBackRecording">,
+  { contentId }: RecordingFiles,
+  { copy }: DraftRecording,
+  run: Pick<PendingPost, "uploads" | "organisation"> | null,
+): void {
+  if (contentId === undefined || copy.kind !== "ready") return;
+  // A run lists its files before it sends them. The hub takes back what never came as well.
+  if (run?.uploads[contentId] === undefined) return;
+  api.takeBackRecording(contentId, copy.poster === null, run.organisation);
 }
 
 /** The draft that holds the recording. */

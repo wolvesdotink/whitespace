@@ -24,7 +24,7 @@ import {
   toHex,
   type WhitespaceCrypto,
 } from "../src/index.ts";
-import { type Author, authorOf } from "./author.ts";
+import { type Author, authorOf, soundOf } from "./author.ts";
 import { startHub, stopAllHubs, type TestHub } from "./hub.ts";
 import { png } from "./png.ts";
 
@@ -68,11 +68,17 @@ class Computer {
   #node: ChildProcess | undefined;
   #front: Server | undefined;
 
-  /** Turns it on. */
-  async start(): Promise<void> {
+  /** Turns it on, with room for `most` bytes of each account. */
+  async start(most = 2 ** 30): Promise<void> {
     mkdirSync("/tmp/node", { recursive: true });
     const node = spawn("/built/ws-node", {
-      env: { ...process.env, ...nodeDatabase, WS_NODE_DIR: "/tmp/node", WS_NODE_HUB_BASE: hub.url },
+      env: {
+        ...process.env,
+        ...nodeDatabase,
+        WS_NODE_DIR: "/tmp/node",
+        WS_NODE_HUB_BASE: hub.url,
+        WS_NODE_MAX_ACCOUNT_BYTES: String(most),
+      },
       stdio: ["ignore", "pipe", "inherit"],
     });
     this.#node = node;
@@ -191,6 +197,15 @@ async function publish(by: Person, image: Uint8Array): Promise<string> {
   return result.postId;
 }
 
+/** Publishes a file of sound, which the hub sends on in pieces, and answers its clean copy. */
+async function publishSound(by: Person, name: string): Promise<Uint8Array> {
+  const file = readFileSync(`../../crates/ws-video/tests/fixtures/${name}`);
+  const sound = soundOf(crypto, new Uint8Array(file));
+  const result = await by.publish("Listen.", [], undefined, sound);
+  if (result.kind !== "published") throw new Error(`not published: ${JSON.stringify(result)}`);
+  return sound.bytes;
+}
+
 /** What `reader` sees of the photo of a post: its bytes, `placeholder`, or `gone` with the post. */
 async function read(reader: Person, author: Person, postId: string) {
   const answer = await reader.client.get("/posts/{post_id}", { path: { post_id: postId } });
@@ -251,9 +266,9 @@ async function moderated(reporter: Person, postId: string, image: Uint8Array): P
   if (!decided.ok) throw new Error(decided.error.message);
 }
 
-/** Whether the computer serves the photo to whoever knows its content id. */
-async function held(image: Uint8Array): Promise<boolean> {
-  const url = `${ADDRESS}/v1/objects/${crypto.contentIdText(image)}`;
+/** Whether the computer serves the file to whoever knows its content id. */
+async function held(file: Uint8Array): Promise<boolean> {
+  const url = `${ADDRESS}/v1/objects/${crypto.contentIdText(file)}`;
   return (await fetch(url, { method: "HEAD" })).status === 200;
 }
 
@@ -328,4 +343,14 @@ test("a computer that stops serving a person refuses new photos and keeps the ol
   await told(author, false);
   await publish(author, refused);
   expect(await held(refused)).toBe(true);
+});
+
+test("a sound goes to the computer with its pieces, and a full computer says so", async () => {
+  const author = await person();
+  await connect(author, Promise.resolve());
+  expect(await held(await publishSound(author, "sound.m4a"))).toBe(true);
+
+  await computer.stop();
+  await computer.start(1);
+  await expect(publishSound(author, "loud_quiet.m4a")).rejects.toThrow("node_full");
 });

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use http_body_util::{BodyExt, LengthLimitError, Limited};
 use hyper::body::{Body, Incoming};
 use hyper::client::conn::http1::SendRequest;
 use hyper::header::{self, HeaderValue};
@@ -24,6 +24,7 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 use crate::address::CheckedAddress;
+use crate::pieces::{Outgoing, Pieces};
 use crate::process::{self, Egress};
 use crate::ranges::is_global;
 use crate::slots::Slots;
@@ -40,8 +41,14 @@ pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The response head, after the request body was sent.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The longest pause between two received bytes of the body.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long an upload waits for its answer once the last bytes are on their
+/// way: what still lies between the two takes a minute at the minimum rate, and
+/// the node may write 1 GiB to a slow disk before it answers.
+const STORED_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// The longest pause between two received bytes of the body, and between two
+/// pieces of an upload that the other side takes.
+pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The slowest link a deadline allows for: 1 Mbit/s.
 const MIN_RATE_BITS: u64 = 1_000_000;
@@ -64,6 +71,9 @@ const ALLOWED_HEADERS: [&str; 2] = ["content-type", "whitespace-grant"];
 /// The largest request body: a lease batch is the largest thing the hub
 /// sends a node.
 pub(crate) const MAX_REQUEST_BODY: usize = ws_protocol::limits::MAX_LEASE_BATCH_LEN;
+
+/// The largest body of an upload: 1 GiB, the largest file the hub scans.
+const MAX_UPLOAD: u64 = 1 << 30;
 
 /// Why the fetcher refused or failed a request.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
@@ -120,6 +130,9 @@ pub enum FetchError {
     /// The process of [`Egress::Process`] does not answer.
     #[error("the fetch process does not answer")]
     NoProcess,
+    /// The caller gave fewer or more bytes than it said an upload has.
+    #[error("the upload is not as long as its caller said")]
+    BodyCut,
 }
 
 impl FetchError {
@@ -143,6 +156,7 @@ impl FetchError {
             Self::TooManyAddresses => "too_many_addresses",
             Self::HubAddress => "hub_address",
             Self::NoProcess => "no_process",
+            Self::BodyCut => "body_cut",
         }
     }
 }
@@ -226,19 +240,27 @@ pub struct FetchRequest<'a> {
 
 impl FetchRequest<'_> {
     /// The HTTP request, if this asks only for what the hub sends a node.
-    fn build(&self) -> Result<Request<Full<Bytes>>, FetchError> {
+    fn build(&self) -> Result<Request<Pieces>, FetchError> {
         let method_ok = match self.method {
             Method::GET => self.body.is_empty(),
             Method::POST => self.body.len() <= MAX_REQUEST_BODY,
             _ => false,
         };
+        if !method_ok {
+            return Err(FetchError::InvalidRequest);
+        }
+        self.build_with(Pieces::whole(self.body.clone())?)
+    }
+
+    /// The same with `body`, whatever its size and the method.
+    fn build_with(&self, body: Pieces) -> Result<Request<Pieces>, FetchError> {
         let path_ok = !self.path.is_empty() && ws_protocol::check_path(self.path.as_bytes());
         let headers_ok = self.headers.iter().all(|(name, _)| {
             ALLOWED_HEADERS
                 .iter()
                 .any(|allowed| name.eq_ignore_ascii_case(allowed))
         });
-        if !(method_ok && path_ok && headers_ok) {
+        if !(path_ok && headers_ok) {
             return Err(FetchError::InvalidRequest);
         }
         let mut builder = Request::builder()
@@ -251,9 +273,7 @@ impl FetchRequest<'_> {
             builder = builder.header(name, value);
         }
         // The builder refuses a value with a line break.
-        builder
-            .body(Full::new(self.body.clone()))
-            .map_err(|_| FetchError::InvalidRequest)
+        builder.body(body).map_err(|_| FetchError::InvalidRequest)
     }
 }
 
@@ -283,7 +303,7 @@ fn build_push(
     address: &CheckedAddress,
     target: &str,
     headers: &[(&str, &str)],
-) -> Result<Request<Full<Bytes>>, FetchError> {
+) -> Result<Request<Pieces>, FetchError> {
     if !target.starts_with('/') {
         return Err(FetchError::InvalidRequest);
     }
@@ -298,9 +318,12 @@ fn build_push(
         builder = builder.header(*name, *value);
     }
     builder
-        .body(Full::new(Bytes::new()))
+        .body(Pieces::whole(Bytes::new())?)
         .map_err(|_| FetchError::InvalidRequest)
 }
+
+/// What hyper asks of the error of a body.
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// A connection as the fetcher uses it.
 pub(crate) trait Connection: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -391,6 +414,25 @@ impl Fetcher {
             .await
     }
 
+    /// Sends `body` to the node in a `POST` as it comes, so that no more than
+    /// a few pieces of it are in memory at once, and reads the answer. Of `req`
+    /// everything but the method and the body counts. A node that takes nothing
+    /// for 30 seconds is given up. One that answers before it took everything
+    /// ends the upload.
+    ///
+    /// # Errors
+    ///
+    /// As [`fetch`](Self::fetch), and [`FetchError::BodyCut`].
+    pub async fn upload(&self, req: &FetchRequest<'_>, body: Pieces) -> Result<Answer, FetchError> {
+        if body.left() > MAX_UPLOAD {
+            return Err(FetchError::InvalidRequest);
+        }
+        let mut request = req.build_with(body)?;
+        *request.method_mut() = Method::POST;
+        self.send(req.address, request, req.max_body, req.total_deadline)
+            .await
+    }
+
     /// Sends a `POST` without a body to `target` at the push service
     /// `address`, under the same rules, and reads the answer. `target` is
     /// the path and query of the endpoint as the service gave it: RFC 8030
@@ -439,7 +481,7 @@ impl Fetcher {
     async fn send(
         &self,
         address: &CheckedAddress,
-        request: Request<Full<Bytes>>,
+        request: Request<Pieces>,
         max_body: usize,
         deadline: Instant,
     ) -> Result<Answer, FetchError> {
@@ -471,12 +513,12 @@ impl Direct {
     pub(crate) async fn send(
         &self,
         address: &CheckedAddress,
-        request: Request<Full<Bytes>>,
+        request: Request<Pieces>,
         max_body: usize,
         deadline: Instant,
     ) -> Result<Answer, FetchError> {
         let stream = self.connect(address.name(), deadline).await?;
-        send_over(stream, request, max_body, deadline).await
+        send_pieces(stream, request, max_body, deadline).await
     }
 
     pub(crate) async fn has_txt(
@@ -560,13 +602,55 @@ pub(crate) async fn handshake(
         .map_err(|_| FetchError::Tls)
 }
 
-/// Sends `request` over a connected stream and reads the answer.
-pub(crate) async fn send_over(
+/// Sends `request` over a connected stream, its body as the pieces come, and
+/// reads the answer, which may come before the body has ended.
+async fn send_pieces(
     stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
-    request: Request<Full<Bytes>>,
+    request: Request<Pieces>,
     max_body: usize,
     deadline: Instant,
 ) -> Result<Answer, FetchError> {
+    let (head, mut pieces) = request.into_parts();
+    let (body, to_node) = Outgoing::new(pieces.left());
+    let request = Request::from_parts(head, body);
+    let mut answer = std::pin::pin!(send_over(stream, request, max_body, deadline));
+    let hand_over = async move {
+        while let Some(piece) = pieces.next().await? {
+            let taken = to_node.send(piece);
+            match within(
+                taken,
+                after(IDLE_TIMEOUT),
+                deadline,
+                FetchError::IdleTimeout,
+            )
+            .await?
+            {
+                Ok(()) => {}
+                // The connection ended, and the answer says how.
+                Err(_) => return Ok(()),
+            }
+        }
+        Ok(())
+    };
+    tokio::select! {
+        biased;
+        answer = &mut answer => return answer,
+        handed = hand_over => handed?,
+    }
+    let end = after(STORED_TIMEOUT);
+    within(answer, end, deadline, FetchError::HeadTimeout).await?
+}
+
+/// Sends `request` over a connected stream and reads the answer.
+pub(crate) async fn send_over<B>(
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    request: Request<B>,
+    max_body: usize,
+    deadline: Instant,
+) -> Result<Answer, FetchError>
+where
+    B: Body<Data = Bytes, Error: Into<BoxError>> + Send + 'static,
+{
     let (mut sender, _driver) = open_http1(stream).await?;
     let size = request.body().size_hint().lower();
     let sent = sender.send_request(request);
@@ -575,9 +659,12 @@ pub(crate) async fn send_over(
 
 /// HTTP/1.1 over a connected stream. The connection ends with the second
 /// value.
-pub(crate) async fn open_http1(
+pub(crate) async fn open_http1<B>(
     stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
-) -> Result<(SendRequest<Full<Bytes>>, AbortOnDrop), FetchError> {
+) -> Result<(SendRequest<B>, AbortOnDrop), FetchError>
+where
+    B: Body<Data = Bytes, Error: Into<BoxError>> + Send + 'static,
+{
     let (sender, connection) = hyper::client::conn::http1::Builder::new()
         .max_buf_size(MAX_RESPONSE_HEAD)
         .max_headers(MAX_RESPONSE_HEADERS)

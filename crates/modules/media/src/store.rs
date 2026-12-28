@@ -660,6 +660,9 @@ pub fn grant_lifetime(size: u64) -> u64 {
 /// would pass one. The check here only spares an app an upload that
 /// cannot succeed. A `node` has limits of its own, which nothing asks it for.
 ///
+/// A video or a file of sound for a `node` goes to the hosted provider first,
+/// where the hub checks it as anybody's, so its grant is for that one.
+///
 /// Issuance has a limit of its own, apart from upload admission: an
 /// account holds at most [`MAX_OPEN_GRANTS`] grants that have not expired,
 /// counted under a lock of the account, so issuing grants never grows the
@@ -694,18 +697,16 @@ pub(crate) async fn grant(
     // grant issued while the content id is being delisted is harmless: the
     // provider refuses an upload of a content id on its delist list.
     derivation::refuse_delisted(pool, &[request.object]).await?;
-    let provider = match node {
+    if let Some(node) = node {
+        node.address()?;
+        publish::refuse_videos(acting.state, std::iter::once(media_type))?;
+    }
+    let provider = match node.filter(|_| !VIDEO_TYPES.contains(&media_type)) {
         None => {
             check_room(hosted, account, request.object, request.size).await?;
             hosted.provider_id()
         }
-        Some(node) => {
-            node.address()?;
-            if VIDEO_TYPES.contains(&media_type) {
-                return Err(publish::photos_only());
-            }
-            node.provider
-        }
+        Some(node) => node.provider,
     };
 
     let mut tx = begin(pool).await?;
@@ -1479,7 +1480,8 @@ enum Scanned {
 /// is not scanned here: [`Hub::check_videos`] looks up its verdict.
 ///
 /// A `node` is not asked for the sizes first: only its bytes show whether it
-/// tells the truth.
+/// tells the truth. A video or a file of sound for it is at the hosted
+/// provider, or in a manifest that the account published earlier.
 async fn scan_objects(
     hub: &Hub<'_>,
     node: Option<&Node>,
@@ -1503,18 +1505,15 @@ async fn scan_objects(
     // Whether the provider serves each object at its size, without its
     // bytes, before any verdict is looked up.
     let mut unserved = Unserved::default();
-    let asked = if node.is_none() {
-        manifest.objects()
-    } else {
-        &[]
-    };
-    for entry in asked {
+    let objects = manifest.objects().iter();
+    for entry in objects.filter(|entry| node.is_none() || is_video(entry)) {
         let size = if VIDEO_TYPES.contains(&entry.media_type()) {
             hosted.storage.held_size(account, entry.id())
         } else {
             hosted.storage.object_size(entry.id())
         };
         match size.await.map_err(storage)? {
+            None if node.is_some() && publish::is_published(pool, &account, entry).await? => {}
             None => unserved.absent.push(entry.id()),
             Some(served) if served != entry.size() => unserved.size.push(entry.id()),
             Some(_) => {}
@@ -2366,31 +2365,151 @@ pub(crate) async fn end_holds(pool: &PgPool, manifest_id: &ContentId) -> Result<
     }
     for (owner, object) in &objects {
         let account = text::account_from_db(owner)?;
-        let mut tx = begin(pool).await?;
-        sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
-            .bind(HOLD_LOCK_CLASS)
-            .bind(account_lock_key(&account))
-            .execute(&mut *tx)
-            .await?;
-        let (renewed, until): (bool, Option<i64>) = sqlx::query_as(
+        end_hold(pool, account, text::content_id_from_db(object)?).await?;
+    }
+    Ok(())
+}
+
+/// Whether a manifest of `account` under renewal at the hosted provider names
+/// one of `objects`, and until when any manifest of it there keeps one. Takes
+/// the lock of the account's holds first, for the rest of the transaction.
+async fn leased_here(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    objects: &[ContentId],
+) -> Result<(bool, Option<UnixTime>), Failure> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(HOLD_LOCK_CLASS)
+        .bind(account_lock_key(account))
+        .execute(&mut *conn)
+        .await?;
+    let (renewed, until): (bool, Option<i64>) = sqlx::query_as(
             "SELECT coalesce(bool_or(l.renew), false), max(l.retain_until)
              FROM media.manifest_objects o
              JOIN media.manifests m USING (manifest_id) JOIN media.leases l USING (manifest_id)
-             WHERE o.content_id = $1 AND m.account = $2 AND m.envelope IS NOT NULL AND NOT l.kept
+             WHERE o.content_id = ANY($1) AND m.account = $2 AND m.envelope IS NOT NULL AND NOT l.kept
                AND NOT EXISTS (SELECT 1 FROM media.delist_feeds f WHERE f.provider_id = l.provider_id)",
         )
-        .bind(object)
-        .bind(owner)
-        .fetch_one(&mut *tx)
+        .bind(derivation::db_ids(objects))
+        .bind(&account.as_bytes()[..])
+        .fetch_one(conn)
         .await?;
-        if !renewed {
-            let until = until.map(time).transpose()?;
-            let object = text::content_id_from_db(object)?;
-            ws_storage::limit_hold(&mut tx, account, object, until)
-                .await
-                .map_err(provider)?;
-        }
-        tx.commit().await?;
+    Ok((renewed, until.map(time).transpose()?))
+}
+
+/// Ends the hold of `account` on `object` at the hosted provider, as
+/// [`end_holds`] says.
+async fn end_hold(pool: &PgPool, account: AccountId, object: ContentId) -> Result<(), Failure> {
+    let mut tx = begin(pool).await?;
+    let (renewed, until) = leased_here(&mut tx, &account, &[object]).await?;
+    if !renewed {
+        ws_storage::limit_hold(&mut tx, account, object, until)
+            .await
+            .map_err(provider)?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// How long the hosted provider keeps what the hub made of an upload for a
+/// node, unless a post at the hosted provider needs it.
+#[derive(Clone, Copy)]
+pub(crate) enum Made {
+    /// No longer than the upload.
+    Late,
+    /// No longer: it is at the node, or nobody will send it any more.
+    Over,
+}
+
+/// Ends the hold of `account` on `object`, which the hub made of `source`, as
+/// `made` says. A manifest at the hosted provider that is renewed and names
+/// either keeps it, also what a player still reads after a new derivation.
+pub(crate) async fn end_made(
+    pool: &PgPool,
+    account: AccountId,
+    source: ContentId,
+    object: ContentId,
+    made: Made,
+) -> Result<(), Failure> {
+    if !ws_storage::has_state(pool).await.map_err(provider)? {
+        return Ok(());
+    }
+    let mut tx = begin(pool).await?;
+    let (renewed, leased) = leased_here(&mut tx, &account, &[source, object]).await?;
+    if !renewed {
+        let upload = match made {
+            Made::Late => ws_storage::hold_end(&mut tx, account, source).await,
+            Made::Over => Ok(None),
+        };
+        let until = leased.max(upload.map_err(provider)?);
+        ws_storage::limit_hold(&mut tx, account, object, until)
+            .await
+            .map_err(provider)?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Ends the holds of `account` on all that the hub made of `source` for a node.
+pub(crate) async fn end_all_made(
+    pool: &PgPool,
+    account: AccountId,
+    source: ContentId,
+) -> Result<(), Failure> {
+    let made: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT content_id FROM media.derived_objects WHERE source = $1")
+            .bind(&source.to_bytes()[..])
+            .fetch_all(pool)
+            .await?;
+    for object in &made {
+        let object = text::content_id_from_db(object)?;
+        end_made(pool, account, source, object, Made::Over).await?;
+    }
+    Ok(())
+}
+
+/// Ends the holds of `account` on the videos and files of sound it uploaded,
+/// or on `only` this one, and on what the hub made of them, and gives up their
+/// scans. What a manifest of the account under renewal at the hosted provider
+/// names stays, as in [`end_holds`]. For a person who gives up a post or their
+/// node: the hub keeps such an upload for the node alone.
+///
+/// A scan under way can store one more piece before it notices. That goes with
+/// its upload hold.
+pub(crate) async fn end_uploads(
+    pool: &PgPool,
+    account: &AccountId,
+    only: Option<&ContentId>,
+) -> Result<(), Failure> {
+    let owner = &account.as_bytes()[..];
+    let only = only.map(|id| id.to_bytes().to_vec());
+    sqlx::query(
+        "DELETE FROM media.video_scans
+         WHERE account = $1 AND ($2::bytea IS NULL OR content_id = $2)",
+    )
+    .bind(owner)
+    .bind(&only)
+    .execute(pool)
+    .await?;
+    if !ws_storage::has_state(pool).await.map_err(provider)? {
+        return Ok(());
+    }
+    let held = ws_storage::held_by(pool, *account).await;
+    let (held, types): (Vec<_>, Vec<_>) = held.map_err(provider)?.into_iter().unzip();
+    let recordings: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT id FROM UNNEST($1::bytea[], $2::integer[]) AS held (id, media_type)
+         WHERE EXISTS (SELECT 1 FROM media.derived_objects d
+                       WHERE d.content_id = id AND ($3::bytea IS NULL OR d.source = $3))
+            OR ($3 IS NULL OR id = $3) AND media_type = ANY($4)",
+    )
+    .bind(derivation::db_ids(&held))
+    .bind(types)
+    .bind(&only)
+    .bind(VIDEO_TYPES.map(|kind| i32::from(kind.code())))
+    .fetch_all(pool)
+    .await?;
+    for object in &recordings {
+        end_hold(pool, *account, text::content_id_from_db(object)?).await?;
     }
     Ok(())
 }

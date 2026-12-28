@@ -25,7 +25,7 @@ import type { AccountApi, CommentsFrom, ComposedPhoto } from "../session/control
 import { mayHaveArrived, type PageKind, type Problem, problemOf } from "../session/problems";
 import type { Topic } from "../topics/topics";
 import { KeptWords, type PageIds } from "./keptWords";
-import { type DraftRecording, RecordingFiles, recordingReady } from "./recording";
+import { type DraftRecording, RecordingFiles, recordingReady, takeBack } from "./recording";
 
 /**
  * The most photos a post holds: the posts protocol allows 32 blocks
@@ -619,8 +619,17 @@ export class DraftStore {
     this.#recording.removeCover();
   }
 
+  /** The organisation it is by, or `null` for the person. The terms say so for a part. */
+  get organisation(): string | null {
+    return this.#part?.organisation ?? this.#draft.voice?.id ?? null;
+  }
+
   removeRecording(): void {
+    const { recording } = this.#draft;
     if (!this.#open()) return;
+    if (recording !== null) {
+      takeBack(this.#api, this.#recording, recording, this.#pending.value);
+    }
     this.#recording.drop();
     this.#edit({ recording: null });
   }
@@ -766,7 +775,7 @@ export class DraftStore {
       case "open":
       case "published": {
         if (!this.#open()) return false;
-        const { photos, recording, pages, unread, voice, unreadVoice } = this.#draft;
+        const { photos, recording, pages, unread, unreadVoice } = this.#draft;
         if (unreadVoice !== null) return false;
         if (unread.organisation !== null || unread.project !== null) return false;
         if (photos.some((photo) => photo.copy.kind === "making")) return false;
@@ -784,7 +793,7 @@ export class DraftStore {
             places: placesOfNew(pages),
             commentsFrom,
             topic,
-            organisation: this.#part?.organisation ?? voice?.id ?? null,
+            organisation: this.organisation,
             part: this.#part,
             partnership: partnership?.id ?? null,
           },

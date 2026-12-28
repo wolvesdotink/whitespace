@@ -10,6 +10,7 @@ import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { AdvertisingChoice } from "../compose/AdvertisingChoice";
 import { recordingUpload, refusalText, WaitingStatus } from "../compose/ComposeScreen";
+import { ComputerNotice } from "../compose/ComputerNotice";
 import { LanguageChoice } from "../compose/LanguageChoice";
 import { RecordingDraft } from "../compose/RecordingDraft";
 import { altRoomOf, deviceLanguages, roomOf, wordsRoomOf } from "../compose/rules";
@@ -397,20 +398,23 @@ export function StoryWriter({
           </>
         )}
         {draft.kind === "video" ? (
-          <RecordingDraft
-            recording={draft.recording}
-            editable={!sending}
-            store={images}
-            refused={textProblem && intl.formatMessage(messageOf(textProblem))}
-            {...(words !== null && {
-              over: <PictureWords words={words} testID="story-preview-words" />,
-            })}
-            onWords={(words) => storyDraft.setAltText(words)}
-            onRights={(rights) => storyDraft.setRights(rights)}
-            onMoment={(seconds) => void storyDraft.choosePicture(seconds)}
-            onRemove={() => storyDraft.removeMedia()}
-            cardRef={card}
-          />
+          <>
+            <RecordingDraft
+              recording={draft.recording}
+              editable={!sending}
+              store={images}
+              refused={textProblem && intl.formatMessage(messageOf(textProblem))}
+              {...(words !== null && {
+                over: <PictureWords words={words} testID="story-preview-words" />,
+              })}
+              onWords={(words) => storyDraft.setAltText(words)}
+              onRights={(rights) => storyDraft.setRights(rights)}
+              onMoment={(seconds) => void storyDraft.choosePicture(seconds)}
+              onRemove={() => storyDraft.removeMedia()}
+              cardRef={card}
+            />
+            <ComputerNotice api={api} organisation={draft.voice?.id ?? null} />
+          </>
         ) : (
           <TextField
             key={draft.kind}

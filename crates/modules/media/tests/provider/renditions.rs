@@ -18,12 +18,12 @@ const POSTED: [&str; 4] = ["posted", "large", "middle", "small"];
 /// Long enough for every lease and hold to end.
 const LATER: u64 = TERM + UPLOAD_HOLD_SECS;
 
-fn video(name: &str) -> Vec<u8> {
+pub(super) fn video(name: &str) -> Vec<u8> {
     clean_copy(&format!("../../../modules/media/tests/fixtures/{name}.mp4"))
 }
 
 /// What the service should make of the video `name`.
-fn smaller(name: &str) -> Vec<Vec<u8>> {
+pub(super) fn smaller(name: &str) -> Vec<Vec<u8>> {
     let rest = POSTED.iter().skip_while(|other| **other != name).skip(1);
     rest.map(|name| video(name)).collect()
 }
@@ -46,10 +46,11 @@ fn disguised(file: &[u8], other: &[u8]) -> Vec<u8> {
     file
 }
 
-struct Service {
+pub(super) struct Service {
     listener: TcpListener,
+    pub(super) servers: Transcoders,
     /// The app of the world that knows this service.
-    state: AppState,
+    pub(super) state: AppState,
 }
 
 /// A task of the hub that has a video converted. It answers whether a server
@@ -57,12 +58,16 @@ struct Service {
 type Worked = JoinHandle<bool>;
 
 impl Service {
-    async fn new(world: &World) -> Self {
+    pub(super) async fn new(world: &World) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let servers = Transcoders::new([address.as_str()]).unwrap();
-        let state = world.site.state.clone().with_extension(servers);
-        Self { listener, state }
+        let state = world.site.state.clone().with_extension(servers.clone());
+        Self {
+            listener,
+            servers,
+            state,
+        }
     }
 
     /// Starts the next job, which the service hears of and has not taken.
@@ -91,7 +96,7 @@ impl Service {
     }
 
     /// Does the whole next job.
-    async fn convert(&self, files: &[Vec<u8>]) {
+    pub(super) async fn convert(&self, files: &[Vec<u8>]) {
         let (worked, .., connection) = self.take().await;
         answer(connection, files).await;
         assert!(worked.await.unwrap());
@@ -109,7 +114,7 @@ async fn answer(mut connection: TcpStream, files: &[Vec<u8>]) {
 }
 
 /// A world with its service, and an account.
-async fn start(pool: PgPool, max_stored_bytes: u64) -> (World, Service, Creator) {
+pub(super) async fn start(pool: PgPool, max_stored_bytes: u64) -> (World, Service, Creator) {
     let limits = Limits {
         max_stored_bytes,
         ..WORLD_LIMITS
@@ -120,11 +125,11 @@ async fn start(pool: PgPool, max_stored_bytes: u64) -> (World, Service, Creator)
     (world, service, quill)
 }
 
-const ROOM: u64 = WORLD_LIMITS.max_stored_bytes;
+pub(super) const ROOM: u64 = WORLD_LIMITS.max_stored_bytes;
 
 impl World {
     /// Registers a manifest of `bytes` at the time `at`, and a post names it.
-    async fn post(&self, creator: &Creator, bytes: &[u8], at: u64) -> Vec<u8> {
+    pub(super) async fn post(&self, creator: &Creator, bytes: &[u8], at: u64) -> Vec<u8> {
         self.upload(creator, bytes).await;
         let envelope = creator.manifest_with(&[original(bytes, MediaType::Mp4)], at, None);
         let id = ContentId::of(&envelope);
@@ -145,7 +150,7 @@ impl World {
     }
 
     /// The sizes a player can choose from in the derivation of `envelope`.
-    async fn sizes(&self, creator: &Creator, envelope: &[u8]) -> Vec<String> {
+    pub(super) async fn sizes(&self, creator: &Creator, envelope: &[u8]) -> Vec<String> {
         let objects = self.derived(creator, envelope).await;
         let start = bytes_of(&self.provider, objects.last().unwrap().id()).await;
         let start = String::from_utf8(start).unwrap();
@@ -156,7 +161,7 @@ impl World {
     }
 
     /// The state of each job, and how many tries it had.
-    async fn jobs(&self) -> Vec<(String, i32)> {
+    pub(super) async fn jobs(&self) -> Vec<(String, i32)> {
         let jobs = "SELECT state, tries FROM media.renditions ORDER BY state";
         sqlx::query_as(jobs).fetch_all(&self.pool).await.unwrap()
     }

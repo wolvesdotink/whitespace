@@ -30,7 +30,7 @@ import {
   speaking,
 } from "./draft";
 import { KeptWords } from "./keptWords";
-import { type DraftRecording, RecordingFiles, recordingReady } from "./recording";
+import { type DraftRecording, RecordingFiles, recordingReady, takeBack } from "./recording";
 import { type Keeping, StoryArchive } from "./storyArchive";
 
 /** Nothing runs. `problem` is why the last send ended without the hub's yes, until the story changes. */
@@ -488,6 +488,11 @@ export class StoryDraftStore {
   removeMedia(): void {
     const draft = this.#draft;
     if (!this.#open() || draft.kind === "text") return;
+    if (draft.kind === "video" && draft.resumable !== null) {
+      const { uploads } = draft.resumable;
+      const run = { uploads, organisation: this.#organisationOf(draft) };
+      takeBack(this.#api, this.#recording, draft.recording, run);
+    }
     this.#release(draft);
     this.#edit(withoutMedia(draft));
   }

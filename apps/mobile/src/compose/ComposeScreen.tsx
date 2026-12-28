@@ -40,6 +40,7 @@ import {
 import { TopicChoice } from "../topics/TopicChoice";
 import { TOPIC_NAMES } from "../topics/topics";
 import { AdvertisingChoice } from "./AdvertisingChoice";
+import { ComputerNotice } from "./ComputerNotice";
 import { LanguageChoice } from "./LanguageChoice";
 import { PhotoDraft } from "./PhotoDraft";
 import { RecordingDraft, recordingRefusalText, wordsProblem } from "./RecordingDraft";
@@ -918,6 +919,7 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
             cardRef={focusRef("recording:card")}
           />
         )}
+        {recording !== null && <ComputerNotice api={api} organisation={draft.organisation} />}
         {photos.map((photo, index) => {
           const photoProblem =
             problem?.at === "alt" && problem.photo === photo.key ? problem : null;

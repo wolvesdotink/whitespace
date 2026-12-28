@@ -4,7 +4,7 @@
 
 import { png } from "@whitespace/crypto/test-png";
 import { MESSAGES } from "@whitespace/i18n";
-import { act, fireEvent, screen } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { ComposeScreen } from "../compose/ComposeScreen";
 import { placeOf } from "../compose/refusals";
 import type {
@@ -21,9 +21,11 @@ import { MAX_PHOTOS, unfinished } from "../state/draft";
 import type { StoryDraftStore } from "../state/storyDraft";
 import { StoryWriter } from "../stories/StoryWriter";
 import { flush } from "../testing/manualClock";
-import { memoryApi, OWN } from "../testing/memoryApi";
+import { memoryApi, OWN, OWN_NODE } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { renderScreens } from "../testing/screens";
+
+jest.mock("../node/open", () => ({ OWN_COMPUTER_OPEN: true }));
 
 const PICKED = { name: "walk.mp4", blob: new Blob(["walk"]) };
 
@@ -115,6 +117,82 @@ it("leaves no file behind once the recording is out of the draft, also in the mi
   endStores(api);
   expect(held()).toEqual([]);
 });
+
+it("takes a video that it uploaded back from Whitespace as the person removes it", async () => {
+  const { draft, storyDraft, memory, finish } = setup();
+  const back = () => memory.requests.filter((request) => request.startsWith("DELETE"));
+  const waits = { kind: "retry", reason: "scan_pending", after: 5 } as const;
+  // One that never left the device.
+  void draft.addRecording(PICKED);
+  await finish();
+  draft.removeRecording();
+  expect(back()).toEqual([]);
+
+  void draft.addRecording(PICKED);
+  await finish();
+  draft.setWords("A walk.");
+  draft.setRights(true);
+  memory.publishSteps(waits);
+  void draft.publish("en");
+  await waitFor(() =>
+    expect(draft.getSnapshot().publishing).toMatchObject({ checking: true, progress: null }),
+  );
+  draft.stop();
+  draft.removeRecording();
+  expect(back()).toEqual(["DELETE /media/scans/16/copy"]);
+
+  void storyDraft.addVideo(PICKED);
+  await finish();
+  storyDraft.setAltText("A walk.");
+  storyDraft.setRights(true);
+  memory.imageStorySteps({ ...waits, signed: false });
+  void storyDraft.publish("en", { set: jest.fn() });
+  await flush();
+  storyDraft.stop();
+  storyDraft.removeMedia();
+  expect(back()).toEqual(["DELETE /media/scans/16/copy", "DELETE /media/scans/16/copy"]);
+});
+
+const NORTH = { id: "a".repeat(32), name: "North", language: null };
+it.each([
+  [
+    "the connected computer",
+    null,
+    { ok: true, value: OWN_NODE },
+    /^This file goes to the connected/,
+  ],
+  ["no computer", null, { ok: true, value: null }, null],
+  [
+    "a computer that an editor cannot read",
+    NORTH,
+    { ok: false, problem: { kind: "unexpected" } },
+    /^If the organisation has connected a computer/,
+  ],
+] as const)(
+  "says before a file is sent that it waits at Whitespace first: %s",
+  async (_, voice, answer, said) => {
+    const { api, draft, storyDraft, memory, finish } = setup(true);
+    for (const [store, show] of [
+      [draft, () => <ComposeScreen api={api} />],
+      [storyDraft, () => <StoryWriter api={api} />],
+    ] as const) {
+      memory.queue("readNode", answer);
+      if (voice !== null) store.setVoice(voice);
+      await renderScreens(api, { index: show }, "/");
+      expect(screen.queryByTestId("compose-recording-computer")).toBeNull();
+      await act(async () => {
+        void ("addVideo" in store ? store.addVideo(PICKED) : store.addRecording(PICKED));
+        await finish();
+      });
+      const notice = screen.queryByTestId("compose-recording-computer");
+      if (said === null) expect(notice).toBeNull();
+      else expect(notice).toHaveTextContent(said);
+    }
+    expect(memory.requests).toContain(
+      `GET /media/nodes${voice === null ? "" : `?organisation=${NORTH.id}`}`,
+    );
+  },
+);
 
 it("keeps the text and names the file and the reason when the copy is refused", async () => {
   const { draft, refuse } = setup();

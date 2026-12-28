@@ -4,7 +4,7 @@ Status: proposed, 2026-12-22. Applies to `crates/modules/media`, `bins/ws-node`,
 
 ## Decision
 
-A person connects one `ws-node` to their account. The node's operator runs a command that names the account and the hub and prints a signed connection statement. The person pastes it into the app, which sends it to the hub. The hub verifies the statement and the address, runs one upload check, and records the connection. Version 1 allows one node per account, photos only, and direct loading only after the viewer agreed. Where the operator turns the relay on, photos come through Whitespace without a question (see "The relay"). The media module owns the connection record, the directory module reads connected nodes through a `ws-core` trait to sign their provider entries, and no module depends on another.
+A person connects one `ws-node` to their account. The node's operator runs a command that names the account and the hub and prints a signed connection statement. The person pastes it into the app, which sends it to the hub. The hub verifies the statement and the address, runs one upload check, and records the connection. Version 1 allows one node per account, and direct loading only after the viewer agreed. Where the operator turns the relay on, photos come through Whitespace without a question (see "The relay"). The media module owns the connection record, the directory module reads connected nodes through a `ws-core` trait to sign their provider entries, and no module depends on another.
 
 **The provider record.** One per provider id: the node's verifying key, its base URL, the last accepted `issued_at`, and whether the node is suspended (see "Abuse and limits"). It holds no account id. It lives while an account has this provider as its upload target, or a live manifest names it, or the last accepted `issued_at` is younger than the replay window (3600 plus 300 seconds). Every step that relies on the record (a connect, a registration that names the node, the drop itself) takes the record's row lock first, so a record is never dropped under a manifest that is being registered. The provider's delist list is not part of the record and stays for good: a node that connects again later asks with its saved cursor, which must still exist (HTTP binding section 7.1).
 
@@ -54,7 +54,7 @@ These hold for every request the hub makes to a node's address, at connect time 
 2. **Resolve once, check, connect to a checked address.** The hub refuses unless every answer is global, and verifies the TLS certificate for the name. It refuses every range the IANA special-purpose registries mark as not globally reachable, as well as multicast, 6to4, NAT64 and the forms that embed an IPv4 address. For IPv6 only `2000::/3` can be global, so an unassigned address is refused too. The table in `crates/ws-fetch/src/lib.rs` was checked against both registries on 2026-12-22.
 3. **No redirects.**
 4. **`Accept-Encoding: identity`.** A compressed answer is refused.
-5. **Times and sizes.** 10 seconds to connect; 10 for the response head, after the time the request body takes at 1 Mbit/s (70 for the largest lease batch, 8,659,044 bytes); 30 without a byte; and a total deadline from the expected size at 1 Mbit/s: 557 seconds for a 64 MiB original. Each kind of answer has a cap: 8277 bytes for the provider description, 173,220 for a lease batch answer, 4 KiB for an error body, and for an object the size its manifest entry signs, at most the scanner's 64 MiB.
+5. **Times and sizes.** 10 seconds to connect; 10 for the response head, after the time the request body takes at 1 Mbit/s (70 for the largest lease batch, 8,659,044 bytes); 30 without a byte; and a total deadline from the expected size at 1 Mbit/s: 557 seconds for a 64 MiB original. An upload of the hub to a node has the hour of its grant at most, and ends after 30 seconds in which the node takes nothing, or three minutes after the last bytes without an answer. Each kind of answer has a cap: 8277 bytes for the provider description, 173,220 for a lease batch answer, 4 KiB for an error body, and for an object the size its manifest entry signs, at most the scanner's 64 MiB.
 6. **Bounded slots**, in total and per node, apart from the two scan slots (`SCAN_SLOTS`). A task fetches first and takes a scan slot only with the whole object in hand, so a slow node never holds one. The objects in memory, fetched or waiting for a scan slot, take 512 MiB at most: a fetch waits for room before it starts. Rejected: the fetch slots times 64 MiB, which reserves for a photo of 3 MiB what the largest takes. Slow nodes cannot hold up hosted storage. One registration runs per account at a time and fetches one object after the other, so an account holds one slot and the room of one object. Accounts that work together can still hold everything for up to 557 seconds each, which delays publication for people with a node: eight with an object of 64 MiB each on slow nodes hold all the room, long before the slots are gone.
 
 **Where it runs.** The hub shares a private network with the database, and Hetzner's firewalls do not filter that network (`infra/firewalls.tf`). The hub itself must reach the database, so the fetches run outside it: `ws-fetch`, a process for each fetch under a user of its own, which the server's firewall keeps off the private network, the metadata address and the server itself, except its public port 443. Rule 2 is the first barrier and this the second. It holds where `deploy/setup.sh` set the server up; a hub run in another way fetches itself, with rule 2 alone, unless `WS_FETCH_SOCKET` names such a process.
@@ -65,7 +65,7 @@ These hold for every request the hub makes to a node's address, at connect time 
 
 ## Publishing with a node
 
-One photo post, bytes on the person's node:
+One photo post, bytes on the person's node. A video or a file of sound takes the way of "Videos and sound" below:
 
 1. **Grant.** `POST /media/grants` names the account's upload target and answers with its address from the provider record.
 2. **Upload.** The app uploads to the node with the grant.
@@ -91,6 +91,17 @@ A node can lie in every answer it gives. It can say it stores what it dropped, a
 | `media/src/hosted.rs`, `fn fetch_object`, and the size question before it | Done: through `ws-fetch`, which has `GET` and `POST` only |
 | `media/src/store.rs`, lease delivery and renewal | Done: over HTTP, in the two steps above |
 | `media/src/store.rs`, erase and export | Include the upload target and the attempt counters, which step 9 did. Erase ends the previews; the export leaves them out, as it does every copy the hub makes of an original |
+
+## Videos and sound
+
+Only the hub can check a video, and only it cuts one into the pieces that a player streams (decision 0004). So the bytes pass through it:
+
+1. **Upload.** The grant names hosted storage for the upload and the node as the place for the manifest. The app uploads to Whitespace, and the hub checks and cuts the file as it does for everybody.
+2. **Registration.** The hub sends the original and the pieces to the node in a stream, leases them there and publishes once the node acknowledged all of them. If the node does not take them, the post is not published and the app says why.
+3. **The copy at Whitespace** ends by itself after six hours at most, and at once when the person gives up the post, disconnects or deletes the account. What the hub makes of the file ends with it at the latest. It never becomes the lasting place.
+4. **Smaller versions** are made from that copy and go to the node too, and leave Whitespace then. A queue longer than the six hours, or a node that is silent then, leaves the video as it was posted. The platform pays the conversion and what it sends to the node.
+
+**To be confirmed by the owner: up to six hours at the hub.** The app says so beside the file before anything is sent, and on the connect screen. Alternative: the app uploads to the node, and the hub fetches the file from there. That keeps the original away from hosted storage, but the hub needs ranged reads of up to 1 GiB from a stranger's computer, a place of its own to work in, and the same way back for every piece, over a line that is often slow in both directions.
 
 ## Delisting and the law
 
@@ -193,7 +204,7 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 
 1. **The connection statement.** Done.
 2. **The node's identity key.** Done. **`--connect` and the served accounts.** Done.
-3. **The viewer's ask and the back-off.** Done, also for the web's player of videos and recordings, though version 1 keeps photos only on a node. A post with a photo at a node cannot exist before step 11, so nobody meets the ask until then. The staff app never asks a node: it shows a moderator the preview of step 8.
+3. **The viewer's ask and the back-off.** Done, also for the web's player of videos and recordings. A post with a photo at a node cannot exist before step 11, so nobody meets the ask until then. The staff app never asks a node: it shows a moderator the preview of step 8.
 4. **The fetcher.** Done.
 5. **Egress of the fetcher** (question 4). Done, in `deploy/` and not in `infra/`, whose firewalls do not see the private network: `crates/ws-fetch/README.md`, "The fetch process".
 6. **The upload check as a library** over HTTPS and for a named account. Done: `check_node` in `crates/ws-fetch`. `ws-conformance` signs the same grant and lease and sends them over plain HTTP for a fixed account.
@@ -201,12 +212,12 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 8. **The preview store.** Done, for media on nodes alone: `previews::store` in `crates/modules/media` keeps one through the interface of hosted storage, which serves it to nobody. Step 11 calls it after the scan. `GET /moderation/cases/{case_id}/previews/{content_id}` gives it to a moderator while a case names the photo, and the staff app says beside it that it is a preview, or why there is none. Rejected: the hub fetching the photo from the node when a moderator opens it, which tells whoever runs the node when a case is read.
 9. **The connection record.** Done: `POST`, `GET` and `DELETE /media/nodes`, the daily check, deletion and export. The node's delist list opens in the transaction that writes the record, and every grant the hub signs, also for what it derives itself, is recorded there. The record keeps `suspended`, which the directory reads.
 10. **The directory's read of connected nodes.** Done: `GET /directory/providers/{provider_id}` answers for a connected node too, by the record at that moment, and with the 404 of an unknown provider for a suspended one. It names no account, and nobody can ask it for the node of an account: a viewer learns the provider id from the manifest of a post they may read. For step 3 this gives the provider id and the address. The app asks before its first request to that address, and keys "Always" by the account and the provider id.
-11. **Grants, location check, fetch, leases and renewals at half the term for the node**, behind one switch so that publishing never half works. Done, with the switch off: `Nodes::with_uploads` in `crates/modules/media`, which `ws-api` calls with `WS_API_STORAGE_NODES=on`. A video or a file of sound is refused for an account with a node (`node_photos_only`, question 10). Rejected: sending it to hosted storage, which stores what the person chose to keep at home. Before an operator turns it on (`docs/deploy.md`, "Photos on people's own computers", gives the order):
+11. **Grants, location check, fetch, leases and renewals at half the term for the node**, behind one switch so that publishing never half works. Done, with the switch off: `Nodes::with_uploads` in `crates/modules/media`, which `ws-api` calls with `WS_API_STORAGE_NODES=on`. Videos and sound follow "Videos and sound". Before an operator turns it on (`docs/deploy.md`, "Photos on people's own computers", gives the order):
     - The hub's switch goes on before the app's, `EXPO_PUBLIC_OWN_COMPUTER`. A hub that is off refuses a new node, so no order sends a photo where its author does not expect it.
     - The staff app must show the preview of a reported picture on a node. Done.
     - One run must have published, renewed and deleted a post through a real `ws-node`. Done: `pnpm --filter @whitespace/crypto test:node`, in CI.
     - The app needs words for a node that is silent, full or slow at the upload. Done (`compose.wait.node*`). A node that is full and one with too many uploads give the same code, so the app says that it may be full.
-    - The connect screen must say, in English and German, that videos and sound cannot be posted while a node is connected, and that photos cannot be posted while the node does not answer. Done (`computer.aboutRecordings`, `computer.aboutOff`).
+    - The connect screen must say, in English and German, that a video or a recording waits at Whitespace first, and that nothing with files can be posted while the node does not answer. Done (`computer.aboutRecordings`, `computer.aboutOff`).
 12. **The app's connect screen.** Done, hidden until a build opens it (`/photo-computer`).
 13. **The node on the footprint screen.** Done for what the hub knows today, hidden like step 12.
 14. **Conformance checks that need the provider's clock.** Done: the end of an upload nobody leased, of a story, and that a lease brings back nothing that ended. The suite asks the operator's own program to set the clock, and `ws-node` has no setting for it. A grant that is over needs no clock: the suite signs an old one.
@@ -215,7 +226,7 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 
 ## The connect flow and the footprint screen
 
-1. The account screen leads to "Photos on a computer you choose". The screen says what goes there, what the platform still does, what happens when the computer is off, that viewers get the photos through Whitespace or are asked first, and that the address of the computer is public (`GET /directory/providers/{id}` needs no signature). It gives the hub's address, the full command with the hub root key id and the account id filled in, and both ids alone, each with a button to copy it, and one field for the code.
+1. The account screen leads to "Your files on a computer you choose". The screen says what goes there, what the platform still does, what happens when the computer is off, that viewers get the photos through Whitespace or are asked first, and that the address of the computer is public (`GET /directory/providers/{id}` needs no signature). It gives the hub's address, the full command with the hub root key id and the account id filled in, and both ids alone, each with a button to copy it, and one field for the code.
 2. The app finds the code in what was pasted, since a terminal shows the code and the sentence of `ws-node` together, sends the code alone, and shows the address and the start of the provider id before anything is sent. It refuses a code that is not whole, or that names another account or another hub, by itself. Rejected: sending the code at once. A code can name a computer the person did not mean, and they would learn where their new photos go only once it is connected.
 3. While the hub checks, one sentence says so. Rejected: "Checking address", "Verifying provider" and "Running upload check" in turn, since the hub gives one answer at the end.
 4. On success the screen shows the address, the start of the key id, the day of the connection and when the node last answered. A disconnect asks first and says what happens to photos that are there.
@@ -223,7 +234,7 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 
 Rejected: entering only the base URL (nothing would prove that the operator agrees).
 
-**Footprint screen.** For a node it shows when the node last answered, and says that the numbers of the page leave out what is there. The bytes and objects under live leases follow when a route gives them. The hub cannot know the bytes a node serves. Once the way to a node is open, the estimate of what the account costs says how much of it a node would take off the platform's bill, at most: photos alone can lie there, and the usage does not tell photos from videos.
+**Footprint screen.** For a node it shows when the node last answered, and says that the numbers of the page leave out what is there. The bytes and objects under live leases follow when a route gives them. The hub cannot know the bytes a node serves. Once the way to a node is open, the estimate of what the account costs says how much of it a node would take off the platform's bill, at most: a video costs the platform its way there and its smaller versions.
 
 **Cost page.** The plan asks for "the share of media served from self-hosted nodes", which nobody can measure. The page shows the share of accounts with a connected node, counted as each month closes, and hides it while fewer than five accounts, but not none, are the share or the rest.
 
@@ -262,7 +273,7 @@ Storage at a node is the person's own, and the hub charges nothing for it. The h
 7. **The lease term at a node.** Answered: seven days, see "Deletion and the lease term".
 8. **The stored preview.** Built for the owner to confirm, as the plan promises: whoever reads the post sees it while the node is slow, silent or not asked yet. The app asks the hub for it after a second without the photo, for a post or a story that the reader may read at that moment, and never for a private message, which has none. The hub stores one only for media on nodes. Alternative: moderators alone see it, and readers the blur. Without hosted storage it has no place yet.
 9. **A code for a phone that cannot paste from the node.** The node could show it on a local web page, or push it to the hub under a short pairing word.
-10. **Photos only in version 1, or also video?** This decision covers photos, the types the hub scans today. Video follows decision 0004.
+10. **Photos only in version 1, or also video?** Answered: also videos and sound, see "Videos and sound", where one part waits for the owner. Videos in private messages are no part of this.
 11. **The 60 minutes a connection code is good for.** Long enough to hand it over, short enough that a leaked one expires. Built so.
 12. **The cost page.** Built so: the share of accounts with a node in place of the plan's share of media served, which nobody can measure. Alternative: their number, which on a small hub shows each one that comes.
 13. **What the screen calls a node.** Recommended, and built so: "a computer you choose", since a node may belong to somebody else and serve several accounts. Alternative: "your own computer", which tells a viewer that the author runs it.

@@ -22,7 +22,8 @@ use ws_protocol::{AccountId, ContentId, MediaType, ObjectEntry, ObjectRole};
 
 use crate::error::{Code, Failure};
 use crate::hosted::HostedMedia;
-use crate::store::{Attach, Hub};
+use crate::nodes::Nodes;
+use crate::store::{Attach, Hub, Made, end_made};
 
 /// The most bytes one piece on its way to the provider holds.
 const PIECE: usize = 64 * 1024;
@@ -129,7 +130,7 @@ impl Write for Pieces {
 /// upload against, and then for the upload. No more than a few pieces of
 /// 64 KiB are in memory at once. The upload takes one of the uploads the
 /// account may have at once. Storing an object again changes nothing but
-/// the end of its upload hold.
+/// the end of its upload hold, which is that of the original at the latest.
 ///
 /// Blocks the thread: call it on one that may block, such as one of
 /// [`tokio::task::spawn_blocking`], inside a Tokio runtime.
@@ -207,7 +208,10 @@ pub(crate) fn upload(
         _ => {}
     }
     match stored.map_err(crate::store::storage)? {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            let ends = end_made(hub.pool, account, *source, entry.id(), Made::Late);
+            Ok(runtime.block_on(ends)?)
+        }
         Err(code) => Err(refused_upload(code)),
     }
 }
@@ -260,6 +264,7 @@ pub(crate) fn hub(state: &AppState) -> Result<Hub<'_>, Failure> {
         accounts: state
             .account_standing()
             .ok_or(Failure::Internal("the app has no account standing"))?,
+        nodes: state.extension::<Nodes>(),
         hosted: state.extension::<HostedMedia>().ok_or(Failure::refuse(
             Code::HostedStorageOff,
             "This hub runs without hosted storage.",

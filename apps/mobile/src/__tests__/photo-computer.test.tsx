@@ -152,7 +152,7 @@ it("says until when the photos last on a computer that refuses the account, or t
   expect(await screen.findByText(/All of them end by January 20, 2200/)).toBeOnTheScreen();
   await screen.unmount();
   await open(refusedUntil(2020));
-  expect(await screen.findByText(/photos it kept ended by January 20, 2020/)).toBeOnTheScreen();
+  expect(await screen.findByText(/Those it kept ended by January 20, 2020/)).toBeOnTheScreen();
   await screen.unmount();
   await open(NODE);
   expect(await screen.findByText(/^It answered the last check/)).toBeOnTheScreen();
