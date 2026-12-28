@@ -156,7 +156,7 @@ variable "backup_password" {
 }
 
 variable "ssh_public_keys" {
-  description = "Public SSH keys put on every server at creation. Empty by default."
+  description = "Public SSH keys put on every server at creation, and on none that runs already. Empty by default."
   type        = list(string)
   default     = []
 }

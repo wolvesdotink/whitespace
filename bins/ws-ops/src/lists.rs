@@ -16,6 +16,7 @@ use ws_core::{AppState, PROBLEM_JSON, Problem, StaffRequest, require};
 use ws_hetzner::{Error as ProviderError, Hetzner, Status};
 
 use crate::FRESH_FOR;
+use crate::config::Actions;
 use crate::problems::{extension, failure, internal};
 
 /// One server of the project, as an operator sees it.
@@ -75,12 +76,20 @@ pub enum ServerStatus {
 
 /// The answer of `GET /ops/servers`.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
-pub struct ServerList {
+pub struct ServerList<'a> {
     /// The servers, by rising id.
-    pub servers: Vec<OpsServer>,
+    pub servers: &'a [OpsServer],
+    /// Whether the service acts on servers. If not, it refuses each action
+    /// with `actions_off`.
+    pub actions: bool,
 }
 
-impl From<Vec<ws_hetzner::Server>> for ServerList {
+/// The servers of one read, by rising id.
+pub(crate) struct KeptServers {
+    pub(crate) servers: Vec<OpsServer>,
+}
+
+impl From<Vec<ws_hetzner::Server>> for KeptServers {
     fn from(servers: Vec<ws_hetzner::Server>) -> Self {
         let servers = servers
             .into_iter()
@@ -189,14 +198,14 @@ impl From<Vec<ws_hetzner::Volume>> for VolumeList {
 }
 
 /// A list that [`ListReader`] reads from the provider.
-pub(crate) trait ProviderList: Serialize + Send + Sync + Sized + 'static {
+pub(crate) trait ProviderList: Send + Sync + Sized + 'static {
     /// The name for the log line on failure.
     const LABEL: &'static str;
     /// Fetches the list from the provider and converts it.
     fn fetch(hetzner: &Hetzner) -> impl Future<Output = Result<Self, ProviderError>> + Send;
 }
 
-impl ProviderList for ServerList {
+impl ProviderList for KeptServers {
     const LABEL: &'static str = "servers";
     async fn fetch(hetzner: &Hetzner) -> Result<Self, ProviderError> {
         hetzner.servers().await.map(Self::from)
@@ -277,7 +286,7 @@ impl<T: ProviderList> ListReader<T> {
     tag = "ops",
     security(("whitespace_signature" = [])),
     responses(
-        (status = 200, description = "The project's servers, by rising id, as the provider answered at most 60 seconds ago.", body = ServerList),
+        (status = 200, description = "The project's servers, by rising id, as the provider answered at most 60 seconds ago, and whether the service acts on them.", body = ServerList),
         (status = 401, description = "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.", body = Problem, content_type = PROBLEM_JSON),
         (status = 403, description = "`missing_permission`: the signer does not hold `operate_infrastructure`.", body = Problem, content_type = PROBLEM_JSON),
         (status = 502, description = "The provider gave no list. `token_refused`: an owner must replace the token. `provider_rate_limited`, `provider_unavailable`, `servers_changed`: try again after `Retry-After`. `provider_answer_unusable`: the answer cannot be used. `Retry-After` says when the service asks the provider again, or when the provider's budget is full again if later.", body = Problem, content_type = PROBLEM_JSON),
@@ -287,7 +296,13 @@ pub(crate) async fn servers(
     State(state): State<AppState>,
     _staff: StaffRequest<require::OperateInfrastructure>,
 ) -> Result<Response, Response> {
-    Ok(Json(&*list::<ServerList>(&state).await?).into_response())
+    let actions = *extension::<Actions>(&state)? == Actions::On;
+    let kept = list::<KeptServers>(&state).await?;
+    Ok(Json(ServerList {
+        servers: &kept.servers,
+        actions,
+    })
+    .into_response())
 }
 
 /// The kept list, or the answer when there is none.

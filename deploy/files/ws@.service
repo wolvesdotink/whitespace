@@ -1,4 +1,4 @@
-# ws-api or ws-worker, each as a user of its own.
+# ws-api, ws-worker or ws-ops, each as a user of its own.
 [Unit]
 Description=Whitespace ws-%i
 After=network-online.target

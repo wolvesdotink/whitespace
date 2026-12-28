@@ -9,3 +9,4 @@ mod logging;
 mod migrations;
 mod outbox;
 mod payment_double;
+mod programs;

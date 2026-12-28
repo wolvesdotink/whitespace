@@ -21,14 +21,14 @@ bins/         Rust binaries
   ws-rootkey  Offline tool for the hub root key: generates it and signs hub key certificates
   ws-worker   Background work: delivers outbox events and runs the modules' tasks, such as the review of comments
   ws-node     Self-hostable storage provider: serves the storage protocol's HTTP binding for one hub: see bins/ws-node/README.md
-  ws-ops      Holds the provider's API token, lists the servers and volumes for operators and reboots a server: see bins/ws-ops/README.md
+  ws-ops      Holds the provider's API token, lists the servers, the volumes and the version of each program for operators and, if a setting allows it, reboots a server: see bins/ws-ops/README.md
   ws-conformance  Conformance suite for the storage protocol HTTP binding: see bins/ws-conformance/README.md
   ws-load     Fills a hub made for it with people and plays them, to measure what a server carries: see docs/load-tests.md
   ws-transcode  Converts one video for the hub, one process for each: see bins/ws-transcode/README.md
 crates/       Rust library crates
-  ws-core     Module trait, migrations and event outbox
+  ws-core     Module trait, migrations, event outbox and the table of running programs
   ws-app      Module list; passes on the process setup of ws-process under its old names
-  ws-process  Process setup the binaries share: settings, logging, the database pool, shutdown signals
+  ws-process  Process setup the binaries share: settings, logging, the database pool, shutdown signals, version and host
   ws-ffi      Client core behind one interface for bindings: account keys, signed requests, posts, post verification, clean copies of video and sound
   ws-crypto   ML-KEM, ML-DSA, XChaCha20-Poly1305 and BLAKE3, the only code that touches algorithms
   ws-mls      MLS with the pure post-quantum suite through OpenMLS: signer, leaf and commit checks, a group as the hub sees it, the conversations of a device

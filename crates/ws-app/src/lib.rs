@@ -27,9 +27,20 @@ pub use ws_process::{connect, init_logging, listen_for_shutdown};
 use std::sync::Arc;
 
 use sqlx::PgPool;
-use ws_core::{Agreements, AppState, ModuleRegistry, MonthsMoney, PartsMoney};
+use time::OffsetDateTime;
+use ws_core::{Agreements, AppState, ModuleRegistry, MonthsMoney, PartsMoney, Program};
 
 use crate::legal::LegalTexts;
+
+/// This process as the program `name`, started now.
+pub fn this_program(name: &'static str) -> Program {
+    Program {
+        name,
+        host: ws_process::host(),
+        version: ws_process::VERSION,
+        started: OffsetDateTime::now_utc(),
+    }
+}
 
 /// Builds the registry with every module of the product.
 ///

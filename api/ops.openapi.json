@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Whitespace ops API",
-    "description": "The HTTP API of ws-ops, the service that holds the provider's API token. Every route is a staff request, as docs/protocol/staff.md describes, signed for the hub's audience, and every route is under /ops/, which the hub does not have. Every error response is an RFC 9457 problem details object with the media type application/problem+json. Only the admin app's origin may call it from a browser.",
+    "description": "The HTTP API of ws-ops, the service that holds the provider's API token. Every route is a staff request, as docs/protocol/staff.md describes, signed for the hub's audience, and every route is under /ops/, which the hub does not have. Every error response is an RFC 9457 problem details object with the media type application/problem+json. Only the admin app's origin may call it from a browser. A request that comes while eight others are served gets 503 with Retry-After, and one with a body over 1 KiB, which no route takes, gets 413.",
     "license": {
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
@@ -10,6 +10,51 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/ops/programs": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "operationId": "programs",
+        "responses": {
+          "200": {
+            "description": "The hub, its worker and this service, by name and host, each with the version it runs. The service that converts videos has no database and is not among them.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgramList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `operate_infrastructure`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ]
+      }
+    },
     "/ops/servers": {
       "get": {
         "tags": [
@@ -18,7 +63,7 @@
         "operationId": "servers",
         "responses": {
           "200": {
-            "description": "The project's servers, by rising id, as the provider answered at most 60 seconds ago.",
+            "description": "The project's servers, by rising id, as the provider answered at most 60 seconds ago, and whether the service acts on them.",
             "content": {
               "application/json": {
                 "schema": {
@@ -104,7 +149,7 @@
             }
           },
           "403": {
-            "description": "`missing_permission`: the signer does not hold `operate_infrastructure`.",
+            "description": "`missing_permission`: the signer does not hold `operate_infrastructure`. `actions_off`: the service only shows the servers, as `actions` in the answer of `GET /ops/servers` says.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -313,6 +358,48 @@
           "error",
           "unrecognised"
         ]
+      },
+      "OpsProgram": {
+        "type": "object",
+        "description": "One program of the platform, as an operator sees it.",
+        "required": [
+          "name",
+          "host",
+          "started",
+          "last_seen",
+          "silent"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "The name of the server it runs on."
+          },
+          "last_seen": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it last reported, in seconds since the Unix epoch."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name: `ws-api`, `ws-ops` or `ws-worker`."
+          },
+          "silent": {
+            "type": "boolean",
+            "description": "Whether it has not reported for more than three minutes. It reports\nevery minute, so it is stopped or cannot reach the database."
+          },
+          "started": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it started, in seconds since the Unix epoch."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version of its release, such as `20261224-0123456789ab`, with\n`-modified` at its end if a file differed from the commit. Null for a\nprogram that `deploy/release.sh` did not build."
+          }
+        }
       },
       "OpsServer": {
         "type": "object",
@@ -583,6 +670,22 @@
           "type": "about:blank"
         }
       },
+      "ProgramList": {
+        "type": "object",
+        "description": "The answer of `GET /ops/programs`.",
+        "required": [
+          "programs"
+        ],
+        "properties": {
+          "programs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpsProgram"
+            },
+            "description": "The programs that reported in the last 30 days, by name and host."
+          }
+        }
+      },
       "RebootAccepted": {
         "type": "object",
         "description": "The answer of `POST /ops/servers/{id}/reboot`: the provider accepted\nthe reboot. The action runs on after the answer.",
@@ -634,9 +737,14 @@
         "type": "object",
         "description": "The answer of `GET /ops/servers`.",
         "required": [
-          "servers"
+          "servers",
+          "actions"
         ],
         "properties": {
+          "actions": {
+            "type": "boolean",
+            "description": "Whether the service acts on servers. If not, it refuses each action\nwith `actions_off`."
+          },
           "servers": {
             "type": "array",
             "items": {
@@ -691,7 +799,7 @@
   "tags": [
     {
       "name": "ops",
-      "description": "The provider's project, as operators see it."
+      "description": "The provider's project and the hub's programs, as operators see them."
     }
   ]
 }

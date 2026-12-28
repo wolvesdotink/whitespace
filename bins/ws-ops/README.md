@@ -1,13 +1,14 @@
 # ws-ops
 
-The operations service. It holds the API token of the platform's Hetzner Cloud project, which the hub never holds and no browser sees, and answers operators: step 2 of "Infrastructure in the admin app" in [docs/PLAN.md](../../docs/PLAN.md). It has four routes: one lists the servers, one lists the volumes, one asks the provider to reboot a server, the first of the plan's safe actions, and one reads how such a reboot stands.
+The operations service. It holds the API token of the platform's Hetzner Cloud project, which the hub never holds and no browser sees, and answers operators: step 2 of "Infrastructure in the admin app" in [docs/PLAN.md](../../docs/PLAN.md). It has five routes: one lists the servers, one lists the volumes, one says which of the hub's programs runs where and in which version, one asks the provider to reboot a server, the first of the plan's safe actions, if `WS_OPS_ACTIONS` is on, and one reads how such a reboot stands.
 
 ## The list
 
-`GET /ops/servers` takes a [staff request](../../docs/protocol/staff.md) whose signer holds `operate_infrastructure`, which operators and owners hold. It answers 200 with the project's servers by rising id: the provider's id, the name, the status (`running`, `initializing`, `starting`, `stopping`, `off`, `deleting`, `migrating`, `rebuilding`, `unknown`, or `unrecognised` for a status this version does not know), the server type's name with its cores, memory and disk in GB, the location's name and country, when it was created in seconds since the Unix epoch, and the labels `service` and `role` that `infra/servers.tf` sets, each null when the server has none.
+`GET /ops/servers` takes a [staff request](../../docs/protocol/staff.md) whose signer holds `operate_infrastructure`, which operators and owners hold. It answers 200 with the project's servers by rising id: the provider's id, the name, the status (`running`, `initializing`, `starting`, `stopping`, `off`, `deleting`, `migrating`, `rebuilding`, `unknown`, or `unrecognised` for a status this version does not know), the server type's name with its cores, memory and disk in GB, the location's name and country, when it was created in seconds since the Unix epoch, and the labels `service` and `role` that `infra/servers.tf` sets, each null when the server has none. `actions` says whether the service acts on the servers (`WS_OPS_ACTIONS`).
 
 ```json
-{"servers": [{"id": 4711, "name": "example-hub-1", "status": "running",
+{"actions": false,
+ "servers": [{"id": 4711, "name": "example-hub-1", "status": "running",
               "server_type": "cpx22", "cores": 2, "memory_gb": 4.0, "disk_gb": 80,
               "location": "fsn1", "country": "DE", "created": 1793611800,
               "service": "example", "role": "hub"}]}
@@ -36,7 +37,20 @@ A refused staff request gets what the hub answers: 401 `not_staff`, `not_yet_val
 
 Refusals, `Retry-After`, the log line and the staff log are as for the servers' list, `servers_changed` included.
 
+## The programs
+
+`GET /ops/programs` takes a [staff request](../../docs/protocol/staff.md) whose signer holds `operate_infrastructure`. It answers 200 with the hub, its worker and this service, by name and host: the version of the release each was built for, null for a program that [deploy/release.sh](../../deploy/release.sh) did not build, when it started and when it last reported, in seconds since the Unix epoch, and whether it is `silent`: it reports every minute and has not for more than three.
+
+```json
+{"programs": [{"name": "ws-api", "host": "example-hub-1", "version": "20261224-0123456789ab",
+               "started": 1793611800, "last_seen": 1793698200, "silent": false}]}
+```
+
+The hub and the worker write their rows into `ws_core.programs`, and a row that nobody renewed for 30 days goes. This service reads the table and adds itself. `ws-transcode` has no database and is not in the answer. The provider is not asked, and a read writes no staff log entry. Refusals are those of a staff request.
+
 ## Rebooting a server
+
+Off unless `WS_OPS_ACTIONS` is `on`: the service then answers 403 `actions_off` after the staff check, asks the provider nothing and writes no log entry.
 
 `POST /ops/servers/{id}/reboot` takes a staff request whose signer holds `operate_infrastructure`, with an empty body, and names one server by the provider's id, as the list gives it. The service asks the provider to reboot that server gracefully: the provider sends the server an ACPI request, and the server's operating system must act on it, or the server does not reboot. Once the provider has accepted, the answer is 202 with the provider's id of the action and the action's status at that moment (`running`, `success`, `error`, or `unrecognised` for a status this version does not know):
 
@@ -84,35 +98,17 @@ A staff request signs the audience, the method, the path, the query and the body
 
 ## The database login
 
-Never give the service the hub's login. That login owns the staff schema, so a taken-over service that held it could enrol staff, give roles and rewrite the staff log. Give the service a login of its own with these rights and no other. Runs of the check and of a reboot against the staff schema showed that it needs each of them:
+Never give the service the hub's login. That login owns the staff schema, so a taken-over service that held it could enrol staff, give roles and rewrite the staff log. Give the service a login of its own, `ws_ops`, with the rights of [deploy/ops.sql](../../deploy/ops.sql) and no other. Runs of the check and of a reboot against the staff schema showed that it needs each of them. The staff log is closed to the login while `WS_OPS_ACTIONS` is off, since only a reboot writes there.
 
-```sql
--- The limit is the service's pool size (`WS_DATABASE_POOL_SIZE`, 10 by default)
--- and a margin. The server enforces it, also against a taken-over service.
-CREATE ROLE ws_ops LOGIN CONNECTION LIMIT 12;
-GRANT USAGE ON SCHEMA staff, ws_core TO ws_ops;
-GRANT SELECT ON ws_core.schema_migrations TO ws_ops;
-GRANT SELECT ON staff.members, staff.keys, staff.roles, staff.clock, staff.replay_records TO ws_ops;
-GRANT UPDATE (value) ON staff.clock TO ws_ops;
-GRANT INSERT, DELETE ON staff.replay_records TO ws_ops;
--- Accepting a request locks the key's row and shares its member's row,
--- which Postgres allows only with UPDATE on a column of each table.
-GRANT UPDATE (enrolled_at) ON staff.keys, staff.members TO ws_ops;
--- The entry of a reboot. Writing one takes the log's lock in EXCLUSIVE
--- mode, which Postgres allows only with UPDATE, DELETE or TRUNCATE on the
--- whole table, not on a column; the log's triggers refuse all three.
-GRANT SELECT, INSERT, UPDATE ON staff.log TO ws_ops;
-```
-
-With these rights a taken-over service cannot enrol a member, add or revoke a key, change a role, change or delete an entry of the staff log, or read anything outside the staff schema but the table of applied migrations and what the database grants every login. It reads who is staff, their roles and their public keys, and the staff log, which holds staff ids, actions, the ids of keys, cases and servers, and times, but no content. It can still:
+With these rights a taken-over service cannot enrol a member, add or revoke a key, change a role, change or delete an entry of the staff log, or read anything outside the staff schema but the tables of applied migrations and of programs and what the database grants every login. It reads who is staff, their roles and their public keys and, with actions on, the staff log, which holds staff ids, actions, the ids of keys, cases and servers, and times, but no content. It can still:
 
 - push the staff clock ahead. The clock never goes back, so every staff request at the hub, the owners' too, is then refused as `expired` until someone with a login that may write the clock sets it back. Pushed ahead by less than five minutes, requests are still accepted, and staff log entries, enrolments and revocations carry times in the future.
 - delete replay records, so that a staff request someone captured can be accepted again at the hub within five minutes of its time.
 - write replay records: these refuse the requests whose nonces it knows. Records it writes with an expiry far ahead are never deleted, so it can fill the disk of the database the whole hub runs on, and so stop every route of the hub, not only staff requests. Temporary tables, which Postgres lets every login make unless that right is taken from `PUBLIC`, fill the same disk.
 - hold every connection its login may open. Without the `CONNECTION LIMIT` above that is every connection of the server, and the hub then cannot open one for any route. The limit binds a taken-over service; a setting of the role, such as a statement timeout, does not, because the service can set it back.
 - hold the clock's row, a key's row, a member's row or the table of replay records in a transaction it does not end, so that staff requests at the hub, and an owner's revocation of that key or member, wait until that transaction ends or someone ends its connection.
-- write entries to the staff log with any actor, action and resource, in a chain that fits, so they read as genuine. An entry written through `Log` checks its actor; an `INSERT` of its own does not.
-- hold the log's lock in a transaction it does not end, so that every staff action at the hub, a change of staff or a moderator's read or decision, waits until that transaction ends or someone ends its connection.
+- with actions on, write entries to the staff log with any actor, action and resource, in a chain that fits, so they read as genuine. An entry written through `Log` checks its actor; an `INSERT` of its own does not.
+- with actions on, hold the log's lock in a transaction it does not end, so that every staff action at the hub, a change of staff or a moderator's read or decision, waits until that transaction ends or someone ends its connection.
 - change when a key or a member was enrolled, which `GET /staff/members` shows. The admin app shows that time beside a key's short id when an owner picks a key to revoke, so a changed time can mislead about which key is which; the short id still tells them apart.
 
 ## Two designs for the staff check
@@ -138,7 +134,11 @@ The provider allows 3600 requests an hour for the whole project. The staff check
 | A reboot | Per server: `REBOOT_HOLD`, 300 seconds, once accepted or when its outcome is not known; 60 seconds once refused | One a minute per declared server |
 | A read of a reboot | Per server, with its action id: 60 seconds | One a minute per declared server |
 
-For the one page and the seven servers of `infra/`'s default maximums that is 1080 requests an hour (2 x 120 and 2 x 420). Two lists of 20 pages each could reach 5640, above the budget. A stolen operator key can still reboot each declared server once every five minutes, the database server too, and so keep the platform down; each reboot writes an entry that names the key's member, and revoking the member or the key stops it at the next request.
+For the one page and the seven servers of `infra/`'s default maximums that is 1080 requests an hour (2 x 120 and 2 x 420). Two lists of 20 pages each could reach 5640, above the budget. With actions on, a stolen operator key can still reboot each declared server once every five minutes, the database server too, and so keep the platform down; each reboot writes an entry that names the key's member, and revoking the member or the key stops it at the next request.
+
+## Eight requests at once
+
+The service serves eight requests at once. One more gets 503 with `Retry-After`, so that a flood takes the Infrastructure section away and not the hub, whose database the service shares. A request takes its place once its body has arrived, so a caller who sends slowly takes none. No route takes a body, and one over 1 KiB gets 413.
 
 ## A browser of the admin app
 
@@ -155,13 +155,14 @@ Read once at start. `ws-ops` stops with a sentence that names the setting if one
 | `WS_LOG_FORMAT` | `text` | `text` or `json` |
 | `RUST_LOG` | `info` | Log filter in `tracing-subscriber` syntax |
 | `WS_HUB_ROOT_KEY_FILE` | required | The hub root public key, the hub's own file: its key id is the audience of staff requests |
-| `WS_OPS_HETZNER_TOKEN_FILE` | required | A file that holds the project's API token and nothing else; carriage returns and line feeds at its end are dropped, nothing else is trimmed, and a token with a space or a tab stops the start. The token must be one that may read and write: with a token that may only read, the list works and a reboot gets 502 `token_read_only` |
+| `WS_OPS_HETZNER_TOKEN_FILE` | required | A file that holds the project's API token and nothing else; carriage returns and line feeds at its end are dropped, nothing else is trimmed, and a token with a space or a tab stops the start. One that may only read is enough while `WS_OPS_ACTIONS` is off; with it, a reboot gets 502 `token_read_only` |
+| `WS_OPS_ACTIONS` | `off` | `on`: an operator may reboot a declared server, which needs a token that may read and write. `off`: the service only shows |
 | `WS_OPS_ADDR` | `127.0.0.1:8090` | The address to listen on |
 | `WS_OPS_ADMIN_ORIGIN` | none | The origin of the admin app, such as `https://admin.example.org`; unset, no browser page may call the service |
 
 A project's token may read, or read and write, and nothing finer, as far as this code assumes; no test against the provider shows it. A token that may write lets whoever holds it do everything the Cloud API allows in the project, not only the reboot the service offers: create servers at the project's cost, lift the delete protection of the database server and its volume and delete them, rebuild a server, reset its root password, take and delete snapshots, change firewalls and networks. The `prevent_destroy` of `infra/` binds OpenTofu alone. So a taken-over `ws-ops` is limited by the token alone, and the routes bound only an operator who goes through them.
 
-The token file should be readable by the service's user alone; the service does not check its permissions. The token is read once and kept in the provider client, whose `Debug` does not print it. The file's content reaches no error message, log line or answer. The service listens on the loopback address by default: a deployment puts a reverse proxy in front that ends TLS and bounds requests per address, as for the hub. The service trusts no part of that: a request counts by its signature alone.
+The token file should be open to nobody but the service; the service does not check its permissions. `deploy/setup.sh` leaves it to root, and systemd hands it to the service. The token is read once and kept in the provider client, whose `Debug` does not print it. The file's content reaches no error message, log line or answer. The service listens on the loopback address by default: a deployment puts a reverse proxy in front that ends TLS and bounds requests per address, as for the hub. The service trusts no part of that: a request counts by its signature alone.
 
 ## Decisions
 
@@ -174,6 +175,8 @@ The token file should be readable by the service's user alone; the service does 
 - **Failures are kept for 60 seconds as lists are.** A provider that is down or out of budget is not asked again for each caller. Rejected: keeping lists alone, which lets a stolen key spend the budget while the provider fails.
 - **A list that changed is `servers_changed` for volumes too.** A client does the same with either: retry. Rejected: `volumes_changed`, a second code for one behaviour.
 - **Each list shows undeclared resources too.** The labels tell which are declared. Rejected: only declared ones, which hides from the operator that another exists.
+- **What runs, from the programs themselves.** Rejected: the version in the hub's `/healthz`, which the worker does not have and which needs a list of hubs here; the file `VERSION` on each server, which says what was installed and not what runs.
+- **The service adds itself to the answer.** Rejected: a row of its own in the table, for which its login would need a right to write there.
 - **No read of a list writes a staff log entry.** The log records changes, and reads of people's data. Rejected: an entry per read, which fills the log with reads that change nothing.
 - **The provider's base is a seam for tests, not a setting.** `state` takes a built client; the binary builds it for `https://api.hetzner.cloud/v1` and nothing else, and the tests for a stand-in on 127.0.0.1. Rejected: a setting, which a mistake in the settings could point at a host that would then receive the token.
 - **The token from a file.** Rejected: an environment variable, which a process listing or a crash report can show.
@@ -182,17 +185,18 @@ The token file should be readable by the service's user alone; the service does 
 - **Only a server the list shows with a label `service`.** Rejected: any server of the project, which would let an operator interrupt a server nobody declared and the platform may not run; asking the provider without the list, which could not see the label and saves nothing, since the kept list serves.
 - **Accepted reboots kept for five minutes, in the service.** Rejected: the provider's `locked` alone, which holds only while the action runs; the code does not know how long a graceful reboot's action runs, and a retry after it ends would reboot again. Rejected also: a refusal of its own for a repeat, which tells a client whose answer was lost less than the action it asked for. The outcome lives in memory, so a restart of the service forgets it, and the provider's `locked` is then the only guard.
 - **The entry before the provider is asked.** So no reboot happens without one. Rejected: the entry after the provider accepts, which leaves a reboot without an entry when the database fails in between; a second entry for the provider's answer, a second action that still could not record a reboot the provider accepted without answering.
-- **The staff log in the service.** It writes the entry through the staff module's `Log`, with the rights above. Rejected: asking the hub to write it, which makes every reboot depend on the hub and needs a route at the hub that takes entries from a service.
+- **The staff log in the service.** It writes the entry through the staff module's `Log`, with a right of its login. Rejected: asking the hub to write it, which makes every reboot depend on the hub and needs a route at the hub that takes entries from a service.
 - **Which reboots a read serves, by the provider's answer and the list.** The service asks the provider and answers only a `reboot_server` of the one server the path names, which the list shows declared. Rejected: a record of the actions the service accepted, which a restart forgets unless it goes into a table, so an operator could not read a reboot asked for before the restart; the answer shows all the record would.
 - **The server in the read's path.** `GET /ops/servers/{id}/reboot/{action_id}` sits beside the reboot it reads, the admin app holds both ids, and the service refuses a server it does not reboot before it asks the provider. Rejected: `GET /ops/actions/{id}`, which names any action of the project and leaves the service nothing to check before the provider's answer.
 - **One read per server a minute, kept with its action id.** It bounds the provider's requests whatever ids a caller names, in one entry per declared server. Rejected: a short cache per action id, which a caller who names a new id each time passes, so it bounds nothing; keeping an ended action's answer for good, which saves the reads of a client that polls an action already ended but bounds no other read.
 - **Another action of the same server within the minute is 429 `read_too_soon`.** Rejected: waiting until the minute ends, which holds a request open for up to a minute.
 - **The provider's code of a failed action, not its message.** The code is fixed, for machines, and an operator can look it up; the message is text from strangers. Rejected: the status alone, which leaves an operator with `error` and nothing to look up.
-- **One token that may write. The owner decides.** Rejected: two tokens, one that may only read for the list and one that may write for actions, which keeps the list when the second is withdrawn but narrows nothing a taken-over service can do, since it holds both; no action until the owner chooses, which needs no change: a token that may only read keeps the list and refuses every reboot with `token_read_only`.
+- **Actions off by default.** The first version of the admin app shows the servers and changes none ([decision 0013](../../docs/decisions/0013-operating-from-the-admin-app.md)), so a token that may only read is enough. Rejected: that token as the only lock, with a button that can only fail.
+- **With actions on, one token that may write.** Rejected: two tokens, one that may only read for the list and one that may write for actions, which keeps the list when the second is withdrawn but narrows nothing a taken-over service can do, since it holds both.
 
 ## The service in tests
 
-`examples/test_ops.rs` runs the router for the admin app's browser test: on the test hub's database, for the audience of its root key, so the hub's staff are the service's, and with a stand-in for the provider on 127.0.0.1 that lists one server with the labels `infra/` sets and one without, one volume attached to server 4711, the declared one of the stand-in, protected, with the labels `infra/` gives it, and accepts a reboot of the first server, which the admin app's browser test asks for from the Infrastructure section, as `running`. Every read of that action answers it ended in `success`, so a test reads both states without a clock. Rejected: a status that changes after some reads, which the service's kept read hides for a minute. It prints its address as a line of JSON and stops when stdin closes. No real token, and no request to the provider's address.
+`examples/test_ops.rs` runs the router for the admin app's browser test: on the test hub's database, for the audience of its root key, so the hub's staff are the service's, with actions on, and with a stand-in for the provider on 127.0.0.1 that lists one server with the labels `infra/` sets and one without, one volume attached to server 4711, the declared one of the stand-in, protected, with the labels `infra/` gives it, beside a made-up worker with a version of its own, and accepts a reboot of the first server, which the admin app's browser test asks for from the Infrastructure section, as `running`. Every read of that action answers it ended in `success`, so a test reads both states without a clock. Rejected: a status that changes after some reads, which the service's kept read hides for a minute. It prints its address as a line of JSON and stops when stdin closes. No real token, and no request to the provider's address.
 
 ## Dependencies
 
@@ -200,4 +204,4 @@ No crate from outside the tree. `tower-http` gains its `cors` feature for the an
 
 ## Not here
 
-Each is a later change: prices, metrics and versions; any action on a volume (resize, attach, detach, protect, delete); snapshots and backups; a second operator confirming an action; every other action (reset, power off, shutdown, power on, restarting a service, growing or shrinking a pool) and any resource but a server and a volume; the deployment (a unit, a container, `infra/`); metrics and tracing of the service beyond the log lines it writes; a rate limit per address inside the service.
+Each is a later change: prices and metrics; any action on a volume (resize, attach, detach, protect, delete); snapshots and backups; a second operator confirming an action; every other action (reset, power off, shutdown, power on, restarting a service, growing or shrinking a pool) and any resource but a server and a volume; the deployment (a unit, a container, `infra/`); metrics and tracing of the service beyond the log lines it writes; a rate limit per address inside the service.

@@ -16,9 +16,19 @@ const ADDR: &str = "WS_OPS_ADDR";
 const TOKEN_FILE: &str = "WS_OPS_HETZNER_TOKEN_FILE";
 const ADMIN_ORIGIN: &str = "WS_OPS_ADMIN_ORIGIN";
 const ROOT_KEY_FILE: &str = "WS_HUB_ROOT_KEY_FILE";
+const ACTIONS: &str = "WS_OPS_ACTIONS";
 
 /// The longest token file read. A Hetzner Cloud token is 64 characters.
 const MAX_TOKEN_FILE: u64 = 1024;
+
+/// Whether the service acts on servers, or only shows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Actions {
+    /// It shows them, and refuses each action before it does anything for it.
+    Off,
+    /// It reboots a declared server when an operator asks.
+    On,
+}
 
 /// The settings.
 #[derive(Debug)]
@@ -36,6 +46,8 @@ pub struct Config {
     /// `WS_OPS_ADMIN_ORIGIN`: the one origin whose pages may call the
     /// service, or `None`, and then no page may.
     pub admin_origin: Option<HeaderValue>,
+    /// `WS_OPS_ACTIONS`: whether the service acts on servers.
+    pub actions: Actions,
 }
 
 impl Config {
@@ -60,6 +72,7 @@ impl Config {
             audience: audience(vars)?,
             token: token(vars)?,
             admin_origin: vars.parse(ADMIN_ORIGIN, None, |value| origin(value).map(Some))?,
+            actions: vars.parse(ACTIONS, Actions::Off, actions)?,
         })
     }
 }
@@ -120,6 +133,14 @@ fn token(vars: &Vars<'_>) -> Result<Token, ConfigError> {
     });
     text.zeroize();
     token
+}
+
+fn actions(value: &str) -> Result<Actions, String> {
+    match value {
+        "on" => Ok(Actions::On),
+        "off" => Ok(Actions::Off),
+        _ => Err("is neither on nor off".to_owned()),
+    }
 }
 
 /// An origin such as `https://admin.example.org`: a scheme, a host and a

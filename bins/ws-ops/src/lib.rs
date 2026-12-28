@@ -2,7 +2,7 @@
 //! provider's project, which the hub never holds, and answers operators.
 //!
 //! [`app`] builds the router: `GET /ops/servers`, `GET /ops/volumes`,
-//! `POST /ops/servers/{id}/reboot` and
+//! `GET /ops/programs`, `POST /ops/servers/{id}/reboot` and
 //! `GET /ops/servers/{id}/reboot/{action_id}`, each for a staff request whose signer
 //! holds `operate_infrastructure`. [`state`] puts the staff module's
 //! verifier and staff log into the state, so the service checks each request
@@ -43,8 +43,10 @@
 
 pub mod config;
 
+mod limit;
 mod lists;
 mod problems;
+mod programs;
 mod reboots;
 
 use std::sync::Arc;
@@ -56,6 +58,7 @@ use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tracing::info;
 use utoipa::openapi::OpenApi as OpenApiDocument;
@@ -69,12 +72,14 @@ use ws_core::{
 use ws_hetzner::Hetzner;
 use ws_protocol::identity::Audience;
 
-use crate::config::Config;
-use crate::lists::ListReader;
+use crate::config::{Actions, Config};
+use crate::limit::AT_ONCE;
+use crate::lists::{KeptServers, ListReader};
 pub use crate::lists::{
     OpsServer, OpsVolume, OpsVolumeStatus, ServerList, ServerStatus, VolumeList,
 };
 pub use crate::problems::{ActionCode, Code, ReadCode};
+pub use crate::programs::{OpsProgram, ProgramList};
 pub use crate::reboots::{ActionStatus, RebootAccepted, RebootRead};
 use crate::reboots::{RebootReader, Rebooter};
 
@@ -113,12 +118,14 @@ const MAX_AGE: Duration = Duration::from_secs(7200);
                        signed for the hub's audience, and every route is under /ops/, which the \
                        hub does not have. Every error response is an RFC 9457 problem details \
                        object with the media type application/problem+json. Only the admin \
-                       app's origin may call it from a browser.",
+                       app's origin may call it from a browser. A request that comes while \
+                       eight others are served gets 503 with Retry-After, and one with a body \
+                       over 1 KiB, which no route takes, gets 413.",
         license(name = "AGPL-3.0-only", identifier = "AGPL-3.0-only"),
     ),
     components(schemas(Problem)),
     modifiers(&SignatureScheme),
-    tags((name = "ops", description = "The provider's project, as operators see it.")),
+    tags((name = "ops", description = "The provider's project and the hub's programs, as operators see them.")),
 )]
 struct ApiDoc;
 
@@ -147,6 +154,7 @@ fn documented() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi())
         .routes(routes!(lists::servers))
         .routes(routes!(lists::volumes))
+        .routes(routes!(programs::programs))
         .routes(routes!(reboots::reboot))
         .routes(routes!(reboots::reboot_read))
 }
@@ -165,19 +173,23 @@ pub fn openapi_json() -> Result<String, serde_json::Error> {
 
 /// The state: `pool`, the staff module's verifier for `audience`, the
 /// hub's, its staff log, the readers of servers and volumes, the rebooter
-/// and the reader of reboots, through `hetzner`.
-pub fn state(pool: PgPool, audience: Audience, hetzner: Hetzner) -> AppState {
+/// and the reader of reboots, through `hetzner`, whether `actions` lets
+/// the rebooter be asked, and this service as a program that starts now.
+pub fn state(pool: PgPool, audience: Audience, hetzner: Hetzner, actions: Actions) -> AppState {
     let hetzner = Arc::new(hetzner);
     AppState::new(pool)
         .with_staff_verifier(ws_staff::StaffVerifier::new(audience))
         .with_staff_log(ws_staff::Log)
-        .with_extension(ListReader::<ServerList>::new(&hetzner))
+        .with_extension(ListReader::<KeptServers>::new(&hetzner))
         .with_extension(ListReader::<VolumeList>::new(&hetzner))
         .with_extension(Rebooter::new(&hetzner))
         .with_extension(RebootReader::new(&hetzner))
+        .with_extension(actions)
+        .with_extension(ws_app::this_program("ws-ops"))
 }
 
-/// The router over `state`. With `admin_origin`, a browser page of that
+/// The router over `state`, which serves eight requests at once and refuses
+/// more. With `admin_origin`, a browser page of that
 /// origin, and of no other, may call it: preflights get the method and
 /// the headers a signed request carries, and answers expose the headers a
 /// client reads.
@@ -185,6 +197,10 @@ pub fn app(state: AppState, admin_origin: Option<HeaderValue>) -> Router {
     let (router, _) = documented().split_for_parts();
     let router = router
         .with_state(state)
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::new(Semaphore::new(AT_ONCE)),
+            limit::at_once,
+        ))
         .layer(axum::middleware::from_fn(no_store));
     let Some(origin) = admin_origin else {
         return router;
@@ -251,7 +267,7 @@ pub async fn run(config: Config) -> Result<(), RunError> {
     info!(addr = %listener.local_addr()?, "ws-ops listens");
     let shutdown = ws_app::listen_for_shutdown()?;
     let app = app(
-        state(pool.clone(), config.audience, hetzner),
+        state(pool.clone(), config.audience, hetzner, config.actions),
         config.admin_origin,
     );
     axum::serve(listener, app)

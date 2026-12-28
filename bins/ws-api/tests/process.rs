@@ -267,6 +267,17 @@ async fn serves_until_sigterm_then_exits_cleanly(pool: PgPool) {
         .await
         .unwrap_or_else(|err| panic!("{err}"));
     assert!(migrated);
+    // It recorded itself among the programs, for the operators.
+    let deadline = Instant::now() + WAIT_LIMIT;
+    let recorded = async || {
+        let programs = ws_core::running_programs(&pool).await;
+        let programs = programs.unwrap_or_else(|err| panic!("{err}"));
+        programs.iter().any(|p| p.name == "ws-api" && !p.silent)
+    };
+    while !recorded().await {
+        assert!(Instant::now() < deadline, "the hub recorded no version");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 
     server.terminate();
     let status = server.wait_for_exit();

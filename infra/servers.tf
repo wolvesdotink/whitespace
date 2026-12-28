@@ -47,6 +47,13 @@ resource "hcloud_server" "pool" {
   # The firewalls too, so that each role's firewall exists before its
   # servers. It reaches them by their labels.
   depends_on = [hcloud_network_subnet.main, hcloud_firewall.role]
+
+  lifecycle {
+    # The provider takes both at creation alone, and another value would
+    # replace every running server. README.md says how a later key or a newer
+    # system gets onto one.
+    ignore_changes = [ssh_keys, image]
+  }
 }
 
 # The database server and its volume hold the platform's data. The guard

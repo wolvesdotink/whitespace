@@ -14,9 +14,9 @@
 #                                     the texts in <folder>/legal-texts, and
 #                                     takes apple.p8, google.json,
 #                                     reviewer.token, shield.password,
-#                                     orders.password and franking.retired,
-#                                     a key on each line, from
-#                                     <folder>/secrets
+#                                     orders.password, hetzner.token and
+#                                     franking.retired, a key on each line,
+#                                     from <folder>/secrets
 #
 # Running `certify` and `pack` again is the renewal. WS_ROOTKEY names the
 # tool; by default it is the release's.
@@ -64,7 +64,7 @@ pack)
   for name in ${DATABASE_URL+DATABASE_URL} "${!WS_@}" "${!ORDERS_@}"; do
     case $name in
     # Both servers get the site file.
-    DATABASE_URL | WS_HUB_*_SEED | WS_HUB_*FRANKING_KEY* | WS_WEB_PUSH_KEY | WS_APPLE_PUSH_KEY | WS_GOOGLE_PUSH_SERVICE_ACCOUNT | WS_REVIEWER_TOKEN | WS_STRIPE_KEY | WS_STRIPE_WEBHOOK_SECRETS | WS_SHIELD_PASSWORD | ORDERS_PASSWORD)
+    DATABASE_URL | WS_HUB_*_SEED | WS_HUB_*FRANKING_KEY* | WS_WEB_PUSH_KEY | WS_APPLE_PUSH_KEY | WS_GOOGLE_PUSH_SERVICE_ACCOUNT | WS_REVIEWER_TOKEN | WS_STRIPE_KEY | WS_STRIPE_WEBHOOK_SECRETS | WS_SHIELD_PASSWORD | ORDERS_PASSWORD | WS_OPS_HETZNER_TOKEN*)
       stop "$name is a secret and does not belong in the site file: see docs/deploy.md" ;;
     esac
   done
@@ -136,6 +136,14 @@ pack)
   else
     echo "off: the calls when an authority writes. An order at night waits until somebody reads the mail"
   fi
+  if has hetzner.token; then
+    : "${OPS_HOST:?is not in the site file}"
+    has ops.password || openssl rand -hex 32 >"$dir/secrets/ops.password"
+  elif [ -n "${OPS_HOST:-}" ]; then
+    stop "the site file has OPS_HOST, and $dir/secrets/hetzner.token is missing or empty"
+  else
+    echo "off: the servers in the admin app. $dir/secrets/hetzner.token is missing or empty"
+  fi
   newest=$(find "$dir/certificates" -mindepth 1 -maxdepth 1 | sort -V | tail -1)
   [ -n "${WS_TRANSCODER_URLS:-}" ] || echo "off: smaller versions of videos. The site file has no WS_TRANSCODER_URLS"
   rm -rf "$dir/hub" "$dir/database" "$dir/transcoder"
@@ -166,7 +174,7 @@ WS_STORAGE_DIR=/srv/whitespace/files
 WS_STORAGE_PROVIDER_ID=$provider_id
 WS_STORAGE_BASE_URL=https://$HUB_HOST/hosted-storage
 WS_HUB_RETIRED_FRANKING_KEYS=$(! has franking.retired || grep . "$dir/secrets/franking.retired" | paste -sd,)
-$(settings ^WS_ | grep -vE '^WS_(REVIEWER|WEB_PUSH)_' || true)
+$(settings ^WS_ | grep -vE '^WS_(OPS|REVIEWER|WEB_PUSH)_' || true)
 $push
 $pay
 $shield
@@ -181,6 +189,19 @@ $reviewer
 $push
 $pay
 EOF
+  # Empty, these switch off what an earlier folder switched on.
+  : >"$dir/hub/hetzner.token"
+  : >"$dir/database/ops.password"
+  if has hetzner.token; then
+    secret hetzner.token >"$dir/hub/hetzner.token"
+    secret ops.password >"$dir/database/ops.password"
+    cat >"$dir/hub/ops.env" <<EOF
+DATABASE_URL=postgres://ws_ops:$(secret ops.password)@$DATABASE_IP/whitespace
+WS_HUB_ROOT_KEY_FILE=/opt/whitespace/current/root.public
+WS_OPS_ADMIN_ORIGIN=https://$ADMIN_HOST
+$(settings '^WS_(LOG|OPS)_')
+EOF
+  fi
   secret files.password >"$dir/hub/restic.password"
   secret database.password >"$dir/database/database.password"
   printf '%s' "$orders" >"$dir/database/orders.curl"

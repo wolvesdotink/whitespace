@@ -4,7 +4,8 @@
 # after the server's folder of `keys.sh pack` lies at /etc/whitespace:
 #
 #   setup.sh database            Postgres on the volume, its backups
-#   setup.sh hub worker          ws-api behind Caddy, and ws-worker beside it
+#   setup.sh hub worker          ws-api behind Caddy, and ws-worker beside it;
+#                                ws-ops too, if there is a token for it
 #   setup.sh worker              ws-worker on a server of its own
 #   setup.sh transcoder          ws-transcode, always on a server of its own
 #
@@ -17,7 +18,7 @@ release=$(dirname "$here")
 # shellcheck source=site.example.env
 . /etc/whitespace/site.env
 export DEBIAN_FRONTEND=noninteractive
-[ $# -gt 0 ] || { sed -n '2,16p' "$0" >&2; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,17p' "$0" >&2; exit 2; }
 has() { [[ " $roles " == *" $1 "* ]]; }
 roles=$*
 if has transcoder && [ $# -gt 1 ]; then
@@ -156,14 +157,14 @@ archive_timeout = 60
 EOF
   {
     echo "local all postgres peer"
-    for ip in ${APP_IPS//,/ }; do echo "host whitespace whitespace $ip/32 scram-sha-256"; done
+    for ip in ${APP_IPS//,/ }; do echo "host whitespace whitespace,ws_ops $ip/32 scram-sha-256"; done
   } >/etc/postgresql/19/main/pg_hba.conf
   mkdir -p /etc/systemd/system/postgresql@.service.d
   # The private address exists only once the network is up.
   printf '[Unit]\nAfter=network-online.target\nWants=network-online.target\nRequiresMountsFor=/srv/whitespace\n' \
     >/etc/systemd/system/postgresql@.service.d/whitespace.conf
-  install -m 755 "$here"/{calls,cases,orders,staff-log}.sh /opt/whitespace/
-  install -m 644 "$here"/files/whitespace-{database-backup,cases,orders,staff-log}.* /etc/systemd/system/
+  install -m 755 "$here"/{calls,cases,orders,staff-changes,staff-log}.sh /opt/whitespace/
+  install -m 644 "$here"/files/whitespace-{database-backup,cases,orders,staff-changes,staff-log}.* /etc/systemd/system/
   systemctl daemon-reload
   if [ -n "${RESTORE:-}" ]; then
     # Only the empty one pg_createcluster made just now.
@@ -176,17 +177,39 @@ SELECT 'CREATE ROLE whitespace LOGIN' WHERE to_regrole('whitespace') IS NULL \ge
 SELECT 'CREATE DATABASE whitespace OWNER whitespace' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'whitespace') \gexec
 ALTER ROLE whitespace PASSWORD '$(cat /etc/whitespace/database.password)';
 EOF
+    if [ -s /etc/whitespace/ops.password ]; then
+      runuser -u postgres -- psql -qAt -v ON_ERROR_STOP=1 -v actions="${WS_OPS_ACTIONS:-off}" whitespace <"$here/ops.sql"
+      ops="PASSWORD ''$(cat /etc/whitespace/ops.password)''"
+    else
+      ops=NOLOGIN
+    fi
+    runuser -u postgres -- psql -qAt -v ON_ERROR_STOP=1 <<<"SELECT 'ALTER ROLE ws_ops $ops' WHERE to_regrole('ws_ops') IS NOT NULL \gexec"
     runuser -u postgres -- pgbackrest --stanza=whitespace stanza-create
     # The first backup, so the server never runs without one.
     systemctl start whitespace-database-backup.service
   fi
-  systemctl enable -q --now whitespace-{database-backup,cases,staff-log}.timer
+  systemctl enable -q --now whitespace-{database-backup,cases,staff-changes,staff-log}.timer
   # Without a mailbox for authorities there is nothing to ask.
   if [ -s /etc/whitespace/orders.curl ]; then orders=enable; else orders=disable; fi
   systemctl "$orders" -q --now whitespace-orders.timer
 fi
 
 # --- The release and its services -------------------------------------------
+# The first version of the admin app changes no server, so its token may only
+# read. No server has the id asked for, the highest one the provider allows: a
+# token that may not write is refused before the provider looks for it.
+if has hub && [ -s /etc/whitespace/hetzner.token ] && [ "${WS_OPS_ACTIONS:-off}" = off ]; then
+  answer=$(printf 'header = "Authorization: Bearer %s"\n' "$(cat /etc/whitespace/hetzner.token)" |
+    curl -s --max-time 20 -o /dev/null -w '%{http_code}' -K - -X POST https://api.hetzner.cloud/v1/servers/9007199254740991/actions/reboot) || true
+  case $answer in
+  403) ;;
+  400 | 404 | 409 | 422)
+    echo "setup.sh: the token for ws-ops may write, and so delete every server. Make one that may only read, see \"The servers in the admin app\" in docs/deploy.md" >&2
+    exit 1
+    ;;
+  *) echo "warning: nobody can tell whether the token for ws-ops may only read. The provider answered $answer" >&2 ;;
+  esac
+fi
 services=()
 ! has hub || services+=(api)
 ! has worker || services+=(worker)
@@ -201,8 +224,14 @@ if has hub; then
   [ -z "$HUB_VOLUME" ] || "$here/volume.sh" "$HUB_VOLUME"
   install -D -m 644 "$here/files/caddy.conf" /etc/systemd/system/caddy.service.d/whitespace.conf
   install -m 644 "$here/files/Caddyfile" /etc/caddy/
+  rm -rf /etc/caddy/whitespace
+  if [ -s /etc/whitespace/hetzner.token ]; then
+    user ws-ops
+    install -D -m 644 "$here/files/ops.caddy" /etc/caddy/whitespace/ops.caddy
+    install -D -m 644 "$here/files/ws-ops.conf" /etc/systemd/system/ws@ops.service.d/ops.conf # check-allow(email): the name of a unit
+  fi
   # Caddy prints its environment to the journal: only what its file names.
-  names=$(grep -oP '\{\$\K\w+' "$here/files/Caddyfile" | sort -u)
+  names=$(grep -ohP '\{\$\K\w+' "$here"/files/{Caddyfile,ops.caddy} | sort -u)
   install -m 600 /dev/null /etc/whitespace/caddy.env
   for name in $names; do
     [ -z "${!name:-}" ] || echo "$name=${!name}"
@@ -258,6 +287,7 @@ fi
 if [ ${#services[@]} -gt 0 ]; then
   # The new hub migrates the database, so nothing older may run beside it.
   ! has worker || systemctl stop ws@worker
+  ! has hub || systemctl stop ws@ops
   ln -sfn "$target" /opt/whitespace/current
   ! has hub || { systemctl enable -q ws-fetch.socket; systemctl restart ws-fetch.socket; }
   started=$(date +%s)
@@ -277,6 +307,14 @@ if has hub; then
   systemctl enable -q --now whitespace-files-backup.timer
 fi
 systemctl enable -q --now whitespace-{check,watch}.timer
+if has hub && [ -s /etc/whitespace/hetzner.token ]; then
+  systemctl enable -q ws@ops
+  systemctl restart ws@ops
+  timeout 30 sh -c 'until curl -s -o /dev/null http://127.0.0.1:8090/ops/servers; do sleep 1; done' ||
+    { journalctl -n 20 --no-pager -u ws@ops >&2; echo "setup.sh: ws-ops does not start. Did setup.sh database run with the new folder?" >&2; exit 1; }
+elif has hub; then
+  systemctl disable -q --now ws@ops
+fi
 # Each process says at its start what it can do with its settings, for the
 # operator to read here. One that refuses a setting never gets there.
 for service in "${services[@]}"; do
