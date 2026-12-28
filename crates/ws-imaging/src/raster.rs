@@ -98,6 +98,41 @@ impl<'a> Frame<'a> {
     pub(crate) const fn pixels(&self) -> &'a [u8] {
         self.pixels
     }
+
+    /// The whole frame.
+    pub(crate) const fn window(&self) -> Window {
+        Window {
+            left: 0,
+            top: 0,
+            width: self.width,
+            height: self.height,
+        }
+    }
+
+    /// The rows of `window`, for the layout with `N` channels.
+    pub(crate) fn rows<const N: usize>(
+        &self,
+        window: Window,
+    ) -> impl DoubleEndedIterator<Item = &'a [[u8; N]]> + use<'a, N> {
+        let pixels = self.pixels.as_chunks::<N>().0;
+        let (row, left) = (self.width as usize, window.left as usize);
+        let bottom = window.top.saturating_add(window.height);
+        // [`Frame::new`] checked that every pixel has a place in memory, so
+        // the place of none saturates.
+        (window.top as usize..bottom as usize).filter_map(move |y| {
+            let from = y.saturating_mul(row).saturating_add(left);
+            pixels.get(from..)?.get(..window.width as usize)
+        })
+    }
+}
+
+/// A part of a frame, as stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Window {
+    pub(crate) left: u32,
+    pub(crate) top: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
 }
 
 /// The refusal for a decoded frame whose pixels do not match its size,
@@ -156,22 +191,33 @@ pub(crate) fn downscale(
     orientation: Orientation,
     max_side: u32,
 ) -> Result<Working, DeriveError> {
+    downscale_part(frame, frame.window(), orientation, max_side)
+}
+
+/// [`downscale`] of a part of the frame, as if it were a frame of its own.
+pub(crate) fn downscale_part(
+    frame: &Frame<'_>,
+    part: Window,
+    orientation: Orientation,
+    max_side: u32,
+) -> Result<Working, DeriveError> {
+    let to = (orientation, max_side);
     match frame.layout {
-        Layout::Grey => scale::<1>(frame, orientation, max_side, |&[v]| (v, v, v, 255)),
-        Layout::GreyAlpha => scale::<2>(frame, orientation, max_side, |&[v, a]| (v, v, v, a)),
-        Layout::Rgb => scale::<3>(frame, orientation, max_side, |&[r, g, b]| (r, g, b, 255)),
-        Layout::Rgba => scale::<4>(frame, orientation, max_side, |&[r, g, b, a]| (r, g, b, a)),
+        Layout::Grey => scale::<1>(frame, part, to, |&[v]| (v, v, v, 255)),
+        Layout::GreyAlpha => scale::<2>(frame, part, to, |&[v, a]| (v, v, v, a)),
+        Layout::Rgb => scale::<3>(frame, part, to, |&[r, g, b]| (r, g, b, 255)),
+        Layout::Rgba => scale::<4>(frame, part, to, |&[r, g, b, a]| (r, g, b, a)),
     }
 }
 
-/// [`downscale`] for pixels of `N` bytes, which `rgba` reads.
+/// [`downscale_part`] for pixels of `N` bytes, which `rgba` reads.
 fn scale<const N: usize>(
     frame: &Frame<'_>,
-    orientation: Orientation,
-    max_side: u32,
+    part: Window,
+    (orientation, max_side): (Orientation, u32),
     rgba: impl Fn(&[u8; N]) -> (u8, u8, u8, u8),
 ) -> Result<Working, DeriveError> {
-    let (w, h) = (frame.width, frame.height);
+    let (w, h) = (part.width, part.height);
     let (shown_w, shown_h) = if orientation.swaps_axes() {
         (h, w)
     } else {
@@ -202,9 +248,10 @@ fn scale<const N: usize>(
     // A frame has at most 2^32 by 2^32 pixels, each adding at most 255 *
     // 255 to a sum, so no sum overflows a u64 and no addition saturates.
     let mut sums = vec![vec![[0u64; 5]; tw_usize]; th_usize];
-    let positions = (0..h).flat_map(|y| (0..w).map(move |x| (x, y)));
-    // [`Frame::new`] checked that the pixels are exactly `w` by `h`.
-    for ((x, y), px) in positions.zip(frame.pixels.as_chunks::<N>().0) {
+    // Each row of the part holds exactly its `w` pixels.
+    let rows = (0..h).zip(frame.rows::<N>(part));
+    let pixels = rows.flat_map(|(y, line)| (0..w).zip(line).map(move |(x, px)| (x, y, px)));
+    for (x, y, px) in pixels {
         let (r, g, b, a) = rgba(px);
         let (dx, dy) = orientation
             .display_position(x, y, w, h)
