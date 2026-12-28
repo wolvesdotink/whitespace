@@ -769,7 +769,7 @@ Decisions:
 
 ## Passkeys
 
-`@whitespace/crypto/passkey` gets one secret of 32 bytes from each passkey, by the PRF extension of WebAuthn. Nothing uses it yet: [decision 0016](../../docs/decisions/0016-sign-in.md) says what it is for, and signing in still takes the 24 words.
+`@whitespace/crypto/passkey` gets one secret of 32 bytes from each passkey, by the PRF extension of WebAuthn. [Decision 0016](../../docs/decisions/0016-sign-in.md) says what it is for, and ["Openers"](#openers) what becomes of the secret.
 
 ```ts
 const passkeys = browserPasskeys(passkeyHost(process.env.EXPO_PUBLIC_WEB_APP_URL));
@@ -788,7 +788,22 @@ const used = await passkeys.open([made.id]);
 
 ## Openers
 
-An opener is a passkey or a key file that opens the account (identity protocol section 21). The 32 bytes that `passkeys.create` and `passkeys.open` give, or those of the file, make an `Opener`. The hub keeps a copy of the root key sealed to each opener, and a list of the openers that the root key signs. No route of the hub takes either yet.
+An opener is a passkey or a key file that opens the account (identity protocol section 21). The 32 bytes that `passkeys.create` and `passkeys.open` give, or those of the file, make an `Opener`. The hub keeps a copy of the root key sealed to each opener, and a list of the openers that the root key signs.
+
+**What an app calls.** `openers.ts` does the steps below against the hub, for passkeys:
+
+| Call | What it does |
+|---|---|
+| `signInWithPasskey` | Finds the account of a used passkey, checks what the hub sent, and enrols this device. From there on it is as after `signInWithPhrase` |
+| `readOpeners` | The account's openers, verified with the root key that this device holds, and whether each ever opened the account |
+| `signPasskey` | Signs the list with a new passkey. It asks the hub nothing, so whoever is offline after the touch keeps what it gave |
+| `sendOpeners` | Sends that list, as often as it takes. Do not sign another one for a lost answer |
+| `provePasskey` | Runs a whole sign-in with a used passkey, up to the enrolment, from what the hub answers now. If it ends at the root key of this device, and the hub confirms the list, the device forgets its root key |
+
+- The device that made the account keeps its root key until `provePasskey` succeeded. Each step before can fail or be cut off, and `readOpeners` says at the next start how far it got.
+- `closed` is the answer for a passkey whose account is there and does not have it, and `no_account` for one whose account is not there. Both follow from what the hub says, unsigned.
+
+The rest of this section is what these calls do, for an opener of another kind.
 
 **A new account, with its first passkey**
 

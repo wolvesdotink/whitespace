@@ -132,7 +132,7 @@ const maxChanges = 32;
 const maxListed = 1024;
 
 /** The open account record of a signed-in device. */
-interface Own {
+export interface Own {
   readonly info: AccountRecord;
   readonly rootPublic: Uint8Array;
   readonly session: Session;
@@ -348,7 +348,7 @@ export async function blockDevice(
 }
 
 /** Runs `run` with the keys of the `finalized` record, and releases them. */
-async function signedIn<T>(
+export async function signedIn<T>(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
   run: (own: Own) => Promise<T>,
@@ -367,7 +367,8 @@ async function signedIn<T>(
   }
 }
 
-function signing(options: CreateAccountOptions, session: Session): ApiClient {
+/** A client whose requests `session` signs. */
+export function signing(options: CreateAccountOptions, session: Session): ApiClient {
   return createApiClient({
     baseUrl: options.baseUrl,
     signer: session.signer(options.clock ?? systemClock),

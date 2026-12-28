@@ -186,6 +186,21 @@ export {
   type StoryRef,
 } from "./messages.ts";
 export {
+  type NewOpeners,
+  type NotOpened,
+  type OwnOpener,
+  type OwnOpeners,
+  type PasskeyOptions,
+  type PasskeySignInResult,
+  type PasskeyToAdd,
+  type ProofResult,
+  provePasskey,
+  readOpeners,
+  sendOpeners,
+  signInWithPasskey,
+  signPasskey,
+} from "./openers.ts";
+export {
   compareCode,
   type HeldKeys,
   type KeepsFor,
