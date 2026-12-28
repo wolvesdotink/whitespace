@@ -46,23 +46,35 @@ async function opened() {
       blocks.filter((block) => block.recordingOriginal !== null)[index]?.recordingOriginal ?? "",
       fromHex(derivation),
     );
+  // The same post, as the hub serves it to both sides while it is a draft.
+  const { record: _, manifest: envelope, ...post } = input;
+  const received = { receivedAt: f.now, manifest: { envelope, receivedAt: f.now } };
+  const ofDraft = (index: 0 | 1, original: string) =>
+    viewer.verifyDraftDerivation(
+      { ...post, ...received, account: f.account },
+      original,
+      fromHex(recordings.derivations[index]),
+    );
   const load = async ({ contentId }: DerivedObject) => {
     const bytes = stored.get(contentId);
     if (bytes === undefined) throw new Error(`nothing stored for ${contentId}`);
     return { ok: true as const, bytes, mediaType: null };
   };
   const versions = (derivation: string) => viewer.verifyImageVersions(input, [fromHex(derivation)]);
-  return { blocks, objectsOf, load, versions };
+  return { blocks, objectsOf, ofDraft, load, versions };
 }
 
 test("a post says what a video and a recording show, and its derivations what they play", async () => {
-  const { blocks, objectsOf, load } = await opened();
+  const { blocks, objectsOf, ofDraft, load } = await opened();
   expect(blocks.filter((block) => block.kind !== "text")).toMatchObject([
     { kind: "video", width: 320, height: 240, altText: "A test pattern.", title: null },
     { kind: "audio", title: "A test tone", imageOriginal: null, width: null },
     { kind: "video", durationMs: 60_000, imageOriginal: null },
   ]);
   const [video, sound] = [objectsOf(0), objectsOf(1)];
+  const originals = blocks.map((block) => block.recordingOriginal ?? "");
+  expect(blocks[0]?.recordingSize).toBeGreaterThan(0);
+  expect([ofDraft(0, originals[0] ?? ""), ofDraft(1, originals[1] ?? "")]).toEqual([video, sound]);
   expect(await readPlayback(video, load)).toEqual({
     kind: "ready",
     versions: [

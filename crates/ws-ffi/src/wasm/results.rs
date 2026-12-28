@@ -287,6 +287,12 @@ impl PostBlock {
         self.0.recording_original.clone()
     }
 
+    /// The size in bytes of the original of a video or a recording.
+    #[wasm_bindgen(getter, js_name = recordingSize)]
+    pub fn recording_size(&self) -> Option<f64> {
+        self.0.recording_size.map(byte_number)
+    }
+
     /// How long a video or a recording plays, in milliseconds.
     #[wasm_bindgen(getter, js_name = durationMs)]
     pub fn duration_ms(&self) -> Option<u32> {

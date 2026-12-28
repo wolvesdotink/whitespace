@@ -82,6 +82,32 @@ function publish(world: World, over: Partial<ImageStoryOptions> = {}): Promise<M
   });
 }
 
+/** The id of a draft that the other side approved. */
+const APPROVED = "2e".repeat(33);
+
+/** Runs the approved draft of a story that shows `content`. */
+function runApproved(world: World, content: VerifiedStory["content"]) {
+  const approved: VerifiedStory = {
+    storyIdText: APPROVED,
+    accountText: "",
+    ...{ createdAt: unixSeconds(1), receivedAt: unixSeconds(1), publishedAt: unixSeconds(1) },
+    expiresAt: unixSeconds(1),
+    language: "en",
+    paidPartnership: true,
+    content,
+    words: content.kind === "text" ? null : { place: "top", text: "At dawn." },
+    mentioned: "0a".repeat(16),
+    hasMention: true,
+  };
+  const client = createApiClient({
+    ...{ baseUrl: hubUrl, signer: session.signer(), fetch: world.fetch },
+  });
+  return publishApprovedStory({
+    ...{ crypto, session, client, fetch: world.fetch, approved },
+    clock: () => unixSeconds(world.now),
+  });
+}
+
 /** The value a next call continues from. */
 function resumable(result: MediaStoryResult) {
   if (result.kind === "published" || result.kind === "submitted") throw new Error(result.kind);
@@ -89,7 +115,7 @@ function resumable(result: MediaStoryResult) {
 }
 
 /** What a result comes to, in one word. */
-function outcome(result: MediaStoryResult): string {
+function outcome(result: Awaited<ReturnType<typeof runApproved>>): string {
   switch (result.kind) {
     case "refused":
       return result.refusal.code;
@@ -160,6 +186,24 @@ describe("a video story", () => {
     }
     expect(outcome(await send(world, [360, 640]))).toBe("aspect_mismatch");
     expect(world.requests).toEqual([]);
+  });
+
+  test("runs once its draft was approved, with what the provider holds already", async () => {
+    const world = new StoryWorld(START);
+    const film: VerifiedStory["content"] = {
+      ...{ kind: "video", typeCode: 3, text: null, title: null, aspectRatio: null },
+      ...{ recordingOriginal: crypto.contentIdText(file), recordingSize: file.length },
+      ...{ durationMs: 1500, width: 180, height: 320, altText: null },
+      ...{ imageOriginal: crypto.contentIdText(poster), imageSize: poster.length },
+      ...{ imageMediaType: "image/jpeg", imageLocations: ["07".repeat(32)] },
+    };
+    // This package signs no other type for a poster.
+    const other = await runApproved(world, { ...film, imageMediaType: "image/png" });
+    expect(outcome(other)).toBe("unsupported_block");
+    expect(world.requests).toEqual([]);
+    expect((await runApproved(world, film)).kind).toBe("published");
+    expect(world.sent(REGISTER)).toHaveLength(1);
+    expect(world.sent(GRANT)).toEqual([]);
   });
 
   test("goes on after a broken line and the hub's check with what the provider does not hold yet", async () => {
@@ -398,49 +442,35 @@ describe("the part of a collaboration", () => {
 
   test("runs once it was approved, with what the provider holds already", async () => {
     const world = new StoryWorld(START);
-    const storyIdText = "2e".repeat(33);
     const { contentId: original, size, mediaType } = draft();
-    const approved: VerifiedStory = {
-      storyIdText,
-      accountText: "",
-      ...{ createdAt: unixSeconds(1), receivedAt: unixSeconds(1), publishedAt: unixSeconds(1) },
-      expiresAt: unixSeconds(1),
-      language: "en",
-      paidPartnership: true,
-      content: {
-        kind: "image",
-        manifestIdText: "",
-        imageOriginal: toHex(original),
-        aspectRatio: 4,
-        altText: "The door.",
-        imageSize: size,
-        imageMediaType: mediaType,
-        imageLocations: ["07".repeat(32)],
-      },
-      words: { place: "top", text: "At dawn." },
-      mentioned: "0a".repeat(16),
-      hasMention: true,
+    const photo: VerifiedStory["content"] = {
+      kind: "image",
+      manifestIdText: "",
+      imageOriginal: toHex(original),
+      aspectRatio: 4,
+      altText: "The door.",
+      imageSize: size,
+      imageMediaType: mediaType,
+      imageLocations: ["07".repeat(32)],
     };
-    const client = createApiClient({
-      ...{ baseUrl: hubUrl, signer: session.signer(), fetch: world.fetch },
-    });
-    const options = { crypto, session, client, fetch: world.fetch };
-    const run = (content: VerifiedStory["content"]) =>
-      publishApprovedStory({
-        ...options,
-        clock: () => unixSeconds(world.now),
-        approved: { ...approved, content, ...(content.kind === "text" && { words: null }) },
-      });
-    for (const content of [approved.content, { kind: "text", text: "At dawn." } as const]) {
-      expect((await run(content)).kind).toBe("published");
+    for (const content of [photo, { kind: "text", text: "At dawn." } as const]) {
+      expect((await runApproved(world, content)).kind).toBe("published");
     }
     const sent = world.sent(PUBLISH).map(({ body }) => new TextDecoder().decode(body ?? undefined));
     for (const body of sent) {
-      expect(JSON.parse(body)).toMatchObject({ draft: storyIdText, mention: expect.any(String) });
+      expect(JSON.parse(body)).toMatchObject({ draft: APPROVED, mention: expect.any(String) });
     }
     expect(sent).toHaveLength(2);
     expect(world.sent(REGISTER)).toHaveLength(1);
     expect(world.sent(GRANT)).toEqual([]);
+
+    // A lost file, and an account that uploads elsewhere now: nothing goes up again.
+    for (const code of ["objects_missing", "unsupported_location"]) {
+      const gone = new StoryWorld(START);
+      gone.once(REGISTER, () => problem(422, code, { objects: [toHex(original)] }));
+      expect(outcome(await runApproved(gone, photo))).toBe(code);
+      expect(gone.sent(GRANT)).toEqual([]);
+    }
   });
 });
 

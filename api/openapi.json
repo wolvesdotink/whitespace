@@ -38473,6 +38473,7 @@
         "required": [
           "submitted_at",
           "delisted",
+          "derivations",
           "directory"
         ],
         "properties": {
@@ -38483,9 +38484,16 @@
             },
             "description": "The content ids, 66 lowercase hex digits each, of the manifest's objects\nthat nobody shows, as in `GET /posts/{post_id}`."
           },
+          "derivations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DerivationView"
+            },
+            "description": "What plays its videos and sounds, one for each, as in\n`GET /posts/{post_id}`. Empty for the other side while `delisted`\nnames an object."
+          },
           "directory": {
             "$ref": "#/components/schemas/CollaborationDraftDirectory",
-            "description": "The answers that verify it and its manifest."
+            "description": "The answers that verify it, its manifest and its derivations."
           },
           "manifest": {
             "type": [
@@ -38543,7 +38551,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The hub key certificate envelopes (structure type 48) of the hub\ndirectory key, in base64url without padding."
+            "description": "The hub key certificate envelopes (structure type 48) of the hub\ndirectory key and of the hub media key that signed a derivation, in\nbase64url without padding."
           },
           "key_standings": {
             "type": "array",

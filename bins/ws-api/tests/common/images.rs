@@ -2,6 +2,9 @@
 //! The tests that register manifests need objects the scan accepts, and
 //! the metering tests need exact sizes to compare charges.
 
+use sqlx::PgPool;
+use ws_protocol::ContentId;
+
 /// A PNG of exactly `len` bytes that the scan accepts, whose pixels
 /// `seed` changes: RGB rows 64 pixels wide in an uncompressed zlib stream,
 /// and a `tEXt` comment that pads the file to `len`. `len` must be at
@@ -135,4 +138,16 @@ pub fn jpeg(width: u16, height: u16, seed: u8) -> Vec<u8> {
     }
     out.extend_from_slice(&[0xFF, 0xD9]);
     out
+}
+
+/// A list of known pictures knows `photo` from now on.
+pub async fn know(pool: &PgPool, photo: &[u8]) {
+    sqlx::query(
+        "INSERT INTO media.known_images (content_id, state, list, category, exact)
+         VALUES ($1, 'match', 'test list', 'test', true)",
+    )
+    .bind(ContentId::of(photo).to_bytes().to_vec())
+    .execute(pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
 }

@@ -10,8 +10,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, LimitClass, PaidPart, PartStage, PathId, PathIds, Problem, SignedRequest, hex,
-    limited, organisation_query, parse_hex,
+    AppState, DerivationView, LimitClass, PaidPart, PartStage, PathId, PathIds, Problem,
+    SignedRequest, hex, limited, organisation_query, parse_hex,
 };
 use ws_protocol::ContentId;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
@@ -269,7 +269,8 @@ pub struct CollaborationDraftDirectory {
     /// its manifest, in base64url without padding.
     pub key_standings: Vec<String>,
     /// The hub key certificate envelopes (structure type 48) of the hub
-    /// directory key, in base64url without padding.
+    /// directory key and of the hub media key that signed a derivation, in
+    /// base64url without padding.
     pub hub_key_certificates: Vec<String>,
 }
 
@@ -297,7 +298,11 @@ pub struct CollaborationDraftContent {
     /// The content ids, 66 lowercase hex digits each, of the manifest's objects
     /// that nobody shows, as in `GET /posts/{post_id}`.
     pub delisted: Vec<String>,
-    /// The answers that verify it and its manifest.
+    /// What plays its videos and sounds, one for each, as in
+    /// `GET /posts/{post_id}`. Empty for the other side while `delisted`
+    /// names an object.
+    pub derivations: Vec<DerivationView>,
+    /// The answers that verify it, its manifest and its derivations.
     pub directory: CollaborationDraftDirectory,
 }
 
@@ -326,6 +331,7 @@ fn whole_view(draft: Whole) -> CollaborationDraftContent {
             .flatten()
             .map(ContentId::to_text)
             .collect(),
+        derivations: draft.derivations,
         directory: CollaborationDraftDirectory {
             key_standings: encoded(draft.directory.key_standings),
             hub_key_certificates: encoded(draft.directory.hub_key_certificates),

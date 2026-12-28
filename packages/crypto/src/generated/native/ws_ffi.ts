@@ -1612,6 +1612,10 @@ export type PostBlock = {
      */
     recordingOriginal?: string,
     /**
+     * The size in bytes of that original, from the verified manifest.
+     */
+    recordingSize?: bigint,
+    /**
      * How long a video or a recording plays, in milliseconds, as the
      * creator signed it.
      */
@@ -1661,6 +1665,7 @@ const FfiConverterTypePostBlock = (() => {
                 imageMediaType: FfiConverterOptionalUInt16.readFromCursor(c), 
                 imageLocations: FfiConverterSequenceString.readFromCursor(c), 
                 recordingOriginal: FfiConverterOptionalString.readFromCursor(c), 
+                recordingSize: FfiConverterOptionalUInt64.readFromCursor(c), 
                 durationMs: FfiConverterOptionalUInt32.readFromCursor(c), 
                 width: FfiConverterOptionalUInt16.readFromCursor(c), 
                 height: FfiConverterOptionalUInt16.readFromCursor(c), 
@@ -1678,6 +1683,7 @@ const FfiConverterTypePostBlock = (() => {
             FfiConverterOptionalUInt16.writeIntoCursor(value.imageMediaType, c);
             FfiConverterSequenceString.writeIntoCursor(value.imageLocations, c);
             FfiConverterOptionalString.writeIntoCursor(value.recordingOriginal, c);
+            FfiConverterOptionalUInt64.writeIntoCursor(value.recordingSize, c);
             FfiConverterOptionalUInt32.writeIntoCursor(value.durationMs, c);
             FfiConverterOptionalUInt16.writeIntoCursor(value.width, c);
             FfiConverterOptionalUInt16.writeIntoCursor(value.height, c);
@@ -1694,6 +1700,7 @@ const FfiConverterTypePostBlock = (() => {
              FfiConverterOptionalUInt16.allocationSize(value.imageMediaType) +
              FfiConverterSequenceString.allocationSize(value.imageLocations) +
              FfiConverterOptionalString.allocationSize(value.recordingOriginal) +
+             FfiConverterOptionalUInt64.allocationSize(value.recordingSize) +
              FfiConverterOptionalUInt32.allocationSize(value.durationMs) +
              FfiConverterOptionalUInt16.allocationSize(value.width) +
              FfiConverterOptionalUInt16.allocationSize(value.height) +
@@ -6903,6 +6910,46 @@ export class ViewerState extends UniffiAbstractObject {
     }
     
 /**
+ * Verifies the `derivation` that the hub signed for `original`, 33 bytes, a
+ * video or a recording of the draft `requested`, and returns what a player
+ * may load for it (storage section 9.2). It verifies the draft again, as
+ * [`verify_draft`](Self::verify_draft) does, or with `is_story` as
+ * [`verify_story_draft`](Self::verify_story_draft).
+ *
+ * # Errors
+ *
+ * Those of these two, then those of
+ * [`verify_derivation`](Self::verify_derivation) after its post.
+ */
+    verifyDraftDerivation(draft: Uint8Array, isStory: boolean, manifest: Uint8Array, manifestReceivedAt: bigint, standings: Array<Uint8Array>, requested: Uint8Array, account: Uint8Array, receivedAt: bigint, original: Uint8Array, derivation: Uint8Array, systemTime: bigint): Array<DerivedObject> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_viewerstate_verify_draft_derivation(
+                uniffiTypeViewerStateObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(draft, nativeModule().rustbuffer_alloc),
+        FfiConverterBool.lower(isStory, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(manifest, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(manifestReceivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(standings, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(requested, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(receivedAt, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(original, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(derivation, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceTypeDerivedObject.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
  * Verifies the figures of `draft`, 33 bytes, the id of the draft that went
  * live, of `account`, 16 bytes, the side that delivered the part. The hub
  * signs them, so no root key is pinned for it.
@@ -8147,6 +8194,9 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_draft() !== 10076) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_draft");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_draft_derivation() !== 19425) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_draft_derivation");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_verify_figures() !== 5396) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_verify_figures");

@@ -361,6 +361,7 @@ function block(made: native.PostBlock): wasm.PostBlock {
     imageMediaType: made.imageMediaType,
     imageLocations: made.imageLocations,
     recordingOriginal: made.recordingOriginal,
+    recordingSize: made.recordingSize === undefined ? undefined : Number(made.recordingSize),
     durationMs: made.durationMs,
     width: made.width,
     height: made.height,
@@ -549,6 +550,29 @@ class ViewerState extends Owned implements wasm.ViewerState {
         now,
       );
     return story(run(verify));
+  }
+
+  verifyDraftDerivation(
+    ...given: Given<Parameters<wasm.ViewerState["verifyDraftDerivation"]>>
+  ): wasm.DerivedObject[] {
+    const [draft, isStory, media, mediaAt, standings, id, account, received, ...rest] = given;
+    const [original, derivation, at] = rest;
+    const [manifestAt, receivedAt, now] = [BigInt(mediaAt), BigInt(received), BigInt(at)];
+    const verify = () =>
+      this.#state.verifyDraftDerivation(
+        draft,
+        isStory,
+        media,
+        manifestAt,
+        standings,
+        id,
+        account,
+        receivedAt,
+        original,
+        derivation,
+        now,
+      );
+    return run(verify).map((made) => owned({ ...made, size: Number(made.size) }));
   }
 
   verifyDerivation(
