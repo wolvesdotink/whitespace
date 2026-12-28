@@ -14670,7 +14670,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_returned` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_announced`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_returned` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nrole or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -21737,6 +21737,374 @@
         "x-whitespace-limit-class": "post_read"
       }
     },
+    "/posts/collections": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "The collections in Explore.",
+        "description": "Posts that Whitespace staff chose and put in order, under a title and a\nsentence. The same for everyone but for posts that their authors show only to\npeople who are signed in: a collection with fewer than 3 posts for its reader\nis not in the list.",
+        "operationId": "list_collections",
+        "responses": {
+          "200": {
+            "description": "The running collections.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunningCollections"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
+        "x-whitespace-limit-class": "post_read"
+      }
+    },
+    "/posts/collections/mine": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "The collections in Explore that show a post of the caller.",
+        "description": "As everyone reads them who is signed in, and whether the caller keeps all\ntheir posts out. Editors, admins and owners of an organisation read it for\ntheir organisation.",
+        "operationId": "list_own_collections",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation that the caller acts for, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The collections.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnCollections"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the path, the query or the body does not parse. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Keep all posts of the caller out of the collections in Explore, or not.",
+        "description": "Those that are in one leave it at once, and no curator can choose any, later\nones included. Admins and owners of an organisation say it for their\norganisation. Idempotent.",
+        "operationId": "put_own_collections",
+        "parameters": [
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation that the caller acts for, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeptOutOfCollections"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "It is as the body says."
+          },
+          "400": {
+            "description": "`malformed`: the path, the query or the body does not parse. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`account_suspended`: a suspended person lets curators choose nothing again, and changes nothing for an organisation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`organisation_not_found`: the caller is no admin or owner of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "post_write"
+      }
+    },
+    "/posts/collections/{id}": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "A collection with its posts.",
+        "description": "What `GET /posts/{post_id}` would not serve to its reader is left out, and so\nis an advertisement.",
+        "operationId": "get_collection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The collection, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The collection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the id is not 32 lowercase hex digits, or the request has a query.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`collection_not_found`: none has this id, it ended, or it has fewer than 3 posts for its reader.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error, as for `GET /posts/{post_id}`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "whitespace_reading_pass": []
+          }
+        ],
+        "x-whitespace-limit-class": "post_read"
+      }
+    },
     "/posts/explore": {
       "get": {
         "tags": [
@@ -22357,6 +22725,391 @@
           }
         ],
         "x-whitespace-limit-class": "post_search"
+      }
+    },
+    "/posts/staff/candidates/{post_id}": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "A post as a curator reads it before they choose it. Requires `curate`.",
+        "description": "The answer of `GET /posts/{post_id}` to a reader who is signed in, and why no\ncollection takes the post, if so. It shows staff nothing that everyone does\nnot read.",
+        "operationId": "get_candidate",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The post.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Candidate"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see\ndocs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `curate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: the hub serves everyone no post with this id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error, as for `GET /posts/{post_id}`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`hub_key_unusable` or `busy`, as for `GET /posts/{post_id}`.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before asking again. Sent with `busy` only."
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/posts/staff/collections": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "The collections the hub keeps, also ended ones. Requires `curate`.",
+        "operationId": "list_kept_collections",
+        "responses": {
+          "200": {
+            "description": "The collections.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeptCollections"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see\ndocs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `curate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      }
+    },
+    "/posts/staff/collections/{id}": {
+      "put": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Open a collection to readers, or change it. Requires `curate`.",
+        "description": "The body is the whole collection. The staff log gets an entry for each thing\nthat changed. A repeat with the same words, end and posts changes nothing. A\npost that is in it already stays, whatever became of it.",
+        "operationId": "put_collection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "32 lowercase hex digits that the client drew at random for a new collection.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewCollection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The collection is as the body says.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionVersion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: also fewer than 3 posts, more than 20, or one twice.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see\ndocs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `curate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`collection_not_found`: the version is not 0 and no collection has this id. `post_not_found`: everyone finds no post with the id at the place `block` in `posts`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`collection_changed`: the version is not the newest. `collection_ended`. `too_many_collections`: 6 run already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_words`: a title or a sentence. `invalid_end`. For the post at the place `block` in `posts`: `post_unfit`, an advertisement, a highlight or one that its author keeps out, and `same_account`, which has another post before it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
+      },
+      "delete": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "End a collection now. Requires `curate`.",
+        "description": "No reader finds it any more. Repeating it changes nothing.",
+        "operationId": "end_collection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The collection, 32 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The collection ended."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`not_staff`, `not_yet_valid`, `expired`, `replayed`: see\ndocs/protocol/staff.md.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`missing_permission`: the signer does not hold `curate`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`collection_not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "staff"
       }
     },
     "/posts/views": {
@@ -22983,6 +23736,223 @@
           },
           "403": {
             "description": "`account_suspended`: a suspended person deletes nothing for an organisation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: no post of the caller, or of the organisation, has this id. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "post_write"
+      }
+    },
+    "/posts/{post_id}/collections": {
+      "get": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Whether the author keeps a post out of the collections in Explore.",
+        "description": "For the author, and for editors, admins and owners of an organisation for a\npost in its voice. It does not say whether they keep all their posts out.",
+        "operationId": "get_kept_out",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation that the caller acts for, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether they do.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeptOutOfCollections"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the path, the query or the body does not parse. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`post_not_found`: no post of the caller, or of the organisation, has this id. `organisation_not_found`: the caller is no editor, admin or owner of an organisation with this id that has a voice key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than any body this module reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "posts"
+        ],
+        "summary": "Keep a post out of the collections in Explore, or not.",
+        "description": "It leaves those it is in at once, and no curator can choose it. Its author\nsays so, and for a post in the voice of an organisation an editor, an admin or\nan owner. Idempotent.",
+        "operationId": "put_kept_out",
+        "parameters": [
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "The post id, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "The id of the organisation that the caller acts for, 32 lowercase hex digits.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KeptOutOfCollections"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "It is as the body says."
+          },
+          "400": {
+            "description": "`malformed`: the path, the query or the body does not parse. Or the signature header does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`account_suspended`: a suspended person lets curators choose nothing again, and changes nothing for an organisation.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -30691,6 +31661,26 @@
           },
           {
             "type": "object",
+            "description": "Whitespace staff chose one of the caller's posts for a collection in\nExplore: one notification for the post, for the newest one. Which it is\nstands at `GET /posts/collections/mine` while it runs. The caller can\ntake the post out at `PUT /posts/{post_id}/collections`.",
+            "required": [
+              "post_id",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "post_collected"
+                ]
+              },
+              "post_id": {
+                "type": "string",
+                "description": "The post id, 66 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The review sent one of the caller's comments back, held it or could\nnot review it. The comment is the one of this post at\n`GET /comments/mine`, with its reason.",
             "required": [
               "post_id",
@@ -31818,6 +32808,31 @@
             "description": "Whether the caller blocks it."
           }
         }
+      },
+      "Candidate": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PostAnswer",
+            "description": "What everyone reads who is signed in."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "unfit": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Unfit",
+                    "description": "Why no collection takes it. Absent for one that a collection takes."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "A post that a curator may choose."
       },
       "CaseComment": {
         "type": "object",
@@ -33493,6 +34508,80 @@
           "written_by": {
             "$ref": "#/components/schemas/CollaborationSide",
             "description": "The side that wrote it."
+          }
+        }
+      },
+      "CollectionAnswer": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CollectionView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "posts",
+              "directory",
+              "rule"
+            ],
+            "properties": {
+              "directory": {
+                "$ref": "#/components/schemas/DirectoryAnswers",
+                "description": "The directory answers for every post."
+              },
+              "posts": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PostView"
+                },
+                "description": "3 to 20, in the order of `rule`, all in one answer."
+              },
+              "rule": {
+                "$ref": "#/components/schemas/Rule",
+                "description": "How the posts are sorted."
+              }
+            }
+          }
+        ],
+        "description": "A collection with its posts."
+      },
+      "CollectionVersion": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version now, which the next change names."
+          }
+        }
+      },
+      "CollectionView": {
+        "type": "object",
+        "description": "What readers find above the posts of a collection.",
+        "required": [
+          "id",
+          "title",
+          "sentence",
+          "ends_at"
+        ],
+        "properties": {
+          "ends_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it ends, in seconds since the Unix epoch."
+          },
+          "id": {
+            "type": "string",
+            "description": "32 lowercase hex digits."
+          },
+          "sentence": {
+            "$ref": "#/components/schemas/InBothLanguages",
+            "description": "What the posts have in common."
+          },
+          "title": {
+            "$ref": "#/components/schemas/InBothLanguages"
           }
         }
       },
@@ -35729,6 +36818,25 @@
           }
         }
       },
+      "InBothLanguages": {
+        "type": "object",
+        "description": "A text in the languages of the app.",
+        "required": [
+          "de",
+          "en"
+        ],
+        "properties": {
+          "de": {
+            "type": "string",
+            "description": "German."
+          },
+          "en": {
+            "type": "string",
+            "description": "English."
+          }
+        },
+        "additionalProperties": false
+      },
       "InvitationPage": {
         "type": "object",
         "description": "One page of the caller's open invitations.",
@@ -35808,6 +36916,105 @@
           "role": {
             "type": "string",
             "description": "The role: `member`, `editor`, `admin` or `owner`."
+          }
+        }
+      },
+      "KeptCollection": {
+        "type": "object",
+        "description": "A collection as curators read it, also one that ended.",
+        "required": [
+          "id",
+          "version",
+          "title",
+          "sentence",
+          "started_at",
+          "ends_at",
+          "ended",
+          "changed_by",
+          "posts"
+        ],
+        "properties": {
+          "changed_by": {
+            "type": "string",
+            "description": "The staff member who changed it last, 32 lowercase hex digits."
+          },
+          "ended": {
+            "type": "boolean"
+          },
+          "ends_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string",
+            "description": "32 lowercase hex digits."
+          },
+          "posts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeptPost"
+            }
+          },
+          "sentence": {
+            "$ref": "#/components/schemas/InBothLanguages"
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In seconds since the Unix epoch, as `ends_at`."
+          },
+          "title": {
+            "$ref": "#/components/schemas/InBothLanguages"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "KeptCollections": {
+        "type": "object",
+        "required": [
+          "collections"
+        ],
+        "properties": {
+          "collections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KeptCollection"
+            },
+            "description": "The newest first, at most 100."
+          }
+        }
+      },
+      "KeptOutOfCollections": {
+        "type": "object",
+        "description": "What an author says of the collections in Explore.",
+        "required": [
+          "kept_out"
+        ],
+        "properties": {
+          "kept_out": {
+            "type": "boolean",
+            "description": "Whether no collection may show the post, or any post of the account."
+          }
+        },
+        "additionalProperties": false
+      },
+      "KeptPost": {
+        "type": "object",
+        "required": [
+          "post_id",
+          "shown"
+        ],
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "The post id, 66 lowercase hex digits."
+          },
+          "shown": {
+            "type": "boolean",
+            "description": "Whether readers who are signed in find it there now. Not one that a\nmoderator removed or marked as an advertisement, of a closed account, or in a\nproject that is not public."
           }
         }
       },
@@ -36922,6 +38129,45 @@
             "description": "The device certificate envelope, signed by the account's root key,\nin base64url without padding."
           }
         }
+      },
+      "NewCollection": {
+        "type": "object",
+        "description": "What a curator makes of a collection.",
+        "required": [
+          "version",
+          "title",
+          "sentence",
+          "ends_at",
+          "posts"
+        ],
+        "properties": {
+          "ends_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it ends, in seconds since the Unix epoch: later than now, at most 30\ndays after its start."
+          },
+          "posts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "3 to 20 post ids in the order they show, none twice, at most one of each\naccount."
+          },
+          "sentence": {
+            "$ref": "#/components/schemas/InBothLanguages",
+            "description": "What the posts have in common, 1 to 200 characters in each language,\nwithout a line break."
+          },
+          "title": {
+            "$ref": "#/components/schemas/InBothLanguages",
+            "description": "1 to 60 characters in each language, without a line break."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version that the curator read, 0 for a new collection."
+          }
+        },
+        "additionalProperties": false
       },
       "NewComment": {
         "type": "object",
@@ -38545,6 +39791,45 @@
           "appeal_rejected"
         ]
       },
+      "OwnCollection": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CollectionView"
+          },
+          {
+            "type": "object",
+            "required": [
+              "post_id"
+            ],
+            "properties": {
+              "post_id": {
+                "type": "string",
+                "description": "The post of the account in it, 66 lowercase hex digits."
+              }
+            }
+          }
+        ]
+      },
+      "OwnCollections": {
+        "type": "object",
+        "required": [
+          "kept_out",
+          "collections"
+        ],
+        "properties": {
+          "collections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnCollection"
+            },
+            "description": "The running collections that show a post of the account, those that\nopened last first."
+          },
+          "kept_out": {
+            "type": "boolean",
+            "description": "Whether the account keeps all its posts out of collections."
+          }
+        }
+      },
       "OwnComment": {
         "type": "object",
         "description": "One of the caller's comments, as only its writer sees it.",
@@ -39754,7 +41039,8 @@
           "moderate",
           "operate_infrastructure",
           "enter_costs",
-          "read_staff_log"
+          "read_staff_log",
+          "curate"
         ]
       },
       "PictureView": {
@@ -42016,7 +43302,8 @@
           "moderator",
           "operator",
           "finance",
-          "auditor"
+          "auditor",
+          "curator"
         ]
       },
       "Roles": {
@@ -42078,8 +43365,24 @@
         "enum": [
           "newest_first",
           "oldest_first",
-          "explore_sample"
+          "explore_sample",
+          "chosen_by_staff"
         ]
+      },
+      "RunningCollections": {
+        "type": "object",
+        "required": [
+          "collections"
+        ],
+        "properties": {
+          "collections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollectionView"
+            },
+            "description": "Those that opened last first, at most 6."
+          }
+        }
       },
       "ScanState": {
         "type": "string",
@@ -42465,7 +43768,13 @@
           "order_answer",
           "transparency_publish",
           "match_tell",
-          "match_view"
+          "match_view",
+          "collection_open",
+          "collection_edit",
+          "collection_order",
+          "collection_close",
+          "collection_add",
+          "collection_take"
         ]
       },
       "StartedBy": {
@@ -43849,6 +45158,15 @@
             "description": "Newest first. A year that is missing is not published."
           }
         }
+      },
+      "Unfit": {
+        "type": "string",
+        "description": "Why no curator can choose a post that everyone reads.",
+        "enum": [
+          "highlight",
+          "advertising",
+          "kept_out"
+        ]
       },
       "Unfounded": {
         "type": "object",

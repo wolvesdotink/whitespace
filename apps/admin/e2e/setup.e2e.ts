@@ -257,11 +257,18 @@ test("a staff member sets up a device, sees what the role allows, and as an owne
   await page.getByRole("checkbox", { name: en["role.moderator"] }).click();
   const enrolStops = await checkStep(page, "enrol form", shoot);
   const firstField = enrolStops.indexOf(`textbox "${en["enrol.key"]}"`);
-  expect([...enrolStops.slice(firstField), ...enrolStops.slice(0, firstField)].slice(0, 7)).toEqual(
+  expect([...enrolStops.slice(firstField), ...enrolStops.slice(0, firstField)].slice(0, 8)).toEqual(
     [
       `textbox "${en["enrol.key"]}"`,
       ...(
-        ["role.owner", "role.moderator", "role.operator", "role.finance", "role.auditor"] as const
+        [
+          "role.owner",
+          "role.moderator",
+          "role.operator",
+          "role.finance",
+          "role.auditor",
+          "role.curator",
+        ] as const
       ).map((id) => `checkbox "${en[id]}"`),
       `button "${en["enrol.submit"]}"`,
     ],

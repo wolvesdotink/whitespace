@@ -75,6 +75,10 @@ const ONLY_WITH_A_PASS: &[(&str, &str, StatusCode)] = &[
     ),
 ];
 
+/// The unsigned operations that read a collection, for the test
+/// `a_collection_shows_what_its_reader_may_read`: it takes staff to make one.
+const COLLECTIONS: [&str; 2] = ["GET /posts/collections", "GET /posts/collections/{id}"];
+
 /// The unsigned operation that the test
 /// `a_photo_on_a_node_asks_each_viewer_of_its_post` reads: it needs hosted
 /// storage and a node.
@@ -323,6 +327,7 @@ async fn every_unsigned_read_of_content_asks_who_may_read_it(pool: PgPool) {
     known.extend(site.direct(1).map(|read| read.0.to_owned()));
     known.extend(site.lists().map(|read| read.0.to_owned()));
     known.insert(RELAYED.to_owned());
+    known.extend(COLLECTIONS.map(str::to_owned));
     assert_eq!(unsigned, known);
 
     let pass = site.pass(&site.setup, 0).await;
@@ -355,6 +360,41 @@ async fn every_unsigned_read_of_content_asks_who_may_read_it(pool: PgPool) {
                         assert_eq!(answer.json()["code"], "sign_in_required", "{what}");
                     }
                 }
+            }
+        }
+    }
+}
+
+/// The second account closes its content, so a reader without a pass finds two
+/// posts of the three, which are too few.
+#[sqlx::test(migrations = false)]
+async fn a_collection_shows_what_its_reader_may_read(pool: PgPool) {
+    let site = Site::start(&pool).await;
+    let owner = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+    let staff = enrolled_owner(&site.setup, &owner).await;
+    let words = json!({"de": "Farn", "en": "Fern"});
+    let body = json!({"version": 0, "title": words, "sentence": words,
+                      "ends_at": site.setup.now().as_secs() + 86_400, "posts": site.posts});
+    let id = "07".repeat(16);
+    let put = format!("/posts/staff/collections/{id}");
+    let by = (&owner, staff.as_str());
+    let (status, answer) = staff_call(&site.setup, by, "PUT", &put, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let pass = site.pass(&site.setup, 0).await;
+    let one = format!("/posts/collections/{id}");
+    for readers in ["signed_in", "everybody"] {
+        site.set(readers).await;
+        for pass in [None, Some(pass.as_str())] {
+            let open = readers == "everybody" || pass.is_some();
+            let list = site.read("/posts/collections", pass).await.json();
+            let found = list["collections"].as_array().map(Vec::len);
+            assert_eq!(found, Some(open.into()), "{readers} {pass:?}");
+            let read = site.read(&one, pass).await;
+            if open {
+                let posts = read.json()["posts"].as_array().map(Vec::len);
+                assert_eq!(posts, Some(3), "{readers} {pass:?}");
+            } else {
+                assert_eq!(read.json()["code"], "collection_not_found");
             }
         }
     }

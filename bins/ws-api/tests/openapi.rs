@@ -507,6 +507,68 @@ fn documents_the_posts_routes() {
             true,
             &["204", "400", "401", "413", "429"][..],
         ),
+        (
+            "/posts/collections",
+            "get",
+            false,
+            &["200", "400", "401", "429"][..],
+        ),
+        (
+            "/posts/collections/{id}",
+            "get",
+            false,
+            &["200", "400", "401", "404", "429", "500", "503"][..],
+        ),
+        (
+            "/posts/collections/mine",
+            "get",
+            true,
+            &["200", "400", "401", "404", "413", "429"][..],
+        ),
+        (
+            "/posts/collections/mine",
+            "put",
+            true,
+            &["204", "400", "401", "403", "404", "410", "413", "429"][..],
+        ),
+        (
+            "/posts/{post_id}/collections",
+            "get",
+            true,
+            &["200", "400", "401", "404", "413", "429"][..],
+        ),
+        (
+            "/posts/{post_id}/collections",
+            "put",
+            true,
+            &["204", "400", "401", "403", "404", "410", "413", "429"][..],
+        ),
+        (
+            "/posts/staff/collections",
+            "get",
+            true,
+            &["200", "401", "403", "429"][..],
+        ),
+        (
+            "/posts/staff/collections/{id}",
+            "put",
+            true,
+            &[
+                "200", "400", "401", "403", "404", "409", "413", "422", "429",
+            ][..],
+        ),
+        (
+            "/posts/staff/collections/{id}",
+            "delete",
+            true,
+            &["204", "400", "401", "403", "404", "429"][..],
+        ),
+        (
+            "/posts/staff/candidates/{post_id}",
+            "get",
+            true,
+            &["200", "400", "401", "403", "404", "429", "500", "503"][..],
+        ),
     ];
     let posts: usize = paths
         .as_object()

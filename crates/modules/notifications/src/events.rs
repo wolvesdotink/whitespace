@@ -14,10 +14,10 @@ use ws_core::{
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Delivery, DeviceRevoked,
     Event, ExportError, ExportFuture, ExportSink, Followed, FormerOwnerLogin, HandlerError,
     KeyShared, MarkedAsAd, MessagesWarned, MonthlyChange, MonthlySupportChanged,
-    OrganisationRemoved, PayoutFailed, PictureRemoved, PostRemoved, PostTopicRemoved,
-    ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved, ReportDecided,
-    RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription, SupportReceived,
-    SupportWentBack, SuspensionEnded, WebsiteUnproven, parse_hex,
+    OrganisationRemoved, PayoutFailed, PictureRemoved, PostCollected, PostRemoved,
+    PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
+    ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription,
+    SupportReceived, SupportWentBack, SuspensionEnded, WebsiteUnproven, parse_hex,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -46,6 +46,13 @@ impl Notice for CommentPublished {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let post_id = parse_hex(self.post_id.as_bytes())?;
         Some((account(&self.author)?, Subject::PostCommented(post_id)))
+    }
+}
+
+impl Notice for PostCollected {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let post_id = parse_hex(self.post_id.as_bytes())?;
+        Some((account(&self.account)?, Subject::PostCollected(post_id)))
     }
 }
 

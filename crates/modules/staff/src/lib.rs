@@ -90,16 +90,19 @@ pub enum Role {
     Finance,
     /// Reads the staff log.
     Auditor,
+    /// Chooses the posts of the collections in Explore.
+    Curator,
 }
 
 impl Role {
     /// Every role.
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Role::Owner,
         Role::Moderator,
         Role::Operator,
         Role::Finance,
         Role::Auditor,
+        Role::Curator,
     ];
 
     /// The role as the database stores it.
@@ -110,6 +113,7 @@ impl Role {
             Role::Operator => "operator",
             Role::Finance => "finance",
             Role::Auditor => "auditor",
+            Role::Curator => "curator",
         }
     }
 
@@ -127,6 +131,7 @@ impl Role {
             Role::Operator => &[Permission::OperateInfrastructure],
             Role::Finance => &[Permission::EnterCosts],
             Role::Auditor => &[Permission::ReadStaffLog],
+            Role::Curator => &[Permission::Curate],
         }
     }
 }
@@ -151,6 +156,7 @@ impl Module for Staff {
         vec![
             Migration::new(1, "staff", include_str!("../migrations/0001_staff.sql")),
             Migration::new(2, "log", include_str!("../migrations/0002_log.sql")),
+            Migration::new(3, "curator", include_str!("../migrations/0003_curator.sql")),
         ]
     }
 

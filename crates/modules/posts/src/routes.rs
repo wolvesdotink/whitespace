@@ -44,6 +44,8 @@ use crate::store::{self, Audience, Eligibility, Outcome, Place, Places, Served};
 use crate::text;
 use ws_core::{HubRecordSigner, Topic};
 
+mod collections;
+
 /// The largest body the module reads: the JSON of a publication with the
 /// largest envelope the protocol allows, in base64url, and room for the
 /// member names, the pages, the limit of the comments and the topic.
@@ -99,6 +101,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::AccountRead, routes!(list_own_posts)))
         .routes(limited(LimitClass::View, routes!(count_views)))
         .routes(limited(LimitClass::AccountRead, routes!(get_views)))
+        .merge(collections::router())
         .layer(DefaultBodyLimit::max(BODY_LIMIT_BYTES))
         .layer(map_response(no_store))
         .layer(Extension(Shared { env }))

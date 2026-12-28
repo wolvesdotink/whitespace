@@ -42,7 +42,7 @@ use sqlx::{PgConnection, PgPool};
 use tracing::error;
 use utoipa::ToSchema;
 use ws_protocol::identity::CanonicalQuery;
-use ws_protocol::{AccountId, KeyId};
+use ws_protocol::{AccountId, CONTENT_ID_LEN, ContentId, KeyId};
 
 use crate::auth::{json_body, signature_rejection};
 use crate::{AppState, LookupFuture, Problem, SignableRequest, UnverifiedRequest};
@@ -107,6 +107,8 @@ permissions! {
     EnterCosts = "enter_costs",
     /// Read the staff log and the transparency numbers of any year.
     ReadStaffLog = "read_staff_log",
+    /// Choose the posts of the collections in Explore.
+    Curate = "curate",
 }
 
 /// What a [`StaffRequest`] requires: a type of [`require`].
@@ -310,6 +312,18 @@ pub enum StaffAction {
     /// A moderator asked to see a picture of a case that a list of known pictures
     /// knows. The entry commits before the hub answers the picture.
     MatchView,
+    /// A curator opened a collection of posts to readers.
+    CollectionOpen,
+    /// A curator changed the words or the end of a collection.
+    CollectionEdit,
+    /// A curator changed the order of the posts that stay in a collection.
+    CollectionOrder,
+    /// A curator ended a collection before its time.
+    CollectionClose,
+    /// A curator put a post into a collection.
+    CollectionAdd,
+    /// A curator took a post out of a collection.
+    CollectionTake,
 }
 
 impl StaffAction {
@@ -356,6 +370,12 @@ impl StaffAction {
         StaffAction::TransparencyPublish,
         StaffAction::MatchTell,
         StaffAction::MatchView,
+        StaffAction::CollectionOpen,
+        StaffAction::CollectionEdit,
+        StaffAction::CollectionOrder,
+        StaffAction::CollectionClose,
+        StaffAction::CollectionAdd,
+        StaffAction::CollectionTake,
     ];
 
     /// The stable name of the action, as the log stores and answers it.
@@ -402,6 +422,12 @@ impl StaffAction {
             StaffAction::TransparencyPublish => "transparency_publish",
             StaffAction::MatchTell => "match_tell",
             StaffAction::MatchView => "match_view",
+            StaffAction::CollectionOpen => "collection_open",
+            StaffAction::CollectionEdit => "collection_edit",
+            StaffAction::CollectionOrder => "collection_order",
+            StaffAction::CollectionClose => "collection_close",
+            StaffAction::CollectionAdd => "collection_add",
+            StaffAction::CollectionTake => "collection_take",
         }
     }
 }
@@ -430,17 +456,39 @@ pub enum StaffResource {
     /// A year, its four decimal digits two to a byte: 2026 is `20 26`, so the
     /// hex the log answers reads as the year.
     Year([u8; 2]),
+    /// A collection of posts, by its 16-byte id.
+    Collection([u8; 16]),
+    /// A post in a collection, see [`collection_post`](Self::collection_post).
+    CollectionPost([u8; COLLECTION_POST_LEN]),
 }
 
+/// The length of a collection's id with a post's behind it.
+const COLLECTION_POST_LEN: usize = 16 + CONTENT_ID_LEN;
+
 impl StaffResource {
+    /// The post `post_id` in a collection: the collection's id, then the
+    /// post's, so that the hex the log answers ends with the text of the post's id.
+    pub fn collection_post(collection: &[u8; 16], post_id: &ContentId) -> Self {
+        let mut id = [0; COLLECTION_POST_LEN];
+        let bytes = collection.iter().copied().chain(post_id.to_bytes());
+        for (slot, byte) in id.iter_mut().zip(bytes) {
+            *slot = byte;
+        }
+        Self::CollectionPost(id)
+    }
+
     /// The id's bytes: 16 for a staff id, a case id, an order id, an account id
-    /// or a payment id, 32 for a key id, 8 for a server, 2 for a year, 1 (a zero
-    /// byte) for the ledger.
+    /// a payment id or a collection id, 49 for a post in a collection, 32 for a
+    /// key id, 8 for a server, 2 for a year, 1 (a zero byte) for the ledger.
     pub fn as_bytes(&self) -> &[u8] {
         match self {
             StaffResource::Staff(staff) => staff.as_bytes(),
             StaffResource::Key(key) => key.as_bytes(),
-            StaffResource::Case(id) | StaffResource::Order(id) | StaffResource::Payment(id) => id,
+            StaffResource::Case(id)
+            | StaffResource::Order(id)
+            | StaffResource::Payment(id)
+            | StaffResource::Collection(id) => id,
+            StaffResource::CollectionPost(ids) => ids,
             StaffResource::Server(server) => server,
             StaffResource::Ledger => &[0],
             StaffResource::Year(digits) => digits,
@@ -495,6 +543,12 @@ impl StaffAction {
             | StaffAction::TransfersSuspend
             | StaffAction::TransfersResume
             | StaffAction::PaymentClose => Permission::EnterCosts,
+            StaffAction::CollectionOpen
+            | StaffAction::CollectionEdit
+            | StaffAction::CollectionOrder
+            | StaffAction::CollectionClose
+            | StaffAction::CollectionAdd
+            | StaffAction::CollectionTake => Permission::Curate,
         }
     }
 }

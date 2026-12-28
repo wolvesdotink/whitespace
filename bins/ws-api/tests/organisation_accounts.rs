@@ -2573,10 +2573,12 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     "GET /notifications/mine",
     "GET /posts/own",
     "GET /posts/withheld/{post_id}",
+    "GET /posts/{post_id}/collections",
     "GET /posts/{post_id}/publisher",
     "GET /social/post-likes/{post_id}/likers",
     "PUT /comments/by-post/{post_id}/closed",
     "PUT /posts/{post_id}",
+    "PUT /posts/{post_id}/collections",
     "PUT /posts/{post_id}/pages",
     "PUT /posts/{post_id}/topic",
     // The figures of a post in a request to work together: everyone read it when
@@ -2598,6 +2600,11 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     "GET /moderation/reports",
     "GET /moderation/statements",
     "POST /moderation/open-reports/state",
+    // The caller's post in a collection that everyone finds.
+    "GET /posts/collections/mine",
+    // For curators: the ids that they chose while everyone read the posts, and
+    // whether everyone does now.
+    "GET /posts/staff/collections",
     // For moderators, about a case or an order.
     "GET /moderation/cases",
     "GET /moderation/cases/{case_id}",
@@ -2682,6 +2689,25 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
     let (topic, nature) = (format!("/posts/{post}/topic"), json!({"topic": "nature"}));
     worked(&tell(setup, &author, "PUT", &topic, &nature).await);
 
+    // Staff chose it for a collection while everyone read it, beside three that
+    // everyone still does.
+    let mut chosen = vec![post.clone()];
+    let mut others = Vec::new();
+    for _ in 0..3 {
+        let other = setup.device().await;
+        chosen.push(post_of(setup, &other, &other).await);
+        others.push(other);
+    }
+    let words = json!({"de": "Moos", "en": "Moss"});
+    let collection = |posts: &[String]| {
+        json!({"version": 0, "title": words, "sentence": words,
+               "ends_at": setup.now().as_secs() + 60, "posts": posts})
+    };
+    let collected = "08".repeat(16);
+    let path_of = |id: &str| format!("/posts/staff/collections/{id}");
+    site.staff("PUT", &path_of(&collected), Some(collection(&chosen)))
+        .await;
+
     let naming = named_by(&["post", "post_id", "post_ids", "post_or_story_id"]);
     let report = json!({"category": "hate", "ground": "guideline", "post_id": post,
                         "explanation": "It mocks."});
@@ -2727,6 +2753,10 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
             ("GET /posts/by-account/{account}", page(&id(&org))),
             ("GET /posts/by-account/{account}", page(&project)),
             ("GET /posts/explore", get("/posts/explore")),
+            (
+                "GET /posts/collections/{id}",
+                get(&format!("/posts/collections/{collected}")),
+            ),
             ("GET /posts/search", get("/posts/search?q=moss")),
             ("GET /posts/by-topic/{topic}", get("/posts/by-topic/nature")),
             ("GET /posts/feed", feed),
@@ -2755,7 +2785,22 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
         ];
         let mut known: BTreeSet<String> = asked.iter().map(|asked| asked.0.to_owned()).collect();
         known.extend(NO_READ_OF_ANOTHERS_POST.iter().map(|&o| o.to_owned()));
+        // Staff who choose posts for Explore find what everyone finds.
+        known.insert("GET /posts/staff/candidates/{post_id}".to_owned());
         assert_eq!(naming, known);
+        let candidate = format!("/posts/staff/candidates/{post}");
+        let (status, _) = site.try_staff("GET", &candidate, None).await;
+        assert_eq!(status.is_success(), sql == PUBLIC, "{status}");
+        let none = ["1", "2"].map(|end| {
+            let end = if post.ends_with(end) { "0" } else { end };
+            format!("{}{end}", &post[..65])
+        });
+        let [first, second] = none;
+        let wanted = collection(&[post.clone(), first, second]);
+        let put = path_of(&"07".repeat(16));
+        let (_, refused) = site.try_staff("PUT", &put, Some(wanted)).await;
+        // The first post that nobody finds.
+        assert_eq!(refused["block"], u32::from(sql == PUBLIC), "{refused}");
         for (operation, request) in asked {
             // The others do not know who asks.
             let signed = request.headers().contains_key("whitespace-signature");
@@ -2778,6 +2823,9 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
             let written = comments_of(&site, &member, &in_project).await;
             assert_eq!(written.contains(&comment.replace("/comments/", "")), reads);
         }
+    }
+    for (other, post) in others.iter().zip(&chosen[1..]) {
+        worked(&setup.call(other, "DELETE", &format!("/posts/{post}")).await);
     }
     assert!(!site.export(owner).await.contains(&post));
     run(
@@ -2818,6 +2866,7 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
     let hidden = format!("{comments}/hidden");
     let closed = format!("{comments}/closed");
     let commented = json!({"kind": "post_commented", "post_id": post}).to_string();
+    let collected = json!({"kind": "post_collected", "post_id": post}).to_string();
     site.run_outbox().await;
     for status in [StatusCode::OK, StatusCode::NOT_FOUND] {
         let there = status == StatusCode::OK;
@@ -2830,6 +2879,7 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
         }
         let told = told(&site, &author, NOTIFICATIONS).await;
         assert_eq!(told.contains(&commented), there, "{told:?}");
+        assert_eq!(told.contains(&collected), there, "{told:?}");
         let bundle = site.export(&author).await;
         assert_eq!(bundle.contains("like_received"), there);
         assert!(bundle.contains(&post));
@@ -4832,6 +4882,62 @@ async fn an_organisation_posts_in_the_projects_it_is_in(pool: PgPool) {
     .await;
     assert_eq!(readers(&site, &admin, own).await, ["author"; 2]);
     assert_eq!(ids(creator, &list).await, [""; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_organisation_is_told_of_a_collection_and_leaves_it(pool: PgPool) {
+    let site = moderated(pool).await;
+    let (setup, owner) = (&site.setup, &site.owner);
+    let (admin, editor) = (setup.device().await, setup.device().await);
+    let (member, org) = (setup.device().await, with_account(&site).await);
+    for (who, role) in [(&admin, "admin"), (&editor, "editor"), (&member, "member")] {
+        join(setup, owner, who, &path(&org), role).await;
+    }
+    let mut chosen = vec![post_of(setup, &editor, &org).await];
+    for _ in 0..3 {
+        let other = setup.device().await;
+        chosen.push(post_of(setup, &other, &other).await);
+    }
+    let words = json!({"de": "Moos", "en": "Moss"});
+    let wanted = async |number: &str| {
+        let ends_at = setup.now().as_secs() + 60;
+        let body = json!({"version": 0, "title": words, "sentence": words,
+                          "ends_at": ends_at, "posts": chosen});
+        let path = format!("/posts/staff/collections/{}", number.repeat(16));
+        site.try_staff("PUT", &path, Some(body)).await
+    };
+    assert_eq!(wanted("01").await.0, StatusCode::OK);
+    site.run_outbox().await;
+
+    let mine = as_org("/posts/collections/mine", &org);
+    let one = as_org(&format!("/posts/{}/collections", chosen[0]), &org);
+    let about = json!({"kind": "post_collected", "post_id": chosen[0]}).to_string();
+    for by in [&admin, &editor] {
+        let list = told(&site, by, &as_org(NOTIFICATIONS, &org)).await;
+        assert!(list.contains(&about), "{list:?}");
+        let found = site.own(by, &mine).await;
+        assert_eq!(found["collections"][0]["title"], words);
+        assert_eq!(found["collections"][0]["post_id"], json!(chosen[0]));
+    }
+    // It is not a post of the person who published it.
+    let own = site.own(&editor, "/posts/collections/mine").await;
+    assert_eq!(own, json!({"kept_out": false, "collections": []}));
+
+    let out = json!({"kept_out": true});
+    not_acting(&tell(setup, &member, "PUT", &one, &out).await);
+    // For all of its posts an editor cannot say it.
+    not_acting(&tell(setup, &editor, "PUT", &mine, &out).await);
+    let own = format!("/posts/{}/collections", chosen[0]);
+    let refusal = tell(setup, &editor, "PUT", &own, &out).await;
+    refused(&refusal, 404, "post_not_found");
+    worked(&tell(setup, &editor, "PUT", &one, &out).await);
+    assert_eq!(site.own(&admin, &one).await, out);
+    worked(&tell(setup, &editor, "PUT", &one, &json!({"kept_out": false})).await);
+    assert_eq!(wanted("02").await.0, StatusCode::OK);
+    worked(&tell(setup, &admin, "PUT", &mine, &out).await);
+    let found = site.own(&editor, &mine).await;
+    assert_eq!(found, json!({"kept_out": true, "collections": []}));
+    assert_eq!(wanted("03").await.1["code"], "post_unfit");
 }
 
 /// The projects an organisation owned pass to an admin who can act, and it

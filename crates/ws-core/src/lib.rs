@@ -50,7 +50,8 @@
 //!   suspended or closed an account, [`SuspensionEnded`] that one ended a
 //!   suspension,
 //!   [`ReportDecided`] that a report's case was decided,
-//!   [`ComplaintDecided`] that a complaint was decided, and
+//!   [`ComplaintDecided`] that a complaint was decided,
+//!   [`PostCollected`] that staff chose a post for a collection, and
 //!   [`StoryMentionChanged`] that a story mentions somebody, or nobody any more.
 //! - [`AccountExport`] and [`write_bundle`]: the account export, to which
 //!   each module contributes its section. [`ExportHeaderSigner`] signs its
@@ -259,7 +260,7 @@ pub use parts::{
     PartsMoney,
 };
 pub use pictures::{HeldPicture, PagePictures, shown_pictures};
-pub use posts::{ManifestReleased, PostDeleted, StoryEnded, StoryMentionChanged};
+pub use posts::{ManifestReleased, PostCollected, PostDeleted, StoryEnded, StoryMentionChanged};
 pub use problem::{PROBLEM_JSON, Problem};
 pub use project_members::{ProjectFounder, ProjectFounding, ProjectMember, ProjectMembers};
 pub use push::{MessagePushes, PushError, PushKind, PushProvider, PushText, Wake, WakeFuture};

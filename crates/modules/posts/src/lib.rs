@@ -40,6 +40,12 @@
 //! | `GET /posts/withheld/{post_id}` | yes | A post of the caller that a moderator removed |
 //! | `POST /posts/views` | yes | Counts a view of each post the caller's device showed |
 //! | `GET /posts/views` | yes | How often posts of the caller were viewed |
+//! | `GET /posts/collections` | no | The collections in Explore |
+//! | `GET /posts/collections/{id}` | no | A collection with its posts |
+//! | `GET /posts/staff/collections` | staff | The collections, also ended ones |
+//! | `PUT /posts/staff/collections/{id}` | staff | Opens a collection or changes it |
+//! | `DELETE /posts/staff/collections/{id}` | staff | Ends a collection now |
+//! | `GET /posts/staff/candidates/{post_id}` | staff | A post as everyone reads it, and why no collection takes it |
 //!
 //! # No key standing, for now
 //!
@@ -109,7 +115,8 @@
 //! sample uses [`ordering::Rule::ExploreSample`]: a deterministic shuffle
 //! the hub draws once per period with a random seed. A search uses
 //! [`ordering::Rule::NewestFirst`] or [`ordering::Rule::OldestFirst`], as the
-//! person chooses. Every page names the
+//! person chooses. A collection uses [`ordering::Rule::ChosenByStaff`]: the
+//! order that curators stored. Every page names the
 //! rule in `rule`. The [`ordering`] module docs give the rules and what
 //! they may use. The following feed inserts nothing. Collapsing a run of
 //! posts of one account is left to the app.
@@ -388,6 +395,16 @@ impl Module for Posts {
                 "the mark of an undisclosed advertisement",
                 include_str!("../migrations/0021_marked_as_ad.sql"),
             ),
+            Migration::new(
+                22,
+                "the collections in Explore",
+                include_str!("../migrations/0022_collections.sql"),
+            ),
+            Migration::new(
+                23,
+                "what authors keep out of collections",
+                include_str!("../migrations/0023_authors_and_collections.sql"),
+            ),
         ]
     }
 
@@ -412,6 +429,9 @@ impl Module for Posts {
             Task::every("release_kept", RELEASE_INTERVAL, |state| async move {
                 release_kept(&state).await
             }),
+            Task::every("drop_collections", DROP_INTERVAL, |state| async move {
+                drop_collections(&state).await
+            }),
             Task::every("index_posts", INDEX_INTERVAL, |state| async move {
                 index_posts(&state).await
             }),
@@ -433,6 +453,22 @@ pub async fn release_kept(state: &AppState) -> Result<(), String> {
         .content_cases()
         .ok_or("the app cannot tell which posts a case needs")?;
     store::release(state.pool(), cases)
+        .await
+        .map_err(|failure| export::handler_error(failure).to_string())
+}
+
+/// How often the worker looks for collections that ended long ago.
+const DROP_INTERVAL: Duration = Duration::from_secs(3600);
+
+/// One round of the task: deletes the collections that ended 184 days ago.
+///
+/// # Errors
+///
+/// A description fit for a log, which names no post and no account.
+pub async fn drop_collections(state: &AppState) -> Result<(), String> {
+    let directory = state.key_directory();
+    let directory = directory.ok_or("the app has no key directory")?;
+    store::collections::drop_old(state.pool(), directory)
         .await
         .map_err(|failure| export::handler_error(failure).to_string())
 }

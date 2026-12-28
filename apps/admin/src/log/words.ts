@@ -13,7 +13,8 @@ type StaffAction = components["schemas"]["StaffAction"];
 /**
  * The sentence of each action the hub logs (crates/modules/staff/README.md,
  * "The staff log"). Each takes `actor`, a staff id or `none` for the hub,
- * and `resource`, the id the action was done to.
+ * and `resource`, the id the action was done to. For a post in a collection that
+ * is both ids, which come as `collection` and `post` as well.
  */
 const SENTENCES: Record<StaffAction, AdminMessageId> = {
   enrol_first_owner: "log.action.enrol_first_owner",
@@ -57,6 +58,12 @@ const SENTENCES: Record<StaffAction, AdminMessageId> = {
   transparency_publish: "log.action.transparency_publish",
   match_tell: "log.action.match_tell",
   match_view: "log.action.match_view",
+  collection_open: "log.action.collection_open",
+  collection_edit: "log.action.collection_edit",
+  collection_order: "log.action.collection_order",
+  collection_close: "log.action.collection_close",
+  collection_add: "log.action.collection_add",
+  collection_take: "log.action.collection_take",
 };
 
 /**
@@ -80,6 +87,8 @@ export function entrySentence(intl: IntlShape, entry: LogEntry): string {
     // A staff id is 32 hex digits, so it is never `none`.
     actor: entry.actor == null ? "none" : plain(entry.actor),
     resource: plain(entry.resource),
+    collection: plain(entry.resource.slice(0, 32)),
+    post: plain(entry.resource.slice(32)),
     action: plain(action),
   };
   const id = known(action) ? SENTENCES[action] : "log.action_unknown";

@@ -5,6 +5,7 @@
 #[path = "../../tests/common/mod.rs"]
 mod common;
 
+mod collections;
 mod concurrency;
 mod deletion;
 mod feed;

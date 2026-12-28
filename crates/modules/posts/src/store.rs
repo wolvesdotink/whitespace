@@ -81,6 +81,15 @@
 //!   rows of the organisation and of the project, shared. No transaction that
 //!   holds one of those rows waits for a post's row, so the post's own row can
 //!   come before or after them.
+//! - A curator who changes a collection ([`collections::save`]) takes the post id
+//!   locks of its posts shared, in ascending key order, the standing of their
+//!   accounts, then the advisory lock of the collections, which only changes of
+//!   collections take, and the staff log last. Every other transaction with a post id
+//!   lock holds one alone, so none waits for a second while this one waits. An
+//!   author who keeps a post out of them ([`collections::keep_out`]) takes its post
+//!   id lock, the standing of the caller and of the organisation, and the lock of
+//!   the collections, and the same without a post for all of them
+//!   ([`collections::keep_all_out`]).
 //! - A withholding for a moderation decision ([`withhold`]) takes the
 //!   post id lock and then only the post's row. The moderation module
 //!   calls it through [`ws_core::PublishedPosts::withhold`] in its
@@ -327,6 +336,7 @@ use crate::routes::{MAX_HIGHLIGHTS, PostReaders};
 use crate::text;
 use ws_core::{HubRecordSigner, Topic};
 
+pub(crate) mod collections;
 mod explore;
 mod places;
 mod search;
@@ -538,6 +548,16 @@ pub(crate) fn post_lock_key(post_id: &ContentId) -> i32 {
 /// Takes the advisory lock of `post_id` for the rest of the transaction.
 async fn lock_post(conn: &mut PgConnection, post_id: &ContentId) -> Result<(), Failure> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(POST_LOCK_CLASS)
+        .bind(post_lock_key(post_id))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// Takes the advisory lock of `post_id` shared, see [`lock_published`].
+async fn lock_post_shared(conn: &mut PgConnection, post_id: &ContentId) -> Result<(), Failure> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared($1, $2)")
         .bind(POST_LOCK_CLASS)
         .bind(post_lock_key(post_id))
         .execute(&mut *conn)
@@ -1214,6 +1234,7 @@ pub(crate) async fn delete(
         }
     };
     views::forget(&mut tx, post_id).await?;
+    collections::forget(&mut tx, post_id).await?;
     if withheld {
         // The post stays for the decision and a complaint against it; a
         // lifting of the withholding deletes it.
@@ -1297,12 +1318,13 @@ pub(crate) async fn delete_row(
              withheld_by = NULL, delete_on_lift = false, kept = false,
              organisation = NULL, project = NULL, placed_with = NULL, highlight = false,
              topic = NULL,
-             topics_removed = '{}', marked_as_ad = false
+             topics_removed = '{}', marked_as_ad = false, not_in_collections = false
          WHERE post_id = $1",
     )
     .bind(&post_id.to_bytes()[..])
     .execute(&mut **tx)
     .await?;
+    collections::forget(tx, post_id).await?;
     sqlx::query("DELETE FROM posts.lifted WHERE post_id = $1")
         .bind(&post_id.to_bytes()[..])
         .execute(&mut **tx)
@@ -1668,6 +1690,35 @@ pub(crate) async fn read(
     let standing = audience.standing;
     serve_one(tx, directory, hub, records, standing, Some(audience), found).await
 }
+
+/// Those of the posts `ids` that `audience` reads, in no particular order. For
+/// each it finds what [`read`] does, but leaves out the post that asks its
+/// reader to sign in.
+async fn by_ids(
+    conn: &mut PgConnection,
+    (directory, hub, records): Lookups<'_>,
+    audience: &Audience<'_>,
+    ids: &[ContentId],
+) -> Result<Vec<Row>, Failure> {
+    let ids: Vec<Vec<u8>> = ids.iter().map(|id| id.to_bytes().to_vec()).collect();
+    let found: Vec<DbRow> = sqlx::query_as(concat!(
+        select_posts!(),
+        " WHERE post_id = ANY($1) AND NOT deleted AND withheld_by IS NULL"
+    ))
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let rows = found.into_iter().map(row).collect::<Result<Vec<_>, _>>()?;
+    let rows = audience.keep(conn, rows).await?;
+    servable(conn, directory, hub, records, rows).await
+}
+
+/// What the other modules answer a read of posts.
+pub(crate) type Lookups<'a> = (
+    &'a dyn KeyDirectory,
+    &'a dyn HubDirectory,
+    &'a dyn ManifestRecords,
+);
 
 /// The post `post_id` of `author` that a moderation decision withheld, with
 /// `published_by` only if that member published it,
@@ -2229,11 +2280,7 @@ pub(crate) async fn lock_published(
     post_id: &ContentId,
     reader: Option<&AccountId>,
 ) -> Result<Option<AccountId>, Failure> {
-    sqlx::query("SELECT pg_advisory_xact_lock_shared($1, $2)")
-        .bind(POST_LOCK_CLASS)
-        .bind(post_lock_key(post_id))
-        .execute(&mut *conn)
-        .await?;
+    lock_post_shared(conn, post_id).await?;
     let found = published_accounts(conn, pages, std::slice::from_ref(post_id), reader).await?;
     Ok(found.first().map(|(_, account)| *account))
 }
@@ -2505,6 +2552,10 @@ pub(crate) async fn erase(pool: &PgPool, account: &AccountId) -> Result<(), Fail
     ] {
         in_batches(pool, sql, account).await?;
     }
+    sqlx::query("DELETE FROM posts.kept_out WHERE account = $1")
+        .bind(&account.as_bytes()[..])
+        .execute(pool)
+        .await?;
     Ok(())
 }
 
@@ -2577,6 +2628,8 @@ pub(crate) struct ExportRow {
     pub(crate) topic: Option<Topic>,
     /// Whether it has the hub's mark, false for a deleted post.
     pub(crate) marked_as_ad: bool,
+    /// Whether its author keeps it out of collections, false for a deleted post.
+    pub(crate) kept_out: bool,
 }
 
 /// The columns that [`export_row`] reads, as a literal for `concat!`.
@@ -2597,7 +2650,8 @@ macro_rules! select_export {
                     'on_timeline', on_timeline, 'highlight', highlight, 'author_left', author_left AND project IS NOT NULL,
                     'request', placed_with::json)::text END AS places,
                 CASE WHEN NOT kept THEN topic END AS topic,
-                marked_as_ad AND NOT kept AS marked_as_ad
+                marked_as_ad AND NOT kept AS marked_as_ad,
+                not_in_collections AND NOT kept AS kept_out
          FROM posts.posts"
     };
 }
@@ -2675,6 +2729,7 @@ fn export_row(db: &PgRow) -> Result<ExportRow, Failure> {
         places: db.try_get("places")?,
         topic: topic_from_db(db.try_get("topic")?),
         marked_as_ad: db.try_get("marked_as_ad")?,
+        kept_out: db.try_get("kept_out")?,
     })
 }
 

@@ -32,6 +32,9 @@
 //! [`Rule::OldestFirst`] is the same order from its other end. Only the search
 //! has it, for whoever asks for it.
 //!
+//! [`Rule::ChosenByStaff`] is no function of the posts: curators put them in
+//! their order, and the hub stores the place of each. The staff log says who did.
+//!
 //! # Enforced in the type system
 //!
 //! An ordering function receives an [`OrderingInput`] and nothing else. It
@@ -181,6 +184,10 @@ pub enum Rule {
     /// the caller, and no count of likes, comments or follows, decides
     /// the order.
     ExploreSample,
+    /// Chosen by staff, who put the posts of a collection in their order.
+    /// Everyone who may read the posts gets the same. No count of likes,
+    /// comments, views or follows and no payment decides what is in it or where.
+    ChosenByStaff,
 }
 
 impl Rule {
@@ -190,30 +197,32 @@ impl Rule {
             Self::NewestFirst => "newest_first",
             Self::OldestFirst => "oldest_first",
             Self::ExploreSample => "explore_sample",
+            Self::ChosenByStaff => "chosen_by_staff",
         }
     }
 
     /// The `ORDER BY` of a rule over the column `seq`, if the rule sorts
     /// by it. The store's page query spells it out, as `sqlx` takes only
     /// literal SQL, and a unit test checks that the two agree.
-    /// `ExploreSample` reads by stored position and has no SQL order.
+    /// `ExploreSample` and `ChosenByStaff` read by stored position and have no
+    /// SQL order.
     #[cfg(test)]
     pub(crate) fn sql_order(self) -> Option<&'static str> {
         match self {
             Self::NewestFirst => Some("seq DESC"),
             Self::OldestFirst => Some("seq ASC"),
-            Self::ExploreSample => None,
+            Self::ExploreSample | Self::ChosenByStaff => None,
         }
     }
 
     /// Whether `a` comes before `b` in a list by this rule, if the rule
-    /// orders by comparison. `ExploreSample` reads by stored position
-    /// and never compares posts at runtime.
+    /// orders by comparison. `ExploreSample` and `ChosenByStaff` read by
+    /// stored position and never compare posts at runtime.
     pub fn compare(self, a: &PostAttributes, b: &PostAttributes) -> Option<Ordering> {
         match self {
             Self::NewestFirst => Some(b.seq.cmp(&a.seq)),
             Self::OldestFirst => Some(a.seq.cmp(&b.seq)),
-            Self::ExploreSample => None,
+            Self::ExploreSample | Self::ChosenByStaff => None,
         }
     }
 
@@ -222,7 +231,8 @@ impl Rule {
     /// followed pages stay.
     /// For [`Rule::ExploreSample`], the order is a deterministic shuffle
     /// by the seed, BLAKE3(seed || post_id), lowest hash first, dealt out in
-    /// rounds that take equally from every topic.
+    /// rounds that take equally from every topic. For [`Rule::ChosenByStaff`],
+    /// the posts stay in the order they come in.
     pub fn order(self, input: OrderingInput) -> Vec<PostAttributes> {
         let OrderingInput {
             mut posts,
@@ -240,6 +250,7 @@ impl Rule {
                 posts.sort_by_key(|a| std::cmp::Reverse(a.seq));
             }
             Self::OldestFirst => posts.sort_by_key(|a| a.seq),
+            Self::ChosenByStaff => {}
             Self::ExploreSample => {
                 posts.sort_by_cached_key(|a| explore_key(&seed, &a.post_id));
                 posts = in_rounds(posts);
