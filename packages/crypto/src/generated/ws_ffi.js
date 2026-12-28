@@ -62,6 +62,104 @@ export class ApprovedDevice {
 if (Symbol.dispose) ApprovedDevice.prototype[Symbol.dispose] = ApprovedDevice.prototype.free;
 
 /**
+ * The backup keys that somebody with the root key has in hand.
+ */
+export class BackupKeys {
+    static __wrap(ptr) {
+        const obj = Object.create(BackupKeys.prototype);
+        obj.__wbg_ptr = ptr;
+        BackupKeysFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        BackupKeysFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_backupkeys_free(ptr, 0);
+    }
+    /**
+     * Opens the index of a backup.
+     * @param {Uint8Array | number[]} sealed
+     * @param {Uint8Array | number[]} device_key
+     * @param {number} now
+     * @returns {Uint8Array}
+     */
+    open(sealed, device_key, now) {
+        const val3 = +now;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(sealed, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(device_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.backupkeys_open(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v4;
+    }
+    /**
+     * Seals the index of a backup to another key.
+     * @param {Uint8Array | number[]} sealed
+     * @param {Uint8Array | number[]} device_key
+     * @param {number} now
+     * @param {Uint8Array | number[]} backup_key
+     * @returns {Uint8Array}
+     */
+    reseal(sealed, device_key, now, backup_key) {
+        const val4 = +now;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(sealed, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(device_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(backup_key, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.backupkeys_reseal(this.__wbg_ptr, ptr0, len0, ptr1, len1, val4, ptr2, len2);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v5 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v5;
+    }
+    /**
+     * All of them, sealed for the next root key.
+     * @param {RootKey} new_root_key
+     * @returns {Uint8Array}
+     */
+    sealFor(new_root_key) {
+        _assertClass(new_root_key, RootKey);
+        const ret = wasm.backupkeys_sealFor(this.__wbg_ptr, new_root_key.__wbg_ptr);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+}
+if (Symbol.dispose) BackupKeys.prototype[Symbol.dispose] = BackupKeys.prototype.free;
+
+/**
  * A clean copy.
  */
 export class CleanFile {
@@ -1927,6 +2025,30 @@ export class RootKey {
         var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v1;
+    }
+    /**
+     * The backup keys of the account, with the earlier ones that the hub keeps.
+     * @param {Uint8Array | number[]} account
+     * @param {Uint8Array | number[] | null} [earlier]
+     * @returns {BackupKeys}
+     */
+    backupKeys(account, earlier) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = isLikeNone(earlier) ? 0 : passArray8ToWasm0(earlier, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.rootkey_backupKeys(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return BackupKeys.__wrap(ret[0]);
     }
     /**
      * Signs a device certificate.
@@ -5920,6 +6042,9 @@ function __wbg_get_imports() {
 const ApprovedDeviceFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_approveddevice_free(ptr, 1));
+const BackupKeysFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_backupkeys_free(ptr, 1));
 const CleanFileFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_cleanfile_free(ptr, 1));

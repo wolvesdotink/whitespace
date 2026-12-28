@@ -60,6 +60,7 @@ export {
   type ApprovalCode,
   type ApprovedDevice,
   type AspectRatioCode,
+  BackupKeys,
   type Clock,
   type CollaborationTerms,
   type CommentToVerify,

@@ -56,7 +56,8 @@
 //! with a kind tag (see `stored.rs`), so a root key, a session and a staff
 //! key cannot be loaded as one another, through [`RootKey::phrase`],
 //! the root key as the words a person writes down, sealed to an [`Opener`]
-//! of the account ([`RootKey::sign_openers_with`]), and for an
+//! of the account ([`RootKey::sign_openers_with`]), a root key's
+//! [`BackupKeys`] sealed for the next one, and for an
 //! [`OrganisationKey`] as a share that one device opens. The [`RootKey`]
 //! and the [`Session`] that an [`OrganisationKey`] returns are ordinary
 //! handles with these same exports, which an app must neither store nor
@@ -123,7 +124,7 @@ pub use approval::{
     ApprovedDevice, CODE_SIDE, NewDevice, OfferedDevice, ScannedCode, ShownApproval,
     UnconfirmedDevice, draw_code, read_approval_code, read_code,
 };
-pub use backup::HeldBackupKey;
+pub use backup::{BackupKeys, HeldBackupKey};
 pub use clean::{CleanFile, CleanVideo, CopyHost, CopyRefusal, clean_sound, clean_video};
 pub use error::{ClientError, ErrorCode, Result};
 pub use export::ExportRequest;
