@@ -224,8 +224,9 @@ export class HighlightKeeper {
       await this.#row.refresh();
       return { ok: true, value: null };
     }
-    // Only a signed post can be at the hub, so only that is sent again.
-    if (store.value?.post === null) this.#left.delete(kept.id);
+    // Only a signed post can be at the hub, so only that is sent again, and
+    // not once the hub deleted its files: then it published no such post.
+    if (store.value?.post === null || result?.kind === "abandoned") this.#left.delete(kept.id);
     if (lost.file) return { ok: false, problem: kept.video === null ? NO_PHOTO : NO_VIDEO };
     if (result?.kind === "retry") return { ok: false, problem: problemOfRetry(result.reason) };
     if (result?.kind === "refused") {

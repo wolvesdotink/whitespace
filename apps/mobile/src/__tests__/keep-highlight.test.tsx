@@ -112,6 +112,21 @@ it("goes on with the post it signed when the answer was lost, so there is one", 
   expect(madeOf(memory)).toHaveLength(1);
 });
 
+it("starts anew once the hub deleted the photo of a post that never arrived", async () => {
+  const memory = memoryWith(own(ON_HILL));
+  const lost = { kind: "refused", code: "unexpected", signed: true } as const;
+  memory.publishSteps(lost, { kind: "abandoned" });
+  await viewer(memory);
+  await screen.findByTestId("story-image-bytes");
+  await press(en["highlights.keep"]);
+  await sure(en["highlights.keep"]);
+  await press(en["common.tryAgain"]);
+  await waitFor(() => expect(memory.calls().runs).toBe(2));
+  await press(en["common.tryAgain"]);
+  expect(await screen.findByTestId("is-highlight")).toBeOnTheScreen();
+  expect(madeOf(memory)).toHaveLength(1);
+});
+
 it("says that the profile is full", async () => {
   const memory = memoryWith(own(FOG));
   memory.publishSteps({ kind: "refused", code: "too_many_highlights" });

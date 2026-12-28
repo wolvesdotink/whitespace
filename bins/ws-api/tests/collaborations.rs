@@ -24,7 +24,7 @@ use common::recordings::{sound, video, viewer};
 use common::relay::{self, PhotoNode, move_photos, relay_from};
 use common::reports::{Site, removed};
 use common::storage::{
-    grant, grant_of, photo_post, register, register_files, start_hosted, upload,
+    delete_unposted, grant, grant_of, photo_post, register, register_files, start_hosted, upload,
     upload_and_register,
 };
 use common::stories::{self, DAY};
@@ -270,6 +270,10 @@ async fn a_draft_is_checked_as_a_publication_and_keeps_its_photo(pool: PgPool) {
     for status in [StatusCode::CREATED, StatusCode::OK] {
         assert_eq!(submit(0, &draft).await.status, status);
     }
+    // Its photo stays while it waits, and a manifest that nobody used goes.
+    let ends = setup.now().saturating_add(DAY);
+    register(&setup, &second, &[&photo], setup.now(), Some(ends)).await;
+    assert_eq!(delete_unposted(&setup).await, 1);
     let id = ContentId::of(&draft).to_text();
     let read = setup
         .call(&first, "GET", &format!("{path}/parts"))
@@ -985,6 +989,9 @@ async fn a_photo_story_runs_as_its_draft_showed_it(pool: PgPool) {
         .call(&first, "GET", &format!("{path}/drafts/{id}"))
         .await;
     assert_eq!(read.json()["story"], URL_SAFE_NO_PAD.encode(&draft));
+    // Only the photo of the refused story goes, not that of the draft or of the
+    // one that runs.
+    assert_eq!(delete_unposted(&setup).await, 1);
     let parts = setup.call(&first, "GET", &format!("{path}/parts")).await;
     assert!(parts.json()["parts"][0]["drafts"][0]["live_at"].is_u64());
 

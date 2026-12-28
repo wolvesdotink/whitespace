@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use common::comments::{comment, comment_id, publish, review, send};
 use common::reports::{Site, removed, text};
 use common::staff::staff_reply;
-use common::storage::photo_post;
+use common::storage::{delete_unposted, photo_post};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_protocol::ContentId;
@@ -170,6 +170,8 @@ async fn the_photo_of_a_withheld_or_kept_post_is_shown_to_moderators_alone(pool:
         shown(&cases[0], &photos[0]).await.as_ref(),
         Some(&photos[0])
     );
+    // Neither the withheld post nor the other one loses its photo.
+    assert_eq!(delete_unposted(&site.setup).await, 0);
     // A case shows the images of its own post alone.
     assert_eq!(shown(&cases[0], &photos[1]).await, None);
     site.reverse(&site.owner, json!({"case_id": cases[0]}), None)
@@ -184,6 +186,7 @@ async fn the_photo_of_a_withheld_or_kept_post_is_shown_to_moderators_alone(pool:
     assert_eq!(deletion.status, StatusCode::NO_CONTENT);
     site.run_outbox().await;
     assert_eq!(public(&photos[1]).await, StatusCode::NOT_FOUND);
+    assert_eq!(delete_unposted(&site.setup).await, 0);
     assert_eq!(
         shown(&cases[1], &photos[1]).await.as_ref(),
         Some(&photos[1])

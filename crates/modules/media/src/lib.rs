@@ -229,6 +229,7 @@ pub use routes::{
 pub use scan::{ImageScanner, SCAN_SLOTS, SCANNER_REVISION, Scanner, Shown, scans};
 pub use store::attachments::attached_objects;
 pub use store::preserved::{Preserved, preserved};
+pub use store::unposted::UNPOSTED_SECS;
 pub use store::{
     GRANT_UPLOAD_RATE, MAX_OPEN_GRANTS, MIN_GRANT_LIFETIME_SECS, RENEW_BATCH, RENEW_MARGIN_SECS,
     RENEW_RETRY_MAX_SECS, RENEW_RETRY_MIN_SECS, RenewReport, grant_lifetime, renewed_objects,
@@ -396,6 +397,11 @@ impl Module for Media {
                 "versions of videos on nodes for moderators",
                 include_str!("../migrations/0026_kept_versions.sql"),
             ),
+            Migration::new(
+                27,
+                "when to ask who needs a manifest",
+                include_str!("../migrations/0027_unposted.sql"),
+            ),
         ]
     }
 
@@ -468,12 +474,15 @@ impl std::error::Error for RenewError {}
 /// Renews nothing while hosted storage is off, and still removes expired
 /// grants then. First it delists what was derived from an original after
 /// the decision that delisted the original, and drops the previews and the
-/// pictures of pages that nothing needs any more.
+/// pictures of pages that nothing needs any more. Last it asks about up to 1,000
+/// manifests older than [`UNPOSTED_SECS`] and deletes those that nobody published
+/// with. It leaves them while hosted storage is off, as it leaves all media.
 ///
 /// # Errors
 ///
-/// A [`RenewError`] if the app has no key directory or the database fails
-/// while it reads the due leases, removes grants or delists.
+/// A [`RenewError`] if the app has no key directory or does not say who needs a
+/// manifest, or the database fails while it reads the due leases and manifests,
+/// removes grants or delists.
 pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
     let failed = |failure: error::Failure| RenewError(format!("{failure:?}"));
     let directory = state
@@ -514,7 +523,12 @@ pub async fn renew_leases(state: &AppState) -> Result<RenewReport, RenewError> {
     store::attachments::renew(state, hosted, RENEW_BATCH, &mut report)
         .await
         .map_err(failed)?;
+    let most = store::unposted::UNPOSTED_BATCH;
+    let unposted = store::unposted::delete_unposted(state, most, &Env::default())
+        .await
+        .map_err(failed)?;
     Ok(RenewReport {
+        unposted,
         grants_reclaimed,
         ..report
     })

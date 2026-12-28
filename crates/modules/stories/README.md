@@ -66,7 +66,7 @@ Every refusal is a problem detail with a `code`.
 | `wrong_signer` | 403 | The hub has no record of the story's key, the key is no device or voice key of the story's account, its revocation is recorded at or before the receipt time, or a hub key certificate names it. For a story with media, the same for the manifest's signing key |
 | `bad_signature` | 403 | The story's signature does not verify |
 | `wrong_account` | 403 | The story names another account than the request, which is no organisation the caller may publish for, or the manifest names another account than the story |
-| `manifest_mismatch` | 409 | A story names a manifest the hub does not hold, whose account deleted it, or that moderators alone need |
+| `manifest_mismatch` | 409 | A story names a manifest the hub does not hold, that was deleted, or that moderators alone need |
 | `media_not_scanned` | 409 | The hub holds no pixel size for the image or the poster, which was delisted or not scanned yet, or has not finished with the video |
 | `story_deleted` | 409 | The story id was deleted and is never published again |
 | `page_not_public` | 409 | The story names an organisation the caller may publish for, whose website is not verified, whose page a moderator removed, or none of whose owners has an open account. Or the story is a part with a price for another project than that of its collaboration, which not everybody reads |

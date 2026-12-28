@@ -278,6 +278,7 @@ test.each([
   [REGISTER, 503, "unavailable", "retry unavailable 7", false],
   [PUBLISH, 401, "expired", "device_clock", true],
   [PUBLISH, 403, "wrong_signer", "device_not_accepted", true],
+  [PUBLISH, 409, "manifest_mismatch", "manifest_mismatch", false],
   [PUBLISH, 409, "media_not_scanned", "media_not_scanned", false],
   [PUBLISH, 409, "story_deleted", "story_deleted", true],
   [PUBLISH, 422, "new_code", "unexpected", true],

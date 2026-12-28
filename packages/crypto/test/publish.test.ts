@@ -980,6 +980,19 @@ describe("the hub's post answers", () => {
     expectConverged(world);
   });
 
+  test("a post the hub never got ends once the hub deleted its photos", async () => {
+    const { world, run, again } = harness();
+    world.once("PUT /posts/", () => {
+      throw new TypeError("offline");
+    });
+    expect(await run(prepared())).toMatchObject({ kind: "retry" });
+    world.deleted.push(...world.manifests.keys());
+    world.manifests.clear();
+    world.once("PUT /posts/", () => problem(409, "manifest_mismatch"));
+    expect(await again()).toEqual({ kind: "abandoned" });
+    expect(world.posts.size).toBe(0);
+  });
+
   test("a refusal of the first copy clears the signed post, so the draft can change", async () => {
     const { world, drafts, run } = harness();
     world.once("PUT /posts/", () => problem(422, "too_long", { block: 0 }));
