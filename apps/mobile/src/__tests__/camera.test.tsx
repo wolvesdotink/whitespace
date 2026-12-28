@@ -127,6 +127,30 @@ it("takes nothing before the press, and the photo then goes the way of a chosen 
   expect(memory.uploaded).toEqual([]);
 });
 
+it("keeps a photo that the person takes while the choice of files is still open", async () => {
+  const { photos } = await setup(fakeCamera({ kind: "photo", photo: PHOTO }, false).camera);
+  photos.holdPick();
+  await press(en["compose.addPhotos"]);
+  await press(en["camera.take"]);
+  expect(await taken()).toBeOnTheScreen();
+});
+
+it("lets the person cancel while the camera starts, and turns off one that starts after that", async () => {
+  const view = fakeFinder();
+  let start = (_: Shot) => {};
+  const starting = new Promise<Shot>((resolve) => {
+    start = resolve;
+  });
+  await setup({ ...fakeCamera(view.shot, false).camera, open: () => starting });
+  await press(en["camera.take"]);
+  await screen.findByText(en["camera.starting"]);
+  await press(en["common.cancel"]);
+  expect(screen.queryByTestId("camera")).toBeNull();
+  await act(async () => start(view.shot));
+  expect(view.stop).toHaveBeenCalled();
+  expect(screen.queryByTestId("camera")).toBeNull();
+});
+
 it.each([
   ["the person closes it", () => press(en["camera.close"])],
   ["another screen shows", () => act(() => router.push("/profile"))],

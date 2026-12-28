@@ -164,7 +164,7 @@ it("names the project in the list of what somebody gave, under way and each mont
   await waitFor(() => expect(screen.getAllByText("Night Atlas")).toHaveLength(2));
   const stop = { name: /^Stop €10\.00 each month for .?Night Atlas/ };
   expect(screen.getByRole("button", stop)).toBeOnTheScreen();
-  await press(en["money.receipt.title"]);
+  await fireEvent.press(screen.getByRole("button", { name: /^Receipt: €10\.00/ }));
   expect(screen.getByText(new RegExp(`A gift to .?Night Atlas \\(${ID}\\)`))).toBeOnTheScreen();
   expect(await screen.findByText(/^€10\.00 for .?Night Atlas/)).toBeOnTheScreen();
   await press(en["money.payment.goOn"]);

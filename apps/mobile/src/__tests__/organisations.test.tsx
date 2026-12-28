@@ -452,6 +452,8 @@ it("lets a member hide the membership after a question that says who still sees 
   expect(screen.getByTestId("confirm-question")).toHaveTextContent(
     /owners and admins still see you/,
   );
+  // This build offers no requests to work together.
+  expect(screen.getByTestId("confirm-question")).not.toHaveTextContent(/work together/);
   expect(memory.count("PUT")).toBe(0);
   await confirm(en["organisation.hide"]);
   await waitFor(() => expect(note).toHaveTextContent(en["organisation.hidden"]));

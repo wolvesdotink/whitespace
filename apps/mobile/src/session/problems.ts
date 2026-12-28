@@ -505,8 +505,11 @@ export type Problem =
   | { readonly kind: "not_placed"; readonly why: "no_member" | "not_public" }
   /** The post is a paid part, and its project is public only from `until` on (409 `project_opens_later`). */
   | { readonly kind: "not_placed"; readonly why: "opens_later"; readonly until: number }
-  /** The hub publishes no new post for a page, for the reasons of `not_placed`. */
-  | { readonly kind: "not_published"; readonly why: "no_member" | "not_public" }
+  /**
+   * The hub publishes no new post for a page, for the reasons of `not_placed`, or the
+   * app did not send it, because the project went public after the person chose it.
+   */
+  | { readonly kind: "not_published"; readonly why: "no_member" | "not_public" | "now_public" }
   /**
    * The account may not post as the organisation, this device holds no key
    * for it that works, or its page is not public.
@@ -1075,6 +1078,12 @@ const HIGHLIGHT_MESSAGES = {
   over: "highlights.over",
 } as const;
 
+const NOT_PUBLISHED = {
+  no_member: "compose.error.noMember",
+  not_public: "compose.error.notPublic",
+  now_public: "compose.error.nowPublic",
+} as const satisfies Record<string, MessageId>;
+
 /** The message a screen shows for a problem, with its values. */
 export function messageOf(problem: Problem): {
   id: MessageId;
@@ -1169,9 +1178,7 @@ export function messageOf(problem: Problem): {
       }
       return { id: problem.why === "no_member" ? "places.error.member" : "places.error.public" };
     case "not_published":
-      return {
-        id: problem.why === "no_member" ? "compose.error.noMember" : "compose.error.notPublic",
-      };
+      return { id: NOT_PUBLISHED[problem.why] };
     case "voice":
       return { id: `compose.error.voice.${problem.why}` };
     case "not_taken_off":

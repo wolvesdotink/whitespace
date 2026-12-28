@@ -19,7 +19,13 @@ import type { OwnPartnership } from "../collaborations/partners";
 import { type ComposeProblem, type NamedPhoto, placeOf } from "../compose/refusals";
 import type { Speaker } from "../compose/voices";
 import type { FileBytes, PhotoPrep, PhotoRefusal, PickedPhoto } from "../photos/prepare";
-import { type ChosenPages, NO_PAGES, type PlacePage, placesOfNew } from "../places/pages";
+import {
+  type ChosenPages,
+  NO_PAGES,
+  type PlacePage,
+  placesOfNew,
+  readPlacePage,
+} from "../places/pages";
 import type { PickedRecording, RecordingRefusal } from "../recordings/prepare";
 import type { AccountApi, CommentsFrom, ComposedPhoto } from "../session/controller";
 import { mayHaveArrived, type PageKind, type Problem, problemOf } from "../session/problems";
@@ -766,6 +772,9 @@ export class DraftStore {
       case "open":
       case "published": {
         if (!this.#open()) return false;
+        if (this.#draft.pages.project?.readers === "members") {
+          if ((await this.#wentPublic()) || !this.#open()) return false;
+        }
         const { photos, recording, pages, unread, voice, unreadVoice } = this.#draft;
         if (unreadVoice !== null) return false;
         if (unread.organisation !== null || unread.project !== null) return false;
@@ -816,6 +825,27 @@ export class DraftStore {
     }
     this.#streak = 0;
     return this.#run();
+  }
+
+  /**
+   * Whether the post must not go out, because its project, which only members
+   * saw when the person chose it, is public now: a post can stand unsent for
+   * longer than the seven days in which a project is announced. Says so once,
+   * and the next press sends it. Without an answer the post goes on.
+   */
+  async #wentPublic(): Promise<boolean> {
+    const { project } = this.#draft.pages;
+    if (project === null) return false;
+    const now = await readPlacePage(this.#api, "project", project.id);
+    const { pages } = this.#draft;
+    if (!this.#open() || pages.project !== project) return true;
+    if (!now.ok || now.value.readers !== "everyone") return false;
+    this.#edit({ pages: { ...pages, project: now.value } });
+    this.#publishing({
+      kind: "open",
+      problem: { at: "screen", problem: { kind: "not_published", why: "now_public" } },
+    });
+    return true;
   }
 
   /** While a run waits for its time: starts it now. */

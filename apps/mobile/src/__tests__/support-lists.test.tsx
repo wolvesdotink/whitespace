@@ -90,7 +90,8 @@ it("saves a receipt with the words it shows, for a payment that arrived and no o
   jest.spyOn(Date, "now").mockReturnValue((NOON + 3 * 86_400) * 1000);
   const money = { ...api.money, saveFile };
   await renderScreens(api, { index: () => <GivenScreen api={{ ...api, money }} /> });
-  const receipt = { name: en["money.receipt.title"] };
+  // The amount and the time tell one receipt of the list from another.
+  const receipt = { name: /^Receipt: €10\.00, January 15, 2027, \d/ };
   expect(within(await row(1)).queryByRole("button", receipt)).toBeNull();
   await fireEvent.press(within(await row(0)).getByRole("button", receipt));
   await fireEvent.press(screen.getByRole("button", { name: en["money.receipt.save"] }));

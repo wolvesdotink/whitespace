@@ -346,6 +346,22 @@ describe("a new post", () => {
     expect(storesFor(world.memory.api).draft.getSnapshot().pages.project).toBeNull();
   });
 
+  it("asks again when its project went public after the person chose it", async () => {
+    const world = hub();
+    await compose(world);
+    await press(en["places.changeProject"]);
+    await press("Night Shift");
+    await meaning("project");
+    Object.assign(world.shift, { isPublic: true, publicAt: null });
+    await fireEvent.press(post());
+    expect(await screen.findByText(en["compose.error.nowPublic"])).toBeOnTheScreen();
+    expect(await meaning("project")).toHaveTextContent(/Everyone sees/);
+    expect(sent(world)).toEqual([]);
+    await fireEvent.press(post());
+    const pages = { organisation: null, project: SHIFT, on_timeline: true };
+    await waitFor(() => expect(sent(world)).toEqual([published("post-1", pages)]));
+  });
+
   it("for a project that a paid part takes public says that this comes without another notice", async () => {
     const world = hub();
     Object.assign(world.shift, { publicAt: null, publicWithPart: true });

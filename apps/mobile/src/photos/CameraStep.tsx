@@ -159,9 +159,12 @@ export function CameraStep({
             </>
           )}
           {state === "starting" && (
-            <Text tone="muted" aria-live="polite">
-              {intl.formatMessage({ id: "camera.starting" })}
-            </Text>
+            <>
+              <Text tone="muted" aria-live="polite">
+                {intl.formatMessage({ id: "camera.starting" })}
+              </Text>
+              <View style={row}>{act("common.cancel", close)}</View>
+            </>
           )}
           {finder !== null && (
             <>
