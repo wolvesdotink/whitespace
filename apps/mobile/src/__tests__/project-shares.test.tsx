@@ -150,6 +150,31 @@ it("names who left without a yes, and a share too small to show", async () => {
   expect(own).toHaveTextContent(new RegExp(en["money.shares.ownerWaits"]));
 });
 
+it("shows every member what the project raises, and lets its owner alone change it", async () => {
+  const goal = { id: MIRA, amount: 50_000, words: "A press.", public: true, removed: false };
+  const raising = {
+    ...{ goal: { ...goal, raised: 21_234 }, goals_open: true, total: 30_000, total_public: true },
+    shown: null,
+  };
+  const changes = [en["money.goal.change"], en["money.goal.end"]];
+  for (const role of ["contributor", "owner"] as const) {
+    const memory = hub(role, SPLIT);
+    memory.queue("readRaising", answer(raising));
+    await open(memory);
+    expect(await screen.findByTestId("goal")).toHaveTextContent(
+      /The project's goalA press\..*€212/,
+    );
+    // The project is private, so nobody else sees the goal.
+    expect(screen.getByText(/Nobody outside the project sees this goal now/)).toBeOnTheScreen();
+    expect(screen.getByText("People gave the project €300.00 in all.")).toBeOnTheScreen();
+    for (const name of changes) {
+      expect(screen.queryAllByRole("button", { name })).toHaveLength(role === "owner" ? 1 : 0);
+    }
+    expect(screen.queryAllByTestId("total")).toHaveLength(role === "owner" ? 1 : 0);
+    await screen.unmount();
+  }
+});
+
 it("says why nothing was accepted, also when the share is gone", async () => {
   const memory = hub("contributor", SPLIT, { ...SPLIT, fund: 4, shares: [] });
   memory.queue("acceptShare", code("split_changed"));
@@ -238,6 +263,14 @@ it.each([
     await money.addSpent(ID, MIRA, spent);
     await money.takeSpentBack(ID, MIRA);
     expect(await money.acceptShare(ID, { share: 1, of: 4 })).toEqual(code("receive_first"));
+    const raising = money.raisingOf(ID);
+    await raising.readRaising();
+    const none = { goal: null, total_public: false };
+    expect(await raising.raise(none)).toEqual(refused({ kind: "payment", code: "no_goal" }));
+    expect(sent.splice(-2)).toEqual([
+      `GET /payments/projects/${ID}/goal${query}`,
+      `PUT /payments/projects/${ID}/goal${query} ${JSON.stringify(none)}`,
+    ]);
     const path = `/payments/projects/${ID}/split`;
     const fund = `/projects/${ID}/fund`;
     expect(sent).toEqual([

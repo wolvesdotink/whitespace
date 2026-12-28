@@ -379,20 +379,41 @@ pub async fn may_act(
     role: ActingRole,
     others: &[AccountId],
 ) -> Result<bool, LookupError> {
-    let missing = LookupError::Internal("the app does not know who acts for an organisation");
-    let (Some(standing), Some(acts_for)) = (state.account_standing(), state.acts_for()) else {
-        return Err(missing);
+    if !may_act_unheld(state, conn, caller, organisation, role, others).await? {
+        return Ok(false);
+    }
+    let roles = state.acts_for().ok_or(NO_ROLES)?;
+    roles.acts_for(conn, caller, organisation, role).await
+}
+
+const NO_ROLES: LookupError =
+    LookupError::Internal("the app does not know who acts for an organisation");
+
+/// As [`may_act`] without a lock on the organisation's row, for an act that
+/// then holds that row alone: of two that share it and want it alone, each
+/// waits for the other. The role can end until the row is held, so ask
+/// [`ActsFor::holds_role`] again after that.
+///
+/// # Errors
+///
+/// Those of [`may_act`].
+pub async fn may_act_unheld(
+    state: &AppState,
+    conn: &mut PgConnection,
+    caller: &AccountId,
+    organisation: &AccountId,
+    role: ActingRole,
+    others: &[AccountId],
+) -> Result<bool, LookupError> {
+    let (Some(standing), Some(roles)) = (state.account_standing(), state.acts_for()) else {
+        return Err(NO_ROLES);
     };
-    let holds = acts_for.holds_role(conn, caller, organisation, role);
-    if !holds.await? {
+    if !roles.holds_role(conn, caller, organisation, role).await? {
         return Ok(false);
     }
     let accounts = [&[*caller, *organisation], others].concat();
     let standings = standing.lock_standing(conn, &accounts).await?;
-    Ok(
-        standings.starts_with(&[Standing::Active, Standing::Organisation])
-            && acts_for.acts_for(conn, caller, organisation, role).await?,
-    )
+    Ok(standings.starts_with(&[Standing::Active, Standing::Organisation]))
 }
 
 /// In the [`AppState`](crate::AppState) of a hub whose organisations have a

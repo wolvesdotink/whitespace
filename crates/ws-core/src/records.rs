@@ -1972,17 +1972,20 @@ pub trait PublishedProfiles: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, ()>;
 }
 
-/// What a person collects money for, as their profile holds it.
+/// What a person, an organisation or a project collects money for, as its
+/// profile or its page holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GoalWords {
     /// The words, as their owner wrote them.
     pub words: String,
     /// Whether the owner lets others see them.
     pub public: bool,
-    /// Whether a moderation decision removed them.
+    /// Whether a moderation decision removed them. Never of a page, which a
+    /// decision withholds as a whole.
     pub removed: bool,
     /// Whether others see them: they are public, and no decision removed
-    /// them or withholds the whole profile. Says nothing about the account.
+    /// them or withholds the whole profile or page. Says nothing about the
+    /// account.
     pub shown: bool,
 }
 
@@ -1995,12 +1998,14 @@ pub enum GoalWordsRefused {
     Removed,
 }
 
-/// The words of people's goals, for the payments module, which keeps the rest
-/// of a goal. They are a part of the profile, so a report of a profile is
+/// The words of goals, for the payments module, which keeps the rest of a
+/// goal. They are a part of the profile or the page, so a report of it is
 /// about them too, and they go with it.
 ///
-/// The profiles module implements it. Both methods run on the caller's
-/// connection, inside the caller's transaction.
+/// The profiles, the organisations and the projects module each implement it
+/// for their own. `account` is then the person, the organisation or the
+/// project. Both methods run on the caller's connection, inside the caller's
+/// transaction.
 pub trait GoalWordRecords: Send + Sync + 'static {
     /// The words of the goal of `account`, or `None` without any. Locks nothing.
     fn read<'a>(
@@ -2011,9 +2016,10 @@ pub trait GoalWordRecords: Send + Sync + 'static {
 
     /// Saves the words and whether others may see them. Without words, those
     /// that are there stay. `None` takes them away. A failure leaves nothing
-    /// behind once the caller rolls back. Call it after
-    /// [`AccountStanding::lock_standing`] and after the locks of the caller's
-    /// own schema.
+    /// behind once the caller rolls back. It holds the profile or the page
+    /// until then. Call it after [`AccountStanding::lock_standing`] and before
+    /// the locks of the caller's own schema: whoever gives to a project holds
+    /// its page before those too.
     fn save<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -2521,6 +2527,10 @@ pub struct PageWords {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub fund: Option<FundRecord>,
+    /// What the page collects money for, if others may see it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub goal: Option<String>,
 }
 
 /// Who reads the page of an organisation or of a project now.

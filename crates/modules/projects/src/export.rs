@@ -29,11 +29,12 @@ async fn write(
         let rows = store::export_page(conn, account, after).await?;
         let Some(last) = rows.last() else { break };
         after = Some(last.0);
-        for (project, name, role) in &rows {
+        for (project, name, role, goal) in &rows {
             let data = json!({
                 "project": hex(project),
                 "name": name,
                 "role": store::role_name(*role),
+                "goal": goal,
             });
             sink.record("membership", &data).await?;
         }

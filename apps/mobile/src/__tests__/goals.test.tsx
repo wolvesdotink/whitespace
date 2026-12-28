@@ -1,9 +1,10 @@
 // What a person collects money for: how they set, change and end a goal and
 // decide what others see, and what others read of it on the person's page.
 
-import { MESSAGES } from "@whitespace/i18n";
+import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { palettes } from "@whitespace/ui";
 import { fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { createIntl } from "react-intl";
 import { moneyApi, type Raised, type Raising, storedPayment } from "../money/api";
 import { GoalPanel } from "../money/GoalPanel";
 import type { Outcome } from "../session/controller";
@@ -12,11 +13,14 @@ import { memoryApi, OWN, profileOf, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
 const en = MESSAGES.en;
+/** What the panel says to a person of their own goal. */
+const own = (id: MessageId) =>
+  createIntl({ locale: "en", messages: en }).formatMessage({ id }, { of: "person" });
 const MIRA = "b".repeat(32);
 const ID = "9".repeat(32);
 const answer = <T,>(value: T) => ({ ok: true, value }) as const;
 const goal = { id: ID, amount: 50_000, words: "A saddle.", public: true, removed: false };
-const own = { ...goal, raised: 21_234 };
+const kept = { ...goal, raised: 21_234 };
 const nothing: Raising = {
   goal: null,
   goals_open: true,
@@ -24,7 +28,7 @@ const nothing: Raising = {
   total_public: null,
   shown: null,
 };
-const raising: Raising = { ...nothing, goal: own, total: 30_000, total_public: false };
+const raising: Raising = { ...nothing, goal: kept, total: 30_000, total_public: false };
 const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
 const type = (into: string, text: string) => fireEvent.changeText(screen.getByTestId(into), text);
 
@@ -33,7 +37,7 @@ async function open(able: boolean, ...answers: Raising[]) {
   const { api, queue, requests } = memoryApi();
   queue("readRaising", ...answers.map(answer));
   await renderScreens(api, {
-    index: () => <GoalPanel api={api} able={able} />,
+    index: () => <GoalPanel api={api.money} of="person" able={able} />,
     decisions: () => null,
   });
   const wishes = () =>
@@ -46,10 +50,10 @@ async function open(able: boolean, ...answers: Raising[]) {
 it("sets a goal once the person read what becomes public, and a repeat sets no second one", async () => {
   const { queue, wishes } = await open(true, nothing, nothing, nothing, raising);
   await press(en["money.goal.set"]);
-  expect(screen.getByText(en["money.goal.means"])).toBeOnTheScreen();
-  await fireEvent.press(screen.getByRole("checkbox", { name: en["money.goal.public"] }));
-  expect(screen.queryByText(en["money.goal.means"])).toBeNull();
-  await fireEvent.press(screen.getByRole("checkbox", { name: en["money.goal.public"] }));
+  expect(screen.getByText(own("money.goal.means"))).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("checkbox", { name: own("money.goal.public") }));
+  expect(screen.queryByText(own("money.goal.means"))).toBeNull();
+  await fireEvent.press(screen.getByRole("checkbox", { name: own("money.goal.public") }));
   const save = () => screen.getByRole("button", { name: en["money.goal.save"] });
   await type("goal-words", "A saddle.");
   await type("goal-amount", "99.99");
@@ -95,19 +99,19 @@ it("hides the total until the person says yes to it, and leaves the goal as it i
 });
 
 it("changes only what the person changed, and ends the goal after a question", async () => {
-  const removed = { ...raising, goal: { ...own, removed: true } };
+  const removed = { ...raising, goal: { ...kept, removed: true } };
   const { queue, wishes } = await open(true, removed, removed, raising, raising, nothing);
   expect(await screen.findByText(en["money.goal.removed"])).toBeOnTheScreen();
   queue("raise", answer(raising), answer(nothing));
   await press(en["money.goal.change"]);
   expect(screen.queryByTestId("goal-amount")).toBeNull();
-  await fireEvent.press(screen.getByRole("checkbox", { name: en["money.goal.public"] }));
+  await fireEvent.press(screen.getByRole("checkbox", { name: own("money.goal.public") }));
   await press(en["money.goal.save"]);
   await waitFor(() => expect(screen.queryByText(en["money.goal.removed"])).toBeNull());
   await press(en["money.goal.end"]);
   expect(wishes()).toHaveLength(1);
   await press(en["money.goal.end"]);
-  expect(await screen.findByText(en["money.goal.none"])).toBeOnTheScreen();
+  expect(await screen.findByText(own("money.goal.none"))).toBeOnTheScreen();
   expect(wishes()).toEqual([
     { goal: { id: ID, amount: 50_000, public: false }, total_public: false },
     { goal: null, total_public: false },
@@ -115,7 +119,7 @@ it("changes only what the person changed, and ends the goal after a question", a
 });
 
 it("leads from a removed goal to the reasons", async () => {
-  await open(false, { ...raising, goal: { ...own, removed: true } });
+  await open(false, { ...raising, goal: { ...kept, removed: true } });
   await fireEvent.press(await screen.findByRole("link", { name: en["money.goal.reasons"] }));
   expect(screen).toHavePathname("/decisions");
 });
@@ -123,7 +127,7 @@ it("leads from a removed goal to the reasons", async () => {
 it.each(["money.goal.save", "money.goal.end", "money.yes"] as const)(
   "%s keeps what changed on another device since the page was read",
   async (id) => {
-    const hidden = { ...raising, goal: { ...own, public: false }, total_public: false };
+    const hidden = { ...raising, goal: { ...kept, public: false }, total_public: false };
     const { queue, wishes } = await open(true, { ...raising, total_public: true }, hidden, hidden);
     if (id !== "money.yes") {
       await press(en[id === "money.goal.save" ? "money.goal.change" : id]);
@@ -131,7 +135,7 @@ it.each(["money.goal.save", "money.goal.end", "money.yes"] as const)(
     if (id === "money.goal.save") await type("goal-words", "Two saddles.");
     queue("raise", answer(hidden));
     await press(en[id]);
-    expect(await screen.findByText(en["money.goal.hidden"])).toBeOnTheScreen();
+    expect(await screen.findByText(own("money.goal.hidden"))).toBeOnTheScreen();
     const same = { id: ID, amount: 50_000, public: false };
     const wish = {
       "money.goal.save": { goal: { ...same, words: "Two saddles." }, total_public: false },
@@ -143,7 +147,7 @@ it.each(["money.goal.save", "money.goal.end", "money.yes"] as const)(
 );
 
 it("does not replace words from another device before the person saw them", async () => {
-  const theirs = { ...raising, goal: { ...own, words: "A bridle.", public: false } };
+  const theirs = { ...raising, goal: { ...kept, words: "A bridle.", public: false } };
   const { queue, wishes } = await open(true, raising, theirs, theirs, theirs, theirs);
   await press(en["money.goal.change"]);
   await type("goal-words", "Two saddles.");
@@ -160,7 +164,7 @@ it("does not replace words from another device before the person saw them", asyn
 });
 
 it("takes the words whose answer got lost for its own", async () => {
-  const sent = { ...raising, goal: { ...own, words: "Two saddles." } };
+  const sent = { ...raising, goal: { ...kept, words: "Two saddles." } };
   const { queue, wishes } = await open(true, raising, raising, sent, sent);
   await press(en["money.goal.change"]);
   await type("goal-words", "Two saddles.");
@@ -199,7 +203,7 @@ it("shows a goal whose answer got lost once the person leaves the form", async (
 });
 
 it("sends nothing without knowing what the hub has, or about a goal the person did not see", async () => {
-  const other = { ...raising, goal: { ...own, id: "8".repeat(32), words: "A roof." } };
+  const other = { ...raising, goal: { ...kept, id: "8".repeat(32), words: "A roof." } };
   const { queue, wishes } = await open(true, raising);
   queue("readRaising", refused({ kind: "unreachable" }), answer(other), answer(other));
   await press(en["money.yes"]);
@@ -215,7 +219,7 @@ it("closes the form about a goal that ended on another device", async () => {
   queue("raise", refused({ kind: "payment", code: "goal_ended" }));
   await press(en["money.goal.change"]);
   await press(en["money.goal.save"]);
-  expect(await screen.findByText(en["money.goal.none"])).toBeOnTheScreen();
+  expect(await screen.findByText(own("money.goal.none"))).toBeOnTheScreen();
   expect(screen.getByTestId("goal-problem")).toHaveTextContent(en["money.error.goalEnded"]);
   expect(screen.queryByTestId("goal-words")).toBeNull();
 });
@@ -228,7 +232,7 @@ it("lets somebody who can receive no money now take back a yes, and offers them 
   expect(screen.queryByText(en["money.goal.set"])).toBeNull();
   await press(en["money.no"]);
   expect(wishes()).toEqual([{ goal: null, total_public: false }]);
-  expect(await screen.findByText(en["money.goal.unable"])).toBeOnTheScreen();
+  expect(await screen.findByText(own("money.goal.unable"))).toBeOnTheScreen();
 });
 
 it("offers no goal on a hub that is not open for them, and says why nobody sees an earlier one", async () => {
@@ -238,7 +242,7 @@ it("offers no goal on a hub that is not open for them, and says why nobody sees 
   queue("readRaising", answer(raising), answer({ ...nothing, goals_open: false }));
   queue("raise", answer(nothing));
   await press(en["money.goal.end"]);
-  await waitFor(() => expect(screen.queryByText(en["money.goal.title"])).toBeNull());
+  await waitFor(() => expect(screen.queryByText(own("money.goal.title"))).toBeNull());
   expect(screen.getByText(en["money.goal.sumQuestion"])).toBeOnTheScreen();
 });
 

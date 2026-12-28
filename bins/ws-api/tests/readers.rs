@@ -226,7 +226,7 @@ impl Site {
             ("GET /stories/by-account/{account}", account.clone()),
             ("GET /profiles/{handle}", handle.to_owned()),
             ("GET /profiles/by-account/{account}", account.clone()),
-            ("GET /payments/goals/{account}", account.clone()),
+            ("GET /payments/goals/{recipient}", account.clone()),
             ("GET /payments/supporters/{recipient}", account),
         ]
     }

@@ -550,6 +550,7 @@ export function pageRows(
       ? ["case.organisation_no_description", null]
       : ["case.organisation_description", description],
     ...(links.length === 0 ? [] : ([["case.profile_links", links.join("\n")]] as const)),
+    ...(words.goal == null ? [] : ([["case.profile_goal", words.goal]] as const)),
     ...(purpose === "" ? [] : ([["case.project_fund", purpose]] as const)),
     ...(spent.length === 0 ? [] : ([["case.project_spent", spent.join("\n")]] as const)),
   ];

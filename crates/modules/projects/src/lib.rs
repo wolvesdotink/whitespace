@@ -151,7 +151,7 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 pub use error::Code;
 pub use invitations::PlaceRecords;
 pub use money::MemberRecords;
-pub use pages::ProjectPages;
+pub use pages::{GOALS, ProjectPages};
 pub use routes::{
     CreateProjectInput, FoundProject, FoundProjectPage, FundEntryInput, FundPurposeInput,
     NamedPeople, NamedProject, NamedProjectPage, ProjectAcceptView, ProjectEntry,
@@ -237,6 +237,11 @@ impl Module for Projects {
                 12,
                 "what the fund is for",
                 include_str!("../migrations/0012_fund.sql"),
+            ),
+            Migration::new(
+                13,
+                "the words of a goal",
+                include_str!("../migrations/0013_goal.sql"),
             ),
         ]
     }

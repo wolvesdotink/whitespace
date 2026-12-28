@@ -1446,8 +1446,20 @@ async fn a_removed_project_page_is_for_its_members_until_a_reversal(pool: PgPool
     let fund = json!({"purpose": "Paint and brushes.", "replaces": ""});
     let said = tell(setup, owner, "PUT", &format!("{path}/fund"), &fund).await;
     let fund = said.json();
+    let funded = site.case_of(named(), content.clone()).await;
+    assert_ne!(funded, before);
+    // So is what it collects money for, while others see it.
+    for hidden in [
+        "UPDATE projects.projects SET goal = 'A mural.'",
+        "UPDATE projects.projects SET goal_public = true, archived_at = now()",
+    ] {
+        run(&pool, hidden).await;
+        let joined = site.report_of(stranger, named()).await;
+        assert_eq!(joined.status, StatusCode::OK, "the same report again");
+    }
+    run(&pool, "UPDATE projects.projects SET archived_at = NULL").await;
     let removal = site.case_of(named(), content).await;
-    assert_ne!(removal, before);
+    assert_ne!(removal, funded);
     assert_eq!(site.decide(&removal, removed()).await["withheld"], true);
     site.run_outbox().await;
 
@@ -1460,12 +1472,17 @@ async fn a_removed_project_page_is_for_its_members_until_a_reversal(pool: PgPool
     assert_eq!(report(named()).await, unknown);
     let staff_read = format!("/moderation/cases/{removal}/project");
     let words = json!({"name": "Moss Film", "description": "", "website": null,
-                       "legal_notice": null, "fund": fund});
+                       "legal_notice": null, "fund": fund, "goal": "A mural."});
     assert_eq!(
         site.staff("GET", &staff_read, None).await,
         json!({"project_id": project, "state": "withheld", "reported": words, "now": words,
                "pictures": {"reported": null, "now": null, "removed": false}})
     );
+    run(&pool, "UPDATE projects.projects SET archived_at = now()").await;
+    let archived = site.staff("GET", &staff_read, None).await;
+    let goals = ["reported", "now"].map(|at| &archived[at]["goal"]);
+    assert_eq!(goals, [&json!("A mural."), &Value::Null]);
+    run(&pool, "UPDATE projects.projects SET archived_at = NULL").await;
     let sent = site.own(stranger, "/moderation/reports").await;
     assert_eq!(sent["project_reports"][0]["project_id"], json!(project));
     let exported = format!("\"project_id\":\"{project}\"");
@@ -5757,7 +5774,7 @@ impl Till {
             provider: provider.clone(),
             rates: Arc::new(FixedRate::new(BasisPoints::ZERO)),
             projects: Arc::new(ws_projects::MemberRecords),
-            goal_words: Arc::new(ws_profiles::ProfileRecords::new(ws_moderation::Cases)),
+            goal_words: ws_app::payments::goal_words(),
             onboarding_page: String::new(),
             support_page: String::new(),
             giver_cap: 100_000,
@@ -5907,34 +5924,52 @@ impl Till {
         self.site.send(by, "POST", "/payments/support", &body).await
     }
 
-    /// Asserts that what the reporter gives counts nothing for the owner, who
-    /// has a goal of their own.
-    async fn counts_for_no_goal(&self) {
-        let (site, reporter) = (&self.site, &self.site.reporter);
+    /// What the reporter gives towards `goal` reached who gets it two days ago,
+    /// so others read of it.
+    async fn arrives(&self, payment: &str, goal: Option<&str>) -> ChargeId {
+        let page = self.give_towards(&self.site.reporter, payment, false, goal);
+        let page = page.await;
+        assert_eq!(page.status, StatusCode::OK, "{:?}", page.body);
+        let url = text(&page.json()["url"]);
+        let session = CheckoutId::new(url.rsplit('/').next().unwrap().to_owned());
+        let charge = self.pay(&session).await;
+        // Ten days earlier, and not longer: after 60 a part goes to the fund.
+        let due = "UPDATE payments.transfer_intents SET due_at = due_at - 864000, next_try = 0";
+        run(self.site.setup.state.pool(), due).await;
+        self.work(-2 * ONE_DAY).await;
+        self.provider.set_time(self.now);
+        charge
+    }
+
+    /// What everybody reads of the goal of `who`.
+    async fn raised(&self, who: &str) -> Reply {
+        let path = format!("/payments/goals/{who}");
+        self.site.setup.send(get(&path)).await
+    }
+
+    /// The owner has a goal of their own, which no gift to a page counts for.
+    async fn owner_raises(&self) -> String {
+        let site = &self.site;
         let profile = json!({"handle": "moss.maker", "display_name": "Moss"});
         let saved = site.send(&site.owner, "PUT", "/profiles/me", &profile);
         assert_eq!(saved.await.status, StatusCode::CREATED);
         let goal = "0c".repeat(16);
-        let raise = json!({"total_public": true, "goal": {
-            "id": goal, "amount": 10_000, "words": "Moss.", "public": true,
-        }});
-        let set = site.send(&site.owner, "PUT", "/payments/goal", &raise);
-        assert_eq!(set.await.status, StatusCode::OK);
-        let towards = self.give_towards(reporter, "0d", false, Some(&goal)).await;
-        let problem = towards.assert_problem(StatusCode::CONFLICT);
+        let own = raise(&goal, "Moss.");
+        let set = site.send(&site.owner, "PUT", "/payments/goal", &own);
+        worked(&set.await);
+        let towards = self.give_towards(&site.reporter, "0d", false, Some(&goal));
+        let problem = towards.await.assert_problem(StatusCode::CONFLICT);
         assert_eq!(problem["code"], "goal_ended");
+        goal
+    }
 
-        self.pay(&self.session("0e").await).await;
-        self.work(8 * ONE_DAY).await;
-        let raised = site.own(&site.owner, "/payments/goal").await;
+    /// Nothing counted for that goal.
+    async fn owner_raised_nothing(&self) {
+        let raised = self.site.own(&self.site.owner, "/payments/goal").await;
         assert_eq!(
             (&raised["total"], &raised["goal"]["raised"]),
             (&json!(0), &json!(0))
         );
-        let gave = site.own(reporter, "/payments/support").await["payments"][0].clone();
-        assert_eq!(gave["goal"], Value::Null);
-        assert_eq!(gave[self.to.0], self.to.1);
-        assert!(site.export(reporter).await.contains(&gave.to_string()));
     }
 
     /// The session in which the reporter can pay what they give.
@@ -6245,22 +6280,271 @@ async fn whoever_owns_an_organisation_now_reads_its_money_and_hears_of_its_bank(
     not_acting(&setup.call(&next, "GET", &years).await);
 }
 
-#[sqlx::test(migrations = false)]
-async fn a_gift_to_an_organisation_counts_for_no_goal(pool: PgPool) {
-    let (till, _) = Till::open(pool).await;
-    let set_up = till.set_up(&till.site.owner, ONBOARDING, false).await;
-    assert_eq!(set_up.status, StatusCode::OK, "{:?}", set_up.body);
-    till.enable().await;
-    till.counts_for_no_goal().await;
-    let shown = format!("/payments/goals/{}", id(&till.org));
-    let shown = till.site.setup.call(&till.site.owner, "GET", &shown).await;
-    shown.assert_problem(StatusCode::NOT_FOUND);
+/// A goal over 100.00 euros that others see, as the body that sets it.
+fn raise(id: &str, words: &str) -> Value {
+    json!({"total_public": true, "goal": {
+        "id": id, "amount": 10_000, "words": words, "public": true,
+    }})
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_gift_to_a_project_counts_for_no_goal(pool: PgPool) {
-    let (till, _, _) = Till::film(pool).await;
-    till.counts_for_no_goal().await;
+async fn the_owners_of_an_organisation_raise_money_for_it_and_read_it_to_the_cent(pool: PgPool) {
+    let (till, _) = Till::open(pool.clone()).await;
+    worked(&till.set_up(&till.site.owner, ONBOARDING, false).await);
+    till.enable().await;
+    till.owner_raises().await;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let (path_of, org) = (till.of_org("/payments/goal"), id(&till.org));
+    let admin = setup.device().await;
+    let member = join(setup, owner, &admin, &path(&till.org), "admin").await;
+    let goal = "0e".repeat(16);
+    let studio = raise(&goal, "A new studio.");
+    for other in [&admin, &site.reporter] {
+        not_acting(&tell(setup, other, "PUT", &path_of, &studio).await);
+        not_acting(&setup.call(other, "GET", &path_of).await);
+    }
+    let empty = raise(&goal, " ");
+    let refused = tell(setup, owner, "PUT", &path_of, &empty).await;
+    let problem = refused.assert_problem(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(problem["code"], "goal_words_invalid");
+    // Two owners, or one on two devices, save at the same moment.
+    let save = || tell(setup, owner, "PUT", &path_of, &studio);
+    let (one, two, three, four) = tokio::join!(save(), save(), save(), save());
+    for saved in [one, two, three, four] {
+        worked(&saved);
+    }
+    // Who publishes for the organisation shares its row. The end of a role
+    // waits for that, and a save that shared the row too would wait for both.
+    // Whoever stopped owning it meanwhile saves nothing.
+    let role = async |role| tell(setup, owner, "PUT", &member, &json!({"role": role})).await;
+    worked(&role("owner").await);
+    let mut publishes = pool.begin().await.unwrap();
+    let share = "SELECT 1 FROM organisations.organisations FOR SHARE";
+    sqlx::query(share).execute(&mut *publishes).await.unwrap();
+    let saves = async {
+        lock_waiters(&pool, 1).await;
+        tell(setup, &admin, "PUT", &path_of, &raise(&goal, "Mine.")).await
+    };
+    let ends = async {
+        lock_waiters(&pool, 2).await;
+        publishes.commit().await.unwrap();
+    };
+    let (ended, saved, ()) = tokio::join!(role("editor"), saves, ends);
+    worked(&ended);
+    not_acting(&saved);
+
+    till.arrives("01", Some(&goal)).await;
+    till.arrives("02", None).await;
+    let shown = json!({"total_at_least": 5000, "goal": {
+        "id": goal, "amount": 10_000, "words": "A new studio.", "percent": 30,
+    }});
+    assert_eq!(till.raised(&org).await.json(), shown);
+    let own = site.own(owner, &path_of).await;
+    assert_eq!(
+        (&own["goal"]["raised"], &own["total"], &own["shown"]),
+        (&json!(3000), &json!(6000), &shown)
+    );
+    till.owner_raised_nothing().await;
+    let export = setup.export_for(owner, Some(till.org.account)).await.1;
+    let export = String::from_utf8(export.unwrap()).unwrap();
+    for part in [r#""goal":"A new studio.""#, r#""goals":[{"amount":10000,"#] {
+        assert!(export.contains(part), "{export}");
+    }
+    let mine = site.export(owner).await;
+    assert!(mine.contains(r#""goal":"A new studio.""#), "{mine}");
+
+    // A report of the page is about the goal too, and with the page it is gone.
+    let named = json!({"organisation_id": org});
+    let content = json!({"kind": "organisation", "author": null, "organisation_id": org});
+    let page = site.case_of(named.clone(), content.clone()).await;
+    let read = format!("/moderation/cases/{page}/organisation");
+    let read = site.staff("GET", &read, None).await;
+    assert_eq!(read["reported"]["goal"], "A new studio.");
+    let nothing = till.raised(&"0f".repeat(16)).await;
+    let nothing = nothing.assert_problem(StatusCode::NOT_FOUND);
+    assert_eq!(nothing["code"], "nothing_shown");
+    assert_eq!(site.decide(&page, removed()).await["withheld"], true);
+    let gone = till.raised(&org).await;
+    assert_eq!(gone.assert_problem(StatusCode::NOT_FOUND), nothing);
+    run(
+        &pool,
+        "UPDATE organisations.organisations SET removed_by = '{}'",
+    )
+    .await;
+    run(&pool, "DELETE FROM organisations.verified_websites").await;
+    let hidden = till.raised(&org).await;
+    assert_eq!(hidden.assert_problem(StatusCode::NOT_FOUND), nothing);
+    verify(setup, &till.org).await;
+    assert_eq!(till.raised(&org).await.json(), shown);
+
+    // Nobody else knows of a goal that its owners hide, and neither do staff.
+    let hide = json!({"total_public": false,
+                      "goal": {"id": goal, "amount": 10_000, "public": false}});
+    worked(&tell(setup, owner, "PUT", &path_of, &hide).await);
+    let page = site.case_of(named, content).await;
+    let read = format!("/moderation/cases/{page}/organisation");
+    let read = site.staff("GET", &read, None).await;
+    assert_eq!(read["reported"]["name"], read["now"]["name"]);
+    assert_eq!(read["reported"]["goal"], Value::Null);
+}
+
+/// The bar moves once for a gift, whoever of the project gets a part of it, and
+/// the goal goes on with the project whoever owns it.
+#[sqlx::test(migrations = false)]
+async fn a_goal_of_a_project_counts_each_gift_whole_and_stays_with_the_project(pool: PgPool) {
+    let (till, [heir, late], project) = Till::film(pool.clone()).await;
+    till.owner_raises().await;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let path_of = format!("/payments/projects/{project}/goal");
+    let goal = "0e".repeat(16);
+    let mural = raise(&goal, "A mural.");
+    let set = async |by: &Device, body: &Value| tell(setup, by, "PUT", &path_of, body).await;
+    let refused = set(&heir, &mural).await;
+    let problem = refused.assert_problem(StatusCode::FORBIDDEN);
+    assert_eq!(problem["code"], "not_the_owner");
+    for reply in [
+        set(&site.reporter, &mural).await,
+        setup.call(&site.reporter, "GET", &path_of).await,
+    ] {
+        let problem = reply.assert_problem(StatusCode::NOT_FOUND);
+        assert_eq!(problem["code"], "project_not_found");
+    }
+    let silent = json!({"goal": null, "total_public": false});
+    assert_eq!(set(owner, &silent).await.json()["total_public"], false);
+    worked(&set(owner, &mural).await);
+
+    // One member can receive nothing, so their part waits.
+    let account = "SELECT connected_account FROM payments.payees WHERE account = $1";
+    let account = sqlx::query_scalar(account).bind(&heir.account.as_bytes()[..]);
+    let account = ConnectedAccountId::new(account.fetch_one(&pool).await.unwrap());
+    let becomes = async |status: AccountStatus| {
+        till.provider.set_account_status(&account, status).unwrap();
+        till.hear(WebhookEvent::AccountChanged(account.clone()))
+            .await;
+    };
+    becomes(AccountStatus::Disabled).await;
+    let first = till.arrives("01", Some(&goal)).await;
+    let waiting = "SELECT count(*) FROM payments.transfer_intents WHERE state = 'scheduled'";
+    let waiting: i64 = sqlx::query_scalar(waiting).fetch_one(&pool).await.unwrap();
+    assert_eq!(waiting, 1, "the member's part did not leave");
+    let bar = async || {
+        let shown = till.raised(&project).await.json();
+        json!([shown["goal"]["percent"], shown["total_at_least"]])
+    };
+    let sums = async |by: &Device| {
+        let own = site.own(by, &path_of).await;
+        json!([own["goal"]["raised"], own["total"]])
+    };
+    assert_eq!(bar().await, json!([30, 2000]));
+    for member in [owner, &heir, &late] {
+        assert_eq!(sums(member).await, json!([3000, 3000]));
+    }
+    till.owner_raised_nothing().await;
+
+    // What went back comes off once, also when that part never left.
+    let dispute = till.provider.open_dispute(&first, 1000, 1500).unwrap();
+    let lost = DisputeStatus::Lost;
+    till.provider.end_dispute(&dispute, lost).unwrap();
+    till.hear(WebhookEvent::DisputeChanged(dispute)).await;
+    let second = till.arrives("02", Some(&goal)).await;
+    assert_eq!(sums(&late).await, json!([5000, 5000]));
+    let refund = till.provider.create_refund(&second, "refund").await;
+    till.hear(WebhookEvent::RefundChanged(refund.unwrap().id))
+        .await;
+    assert_eq!(sums(&late).await, json!([2000, 2000]));
+    assert_eq!(bar().await, json!([60, 5000]), "as of the last midnight");
+
+    // Another split changes nothing, and neither does another owner, who sets
+    // it from now on. Whoever leaves reads no sum any more.
+    becomes(AccountStatus::Enabled).await;
+    let split = format!("/payments/projects/{project}/split");
+    let all = json!({"fund": 1, "shares": [], "hidden": true});
+    worked(&tell(setup, owner, "PUT", &split, &all).await);
+    let member = format!("/projects/{project}/members/{}", id(&heir));
+    worked(&tell(setup, owner, "PUT", &member, &json!({"role": "owner"})).await);
+    assert_eq!(bar().await, json!([60, 5000]));
+    let refused = set(owner, &mural).await;
+    let problem = refused.assert_problem(StatusCode::FORBIDDEN);
+    assert_eq!(problem["code"], "not_the_owner");
+    assert_eq!(sums(owner).await, json!([2000, 2000]));
+    worked(
+        &setup
+            .call(owner, "POST", &format!("/projects/{project}/leave"))
+            .await,
+    );
+    let left = setup.call(owner, "GET", &path_of).await;
+    let problem = left.assert_problem(StatusCode::NOT_FOUND);
+    assert_eq!(problem["code"], "project_not_found");
+    let export = site.export(owner).await;
+    assert!(export.contains(r#""kind":"project_goal""#), "{export}");
+    assert!(!export.contains("A mural."), "{export}");
+    let export = site.export(&heir).await;
+    assert!(export.contains(r#""goal":"A mural.""#), "{export}");
+    let export = site.export(&late).await;
+    assert!(!export.contains("A mural."), "{export}");
+    worked(&set(&heir, &raise(&goal, "A larger mural.")).await);
+
+    // An archived project shows no goal and gets no new one. Its members read on.
+    worked(
+        &setup
+            .call(&heir, "POST", &format!("/projects/{project}/archive"))
+            .await,
+    );
+    let gone = till.raised(&project).await;
+    let problem = gone.assert_problem(StatusCode::NOT_FOUND);
+    assert_eq!(problem["code"], "nothing_shown");
+    assert_eq!(sums(&late).await, json!([2000, 2000]));
+    worked(&set(&heir, &json!({"goal": null, "total_public": true})).await);
+    for (new, code) in [
+        (&goal, "cannot_receive"),
+        (&"0f".repeat(16), "cannot_receive"),
+    ] {
+        let refused = set(&heir, &raise(new, "A mural.")).await;
+        let problem = refused.assert_problem(StatusCode::CONFLICT);
+        assert_eq!(problem["code"], code);
+    }
+
+    // The goal forgets who set it together with their account.
+    worked(&setup.send(setup.deletion(owner)).await);
+    site.run_outbox().await;
+    let named = "SELECT count(*) FROM payments.goals WHERE set_by IS NOT NULL";
+    let named: i64 = sqlx::query_scalar(named).fetch_one(&pool).await.unwrap();
+    assert_eq!(named, 0);
+}
+
+/// An organisation in a project reads what it gets of the money. What all of it
+/// comes to is for the persons in it, and for the organisation once it owns it.
+#[sqlx::test(migrations = false)]
+async fn an_organisation_reads_the_sums_of_a_project_only_while_it_owns_it(pool: PgPool) {
+    let (till, _, project) = Till::film(pool.clone()).await;
+    takes_a_share(&till, &project).await;
+    let (site, setup, owner) = (&till.site, &till.site.setup, &till.site.owner);
+    let mine = format!("/payments/projects/{project}/goal");
+    let theirs = till.of_org(&mine);
+    let goal = "0e".repeat(16);
+    worked(&tell(setup, owner, "PUT", &mine, &raise(&goal, "A mural.")).await);
+    let read = setup.call(owner, "GET", &theirs).await;
+    let problem = read.assert_problem(StatusCode::NOT_FOUND);
+    assert_eq!(problem["code"], "project_not_found");
+    let member = |who: &Device| format!("/projects/{project}/members/{}", id(who));
+    let as_owner = json!({"role": "owner"});
+    worked(&tell(setup, owner, "PUT", &member(&till.org), &as_owner).await);
+    assert_eq!(site.own(owner, &theirs).await["goal"]["id"], goal);
+    let shown = till.raised(&project).await.json();
+    assert_eq!(shown["goal"]["words"], "A mural.");
+    worked(&tell(setup, owner, "PUT", &theirs, &raise(&goal, "Two murals.")).await);
+
+    // The last member takes the project with them, and its goal ends.
+    run(&pool, "DELETE FROM projects.members WHERE member_kind = 0").await;
+    for route in ["archive", "leave"] {
+        let path = till.of_org(&format!("/projects/{project}/{route}"));
+        worked(&setup.call(owner, "POST", &path).await);
+    }
+    site.run_outbox().await;
+    let kept = "SELECT (SELECT count(*) FROM payments.goals WHERE ended_at IS NULL), \
+                       (SELECT count(*) FROM payments.project_totals)";
+    let kept: (i64, i64) = sqlx::query_as(kept).fetch_one(&pool).await.unwrap();
+    assert_eq!(kept, (0, 0));
 }
 
 #[sqlx::test(migrations = false)]

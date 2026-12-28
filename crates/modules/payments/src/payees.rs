@@ -75,7 +75,7 @@ pub(crate) async fn find(
     account: &AccountId,
 ) -> Result<Option<Payee>, Error> {
     let row = "SELECT to_jsonb(p) || jsonb_build_object('goals', ( \
-                   SELECT coalesce(jsonb_agg(to_jsonb(g) - 'payee' ORDER BY set_at, id), '[]') \
+                   SELECT coalesce(jsonb_agg(to_jsonb(g) - '{payee,project,set_by}'::text[] ORDER BY set_at, id), '[]') \
                    FROM payments.goals g WHERE g.payee = p.payee), \
                    'supporters_shown', EXISTS ( \
                        SELECT FROM payments.supporter_lists WHERE recipient = p.payee)) \
@@ -223,6 +223,7 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                          WHERE account = $1 RETURNING payee), \
                      goal AS (UPDATE payments.goals SET ended_at = $2 \
                          WHERE ended_at IS NULL AND payee IN (SELECT payee FROM gone)), \
+                     setter AS (UPDATE payments.goals SET set_by = NULL WHERE set_by = $1), \
                      list AS (DELETE FROM payments.supporter_lists \
                          WHERE recipient IN (SELECT payee FROM gone)), \
                      open AS (SELECT payment FROM payments.support s \
@@ -311,6 +312,18 @@ impl AccountExport for PaymentsExport {
                 .await?;
             for Json(share) in shares {
                 sink.record("project_share", &share).await?;
+            }
+            // What became of the goal belongs to the project, which they can have left.
+            let goals: Vec<Json<Value>> = sqlx::query_scalar(
+                "SELECT jsonb_build_object('project', replace(project::text, '-', ''), 'id', id, \
+                     'amount', amount, 'set_at', set_at) \
+                 FROM payments.goals WHERE set_by = $1 ORDER BY set_at, id",
+            )
+            .bind(&account.as_bytes()[..])
+            .fetch_all(&mut *conn)
+            .await?;
+            for Json(goal) in goals {
+                sink.record("project_goal", &goal).await?;
             }
             for side in [Side::Gave, Side::Got(&[])] {
                 let mut after = None;

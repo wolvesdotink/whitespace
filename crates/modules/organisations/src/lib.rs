@@ -121,7 +121,7 @@ use ws_core::{AccountExport, AppState, Migration, Module, Subscription};
 
 pub use error::Code;
 pub use invitations::InvitationRecords;
-pub use moderation::OrganisationRecords;
+pub use moderation::{GOALS, OrganisationRecords};
 pub use routes::{
     AcceptView, CreateInput, FoundOrganisation, FoundPage, InvitationPage, InvitationView,
     InviteInput, MemberEntry, MemberPage, OnAccountDeletion, OrgInvitationEntry, OrgInvitationPage,
@@ -226,6 +226,11 @@ impl Module for Organisations {
                 12,
                 "since when a website is an organisation's",
                 include_str!("../migrations/0012_proven_websites.sql"),
+            ),
+            Migration::new(
+                13,
+                "the words of a goal",
+                include_str!("../migrations/0013_goal.sql"),
             ),
         ]
     }

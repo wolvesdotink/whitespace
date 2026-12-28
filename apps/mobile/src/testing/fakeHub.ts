@@ -259,7 +259,7 @@ export function fakeHub(
       case "GET /comments/withheld/{post_id}":
         return answer(404, problem(404, "comment_not_found").body);
       // No account shows a goal or who supports it, unless a test queues an answer.
-      case "GET /payments/goals/{account}":
+      case "GET /payments/goals/{recipient}":
       case "GET /payments/supporters/{account}":
         return answer(404, problem(404, "nothing_shown").body);
       // No organisation has a public page, unless a test queues one.

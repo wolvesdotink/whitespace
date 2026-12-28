@@ -274,8 +274,9 @@ async fn a_person_sets_one_goal_at_a_time_and_decides_what_others_see(pool: PgPo
     let no_goal = hub.site.tell("PUT", BEN, "/goal", no_goal).await;
     for (refused, code) in [
         (hub.put(ADA, saddle.clone(), true).await, "not_started"),
-        (hub.put(BEN, small, true).await, "amount_too_small"),
+        // The double of the words keeps those of a goal that is refused later.
         (hub.put(BEN, silent, true).await, "goal_words_invalid"),
+        (hub.put(BEN, small, true).await, "amount_too_small"),
         (
             hub.put(BEN, goal(9, "Removed."), true).await,
             "goal_words_removed",

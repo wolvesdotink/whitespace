@@ -99,9 +99,8 @@ pub struct PaymentService {
     /// Who belongs to a project and who owns it: the projects module's
     /// `MemberRecords`.
     pub projects: Arc<dyn ProjectMembers>,
-    /// What people say their goals are for: the profiles module's
-    /// `ProfileRecords`.
-    pub goal_words: Arc<dyn GoalWordRecords>,
+    /// What goals are for, as those who set them say it.
+    pub goal_words: GoalWordSources,
     /// Where the provider sends the browser back from setting up to receive
     /// money, the same for everybody.
     pub onboarding_page: String,
@@ -124,6 +123,17 @@ pub struct PaymentService {
     pub also: Vec<SupportKind>,
 }
 
+/// Who keeps the words of whose goals.
+#[derive(Clone)]
+pub struct GoalWordSources {
+    /// The profiles module's `ProfileRecords`.
+    pub people: Arc<dyn GoalWordRecords>,
+    /// The organisations module's `GOALS`.
+    pub organisations: Arc<dyn GoalWordRecords>,
+    /// The projects module's `GOALS`.
+    pub projects: Arc<dyn GoalWordRecords>,
+}
+
 impl PaymentService {
     pub(crate) fn opens(&self, kind: SupportKind) -> bool {
         self.also.contains(&kind)
@@ -140,7 +150,8 @@ pub enum SupportKind {
     Projects,
     /// The same amount each month, to anybody who can receive.
     Monthly,
-    /// Goals that people collect money for, with their bars.
+    /// Goals that people, organisations and projects collect money for, with
+    /// their bars.
     Goals,
     /// To the platform itself, once.
     Platform,
@@ -265,6 +276,11 @@ impl Module for Payments {
                 "month_ends",
                 include_str!("../migrations/0026_month_ends.sql"),
             ),
+            Migration::new(
+                27,
+                "page_goals",
+                include_str!("../migrations/0027_page_goals.sql"),
+            ),
         ]
     }
 
@@ -279,6 +295,7 @@ impl Module for Payments {
             closing::end_on::<OrganisationRemoved>("end_support_of_removed"),
             closing::end_of_projects(),
             recipients::tell_of_login(),
+            goals::end_with_project(),
         ]
     }
 

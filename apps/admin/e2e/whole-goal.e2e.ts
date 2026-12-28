@@ -44,7 +44,7 @@ test("a person sets a goal, somebody gives towards it, and a stranger sees the b
   await press(recipient, text("money.goal.set"));
   await recipient.getByTestId("goal-amount").fill("100");
   await recipient.getByTestId("goal-words").fill("A new saddle.");
-  await expect(recipient.getByText(text("money.goal.means"))).toBeVisible();
+  await expect(recipient.getByText(text("money.goal.means", { of: "person" }))).toBeVisible();
   await look(recipient, "the form");
   await press(recipient, text("money.goal.save"));
   const goal = recipient.getByTestId("goal");
@@ -74,12 +74,12 @@ test("a person sets a goal, somebody gives towards it, and a stranger sees the b
   await expect(raised).toContainText("At least €20.00 of support in all");
   await look(stranger, "the bar");
   await openApp(recipient, "/support-received");
-  await expect(recipient.getByTestId("payment")).toContainText("For your goal");
+  await expect(recipient.getByTestId("payment")).toContainText("For the goal");
   await openApp(recipient, "/receive-money");
   await expect(goal).toContainText("People have paid €42.00 of €100.00.");
   await press(recipient, text("money.goal.end"));
   await press(recipient, text("money.goal.end"));
-  await expect(goal).toContainText(text("money.goal.none"));
+  await expect(goal).toContainText(text("money.goal.none", { of: "person" }));
   await visit();
   await expect(raised).toContainText("At least €20.00");
   await expect(raised).not.toContainText("A new saddle.");

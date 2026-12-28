@@ -227,7 +227,7 @@ async fn the_export_holds_the_memberships(pool: PgPool) {
     let records = site.export(account(1)).await;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0]["kind"], "membership");
-    let data = json!({"project": id, "name": "Alpha", "role": "owner"});
+    let data = json!({"project": id, "name": "Alpha", "role": "owner", "goal": null});
     assert_eq!(records[0]["data"], data);
 }
 

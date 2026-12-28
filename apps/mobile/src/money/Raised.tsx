@@ -7,7 +7,7 @@ import { euros } from "./amount";
 import type { Raised } from "./api";
 import { useRead } from "./useRead";
 
-/** What `account` collects money for, on its page. Nothing before the hub answered, or where it shows none. */
+/** What `account`, or a project with this id, collects money for, on its page. Nothing before the hub answered, or where it shows none. */
 export function RaisedPanel({ api, account }: { api: ReaderApi; account: string }) {
   const read = useCallback(() => api.money.readRaised(account), [api, account]);
   const [answer] = useRead(read, false);
