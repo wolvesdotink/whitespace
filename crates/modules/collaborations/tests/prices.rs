@@ -3,24 +3,22 @@
 
 use crate::common;
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::table::{
-    DAY, ORGANISATION, START, TODAY, Table, TestKeys, device, labelled_post, post, terms_of,
-    version,
+    DAY, ORGANISATION, START, TODAY, Table, device, labelled_post, post, terms_of,
 };
+use common::work::{Rate, Work, priced};
 use common::{Reply, TestBlockCheck, account};
 use serde_json::{Value, json};
-use sqlx::{PgConnection, PgPool};
-use ws_collaborations::{DraftRecords, SignedParts};
+use sqlx::PgPool;
+use ws_collaborations::DraftRecords;
 use ws_core::{
-    AgreedParts, BasisPoints, CollaborationDrafts, CommissionRate, DraftStanding, LookupFuture,
-    PaidPart, PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay, PartsMoney, ProjectsOpen,
-    parse_hex,
+    AgreedParts, CollaborationDrafts, DraftStanding, PaidWorkOpen, PartStage, PartsMoney, parse_hex,
 };
 use ws_protocol::post::TextBlock;
 use ws_protocol::story::{Story, StoryContent};
@@ -29,151 +27,6 @@ use ws_protocol::{ContentId, UnixTime};
 
 /// The project that the table stands in for.
 const PROJECT: [u8; 16] = [0x11; 16];
-
-/// The hub's rate, which a test changes.
-struct Rate(Arc<AtomicU16>);
-
-impl CommissionRate for Rate {
-    fn rate<'a>(&'a self, _: &'a mut PgConnection) -> LookupFuture<'a, BasisPoints> {
-        Box::pin(async { Ok(BasisPoints::new(self.0.load(SeqCst)).unwrap()) })
-    }
-}
-
-/// A stand-in for the payments module: the parts that are paid, and what became
-/// of the money.
-#[derive(Clone, Default)]
-struct Money {
-    paid: Arc<Mutex<Vec<PaidPart>>>,
-    moved: Arc<Mutex<Vec<Moved>>>,
-}
-
-type Moved = ([u8; 32], PartStage);
-
-impl Money {
-    /// The money of the part `key` is at `stage`.
-    fn at(&self, key: [u8; 32], stage: PartStage) {
-        self.put(key, stage, false);
-    }
-
-    fn put(&self, key: [u8; 32], stage: PartStage, is_disputed: bool) {
-        let mut paid = self.paid.lock().unwrap();
-        paid.retain(|part| part.key != key);
-        paid.push(PaidPart {
-            key,
-            stage,
-            is_disputed,
-        });
-    }
-}
-
-impl PartMoney for Money {
-    fn paid<'a>(
-        &'a self,
-        _: &'a mut PgConnection,
-        _: &'a [u8; 16],
-    ) -> LookupFuture<'a, Vec<PaidPart>> {
-        Box::pin(async { Ok(self.paid.lock().unwrap().clone()) })
-    }
-
-    fn move_to<'a>(
-        &'a self,
-        _: &'a mut PgConnection,
-        _: &'a [u8; 16],
-        key: &'a [u8; 32],
-        to: PartStage,
-    ) -> LookupFuture<'a, bool> {
-        self.moved.lock().unwrap().push((*key, to));
-        let is_paid = self
-            .paid
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|paid| paid.key == *key);
-        if is_paid {
-            self.at(*key, to);
-        }
-        Box::pin(async { Ok(true) })
-    }
-}
-
-/// The account of seed 1 works for [`ORGANISATION`], on a hub that is open for
-/// paid work.
-struct Work {
-    table: Table,
-    organisation: String,
-    rate: Arc<AtomicU16>,
-    money: Money,
-    terms: SignedParts<TestKeys>,
-}
-
-impl Work {
-    async fn start(pool: PgPool) -> Self {
-        let (rate, money) = (Arc::new(AtomicU16::new(500)), Money::default());
-        let open = PaidWorkOpen(Arc::new(Rate(rate.clone())));
-        let moves = PartsMoney(Arc::new(money.clone()));
-        let add = |state: ws_core::AppState| {
-            let state = state.with_extension(open).with_extension(ProjectsOpen);
-            state.with_extension(moves)
-        };
-        let mut table = Table::start_with(pool, add).await;
-        Self {
-            organisation: table.ask_organisation().await,
-            terms: SignedParts(table.keys.clone()),
-            table,
-            rate,
-            money,
-        }
-    }
-
-    /// The organisation writes `body`.
-    async fn write_for(&self, body: Value) -> Reply {
-        let path = format!("/requests/{}/terms{}", self.table.id, self.organisation);
-        let written = self.table.site.tell("POST", account(3), &path, body);
-        written.await
-    }
-
-    /// Both sides sign the version `number`, the organisation last.
-    async fn sign(&self, number: u32) {
-        let first = self.table.sign(1, number).await;
-        first.assert_status(StatusCode::OK);
-        let second = self.table.sign_for(3, &self.organisation, number).await;
-        second.assert_status(StatusCode::OK);
-    }
-
-    async fn agree(&self, body: Value) {
-        let number = u32::try_from(body["number"].as_u64().unwrap()).unwrap();
-        let written = self.table.write(1, body).await;
-        written.assert_status(StatusCode::CREATED);
-        self.sign(number).await;
-    }
-
-    async fn to_pay(&self, payer: u8, version: i32, index: u16) -> Option<PartToPay> {
-        let request = parse_hex(self.table.id.as_bytes()).unwrap();
-        let part = PartName {
-            request,
-            version,
-            index,
-        };
-        let mut conn = self.table.site.pool.acquire().await.unwrap();
-        let to_pay = self.terms.to_pay(&mut conn, &account(payer), &part).await;
-        to_pay.unwrap()
-    }
-}
-
-/// The version `number`, whose parts are posts of the first side that show and
-/// cost what `parts` says. The other side pays.
-fn priced(number: u32, parts: &[(&str, Option<u32>)]) -> Value {
-    let part = |(shows, price): &(&str, Option<u32>)| {
-        json!({ "kind": "post", "by": "first", "last_day": TODAY + 1, "shows": shows,
-                "price": price })
-    };
-    let mut version = version(number);
-    version["parts"] = parts.iter().map(part).collect();
-    if parts.iter().any(|(_, price)| price.is_some()) {
-        version["payer"] = json!("second");
-    }
-    version
-}
 
 #[sqlx::test(migrations = false)]
 async fn a_hub_whose_projects_do_not_go_public_takes_no_price(pool: PgPool) {
@@ -451,6 +304,10 @@ async fn a_part_with_a_price_takes_a_labelled_draft_once_it_is_paid(pool: PgPool
     for reply in submit(true).await {
         reply.assert_refused(StatusCode::CONFLICT, "part_not_paid");
     }
+    assert_eq!(all(PartStage::Objected).await, "objected");
+    for reply in submit(true).await {
+        reply.assert_refused(StatusCode::CONFLICT, "part_objected");
+    }
     for stage in [PartStage::Waits, PartStage::Live] {
         for key in keys {
             work.money.put(key, stage, true);
@@ -563,6 +420,9 @@ async fn the_payer_takes_the_money_back_for_what_did_not_come(pool: PgPool) {
         let live = payer(0).await;
         live.assert_refused(StatusCode::CONFLICT, "part_live");
     }
+    work.money.at(keys[0], PartStage::Objected);
+    let objected = payer(0).await;
+    objected.assert_refused(StatusCode::CONFLICT, "part_objected");
     work.money.at(keys[0], PartStage::Waits);
     TestBlockCheck::block(&pool, account(ORGANISATION), account(1)).await;
     payer(0).await.assert_status(StatusCode::OK);
@@ -575,7 +435,7 @@ async fn the_payer_takes_the_money_back_for_what_did_not_come(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_part_whose_money_went_back_holds_nobody_in_the_project(pool: PgPool) {
+async fn a_part_whose_money_waits_for_nothing_more_holds_nobody_in_the_project(pool: PgPool) {
     let work = Work::start(pool.clone()).await;
     work.agree(priced(1, &[("A", Some(5000))])).await;
     let key = work.to_pay(ORGANISATION, 1, 0).await.unwrap().key;
@@ -584,6 +444,7 @@ async fn a_part_whose_money_went_back_holds_nobody_in_the_project(pool: PgPool) 
     for (stage, held) in [
         (None, true),
         (Some(PartStage::Waits), true),
+        (Some(PartStage::Objected), false),
         (Some(PartStage::Back), false),
     ] {
         if let Some(stage) = stage {

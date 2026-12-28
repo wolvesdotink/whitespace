@@ -346,6 +346,11 @@ impl Module for Notifications {
                 "a paid part expected",
                 include_str!("../migrations/0040_part_expected.sql"),
             ),
+            Migration::new(
+                41,
+                "objections",
+                include_str!("../migrations/0041_objections.sql"),
+            ),
         ]
     }
 

@@ -73,6 +73,8 @@ const ANSWER_DUE: &str = "draft_answer_due";
 /// each.
 const PART_PAID: &str = "part_paid";
 const PART_RETURNED: &str = "part_returned";
+const PART_OBJECTED: &str = "part_objected";
+const OBJECTION_DECIDED: &str = "objection_decided";
 
 /// The kinds that owners of an organisation read while they own it. None may
 /// go unread, since its money depends on it, and each organisation makes one of
@@ -86,7 +88,7 @@ const COLLECTED: &str = "post_collected";
 
 /// The kinds under the bound for decisions that a list leaves out once what
 /// they say has ended.
-const ENDING: [&str; 15] = [
+const ENDING: [&str; 17] = [
     ANNOUNCED,
     PART_EXPECTED,
     KEY_SHARED,
@@ -99,6 +101,8 @@ const ENDING: [&str; 15] = [
     ANSWER_DUE,
     PART_PAID,
     PART_RETURNED,
+    PART_OBJECTED,
+    OBJECTION_DECIDED,
     PAYOUT_FAILED,
     LOGIN_OPEN,
     COLLECTED,
@@ -231,6 +235,11 @@ pub(crate) enum Subject {
     PartPaid([u8; 16]),
     /// The money for a part of the request with this id went back.
     PartReturned([u8; 16]),
+    /// The other side objected to a part that the account delivered for the
+    /// request with this id.
+    PartObjected([u8; 16]),
+    /// Staff decided about an objection for the request with this id.
+    ObjectionDecided([u8; 16]),
     /// An organisation added the account, who hides being its member, to the
     /// message thread of the request with this id.
     ThreadOffered([u8; 16]),
@@ -293,6 +302,8 @@ impl Subject {
             Self::DraftAnswerDue(_) => ANSWER_DUE,
             Self::PartPaid(_) => PART_PAID,
             Self::PartReturned(_) => PART_RETURNED,
+            Self::PartObjected(_) => PART_OBJECTED,
+            Self::ObjectionDecided(_) => OBJECTION_DECIDED,
             Self::ThreadOffered(_) => "thread_offered",
             Self::WebsiteUnproven(_) => "website_unproven",
             Self::VerificationEnded(_) => "verification_ended",
@@ -345,6 +356,8 @@ impl Subject {
             | Self::DraftAnswerDue(id)
             | Self::PartPaid(id)
             | Self::PartReturned(id)
+            | Self::PartObjected(id)
+            | Self::ObjectionDecided(id)
             | Self::ThreadOffered(id)
             | Self::WebsiteUnproven(id)
             | Self::VerificationEnded(id) => id,
@@ -409,6 +422,8 @@ impl Subject {
             ANSWER_DUE => Self::DraftAnswerDue,
             PART_PAID => Self::PartPaid,
             PART_RETURNED => Self::PartReturned,
+            PART_OBJECTED => Self::PartObjected,
+            OBJECTION_DECIDED => Self::ObjectionDecided,
             "thread_offered" => Self::ThreadOffered,
             "website_unproven" => Self::WebsiteUnproven,
             "verification_ended" => Self::VerificationEnded,
@@ -537,7 +552,8 @@ async fn add_on(
                           'organisation_login_open', 'terms_written',
                           'terms_signed', 'draft_submitted', 'draft_approved',
                           'draft_changes_asked', 'draft_answer_due', 'thread_offered',
-                          'part_paid', 'part_returned',
+                          'part_paid', 'part_returned', 'part_objected',
+                          'objection_decided',
                           'website_unproven', 'verification_ended')
              AND n.made_at < $5",
     )

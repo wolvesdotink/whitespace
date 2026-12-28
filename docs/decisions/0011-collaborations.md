@@ -1,6 +1,6 @@
 # 0011: Collaborations, partnerships and the directory
 
-Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. Step 2 is built too, the reports in the hub and in both apps, and requests to and of organisations in the hub and in the phone app. So are steps 7 to 9, posts and stories as parts, with their drafts and approvals, in the hub and in the phone app, step 20, the report of a missing label and the platform's mark, step 22, the figures in a request, and steps 11 and 12, the directory in the hub and in the phone app. Step 10, the shared figures of posts and stories, is built in the protocol, the client core, the hub and the phone app. Step 14 is built too, the money of a part from its price in the signed terms to its release or return, and the project that its first paid part takes public. No hub is open for that yet. No build of the phone app offers requests before the owner of the platform decides so. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
+Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. Step 2 is built too, the reports in the hub and in both apps, and requests to and of organisations in the hub and in the phone app. So are steps 7 to 9, posts and stories as parts, with their drafts and approvals, in the hub and in the phone app, step 20, the report of a missing label and the platform's mark, step 22, the figures in a request, and steps 11 and 12, the directory in the hub and in the phone app. Step 10, the shared figures of posts and stories, is built in the protocol, the client core, the hub and the phone app. Step 14 is built too, the money of a part from its price in the signed terms to its release or return, and the project that its first paid part takes public. Of step 16 the hub has the objection, the answer to it and the decision of staff. No hub is open for that yet. No build of the phone app offers requests before the owner of the platform decides so. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
 
 Marks: **[code]** read in this repository on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the plan and 0006. This is not legal advice.
 
@@ -10,7 +10,7 @@ A request leads to terms, both sides sign the terms, and the second signature cr
 
 **Each paid part is one payment.** Its money goes out whole or goes back whole. So nothing has to be divided, which 0006 rules out, and a long collaboration stays inside the 90 days for which Stripe lets us keep a charge.
 
-The other side approves a draft by its id. The hub lets exactly that draft go live. Seven days later the money leaves. Staff decide only when a side objects.
+The other side approves a draft by its id. The hub lets exactly that draft go live. Seven days later the money leaves. Staff decide only when the side that paid objects.
 
 Collaborations without a price need nothing from the lawyer and open first. Everything with a price stays behind a switch.
 
@@ -134,9 +134,9 @@ The second signature creates the project in the same transaction, with the owner
 | `submitted` | A draft waits | The other side approves, or asks for changes with a note |
 | `changes` | Changes are asked for | The delivering side submits again. After the last agreed round only "approve" remains, and for a paid part "object" |
 | `approved` | This draft may go live | The delivering side presses "Publish" |
-| `live` | It is public | Either side can object for 7 days |
+| `live` | It is public | The side that paid can object for 7 days |
 | `done` | The 7 days passed | The money leaves |
-| `objected` | A side objected, with a reason | Staff decide, for a paid part. See section 8 |
+| `objected` | The side that paid objected, with a reason | The other side answers once, within 7 days. Then staff decide. See section 8 |
 | `ended` | Both agreed to end it, or it ran out | Money that is there goes back |
 
 **A draft is the signed post.** Its id covers the text, the pictures and the label ([posts protocol](../protocol/posts.md), section 13). The other side approves that id, and the posts module asks through a trait, in the transaction of the publication, whether the id is approved. A post under another id is a normal post and not the part. A part is open until it is live or its last day is over, and longer while a draft waits or was approved in the last 3 days. A block, a closed or deleted account and a removal of the request end that, since the two cannot finish the part. The hub forgets a draft that nobody published 60 days after the last day. A paid part without the paid-partnership label is refused when it is submitted, so nobody approves something that cannot go live. The media of a draft need no lease of their own. The registration of a manifest already gives its originals one of 7 days, and the hub renews it while something it holds names the manifest, which a draft does.
@@ -187,7 +187,7 @@ The hub notes who paid in the transaction that publishes the post or the story. 
 | The thread | the people in it | reported messages only | no |
 | Price, and whether it is paid | yes | yes | never |
 | Commission | yes, both signed it | yes | no |
-| Fee and payout | the side that is paid | yes | no |
+| Fee and payout | the side that is paid | yes, in the cases of payments. Not for an objection, which they do not help to decide | no |
 | Likes and views of a part | its author. The other side only what was shared | no | no |
 | That the two work together | yes | yes | once the project is public |
 
@@ -197,14 +197,18 @@ The hub notes who paid in the transaction that publishes the post or the story. 
 
 ## 8. When a side objects
 
-The hub holds the payment, and both sides have 7 days to write up to 2000 characters. Then somebody with the role `Finance` reads the terms, the drafts with their times, what went live and both texts, and decides: **the money goes out, or it goes back.** Both sides read the decision with its reason. The staff log has it before the provider is called, as for every action on money [code].
+The side that paid can object to a live part for 7 days, and says why in up to 2000 characters. Whoever delivers has nothing to object to, because silence pays them. The other side has 7 days to answer, once and as long. Then somebody with the role `Finance` reads the terms, the drafts with their times, what went live and both texts, and decides: **the money goes out, or it goes back.** Both sides read the decision with its reason. The staff log has it before the provider is called, as for every action on money [code].
+
+**An objection to a draft.** The side that paid can object to a draft that waits for it too, once no round of changes is left. Otherwise it could only approve what it does not want, or need the other side for new terms. Nobody can publish the draft any more. If staff release the money, it goes out although nothing went live: the work was done as agreed.
+
+**What it changes.** Nobody changes or takes back what they wrote. Both can still sign terms without the part, and then the money goes back. The part takes no new draft, and the payer cannot take the money back alone. A block, a removal of the request and the closing of the other side keep nobody from objecting, answering or deciding, and a suspended person can answer. If the account that delivers is deleted, the money goes back at once unless the part was live. A part without a price has no objection, since there is no money to decide about.
 
 - The days, counted from the charge, at their longest: the last day of the part is day 45, a draft sent on it is answered by day 59, and it goes live by day 62. An objection comes by day 69, and both sides have written by day 76. Staff decide by day 83, or the hub gives the money back. That leaves a week before Stripe's 90 days end, not the two that support has. Money released after day 75 leaves for the bank as soon as it is transferred, and staff see a case if it is still there on day 87. The operator hears of every objection that is older than 10 days.
 - Giving it back is the way out when nobody decided, because the payer can still pay directly, while a payout to a bank cannot be fetched back. The cost: a creator can lose money because staff were slow. So open objections stand first in the list of `Finance`.
 - The decision is about the money we hold and nothing else. Both can still go to court, and the app says so.
 - **The payer's bank** can take the money back for months by a dispute, whatever staff decided. The rules of 0006 hold then, and the record of terms, approval and publication is what we send the bank.
 
-Rejected: letting staff divide the money. It needs partial refunds with a rule for the commission and the fee, and makes staff judge what half a post is worth. Two sides who want that write two parts. Rejected: a second instance, which does not fit into the 90 days.
+Rejected: letting staff divide the money. It needs partial refunds with a rule for the commission and the fee, and makes staff judge what half a post is worth. Two sides who want that write two parts. Rejected: a second instance, which does not fit into the 90 days. Rejected: a second text of each side, which adds days that the 90 do not have.
 
 ## 9. Partnerships
 
@@ -286,7 +290,7 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | 13 | The thread, in the hub and in the app, behind the switches of the build for messages and for working together. Built | 2, steps 8 and 12 of messaging | 2,150 |
 | 14 | Payments. Built. The charge that waits for its part (800), its release and its return (250), in the [payments module](../../crates/modules/payments/README.md). Prices in the signed terms, with the client core and what the app shows of them (250). In the collaborations module terms with prices (400), the money of a part that goes live or does not come (450), and the project that goes public (250) | 7 | 2,300 |
 | 15 | App: writing terms with prices, the label on a draft of a paid part, paying a part, and the yearly line for this work. Who paid beside the label, built in the hub | 8, 14 | 400 |
-| 16 | Objections: both texts, the case for `Finance`, the days. And the post or story that the hub withholds as it is published, because it shows a known picture: its part counts as live today, and its money leaves after 7 days. And the last day of a part whose money the bank asks for (question 22). An objection is a new way from live to back, so the payments module has to publish `part_returned` there too, also if the bank took some of the money before | 14 | 900 |
+| 16 | Objections. Built: both texts, the case for `Finance` and its days. Not yet: the post or story that the hub withholds as it is published, because it shows a known picture: its part counts as live today, and its money leaves after 7 days. And the last day of a part whose money the bank asks for (question 22), and what the payer hears when a live part is deleted or withheld within its 7 days | 14 | 900 |
 | 17 | Admin app and app: the screens of step 16 | 15, 16 | 450 |
 | 18 | Partnerships in the hub, on the monthly support | 14, 16 | 1,000 |
 | 19 | Partnerships in the app, on both pages and in the composer | 17, 18 | 500 |
@@ -323,6 +327,8 @@ For the owner to confirm, built as section 2 says under "Reports":
 21. **Is a paid story paid seven days after it began to run, although it ends after one?** Recommendation: yes, as for a post, and the payer judges it by the draft that both keep.
 22. **Does the last day of a part wait while the payer's bank asks for the money?** Recommendation: yes, with step 16, where staff see the case. Until then the day passes: a payer whose bank asks shortly before it keeps a draft from coming, and can take the money back the day after. The alternative is to leave it so, which is simpler, and whoever delivers can lose a part that way.
 23. **Does somebody who joined the project before it had a price keep the 7 days that the app promised them?** Recommendation: yes, and it is built. Until there is a price, whoever places a post in the project reads that they hear of it 7 days before it goes public. So they hear at once that a price holds, and the first paid part takes the project public 7 days after that at the earliest. The alternative is to take it public at once, with their names and their posts, which breaks that promise.
+24. **Can only the side that paid object?** Recommendation: yes, and it is built. Silence pays whoever delivers, so there is nothing for them to ask staff for. The alternative is that either side can, as the first text of section 8 had it: staff would then read cases about work that nobody disputes.
+25. **Does whoever delivers get the money when staff decide for them about a draft that never went live?** Recommendation: yes, and it is built. They did what the terms say, and the other side did not want it published. The alternative is that staff can only let the draft go live, which puts an advertisement out against the will of the side that paid for it.
 
 For the owner to confirm, built as section 10 says:
 

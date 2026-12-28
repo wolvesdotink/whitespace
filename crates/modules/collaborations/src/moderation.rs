@@ -218,7 +218,7 @@ async fn reported(
     }))
 }
 
-/// What a side said in its drafts and to those of the other one.
+/// What a side said in its drafts, to those of the other one, and in an objection.
 #[derive(Default)]
 struct Said {
     drafts: Vec<String>,
@@ -227,7 +227,7 @@ struct Said {
     at: Option<i64>,
 }
 
-/// The kind of a draft with its envelope or the note on it, and when it was said.
+/// The kind of a draft with its envelope, or another text, and when it was said.
 type SaidRow = (i16, Option<Vec<u8>>, Option<String>, i64);
 
 /// A live draft of a post is that post, which has reports of its own, and the hub
@@ -243,6 +243,12 @@ async fn said_of_drafts(
          UNION ALL
          SELECT kind, NULL, note, answered_at FROM collaborations.drafts
          WHERE request = $1 AND side <> $2 AND note IS NOT NULL
+         UNION ALL
+         SELECT 0::smallint, NULL, text, objected_at FROM collaborations.objections
+         WHERE request = $1 AND side = $2 AND text IS NOT NULL
+         UNION ALL
+         SELECT 0::smallint, NULL, statement, stated_at FROM collaborations.objections
+         WHERE request = $1 AND side <> $2 AND statement IS NOT NULL
          ORDER BY 4, 2, 3",
     )
     .bind(&request[..])

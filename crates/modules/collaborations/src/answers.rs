@@ -23,14 +23,21 @@ pub(crate) enum Answer {
     BySilence = 2,
     /// It asked for changes.
     Changes = 3,
+    /// It could ask for no more changes and objected, so staff decide.
+    Objected = 4,
 }
 
 impl Answer {
     /// The answer with the number `stored`.
     pub(crate) fn from_row(stored: i16) -> Result<Self, Failure> {
-        [Self::Approved, Self::BySilence, Self::Changes]
-            .into_iter()
-            .find(|answer| *answer as i16 == stored)
+        let all = [
+            Self::Approved,
+            Self::BySilence,
+            Self::Changes,
+            Self::Objected,
+        ];
+        let mut all = all.into_iter();
+        all.find(|answer| *answer as i16 == stored)
             .ok_or(Failure::Internal("a draft has an unknown answer"))
     }
 }
@@ -83,6 +90,7 @@ pub(crate) async fn answer(
         let same = match Answer::from_row(earlier)? {
             Answer::Approved | Answer::BySilence => changes.is_none(),
             Answer::Changes => changes.is_some() && note.as_deref() == changes,
+            Answer::Objected => false,
         };
         return if same { Ok(()) } else { Err(no_longer_waits()) };
     }

@@ -9,6 +9,7 @@
 #[path = "../../../../ws-core/tests/support/site.rs"]
 mod site;
 pub mod table;
+pub mod work;
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
