@@ -807,7 +807,9 @@ impl Restrictions<'_> {
         Ok(())
     }
 
-    /// Lifts the withholding of `content` by the case `case_id`.
+    /// Lifts the withholding of `content` by the case `case_id`. A post and a
+    /// story know one case that withholds them, so they pass to the next; all
+    /// else knows each case, and a comment never has a second.
     pub(super) async fn lift(
         &self,
         tx: &mut Transaction<'static, Postgres>,
@@ -815,12 +817,18 @@ impl Restrictions<'_> {
         case_id: [u8; 16],
     ) -> Result<(), Failure> {
         match &content.named {
-            Named::Post(id) => self.posts.lift(tx, id, case_id).await?,
+            Named::Post(id) => {
+                let next = also_withholds(tx, content, case_id).await?;
+                self.posts.lift(tx, id, case_id, next).await?;
+                still_next(tx, content, case_id, next).await?;
+            }
             Named::Comment { comment_id, .. } => {
                 self.comments.lift(tx, comment_id, case_id).await?;
             }
             Named::Story(id) => {
-                self.stories.lift(tx, id, case_id).await?;
+                let next = also_withholds(tx, content, case_id).await?;
+                self.stories.lift(tx, id, case_id, next).await?;
+                still_next(tx, content, case_id, next).await?;
                 self.story_removal_changed(tx, id).await?;
             }
             Named::Profile(_) => {
@@ -841,6 +849,47 @@ impl Restrictions<'_> {
             Named::Messages(_) => {}
         }
         Ok(())
+    }
+}
+
+/// The first case other than `case_id` that withholds the post or the story
+/// `content`: by a removal that stands, or for a known picture that waits for a
+/// person.
+async fn also_withholds(
+    conn: &mut PgConnection,
+    content: &Content,
+    case_id: [u8; 16],
+) -> Result<Option<[u8; 16]>, Failure> {
+    let next: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT c.case_id FROM moderation.cases c LEFT JOIN moderation.decisions d USING (case_id)
+         WHERE c.kind = $1 AND c.content_id = $2 AND c.case_id <> $3
+           AND (d.withheld
+                    AND NOT EXISTS (SELECT FROM moderation.reversals r WHERE r.case_id = c.case_id)
+                OR c.state = 'open'
+                    AND EXISTS (SELECT FROM moderation.known_images k WHERE k.case_id = c.case_id))
+         ORDER BY c.opened_at, c.case_id LIMIT 1",
+    )
+    .bind(content.named.kind().as_str())
+    .bind(content.content_id().map(|id| id.to_bytes().to_vec()))
+    .bind(&case_id[..])
+    .fetch_optional(conn)
+    .await?;
+    next.map(id16).transpose()
+}
+
+/// Refuses with [`Failure::Busy`] if [`also_withholds`] does not name `next` any
+/// more: the lift locked the content after the first look, and whoever opens or
+/// decides such a case locks it before.
+async fn still_next(
+    conn: &mut PgConnection,
+    content: &Content,
+    case_id: [u8; 16],
+    next: Option<[u8; 16]>,
+) -> Result<(), Failure> {
+    if also_withholds(conn, content, case_id).await? == next {
+        Ok(())
+    } else {
+        Err(Failure::Busy)
     }
 }
 

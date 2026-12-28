@@ -23796,6 +23796,12 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description `busy`: another case of the post or the story opened or ended meanwhile; ask again after `Retry-After`. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     get_case_image: {
@@ -24640,7 +24646,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `busy`: the open case of the post or the comment changed on every attempt; ask again after `Retry-After`. */
+            /** @description `busy`: the open case of the post or the comment changed on every attempt, or another case of the post or the story opened or ended meanwhile; ask again after `Retry-After`. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -25349,7 +25355,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `busy`: somebody decided a case of the order meanwhile, or entered another order for it. Send it again. */
+            /** @description `busy`: somebody decided a case of the order meanwhile, or entered another order for it, or another case of its post or story opened or ended. Send it again. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -25415,7 +25421,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `busy`: somebody decided a case of the order meanwhile, or entered another order for it. Send it again. */
+            /** @description `busy`: somebody decided a case of the order meanwhile, or entered another order for it, or another case of its post or story opened or ended. Send it again. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

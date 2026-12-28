@@ -288,7 +288,9 @@ export async function complaintSentOf(
   }
   const sent = sentWith<ComplaintField>(error, (problem) => {
     if (problem.is("complaint_decided")) return { kind: "first" };
-    if (problem.is("busy")) return refused("complaint.busy");
+    if (problem.is("busy")) {
+      return { kind: "refused", refusal: "complaint.busy", certain: true };
+    }
     if (problem.is("reversal_not_built") && reversal === "repeat") {
       return refused("complaint.not_built_reversed");
     }

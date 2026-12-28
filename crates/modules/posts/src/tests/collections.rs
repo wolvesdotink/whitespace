@@ -155,7 +155,7 @@ async fn a_removal_counts_before_a_curator_and_after(pool: PgPool) {
     put.assert_refused_block(StatusCode::NOT_FOUND, "post_not_found", 1);
 
     let mut lifted = site.pool.begin().await.unwrap();
-    crate::store::lift(&mut lifted, &post, [9; 16])
+    crate::store::lift(&mut lifted, &post, [9; 16], None)
         .await
         .unwrap();
     lifted.commit().await.unwrap();

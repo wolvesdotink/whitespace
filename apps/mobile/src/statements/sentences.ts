@@ -326,9 +326,10 @@ function reviewedText({ outcome, reason, decided_at }: ReviewStatement["review"]
  * out and marks the text incomplete; it never stands for another value.
  *
  * A reversed removal (section 6, `reversed_at`) says first that it was
- * reversed and no longer applies, and that the content is back unless its
- * author deleted it meanwhile, which the read does not tell. Then it says
- * what the decision was: what stays true keeps its words, its reach turns
+ * reversed and no longer applies. It does not say that others see the content:
+ * its author may have deleted it, or another case may hold it, which the read
+ * does not tell. Then it says what the decision was: what stays true keeps
+ * its words, its reach turns
  * to the past, and its duration goes, since the reversal ended it. Photos
  * a removal delisted stay off, and the text says so. A comment has no
  * photos, so its statement says nothing of them, nor does one of a reversed
