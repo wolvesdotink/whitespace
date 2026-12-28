@@ -1498,6 +1498,7 @@ mod tests {
             "media/src/nodes.rs",
             "media/src/nodes.rs",
             "media/src/relay.rs",
+            "media/src/relay.rs",
             "organisations/src/verification.rs",
         ];
         let sums = [

@@ -38,6 +38,19 @@ export type ImageGate = (
   signal?: AbortSignal,
 ) => ReturnType<ProviderGate>;
 
+/**
+ * How a player may load what lies at the storage nodes of one account: each
+ * piece waits for `gate`. Where that refuses and `isRelayed` says so, it comes
+ * through the hub's relay. `notRelayed` hears that the relay could not bring
+ * it, and `relayIsOff` that the hub has none.
+ */
+export type RecordingWay = {
+  readonly gate: ImageGate;
+  readonly isRelayed: (provider: string) => boolean;
+  readonly notRelayed: (provider: string) => void;
+  readonly relayIsOff: () => void;
+};
+
 /** Reads one image. The read asks no provider before `gate` gives it leave. */
 export type ReadImage = (
   image: PostImage,
@@ -314,14 +327,26 @@ export class ImageStore {
   }
 
   /**
-   * The gate of a video or a recording of `account`. The answers, the pause
+   * The way of a video or a recording of `account`. The answers, the pause
    * and the slots of nodes are those of the images. At the hub's own storage
-   * it waits for no image: a player loads one part at a time.
+   * it waits for no image: a player loads one part at a time. `refused` hears
+   * what to show if nothing plays, with `relayed` once the relay failed.
    */
-  recordingGate(account: string, refused: (state: ImageState) => void): ImageGate {
+  recordingWay(
+    account: string,
+    refused: (state: ImageState, relayed?: true) => void,
+  ): RecordingWay {
     const gate = this.#gate(account, refused);
-    return async (provider, node, signal) =>
-      node ? gate(provider, node, signal) : () => undefined;
+    return {
+      gate: async (provider, node, signal) =>
+        node ? gate(provider, node, signal) : () => undefined,
+      isRelayed: (provider) => this.wayOf(account, provider) === "relay",
+      notRelayed: (provider) => refused({ kind: "asks", provider }, true),
+      relayIsOff: () => {
+        this.#relay = undefined;
+        this.#notify();
+      },
+    };
   }
 
   /** The gate of one read for `account`. `refused` hears what to show when it may not ask a node. */

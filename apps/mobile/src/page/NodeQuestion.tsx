@@ -108,8 +108,8 @@ function NodeWay({
 }
 
 /**
- * The question itself. `relayed` says that the photos come through the hub
- * until the answer. `onYes` runs in the press, once the answer counts.
+ * The question itself. `relayed` says that everything comes through the hub
+ * until the answer, or why that failed. `onYes` runs in the press, once the answer counts.
  */
 export function NodeQuestion({
   store,
@@ -122,7 +122,7 @@ export function NodeQuestion({
   store: ImageStore;
   account: string;
   provider: string;
-  relayed?: boolean;
+  relayed?: boolean | string;
   onYes?: () => void;
   onNo: () => void;
 }) {
@@ -130,15 +130,19 @@ export function NodeQuestion({
   const intl = useIntl();
   const [always, setAlways] = useState(false);
   const says: MessageId[][] = [
-    [relayed ? "node.askDirect" : "node.ask"],
+    [relayed === false ? "node.ask" : "node.askDirect"],
     ["node.askLearns"],
-    [relayed ? "node.askRelay" : "node.askNo", remembers ? "node.askChange" : "node.askVisitor"],
+    [
+      relayed === false ? "node.askNo" : "node.askRelay",
+      remembers ? "node.askChange" : "node.askVisitor",
+    ],
   ];
   return (
     <Confirm
-      question={says
-        .map((ids) => ids.map((id) => intl.formatMessage({ id })).join(" "))
-        .join("\n\n")}
+      question={[
+        ...(typeof relayed === "string" ? [relayed] : []),
+        ...says.map((ids) => ids.map((id) => intl.formatMessage({ id })).join(" ")),
+      ].join("\n\n")}
       confirmLabel={intl.formatMessage({ id: "node.yes" })}
       cancelLabel={intl.formatMessage({ id: "node.notNow" })}
       onConfirm={() => {

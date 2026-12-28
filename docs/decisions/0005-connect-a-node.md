@@ -143,7 +143,7 @@ Rejected: direct by default (no notice to the viewer); proxy first (its cost fro
 
 ## The relay
 
-Step 15. A photo on a node reaches the viewer through the hub. The node's operator sees the hub's address and never the viewer's. A switch of the operator turns it on, `WS_API_MEDIA_RELAY`, off by default as nodes are. While it is off, everything above holds unchanged.
+Step 15. A photo on a node, and what a player streams of a video or a sound there, reaches the viewer through the hub. The node's operator sees the hub's address and never the viewer's. A switch of the operator turns it on, `WS_API_MEDIA_RELAY`, off by default as nodes are. While it is off, everything above holds unchanged.
 
 **The way of a photo.** `GET /media/relay/{post_or_story_id}/v1/objects/{object_id}` names a post or a story and one image of it. The hub
 
@@ -154,6 +154,8 @@ Step 15. A photo on a node reaches the viewer through the hub. The node's operat
 
 The path after the post or the story is that of a storage provider, so for the app the relay is one more address of the node. It checks the bytes as always.
 
+**A video or a sound** comes the same way, one piece after the other: the app reads the playlists that the hub made and asks for each segment of about six seconds, at most 32 MiB, under the same path. The original is not relayed, since no player loads it. A player starts with the smallest version, 360 lines, which needs a line of about 0.75 Mbit/s from the node.
+
 | Question | Chosen | Rejected |
 |---|---|---|
 | Pass the bytes on as they come, or whole | Whole, checked, then sent. The hub sends nothing it has not scanned, so a node cannot use the relay to pass on anything else. The app draws a photo only once it is whole and checked, so nobody sees a difference but the wait | Passing on as they come: the first byte is sooner, but a node could send strangers any bytes from the hub's address, up to the last one, which fails the check |
@@ -163,22 +165,23 @@ The path after the post or the story is that of a storage provider, so for the a
 | One slow node | 20 seconds for a photo, inside the request timeout. 64 fetches at once and 4 from one node, in slots of their own, so publication, leases and the daily check never wait for a viewer, and a few slow nodes do not hold up the others | The deadline by size of a scan, 557 seconds: it holds a slot and the viewer that long |
 | Many viewers at once | The hub asks for each of them whether they read the post or the story. Those who may and ask while a photo is on its way get the same copy, so a home connection sends it once | A cache: it is a store, and a removed photo would have to leave it |
 | Memory | 256 MiB of its own for photos that are fetched or on their way to a viewer. A viewer who takes nothing for 30 seconds, or less than 64 KiB a second in all, is left. When it is full the hub answers 503 with `Retry-After` | The room of the scans: viewers would stop publications |
+| Videos beside photos | Slots and memory of their own for the pieces of videos and sounds, as many as for photos. A few people who watch videos then never keep the photos of a feed waiting | One limit for both: 32 viewers of large pieces fill it |
 | What is kept | Nothing of the photo. No log line names it, and no table says who loaded what | |
 | What a browser or a proxy on the way may keep | Nothing: `Cache-Control: no-store` on every answer, public or signed, as hosted storage sends it. The app keeps its own copies by the rules for all media | A year for the public photos, whose bytes never change: a copy would go on after a removal, and the hub cannot call it back. For the signed ones a shared copy would reach people outside the project |
 | What the relay does not serve | One answer, `not_found`, whether the post, the story or the photo does not exist, does not belong together, or is not for this reader. The photo is looked up only in the manifest of the content the path names, by one query with and without a match, and the node is not asked | A reason: it tells strangers what exists |
 | Whose traffic | The author's, as `served_bytes`, like that of hosted storage. The hub adds up the bytes of each author in memory and writes those of all authors together every half minute, as it does with views, without the photo | One event for each photo: the outbox would say when each was looked at |
 | Rate limit | A class of its own, `media_relay`, for each client, and for each account where the request is signed | `post_read`: photos would use up the budget for reading |
 
-**What a viewer meets.** A photo loads without a question and without a sentence. The photo opened alone says how it loads and offers the other way, for this account at this node, as before: through Whitespace, whoever runs the computer does not see your address; directly, it is quicker and they do. A yes given before stays a yes, and those photos load directly. The author's own app always loads directly. When the relay cannot bring a photo, the hub's preview stays with "Try again" and the offer to load directly, and the app does not go to the node by itself. Rejected: the offer in the menu of a post, which a visitor does not have and which every list of posts would have to fill.
+**What a viewer meets.** A photo loads without a question and without a sentence. The photo opened alone says how it loads and offers the other way, for this account at this node, as before: through Whitespace, whoever runs the computer does not see your address; directly, it is quicker and they do. A yes given before stays a yes, and those photos load directly. The author's own app always loads directly. When the relay cannot bring a photo, the hub's preview stays with "Try again" and the offer to load directly, and the app does not go to the node by itself. A video or a sound plays without a question too. If the relay cannot bring a piece, the player stops, says so and offers to load directly. After "Not now" it waits, a story too, and the next press on play goes on from the same place through the relay. What the hub refuses is offered nowhere else: a video that was deleted meanwhile is gone, and one whose account now shows it only to people who are signed in says so. Rejected: the offer in the menu of a post, which a visitor does not have and which every list of posts would have to fill.
 
-**What it cannot do.** The operator still sees that somebody looks, when and at what, and with few viewers may guess who. A photo that takes longer than 20 seconds does not come: 4 MiB need about 1.7 Mbit/s from the node. Somebody who opens many slow downloads can fill the relay's memory; then photos on nodes wait, and nothing else of the hub does.
+**What it cannot do.** The operator still sees that somebody looks, when and at what, and with few viewers may guess who. A photo or a piece of a video that takes longer than 20 seconds does not come: 4 MiB need about 1.7 Mbit/s from the node. A video that has no smaller version may need more than the line has, and then stops. Somebody who opens many slow downloads can fill the relay's memory for photos, or that for videos and sounds. Then these wait where they lie on nodes, and nothing else of the hub does.
 
 **For the owner to confirm:**
 
-- **The relay as the default, without a question.** The viewer is told that the photo lies elsewhere only where they open it alone, or where it does not load.
-- **The cost.** The hub pays for each view, as for a hosted photo. The 20 TB a month that a server includes are about 6.7 million views of a photo of 3 MB, shared with everything else it sends. The author's footprint shows the traffic, and nobody is charged for it.
-- **Photos of private nodes pass through our computers,** in memory and readable by the hub. It has read each of them once already, to scan it.
-- **For legal review:** whether passing a photo on, instead of naming its address, changes the platform's duties for it. A removal ends the relay at once, apart from a photo already on its way, which no node guarantees.
+- **The relay as the default, without a question.** The viewer is told that a photo lies elsewhere only where they open it alone, and that a photo, a video or a sound does only where it does not load.
+- **The cost.** The hub pays for each view, as for a hosted photo. The 20 TB a month that a server includes are about 6.7 million views of a photo of 3 MB, shared with everything else it sends. A minute of video is about 4 MB in the smallest version and 20 MB in the largest smaller one, so the same traffic is about 5 million or 1 million minutes. The author's footprint shows the traffic, and nobody is charged for it.
+- **Files of private nodes pass through our computers,** in memory and readable by the hub. It has read each of them once already, to scan it.
+- **For legal review:** whether passing a file on, instead of naming its address, changes the platform's duties for it. A removal ends the relay at once, apart from a photo or a piece already on its way, which no node guarantees.
 
 ## Viewers' requests to third parties
 
@@ -225,7 +228,7 @@ The hub runs one upload check, not the conformance suite: a grant for the accoun
 12. **The app's connect screen.** Done, hidden until a build opens it (`/photo-computer`).
 13. **The node on the footprint screen.** Done for what the hub knows today, hidden like step 12.
 14. **Conformance checks that need the provider's clock.** Done: the end of an upload nobody leased, of a story, and that a lease brings back nothing that ended. The suite asks the operator's own program to set the clock, and `ws-node` has no setting for it. A grant that is over needs no clock: the suite signs an old one.
-15. **The relay.** See "The relay". Done, with the switch `WS_API_MEDIA_RELAY` off. The app asks the relay for each photo on a node and falls back to the ask where the hub answers `relay_off`.
+15. **The relay.** See "The relay". Done, with the switch `WS_API_MEDIA_RELAY` off. The app asks the relay for each photo on a node, and for each piece of a video or a sound there, and falls back to the ask where the hub answers `relay_off`.
 16. **The node reads the hub's key certificates.** Done. A certificate names its signer only by the key id, so the node needs the hub root key itself, 2,593 bytes. The hub serves that key on `GET /directory/hub-root-key`; the node takes it only if its key id is the one its operator gave to `--connect`, stores it, and checks the certificates of `GET /directory/hub-keys` with it (`bins/ws-node/README.md`, "The hub's keys"). A rotation of the hub grant key asks nothing of an operator. Rejected: a setting for the root key, a text of about 3,500 characters to copy by hand; and a setting for the grant key, with which a node whose operator did nothing after a rotation would refuse every lease and lose all its media within seven days.
 
 ## The connect flow and the footprint screen

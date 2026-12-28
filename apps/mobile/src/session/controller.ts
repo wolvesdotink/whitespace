@@ -112,7 +112,7 @@ import {
 } from "../projects/api";
 import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { RecordingCopy, RecordingKit } from "../recordings/prepare";
-import type { ImageGate, ReadImage, ReadPreview, RelayImage } from "../state/images";
+import type { ImageGate, ReadImage, ReadPreview, RecordingWay, RelayImage } from "../state/images";
 import type { Kept } from "../state/keptWords";
 import type { PagePicture } from "../state/pictures";
 import { eraseStoryArchive } from "../state/storyArchive";
@@ -2825,14 +2825,55 @@ export class SessionController {
       (provider, addresses, waiting) =>
         gate(provider, addresses.some(elsewhere), waiting);
     /**
+     * How a download gets `original`, which the post or the story `shownBy`
+     * shows, from the hub's relay. The relay's path is that of a provider
+     * below the post, so the download checks its bytes as it checks a
+     * provider's. What the hub does not give this reader, or knows nothing of,
+     * is the answer of a provider with that status. `isOff` says afterwards
+     * that the hub has no relay.
+     */
+    const relayOf: RelayOf = ({ id, inProject }, original) => {
+      let off = false;
+      const refusalOf = (error: ApiError) => {
+        const known =
+          error.kind === "problem" && (error.is("not_found") || error.is("sign_in_required"));
+        if (!known) throw error;
+        return new Response(null, { status: error.status });
+      };
+      const fetch: NonNullable<DownloadOptions["fetch"]> = async (_, init) => {
+        const request = {
+          path: { post_or_story_id: id, object_id: original },
+          ...(init.signal != null && { signal: init.signal }),
+        };
+        const answer = await hub.get(
+          "/media/relay/{post_or_story_id}/v1/objects/{object_id}",
+          request,
+        );
+        if (answer.ok) return answer.data;
+        const { error } = answer;
+        off = error.kind === "problem" && error.is("relay_off");
+        if (!inProject || error.kind !== "problem" || !error.is("not_found")) {
+          return refusalOf(error);
+        }
+        // Only a member reads what a private project shows, so this
+        // request alone says who asks.
+        const forMembers = await hub.get(
+          "/media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}",
+          request,
+        );
+        return forMembers.ok ? forMembers.data : refusalOf(forMembers.error);
+      };
+      return { addresses: async () => [env.hub.baseUrl], fetch, isOff: () => off };
+    };
+    /**
      * Reads the post of a video or a recording again and verifies what the
      * hub derived from `original`, for a person who presses play: the read
      * says what was taken down since, and brings the key standings that
      * hold now.
      */
-    const openRecording: PostMedia["open"] = async (postId, original, signal, gate) => {
+    const openRecording: PostMedia["open"] = async (postId, original, signal, way) => {
       const failed = (failure: RecordingFailure) => ({ kind: "failed", failure }) as const;
-      const { answer } = await getPost(postId, signal);
+      const { answer, asMember } = await getPost(postId, signal);
       if (!answer.ok) {
         const { kind } = problemOf(answer.error);
         if (kind === "sign_in_required") return failed("signed_in_only");
@@ -2866,7 +2907,8 @@ export class SessionController {
       const read = {
         crypto,
         addresses: lookupOf(viewer),
-        gate: gateOf(gate),
+        way: { ...way, gate: gateOf(way.gate) },
+        relay: (id: string) => relayOf({ id: postId, inProject: asMember }, id),
         playback: { objects, locations },
       };
       return readRecording(env.core, read, signal, env.core.peaksOf(derived.peaks));
@@ -3638,6 +3680,7 @@ export class SessionController {
           stored,
           lookupOf,
           gateOf,
+          relayOf,
           payersOf,
         ),
       readProjectStories: (project, member, signal) =>
@@ -3650,6 +3693,7 @@ export class SessionController {
           stored,
           lookupOf,
           gateOf,
+          relayOf,
           payersOf,
         ),
       readStoryRow: async () => {
@@ -4557,36 +4601,9 @@ export class SessionController {
           fetch: platformFetch,
         }),
       relayImage: async (image, provider, signal) => {
-        const { id, inProject } = image.shownBy;
-        let off = false;
-        const read = await readThrough({ ...image, locations: [provider] }, signal, {
-          addresses: async () => [env.hub.baseUrl],
-          // The relay's path is that of a provider below the post, so the
-          // download checks its bytes as it checks a provider's.
-          fetch: async (_, init) => {
-            const request = {
-              path: { post_or_story_id: id, object_id: image.original },
-              ...(init.signal != null && { signal: init.signal }),
-            };
-            const answer = await hub.get(
-              "/media/relay/{post_or_story_id}/v1/objects/{object_id}",
-              request,
-            );
-            if (answer.ok) return answer.data;
-            const { error } = answer;
-            off = error.kind === "problem" && error.is("relay_off");
-            if (!inProject || error.kind !== "problem" || !error.is("not_found")) throw error;
-            // Only a member reads what a private project shows, so this
-            // request alone says who asks.
-            const forMembers = await hub.get(
-              "/media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}",
-              request,
-            );
-            if (forMembers.ok) return forMembers.data;
-            throw forMembers.error;
-          },
-        });
-        if (off) return null;
+        const relay = relayOf(image.shownBy, image.original);
+        const read = await readThrough({ ...image, locations: [provider] }, signal, relay);
+        if (relay.isOff()) return null;
         return read.kind === "failed" && read.failure === "unreachable"
           ? { kind: "failed", failure: "not_relayed" }
           : read;
@@ -4871,6 +4888,7 @@ export class SessionController {
     stored: () => Promise<boolean>,
     lookupOf: (viewer: ViewerState) => ProviderAddresses,
     gateOf: (gate: ImageGate) => ProviderGate,
+    relayOf: RelayOf,
     payersOf: PayersOf,
   ): Promise<Outcome<AccountStories>> {
     const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
@@ -4910,12 +4928,11 @@ export class SessionController {
               kept,
               {
                 account: shown.story.accountText,
-                read: (stop, gate) =>
-                  readRecording(
-                    env.core,
-                    { crypto, addresses, gate: gateOf(gate), playback },
-                    stop,
-                  ),
+                read: (stop, way) => {
+                  const relay = (id: string) => relayOf(kept.shownBy, id);
+                  const ways = { way: { ...way, gate: gateOf(way.gate) }, relay };
+                  return readRecording(env.core, { crypto, addresses, playback, ...ways }, stop);
+                },
               },
             );
             const { durationMs, width, height } = content;
@@ -5383,9 +5400,18 @@ type PostMedia = {
     postId: string,
     original: string,
     signal: AbortSignal,
-    gate: ImageGate,
+    way: RecordingWay,
   ) => Promise<RecordingRead>;
 };
+
+/** What shows a photo, a video or a sound, by whose rules the hub's relay gives it out. */
+type ShownBy = NonNullable<PostImage["shownBy"]>;
+
+/** How a download gets an object from the hub's relay, and afterwards whether the hub has none. */
+type RelayOf = (
+  shownBy: ShownBy,
+  original: string,
+) => Pick<DownloadOptions, "addresses" | "fetch"> & { readonly isOff: () => boolean };
 
 /** What names each of the organisations with these ids whose page can be read. */
 type PayersOf = (
@@ -5502,8 +5528,8 @@ function partsOf(
         kind: "recording",
         recording: recordingOf(block, core.pictureOf(block, hints), versionsOf, delisted, kept, {
           account: post.accountText,
-          read: (signal, gate) =>
-            media.open(post.postIdText, block.recordingOriginal ?? "", signal, gate),
+          read: (signal, way) =>
+            media.open(post.postIdText, block.recordingOriginal ?? "", signal, way),
         }),
       };
     }
@@ -5594,21 +5620,43 @@ async function readRecording(
   {
     crypto,
     addresses,
-    gate,
+    way,
+    relay,
     playback,
   }: Pick<DownloadOptions, "crypto" | "addresses"> & {
-    readonly gate: ProviderGate;
-  } & {
+    readonly way: Omit<RecordingWay, "gate"> & { readonly gate: ProviderGate };
+    /** How a download gets the object of a content id from the hub's relay. */
+    readonly relay: (original: string) => ReturnType<RelayOf>;
     readonly playback: NonNullable<ShownStory["playback"]>;
   },
   signal: AbortSignal,
   peaks: ReturnType<CryptoCore["peaksOf"]> = null,
 ): Promise<RecordingRead> {
-  const load: LoadObject = ({ contentId, size, locations: signed }, stop) => {
+  const load: LoadObject = async ({ contentId, size, locations: signed }, stop) => {
     // The hub signs no locations into a derivation and names them beside it.
     const locations = signed.length > 0 ? signed : playback.locations;
     const image = { original: contentId, size, mediaType: null, locations };
-    return core.downloadImage({ crypto, image, addresses, signal: stop, gate });
+    let node: string | null = null;
+    const gate: ProviderGate = async (provider, ...rest) => {
+      const leave = await way.gate(provider, ...rest);
+      if (leave === null && way.isRelayed(provider)) node = provider;
+      return leave;
+    };
+    const direct = await core.downloadImage({ crypto, image, addresses, signal: stop, gate });
+    if (direct.ok || node === null || stop.aborted) return direct;
+    const through = relay(contentId);
+    const relayed = await core.downloadImage({
+      ...{ crypto, signal: stop, ...through },
+      image: { ...image, locations: [node] },
+    });
+    if (through.isOff()) {
+      way.relayIsOff();
+      return direct;
+    }
+    // What the hub refuses is no reason to go around it: it was deleted, or is for others.
+    const refuses = ({ status }: { status: number | null }) => status === 401 || status === 404;
+    if (!relayed.ok && !stop.aborted && !relayed.attempts.some(refuses)) way.notRelayed(node);
+    return relayed;
   };
   return recordingRead(
     await core.readPlayback(playback.objects, (object) => load(object, signal)),

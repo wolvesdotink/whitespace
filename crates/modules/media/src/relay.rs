@@ -1,12 +1,17 @@
-//! The relay: a photo on somebody's own computer reaches its viewers through
-//! the hub, so whoever runs the computer never sees a viewer's address. "The
+//! The relay: a photo on somebody's own computer, and what a player streams of a
+//! video or a sound there, reach their viewers through the hub, so whoever runs
+//! the computer never sees a viewer's address. "The
 //! relay" in decision 0005 (`docs/decisions/0005-connect-a-node.md`) gives the
 //! rules and why.
 //!
 //! The hub answers each viewer by the rules of the post or the story first.
-//! Only then do viewers share: those who ask while a photo is on its way get
+//! Only then do viewers share: those who ask while a file is on its way get
 //! the same copy. No copy outlives the answers it is sent in, and no log line
-//! here names a photo.
+//! here names a file.
+//!
+//! A player asks for one piece after the other. What is said below of a photo
+//! holds for a piece too, but each kind has slots and memory of its own
+//! ([`Lane`]).
 
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU32;
@@ -28,23 +33,25 @@ use crate::error::{Code, Failure};
 use crate::nodes::NodeAccess;
 use crate::store::relay as store;
 
-/// How many photos the hub fetches for viewers at once. They are apart from
+/// How many files the hub fetches for viewers at once, photos and pieces of
+/// videos and sounds each. They are apart from
 /// the slots of [`Nodes`](crate::Nodes), so a viewer never holds up a
 /// publication, a lease or a check.
 const FETCH_SLOTS: NonZeroU32 = NonZeroU32::new(64).unwrap();
 
 /// How many requests to nodes a [`Relay`] has under way at most.
-pub const RELAY_FETCHES: u32 = FETCH_SLOTS.get();
+pub const RELAY_FETCHES: u32 = 2 * FETCH_SLOTS.get();
 
 /// How many of them from one node.
 const FETCH_SLOTS_PER_NODE: NonZeroU32 = NonZeroU32::new(4).unwrap();
 
-/// How long a node has for a photo, with the wait for a slot: less than the
+/// How long a node has for a file, with the wait for a slot: less than the
 /// hub's request timeout, so that the viewer hears what happened.
 const FETCH_TIME: Duration = Duration::from_secs(20);
 
-/// The memory for photos that are fetched or sent, in units of [`UNIT`] bytes:
-/// 256 MiB.
+/// The memory for the files of one [`Lane`] that are fetched or sent, in units
+/// of [`UNIT`] bytes: 256 MiB. A piece has at most 32 of them
+/// ([`ws_video::MAX_SEGMENT_BYTES`]).
 const UNITS: usize = 256;
 const UNIT: u64 = 1 << 20;
 
@@ -64,12 +71,26 @@ const SLOWEST: u64 = 64 * 1024;
 pub struct Relay(Arc<Inner>);
 
 struct Inner {
-    access: Arc<dyn NodeAccess>,
-    room: Arc<Semaphore>,
+    photos: Lane,
+    recordings: Lane,
     /// The photos on their way, each as long as a viewer waits for it.
     coming: Mutex<HashMap<(ProviderId, ContentId), Weak<Coming>>>,
     /// The bytes sent since [`write_relayed`] last took them, by author.
     sent: Mutex<BTreeMap<AccountId, u64>>,
+}
+
+/// What the relay has for one kind of file, so that people who watch videos
+/// never take the place of those who look at photos.
+struct Lane {
+    access: Arc<dyn NodeAccess>,
+    room: Arc<Semaphore>,
+}
+
+impl Lane {
+    fn new(access: Arc<dyn NodeAccess>) -> Self {
+        let room = Arc::new(Semaphore::new(UNITS));
+        Self { access, room }
+    }
 }
 
 /// A photo on its way. The fetch ends with the last viewer who waits.
@@ -101,16 +122,16 @@ impl From<Missing> for Failure {
             Missing::Gone => not_found(),
             Missing::NotNow => Self::refuse(
                 Code::Unavailable,
-                "The hub cannot bring this photo now. Try again shortly.",
+                "The hub cannot bring this file now. Try again shortly.",
             ),
         }
     }
 }
 
 /// The one answer to whatever this reader does not get, so that it tells
-/// nobody which posts, stories and photos exist.
+/// nobody which posts, stories and files exist.
 pub(crate) fn not_found() -> Failure {
-    Failure::refuse(Code::NotFound, "The hub has no such photo for this reader.")
+    Failure::refuse(Code::NotFound, "The hub has no such file for this reader.")
 }
 
 /// Where a photo is and what it is, from the manifest the hub verified.
@@ -137,22 +158,28 @@ pub(crate) enum Viewer {
 }
 
 impl Relay {
-    /// A relay that reaches nodes with a [`Fetcher`] of its own over `egress`.
+    /// A relay that reaches nodes with [`Fetcher`]s of its own over `egress`.
     ///
     /// # Errors
     ///
     /// The error of [`Fetcher::new`], such as a system without certificate
     /// roots.
     pub fn new(egress: &Egress) -> Result<Self, FetchError> {
-        let slots = Slots::new(FETCH_SLOTS, FETCH_SLOTS_PER_NODE);
-        Ok(Self::with_access(Arc::new(Fetcher::new(slots, egress)?)))
+        let photos = Slots::new(FETCH_SLOTS, FETCH_SLOTS_PER_NODE);
+        let recordings = Slots::new(FETCH_SLOTS, FETCH_SLOTS_PER_NODE);
+        let lane = |slots| Ok(Lane::new(Arc::new(Fetcher::new(slots, egress)?)));
+        Ok(Self::with_lanes(lane(photos)?, lane(recordings)?))
     }
 
     /// The same, reached through `access`.
     pub fn with_access(access: Arc<dyn NodeAccess>) -> Self {
+        Self::with_lanes(Lane::new(Arc::clone(&access)), Lane::new(access))
+    }
+
+    fn with_lanes(photos: Lane, recordings: Lane) -> Self {
         Self(Arc::new(Inner {
-            access,
-            room: Arc::new(Semaphore::new(UNITS)),
+            photos,
+            recordings,
             coming: Mutex::default(),
             sent: Mutex::default(),
         }))
@@ -179,9 +206,15 @@ impl Relay {
         }
         let (sender, outcome) = watch::channel(None);
         let (inner, provider, size) = (Arc::clone(&self.0), source.provider, source.size);
+        let photo = source.media_type.is_image();
         let mut fetch = JoinSet::new();
         fetch.spawn(async move {
-            let photo = inner.photo(provider, &address, id, size).await;
+            let lane = if photo {
+                &inner.photos
+            } else {
+                &inner.recordings
+            };
+            let photo = lane.file(provider, &address, id, size).await;
             sender.send_replace(Some(photo));
         });
         let coming = Arc::new(Coming {
@@ -227,8 +260,8 @@ impl Relay {
     }
 }
 
-impl Inner {
-    async fn photo(
+impl Lane {
+    async fn file(
         &self,
         provider: ProviderId,
         address: &CheckedAddress,
@@ -252,29 +285,29 @@ impl Inner {
             Ok(Err(error)) => (format!("{error:?}"), Missing::NotNow),
             Err(_) => ("too slow".to_owned(), Missing::NotNow),
         };
-        info!(?provider, %why, "media: a node did not bring a photo");
+        info!(?provider, %why, "media: a node did not bring a file");
         Err(missing)
     }
 }
 
-/// The photo `photo` of the post or the story `content` for `viewer`. The hub
-/// holds no database connection while it asks the node.
+/// The photo or the piece `file` of the post or the story `content` for
+/// `viewer`. The hub holds no database connection while it asks the node.
 pub(crate) async fn relayed(
     state: &AppState,
     content: ContentId,
-    photo: ContentId,
+    file: ContentId,
     viewer: Viewer,
 ) -> Result<Relayed, Failure> {
     let relay = state.extension::<Relay>().ok_or(Failure::refuse(
         Code::RelayOff,
-        "This hub does not relay photos. Load them from their provider.",
+        "This hub does not relay media. Load it from its provider.",
     ))?;
     let mut conn = state.pool().acquire().await?;
     let (author, manifest) = shown_manifest(state, &mut conn, &content, &viewer).await?;
-    let source = store::source(&mut conn, &manifest, &photo).await?;
+    let source = store::source(&mut conn, &manifest, &file).await?;
     let source = source.ok_or_else(not_found)?;
     drop(conn);
-    let bytes = relay.fetch(photo, &source).await?;
+    let bytes = relay.fetch(file, &source).await?;
     Ok(Relayed {
         size: source.size,
         media_type: source.media_type,
@@ -353,7 +386,7 @@ async fn author(
     Ok(author)
 }
 
-/// Writes how many bytes the relay sent of each author's photos since the last
+/// Writes how many bytes the relay sent of each author's files since the last
 /// call, all in one transaction, so that no row says when somebody looked at
 /// one. `ws-api` calls it every [`ws_core::VIEW_WRITE_INTERVAL`] and when it
 /// stops. What it fails to write is lost, as with views.
@@ -461,9 +494,23 @@ mod tests {
         let (first, second) = tokio::join!(ask(), ask());
         assert!(Arc::ptr_eq(&first.unwrap(), &second.unwrap()));
         assert_eq!(node.asked.load(Ordering::SeqCst), 1);
-        assert_eq!(relay.0.room.available_permits(), UNITS);
+        assert_eq!(relay.0.photos.room.available_permits(), UNITS);
         drop(ask().await.unwrap());
         assert_eq!(node.asked.load(Ordering::SeqCst), 2);
+
+        // Those who watch videos take no room of those who look at photos.
+        let watched = Arc::clone(&relay.0.recordings.room);
+        let watched = watched.try_acquire_many_owned(256).unwrap();
+        let piece = Source {
+            media_type: MediaType::Mp4,
+            ..zeros(1000).1
+        };
+        let refused = relay.fetch(id, &piece).await;
+        assert!(matches!(refused, Err(Missing::NotNow)));
+        drop(ask().await.unwrap());
+        drop(watched);
+        drop(relay.fetch(id, &piece).await.unwrap());
+        assert_eq!(node.asked.load(Ordering::SeqCst), 4);
 
         // A silent node holds a viewer for a while, and nothing once they left.
         node.silent.store(true, Ordering::SeqCst);
@@ -472,7 +519,7 @@ mod tests {
         assert_eq!(started.elapsed(), FETCH_TIME);
         assert!(timeout(Duration::from_secs(1), ask()).await.is_err());
         tokio::task::yield_now().await;
-        assert_eq!(relay.0.room.available_permits(), UNITS);
+        assert_eq!(relay.0.photos.room.available_permits(), UNITS);
     }
 
     /// The memory of the relay is what bounds it, so whoever stops reading, or
@@ -484,7 +531,7 @@ mod tests {
         let size = usize::try_from(UNIT).unwrap();
         let (id, source) = zeros(size);
         // Others hold the rest, so there is room for one more.
-        let room = Arc::clone(&relay.0.room);
+        let room = Arc::clone(&relay.0.photos.room);
         let _others = room.try_acquire_many(255).unwrap();
         for wait in [STALLED * 2, STALLED - Duration::from_secs(1)] {
             let photo = relay.fetch(id, &source).await.unwrap();

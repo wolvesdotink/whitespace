@@ -2355,7 +2355,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Load a photo of a post or a story in a private project through the hub.
+         * Load a file of a post or a story in a private project through the hub.
          * @description As the unsigned route, and also for what the caller reads as a member of a
          *     project. An app asks here only after the unsigned route said `not_found`
          *     about something in a project, since the hub learns who asks.
@@ -2377,9 +2377,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Load a photo from the computer it is stored on, through the hub.
+         * Load a file from the computer it is stored on, through the hub.
          * @description For a photo of a post or a story that everyone reads and whose author keeps
-         *     their photos on a computer of their own. The hub fetches it there, so
+         *     their files on a computer of their own, and for each playlist and segment
+         *     that the hub derived from a video or a sound of it, not for the original of
+         *     either. The hub fetches it there, so
          *     whoever runs that computer does not see who looks. It checks the size and
          *     the content id first and sends nothing else. It stores no copy, and nothing
          *     about who asked: the request is not signed.
@@ -22195,16 +22197,16 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The id of the post or the story that shows the photo, 66 lowercase hex digits. */
+                /** @description The id of the post or the story that shows the file, 66 lowercase hex digits. */
                 post_or_story_id: string;
-                /** @description The content id of the photo, 66 lowercase hex digits. */
+                /** @description The content id of the photo, the playlist or the segment, 66 lowercase hex digits. */
                 object_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The photo, with the media type its manifest names. */
+            /** @description The file, with the media type its manifest or its derivation names. */
             200: {
                 content: {
                     "application/octet-stream": number[];
@@ -22222,7 +22224,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `relay_off`: this hub relays no photos; load it from its provider. `not_found`: whatever the reason, the hub relays no such photo to the caller. */
+            /** @description `relay_off`: this hub relays nothing; load the file from its provider. `not_found`: whatever the reason, the hub relays no such file to the caller. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -22234,7 +22236,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `unavailable`: the computer does not answer, or the hub is busy with other photos. */
+            /** @description `unavailable`: the computer does not answer, or the hub is busy with other files. */
             503: {
                 headers: {
                     /** @description Seconds to wait before asking again. */
@@ -22252,16 +22254,16 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description The id of the post or the story that shows the photo, 66 lowercase hex digits. */
+                /** @description The id of the post or the story that shows the file, 66 lowercase hex digits. */
                 post_or_story_id: string;
-                /** @description The content id of the photo, 66 lowercase hex digits. */
+                /** @description The content id of the photo, the playlist or the segment, 66 lowercase hex digits. */
                 object_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description The photo, with the media type its manifest names. */
+            /** @description The file, with the media type its manifest or its derivation names. */
             200: {
                 content: {
                     "application/octet-stream": number[];
@@ -22279,7 +22281,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `relay_off`: this hub relays no photos; load it from its provider. `not_found`: whatever the reason, the hub relays no such photo to this reader: there is no such post or story, or not for everyone, or it does not show this photo, or no such computer holds it. */
+            /** @description `relay_off`: this hub relays nothing; load the file from its provider. `not_found`: whatever the reason, the hub relays no such file to this reader: there is no such post or story, or not for everyone, or it does not show this file, or no such computer holds it. */
             404: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -22291,7 +22293,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `unavailable`: the computer does not answer, or the hub is busy with other photos. */
+            /** @description `unavailable`: the computer does not answer, or the hub is busy with other files. */
             503: {
                 headers: {
                     /** @description Seconds to wait before asking again. */

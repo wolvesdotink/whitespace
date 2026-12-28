@@ -170,7 +170,7 @@ Before you open it:
 - Hosted storage runs, as after the steps above. The hub keeps the previews there, and photos of everybody else. A video or a recording for somebody's computer lies there for up to six hours, until the hub sent it on.
 - Videos there need the smaller versions of the next section. Without that service the hub takes photos and sound for such a computer, and the app says so. You pay for the conversion and for what the hub sends to the computers.
 - `systemctl is-active ws-fetch.socket` on the hub says `active`. The hub reaches people's computers through it.
-- Decide about `WS_API_MEDIA_RELAY`. With `on`, viewers get these photos through your server and you pay for the traffic. With `off`, the app asks each viewer before it loads from somebody's computer, which then sees their network address.
+- Decide about `WS_API_MEDIA_RELAY`. With `on`, viewers get these photos, videos and sounds through your server and you pay for the traffic. With `off`, the app asks each viewer before it loads from somebody's computer, which then sees their network address.
 - Your terms and your privacy text say that people can do this, and what whoever runs such a computer has to do. That is question 2 of the decision, for your lawyer.
 
 Open it in this order:

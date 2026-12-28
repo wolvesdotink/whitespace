@@ -19,7 +19,7 @@ Every answer but that with a picture of a page carries `Cache-Control: no-store`
 | `DELETE /media/nodes` | yes | Disconnects the caller's storage node | 204, 400, 401, 403, 404, 410, 413 |
 | `PUT /media/scans/{media_type}/{content_id}` | yes | Reports an uploaded video or file of sound to be scanned | 200, 400, 401, 404, 409, 410, 413, 422, 503 |
 | `DELETE /media/scans/{media_type}/{content_id}` | yes | Gives up such an upload | 204, 400, 401, 404, 413, 422, 503 |
-| `GET /media/relay/{post_or_story_id}/v1/objects/{object_id}` | no | Brings a photo from the node that holds it, for a post or a story everyone reads (see "The relay") | 200, 400, 401, 404, 503 |
+| `GET /media/relay/{post_or_story_id}/v1/objects/{object_id}` | no | Brings a photo, or a piece of a video or a sound, from the node that holds it, for a post or a story everyone reads (see "The relay") | 200, 400, 401, 404, 503 |
 | `GET /media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}` | yes | The same, also for a post or a story in a project the caller reads as a member | 200, 400, 401, 404, 503 |
 | `GET /media/previews/{post_or_story_id}/{object_id}` | no | The small preview of such a photo, without asking the node (see "Previews of images on nodes") | 200, 400, 401, 404, 503 |
 | `GET /media/previews-for-members/{post_or_story_id}/{object_id}` | yes | The same, also for a post or a story in a project the caller reads as a member | 200, 400, 401, 404, 503 |
@@ -346,12 +346,12 @@ Known limits: a scan that runs while its upload is given up can store one more p
 
 ### The relay
 
-With `WS_API_MEDIA_RELAY=on` the hub brings the photos on nodes to viewers, so whoever runs a node never sees a viewer's address. `src/relay.rs` does it, and "The relay" in [decision 0005](../../../docs/decisions/0005-connect-a-node.md) gives the rules, the limits and the alternatives. What a client relies on:
+With `WS_API_MEDIA_RELAY=on` the hub brings what lies on nodes to viewers, the photos and what a player streams of videos and sounds, so whoever runs a node never sees a viewer's address. `src/relay.rs` does it, and "The relay" in [decision 0005](../../../docs/decisions/0005-connect-a-node.md) gives the rules, the limits and the alternatives. What a client relies on:
 
 - The path after the post or the story is that of a storage provider, so `/media/relay/{post_or_story_id}` is one more address of the node. There are no ranges.
 - The hub asks for each request whether its reader reads the post or the story now, also when it sends the same copy to several. It sends only what matches the content id.
-- `not_found` is the answer to everything the hub does not relay to this reader, a photo at hosted storage included. The node is then not asked, unless it no longer holds the photo.
-- `unavailable` means a node that is silent or slower than 20 seconds, or a relay without a free slot or room.
+- `not_found` is the answer to everything the hub does not relay to this reader, a photo at hosted storage and the original of a video included. The node is then not asked, unless it no longer holds the file.
+- `unavailable` means a node that is silent or slower than 20 seconds, or a relay without a free slot or room. Photos on one side and pieces of videos and sounds on the other have 64 slots and 256 MiB each, so neither takes the place of the other.
 - A body that ends early means that the viewer was too slow. The connection ends with it.
 - What the hub sent counts as `served_bytes` of the author, from the source `media_relay`, written every half minute for all authors together (`write_relayed`). A hub that crashes loses the last half minute.
 
