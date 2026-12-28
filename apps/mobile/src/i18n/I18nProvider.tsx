@@ -8,6 +8,7 @@ import {
   regionalLocale,
   resolveLocale,
 } from "@whitespace/i18n";
+import { OwnWords } from "@whitespace/ui";
 import { useLocales } from "expo-localization";
 import { LocaleProvider } from "expo-router";
 import { type ReactNode, useEffect, useMemo } from "react";
@@ -32,6 +33,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   // One object per locale: with a new one `useIntl` answers a new object too,
   // and every effect that names it runs again at each navigation.
   const messages = useMemo(() => ({ ...MESSAGES[DEFAULT_LOCALE], ...MESSAGES[locale] }), [locale]);
+  const own = useMemo(() => new Set(Object.values(messages)), [messages]);
 
   useEffect(() => {
     if (Platform.OS !== "web") return;
@@ -48,7 +50,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     >
       <LocaleProvider direction={direction}>
         <View testID="i18n-root" style={[styles.root, { direction }]}>
-          {children}
+          <OwnWords value={own}>{children}</OwnWords>
         </View>
       </LocaleProvider>
     </IntlProvider>

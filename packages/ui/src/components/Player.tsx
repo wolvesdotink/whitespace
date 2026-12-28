@@ -455,9 +455,12 @@ export function Player({
                       }}
                     />
                   </div>
-                  <Text variant="caption" tone="muted" aria-live={now.waiting ? "polite" : "off"}>
-                    {now.waiting ? words.loading : time}
-                  </Text>
+                  {/* Under the slider it starts where the text does. */}
+                  <View style={{ paddingStart: (theme.touch.min - theme.iconSize.medium) / 2 }}>
+                    <Text variant="caption" tone="muted" aria-live={now.waiting ? "polite" : "off"}>
+                      {now.waiting ? words.loading : time}
+                    </Text>
+                  </View>
                   <IconButton
                     icon={now.muted ? "soundOff" : "soundOn"}
                     label={now.muted ? words.soundOn : words.soundOff}
