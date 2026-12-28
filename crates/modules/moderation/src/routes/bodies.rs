@@ -1052,7 +1052,7 @@ pub struct NewDecision {
     /// For `removed` with the ground `illegal` only: it is terrorist content (article 2(7) of
     /// Regulation (EU) 2021/784). The hub then keeps what it removes for 184
     /// days, for nobody but an authority or a court, also when the author
-    /// deletes it or their account, until a complaint reverses the decision.
+    /// deletes it or their account, until the decision holds no longer.
     /// Absent means false.
     #[serde(default)]
     pub terrorist: bool,
@@ -1177,7 +1177,7 @@ pub struct DecisionView {
     pub ends_at: Option<i64>,
     /// Until when the decision suspends the content's author, in seconds
     /// since the Unix epoch. Absent for a decision that suspends nobody.
-    /// Once a complaint reversed the decision, the suspension is over.
+    /// Once the decision no longer holds, the suspension is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_until: Option<i64>,
     /// How a moderator ended the suspension before that time, if one did.
@@ -1190,8 +1190,8 @@ pub struct DecisionView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counted_removals: Option<i32>,
     /// What closing the account of the content's author rests on. Absent for a
-    /// decision that closes none. The account is closed until a complaint
-    /// reverses the decision, not until `ends_at`.
+    /// decision that closes none. The account is closed until the decision no
+    /// longer holds, not until `ends_at`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_closed: Option<Closing>,
     /// Why an order of an authority that names the content was not followed.
@@ -1213,14 +1213,40 @@ pub struct DecisionView {
     pub silent: bool,
     /// Since when the decision no longer holds because no order of an authority
     /// does that it rested on, in seconds since the Unix epoch. Absent for
-    /// every other decision, also for one that a complaint reversed.
+    /// every other decision, also for one that a complaint reversed or staff took back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fell_at: Option<i64>,
+    /// When and why staff took the decision back, if they did: it no longer
+    /// holds since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_back: Option<TakenBack>,
+    /// The staff id of who took it back, 32 lowercase hex digits. Absent when
+    /// nobody did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_back_by: Option<String>,
     /// The staff id of the moderator who decided, 32 lowercase hex digits.
     pub staff: String,
     /// When the hub recorded the decision, in seconds since the Unix
     /// epoch.
     pub decided_at: i64,
+}
+
+/// The end of a decision that staff take back without a complaint.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewTakeBack {
+    /// Why, for the person whom the decision restricted, by the rules of
+    /// `explanation`.
+    pub reasons: String,
+}
+
+/// How a member of staff took a decision back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct TakenBack {
+    /// When, in seconds since the Unix epoch.
+    pub taken_back_at: i64,
+    /// Their reasons.
+    pub reasons: String,
 }
 
 /// The end of a suspension that still runs, before its time.
@@ -1304,7 +1330,7 @@ pub struct Statement {
     pub ends_at: Option<i64>,
     /// Until when the decision suspends the content's author, in seconds
     /// since the Unix epoch. Absent for a decision that suspends nobody.
-    /// Once a complaint reversed the decision, the suspension is over.
+    /// Once the decision no longer holds, the suspension is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_until: Option<i64>,
     /// How a moderator ended the suspension before that time, if one did.
@@ -1317,10 +1343,14 @@ pub struct Statement {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counted_removals: Option<i32>,
     /// What closing the account of the content's author rests on. Absent for a
-    /// decision that closes none. The account is closed until a complaint
-    /// reverses the decision, not until `ends_at`.
+    /// decision that closes none. The account is closed until the decision no
+    /// longer holds, not until `ends_at`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_closed: Option<Closing>,
+    /// When and why staff took the decision back without a complaint, if they
+    /// did. `reversed_at` has the same time then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_back: Option<TakenBack>,
     /// When the hub recorded the decision, in seconds since the Unix
     /// epoch.
     pub decided_at: i64,
@@ -1358,15 +1388,16 @@ pub struct Statement {
     /// of child abuse, or longer if an authority
     /// or a court asks for that, in seconds since the Unix epoch. Never says
     /// whether one asked for longer. Absent after that time and when it keeps
-    /// none, also once a complaint reversed the decision.
+    /// none, also once the decision holds no longer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_until: Option<i64>,
     /// Whether the platform takes a complaint about the decision.
     pub complaint: Complaint,
     /// Since when the decision no longer holds, in seconds since the Unix
     /// epoch, or null while it stands: a moderator reversed it on a complaint,
-    /// or no order of an authority holds any more that it rested on. A reversed
-    /// removal no longer withholds the content; media it delisted stays delisted.
+    /// staff took it back, or no order of an authority holds any more that it
+    /// rested on. A reversed removal no longer withholds the content; media it
+    /// delisted stays delisted.
     pub reversed_at: Option<i64>,
     /// The orders of authorities against the content, the one entered first
     /// first: those the removal rests on, and any that came once it was removed.
@@ -1535,9 +1566,8 @@ pub struct OwnReportDecision {
     pub automated: bool,
     /// Whether the platform takes a complaint about the decision.
     pub complaint: Complaint,
-    /// When a moderator reversed the decision on a complaint, in seconds
-    /// since the Unix epoch, or null while it stands. It never says who
-    /// complained.
+    /// Since when the decision no longer holds, in seconds since the Unix
+    /// epoch, or null while it stands. It never says why, nor who complained.
     pub reversed_at: Option<i64>,
     /// What holds in place of a decision of no action that a complaint
     /// reversed: the removal of the post. Null while the decision stands,
@@ -1561,8 +1591,8 @@ pub struct ReplacingRemoval {
     /// When the hub recorded the removal, in seconds since the Unix
     /// epoch.
     pub decided_at: i64,
-    /// When a moderator reversed the removal on the author's complaint, in
-    /// seconds since the Unix epoch, or null while it stands.
+    /// Since when the removal no longer holds, in seconds since the Unix
+    /// epoch, or null while it stands.
     pub reversed_at: Option<i64>,
 }
 

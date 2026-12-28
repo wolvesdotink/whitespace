@@ -15,7 +15,7 @@ import { useYears, type Year } from "./useYears";
 const PARTS = [
   ["reports", ["reports"]],
   ["decisions", ["decisions", "known_images", "measures"]],
-  ["complaints", ["complaints", "complaint_decisions"]],
+  ["complaints", ["complaints", "complaint_decisions", "taken_back"]],
   ["reviewer", ["reviewer", "appeals", "appeal_decisions"]],
   [
     "orders",
@@ -162,7 +162,7 @@ function Tally({
     // The hub shows a small number of these, and says no more of it then.
     if (number > 0 && kinds.length === 0 && told !== "content_back" && told !== "crime_reports")
       words.push(intl.formatMessage({ id: "transparency.fewOrders" }));
-  } else if (number > 0 && kinds.length === 0) {
+  } else if (number > 0 && kinds.length === 0 && told !== "taken_back") {
     words.push(intl.formatMessage({ id: "transparency.leftOut" }, { told }));
   } else if (number > 0 && (told === "complaint_decisions" || told === "appeal_decisions")) {
     // The hub shows every kind or none, so whoever adds them up learns nothing more.

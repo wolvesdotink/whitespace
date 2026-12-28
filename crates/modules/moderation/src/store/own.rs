@@ -165,7 +165,7 @@ async fn listed(
                 d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.closed,
                 d.counted_removals, d.fields, d.messages, d.withheld_fields, d.suspension_ended_at,
                 d.suspension_end_reasons, d.suspension_end_staff, d.terrorist, d.not_followed,
-                d.fell_at, d.matched, NULL::bigint AS untold_until, false AS silent_now, d.topic, d.area,
+                d.fell_at, d.taken_back_at, d.take_back_reasons, d.take_back_staff, d.matched, NULL::bigint AS untold_until, false AS silent_now, d.topic, d.area,
                 (SELECT coalesce(d.told_at, d.decided_at) + $7 FROM moderation.preserved p
                  WHERE p.case_id = d.case_id
                    AND coalesce(d.told_at, d.decided_at) + $7 > extract(epoch FROM now()))
@@ -204,7 +204,9 @@ async fn listed(
             let decided = decided(row)?;
             let complaint = match decided.started_by {
                 StartedBy::Appeal => Complaint::NotAvailable,
-                StartedBy::Report | StartedBy::Order | StartedBy::Scan if member => {
+                StartedBy::Report | StartedBy::Order | StartedBy::Scan
+                    if member || decided.taken_back.is_some() && !lodged.contains_key(case_id) =>
+                {
                     Complaint::NotAvailable
                 }
                 StartedBy::Report | StartedBy::Order | StartedBy::Scan => {
@@ -404,7 +406,7 @@ pub(crate) struct OwnDecision {
     pub(crate) decided_at: i64,
     /// Where the reporter's own complaint against it stands.
     pub(crate) complaint: Complaint,
-    /// When a complaint reversed it, if one did.
+    /// Since when it holds no longer, if it does not.
     pub(crate) reversed_at: Option<i64>,
     pub(crate) replaced_by: Option<Replacement>,
     /// What it said of the report, if that is manifestly unfounded.

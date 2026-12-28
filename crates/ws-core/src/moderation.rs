@@ -497,6 +497,37 @@ impl Event for SuspensionEnded {
     }
 }
 
+/// `moderation.decision_taken_back`: a member of staff took back the decision of
+/// the case `case_id`, which restricted `account`. It does so no longer.
+///
+/// The moderation module publishes one for each account that reads the statement
+/// of reasons, at once, or later, once they may know of the decision, in place
+/// of the event that would have told of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecisionTakenBack {
+    /// The case id, as 32 lowercase hex digits.
+    pub case_id: String,
+    /// The account told, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl DecisionTakenBack {
+    /// The case id, or `None` if the payload does not hold one.
+    pub fn case(&self) -> Option<[u8; 16]> {
+        crate::usage::parse_account(&self.case_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for DecisionTakenBack {
+    const TOPIC: &'static str = "moderation.decision_taken_back";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
 /// `moderation.data_given`: an owner of the hub told `account` that data of it
 /// was given to an authority, for the order `order_id`.
 ///

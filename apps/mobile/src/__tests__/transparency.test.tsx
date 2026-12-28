@@ -41,6 +41,7 @@ const NUMBERS: components["schemas"]["TransparencyNumbers"] = {
   measures: tally(null),
   complaints: tally(12, { author: 7, reporter: 5 }),
   complaint_decisions: tally(28, { author_stands: 11, author_reversed: 9, reporter_stands: 8 }),
+  taken_back: tally(6),
   appeals: tally(40, { comment: 40 }),
   appeal_decisions: tally(40, { stands: 30, reversed: 10 }, 176_400),
   reviewer: tally(0),
@@ -120,6 +121,9 @@ it("tells the newest year in words, and another one a press away", async () => {
     "Reported by the person who complained: the decision stands",
   ])
     expect(complaints.getByText(outcome)).toBeOnTheScreen();
+  expect(
+    complaints.getByText("Whitespace took back 6 decisions by itself, without a complaint."),
+  ).toBeOnTheScreen();
   const reviewer = await part("reviewer");
   expect(reviewer.getByText("It judged no comments.")).toBeOnTheScreen();
   expect(

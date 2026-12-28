@@ -91,6 +91,11 @@ function decided(outcome: string) {
   return { state: "decided", complaint_id: "c".repeat(32), ...at, outcome, reasons: REASONS };
 }
 const REVERSED = { reversed_at: DECIDED + 2 * 86_400, complaint: decided("reversed") };
+const TAKEN_BACK = {
+  reversed_at: DECIDED,
+  taken_back: { taken_back_at: DECIDED, reasons: "It was a mistake." },
+  complaint: { state: "not_available" },
+};
 /** The order of an authority of another country, as a statement names it. */
 const ORDERED = {
   order: {
@@ -324,6 +329,24 @@ describe("the sentences of a statement", () => {
       },
       ["statements.suspensionEnded"],
       ["statements.suspendedUntil", "statements.suspendedWas"],
+    ],
+    [
+      "a removal that staff took back",
+      TAKEN_BACK,
+      ["statements.reversed", "statements.takenBack", "statements.complaintTakenBack"],
+      ["statements.noEnd", "statements.complaintNotAvailable"],
+    ],
+    [
+      "a removal that stands, to somebody who cannot contest it for the organisation",
+      { complaint: { state: "not_available" } },
+      ["statements.complaintNotAvailable"],
+      ["statements.complaintTakenBack"],
+    ],
+    [
+      "a topic taken off that staff gave back after a complaint",
+      { ...TOPIC, ...GUIDELINE, ...TAKEN_BACK, complaint: decided("upheld") },
+      ["statements.topicReversed", "statements.takenBack", "statements.complaintUpheld"],
+      ["statements.topicStays", "statements.complaintTakenBack"],
     ],
     ["a closed account", { account_closed: "grave" }, ["statements.accountClosed"], []],
     [

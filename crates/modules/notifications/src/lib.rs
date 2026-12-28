@@ -35,7 +35,9 @@
 //! [`About::SuspensionEnded`] and `moderation.suspension_ended`
 //! ([`ws_core::SuspensionEnded`]) say that a moderator ended a suspension early.
 //! [`About::RemovalFell`] and `moderation.removal_fell` ([`ws_core::RemovalFell`])
-//! say that a removal went with the order of an authority it rested on, and
+//! say that a removal went with the order of an authority it rested on,
+//! [`About::DecisionTakenBack`] and `moderation.decision_taken_back`
+//! ([`ws_core::DecisionTakenBack`]) that staff took a decision back, and
 //! [`About::DataGiven`] and `moderation.data_given` ([`ws_core::DataGiven`])
 //! that the hub gave an authority data of the account.
 //! [`About::ReportDecided`] says that a moderator decided the case of one
@@ -149,15 +151,15 @@ use std::sync::Arc;
 use utoipa_axum::router::OpenApiRouter;
 use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CollaborationChanged,
-    CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, DataGiven, Followed,
-    FormerOwnerLogin, KeyShared, MarkedAsAd, MessagesWarned, Migration, Module,
-    MonthlySupportChanged, OrganisationDeleted, OrganisationKeyChanged, OrganisationRemoved,
-    OrganisationRoleChanged, PartLive, PayoutFailed, PictureRemoved, PostAreaRemoved,
-    PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectChanged,
-    ProjectNamed, ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved, RemovalFell,
-    ReportDecided, RequestRemoved, ShareOffered, StoryEnded, StoryMentionChanged, StoryRemoved,
-    Subscription, SupportReceived, SupportWentBack, SuspensionEnded, TakenOffPage, Task,
-    WebsiteTaken, WebsiteUnproven,
+    CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, DataGiven,
+    DecisionTakenBack, Followed, FormerOwnerLogin, KeyShared, MarkedAsAd, MessagesWarned,
+    Migration, Module, MonthlySupportChanged, OrganisationDeleted, OrganisationKeyChanged,
+    OrganisationRemoved, OrganisationRoleChanged, PartLive, PayoutFailed, PictureRemoved,
+    PostAreaRemoved, PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved,
+    ProjectAnnounced, ProjectChanged, ProjectNamed, ProjectPartExpected, ProjectPlaceOffered,
+    ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, ShareOffered, StoryEnded,
+    StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
+    SuspensionEnded, TakenOffPage, Task, WebsiteTaken, WebsiteUnproven,
 };
 
 pub use messages::{MessageChoice, MessageTargets};
@@ -430,6 +432,11 @@ impl Module for Notifications {
                 "a role that changed, and a project that was passed on or archived",
                 include_str!("../migrations/0052_roles_and_ends.sql"),
             ),
+            Migration::new(
+                53,
+                "a decision that staff took back",
+                include_str!("../migrations/0053_decision_taken_back.sql"),
+            ),
         ]
     }
 
@@ -456,6 +463,7 @@ impl Module for Notifications {
             events::notify::<AccountSuspended>("notify_account_suspended"),
             events::notify::<SuspensionEnded>("notify_suspension_ended"),
             events::notify::<RemovalFell>("notify_removal_fell"),
+            events::notify::<DecisionTakenBack>("notify_decision_taken_back"),
             events::notify::<DataGiven>("notify_data_given"),
             events::notify::<CommentPublished>("notify_post_commented"),
             events::notify::<PostCollected>("notify_post_collected"),

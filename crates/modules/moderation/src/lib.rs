@@ -65,6 +65,7 @@
 //! | `GET /moderation/cases/{case_id}/request` | The words of a request to work together a case is about, and whether it still stands |
 //! | `POST /moderation/cases/{case_id}/decision` | Decides the case |
 //! | `POST /moderation/cases/{case_id}/suspension-end` | Ends the suspension the decision made, before its time |
+//! | `POST /moderation/cases/{case_id}/take-back` | Takes the decision back without a complaint |
 //! | `POST /moderation/cases/{case_id}/notice` | An owner lets the author read a removal of a known picture |
 //! | `GET /moderation/statements` | The statements of reasons about the caller's own content |
 //! | `GET /moderation/held` | The caller's posts, stories and picture that wait for a person's check |
@@ -140,13 +141,13 @@ pub use routes::{
     EXPLANATION_MAX_CHARS, HeldEntry, HeldList, InformationGiven, InformationOrder,
     InformationOrderList, InformationOrderView, KnownImageView, NamedContent, NewAppeal,
     NewComplaint, NewComplaintDecision, NewDecision, NewInformationOrder, NewOpenComplaint,
-    NewOrder, NewOrderEnd, NewRemoval, NewReport, NewSilence, NewSuspensionEnd, Order, OrderAnswer,
-    OrderList, OrderView, OrderedContent, OtherRead, OwnMessagesReport, OwnOrganisationReport,
-    OwnProfileReport, OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList,
-    OwnRequestReport, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
-    ReportedMessage, ReporterRecord, ReviewStatement, Statement, StatementList, StatementMessage,
-    StatementOrder, StatementOrganisation, StatementProject, StatementReview, SuspensionEnd,
-    TransparencyDraft, TransparencyYear, TransparencyYears, Unfounded,
+    NewOrder, NewOrderEnd, NewRemoval, NewReport, NewSilence, NewSuspensionEnd, NewTakeBack, Order,
+    OrderAnswer, OrderList, OrderView, OrderedContent, OtherRead, OwnMessagesReport,
+    OwnOrganisationReport, OwnProfileReport, OwnProjectReport, OwnReport, OwnReportDecision,
+    OwnReportList, OwnRequestReport, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived,
+    ReportView, ReportedMessage, ReporterRecord, ReviewStatement, Statement, StatementList,
+    StatementMessage, StatementOrder, StatementOrganisation, StatementProject, StatementReview,
+    SuspensionEnd, TakenBack, TransparencyDraft, TransparencyYear, TransparencyYears, Unfounded,
 };
 pub use transparency::{SMALLEST_SHOWN, Tally, TransparencyNumbers};
 
@@ -971,6 +972,11 @@ impl Module for Moderation {
                 53,
                 "reports to the police",
                 include_str!("../migrations/0053_crime_reports.sql"),
+            ),
+            Migration::new(
+                54,
+                "decisions that staff took back",
+                include_str!("../migrations/0054_taken_back.sql"),
             ),
         ]
     }

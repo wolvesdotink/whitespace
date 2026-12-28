@@ -36,11 +36,11 @@ pub use bodies::{
     ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView, Contact, ContentRef,
     CountedRemoval, DecisionView, HeldEntry, HeldList, KnownImageView, NewAppeal, NewComplaint,
     NewComplaintDecision, NewDecision, NewOpenComplaint, NewRemoval, NewReport, NewSuspensionEnd,
-    OtherRead, OwnMessagesReport, OwnOrganisationReport, OwnProfileReport, OwnProjectReport,
-    OwnReport, OwnReportDecision, OwnReportList, OwnRequestReport, OwnStoryReport,
-    ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReportedMessage, ReporterRecord,
-    ReviewStatement, Statement, StatementList, StatementMessage, StatementOrder,
-    StatementOrganisation, StatementProject, StatementReview, SuspensionEnd, Unfounded,
+    NewTakeBack, OtherRead, OwnMessagesReport, OwnOrganisationReport, OwnProfileReport,
+    OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList, OwnRequestReport,
+    OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReportedMessage,
+    ReporterRecord, ReviewStatement, Statement, StatementList, StatementMessage, StatementOrder,
+    StatementOrganisation, StatementProject, StatementReview, SuspensionEnd, TakenBack, Unfounded,
 };
 pub use crime::{CrimeReport, CrimeReportView};
 pub use information::{
@@ -114,6 +114,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         ))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_case)))
         .routes(limited(LimitClass::Staff, routes!(staff::end_suspension)))
+        .routes(limited(LimitClass::Staff, routes!(staff::take_back)))
         .routes(limited(LimitClass::Staff, routes!(staff::tell_author)))
         .routes(open_to_closed(limited(
             LimitClass::AccountRead,

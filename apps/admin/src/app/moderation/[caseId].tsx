@@ -52,6 +52,8 @@ import { CaseOrders } from "../../moderation/orders";
 import { useImageFrames } from "../../moderation/PostImages";
 import { useQueue } from "../../moderation/queue";
 import { SuspensionEndForm } from "../../moderation/SuspensionEndForm";
+import { TakeBackForm } from "../../moderation/TakeBackForm";
+import { type Member, takesBack } from "../../moderation/takeBack";
 import {
   accountOf,
   areaName,
@@ -186,7 +188,7 @@ function CaseScreen({ caseId }: { caseId: string }) {
                   />
                 )
           }
-          owner={step.me.permissions.includes("manage_staff")}
+          me={{ staff: step.me.staff, owner: step.me.permissions.includes("manage_staff") }}
           onChanged={(decision, done) => {
             setRead((now) => (typeof now === "object" && now ? { ...now, decision } : now));
             setDecided("here");
@@ -283,7 +285,7 @@ function CaseBody({
   hub,
   client,
   form,
-  owner,
+  me,
   onChanged,
   onNoted,
   focusDecision,
@@ -294,10 +296,13 @@ function CaseBody({
   client: StaffClient;
   /** The form for an open case, given what the case names and what shows of it. */
   form: ((content: Shown) => ReactNode) | null;
-  /** Whether the signed-in member can let the author read a removal before its time. */
-  owner: boolean;
+  /** An owner can let the author read a removal before its time, and take back every decision. */
+  me: Member;
   /** The decision holds something else now, and what to announce. */
-  onChanged: (decision: Decision, done: "suspension.done" | "notice.done") => void;
+  onChanged: (
+    decision: Decision,
+    done: "suspension.done" | "notice.done" | "take_back.done",
+  ) => void;
   /** What a moderator told the police now. */
   onNoted: (note: CrimeReportView) => void;
   focusDecision: boolean;
@@ -439,8 +444,8 @@ function CaseBody({
       ))}
       {view.decision != null && (
         <DecisionPanel
-          // The end of the suspension and the notice take focus anew.
-          key={`${view.decision.suspension_end?.ended_at} ${view.decision.untold_until}`}
+          // What ends it, or a part of it, and the notice take focus anew.
+          key={`${view.decision.suspension_end?.ended_at} ${view.decision.untold_until} ${view.decision.taken_back?.taken_back_at}`}
           decision={view.decision}
           kind={kind}
           reversed={reversed}
@@ -455,14 +460,23 @@ function CaseBody({
           onEnded={(decision) => onChanged(decision, "suspension.done")}
         />
       )}
-      {owner && decision?.untold_until != null && !decision.silent && (
+      {me.owner && decision?.untold_until != null && !decision.silent && (
         <NoticeForm
           client={client}
           caseId={view.case_id}
+          takenBack={decision.taken_back != null}
           onTold={() => {
             const { untold_until: _, ...told } = decision;
             onChanged(told, "notice.done");
           }}
+        />
+      )}
+      {kind !== null && takesBack(view, me) && (
+        <TakeBackForm
+          client={client}
+          view={view}
+          kind={kind}
+          onTakenBack={(decision) => onChanged(decision, "take_back.done")}
         />
       )}
       {kind === "post" && (
@@ -526,8 +540,8 @@ function CaseBody({
 }
 
 /**
- * A closed case's decision on content of `kind`, which `reversed` says a
- * complaint reversed. `focus` puts focus on its heading, once the decision
+ * A closed case's decision on content of `kind`, which `reversed` says no
+ * longer holds. `focus` puts focus on its heading, once the decision
  * made here stands. For a kind this version does not know, it says
  * nothing of what the decision did.
  */
@@ -570,6 +584,17 @@ function DecisionPanel({
         ))}
         {decision.suspension_end != null && (
           <Quoted label={t("suspension.reasons")} text={decision.suspension_end.reasons} />
+        )}
+        {decision.taken_back != null && (
+          <>
+            <Text>
+              {t("case.taken_back", {
+                at: when(intl, decision.taken_back.taken_back_at),
+                staff: decision.taken_back_by ?? "",
+              })}
+            </Text>
+            <Quoted label={t("take_back.reasons")} text={decision.taken_back.reasons} />
+          </>
         )}
         <Quoted label={t("case.explanation")} text={decision.explanation} />
         <Text>

@@ -19,7 +19,10 @@ import { sectionsFor } from "../staff/sections";
 type Draft = components["schemas"]["TransparencyDraft"];
 type Counted = components["schemas"]["Tally"];
 
-const REPORTED = ["reports", "decisions", "measures", "complaints", "complaint_decisions"] as const;
+const REPORTED = [
+  ...(["reports", "decisions", "measures", "complaints", "complaint_decisions"] as const),
+  "taken_back",
+] as const;
 const ORDERED = ["orders", "order_countries", "order_effects", "order_answers"] as const;
 const ENDED = ["orders_ended", "content_back", "crime_reports"] as const;
 const DECIDED = [...REPORTED, "known_images", "appeals", "appeal_decisions", "reviewer"] as const;

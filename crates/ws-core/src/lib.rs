@@ -50,7 +50,7 @@
 //!   module that a moderator withheld a comment, a profile or an
 //!   organisation's page, [`AccountSuspended`] that one
 //!   suspended or closed an account, [`SuspensionEnded`] that one ended a
-//!   suspension,
+//!   suspension, [`DecisionTakenBack`] that staff took a decision back,
 //!   [`ReportDecided`] that a report's case was decided,
 //!   [`ComplaintDecided`] that a complaint was decided,
 //!   [`PostCollected`] that staff chose a post for a collection,
@@ -253,10 +253,10 @@ pub use message_tagger::{MessageChecker, MessageTagger};
 pub use migrate::core_migrations;
 pub use migrate::{Migration, migrate, migrate_core_through};
 pub use moderation::{
-    AccountSuspended, CommentRemoved, ComplaintDecided, DataGiven, MarkedAsAd, MessagesWarned,
-    OrganisationRemoved, PictureRemoved, PostAreaRemoved, PostRemoved, PostTopicRemoved,
-    ProfileRemoved, ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, StoryRemoved,
-    SuspensionEnded,
+    AccountSuspended, CommentRemoved, ComplaintDecided, DataGiven, DecisionTakenBack, MarkedAsAd,
+    MessagesWarned, OrganisationRemoved, PictureRemoved, PostAreaRemoved, PostRemoved,
+    PostTopicRemoved, ProfileRemoved, ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved,
+    StoryRemoved, SuspensionEnded,
 };
 pub use module::{AppState, Module, ModuleRegistry};
 pub use months::{MonthMoney, MonthsMoney, NextMonth, PaidMonth, PaidMonths};

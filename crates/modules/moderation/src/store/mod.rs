@@ -33,7 +33,7 @@
 //! | Transaction | Locks |
 //! |---|---|
 //! | [`report`] | 1; 2 the reporter's account, if they have one, and the author of the post or the story, and for a comment its writer, or the profile's account, or whoever sent the messages; 3, shared, for a comment, a profile, an organisation or a request; 5 the open case, by opening or finding it |
-//! | [`enter_order`] | for each piece of content 1, 2 the author, 3 and 5, all as [`report`] takes them, or 5 the open case that withholds it for a known picture, or the closed cases about content that nobody is shown, shared; the row of an order entered before, if it changes; 9 |
+//! | [`enter_order`] | for each piece of content 1, 2 the author, 3 and 5, all as [`report`] takes them, or 5 the open case that withholds it for a known picture, or the closed cases about content that nobody is shown, shared, which it gives back before it looks at that content a second time; the row of an order entered before, if it changes; 9 |
 //! | [`answer_order`] | the order's row; 9 |
 //! | [`set_silence`] | the order's row; 5 each case of it, by case id; 9 |
 //! | [`end_order`], and [`answer_order`] that says there was none | the order's row; for each piece of content whose removal rested on it 1 or 3, then 5, then of 8 the suspension alone and for a page 2 its owners, and for each other piece 5; 9 |
@@ -49,6 +49,7 @@
 //! | [`decide_complaint`] | for a reversal that lifts 1 or 3; for one that removes 1 and 2 the author, or 2 the writer or the profile's account and 3, or 2 alone for messages, whoever sent them, or 3 alone for an organisation, whose case names no author; for all but a post 5 the contested case; 4, 5 the removal's case, for messages with their rows, 6 its reports and those of the contested case at once; 7; of 8 the suspension alone, for the author's; without a removal, 6 the reports it lifts a mark of, which nobody holds who waits for this complaint's row; 9 |
 //! | [`tell`] | 5; for a page 2 its owners; 6 when it tells the reporters; 9 |
 //! | [`end_suspension`] | 5 with its decision; 7 the author's, shared; 8; 9 |
+//! | [`take_back`] | 1 or 3; 5 with its decision; of 8 the suspension alone; for a page 2 its owners; 9 |
 //! | [`read_case`], [`read_case_post`], [`read_case_comment`], [`read_case_story`], [`read_case_media`], [`read_case_profile`], [`read_case_page`], [`read_case_request`], [`read_case_messages`] | 9 |
 //! | [`publish_year`] | the year's row, by inserting it; 9 |
 //! | [`unlink`], one batch | rows of messages, by case id, or 5, or 6, or 7, or rows of decisions, by case id, or of what was given out about the account |
@@ -61,7 +62,7 @@
 //! who closes the organisation holds the standing and wants the row. Postgres
 //! then fails one of the two whole, and whoever sent it sends it again.
 //!
-//! [`tell`] and the end of an order take 2 after 5, for the owners of a page.
+//! [`tell`], [`take_back`] and the end of an order take 2 after 5, for the owners of a page.
 //! No cycle comes of it: they take the standing shared, as the closing of an
 //! account does, and its deletion, which alone takes it for itself, waits for no
 //! case.
@@ -118,6 +119,7 @@ mod preserved;
 mod reports;
 mod reversal;
 mod suspension;
+mod taken_back;
 mod transparency;
 mod unfounded;
 
@@ -164,6 +166,7 @@ pub(crate) use own::{
 pub(crate) use preserved::{clear_preserved, export_preserved};
 pub(crate) use reports::{Report, Reported, Reporting, report};
 pub(crate) use suspension::end_suspension;
+pub(crate) use taken_back::take_back;
 pub(crate) use transparency::{numbers, publish_year, published};
 pub(crate) use unfounded::Marks;
 

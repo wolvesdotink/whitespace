@@ -6,6 +6,7 @@ use ws_core::{
     RemovalFell, StaffAction, StaffCaller, StaffLog, StaffLogEntry, StaffResource, parse_hex,
     publish_all,
 };
+use ws_protocol::AccountId;
 
 use super::decisions::{Restrictions, decision_of};
 use super::orders::one;
@@ -165,15 +166,7 @@ pub(super) async fn tell_fallen(
     if !restricted {
         return Ok(());
     }
-    let told = match &content.named {
-        Named::Page { of, id, .. } => with.whom_to_tell(tx, *of, id).await?,
-        Named::Post(_)
-        | Named::Comment { .. }
-        | Named::Story(_)
-        | Named::Profile(_)
-        | Named::Request { .. }
-        | Named::Messages(_) => content.author.into_iter().collect(),
-    };
+    let told = whom_it_concerns(tx, with, content).await?;
     let events: Vec<_> = told
         .iter()
         .map(|account| RemovalFell {
@@ -185,4 +178,22 @@ pub(super) async fn tell_fallen(
         .await
         .map(drop)
         .map_err(|_| Failure::Internal("publishing an event failed"))
+}
+
+/// Who reads the statement of a decision about `content`: its author, or whoever
+/// has the page.
+pub(super) async fn whom_it_concerns(
+    tx: &mut Transaction<'static, Postgres>,
+    with: &Restrictions<'_>,
+    content: &Content,
+) -> Result<Vec<AccountId>, Failure> {
+    Ok(match &content.named {
+        Named::Page { of, id, .. } => with.whom_to_tell(tx, *of, id).await?,
+        Named::Post(_)
+        | Named::Comment { .. }
+        | Named::Story(_)
+        | Named::Profile(_)
+        | Named::Request { .. }
+        | Named::Messages(_) => content.author.into_iter().collect(),
+    })
 }

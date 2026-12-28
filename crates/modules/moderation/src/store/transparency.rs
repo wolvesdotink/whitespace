@@ -167,6 +167,11 @@ pub(crate) async fn numbers(
              SELECT 'appeal_decisions',
                     CASE outcome WHEN 'appeal_upheld' THEN 'reversed' ELSE 'stands' END, took
              FROM decided WHERE outcome IN ('appeal_upheld', 'appeal_rejected')
+             UNION ALL
+             -- One that the author may not read of yet counts once they can.
+             SELECT 'taken_back', NULL, NULL FROM moderation.decisions, span
+             WHERE NOT untold AND greatest(taken_back_at, told_at) >= first
+               AND greatest(taken_back_at, told_at) < next AND taken_back_at IS NOT NULL
          )
          SELECT tally, kind, count(*), percentile_disc(0.5) WITHIN GROUP (ORDER BY took)
          FROM counted GROUP BY GROUPING SETS ((tally, kind), (tally))",
@@ -199,6 +204,7 @@ pub(crate) async fn numbers(
         measures: take("measures"),
         complaints: take("complaints"),
         complaint_decisions: take("complaint_decisions"),
+        taken_back: take("taken_back"),
         appeals: take("appeals"),
         appeal_decisions: take("appeal_decisions"),
         reviewer: Tally {

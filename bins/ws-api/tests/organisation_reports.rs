@@ -353,6 +353,32 @@ async fn a_removed_page_is_its_members_alone_until_every_removal_is_reversed(poo
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_page_whose_removal_staff_take_back_is_public_again_and_every_owner_hears_why(
+    pool: PgPool,
+) {
+    let site = Site::start(pool).await;
+    let org = site.organisation().await;
+    site.verify_organisation(&org).await;
+    let (second, admin) = (site.member(&org, 3).await, site.member(&org, 2).await);
+    let case = site.organisation_case(&org).await;
+    site.decide(&case, removed()).await;
+    assert!(!site.organisation_shown(&org).await);
+    let path = format!("/moderation/cases/{case}/take-back");
+    let body = json!({"reasons": "The name is theirs."});
+    site.staff("POST", &path, Some(body)).await;
+    assert!(site.organisation_shown(&org).await);
+    site.run_outbox().await;
+    let about = json!({"kind": "decision_taken_back", "case_id": case});
+    for owner in [&site.owner, &second] {
+        assert!(site.told(owner).await.contains(&about));
+        let read = site.own(owner, "/moderation/statements").await;
+        let taken_back = &read["organisation_statements"][0]["taken_back"];
+        assert_eq!(taken_back["reasons"], "The name is theirs.");
+    }
+    assert_eq!(site.told(&admin).await, Vec::<Value>::new());
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_reporters_complaint_removes_the_page_and_tells_its_owner(pool: PgPool) {
     let site = Site::start(pool).await;
     let org = site.organisation().await;

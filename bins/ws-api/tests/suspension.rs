@@ -575,6 +575,24 @@ async fn a_suspension_ends_at_its_time_or_with_the_decision(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_decision_taken_back_leaves_the_suspension_of_another(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let until = site.setup.now().as_secs() + 7 * DAY;
+    let (_, first) = site.warned().await;
+    let (_, second) = site.reported("The third call for violence.").await;
+    for case_id in [&first, &second] {
+        site.remove(case_id, Some(until)).await;
+    }
+    for (case_id, follows) in [(&first, false), (&second, true)] {
+        let path = format!("/moderation/cases/{case_id}/take-back");
+        let reasons = json!({"reasons": "It is a poem."});
+        let (status, answer) = site.staff("POST", &path, Some(reasons)).await;
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+        assert_eq!(site.follows().await, follows);
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_moderator_ends_one_suspension_early_and_its_author_reads_why(pool: PgPool) {
     let site = Site::start(pool.clone()).await;
     let until = site.setup.now().as_secs() + 7 * DAY;
