@@ -445,6 +445,7 @@ export type PasskeyFault =
   | "not_fitting"
   | "not_done"
   | "other_account"
+  | "not_chosen"
   | "other_tab"
   | "list_changed"
   | "in_use"

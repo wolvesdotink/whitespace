@@ -512,7 +512,10 @@ describe("by a passkey", () => {
   ])("takes the 24 words %s, and the passkeys that stay", async (_, offered) => {
     const { api, changes } = account([], {}, passkeys);
     await open({ ...api, passkeys: { ...api.passkeys, offered } });
-    if (offered) await press("replace.useWords");
+    if (offered) {
+      await press("replace.useWords");
+      await press("replace.typeInstead");
+    }
     await typeOld();
     await tick("keep-passkey", 0);
     await press("replace.next");
@@ -522,6 +525,49 @@ describe("by a passkey", () => {
     expect(changes).toMatchObject([
       { from: "old", fresh: words("newer"), keep: [], keepPasskeys: [passkeys[0]] },
     ]);
+  });
+
+  it("makes new words with a passkey that goes, for whoever has no others", async () => {
+    const lost = passkey("lost");
+    const { api, changes, memory } = account([], {}, [lost]);
+    const use = jest.spyOn(api.passkeys, "use");
+    await open(api);
+    await press("replace.useWords");
+    expect(await outcome("replace.touchOld")).toBeOnTheScreen();
+    expect(screen.queryByTestId("phrase")).toBeNull();
+    await press("replace.next");
+    expect((await screen.findAllByTestId("keep-passkey"))[0]).not.toBeChecked();
+    await press("replace.next");
+    await typePhrase(en);
+    await press("replace.check");
+    await outcome("replace.touchBody");
+    // The sheet with the words is right already, and a closed question costs nothing.
+    memory.queue("usePasskey", refused({ kind: "passkey", why: "dismissed" }));
+    await fireEvent.press(make());
+    expect(await outcome("passkey.error.dismissed")).toBeOnTheScreen();
+    expect(changes).toEqual([]);
+    await fireEvent.press(make());
+    expect(await outcome("replace.replacedHelp")).toBeOnTheScreen();
+    expect(use).toHaveBeenLastCalledWith([lost]);
+    expect(changes).toMatchObject([
+      { from: { ok: true }, fresh: words("newer"), keepPasskeys: [] },
+    ]);
+  });
+
+  it("tells whoever has one passkey to create another, and then lets the first one go", async () => {
+    const { api, memory } = account([], {}, [passkey("lost")]);
+    await open(api);
+    await toChoice();
+    expect(screen.getByText(en["replace.single"])).toBeOnTheScreen();
+    expect(screen.getByRole("link", { name: en["passkeys.add"] })).toBeOnTheScreen();
+    // The page of the passkeys is in front, and reads its list once the new one is on it.
+    await act(() => storesFor(api).passkeys.load());
+    memory.world.passkeys = [passkey("lost"), passkey("another")];
+    await act(() => storesFor(api).passkeys.refresh());
+    await waitFor(() => expect(screen.getAllByTestId("keep-passkey")).toHaveLength(2));
+    expect(screen.queryByText(en["replace.single"])).toBeNull();
+    await tick("keep-passkey", 1);
+    expect(make()).toBeEnabled();
   });
 
   const only = { ...no, only_openers: true } as const;
@@ -556,13 +602,20 @@ describe("by a passkey", () => {
     [
       "passkeys that changed meanwhile",
       () => ({ ...no, step: "list_mismatch" }),
-      ["replace.nothingChangedPasskey", "replace.listChanged"],
+      ["replace.nothingChanged", "replace.listChanged"],
       "replace.chooseAgain",
       async () => {
         for (const box of await screen.findAllByTestId("keep-passkey")) {
           expect(box).not.toBeChecked();
         }
       },
+    ],
+    [
+      "another passkey than at the first try",
+      () => ({ ...no, step: "not_chosen" }),
+      ["passkey.error.not_chosen"],
+      "replace.withPasskey",
+      () => outcome("replace.replacedPasskey"),
     ],
     [
       "a passkey that opens nothing",
@@ -586,13 +639,20 @@ describe("by a passkey", () => {
     },
   );
 
+  it("speaks of no sheet with words when another window makes the key", async () => {
+    const { api } = account([], { replace: async () => ({ kind: "other_window" }) }, passkeys);
+    await open(api);
+    await byPasskey();
+    expect(await outcome("replace.otherWindowPasskeyHelp")).toBeOnTheScreen();
+  });
+
   it("says that older backups may be lost, and goes on only if the person says so", async () => {
     const closed = { ...no, step: "earlier_backups_closed" } as const;
     const { api, changes } = account([closed], {}, passkeys);
     await open(api);
     await byPasskey();
     expect(await outcome("replace.backupsLost")).toBeOnTheScreen();
-    expect(screen.getByText(en["replace.nothingChangedPasskey"])).toBeOnTheScreen();
+    expect(screen.getByText(en["replace.nothingChanged"])).toBeOnTheScreen();
     await press("replace.loseBackups");
     await outcome("replace.replacedPasskey");
     expect(changes.map(({ loseBackups }) => loseBackups)).toEqual([false, true]);

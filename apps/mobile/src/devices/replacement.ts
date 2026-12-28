@@ -141,6 +141,8 @@ function meaningOf(
     case "closed":
     case "other_account":
       return { kind: "problem", problem: problemOfOwnKey(result) };
+    case "not_chosen":
+      return { kind: "problem", problem: { kind: "passkey", why: "not_chosen" } };
     case "opener_ends":
     case "not_signed_in":
       return { kind: "problem", problem: { kind: "unexpected" } };
@@ -226,8 +228,10 @@ export class ReplacementStore {
     const { resume, check } = this.#api.replacement;
     const stored = await resume();
     // Only a change to the same new words takes the place of one that waits.
-    if (stored !== null) return waited || !isSettled(stored) ? stored : { kind: "other_window" };
-    if (fresh === null) return { kind: "other_window" };
+    const byPasskey = fresh === null && ({ byPasskey: true } as const);
+    const other: Settled = { kind: "other_window", ...byPasskey };
+    if (stored !== null) return waited || !isSettled(stored) ? stored : other;
+    if (fresh === null) return other;
     const wrong = await check(fresh);
     if (wrong === null) return replaced(null);
     if (wrong.kind !== "sign_in") return { kind: "problem", problem: wrong };

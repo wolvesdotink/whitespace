@@ -56,6 +56,7 @@ const REPLACING = {
  */
 export function KeepPhrase({
   replaces = false,
+  finish,
   read,
   storageKept,
   onKept,
@@ -63,6 +64,8 @@ export function KeepPhrase({
   askLater,
 }: {
   replaces?: boolean;
+  /** What the last button says, where the words do not count yet after it. */
+  finish?: MessageId;
   read: () => Promise<Outcome<readonly string[]>>;
   /** Whether the browser agreed to keep the site's data, `null` while it has not said. Left out where the screen does not know. */
   storageKept?: boolean | null;
@@ -158,7 +161,7 @@ export function KeepPhrase({
             <PillButton label={say("recovery.again")} onPress={() => go(false)} disabled={busy} />
             <PillButton
               variant="primary"
-              label={say(busy && replaces ? "replace.sending" : text.finish)}
+              label={say(busy && replaces ? "replace.sending" : (finish ?? text.finish))}
               onPress={() => void check()}
               disabled={busy || typed.trim() === ""}
             />

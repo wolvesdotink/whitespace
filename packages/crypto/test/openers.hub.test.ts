@@ -401,6 +401,22 @@ describe("a new root key", () => {
     expect(await signsIn(passkeys)).toBe("closed");
   });
 
+  test("is not signed again by a passkey that the change which waits did not keep", async () => {
+    const { store, passkeys, lost: other, first, second } = await withTwo();
+    const cut: FetchFunction = (url, init) =>
+      url.endsWith("/root-key-changes") ? lost() : fetch(url, init);
+    const options = { newPhrase: null, keep: [], keepOpeners: [first] };
+    const from = await used(passkeys);
+    const waits = await replaceRootKey(crypto, { ...settings(store, cut), ...options, from });
+    expect(waits).toMatchObject({ step: "waiting" });
+    // It opens the account all the same, so it is not `closed`.
+    const again = { ...options, keepOpeners: [first, second], from: await used(other) };
+    expect(await replaceRootKey(crypto, { ...settings(store), ...again })).toEqual({
+      ok: false,
+      step: "not_chosen",
+    });
+  });
+
   test("can have new words and take the passkeys along", async () => {
     const { store, passkeys, lost: ended, first, words } = await withTwo();
     const newPhrase = crypto.generateRootKey().phrase();
@@ -409,6 +425,13 @@ describe("a new root key", () => {
     expect(await signsIn(newPhrase)).toBe("signed in");
     expect(await signsIn(passkeys)).toBe("signed in");
     expect(await signsIn(ended)).toBe("closed");
+
+    // Whoever has no words opens the old key with a passkey, also with one that goes.
+    const last = crypto.generateRootKey().phrase();
+    const alone = { newPhrase: last, from: await used(passkeys), keepOpeners: [] };
+    expect(await replaceRootKey(crypto, { ...options, ...alone })).toMatchObject({ ok: true });
+    expect(await signsIn(last)).toBe("signed in");
+    expect(await signsIn(passkeys)).toBe("closed");
   });
 });
 

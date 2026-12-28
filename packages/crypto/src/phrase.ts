@@ -151,6 +151,8 @@ export type ReplaceRootKeyResult =
   | Exclude<NotOwn, { readonly step: "read" | "unverified" | "not_signed_in" }>
   /** The passkey is not one of those that stay, so nothing shows that one of them opens the account. */
   | { readonly ok: false; readonly step: "opener_ends" }
+  /** The change that waits is not sealed to this passkey, which another one it named still opens. */
+  | { readonly ok: false; readonly step: "not_chosen" }
   /** The text is no recovery phrase. */
   | {
       readonly ok: false;
@@ -655,7 +657,7 @@ async function bothKeys(
     own.replacement === null
       ? crypto.generateRootKey()
       : sealedIn(own.replacement.openers, own.session.account, opener);
-  if (fresh === null) return { ok: false, step: "closed" };
+  if (fresh === null) return { ok: false, step: "not_chosen" };
   keys.push(fresh);
   return [old, fresh];
 }
