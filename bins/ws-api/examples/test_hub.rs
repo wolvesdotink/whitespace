@@ -31,8 +31,9 @@
 //! have stored beside those costs: a JSON object with the rows of
 //! `costs.month_payments` in `months` and those of `costs.rates` in `rates`.
 //! `WS_TEST_HUB_PROVES_WEBSITES=yes` counts each website an owner names as
-//! proven at once, since the hub fetches the code only from public
-//! addresses, where a test has no website. Without it no website is proven.
+//! proven for 14 days, and as showing the code of every new root key, since
+//! the hub fetches codes only from public addresses, where a test has no
+//! website. Without it no website is proven.
 //! `WS_TEST_HUB_REVIEWER` hands the hub's state a stand-in
 //! `CommentReviewer` and runs the comments module's review task in this
 //! process, as `ws-worker` runs it beside `ws-api`, so a test can see what
@@ -141,6 +142,8 @@ use ws_api::config::{HostedConfig, STORAGE_PATH};
 use ws_api::config::{Limits, RateLimits};
 use ws_crypto::{SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_directory::{CertificateFile, DirectoryKey, ProviderSetting};
+use ws_fetch::{Answer, CheckedAddress, Egress, FetchError};
+use ws_organisations::{CodePlace, Organisations, ReadFuture, RecordFuture, WebsiteReader};
 use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState};
 use ws_protocol::identity::Audience;
 use ws_protocol::{ProviderId, UnixTime};
@@ -405,7 +408,12 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         .max_connections(8)
         .connect(&url)
         .await?;
-    let registry = ws_app::registry()?;
+    let organisations = if proves_websites() {
+        Organisations::with_reader(EveryCode)
+    } else {
+        Organisations::new()
+    };
+    let registry = ws_app::registry_with(ws_costs::Costs::new(), organisations)?;
     registry.migrate(&pool).await?;
     take_in_costs(&pool).await?;
     prove_websites(&pool).await?;
@@ -773,17 +781,44 @@ async fn take_in_costs(pool: &sqlx::PgPool) -> Result<(), Error> {
     Ok(())
 }
 
+fn proves_websites() -> bool {
+    std::env::var("WS_TEST_HUB_PROVES_WEBSITES").as_deref() == Ok("yes")
+}
+
+/// Every website shows the code of every root key in its DNS, and answers
+/// nothing else.
+struct EveryCode;
+
+impl WebsiteReader for EveryCode {
+    fn read<'a>(&'a self, _: &'a CheckedAddress, _: CodePlace, _: &'a Egress) -> ReadFuture<'a> {
+        Box::pin(async { Err::<Answer, _>(FetchError::Unavailable) })
+    }
+
+    fn has_record<'a>(
+        &'a self,
+        _: &'a CheckedAddress,
+        place: CodePlace,
+        _: &'a str,
+        _: &'a Egress,
+    ) -> RecordFuture<'a> {
+        Box::pin(async move { Ok(place.record == "_whitespace-root-key") })
+    }
+}
+
 /// Makes the database prove each website an owner names, if
-/// `WS_TEST_HUB_PROVES_WEBSITES` is `yes`: at the commit, since the hub ends
-/// the proof of the former website after it stores the new one.
+/// [`proves_websites`], as one that the hub has known for 14 days: at the
+/// commit, since the hub ends the proof of the former website after it stores
+/// the new one.
 async fn prove_websites(pool: &sqlx::PgPool) -> Result<(), Error> {
-    if std::env::var("WS_TEST_HUB_PROVES_WEBSITES").as_deref() != Ok("yes") {
+    if !proves_websites() {
         return Ok(());
     }
     sqlx::raw_sql(
         "CREATE FUNCTION organisations.test_prove() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
              INSERT INTO organisations.verified_websites (website, organisation)
              VALUES (NEW.website, NEW.id);
+             INSERT INTO organisations.proven_websites (organisation, website, proven_at)
+             VALUES (NEW.id, NEW.website, now() - interval '14 days') ON CONFLICT DO NOTHING;
              RETURN NULL;
          END $$;
          CREATE CONSTRAINT TRIGGER test_prove AFTER UPDATE OF website

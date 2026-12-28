@@ -35,6 +35,7 @@ import type {
   MediaStoryResumable,
   MemoryPendingStore,
   Messages,
+  OrganisationKeys,
   PartOfTerms,
   PendingPost,
   PostBlock,
@@ -895,8 +896,12 @@ export interface AccountApi extends BlocksApi {
   readDeleted(account: string): Promise<Outcome<boolean>>;
   /** Whether this account follows `account`. */
   readFollow(account: string): Promise<Outcome<boolean>>;
-  /** Follows `account`, or stops following it. Doing it twice changes nothing. */
-  setFollow(account: string, on: boolean): Promise<Outcome<null>>;
+  /**
+   * Follows `account`, or stops following it. Doing it twice changes nothing.
+   * `page` is the kind of page the person did it on, unless that of a person:
+   * the device keeps the root key of an organisation.
+   */
+  setFollow(account: string, on: boolean, page?: PageKind): Promise<Outcome<null>>;
   /** The blocks of `organisation`, of which this account is an admin or owner. */
   blocksOf(organisation: string): BlocksApi;
   /** One page of one of the account's own lists. */
@@ -2764,7 +2769,7 @@ export class SessionController {
     const ownPins = async (): Promise<ViewerState | null> => {
       if (!live()) return null;
       if (this.#othersPins !== undefined) return this.#othersPins;
-      return this.#newOthersPins(env, crypto, account, live, stored).catch(() => null);
+      return this.#newOthersPins(env, crypto, hub, account, live, stored).catch(() => null);
     };
     const withRootKey: AccountApi["withRootKey"] = async (phrase, use) => {
       let rootKey: RootKey | null = null;
@@ -2789,7 +2794,17 @@ export class SessionController {
       list: string | null,
     ): Promise<Outcome<PostsPage>> => {
       const of = { own: account, list };
-      const read = await this.#verifyOthers(env, crypto, hub, page, of, live, stored, mediaOf);
+      const read = await this.#verifyOthers(
+        env,
+        crypto,
+        hub,
+        page,
+        of,
+        live,
+        stored,
+        mediaOf,
+        voices.lookAgain,
+      );
       if (!read.ok) return read;
       return {
         ok: true,
@@ -3017,20 +3032,37 @@ export class SessionController {
         return { kind: "refused", problem: { kind: "unexpected" }, resumable };
       }
     };
-    const organisationKeys = async () => {
-      const session = this.#session;
-      if (!live() || session === undefined || !(await stored())) return null;
-      const store = this.#whileSignedIn(env.store, async () => live() && (await stored()));
-      const viewer = async () =>
-        this.#pinning(env, crypto, account, await env.core.loadRootPublicKey(crypto, env.store));
-      const clock = this.#clock(env);
-      const clientOf = (by: Session) => (by === session ? hub : this.#signing(env, by));
-      return new env.core.OrganisationKeys({ crypto, store, clientOf, session, viewer, clock });
-    };
+    const organisationKeys = () => this.#organisationKeys(env, crypto, hub, account, live, stored);
+    const pins = () => (live() ? this.#othersPins : undefined);
     /** The voice of an organisation, for one post or story. */
     const voice = async (organisation: string) =>
-      (await organisationKeys())?.voice(organisation) ?? null;
-    const organisations = organisationsApi(hub);
+      (await organisationKeys())?.voice(organisation, pins) ?? null;
+    const pages = organisationsApi(hub);
+    const voices = voiceApi(organisationKeys, pages, hub, pins);
+    // Whoever left an organisation keeps neither its root key nor its voice.
+    const forgetting =
+      (leave: (id: string) => Promise<Outcome<null>>) =>
+      async (id: string): Promise<Outcome<null>> => {
+        const left = await leave(id);
+        if (left.ok) await voices.forget(id, "member");
+        return left;
+      };
+    const organisations: OrganisationsApi = {
+      ...pages,
+      leave: forgetting(pages.leave),
+      delete: async (id) => {
+        const ended = await forgetting(pages.delete)(id);
+        // A follow of it ended with it.
+        if (ended.ok) await voices.forget(id, "follow");
+        return ended;
+      },
+      readPublicPage: async (id) => {
+        const page = await pages.readPublicPage(id);
+        // So that a replaced root key is asked about soon, and not at the next voice key.
+        if (page.ok && VOICES_OFFERED) void voices.lookAgain([id]);
+        return page;
+      },
+    };
     /**
      * What names the organisations with the ids `paid`, each read once. Without
      * the name of one the label says enough. A visitor reads no organisations.
@@ -3090,7 +3122,7 @@ export class SessionController {
     };
     const api: AccountApi = {
       organisations,
-      voice: voiceApi(organisationKeys, organisations),
+      voice: voices,
       projects: projectsApi(hub),
       projectsOf: (organisation) => projectsOf(hub, organisation),
       collaborations: collaborationsApi(hub, {
@@ -3612,15 +3644,19 @@ export class SessionController {
           ? { ok: true, value: following }
           : { ok: false, problem: { kind: "unexpected" } };
       },
-      setFollow: async (other, on) => {
+      setFollow: async (other, on, page) => {
         if (!isAccountId(other)) return { ok: false, problem: { kind: "unexpected" } };
         const options = { path: { account: other } };
         const answer = on
           ? await hub.put("/social/following/{account}", options)
           : await hub.delete("/social/following/{account}", options);
-        return answer.ok
-          ? { ok: true, value: null }
-          : { ok: false, problem: problemOf(answer.error, "signed") };
+        if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
+        if (VOICES_OFFERED) {
+          if (!on) await voices.forget(other, "follow");
+          // The person saw whose page they followed, and the hub says no kind here.
+          else if (page === "organisation") await voices.keepFollow(other);
+        }
+        return { ok: true, value: null };
       },
       ...blocksApi(hub),
       blocksOf: (organisation) => blocksApi(hub, organisation),
@@ -3691,6 +3727,7 @@ export class SessionController {
           gateOf,
           relayOf,
           payersOf,
+          voices.lookAgain,
         ),
       readProjectStories: (project, member, signal) =>
         this.#readStories(
@@ -3704,6 +3741,7 @@ export class SessionController {
           gateOf,
           relayOf,
           payersOf,
+          voices.lookAgain,
         ),
       readStoryRow: async () => {
         const answer = await env.core.readFollowedStories({ client: hub });
@@ -4682,7 +4720,7 @@ export class SessionController {
     if (!live()) return unexpected;
     try {
       const viewer =
-        this.#othersPins ?? (await this.#newOthersPins(env, crypto, account, live, stored));
+        this.#othersPins ?? (await this.#newOthersPins(env, crypto, hub, account, live, stored));
       if (viewer === null) return unexpected;
       const answer = await hub.get("/collaborations/requests/{id}/drafts/{draft}", {
         path: { id: request, draft },
@@ -4786,7 +4824,7 @@ export class SessionController {
     if (!live()) return unexpected;
     try {
       const viewer =
-        this.#othersPins ?? (await this.#newOthersPins(env, crypto, account, live, stored));
+        this.#othersPins ?? (await this.#newOthersPins(env, crypto, hub, account, live, stored));
       if (viewer === null) return unexpected;
       const reading = { client: hub, crypto, viewer, account, request };
       const answer = await env.core.readTermsOf({
@@ -4818,7 +4856,7 @@ export class SessionController {
     if (!live()) return unexpected;
     try {
       const viewer =
-        this.#othersPins ?? (await this.#newOthersPins(env, crypto, account, live, stored));
+        this.#othersPins ?? (await this.#newOthersPins(env, crypto, hub, account, live, stored));
       if (viewer === null) return unexpected;
       const options = {
         client: hub,
@@ -4900,18 +4938,26 @@ export class SessionController {
     gateOf: (gate: ImageGate) => ProviderGate,
     relayOf: RelayOf,
     payersOf: PayersOf,
+    lookAgain: VoiceApi["lookAgain"],
   ): Promise<Outcome<AccountStories>> {
     const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
     if (!live() || !isAccountId(story)) return unexpected;
     try {
       const viewer =
-        this.#othersPins ?? (await this.#newOthersPins(env, crypto, account, live, stored));
+        this.#othersPins ?? (await this.#newOthersPins(env, crypto, hub, account, live, stored));
       if (viewer === null) return unexpected;
-      const reading = { client: hub, viewer, signal };
+      const refused = new Set<string>();
+      const reading = {
+        client: hub,
+        viewer,
+        signal,
+        refused: (author: string) => void refused.add(author),
+      };
       const list = await (member === undefined
         ? env.core.readAccountStories({ ...reading, account: story })
         : env.core.readProjectStories({ ...reading, project: story, member }));
       if (!list.ok) return { ok: false, problem: problemOf(list.error) };
+      if (VOICES_OFFERED && refused.size > 0) await lookAgain(refused);
       const payers = await payersOf(list.stories.map(({ paidBy }) => paidBy));
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const addresses = lookupOf(viewer);
@@ -4979,6 +5025,27 @@ export class SessionController {
     }
   }
 
+  /** The keys of organisations on this device, or `null` once the session is over. */
+  async #organisationKeys(
+    env: Available,
+    crypto: WhitespaceCrypto,
+    hub: ApiClient,
+    account: string,
+    live: () => boolean,
+    stored: () => Promise<boolean>,
+  ): Promise<OrganisationKeys | null> {
+    const session = this.#session;
+    if (!live() || session === undefined || !(await stored())) return null;
+    const store = this.#whileSignedIn(env.store, async () => live() && (await stored()));
+    const viewer = async () =>
+      this.#pinning(env, crypto, account, await env.core.loadRootPublicKey(crypto, env.store));
+    const clock = this.#clock(env);
+    const clientOf = (by: Session) => (by === session ? hub : this.#signing(env, by));
+    const { hubRootKey } = env.hub;
+    const options = { crypto, store, clientOf, session, hubRootKey, viewer, clock };
+    return new env.core.OrganisationKeys(options);
+  }
+
   /** A viewer state in memory that has pinned the own `rootKey`, if there is one. */
   #pinning(
     env: Available,
@@ -5000,7 +5067,9 @@ export class SessionController {
    * The viewer state of other accounts, made on the first read of posts,
    * comments or stories. It pins the own root key first hand, from this device's store,
    * before any read uses it, so a post or comment that claims the own
-   * account never takes its key from the hub, whatever was read first.
+   * account never takes its key from the hub, whatever was read first. So it
+   * does with the root keys that this device kept of the organisations which
+   * the person follows or belongs to.
    * `null` once the session ended, or the store holds no record or another
    * account's, whose root key is not this account's. A visitor's state holds no
    * own key.
@@ -5008,16 +5077,28 @@ export class SessionController {
   async #newOthersPins(
     env: Available,
     crypto: WhitespaceCrypto,
+    hub: ApiClient,
     account: string,
     live: () => boolean,
     stored: () => Promise<boolean>,
   ): Promise<ViewerState | null> {
     const rootKey = await env.core.loadRootPublicKey(crypto, env.store);
-    // Asked after the key was read: another tab can replace the record at any time.
+    const keys = VOICES_OFFERED
+      ? await this.#organisationKeys(env, crypto, hub, account, live, stored)
+      : null;
+    const kept = (await keys?.rootKeys()) ?? [];
+    // Asked after the keys were read: another tab can replace the record at any time.
     if (!(await stored()) || !live()) return null;
     // Only a visitor, whose account id is empty, has no root key of their own to pin.
     if (rootKey === null && account !== "") return null;
     const made = this.#pinning(env, crypto, account, rootKey);
+    for (const [id, key] of kept) {
+      try {
+        made.pinOwnRootKey(env.core.fromHex(id), key);
+      } catch {
+        // One that is no root key must not stop what everybody else wrote.
+      }
+    }
     // Two first reads at once keep the state of the one that ended first.
     this.#othersPins ??= made;
     if (this.#othersPins !== made) made.dispose();
@@ -5030,7 +5111,9 @@ export class SessionController {
    * first use, and keeps the pin until the page closes. The stored viewer
    * state pins only this account's own key: storing a pin for every author
    * the person saw would keep a list of the accounts they looked at on the
-   * device (principle 3 of the plan).
+   * device (principle 3 of the plan). Of the organisations that the person
+   * follows or belongs to, `OrganisationKeys` keeps the root key. Once a post
+   * of one shows that it has another now, the device asks which.
    *
    * The own account's root key never comes from the hub: the state pins it
    * first hand when it is made, so a post that claims the own account
@@ -5051,12 +5134,13 @@ export class SessionController {
     live: () => boolean,
     stored: () => Promise<boolean>,
     mediaOf: (viewer: ViewerState) => PostMedia,
+    lookAgain: VoiceApi["lookAgain"],
   ): Promise<Outcome<PostsPage>> {
     const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
     if (!live()) return unexpected;
     try {
       const viewer =
-        this.#othersPins ?? (await this.#newOthersPins(env, crypto, own, live, stored));
+        this.#othersPins ?? (await this.#newOthersPins(env, crypto, hub, own, live, stored));
       if (viewer === null) return unexpected;
       addCertificates(env.core, viewer, page);
       const authors = new Set<string>();
@@ -5072,9 +5156,17 @@ export class SessionController {
       authors.delete(own);
       await env.core.pinAccounts(hub, viewer, authors, undefined);
       if (!live() || this.#othersPins !== viewer) return unexpected;
+      const refused = new Set<string>();
       const posts = await env.core.checkWithPins(hub, viewer, undefined, (failed) =>
-        verifyPage(env.core, viewer, mediaOf(viewer), list, page, failed),
+        verifyPage(env.core, viewer, mediaOf(viewer), list, page, (author, error) => {
+          refused.add(author);
+          failed(author, error);
+        }),
       );
+      if (VOICES_OFFERED && refused.size > 0) {
+        // The next page asks again, and this one shows without the answer.
+        await lookAgain(refused);
+      }
       if (!live() || this.#othersPins !== viewer) return unexpected;
       return { ok: true, value: { posts, nextCursor: page.next_cursor ?? null } };
     } catch {

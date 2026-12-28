@@ -34,6 +34,23 @@ export function readableStandings(standings: readonly string[]): Uint8Array[] {
   });
 }
 
+/** The hub's answer to `GET /directory/accounts/{account}/root-key`. */
+export interface ServedRootKey {
+  readonly statement: string;
+  readonly changes?: readonly string[];
+}
+
+function decoded({ statement, changes }: ServedRootKey) {
+  const decode = (text: string) => {
+    try {
+      return fromBase64(text);
+    } catch {
+      throw new CryptoError("malformed");
+    }
+  };
+  return { statement: decode(statement), changes: (changes ?? []).map(decode) };
+}
+
 /**
  * Pins the root key of `account` in `viewer` from the hub's answer to
  * `GET /directory/accounts/{account}/root-key`: the statement and the root
@@ -49,22 +66,69 @@ export function readableStandings(standings: readonly string[]): Uint8Array[] {
 export function pinServedRootKey(
   viewer: ViewerState,
   account: Uint8Array,
-  answer: { readonly statement: string; readonly changes?: readonly string[] },
+  answer: ServedRootKey,
 ): UnixSeconds {
-  const decode = (text: string) => {
-    try {
-      return fromBase64(text);
-    } catch {
-      throw new CryptoError("malformed");
-    }
-  };
-  const changes = (answer.changes ?? []).map(decode);
+  const { statement, changes } = decoded(answer);
   try {
-    return viewer.pinRootKey(account, decode(answer.statement), changes);
+    return viewer.pinRootKey(account, statement, changes);
   } catch (error: unknown) {
     const replaced = error instanceof CryptoError && error.code === "root_key_replaced";
     throw replaced ? new CryptoError("root_key_changed") : error;
   }
+}
+
+/** A root key that took the place of a lost one, and what the replacement says about when. */
+export interface Replacement {
+  readonly rootKey: Uint8Array;
+  /** Whoever made the replacement chose it. */
+  readonly replacedAt: UnixSeconds;
+}
+
+/**
+ * Pins the root key of an organisation in `viewer`, which has none of it, from
+ * the hub's answer (directory protocol section 8.7). `kept` is the root key
+ * that this device kept of it, or `null` at first contact, where it can only
+ * believe the hub. Returns a replacement for which somebody has to be asked, or
+ * `null`. `agreed` says whether they said yes to that root key already.
+ * `viewer` has to be one that nothing else reads with: it pins a replacement
+ * before anybody agreed, to verify it and to read its time.
+ */
+export function pinOrganisation(
+  viewer: ViewerState,
+  organisation: Uint8Array,
+  answer: ServedRootKey,
+  kept: Uint8Array | null,
+  agreed: (rootKey: Uint8Array) => boolean,
+): Replacement | null {
+  // Such as the own account, if the hub calls it an organisation.
+  if (viewer.pinnedRootKey(organisation) !== null) throw new CryptoError("invalid_input");
+  const { statement, changes } = decoded(answer);
+  if (kept !== null) viewer.pinOwnRootKey(organisation, kept);
+  try {
+    viewer.pinRootKey(organisation, statement, changes);
+    return null;
+  } catch (error: unknown) {
+    if (!(error instanceof CryptoError && error.code === "root_key_replaced")) throw error;
+  }
+  const rootKey = viewer.statedRootKey(organisation, statement);
+  viewer.pinReplacedRootKey(organisation, statement, changes, rootKey);
+  const replacedAt = viewer.lostKeyReplacedAt(organisation);
+  if (replacedAt === null) throw new CryptoError("unexpected");
+  return kept === null || agreed(rootKey) ? null : { rootKey, replacedAt };
+}
+
+/**
+ * Pins the root key `agreed` of an organisation in `viewer`, which can have an
+ * older one and the certificate of the hub key that signed `answer`.
+ */
+export function pinAgreed(
+  viewer: ViewerState,
+  organisation: Uint8Array,
+  answer: ServedRootKey,
+  agreed: Uint8Array,
+): void {
+  const { statement, changes } = decoded(answer);
+  viewer.pinReplacedRootKey(organisation, statement, changes, agreed);
 }
 
 /**

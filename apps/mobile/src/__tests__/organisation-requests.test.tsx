@@ -17,7 +17,7 @@ import { OrganisationScreen } from "../organisations/OrganisationScreen";
 import { PublicPageScreen } from "../organisations/PublicPageScreen";
 import type { AccountApi } from "../session/controller";
 import { inSentence } from "../testing/fixtures";
-import { memoryApi, OWN, profileOf, type World } from "../testing/memoryApi";
+import { memoryApi, NOT_ASKED, OWN, profileOf, type World } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 import type { VoiceApi } from "../voice/api";
 
@@ -63,7 +63,7 @@ function hub(role: Role = "admin", world: Partial<World> = {}, pageSize = 20) {
     { pageSize },
   );
   // The organisation has an account of its own, and this device can post as it.
-  const exists = { damaged: [], unfinished: false, replacing: false, exists: true };
+  const exists = { ...NOT_ASKED, damaged: [], exists: true };
   const voice: VoiceApi = {
     ...memory.api.voice,
     read: async () => ({ ok: true, value: { ...exists, held: ["voice"] } }),

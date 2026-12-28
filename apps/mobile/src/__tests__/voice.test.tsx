@@ -21,7 +21,7 @@ import type { Role } from "../organisations/api";
 import { OrganisationScreen } from "../organisations/OrganisationScreen";
 import type { AccountApi, HeldEntry, Notification, SessionState } from "../session/controller";
 import { inSentence } from "../testing/fixtures";
-import { deferred, memoryApi, OWN, profileOf } from "../testing/memoryApi";
+import { deferred, memoryApi, NOT_ASKED, OWN, profileOf } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 import type { Voice, VoiceApi } from "../voice/api";
 import { VoiceDevicesScreen } from "../voice/VoiceDevicesScreen";
@@ -75,9 +75,8 @@ const mira = (more: Partial<KeyMember>): KeyMember => ({
 });
 const holding = (held: readonly KeyKind[], more: Partial<Voice> = {}): Voice => ({
   held,
+  ...NOT_ASKED,
   damaged: [],
-  unfinished: false,
-  replacing: false,
   exists: true,
   ...more,
 });

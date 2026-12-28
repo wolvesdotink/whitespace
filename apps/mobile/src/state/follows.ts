@@ -2,7 +2,7 @@
 // read it and ask it to change; nothing else calls the hub for it.
 
 import type { AccountApi } from "../session/controller";
-import type { Problem } from "../session/problems";
+import type { PageKind, Problem } from "../session/problems";
 
 export type FollowState =
   | { readonly kind: "loading" }
@@ -103,14 +103,15 @@ export class FollowStore {
 
   /**
    * Follows `account`, or stops following it, and resolves whether the hub
-   * took it. Ignored while a change runs.
+   * took it. Ignored while a change runs. `page` is the kind of page it was
+   * done on, or missing for a person's.
    */
-  async change(account: string, on: boolean): Promise<boolean> {
+  async change(account: string, on: boolean, page?: PageKind): Promise<boolean> {
     const epoch = this.#epoch(account);
     const current = this.get(account);
     if (current.kind !== "ready" || current.busy) return false;
     this.#set(account, { ...current, busy: true, problem: null });
-    const answer = await this.#api.setFollow(account, on);
+    const answer = await this.#api.setFollow(account, on, page);
     if (this.#epoch(account) !== epoch) return false;
     if (answer.ok) {
       this.#set(account, { kind: "ready", on, busy: false, problem: null });

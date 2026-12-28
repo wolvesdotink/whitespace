@@ -5,6 +5,7 @@ import { View } from "react-native";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { isolate } from "../i18n/isolate";
 import type { AccountApi } from "../session/controller";
+import type { PageKind } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 import type { BlockStore } from "../state/blocks";
 import type { FollowStore } from "../state/follows";
@@ -59,10 +60,13 @@ export function FollowControl({
   api,
   account,
   name,
+  page,
 }: {
   api: AccountApi;
   account: string;
   name: string;
+  /** What `account` is, unless a person. */
+  page?: PageKind | undefined;
 }) {
   const intl = useIntl();
   const { followStore: store, announcer } = storesFor(api);
@@ -81,7 +85,7 @@ export function FollowControl({
     case "ready": {
       const { on, busy } = state;
       const change = async () => {
-        if (!(await store.change(account, !on))) return;
+        if (!(await store.change(account, !on, page))) return;
         announcer.say(on ? "follow.youUnfollowed" : "follow.youFollow", { name: isolate(name) });
       };
       return (

@@ -165,11 +165,13 @@ export {
 export {
   compareCode,
   type HeldKeys,
+  type KeepsFor,
   type KeyDevice,
   type KeyKind,
   type KeyMember,
   OrganisationKeys,
   type OrganisationKeysOptions,
+  type ViewerInUse,
 } from "./organisationKeys.ts";
 export {
   type BlockDeviceOptions,

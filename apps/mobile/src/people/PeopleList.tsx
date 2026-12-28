@@ -180,6 +180,7 @@ export function PeopleList({ api, ...source }: { api: AccountApi } & PeopleSourc
                 <FollowControl
                   api={api}
                   account={person.id}
+                  page={person.page?.kind}
                   name={
                     person.page
                       ? intl.formatMessage({ id: `people.${person.page.kind}` })
