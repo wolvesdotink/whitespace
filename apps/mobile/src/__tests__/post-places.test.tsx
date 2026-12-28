@@ -346,6 +346,17 @@ describe("a new post", () => {
     expect(storesFor(world.memory.api).draft.getSnapshot().pages.project).toBeNull();
   });
 
+  it("for a project that a paid part takes public says that this comes without another notice", async () => {
+    const world = hub();
+    Object.assign(world.shift, { publicAt: null, publicWithPart: true });
+    await compose(world);
+    await press(en["places.changeProject"]);
+    await press("Night Shift");
+    const said = await meaning("project");
+    expect(said).toHaveTextContent(/Only the members.*first paid part.*without another notice/);
+    expect(said).not.toHaveTextContent(/7 days before/);
+  });
+
   it("does not go out for everyone after the read of a picked project failed, until that is read or none is chosen", async () => {
     const world = hub();
     await compose(world);

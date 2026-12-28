@@ -239,6 +239,7 @@ pub enum About {
     },
     /// A project of which the caller is a member is public, or goes public
     /// unless its owner calls it off, with the names and roles of all members.
+    /// Once a paid part of it is live, the owner cannot.
     ProjectAnnounced {
         /// The project's id, 32 lowercase hex digits.
         project: String,
@@ -246,6 +247,18 @@ pub enum About {
         /// the Unix epoch. Absent in the account export.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         public_at: Option<i64>,
+    },
+    /// The two sides of the collaboration that made a project agreed on a price
+    /// since the caller became a member. So its first paid part takes it public,
+    /// with the names and roles of all members and the posts in it. Until
+    /// `part_from` the caller can take theirs out or leave.
+    ProjectPartExpected {
+        /// The project's id, 32 lowercase hex digits.
+        project: String,
+        /// The day before which it does not go public by that, in seconds since
+        /// the Unix epoch. Absent in the account export.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part_from: Option<i64>,
     },
     /// Somebody supported the caller. The payment is the one with this id at
     /// `GET /payments/received`.
@@ -540,6 +553,12 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
                 .find(|(id, _)| *id == project)
                 .map(|(_, at)| *at),
         },
+        Subject::ProjectPartExpected(project) => About::ProjectPartExpected {
+            project: hex(&project),
+            part_from: (known.part_from.iter())
+                .find(|(id, _)| *id == project)
+                .map(|(_, at)| *at),
+        },
         Subject::SupportReceived(payment) => About::SupportReceived {
             payment: hex(&payment),
         },
@@ -665,7 +684,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
 /// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
-/// `project_owned`, `project_announced`, `key_shared`,
+/// `project_owned`, `project_announced`, `project_part_expected`, `key_shared`,
 /// `collaboration_requested`, `collaboration_accepted`, `terms_written`,
 /// `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
 /// `draft_answer_due`, `part_paid`, `part_returned`, `support_received`, `support_given_back`,

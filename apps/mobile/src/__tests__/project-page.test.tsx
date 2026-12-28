@@ -192,3 +192,17 @@ it("takes the hub's word for who may read it, not the caller's role", async () =
     value: { name: "Night Shift", description: "", links, picture, archived: true, manages: true },
   });
 });
+
+it("takes the hub's word that a paid part takes a project public, on its page and in an invitation", async () => {
+  const at = { id: ID, name: "Night Shift", public_with_part: true };
+  const day = { part_from: 5, public_is_final: true };
+  const page = { ...at, ...day, description: "", created_at: 1, is_private: true, role: "admin" };
+  expect(await projectsApi(answering(page)).read(ID)).toMatchObject({
+    value: { publicWithPart: true, partFrom: 5, publicIsFinal: true },
+  });
+  const invitation = { ...at, project: ID, account: OWN, role: "contributor", kind: "person" };
+  const sent = { invitations: [{ ...invitation, invited_at: 1 }], next_cursor: null };
+  expect(await projectsApi(answering(sent)).readReceivedInvitations(null)).toMatchObject({
+    value: { items: [{ publicWithPart: true }] },
+  });
+});

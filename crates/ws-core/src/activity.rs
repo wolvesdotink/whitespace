@@ -162,10 +162,10 @@ impl Event for ProjectPlaceOffered {
 }
 
 /// `projects.announced`: everyone may read `project` from a time that its
-/// owner set, unless they call it off before, and `account` is a member who
-/// will be named there. The projects module publishes one for each member, the
-/// owner too, in the transaction that announces it, and one for who joins
-/// later.
+/// owner set, unless they call it off before, or that its first paid part set as
+/// it went live, and `account` is a member who is named there. The projects module
+/// publishes one for each member, the owner too, in the transaction that
+/// announces it or takes it public, and one for who joins later.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectAnnounced {
     /// The project's id, as 32 lowercase hex digits.
@@ -176,6 +176,28 @@ pub struct ProjectAnnounced {
 
 impl Event for ProjectAnnounced {
     const TOPIC: &'static str = "projects.announced";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        parse_account(&self.account).into_iter().collect()
+    }
+}
+
+/// `projects.part_expected`: terms with a price hold since now for the
+/// collaboration that made `project`, so its first paid part takes it public, 7
+/// days after this event at the earliest, or on the day that its owner had
+/// announced if that comes first. `account` was a member before, and is neither
+/// of the two sides. The projects module publishes one for each such member, in
+/// the transaction of the second signature.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectPartExpected {
+    /// The project's id, as 32 lowercase hex digits.
+    pub project: String,
+    /// The member, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl Event for ProjectPartExpected {
+    const TOPIC: &'static str = "projects.part_expected";
 
     fn accounts(&self) -> Vec<AccountId> {
         parse_account(&self.account).into_iter().collect()
@@ -422,10 +444,12 @@ pub enum ProjectPlace {
     Invited(Option<AccountId>),
     /// It owns the project.
     Owner,
-    /// It is a member, in any role, and the project is public or its owner
-    /// announced that it will be: from this time on, in seconds since the Unix
-    /// epoch.
+    /// It is a member, in any role, and the project is public or announced to
+    /// be: from this time on, in seconds since the Unix epoch.
     Announced(i64),
+    /// It is a member, in any role, and the first paid part takes the project
+    /// public, not before this time, in seconds since the Unix epoch.
+    PartExpected(i64),
 }
 
 /// The places an account has in projects. The projects module implements it.

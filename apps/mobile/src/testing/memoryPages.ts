@@ -35,6 +35,9 @@ type StoredPage<R extends string> = {
   /** Only a project can be, and has a day to go public. */
   archived?: boolean;
   publicAt?: number;
+  publicIsFinal?: boolean;
+  publicWithPart?: boolean;
+  partFrom?: number;
   /** Newest first, as the hub lists them. */
   members: Membership<R>[];
   invitations: { id: string; account: string; role: R; invitedBy: string | null }[];
@@ -241,6 +244,9 @@ export function memoryProjects(
       archived: stored?.archived === true,
       isPrivate: stored?.isPublic !== true || stored.pageRemoved === true,
       publicAt: stored?.publicAt ?? null,
+      publicIsFinal: stored?.publicIsFinal === true,
+      publicWithPart: stored?.publicWithPart === true,
+      partFrom: stored?.partFrom ?? null,
       pageRemoved: stored?.pageRemoved === true,
     };
   };
@@ -371,12 +377,19 @@ function memoryPages<R extends string, V>(
       }),
     readReceivedInvitations: (cursor) =>
       read("readReceivedInvitations", "/invitations", () => {
-        const received = [...pages].flatMap(([to, { name, invitations, publicAt = null }]) =>
-          invitations
-            .filter(({ account }) => account === own)
-            .map(
-              ({ account: _, ...rest }): ReceivedInvitation<R> => ({ ...rest, to, name, publicAt }),
-            ),
+        const received = [...pages].flatMap(
+          ([to, { name, invitations, publicAt = null, publicWithPart = false }]) =>
+            invitations
+              .filter(({ account }) => account === own)
+              .map(
+                ({ account: _, ...rest }): ReceivedInvitation<R> => ({
+                  ...rest,
+                  to,
+                  name,
+                  publicAt,
+                  publicWithPart,
+                }),
+              ),
         );
         return { ok: true, value: page(received, cursor) };
       }),

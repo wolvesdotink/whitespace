@@ -170,6 +170,44 @@ describe("going public", () => {
     expect(await screen.findByTestId("invitation")).toHaveTextContent(/From January 15, 2027 on/);
   });
 
+  it("still comes with the first paid part after the owner called it off, and the question says so", async () => {
+    const hub = hubWith("owner");
+    Object.assign(hub.project, { publicAt: 1_800_000_000, publicWithPart: true });
+    await openProject(hub);
+    await press(en["project.callOff"]);
+    expect(screen.getByTestId("confirm-question")).toHaveTextContent(/still makes it public/);
+  });
+
+  it("comes at once with the first paid part, and members and whoever is invited read that before", async () => {
+    const hub = hubWith("admin");
+    hub.project.publicWithPart = true;
+    await openProject(hub);
+    expect(note()).toHaveTextContent(`${en["project.private"]} ${en["project.withPart"]}`);
+    await screen.unmount();
+    hub.project.members = [{ account: MIRA, role: "owner" }];
+    hub.project.invitations = [{ id: "i", account: OWN, role: "contributor", invitedBy: MIRA }];
+    await renderScreens(hub.memory.api, { index: () => <ProjectsScreen api={hub.memory.api} /> });
+    const invitation = await screen.findByTestId("invitation");
+    expect(invitation).toHaveTextContent(/first paid part.*a post you place there/);
+  });
+
+  it("waits for a day after the price, which nobody calls off once a part is live", async () => {
+    const hub = hubWith("owner");
+    Object.assign(hub.project, { publicWithPart: true, partFrom: 1_800_000_000 });
+    await openProject(hub);
+    expect(note()).toHaveTextContent(/first paid part.*on January 15, 2027 at the earliest/);
+    await screen.unmount();
+    Object.assign(hub.project, {
+      ...{ publicWithPart: false, publicAt: 1_800_000_000, publicIsFinal: true },
+    });
+    await openProject(hub);
+    expect(note()).toHaveTextContent(/^From January 15, 2027 on.*Nobody can call this off/);
+    expect(button(en["project.callOff"])).toBeNull();
+    expect(button(en["project.announce"])).toBeNull();
+    await press(en["project.archive"]);
+    expect(screen.getByTestId("confirm-question")).toHaveTextContent(/still becomes public/);
+  });
+
   it("ends with archiving, unless the project went public while the screen was open", async () => {
     const hub = hubWith("owner");
     hub.project.publicAt = 1_800_000_000;

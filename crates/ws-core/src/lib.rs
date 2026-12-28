@@ -205,9 +205,9 @@ pub use activity::{
     AccountInvited, CollaborationChange, CollaborationChanged, CollaborationRequests,
     CommentDecided, CommentPublished, Followed, FormerOwnerLogin, HeldRequest, KeyShared,
     MemberChanged, MonthlyChange, MonthlySupportChanged, OpenInvitations, OwnerLeft, PayoutFailed,
-    ProjectAnnounced, ProjectPlace, ProjectPlaceOffered, ProjectPlaces, ReportedRequest,
-    RequestPlace, RequestTermsWords, RequestWords, SupportReceived, SupportWentBack, ThreadPeople,
-    ThreadPeopleChanged, WebsiteUnproven,
+    ProjectAnnounced, ProjectPartExpected, ProjectPlace, ProjectPlaceOffered, ProjectPlaces,
+    ReportedRequest, RequestPlace, RequestTermsWords, RequestWords, SupportReceived,
+    SupportWentBack, ThreadPeople, ThreadPeopleChanged, WebsiteUnproven,
 };
 pub use area::{Area, AreaView, InBothLanguages};
 pub use auth::{
@@ -216,7 +216,10 @@ pub use auth::{
     UnspentSignedRequest, UnverifiedRequest, VerifyFuture, signature_rejection,
 };
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
-pub use drafts::{CollaborationDrafts, DraftStanding, GoesLive, PostDrafts, StoryDrafts};
+pub use drafts::{
+    CollaborationDrafts, DraftStanding, GoesLive, PlaceToPublish, PostDrafts, StoryDrafts,
+    lock_projects_to_publish,
+};
 pub use erasure::{AccountDeleted, erase_account, erasure_pending};
 pub use error::{Error, loggable_database_error, loggable_error};
 pub use event::{Event, EventEnvelope, publish, publish_all};

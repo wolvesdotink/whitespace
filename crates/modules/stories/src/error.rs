@@ -4,6 +4,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use tracing::error;
 use ws_core::{BUSY, HUB_KEY_UNUSABLE, LookupError, Problem, RateLimited};
+use ws_protocol::UnixTime;
 use ws_protocol::post::PublishCode;
 
 /// A machine-readable error code, the `code` member of a problem: the
@@ -46,6 +47,7 @@ pub(crate) enum Code {
     PageNotPublic,
     MentionRefused,
     DraftNotApproved,
+    ProjectOpensLater,
     StoryNotFound,
     PageNotFound,
     AccountDeleted,
@@ -89,6 +91,7 @@ impl Code {
             Self::PageNotPublic => "page_not_public",
             Self::MentionRefused => "mention_refused",
             Self::DraftNotApproved => "draft_not_approved",
+            Self::ProjectOpensLater => "project_opens_later",
             Self::StoryNotFound => "story_not_found",
             Self::PageNotFound => "page_not_found",
             Self::AccountDeleted => "account_deleted",
@@ -134,7 +137,8 @@ impl Code {
             | Self::StoryDeleted
             | Self::PageNotPublic
             | Self::MentionRefused
-            | Self::DraftNotApproved => StatusCode::CONFLICT,
+            | Self::DraftNotApproved
+            | Self::ProjectOpensLater => StatusCode::CONFLICT,
             Self::StoryNotFound | Self::PageNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
         }
@@ -211,6 +215,16 @@ impl Failure {
     /// A refusal with `code`, explained by `detail`.
     pub(crate) const fn refuse(code: Code, detail: &'static str) -> Self {
         Self::Refused { code, detail }
+    }
+
+    /// A paid part cannot show in its project before `until`.
+    pub(crate) fn opens_later(until: UnixTime) -> Self {
+        let refused = refusal(
+            Code::ProjectOpensLater,
+            "The project of this paid part is public from the time in until on. Before that only its \
+             members would see it there. Publish it elsewhere, or wait.",
+        );
+        Self::Problem(refused.with_until(until))
     }
 
     /// A refusal for a protocol error met while parsing or verifying a

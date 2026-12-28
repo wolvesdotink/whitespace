@@ -22,6 +22,7 @@ const ABOUT: Subject = {
   joined: "projects.voice.joined",
   declined: "projects.voice.declined",
   invitedPublic: "projects.voice.invitedPublic",
+  invitedWithPart: "projects.voice.invitedWithPart",
 };
 
 const LEAVING: Leaving<ProjectEntry> = {

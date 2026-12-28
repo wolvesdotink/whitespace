@@ -34,6 +34,8 @@ pub(crate) struct Party<'a> {
     pub(crate) tx: Transaction<'static, Postgres>,
     pub(crate) directory: &'a dyn KeyDirectory,
     request: [u8; 16],
+    /// The project they have, whose row this holds while it is not public.
+    project: Option<[u8; 16]>,
     /// The sender of the request, then who was asked.
     sides: [AccountId; 2],
     pub(crate) side: Side,
@@ -128,7 +130,9 @@ impl<'a> Party<'a> {
         let directory = state
             .key_directory()
             .ok_or(Failure::Internal("the app has no key directory"))?;
-        let sides = sides(&mut tx, request).await?.map(|(sides, ..)| sides);
+        let found = sides(&mut tx, request).await?;
+        let project = found.as_ref().and_then(|(_, project, ..)| *project);
+        let sides = found.map(|(sides, ..)| sides);
         let locked = sides.as_ref().map_or(&[][..], |sides| &sides[..]);
         let role = ActingRole::Admin;
         let me = acting_account_on(state, &mut tx, signed, role, locked).await?;
@@ -157,6 +161,12 @@ impl<'a> Party<'a> {
         {
             return Err(closed());
         }
+        // Before the request, as leaving and archiving take them: a new version
+        // can say when the project goes public.
+        if let Some(project) = &project {
+            let projects = prices::projects(state)?;
+            projects.lock_to_go_public(&mut tx, project).await?;
+        }
         let removed: Option<bool> = sqlx::query_scalar(
             "SELECT removed_by <> '{}' FROM collaborations.requests WHERE id = $1 FOR UPDATE",
         )
@@ -173,6 +183,7 @@ impl<'a> Party<'a> {
             tx,
             directory,
             request: *request,
+            project,
             sides,
             side,
             organisations,
@@ -273,8 +284,7 @@ impl<'a> Party<'a> {
             return Ok(());
         }
         self.check_pages(state).await?;
-        let projects = state.project_founding();
-        let projects = projects.ok_or(Failure::Internal("the app makes no projects"))?;
+        let projects = prices::projects(state)?;
         let fields = terms.fields();
         let owner = terms.account(fields.owner);
         let founder = |account: AccountId| ProjectFounder {
@@ -290,6 +300,25 @@ impl<'a> Party<'a> {
             .bind(&project[..])
             .execute(&mut *self.tx)
             .await?;
+        Ok(())
+    }
+
+    /// Tells the project that `terms` hold now in place of those `before`, if only
+    /// one of the two has a price.
+    async fn tell_price(
+        &mut self,
+        state: &AppState,
+        before: &Terms,
+        terms: &Terms,
+    ) -> Result<(), Failure> {
+        let has_price = terms.fields().payment.is_some();
+        if let Some(project) = &self.project
+            && has_price != before.fields().payment.is_some()
+        {
+            let sides = has_price.then_some(&self.sides);
+            let projects = prices::projects(state)?;
+            projects.price_changed(&mut self.tx, project, sides).await?;
+        }
         Ok(())
     }
 
@@ -426,7 +455,8 @@ pub(crate) async fn write(
 /// the receipt. A side that signed a version already finds that, also when a
 /// newer one came since. The second signature under the first terms that hold
 /// makes the project, and one under later terms gives back the money of a paid
-/// part that they leave out.
+/// part that they leave out. If these have a price and those before had none, or
+/// the other way round, the project hears of it.
 pub(crate) async fn sign(
     state: &AppState,
     signed: &SignedRequest,
@@ -464,6 +494,7 @@ pub(crate) async fn sign(
         return Err(changed());
     }
     let gone = party.check_changes(state, &terms, received_at).await?;
+    let before = party.held().await?;
     let stamp = i64::try_from(received_at.as_secs());
     sqlx::query(
         "INSERT INTO collaborations.signatures
@@ -479,8 +510,12 @@ pub(crate) async fn sign(
     .execute(&mut *party.tx)
     .await?;
     party.found_project(state, &terms).await?;
-    if !gone.is_empty() && party.held().await?.is_some_and(|(held, _)| held == number) {
-        prices::give_back(state, &mut party.tx, request, &gone).await?;
+    let holds = party.held().await?.is_some_and(|(held, _)| held == number);
+    if let Some((_, before)) = before.filter(|_| holds) {
+        if !gone.is_empty() {
+            prices::give_back(state, &mut party.tx, request, &gone).await?;
+        }
+        party.tell_price(state, &before, &terms).await?;
     }
     let clock = party.directory;
     clock.hub_clock_at_least(&mut party.tx, received_at).await?;

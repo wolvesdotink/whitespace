@@ -84,6 +84,14 @@ it.each([
   expect(sentence(await refusal(status, code, context))).toBe(MESSAGES.en[words]);
 });
 
+it("says from when on a project takes a paid part", async () => {
+  const found = await refusal(409, "project_opens_later", "place", undefined, 1_800_000_000);
+  expect(messageOf(found)).toEqual({
+    id: "places.error.opensLater",
+    values: { date: new Date(1_800_000_000_000) },
+  });
+});
+
 it("reads a refusal of an invitation only from a 403", async () => {
   const over = { kind: "invitation", why: "over" };
   expect(await refusal(403, "invitation_over")).toEqual(over);

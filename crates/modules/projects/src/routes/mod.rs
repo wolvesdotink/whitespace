@@ -127,6 +127,7 @@ async fn view(state: &AppState, project: store::Project) -> Result<ProjectViewRe
     let page = AccountId::from_bytes(project.id);
     let mut conn = state.pool().acquire().await?;
     let mut pictures = shown_pictures(state, &mut conn, &[page]).await?;
+    let with_part = store::public_with_part(state, &mut conn, &[project.id]).await?;
     Ok(ProjectViewResponse {
         picture: pictures.remove(&page),
         id: hex(&project.id),
@@ -136,6 +137,11 @@ async fn view(state: &AppState, project: store::Project) -> Result<ProjectViewRe
         created_at: project.created_at.unix_timestamp(),
         is_private: project.is_private,
         public_at: project.public_at.map(OffsetDateTime::unix_timestamp),
+        public_is_final: project.is_final,
+        public_with_part: !with_part.is_empty(),
+        part_from: (project.part_from)
+            .filter(|_| !with_part.is_empty())
+            .map(OffsetDateTime::unix_timestamp),
         removed_by_cases: project.removed_by.iter().map(|case| hex(case)).collect(),
         archived_at: project.archived_at.map(OffsetDateTime::unix_timestamp),
         role: project.role.map(|role| store::role_name(role).to_owned()),

@@ -266,11 +266,15 @@ impl Pages for OnePage {
 /// A stand-in for the projects module: the projects it was asked for, each
 /// with its name, its owner and its admin. The first has the id of 32 ones.
 #[derive(Clone, Default)]
-pub struct TestProjects(Arc<Mutex<Vec<(String, ProjectFounder, ProjectFounder)>>>);
+pub struct TestProjects {
+    made: Arc<Mutex<Vec<(String, ProjectFounder, ProjectFounder)>>>,
+    /// The sides of each price that came, and `None` for each that went.
+    pub prices: Arc<Mutex<Vec<Option<[AccountId; 2]>>>>,
+}
 
 impl TestProjects {
     pub fn made(&self) -> Vec<(String, ProjectFounder, ProjectFounder)> {
-        self.0.lock().unwrap().clone()
+        self.made.lock().unwrap().clone()
     }
 }
 
@@ -282,10 +286,32 @@ impl ProjectFounding for TestProjects {
         owner: ProjectFounder,
         other: ProjectFounder,
     ) -> LookupFuture<'a, [u8; 16]> {
-        let mut made = self.0.lock().unwrap();
+        let mut made = self.made.lock().unwrap();
         made.push((name.to_owned(), owner, other));
         let id = [u8::try_from(made.len()).unwrap() * 0x11; 16];
         Box::pin(async move { Ok(id) })
+    }
+
+    fn lock_to_go_public<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<i64>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn price_changed<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: &'a [u8; 16],
+        sides: Option<&'a [AccountId; 2]>,
+    ) -> LookupFuture<'a, ()> {
+        self.prices.lock().unwrap().push(sides.copied());
+        Box::pin(async { Ok(()) })
+    }
+
+    fn go_public<'a>(&'a self, _: &'a mut PgConnection, _: &'a [u8; 16]) -> LookupFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
     }
 }
 

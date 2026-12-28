@@ -49,8 +49,8 @@ pub struct ProjectFounder {
     pub is_organisation: bool,
 }
 
-/// Makes the project that two accounts agreed on. The projects module
-/// implements it.
+/// Makes the project that two accounts agreed on, and takes it public as they
+/// agreed. The projects module implements it.
 pub trait ProjectFounding: Any + Send + Sync + 'static {
     /// Creates a private project named `name`, which `owner` owns and of which
     /// `other` is an admin, in the caller's transaction, and returns its id.
@@ -67,4 +67,42 @@ pub trait ProjectFounding: Any + Send + Sync + 'static {
         owner: ProjectFounder,
         other: ProjectFounder,
     ) -> LookupFuture<'a, [u8; 16]>;
+
+    /// Locks `project` until the caller's transaction ends, if it is not public
+    /// yet, so that [`go_public`](Self::go_public) and
+    /// [`price_changed`](Self::price_changed) wait for nobody later. The order of
+    /// the locks is that of
+    /// [`lock_projects_to_publish`](crate::lock_projects_to_publish). Answers the
+    /// day, in Unix seconds, before which no paid part takes the project public,
+    /// if that lies ahead.
+    fn lock_to_go_public<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<i64>>;
+
+    /// Notes that the terms of the collaboration that made `project` have a price
+    /// from now on, or with `None` that they have none any more. Its members but
+    /// the two `sides` were promised 7 days of notice: they get an event now, and
+    /// no paid part takes the project public before those days are over. Without
+    /// such a member nobody has to wait. Changes nothing for a project that is
+    /// public or archived or gone, nor once a paid part went live. Call it after
+    /// [`lock_to_go_public`](Self::lock_to_go_public).
+    fn price_changed<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+        sides: Option<&'a [AccountId; 2]>,
+    ) -> LookupFuture<'a, ()>;
+
+    /// Makes `project` public for good, because a paid part goes live: now, or on
+    /// the day that [`price_changed`](Self::price_changed) set if that lies ahead,
+    /// and never later than its owner announced. Nobody calls that off. Tells each
+    /// member. Changes nothing for one that is public or archived or gone, and
+    /// nothing for a second part. A page that a moderator removed stays away.
+    fn go_public<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, ()>;
 }

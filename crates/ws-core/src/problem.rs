@@ -87,8 +87,9 @@ pub struct Problem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Vec<String>>)]
     objects: Option<Box<Objects>>,
-    /// When the suspension ends, in seconds since the Unix epoch. An
-    /// extension member, set with the code `account_suspended`.
+    /// Until when the refusal holds, in seconds since the Unix epoch. An
+    /// extension member, set with the codes `account_suspended`,
+    /// `reports_set_aside` and `project_opens_later`.
     // 32 bits reach the year 2106, and with the niche of `NonZeroU32` a
     // problem stays as small as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -169,7 +170,7 @@ impl Problem {
         self
     }
 
-    /// Sets when the suspension ends. A time after the year 2106 is left out.
+    /// Sets until when the refusal holds. A time after the year 2106 is left out.
     pub fn with_until(mut self, until: UnixTime) -> Self {
         self.until = u32::try_from(until.as_secs())
             .ok()
