@@ -342,8 +342,8 @@ interface CaseRead<S> extends Reading<S> {
  * for signed content, verified as the case's; nothing is read for a `view` of `null`. It is
  * read when the case opens, whenever `turned` changes after that, and on "Try
  * again" after a failed read. For signed content and pages it turns with a
- * complaint's reversal, which serves the content again or removes it. The hub writes each read to the staff log as
- * `case_read`.
+ * complaint's reversal, which serves the content again or removes it. The staff log gets a `case_read` for the
+ * opening, and one for a read more than a minute later.
  */
 function useCaseRead<S>(
   hub: Hub,
