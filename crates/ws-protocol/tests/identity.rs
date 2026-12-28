@@ -8,18 +8,19 @@ use ws_crypto::{
     ContentHash, DecapsulationKey, KemAlgorithm, SigningContext, SigningKey, VerifyingKey,
 };
 use ws_protocol::{
-    Error, Extension, KeyId, SignedDelistPage, SignedDerivation, SignedGrant, SignedLease,
-    SignedManifest, StructureType, UnixTime,
+    ENVELOPE_HEADER_LEN, Error, Extension, KeyId, SignedDelistPage, SignedDerivation, SignedGrant,
+    SignedLease, SignedManifest, StructureType, UnixTime,
     backup::SignedBackupIndex,
     identity::{
         AccountDeletion, Audience, BackupKey, DeviceCertificate, DeviceRevocation, DeviceState,
         HttpRequest, MlsKeyCertificate, Opener, OpenerEntry, OpenerKind, OpenerRequest, Openers,
-        REQUEST_CONTEXT, ROOT_KEY_ACCEPTANCE_CONTEXT, ReceivingKey, RequestNonce, RequestSignature,
-        RootKeyChange, RootKeyChangeFields, SIGNATURE_BLOCK_HEADER_LEN, STAFF_REQUEST_CONTEXT,
-        SignOut, SignedAccountDeletion, SignedBackupKey, SignedDeviceCertificate,
-        SignedDeviceRevocation, SignedMlsKeyCertificate, SignedOpenerRequest, SignedOpeners,
-        SignedReceivingKey, SignedRootKeyChange, SignedSignOut, VerifiedRequest, backup_key_pair,
-        canonical_request,
+        REQUEST_CONTEXT, ROOT_KEY_ACCEPTANCE_CONTEXT, ReceivingKey, RecoveryAddress,
+        RecoveryConsent, RequestNonce, RequestSignature, RootKeyChange, RootKeyChangeFields,
+        RootKeyRecovery, SIGNATURE_BLOCK_HEADER_LEN, STAFF_REQUEST_CONTEXT, SignOut,
+        SignedAccountDeletion, SignedBackupKey, SignedDeviceCertificate, SignedDeviceRevocation,
+        SignedMlsKeyCertificate, SignedOpenerRequest, SignedOpeners, SignedReceivingKey,
+        SignedRecoveryConsent, SignedRootKeyChange, SignedRootKeyRecovery, SignedSignOut,
+        VerifiedRequest, backup_key_pair, canonical_request,
     },
     limits::{MAX_EXTENSION_LEN, MAX_ROOT_KEY_CHANGE_DEVICES, MAX_SIGNATURE_HEADER_LEN},
     post::KeyStatus,
@@ -62,7 +63,7 @@ fn verify_sign_out(bytes: &[u8]) -> Result<ws_protocol::identity::VerifiedSignOu
 }
 
 /// The structures signed in envelopes, with the key that signs each.
-const ENVELOPE_TYPES: [(StructureType, &str); 16] = [
+const ENVELOPE_TYPES: [(StructureType, &str); 18] = [
     (StructureType::MediaManifest, "device"),
     (StructureType::UploadGrant, "device"),
     (StructureType::Derivation, "device"),
@@ -78,6 +79,8 @@ const ENVELOPE_TYPES: [(StructureType, &str); 16] = [
     (StructureType::BackupKey, "root"),
     (StructureType::BackupIndex, "device"),
     (StructureType::Openers, "root"),
+    (StructureType::RecoveryConsent, "root"),
+    (StructureType::RootKeyRecovery, "other-root"),
     (StructureType::OpenerRequest, "device"),
 ];
 
@@ -158,12 +161,22 @@ fn payload(structure: StructureType) -> Vec<u8> {
                 .to_payload_bytes()
                 .unwrap()
         }
+        StructureType::RecoveryConsent => consent(1, way_back()).to_payload_bytes().unwrap(),
+        StructureType::RootKeyRecovery => {
+            let ended = vec![(KeyId::from_bytes([1; 32]), DeviceState::Ended)];
+            let signed = sign_recovery(ended).unwrap();
+            let signature = identity_key("other-root")
+                .sign(&REQUEST_CONTEXT, b"")
+                .unwrap();
+            let end = signed.as_bytes().len() - signature.as_bytes().len();
+            signed.as_bytes()[ENVELOPE_HEADER_LEN..end].to_vec()
+        }
         StructureType::OpenerRequest => {
             OpenerRequest::new(hub_audience(), account(), opener_entry(), now())
                 .to_payload_bytes()
                 .unwrap()
         }
-        _ => unreachable!("sixteen structure types"),
+        _ => unreachable!("eighteen structure types"),
     }
 }
 
@@ -224,6 +237,12 @@ fn verify_as(structure: StructureType, bytes: &[u8], key: &VerifyingKey) -> Resu
         StructureType::Openers => SignedOpeners::from_bytes(bytes)?
             .verify(key, &account(), &hub_audience(), None, now())
             .map(|_| ()),
+        StructureType::RecoveryConsent => SignedRecoveryConsent::from_bytes(bytes)?
+            .verify(key, &account(), &hub_audience(), None, now())
+            .map(|_| ()),
+        StructureType::RootKeyRecovery => SignedRootKeyRecovery::from_bytes(bytes)?
+            .verify(&account(), &hub_audience(), now())
+            .map(|_| ()),
         StructureType::OpenerRequest => SignedOpenerRequest::from_bytes(bytes)?
             .verify(
                 key,
@@ -234,7 +253,7 @@ fn verify_as(structure: StructureType, bytes: &[u8], key: &VerifyingKey) -> Resu
                 now(),
             )
             .map(|_| ()),
-        _ => unreachable!("sixteen structure types"),
+        _ => unreachable!("eighteen structure types"),
     }
 }
 
@@ -341,6 +360,18 @@ fn identity_type_codes_contexts_and_parameter_sets() {
             "whitespace/identity/v1/openers",
         ),
         (
+            StructureType::RecoveryConsent,
+            28,
+            MlDsa87,
+            "whitespace/identity/v1/recovery-consent",
+        ),
+        (
+            StructureType::RootKeyRecovery,
+            29,
+            MlDsa87,
+            "whitespace/identity/v1/root-key-recovery",
+        ),
+        (
             StructureType::OpenerRequest,
             30,
             MlDsa65,
@@ -362,7 +393,7 @@ fn identity_type_codes_contexts_and_parameter_sets() {
     contexts.push(STAFF_REQUEST_CONTEXT.as_bytes());
     contexts.sort_unstable();
     contexts.dedup();
-    assert_eq!(contexts.len(), 20);
+    assert_eq!(contexts.len(), 22);
 }
 
 #[test]
@@ -711,6 +742,78 @@ fn a_root_key_change_is_signed_only_if_a_verifier_accepts_it() {
     fields.previous_change = Some(ContentHash::from_bytes(&[0; 32]).unwrap());
     let signed = RootKeyChange::sign(fields, &identity_key("root"), &identity_key("other-root"));
     assert_eq!(signed, Err(Error::Malformed));
+}
+
+// The way back by mail. The vectors hold what one statement alone shows.
+
+fn way_back() -> RecoveryAddress {
+    RecoveryAddress::WayBack(ContentHash::of(b"an address"))
+}
+
+fn consent(number: u32, address: RecoveryAddress) -> RecoveryConsent {
+    RecoveryConsent::new(hub_audience(), account(), number, address, now()).unwrap()
+}
+
+fn sign_recovery(devices: Vec<(KeyId, DeviceState)>) -> Result<SignedRootKeyRecovery, Error> {
+    let fields = RootKeyChangeFields {
+        account: account(),
+        audience: hub_audience(),
+        previous_change: None,
+        signed_at: now(),
+        devices,
+        extensions: Vec::new(),
+    };
+    let consent = consent(1, way_back()).sign(&root())?;
+    RootKeyRecovery::sign(
+        fields,
+        root().verifying_key(),
+        consent,
+        &identity_key("other-root"),
+    )
+}
+
+#[test]
+fn an_older_consent_never_takes_the_place_of_a_newer_one() {
+    let notices = RecoveryAddress::NoticesOnly(ContentHash::of(b"an address"));
+    let verified = |given: &RecoveryConsent, key: &SigningKey, held: Option<&_>| {
+        let signed = given.sign(key).unwrap();
+        signed.verify(
+            key.verifying_key(),
+            &account(),
+            &hub_audience(),
+            held,
+            now(),
+        )
+    };
+    let taken = |given: &RecoveryConsent, held: &RecoveryConsent| {
+        let held = verified(held, &root(), None).unwrap();
+        verified(given, &root(), Some(&held)).map(|_| ())
+    };
+    // Removed after the way back was on: the number counts over all states.
+    let removed = consent(2, RecoveryAddress::None);
+    for old in [way_back(), notices, RecoveryAddress::None] {
+        assert_eq!(taken(&consent(1, old), &removed), Err(Error::BrokenChain));
+    }
+    for same_number in [way_back(), notices] {
+        let other = consent(2, same_number);
+        assert_eq!(taken(&other, &removed), Err(Error::BrokenChain));
+    }
+    assert_eq!(taken(&removed, &removed), Ok(()));
+    assert_eq!(taken(&consent(3, way_back()), &removed), Ok(()));
+    // The numbers of another root key begin anew.
+    let earlier = verified(&removed, &identity_key("other-root"), None).unwrap();
+    assert!(verified(&consent(1, way_back()), &root(), Some(&earlier)).is_ok());
+}
+
+#[test]
+fn a_recovery_is_signed_only_if_all_devices_end() {
+    let device = |state| vec![(KeyId::from_bytes([1; 32]), state)];
+    assert!(sign_recovery(device(DeviceState::Ended)).is_ok());
+    assert_eq!(sign_recovery(Vec::new()), Err(Error::Malformed));
+    assert_eq!(
+        sign_recovery(device(DeviceState::GoesOn)),
+        Err(Error::Malformed)
+    );
 }
 
 // Account deletion.

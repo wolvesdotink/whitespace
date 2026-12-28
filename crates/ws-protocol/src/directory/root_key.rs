@@ -11,7 +11,8 @@ use crate::{
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     identity::{
         Audience, DeviceState, ROOT_KEY_ALGORITHM, RootKeyChangeFields, SignedRootKeyChange,
-        SignedRootKeyReplacement, VerifiedRootKeyChange, VerifiedRootKeyReplacement,
+        SignedRootKeyRecovery, SignedRootKeyReplacement, VerifiedRootKeyChange,
+        VerifiedRootKeyRecovery, VerifiedRootKeyReplacement,
     },
     ids::check_not_future,
     limits::MAX_ROOT_KEY_CHANGES,
@@ -216,17 +217,23 @@ pub enum RootKeyStep {
     /// The new root key signed it alone, so the holder of the old one may
     /// know nothing of it. Section 8.7 of the specification.
     Replacement(VerifiedRootKeyReplacement),
+    /// The new root key signed it, with the consent of the old one inside. It
+    /// says nothing about who has the new one. Section 8.8 of the
+    /// specification.
+    Recovery(VerifiedRootKeyRecovery),
 }
 
 impl RootKeyStep {
-    /// Verifies `bytes`, a root key change or a replacement of `account`, with
+    /// Verifies `bytes`, a root key change, replacement or recovery of
+    /// `account`, with
     /// the root keys it names itself. The caller checks that the old one is
     /// the root key it knows.
     ///
     /// # Errors
     ///
-    /// Those of [`SignedRootKeyChange::verify`], or for a replacement of
-    /// [`SignedRootKeyReplacement::verify`].
+    /// Those of [`SignedRootKeyChange::verify`], for a replacement of
+    /// [`SignedRootKeyReplacement::verify`], or for a recovery of
+    /// [`SignedRootKeyRecovery::verify`].
     pub fn verify(
         bytes: &[u8],
         account: &AccountId,
@@ -239,6 +246,10 @@ impl RootKeyStep {
             let signed = SignedRootKeyReplacement::from_bytes(bytes)?;
             return Ok(Self::Replacement(signed.verify(account, audience, now)?));
         }
+        if signed.structure_type_code() == StructureType::RootKeyRecovery.code() {
+            let signed = SignedRootKeyRecovery::from_bytes(bytes)?;
+            return Ok(Self::Recovery(signed.verify(account, audience, now)?));
+        }
         let unverified = envelope::read_unverified(&signed)?;
         let change = signed.verify(unverified.old_root_key(), account, audience, now)?;
         Ok(Self::Change(change))
@@ -249,6 +260,7 @@ impl RootKeyStep {
         match self {
             Self::Change(change) => change.as_bytes(),
             Self::Replacement(replacement) => replacement.as_bytes(),
+            Self::Recovery(recovery) => recovery.as_bytes(),
         }
     }
 
@@ -257,6 +269,7 @@ impl RootKeyStep {
         match self {
             Self::Change(change) => change.contents().fields(),
             Self::Replacement(replacement) => replacement.contents().fields(),
+            Self::Recovery(recovery) => recovery.contents().fields(),
         }
     }
 
@@ -265,6 +278,7 @@ impl RootKeyStep {
         match self {
             Self::Change(change) => change.contents().old_root_key(),
             Self::Replacement(replacement) => replacement.contents().old_root_key(),
+            Self::Recovery(recovery) => recovery.contents().old_root_key(),
         }
     }
 
@@ -273,12 +287,18 @@ impl RootKeyStep {
         match self {
             Self::Change(change) => change.contents().new_root_key(),
             Self::Replacement(replacement) => replacement.contents().new_root_key(),
+            Self::Recovery(recovery) => recovery.contents().new_root_key(),
         }
     }
 
-    /// Whether the new root key signed it alone.
+    /// Whether the new root key of an organisation signed it alone.
     pub fn is_replacement(&self) -> bool {
         matches!(self, Self::Replacement(_))
+    }
+
+    /// Whether it is the way back of a person who lost the root key before.
+    pub fn is_recovery(&self) -> bool {
+        matches!(self, Self::Recovery(_))
     }
 }
 
@@ -309,8 +329,9 @@ impl RootKeyChain {
         })
     }
 
-    /// Verifies `changes`, root key change and replacement envelopes from the
-    /// oldest on, as the ones of `account` that lead to its current root key
+    /// Verifies `changes`, root key change, replacement and recovery envelopes
+    /// from the oldest on, as the ones of `account` that lead to its current
+    /// root key
     /// `root_key`. `audience` is that of the hub that recorded them. Steps 3
     /// to 5 of section 8.6 of the specification.
     ///
@@ -319,8 +340,9 @@ impl RootKeyChain {
     /// In this order: [`Error::OverLimit`] for more than
     /// [`MAX_ROOT_KEY_CHANGES`] changes, the error of [`new`](Self::new),
     /// the errors of [`SignedRootKeyChange::verify`] for each change with
-    /// the old root key it names itself and of
-    /// [`SignedRootKeyReplacement::verify`] for each replacement, and
+    /// the old root key it names itself, of
+    /// [`SignedRootKeyReplacement::verify`] for each replacement and of
+    /// [`SignedRootKeyRecovery::verify`] for each recovery, and
     /// [`Error::BrokenChain`] if a change does not follow the one before it,
     /// a root key appears twice, or the last change does not lead to
     /// `root_key`.
@@ -420,6 +442,24 @@ pub(crate) fn follow_device<'a>(
     Ok((revoker, None))
 }
 
+/// Which steps that the holder of the root key before did not sign a verifier
+/// takes: no account has both, since one is an organisation's and the other a
+/// person's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Agreed {
+    ToReplacement,
+    ToRecovery,
+}
+
+impl Agreed {
+    fn error(self) -> Error {
+        match self {
+            Self::ToReplacement => Error::RootKeyReplaced,
+            Self::ToRecovery => Error::RootKeyRecovered,
+        }
+    }
+}
+
 /// The root keys a verifier has pinned, one [`RootKeyChain`] per account.
 /// Sections 8.2 and 8.6 of the specification.
 ///
@@ -492,8 +532,9 @@ impl RootKeyPins {
     /// another root key is pinned and there are no changes, then the errors
     /// of [`RootKeyChain::verify`], then [`Error::RootKeyChanged`] if the
     /// changes do not lead on from the pin, then [`Error::RootKeyReplaced`]
-    /// if one that the pin does not have is a replacement, also without a
-    /// pin. On an error no pin changes.
+    /// if one that the pin does not have is a replacement, and
+    /// [`Error::RootKeyRecovered`] if one is a recovery, also without a pin.
+    /// On an error no pin changes.
     pub fn pin(
         &mut self,
         account: &AccountId,
@@ -524,7 +565,33 @@ impl RootKeyPins {
         now: UnixTime,
         agreed: &VerifyingKey,
     ) -> Result<VerifiedRootKeyStatement, Error> {
-        self.take(account, statement, changes, keyring, now, Some(agreed))
+        let agreed = Some((Agreed::ToReplacement, agreed));
+        self.take(account, statement, changes, keyring, now, agreed)
+    }
+
+    /// As [`pin`](Self::pin), and takes the way back of a person that leads to
+    /// `told`: the root key of which the verifier tells the person who looks
+    /// that nobody can prove whose it is. Section 8.8 of the specification
+    /// says what a verifier tells, and when it asks first.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`pin`](Self::pin), but for a recovery, and after
+    /// [`Error::WrongAccount`] [`Error::RootKeyRecovered`] for every statement
+    /// that names another root key than `told`, whether or not a recovery leads
+    /// to it. So a replacement still gives [`Error::RootKeyReplaced`]: no
+    /// person has one.
+    pub fn pin_recovered(
+        &mut self,
+        account: &AccountId,
+        statement: &SignedRootKeyStatement,
+        changes: &[&[u8]],
+        keyring: &HubKeyring,
+        now: UnixTime,
+        told: &VerifyingKey,
+    ) -> Result<VerifiedRootKeyStatement, Error> {
+        let told = Some((Agreed::ToRecovery, told));
+        self.take(account, statement, changes, keyring, now, told)
     }
 
     fn take(
@@ -534,16 +601,17 @@ impl RootKeyPins {
         changes: &[&[u8]],
         keyring: &HubKeyring,
         now: UnixTime,
-        agreed: Option<&VerifyingKey>,
+        agreed: Option<(Agreed, &VerifyingKey)>,
     ) -> Result<VerifiedRootKeyStatement, Error> {
         let verified = statement.verify(keyring, now)?;
         let s = verified.contents();
         if s.account != *account {
             return Err(Error::WrongAccount);
         }
-        if agreed.is_some_and(|key| *key != s.root_key) {
-            return Err(Error::RootKeyReplaced);
-        }
+        let agreed = match agreed {
+            Some((agreed, key)) if *key != s.root_key => return Err(agreed.error()),
+            agreed => agreed.map(|(agreed, _)| agreed),
+        };
         let audience = Audience::of(keyring.root_key());
         let served = || RootKeyChain::verify(account, &s.root_key, changes, &audience, now);
         let pinned = self.pins.get(account);
@@ -566,8 +634,15 @@ impl RootKeyPins {
             None => chain.changes(),
             Some(pinned) => chain.since(pinned).ok_or(Error::RootKeyChanged)?,
         };
-        if agreed.is_none() && new.iter().any(RootKeyStep::is_replacement) {
-            return Err(Error::RootKeyReplaced);
+        for step in new {
+            let needed = match step {
+                RootKeyStep::Change(_) => continue,
+                RootKeyStep::Replacement(_) => Agreed::ToReplacement,
+                RootKeyStep::Recovery(_) => Agreed::ToRecovery,
+            };
+            if agreed != Some(needed) {
+                return Err(needed.error());
+            }
         }
         self.pins.insert(*account, chain);
         Ok(verified)

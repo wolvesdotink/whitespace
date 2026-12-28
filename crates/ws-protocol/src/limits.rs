@@ -89,6 +89,10 @@ pub const UPLOAD_HOLD_SECS: u64 = 6 * 3600;
 /// `docs/protocol/identity.md`.
 pub const MAX_ROOT_KEY_CHANGE_DEVICES: usize = 1024;
 
+/// Longest address in a recovery consent in bytes, the most that a mail server
+/// takes. Section 23.1 of `docs/protocol/identity.md`.
+pub const MAX_RECOVERY_ADDRESS_LEN: usize = 254;
+
 /// Most root key changes of one account. Not a parser limit: the hub checks
 /// it before it records a change, and a verifier when it reads the changes.
 pub const MAX_ROOT_KEY_CHANGES: usize = 32;

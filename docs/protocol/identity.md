@@ -32,6 +32,7 @@ The storage protocol, `docs/protocol/storage.md`, is the companion document. Thi
 20. An organisation's account
 21. Openers
 22. Approval by a device that is signed in
+23. The way back by mail
 
 ## 1. Conventions
 
@@ -388,6 +389,8 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 25 | backup key | root key | ML-DSA-87 | `whitespace/identity/v1/backup-key` |
 | 26 | backup index | device key | ML-DSA-65 | `whitespace/identity/v1/backup-index` |
 | 27 | openers | root key | ML-DSA-87 | `whitespace/identity/v1/openers` |
+| 28 | recovery consent | root key | ML-DSA-87 | `whitespace/identity/v1/recovery-consent` |
+| 29 | root key recovery | a person's new root key | ML-DSA-87 | `whitespace/identity/v1/root-key-recovery` |
 | 30 | opener request | device key | ML-DSA-65 | `whitespace/identity/v1/opener-request` |
 | 32 | post | device key | ML-DSA-65 | `whitespace/posts/v1/post` |
 | 33 | publication record | hub media key | ML-DSA-65 | `whitespace/posts/v1/publication` |
@@ -401,7 +404,7 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 80 | terms signature | device key | ML-DSA-65 | `whitespace/collaborations/v1/terms-signature` |
 | none | signed request | device key | ML-DSA-65 | `whitespace/identity/v1/api-request` |
 
-Codes 1 to 6 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 64 and 65 are defined in the comments protocol, `docs/protocol/comments.md`, which reserves codes up to 79 (its section 6.2). Code 80 is defined in the collaborations protocol, `docs/protocol/collaborations.md`, which reserves codes up to 95 (its section 7). Codes 16 to 31 are for identity structures. 19 is the MLS key certificate, defined in `docs/protocol/messaging.md` section 5.2. 20 is the root key change of section 9.6, whose inner signature has the context `whitespace/identity/v1/root-key-acceptance` and no type code. 22 is the export header of section 10.9, the one identity structure a hub key signs. 23 is the receiving key of section 20.3 and 24 the root key replacement of section 20.6. 25 is the backup key, defined in `docs/protocol/messaging.md` section 11.2, and 26 the backup index of its section 11.3. 27 is the list of openers of section 21.4 and 30 the opener request of section 21.6. Codes 28 and 29 are kept for the way back by mail of [decision 0016](../decisions/0016-sign-in.md), and 31 is not assigned. No other protocol may use a context string that starts with `whitespace/identity/`.
+Codes 1 to 6 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 64 and 65 are defined in the comments protocol, `docs/protocol/comments.md`, which reserves codes up to 79 (its section 6.2). Code 80 is defined in the collaborations protocol, `docs/protocol/collaborations.md`, which reserves codes up to 95 (its section 7). Codes 16 to 31 are for identity structures. 19 is the MLS key certificate, defined in `docs/protocol/messaging.md` section 5.2. 20 is the root key change of section 9.6, whose inner signature has the context `whitespace/identity/v1/root-key-acceptance` and no type code. 22 is the export header of section 10.9, the one identity structure a hub key signs. 23 is the receiving key of section 20.3 and 24 the root key replacement of section 20.6. 25 is the backup key, defined in `docs/protocol/messaging.md` section 11.2, and 26 the backup index of its section 11.3. 27 is the list of openers of section 21.4 and 30 the opener request of section 21.6. 28 is the recovery consent of section 23.1 and 29 the root key recovery of section 23.2. 31 is not assigned. No other protocol may use a context string that starts with `whitespace/identity/`.
 
 Every purpose outside MLS uses a nonempty FIPS 204 context string, so a signature for MLS cannot verify for another purpose and the reverse (see `ws_crypto::SigningContext`). A device key signs eleven kinds of message: manifests, posts, stories, comments, terms of collaborations, sign-outs, requests, MLS key certificates, receiving keys, backup indexes and opener requests. The hub media key signs four: derivations (storage section 9), publication records, comment records (comments section 7) and figures records (collaborations section 11). Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
@@ -505,6 +508,7 @@ A device that signs out SHOULD send the sign-out to the hub and then delete its 
 | sign-out | a device key | that device key only |
 | root key change | the account's old and new root key | every device key that it does not list as going on (section 9.6) |
 | root key replacement, of an organisation only | the account's new root key | every voice key that it does not list as going on (section 20.6) |
+| root key recovery, of a person only | the account's new root key, with the consent of the old one inside | every device key that no earlier change ended (section 23.2) |
 | account deletion | the account's root key | every device key of the account, and the account (section 9.5) |
 
 The hub cannot revoke a device key in the sense of this section. It can refuse requests from any key, which is availability and is in its hands anyway.
@@ -979,7 +983,8 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | path | 1 to 2048 bytes |
 | raw query | 0 to 4096 bytes |
 | query pairs | 0 to 128 |
-| device keys listed in a root key change or replacement | 1 to 1024 |
+| device keys listed in a root key change, replacement or recovery | 1 to 1024 |
+| mail address in the hash of a recovery consent | 1 to 254 bytes of UTF-8 (section 23.1) |
 | voice keys of an organisation that no change or replacement has ended | 1024 |
 | openers of an account | 16 (section 21) |
 | credential id of a passkey | 1 to 1023 bytes, as WebAuthn allows |
@@ -987,7 +992,7 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | first message of an approval | 4096 bytes |
 | second and third message of an approval | 12288 bytes |
 | lifetime of the box of an approval, and of a code that a signed-in device shows | 600 seconds |
-| root key changes of an account | 32, one a year for a working life. A change that lists ten devices takes 15 KB, and 32 of the largest ones 1.8 MB, extensions included. Replacements count, and of an organisation's 32 places the last 8 are for them alone (section 20.6) |
+| root key changes of an account | 32, one a year for a working life. A change that lists ten devices takes 15 KB, and 32 of the largest ones 1.8 MB, extensions included. Replacements and recoveries count, and of an organisation's 32 places the last 8 are for them alone (section 20.6) |
 | age of a root key change or replacement when it is recorded | 86400 seconds, plus the skew |
 | a device key is new | 1209600 seconds (14 days) |
 | clock skew | 300 seconds |
@@ -1022,8 +1027,8 @@ This document uses the codes of storage section 18 and adds six. An implementati
 | `not_yet_valid` | a time lies more than the allowed skew in the future |
 | `expired` | a request's or account deletion's time lies more than the allowed skew in the past; a root key change reached the hub more than a day and the skew after it was signed |
 | `wrong_account` | a structure or request names another account than expected; also a device revocation for a key that is not a device key of the signing account |
-| `wrong_audience` | an account deletion, a root key change, a root key replacement, a list of openers or an opener request names another hub than the one that verifies it |
-| `broken_chain` | a root key change does not follow the account's recorded changes; a backup key or a list of openers is older than the one held |
+| `wrong_audience` | an account deletion, a root key change, a root key replacement, a list of openers, an opener request, a recovery consent or a root key recovery names another hub than the one that verifies it |
+| `broken_chain` | a root key change does not follow the account's recorded changes; a backup key, a list of openers or a recovery consent is older than the one held |
 | `opener_mismatch` | a list has no entry of this opener, or the opener did not make the entry's tag, or an opener request names another root key than the current one (section 21) |
 | `device_too_new` | the device that asks is new, and what it asks for needs one that is not |
 | `device_paused` | a waiting revocation pauses the device key that signed the request |
@@ -1040,7 +1045,8 @@ The file is JSON with these members:
 
 - `keys`: the signing keys by name, as in the storage vectors: `algorithm`, `seed`, `verifying_key` and `key_id`. The key `hub` stands for the hub root key, whose key id is the audience.
 - `accounts`: account ids by name, in hex.
-- `envelopes`: certificate, revocation, sign-out, root key change, root key replacement and account deletion cases. Each has `envelope` (hex), `verify_as` (`device-certificate`, `device-revocation`, `sign-out`, `root-key-change`, `root-key-replacement` or `account-deletion`), `key` (the expected signer), `account` (the expected account, by name), `now`, a root key change, root key replacement or account deletion case also `audience_key` (the name of the key whose key id is the verifier's audience), and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the envelope and every parsed field.
+- `envelopes`: certificate, revocation, sign-out, root key change, root key replacement, recovery consent, root key recovery and account deletion cases. Each has `envelope` (hex), `verify_as` (`device-certificate`, `device-revocation`, `sign-out`, `root-key-change`, `root-key-replacement`, `recovery-consent`, `root-key-recovery` or `account-deletion`), `key` (the expected signer), `account` (the expected account, by name), `now`, in each case that names a hub also `audience_key` (the name of the key whose key id is the verifier's audience), and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ...}` with the content id of the envelope and every parsed field.
+- `recovery_addresses`: addresses with their `salt`, and the `hash` of section 23.1 or the error.
 - `queries`: raw query strings with either their canonical pairs, each a list of the name and the value in hex, or the error.
 - `requests`: signed request cases. Each has `headers` (every value of the `Whitespace-Signature` header the request carries, so none or two are possible), `method`, `path`, `query` (raw, without the `?`), `body` (hex), `audience_key` (the name of the key whose key id is the server's audience), `key` (the name of the device key the server looked up), `account` (by name), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", ...}` with the account, key id, time, nonce and the canonical form in hex.
 
@@ -1071,7 +1077,7 @@ Regenerating is only for deliberate changes to the format. A change that alters 
 These are undecided. None of them blocks version 1 of the formats. Each lists the constraints this document already puts on the answer.
 
 1. Key transparency. Signed directory answers are answered by `docs/protocol/directory.md`: its answers carry certificates and revocations as the exact envelopes of sections 8 and 9 with R, a time, and a signature by the hub directory key with a context under `whitespace/directory/`. A change of an account's root key is visible to the account's own devices, which check the hub's root key statement (directory section 8.3), and to verifiers that pinned the old key, which refuse the new one. It is not visible to verifiers on first contact, and the hub can show different root keys to different verifiers (directory section 8.4). Closing that needs key transparency, which stays open (directory section 18, question 1).
-2. Recovery of an account whose phrase is lost or taken for good. Replacing a phrase the holder still has is answered by section 9.6. Without the old root key, only the hub could vouch for a new one. That change MUST then be visible under question 1, with a delay and a notice to every signed-in device, so the real owner can object. Version 1 does not offer it.
+2. Recovery of an account whose phrase is lost or taken for good. Replacing a phrase the holder still has is answered by section 9.6. A person who lost it can come back by mail if the old root key allowed that beforehand (section 23). For everybody else only the hub could vouch for a new root key, and version 1 does not offer that.
 3. Bringing the root key to a new device from one that is signed in, without the phrase, for example by a QR code. The recovery phrase and where the root key is kept are decided in sections 6.1 to 6.3. A signed-in device holds no root key, so the holder would still type the phrase on one of the two devices, or the signed-in device would need a power it does not have today. Constraints: the hub MUST never receive the root key or its seed. A transfer between devices MUST be authenticated by the signed-in device and encrypted with ML-KEM, never relying on TLS.
 4. Email. An account has no email address: the device key signs in, and the phrase brings the account back. Should an address come one day, it is no key and signs nothing: a confirmed email address MUST NOT by itself let anyone make a device key act for an account, since only the root key signs certificates. What email does then is for the HTTP API document: account lookup, notices, and the delay of question 2.
 5. Response signing. Section 10.9 authenticates the signed export header and the encrypted chunk sequence of a sealed export. Other identity HTTP responses, including deletion status and error responses, are unsigned and can be changed in transit. Certificates and revocations inside responses are signed already. If responses get signatures, they get their own context, `whitespace/identity/v1/api-response`, with the hub's key, and bind the request's nonce, so a response cannot be replayed for another request.
@@ -1331,7 +1337,7 @@ The device asks the hub with the hash of the opener's public key. It gets the se
 3. It computes the tag over the root key that the entry names and compares in constant time. Another tag: `opener_mismatch`.
 4. It verifies the statement (directory section 11.4). Another account in it gives `wrong_account`, and another root key than that of the copy `root_key_changed`. Then it verifies the changes by steps 3 to 5 of directory section 8.6. The root key in the tag stands where the pinned one stands in step 6 there: it is a root key of the chain, at any place, or the answer is `root_key_changed`. Every step after it is a root key change (type 20), or the answer is `root_key_replaced`.
 
-Then the device pins the root key by the same statement and changes (directory section 8.6). If it knows a later root key of the account, that fails, and so does the sign-in. At last it certifies its device key with the root key and enrols by section 10.8.
+Then the device pins the root key by the same statement and changes (directory section 8.6), as somebody who was told of it (directory section 8.8): a recovery that is still in the chain lies before the root key in the tag, so the holder of the opener is the person who took the way back. Without that, nobody who came back by mail could ever sign in with an opener. If it knows a later root key of the account, that fails, and so does the sign-in. At last it certifies its device key with the root key and enrols by section 10.8.
 
 An error at any step ends the sign-in. Until then the device MUST NOT send anything but the hash, and MUST NOT offer to go on.
 
@@ -1509,3 +1515,69 @@ The device that opened the answer empties the box.
 - A device whose key is revoked can still approve if its holder has an opener of the account, because the root key signs and not the device. A stolen opener ends with a new root key (section 21.6), not here.
 - The hub sees that two addresses use one box, and when. It can compare them with the enrolment that follows.
 - Whoever photographed the code can use up the box, so that the person has to begin anew.
+
+## 23. The way back by mail
+
+For a person who lost every opener and every device ([decision 0016](../decisions/0016-sign-in.md), section 4). They have no signature of the old root key any more. So the root key says beforehand, while its holder has it, which address the account has and whether it opens such a way back. This section says what is signed. The 14 days, the codes and the mails are rules of the hub, which no signature shows. No route of the hub takes either yet.
+
+### 23.1 The consent
+
+Structure type 28, signed by the account's root key.
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| audience | `bytes[32]` | the key id of the hub root key |
+| account | `bytes[16]` | the account id |
+| number | `u32` | 1 for the first consent of a root key, one more for each later one |
+| state | `u8` | 1 no address, 2 an address for notices only, 3 an address with the way back |
+| address | `bytes[32]` | in states 2 and 3 only: the hash of the address, below. In state 1 the next field follows at once |
+| signed at | `u64` | seconds since the Unix epoch, device clock |
+| extensions | extension list | storage section 6.6 |
+
+The hash of the address is BLAKE3 `derive_key` with the context `whitespace/identity/v1/recovery-address` over a salt of 32 random bytes, then the address: the 1 to 254 bytes of UTF-8 that the person sent. Capital letters stay as they are, and nobody brings the address into another form first. The hub stores and returns these bytes. The device that signs for a new address makes a new salt.
+
+**The salt never goes where others read the consent.** The directory shows the consent after a way back, and whoever has hash and salt can try addresses against it. The device sends the salt beside the consent. The hub keeps it with the address, and hands both to the account's own devices. So the hash ties the consent to one address for the hub and for these devices, and proves nothing to others.
+
+Parsing: version other than 1 gives `unknown_version`, number 0 and another state `malformed`.
+
+Verifying, with the root key the verifier expects: storage section 6.2 as structure type 28, then parsing, then `wrong_audience`, `wrong_account`, `not_yet_valid`, and last `broken_chain` if the verifier holds a consent of the same root key with a higher number, or one with the same number and other contents. The number goes up over all three states, so an old way back never beats a later "no address".
+
+**When it counts.** Only the newest one, and only under the account's current root key. An account without one allows nothing. A new root key therefore signs a new consent in the request that brings it, with the same address, salt and state.
+
+Decisions:
+
+- **Three states.** Section 4 of decision 0016 keeps the address for notices when somebody switches the way back off, so a plain "not allowed" cannot say that the address is gone. Rejected: the hub deletes the address at a "not allowed". Rejected: no statement at all for a removed address, because then the last "allowed" would stay the newest.
+- **The bytes as sent.** Rejected: the hash over a normal form, such as small letters. A device and the hub that differ in one rule of it would compute two hashes for one address.
+- **No hash without an address.** Rejected: 32 zero bytes in state 1, which a reader could take for a hash.
+
+### 23.2 The recovery
+
+The new root key states alone that it takes over, and that no device key goes on. Structure type 29, signed by the new root key. The payload is that of section 9.6 without the acceptance: version, audience, account, old root key, new root key, previous change, signed at and the devices. Then follow the consent of the old root key, as a `u32` length and the envelope as received, and the extension list.
+
+The rules and the errors are those of section 9.6, with one turned round: **every listed device key is ended**, and one that goes on gives `malformed`. An empty list gives it too: an account always has a device key that no earlier change ended, revoked or not. A consent of no bytes gives `malformed`, and one longer than an envelope may be `over_limit`.
+
+Verifying, with the account and the audience the verifier expects:
+
+1. Parse the payload and verify the envelope by storage section 6.2 as structure type 29, with the new root key that the payload names.
+2. The account differs: `wrong_account`. The audience differs: `wrong_audience`.
+3. Signed at more than 300 seconds after the current time: `not_yet_valid`.
+4. Verify the consent by section 23.1 with the old root key that the payload names, the same account and the same audience. An error there is the error here. A consent in another state than 3 gives `malformed`.
+
+It proves that the holder of the old root key allowed the way back at some time, and that whoever made it holds the new one. It proves neither that the consent was the last one nor who took the way back. What a verifier does with it is in directory section 8.8.
+
+A recovery is a change of the account's chain like the others: it names the one before it, a later one names it, and it counts for the most that an account can have.
+
+**Which device keys it lists.** All that no earlier change ended, revoked ones included, so that what they signed still verifies. The new device is not among them. The new root key certifies it.
+
+Decisions:
+
+- **A type of its own.** An organisation's replacement (section 20.6) counts after a person compared a code with a website, and a person's recovery only with the consent of the key before. A verifier that mixed the two up would let a hub call a person an organisation. Rejected: the consent as an extension of type 24, which a verifier that does not know the extension would leave out.
+- **The consent goes inside.** Whoever reads the chain later needs both, and a consent served beside it could be left out. Rejected: a consent in the directory for every account, which would tell everybody who allowed the way back.
+- **The hub's rules stay out of the signature.** Rejected: the day on which the way back began, signed by the hub. A hub that lies about the 14 days signs a false day too.
+
+### 23.3 What a dishonest hub can do
+
+- **Invent the way back for an account that allowed it.** It has the consent, makes a root key of its own and signs a recovery at once, without mail and without 14 days. What shows it: the old devices end, and every app that is not lied to marks the account (directory section 8.8).
+- **Hide that the consent was withdrawn.** It keeps an old consent and uses it. Only a new root key makes an old consent worthless, for everybody who knows of it.
+- **Not invent it for an account that never allowed it,** before everybody who knows the root key.

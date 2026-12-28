@@ -105,7 +105,7 @@ impl RootKeyChange {
             return Err(Error::UnsupportedAlgorithm);
         }
         let (old, new) = (old_root_key.verifying_key(), new_root_key.verifying_key());
-        let fields = normalized(fields, old, new)?;
+        let fields = normalized(fields, old, new, one_goes_on)?;
         let accepted = accepted_bytes(&fields, old, new)?;
         let acceptance = new_root_key
             .sign(&ROOT_KEY_ACCEPTANCE_CONTEXT, &accepted)
@@ -147,11 +147,13 @@ impl RootKeyChange {
 }
 
 /// `fields` in the order the payload has, for a signature about `old` and
-/// `new`. The errors are those of [`RootKeyChange::sign`].
-fn normalized(
+/// `new`. `states` tells whether the devices may have the states that they
+/// have. The errors are those of [`RootKeyChange::sign`].
+pub(super) fn normalized(
     mut fields: RootKeyChangeFields,
     old: &VerifyingKey,
     new: &VerifyingKey,
+    states: States,
 ) -> Result<RootKeyChangeFields, Error> {
     let zeros = |hash: &ContentHash| *hash.as_bytes() == [0; 32];
     if old == new || fields.previous_change.as_ref().is_some_and(zeros) {
@@ -161,17 +163,23 @@ fn normalized(
         return Err(Error::OverLimit);
     }
     fields.devices.sort_by_key(|(key_id, _)| *key_id);
-    check_devices(&fields.devices)?;
+    check_devices(&fields.devices, states)?;
     fields.extensions = normalize_extensions(fields.extensions)?;
     Ok(fields)
 }
 
-/// Checks that the key ids of `devices` strictly ascend and that at least
-/// one device goes on.
-fn check_devices(devices: &[(KeyId, DeviceState)]) -> Result<(), Error> {
+/// Whether the devices that a statement lists may have the states they have.
+pub(super) type States = fn(&[(KeyId, DeviceState)]) -> bool;
+
+/// Of a change and a replacement: somebody has to be able to use the account.
+fn one_goes_on(devices: &[(KeyId, DeviceState)]) -> bool {
+    devices.iter().any(|d| d.1 == DeviceState::GoesOn)
+}
+
+/// Checks that the key ids of `devices` strictly ascend, and their states.
+fn check_devices(devices: &[(KeyId, DeviceState)], states: States) -> Result<(), Error> {
     let ascending = devices.array_windows().all(|[a, b]| a.0 < b.0);
-    let one_goes_on = devices.iter().any(|d| d.1 == DeviceState::GoesOn);
-    if ascending && one_goes_on {
+    if ascending && states(devices) {
         Ok(())
     } else {
         Err(Error::Malformed)
@@ -179,7 +187,7 @@ fn check_devices(devices: &[(KeyId, DeviceState)]) -> Result<(), Error> {
 }
 
 /// Writes the payload up to the acceptance.
-fn write_before_acceptance(
+pub(super) fn write_before_acceptance(
     fields: &RootKeyChangeFields,
     old: &VerifyingKey,
     new: &VerifyingKey,
@@ -237,8 +245,9 @@ pub(super) fn read_root_key(r: &mut Reader<'_>) -> Result<VerifyingKey, Error> {
 }
 
 /// Reads what [`write_before_acceptance`] writes, without extensions yet.
-fn read_before_acceptance(
+pub(super) fn read_before_acceptance(
     r: &mut Reader<'_>,
+    states: States,
 ) -> Result<(RootKeyChangeFields, VerifyingKey, VerifyingKey), Error> {
     if r.u8()? != ROOT_KEY_CHANGE_VERSION {
         return Err(Error::UnknownVersion);
@@ -271,7 +280,7 @@ fn read_before_acceptance(
         };
         devices.push((key_id, state));
     }
-    check_devices(&devices)?;
+    check_devices(&devices, states)?;
     let fields = RootKeyChangeFields {
         account,
         audience,
@@ -294,7 +303,7 @@ impl Codec for RootKeyChange {
 
     fn read_payload(bytes: &[u8]) -> Result<Self, Error> {
         let mut r = Reader::new(bytes);
-        let (mut fields, old_root_key, new_root_key) = read_before_acceptance(&mut r)?;
+        let (mut fields, old_root_key, new_root_key) = read_before_acceptance(&mut r, one_goes_on)?;
         let signature_len = ROOT_KEY_ALGORITHM.signature_len();
         let acceptance = read_tagged(&mut r, signature_len, ML_DSA_87_SIGNATURE_TAG)?;
         let acceptance = Signature::from_bytes(acceptance).map_err(|_| Error::Malformed)?;
@@ -395,7 +404,7 @@ impl RootKeyReplacement {
         }
         let new = new_root_key.verifying_key();
         let replacement = Self {
-            fields: normalized(fields, old_root_key, new)?,
+            fields: normalized(fields, old_root_key, new, one_goes_on)?,
             old_root_key: old_root_key.clone(),
             new_root_key: new.clone(),
         };
@@ -428,7 +437,7 @@ impl Codec for RootKeyReplacement {
 
     fn read_payload(bytes: &[u8]) -> Result<Self, Error> {
         let mut r = Reader::new(bytes);
-        let (mut fields, old_root_key, new_root_key) = read_before_acceptance(&mut r)?;
+        let (mut fields, old_root_key, new_root_key) = read_before_acceptance(&mut r, one_goes_on)?;
         fields.extensions = read_extensions(&mut r)?;
         r.finish()?;
         Ok(Self {

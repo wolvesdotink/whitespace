@@ -17,17 +17,18 @@ mod support;
 
 use serde_json::{Value, json};
 use support::*;
-use ws_crypto::{ContentHash, SigningContext, SigningKey, VerifyingKey};
+use ws_crypto::{ContentHash, SigningContext, SigningKey, VerifyingKey, derive_key};
 use ws_protocol::{
-    AccountId, Error, Extension, KeyId, StructureType, UnixTime,
+    AccountId, ENVELOPE_HEADER_LEN, Error, Extension, KeyId, StructureType, UnixTime,
     identity::{
         AccountDeletion, Audience, CanonicalQuery, DeviceCertificate, DeviceRevocation,
-        DeviceState, HttpRequest, REQUEST_CONTEXT, ROOT_KEY_ACCEPTANCE_CONTEXT, RequestNonce,
-        RequestSignature, RootKeyChangeFields, SignOut, SignedAccountDeletion,
-        SignedDeviceCertificate, SignedDeviceRevocation, SignedRootKeyChange,
-        SignedRootKeyReplacement, SignedSignOut, canonical_request,
+        DeviceState, HttpRequest, REQUEST_CONTEXT, ROOT_KEY_ACCEPTANCE_CONTEXT, RecoveryAddress,
+        RecoveryConsent, RequestNonce, RequestSignature, RootKeyChangeFields, RootKeyRecovery,
+        SignOut, SignedAccountDeletion, SignedDeviceCertificate, SignedDeviceRevocation,
+        SignedRecoveryConsent, SignedRootKeyChange, SignedRootKeyRecovery,
+        SignedRootKeyReplacement, SignedSignOut, canonical_request, recovery_address_hash,
     },
-    limits::MAX_SIGNATURE_HEADER_LEN,
+    limits::{MAX_ENVELOPE_LEN, MAX_RECOVERY_ADDRESS_LEN, MAX_SIGNATURE_HEADER_LEN},
 };
 
 const VECTOR_FILE: &str = concat!(
@@ -69,6 +70,8 @@ fn structure_name(structure: StructureType) -> &'static str {
         StructureType::SignOut => "sign-out",
         StructureType::RootKeyChange => "root-key-change",
         StructureType::RootKeyReplacement => "root-key-replacement",
+        StructureType::RecoveryConsent => "recovery-consent",
+        StructureType::RootKeyRecovery => "root-key-recovery",
         StructureType::AccountDeletion => "account-deletion",
         _ => unreachable!("only identity structures"),
     }
@@ -81,6 +84,8 @@ fn structure_from_name(name: &str) -> StructureType {
         "sign-out" => StructureType::SignOut,
         "root-key-change" => StructureType::RootKeyChange,
         "root-key-replacement" => StructureType::RootKeyReplacement,
+        "recovery-consent" => StructureType::RecoveryConsent,
+        "root-key-recovery" => StructureType::RootKeyRecovery,
         "account-deletion" => StructureType::AccountDeletion,
         other => panic!("unknown structure {other}"),
     }
@@ -92,7 +97,7 @@ fn extensions_json(list: &[Extension]) -> Value {
         .collect()
 }
 
-/// What a root key change and a replacement state.
+/// What a root key change, a replacement and a recovery state.
 fn change_json(f: &RootKeyChangeFields, old: &VerifyingKey, new: &VerifyingKey) -> Value {
     json!({
         "audience": hex(f.audience.as_bytes()),
@@ -114,8 +119,7 @@ fn change_json(f: &RootKeyChangeFields, old: &VerifyingKey, new: &VerifyingKey) 
 
 /// What verifying an envelope gives: the id and contents as JSON, or the
 /// error. `audience_key` names the key whose key id is the verifier's
-/// audience; only a root key change or replacement and an account deletion
-/// use it.
+/// audience; what names no hub does not use it.
 fn envelope_outcome(
     structure: StructureType,
     envelope: &[u8],
@@ -190,6 +194,38 @@ fn envelope_outcome(
                 "contents": change_json(c.fields(), c.old_root_key(), c.new_root_key()),
             }))
         }
+        StructureType::RootKeyRecovery => {
+            let audience = audience.expect("a root key recovery case names an audience");
+            let v =
+                SignedRootKeyRecovery::from_bytes(envelope)?.verify(&account, &audience, now)?;
+            let c = v.contents();
+            let mut contents = change_json(c.fields(), c.old_root_key(), c.new_root_key());
+            contents["consent"] = json!(c.consent().content_id().to_text());
+            Ok(json!({ "id": v.content_id().to_text(), "contents": contents }))
+        }
+        StructureType::RecoveryConsent => {
+            let audience = audience.expect("a recovery consent case names an audience");
+            let v = SignedRecoveryConsent::from_bytes(envelope)?
+                .verify(key, &account, &audience, None, now)?;
+            let c = v.contents();
+            let (state, address) = match c.address() {
+                RecoveryAddress::None => ("no-address", None),
+                RecoveryAddress::NoticesOnly(hash) => ("notices-only", Some(hash)),
+                RecoveryAddress::WayBack(hash) => ("way-back", Some(hash)),
+            };
+            Ok(json!({
+                "id": v.content_id().to_text(),
+                "contents": {
+                    "audience": hex(c.audience().as_bytes()),
+                    "account": hex(c.account().as_bytes()),
+                    "number": c.number(),
+                    "state": state,
+                    "address": address.map(|hash| hex(hash.as_bytes())),
+                    "signed_at": c.signed_at().as_secs(),
+                    "extensions": extensions_json(c.extensions()),
+                },
+            }))
+        }
         StructureType::AccountDeletion => {
             let audience = audience.expect("a deletion case names an audience");
             let v = SignedAccountDeletion::from_bytes(envelope)?
@@ -254,6 +290,8 @@ impl EnvelopeCase {
                 verify_as,
                 StructureType::RootKeyChange
                     | StructureType::RootKeyReplacement
+                    | StructureType::RootKeyRecovery
+                    | StructureType::RecoveryConsent
                     | StructureType::AccountDeletion
             )
             .then_some("hub"),
@@ -502,6 +540,187 @@ fn root_key_replacement_cases() -> Vec<EnvelopeCase> {
             Some(NotYetValid),
         ),
     ]
+}
+
+/// The salt of every address in the consents and in `recovery_addresses`.
+const SALT: [u8; 32] = [0x5a; 32];
+/// The address in the consents, as the person typed it.
+const ADDRESS: &str = "Erika.Mustermann@Example.org";
+
+/// The hash of an address by section 23.1, without the crate's function.
+fn hand_address_hash(address: &str) -> Vec<u8> {
+    let context = "whitespace/identity/v1/recovery-address";
+    derive_key(context, &[&SALT, address.as_bytes()])
+        .export_bytes()
+        .to_vec()
+}
+
+/// The payload of a consent by section 23.1, signed at NOW. Offsets: number
+/// 49, state 53, and in states 2 and 3 address 54, signed at 86.
+fn hand_consent(number: u32, state: u8) -> Vec<u8> {
+    let mut p = vec![1];
+    p.extend(unhex(HUB_KEY_ID));
+    p.extend(unhex(ACCOUNT_HEX));
+    p.extend(number.to_be_bytes());
+    p.push(state);
+    if state != 1 {
+        p.extend(hand_address_hash(ADDRESS));
+    }
+    p.extend(NOW.to_be_bytes());
+    p.push(0);
+    p
+}
+
+fn consent_envelope(payload: Vec<u8>, signer: &str) -> Vec<u8> {
+    let key = identity_key(signer);
+    EnvelopeSpec::new(StructureType::RecoveryConsent, payload, &key).build()
+}
+
+fn recovery_consent_cases() -> Vec<EnvelopeCase> {
+    use Error::*;
+    let verify_as = StructureType::RecoveryConsent;
+    let case = |name, description, payload, signer: &'static str, intended| {
+        let envelope = consent_envelope(payload, signer);
+        EnvelopeCase::new(name, description, verify_as, envelope, "root", intended)
+    };
+    let way_back = hand_consent(1, 3);
+    let valid = |name, description, intended| {
+        case(name, description, way_back.clone(), "root", Some(intended))
+    };
+    let patched = |offset, value: &[u8]| patch(way_back.clone(), offset, value);
+    let root = identity_key("root");
+    let mut under_openers = EnvelopeSpec::new(verify_as, way_back.clone(), &root);
+    under_openers.context = StructureType::Openers.context();
+    let mut with_hash = hand_consent(1, 1);
+    with_hash.splice(54..54, hand_address_hash(ADDRESS));
+    let mut without_hash = hand_consent(1, 1);
+    without_hash[53] = 3;
+    let mut extended = hand_consent(4, 2);
+    extended.splice(extended.len() - 1.., [1, 0, 7, 0, 3, b'a', b'b', b'c']);
+    #[rustfmt::skip]
+    let cases = vec![
+        case("recovery-consent", "The first consent of root: an address with the way back.", way_back.clone(), "root", None),
+        case("recovery-consent-notices-only", "The second: the way back is off, and the address stays for notices.", hand_consent(2, 2), "root", None),
+        case("recovery-consent-no-address", "The third: the person removed the address. No hash follows the state.", hand_consent(3, 1), "root", None),
+        case("recovery-consent-extended", "The fourth, with optional extension 7.", extended, "root", None),
+        case("recovery-consent-at-window-end", "Signed 300 seconds after now.", patched(86, &(NOW + 300).to_be_bytes()), "root", None),
+        case("recovery-consent-in-future", "Signed 301 seconds after now.", patched(86, &(NOW + 301).to_be_bytes()), "root", Some(NotYetValid)),
+        case("recovery-consent-wrong-signer", "Signed by other-root, verified with root.", way_back.clone(), "other-root", Some(WrongSigner)),
+        case("recovery-consent-signed-by-device", "Signed by a device key, as somebody with an unlocked phone could.", way_back.clone(), "device", Some(UnsupportedAlgorithm)),
+        valid("recovery-consent-wrong-account", "recovery-consent, verified for other-account.", WrongAccount).account("other-account"),
+        valid("recovery-consent-other-audience", "recovery-consent, verified by a hub whose audience is the key id of other-root.", WrongAudience).audience_key("other-root"),
+        EnvelopeCase::new("recovery-consent-context-of-openers", "recovery-consent, signed under the context of a list of openers.",
+            verify_as, under_openers.build(), "root", Some(BadSignature)),
+        case("recovery-consent-version-2", "Payload version 2.", patched(0, &[2]), "root", Some(UnknownVersion)),
+        case("recovery-consent-number-0", "Number 0.", patched(49, &[0; 4]), "root", Some(Malformed)),
+        case("recovery-consent-state-0", "State 0.", patched(53, &[0]), "root", Some(Malformed)),
+        case("recovery-consent-state-4", "State 4.", patched(53, &[4]), "root", Some(Malformed)),
+        case("recovery-consent-no-address-with-hash", "State 1, and a hash follows. Its ninth byte reads as the count of extensions.", with_hash, "root", Some(OverLimit)),
+        case("recovery-consent-way-back-without-hash", "State 3, and no hash follows.", without_hash, "root", Some(Malformed)),
+    ];
+    cases
+}
+
+/// The payload of root-key-recovery by section 23.2: the one of
+/// root-key-change-first with both devices ended, and `consent` with the
+/// length `len` in place of the acceptance.
+fn hand_recovery(patches: &[(usize, &[u8])], consent: &[u8], len: usize) -> Vec<u8> {
+    let patches = [&[(5342, &[2][..])], patches].concat();
+    let mut p = hand_change(["root", "other-root", "other-root"], &patches, &[0]);
+    p.truncate(5343);
+    p.extend((len as u32).to_be_bytes());
+    p.extend(consent);
+    p.push(0);
+    p
+}
+
+fn root_key_recovery_cases() -> Vec<EnvelopeCase> {
+    use Error::*;
+    let verify_as = StructureType::RootKeyRecovery;
+    let sealed = |payload, signer: &str| {
+        EnvelopeSpec::new(verify_as, payload, &identity_key(signer)).build()
+    };
+    let case = |name, description, envelope, intended| {
+        EnvelopeCase::new(
+            name,
+            description,
+            verify_as,
+            envelope,
+            "other-root",
+            intended,
+        )
+    };
+    let by_root = |payload| consent_envelope(payload, "root");
+    let way_back = by_root(hand_consent(1, 3));
+    let with = |consent: Vec<u8>| sealed(hand_recovery(&[], &consent, consent.len()), "other-root");
+    let patched = |patches: &[(usize, &[u8])]| {
+        let payload = hand_recovery(patches, &way_back, way_back.len());
+        sealed(payload, "other-root")
+    };
+    let valid = || patched(&[]);
+    // The device count is at 5275, and 33 bytes for each of the two follow.
+    let mut no_devices = hand_recovery(&[(5275, &[0, 0])], &way_back, way_back.len());
+    no_devices.drain(5277..5343);
+    let no_devices = sealed(no_devices, "other-root");
+    let new = identity_key("other-root");
+    let payload = hand_recovery(&[], &way_back, way_back.len());
+    let mut under_replacement = EnvelopeSpec::new(verify_as, payload.clone(), &new);
+    under_replacement.context = StructureType::RootKeyReplacement.context();
+    let consent = |offset, value: &[u8]| with(by_root(patch(hand_consent(1, 3), offset, value)));
+    let list = EnvelopeSpec::new(StructureType::Openers, vec![1], &identity_key("root")).build();
+    #[rustfmt::skip]
+    let cases = vec![
+        case("root-key-recovery", "other-root states that it takes the place of root, whose consent is inside. Both devices ended.", valid(), None),
+        case("root-key-recovery-by-old-key", "The same, signed by root.", sealed(payload, "root"), Some(WrongSigner)),
+        case("root-key-recovery-context-of-replacement", "root-key-recovery, signed under the context of a root key replacement.",
+            under_replacement.build(), Some(BadSignature)),
+        case("root-key-recovery-wrong-account", "root-key-recovery, verified for other-account.", valid(), Some(WrongAccount)).account("other-account"),
+        case("root-key-recovery-other-audience", "root-key-recovery, verified by a hub whose audience is the key id of other-root.", valid(), Some(WrongAudience)).audience_key("other-root"),
+        case("root-key-recovery-in-future", "Signed 301 seconds after now.", patched(&[(5267, &(NOW + 301).to_be_bytes())]), Some(NotYetValid)),
+        case("root-key-recovery-device-goes-on", "device is listed as going on.", patched(&[(5342, &[1])]), Some(Malformed)),
+        case("root-key-recovery-without-devices", "No device is listed.", no_devices, Some(Malformed)),
+        case("root-key-recovery-notices-only", "The consent inside keeps the address for notices only.", with(by_root(hand_consent(1, 2))), Some(Malformed)),
+        case("root-key-recovery-no-address", "The consent inside says that the account has no address.", with(by_root(hand_consent(1, 1))), Some(Malformed)),
+        case("root-key-recovery-consent-by-new-key", "The new root key signed the consent itself.", with(consent_envelope(hand_consent(1, 3), "other-root")), Some(WrongSigner)),
+        case("root-key-recovery-consent-of-other-account", "The consent is for other-account.", consent(33, &unhex(OTHER_ACCOUNT_HEX)), Some(WrongAccount)),
+        case("root-key-recovery-consent-for-other-hub", "The consent is for another hub.", consent(1, &unhex(ROOT_KEY_ID)), Some(WrongAudience)),
+        case("root-key-recovery-consent-in-future", "The consent is signed 301 seconds after now.", consent(86, &(NOW + 301).to_be_bytes()), Some(NotYetValid)),
+        case("root-key-recovery-with-a-list-of-openers", "root signed the structure in the place of the consent, and it is another one.", with(list), Some(WrongStructureType)),
+        case("root-key-recovery-without-consent", "The length of the consent is 0.", with(Vec::new()), Some(Malformed)),
+        case("root-key-recovery-consent-over-limit", "The length of the consent is one more than an envelope may have.",
+            sealed(hand_recovery(&[], &way_back, MAX_ENVELOPE_LEN + 1), "other-root"), Some(OverLimit)),
+    ];
+    cases
+}
+
+/// Addresses with the hash that a consent holds, all with one salt so that
+/// the differences show.
+fn recovery_address_vectors() -> Vec<Value> {
+    let longest = "a".repeat(MAX_RECOVERY_ADDRESS_LEN);
+    let too_long = "a".repeat(MAX_RECOVERY_ADDRESS_LEN + 1);
+    #[rustfmt::skip]
+    let cases = [
+        ("As the person sent it, with capital letters. The hash in the consents.", ADDRESS, None),
+        ("The same in small letters: another hash.", "erika.mustermann@example.org", None),
+        ("The longest.", &longest, None),
+        ("One byte longer.", &too_long, Some(Error::OverLimit)),
+        ("Empty.", "", Some(Error::Malformed)),
+    ];
+    cases
+        .into_iter()
+        .map(|(description, address, intended)| {
+            let expected = match intended {
+                None => json!({ "result": "ok", "hash": hex(&hand_address_hash(address)) }),
+                Some(e) => json!({ "result": "error", "code": e.code() }),
+            };
+            json!({
+                "description": description,
+                "salt": hex(&SALT),
+                "address": address,
+                "expected": expected,
+            })
+        })
+        .collect()
 }
 
 /// The canonical form of request-valid, by section 10.3: `POST
@@ -988,6 +1207,8 @@ fn envelope_cases() -> Vec<EnvelopeCase> {
     ];
     cases.extend(root_key_change_cases());
     cases.extend(root_key_replacement_cases());
+    cases.extend(recovery_consent_cases());
+    cases.extend(root_key_recovery_cases());
     cases.sort_by_key(|c| c.name);
     cases
 }
@@ -1580,6 +1801,7 @@ fn generate() -> String {
         "keys": keys,
         "accounts": { "account": ACCOUNT_HEX, "other-account": OTHER_ACCOUNT_HEX },
         "envelopes": envelopes,
+        "recovery_addresses": recovery_address_vectors(),
         "queries": query_vectors(),
         "requests": requests,
     });
@@ -1646,6 +1868,15 @@ fn committed_vectors_pass() {
                 .unwrap_or("ok")
                 .to_string(),
         );
+    }
+
+    for case in file["recovery_addresses"].as_array().unwrap() {
+        let salt = unhex(case["salt"].as_str().unwrap()).try_into().unwrap();
+        let got = match recovery_address_hash(&salt, case["address"].as_str().unwrap()) {
+            Ok(hash) => json!({ "result": "ok", "hash": hex(hash.as_bytes()) }),
+            Err(e) => json!({ "result": "error", "code": e.code() }),
+        };
+        assert_eq!(got, case["expected"], "address {}", case["address"]);
     }
 
     for case in file["queries"].as_array().unwrap() {
@@ -1793,4 +2024,49 @@ fn hand_encoded_cases_verify_to_literal_fields() {
     assert_eq!(hex(verified.key_id().as_bytes()), DEVICE_KEY_ID);
     assert_eq!(verified.time().as_secs(), 1_800_000_000);
     assert_eq!(hex(verified.nonce().as_bytes()), NONCE_HEX);
+}
+
+/// The crate's encoder makes the bytes that the cases hold by hand.
+#[test]
+fn the_way_back_is_encoded_as_by_hand() {
+    let audience = Audience::from_bytes(unhex(HUB_KEY_ID).try_into().unwrap());
+    let salted = recovery_address_hash(&SALT, ADDRESS).unwrap();
+    let consent = |number, address| {
+        RecoveryConsent::new(audience, account(), number, address, now()).unwrap()
+    };
+    for (state, address) in [
+        (1, RecoveryAddress::None),
+        (2, RecoveryAddress::NoticesOnly(salted)),
+        (3, RecoveryAddress::WayBack(salted)),
+    ] {
+        let bytes = consent(1, address).to_payload_bytes().unwrap();
+        assert_eq!(bytes, hand_consent(1, state), "state {state}");
+    }
+
+    let by_hand = consent_envelope(hand_consent(1, 3), "root");
+    let id = |hex: &str| KeyId::from_bytes(unhex(hex).try_into().unwrap());
+    let fields = RootKeyChangeFields {
+        account: account(),
+        audience,
+        previous_change: None,
+        signed_at: now(),
+        devices: vec![
+            (id(DEVICE_KEY_ID), DeviceState::Ended),
+            (id(OTHER_DEVICE_KEY_ID), DeviceState::Ended),
+        ],
+        extensions: Vec::new(),
+    };
+    let root = identity_key("root");
+    let signed = RootKeyRecovery::sign(
+        fields,
+        root.verifying_key(),
+        SignedRecoveryConsent::from_bytes(&by_hand).unwrap(),
+        &identity_key("other-root"),
+    );
+    let payload = hand_recovery(&[], &by_hand, by_hand.len());
+    let signed = signed.unwrap();
+    assert_eq!(
+        signed.as_bytes()[ENVELOPE_HEADER_LEN..][..payload.len()],
+        payload
+    );
 }

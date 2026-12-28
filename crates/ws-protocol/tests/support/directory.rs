@@ -189,7 +189,39 @@ pub fn root_key_replacement(
     envelope(StructureType::RootKeyReplacement, p, keys[1])
 }
 
-/// What the payloads of both begin with.
+/// A recovery consent by identity section 23.1: the first of the root key
+/// `signer`, with an address in states 2 and 3.
+pub fn recovery_consent(signer: &str, state: u8) -> Vec<u8> {
+    let mut p = vec![1];
+    p.extend(dkey_id("hub-root"));
+    p.extend(ACCOUNT);
+    p.extend([0, 0, 0, 1, state]);
+    if state != 1 {
+        p.extend([0x5b; 32]);
+    }
+    p.extend(u64b(CERTIFIED_AT));
+    p.push(0);
+    envelope(StructureType::RecoveryConsent, p, signer)
+}
+
+/// A root key recovery envelope by identity section 23.2, as
+/// [`root_key_replacement`] with `consent` inside. Every device ended.
+pub fn root_key_recovery(
+    keys: [&str; 2],
+    previous: Option<&[u8]>,
+    signed: u64,
+    devices: &[&str],
+    consent: &[u8],
+) -> Vec<u8> {
+    let devices: Vec<_> = devices.iter().map(|device| (*device, 2)).collect();
+    let mut p = change_payload(keys, previous, signed, "hub-root", &devices);
+    p.extend((consent.len() as u32).to_be_bytes());
+    p.extend(consent);
+    p.push(0);
+    envelope(StructureType::RootKeyRecovery, p, keys[1])
+}
+
+/// What the payloads of all three begin with.
 fn change_payload(
     [old, new]: [&str; 2],
     previous: Option<&[u8]>,

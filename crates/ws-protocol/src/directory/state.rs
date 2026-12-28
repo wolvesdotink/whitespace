@@ -636,6 +636,25 @@ impl DirectoryState {
         })
     }
 
+    /// As [`pin`](Self::pin), through [`RootKeyPins::pin_recovered`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ClockWentBack`] if `now` is earlier than the clock floor,
+    /// then as for [`RootKeyPins::pin_recovered`].
+    pub fn pin_recovered(
+        &mut self,
+        account: &AccountId,
+        statement: &SignedRootKeyStatement,
+        changes: &[&[u8]],
+        now: UnixTime,
+        told: &VerifyingKey,
+    ) -> Result<VerifiedRootKeyStatement, Error> {
+        self.take(account, now, |pins, keyring| {
+            pins.pin_recovered(account, statement, changes, keyring, now, told)
+        })
+    }
+
     /// Changes the pin of `account` with `pin`, and what rests on it.
     fn take(
         &mut self,

@@ -6,7 +6,7 @@ use ws_crypto::{SigningKey, VerifyingKey};
 
 use crate::{
     AccountId, Error, KeyId, UnixTime,
-    codec::{Reader, Writer, narrow},
+    codec::{Reader, Writer},
     directory::{
         HubKeyRole, HubKeyStanding, HubKeyring, RootKeyPins, RootKeyStep, check_fresh,
         root_key::follow_device,
@@ -14,11 +14,10 @@ use crate::{
     envelope::{self, Codec, Signed, Structure, StructureType, Verified, private::Sealed},
     identity::{
         SignedDeviceCertificate, SignedDeviceRevocation, SignedRootKeyChange,
-        SignedRootKeyReplacement, SignedSignOut, VerifiedDeviceCertificate,
+        SignedRootKeyRecovery, SignedRootKeyReplacement, SignedSignOut, VerifiedDeviceCertificate,
         VerifiedDeviceRevocation, VerifiedSignOut,
     },
     ids::check_not_future,
-    limits::MAX_ENVELOPE_LEN,
     object::{Extension, normalize_extensions, read_extensions, write_extensions},
     post::KeyStatus,
 };
@@ -40,6 +39,8 @@ pub enum Revocation {
     RootKeyChange(SignedRootKeyChange),
     /// A root key replacement that ended the device key, structure type 24.
     RootKeyReplacement(SignedRootKeyReplacement),
+    /// A root key recovery that ended the device key, structure type 29.
+    RootKeyRecovery(SignedRootKeyRecovery),
 }
 
 impl Revocation {
@@ -49,7 +50,7 @@ impl Revocation {
     /// # Errors
     ///
     /// The errors of [`Signed::from_bytes`], and
-    /// [`Error::WrongStructureType`] if it is none of the four.
+    /// [`Error::WrongStructureType`] if it is none of the five.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         // The layout does not depend on the structure type, so parse it
         // once and look at the type afterwards.
@@ -65,6 +66,9 @@ impl Revocation {
             c if c == StructureType::RootKeyReplacement.code() => Ok(Self::RootKeyReplacement(
                 SignedRootKeyReplacement::from_bytes(bytes)?,
             )),
+            c if c == StructureType::RootKeyRecovery.code() => Ok(Self::RootKeyRecovery(
+                SignedRootKeyRecovery::from_bytes(bytes)?,
+            )),
             _ => Err(Error::WrongStructureType),
         }
     }
@@ -76,6 +80,7 @@ impl Revocation {
             Self::SignOut(s) => s.as_bytes(),
             Self::RootKeyChange(c) => c.as_bytes(),
             Self::RootKeyReplacement(r) => r.as_bytes(),
+            Self::RootKeyRecovery(r) => r.as_bytes(),
         }
     }
 }
@@ -88,9 +93,9 @@ pub enum VerifiedRevocation {
     Device(VerifiedDeviceRevocation),
     /// A sign-out, verified with the revoked device key.
     SignOut(VerifiedSignOut),
-    /// The root key change or replacement of the pinned chain that ended the
-    /// device key.
-    RootKeyChange(RootKeyStep),
+    /// The root key change, replacement or recovery of the pinned chain that
+    /// ended the device key.
+    RootKeyChange(Box<RootKeyStep>),
 }
 
 /// The directory's answer for one device key. Structure type 49, signed
@@ -230,25 +235,6 @@ fn check_times(
     }
 }
 
-/// Reads an embedded envelope: a `u32` length, 1 to [`MAX_ENVELOPE_LEN`],
-/// then the envelope, parsed by section 6.2 of the storage protocol.
-fn read_embedded<'a>(r: &mut Reader<'a>) -> Result<&'a [u8], Error> {
-    let len = usize::try_from(r.u32()?).map_err(|_| Error::OverLimit)?;
-    if len == 0 {
-        return Err(Error::Malformed);
-    }
-    if len > MAX_ENVELOPE_LEN {
-        return Err(Error::OverLimit);
-    }
-    r.bytes(len)
-}
-
-fn write_embedded(bytes: &[u8], w: &mut Writer) -> Result<(), Error> {
-    w.u32(narrow(bytes.len())?);
-    w.bytes(bytes);
-    Ok(())
-}
-
 impl Sealed for KeyStanding {}
 
 impl Codec for KeyStanding {
@@ -257,13 +243,13 @@ impl Codec for KeyStanding {
         w.bytes(self.account.as_bytes());
         w.u64(self.answered_at.as_secs());
         w.u64(self.certified_at.as_secs());
-        write_embedded(self.certificate.as_bytes(), w)?;
+        w.embedded(self.certificate.as_bytes())?;
         match &self.revocation {
             None => w.u8(0),
             Some((revoked_at, revocation)) => {
                 w.u8(1);
                 w.u64(revoked_at.as_secs());
-                write_embedded(revocation.as_bytes(), w)?;
+                w.embedded(revocation.as_bytes())?;
             }
         }
         write_extensions(&self.extensions, w)
@@ -278,13 +264,13 @@ impl Codec for KeyStanding {
         let answered_at = UnixTime::from_secs(r.u64()?);
         let certified_at = UnixTime::from_secs(r.u64()?);
         check_times(answered_at, certified_at, None)?;
-        let certificate = SignedDeviceCertificate::from_bytes(read_embedded(&mut r)?)?;
+        let certificate = SignedDeviceCertificate::from_bytes(r.embedded()?)?;
         let revocation = match r.u8()? {
             0 => None,
             1 => {
                 let revoked_at = UnixTime::from_secs(r.u64()?);
                 check_times(answered_at, certified_at, Some(revoked_at))?;
-                let revocation = Revocation::from_bytes(read_embedded(&mut r)?)?;
+                let revocation = Revocation::from_bytes(r.embedded()?)?;
                 Some((revoked_at, revocation))
             }
             _ => return Err(Error::Malformed),
@@ -503,12 +489,14 @@ pub(crate) fn check_embedded(
         }
         Some((
             revoked_at,
-            ended @ (Revocation::RootKeyChange(_) | Revocation::RootKeyReplacement(_)),
+            ended @ (Revocation::RootKeyChange(_)
+            | Revocation::RootKeyReplacement(_)
+            | Revocation::RootKeyRecovery(_)),
         )) => {
             let change = ended_by.filter(|change| change.as_bytes() == ended.as_bytes());
             let change = change.ok_or(Error::WrongSigner)?;
             check_not_future(change.fields().signed_at, *revoked_at)?;
-            Some(VerifiedRevocation::RootKeyChange(change.clone()))
+            Some(VerifiedRevocation::RootKeyChange(Box::new(change.clone())))
         }
     };
     Ok((certificate, revocation))

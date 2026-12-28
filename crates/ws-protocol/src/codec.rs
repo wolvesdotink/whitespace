@@ -3,7 +3,7 @@
 //! Integers are unsigned and big-endian. A reader that runs out of bytes
 //! returns [`Error::Malformed`]. Nothing here panics on any input.
 
-use crate::Error;
+use crate::{Error, limits::MAX_ENVELOPE_LEN};
 
 /// Reads values from a byte slice, front to back.
 pub(crate) struct Reader<'a> {
@@ -41,6 +41,19 @@ impl<'a> Reader<'a> {
 
     pub(crate) fn u64(&mut self) -> Result<u64, Error> {
         Ok(u64::from_be_bytes(self.array()?))
+    }
+
+    /// Reads an embedded envelope: a `u32` length, 1 to [`MAX_ENVELOPE_LEN`],
+    /// then the envelope, which section 6.2 of the storage protocol parses.
+    pub(crate) fn embedded(&mut self) -> Result<&'a [u8], Error> {
+        let len = usize::try_from(self.u32()?).map_err(|_| Error::OverLimit)?;
+        if len == 0 {
+            return Err(Error::Malformed);
+        }
+        if len > MAX_ENVELOPE_LEN {
+            return Err(Error::OverLimit);
+        }
+        self.bytes(len)
     }
 
     /// Everything not read yet.
@@ -86,6 +99,13 @@ impl Writer {
 
     pub(crate) fn u64(&mut self, value: u64) {
         self.bytes(&value.to_be_bytes());
+    }
+
+    /// Writes an envelope as [`Reader::embedded`] reads it.
+    pub(crate) fn embedded(&mut self, envelope: &[u8]) -> Result<(), Error> {
+        self.u32(narrow(envelope.len())?);
+        self.bytes(envelope);
+        Ok(())
     }
 
     pub(crate) fn into_vec(self) -> Vec<u8> {

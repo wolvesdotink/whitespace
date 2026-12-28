@@ -1031,6 +1031,11 @@ export enum ErrorCode {
      */
     RootKeyReplaced,
     /**
+     * The root key changes lead to the statement's root key, and one of them
+     * is the way back of a person who lost the key before.
+     */
+    RootKeyRecovered,
+    /**
      * The root key changes served for an account do not form one chain that
      * leads to its root key.
      */
@@ -1179,32 +1184,33 @@ const FfiConverterTypeErrorCode = (() => {
                 case 25: return ErrorCode.RevocationMismatch;
                 case 26: return ErrorCode.RootKeyChanged;
                 case 27: return ErrorCode.RootKeyReplaced;
-                case 28: return ErrorCode.BrokenChain;
-                case 29: return ErrorCode.RoleConflict;
-                case 30: return ErrorCode.OpenerMismatch;
-                case 31: return ErrorCode.ClockWentBack;
-                case 32: return ErrorCode.MissingSignature;
-                case 33: return ErrorCode.Replayed;
-                case 34: return ErrorCode.TermsMismatch;
-                case 35: return ErrorCode.SigningFailed;
-                case 36: return ErrorCode.UnsupportedBlock;
-                case 37: return ErrorCode.UnusedMedia;
-                case 38: return ErrorCode.InvalidCharacters;
-                case 39: return ErrorCode.NotNormalized;
-                case 40: return ErrorCode.InvalidFormat;
-                case 41: return ErrorCode.ClusterTooLong;
-                case 42: return ErrorCode.TooLong;
-                case 43: return ErrorCode.MissingPartnershipLabel;
-                case 44: return ErrorCode.AspectMismatch;
-                case 45: return ErrorCode.OutOfRange;
-                case 46: return ErrorCode.MediaTypeNotSupported;
-                case 47: return ErrorCode.InvalidInput;
-                case 48: return ErrorCode.WrongKeyKind;
-                case 49: return ErrorCode.WrongHub;
-                case 50: return ErrorCode.SignedOut;
-                case 51: return ErrorCode.StateCorrupt;
-                case 52: return ErrorCode.Randomness;
-                case 53: return ErrorCode.Unexpected;
+                case 28: return ErrorCode.RootKeyRecovered;
+                case 29: return ErrorCode.BrokenChain;
+                case 30: return ErrorCode.RoleConflict;
+                case 31: return ErrorCode.OpenerMismatch;
+                case 32: return ErrorCode.ClockWentBack;
+                case 33: return ErrorCode.MissingSignature;
+                case 34: return ErrorCode.Replayed;
+                case 35: return ErrorCode.TermsMismatch;
+                case 36: return ErrorCode.SigningFailed;
+                case 37: return ErrorCode.UnsupportedBlock;
+                case 38: return ErrorCode.UnusedMedia;
+                case 39: return ErrorCode.InvalidCharacters;
+                case 40: return ErrorCode.NotNormalized;
+                case 41: return ErrorCode.InvalidFormat;
+                case 42: return ErrorCode.ClusterTooLong;
+                case 43: return ErrorCode.TooLong;
+                case 44: return ErrorCode.MissingPartnershipLabel;
+                case 45: return ErrorCode.AspectMismatch;
+                case 46: return ErrorCode.OutOfRange;
+                case 47: return ErrorCode.MediaTypeNotSupported;
+                case 48: return ErrorCode.InvalidInput;
+                case 49: return ErrorCode.WrongKeyKind;
+                case 50: return ErrorCode.WrongHub;
+                case 51: return ErrorCode.SignedOut;
+                case 52: return ErrorCode.StateCorrupt;
+                case 53: return ErrorCode.Randomness;
+                case 54: return ErrorCode.Unexpected;
                 default: throw new UniffiInternalError.UnexpectedEnumCase();
             }
         }
@@ -1237,32 +1243,33 @@ const FfiConverterTypeErrorCode = (() => {
                 case ErrorCode.RevocationMismatch: return c.writeI32(25);
                 case ErrorCode.RootKeyChanged: return c.writeI32(26);
                 case ErrorCode.RootKeyReplaced: return c.writeI32(27);
-                case ErrorCode.BrokenChain: return c.writeI32(28);
-                case ErrorCode.RoleConflict: return c.writeI32(29);
-                case ErrorCode.OpenerMismatch: return c.writeI32(30);
-                case ErrorCode.ClockWentBack: return c.writeI32(31);
-                case ErrorCode.MissingSignature: return c.writeI32(32);
-                case ErrorCode.Replayed: return c.writeI32(33);
-                case ErrorCode.TermsMismatch: return c.writeI32(34);
-                case ErrorCode.SigningFailed: return c.writeI32(35);
-                case ErrorCode.UnsupportedBlock: return c.writeI32(36);
-                case ErrorCode.UnusedMedia: return c.writeI32(37);
-                case ErrorCode.InvalidCharacters: return c.writeI32(38);
-                case ErrorCode.NotNormalized: return c.writeI32(39);
-                case ErrorCode.InvalidFormat: return c.writeI32(40);
-                case ErrorCode.ClusterTooLong: return c.writeI32(41);
-                case ErrorCode.TooLong: return c.writeI32(42);
-                case ErrorCode.MissingPartnershipLabel: return c.writeI32(43);
-                case ErrorCode.AspectMismatch: return c.writeI32(44);
-                case ErrorCode.OutOfRange: return c.writeI32(45);
-                case ErrorCode.MediaTypeNotSupported: return c.writeI32(46);
-                case ErrorCode.InvalidInput: return c.writeI32(47);
-                case ErrorCode.WrongKeyKind: return c.writeI32(48);
-                case ErrorCode.WrongHub: return c.writeI32(49);
-                case ErrorCode.SignedOut: return c.writeI32(50);
-                case ErrorCode.StateCorrupt: return c.writeI32(51);
-                case ErrorCode.Randomness: return c.writeI32(52);
-                case ErrorCode.Unexpected: return c.writeI32(53);
+                case ErrorCode.RootKeyRecovered: return c.writeI32(28);
+                case ErrorCode.BrokenChain: return c.writeI32(29);
+                case ErrorCode.RoleConflict: return c.writeI32(30);
+                case ErrorCode.OpenerMismatch: return c.writeI32(31);
+                case ErrorCode.ClockWentBack: return c.writeI32(32);
+                case ErrorCode.MissingSignature: return c.writeI32(33);
+                case ErrorCode.Replayed: return c.writeI32(34);
+                case ErrorCode.TermsMismatch: return c.writeI32(35);
+                case ErrorCode.SigningFailed: return c.writeI32(36);
+                case ErrorCode.UnsupportedBlock: return c.writeI32(37);
+                case ErrorCode.UnusedMedia: return c.writeI32(38);
+                case ErrorCode.InvalidCharacters: return c.writeI32(39);
+                case ErrorCode.NotNormalized: return c.writeI32(40);
+                case ErrorCode.InvalidFormat: return c.writeI32(41);
+                case ErrorCode.ClusterTooLong: return c.writeI32(42);
+                case ErrorCode.TooLong: return c.writeI32(43);
+                case ErrorCode.MissingPartnershipLabel: return c.writeI32(44);
+                case ErrorCode.AspectMismatch: return c.writeI32(45);
+                case ErrorCode.OutOfRange: return c.writeI32(46);
+                case ErrorCode.MediaTypeNotSupported: return c.writeI32(47);
+                case ErrorCode.InvalidInput: return c.writeI32(48);
+                case ErrorCode.WrongKeyKind: return c.writeI32(49);
+                case ErrorCode.WrongHub: return c.writeI32(50);
+                case ErrorCode.SignedOut: return c.writeI32(51);
+                case ErrorCode.StateCorrupt: return c.writeI32(52);
+                case ErrorCode.Randomness: return c.writeI32(53);
+                case ErrorCode.Unexpected: return c.writeI32(54);
             }
         }
         allocationSize(value: TypeName): number {
@@ -4755,7 +4762,8 @@ private constructor(pointer: UniffiHandle) {
  *
  * # Errors
  *
- * Those of [`change`](Self::change), and
+ * Those of [`change`](Self::change), which here takes no recovery as the
+ * change before, since no organisation has one, and
  * [`InvalidInput`](crate::ErrorCode::InvalidInput) or
  * [`UnsupportedAlgorithm`](crate::ErrorCode::UnsupportedAlgorithm) for
  * an old root key that is not an ML-DSA-87 verifying key.
@@ -5800,9 +5808,11 @@ export class ViewerState extends UniffiAbstractObject {
  * [`BrokenChain`](ErrorCode::BrokenChain) if they do not lead to the
  * statement's root key,
  * [`RootKeyChanged`](ErrorCode::RootKeyChanged) if another root key is
- * pinned and they do not lead on from it, and
+ * pinned and they do not lead on from it,
  * [`RootKeyReplaced`](ErrorCode::RootKeyReplaced) if they do through an
- * organisation's replacement of a lost key that the pin does not have.
+ * organisation's replacement of a lost key that the pin does not have, and
+ * [`RootKeyRecovered`](ErrorCode::RootKeyRecovered) if they do through a
+ * person's way back by mail. No call here takes that one yet.
  * On an error no pin changes.
  */
     pinRootKey(account: Uint8Array, envelope: Uint8Array, changes: Array<Uint8Array>, systemTime: bigint): bigint /*throws*/ {
@@ -10618,7 +10628,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_open_backup() !== 35548) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_open_backup");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_replace_lost() !== 45374) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_replace_lost() !== 56385) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_rootkey_replace_lost");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_rootkey_reseal_backup() !== 60547) {
@@ -10762,7 +10772,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pin_replaced_root_key() !== 30264) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_pin_replaced_root_key");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pin_root_key() !== 10453) {
+    if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pin_root_key() !== 53768) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_viewerstate_pin_root_key");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_viewerstate_pinned_root_key() !== 35296) {
