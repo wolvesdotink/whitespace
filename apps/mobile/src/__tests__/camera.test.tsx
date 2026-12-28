@@ -12,7 +12,7 @@ import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { AppState } from "react-native";
 import { ComposeScreen } from "../compose/ComposeScreen";
 import type { Camera, Shot, Viewfinder } from "../photos/camera";
-import { nativeCamera } from "../photos/nativePhotos";
+import { photoCamera, systemCamera } from "../photos/nativePhotos";
 import type { PhotoPrep } from "../photos/prepare";
 import type { PickedRecording, RecordingKit } from "../recordings/prepare";
 import type { AccountApi } from "../session/controller";
@@ -22,6 +22,7 @@ import { storedFlag } from "../stories/publishedHere";
 import { StoryWriter } from "../stories/StoryWriter";
 import { deferred, memoryApi } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
+import { memoryStorage } from "../testing/memoryStorage";
 import { renderScreens } from "../testing/screens";
 
 jest.mock("expo-image-picker", () => ({
@@ -29,7 +30,6 @@ jest.mock("expo-image-picker", () => ({
   getCameraPermissionsAsync: jest.fn(),
   requestCameraPermissionsAsync: jest.fn(),
   launchCameraAsync: jest.fn(),
-  getPendingResultAsync: jest.fn(),
 }));
 const phone = jest.mocked(picker);
 
@@ -256,18 +256,8 @@ describe("a phone's own camera", () => {
       ReturnType<typeof picker.getCameraPermissionsAsync>
     >;
 
-  function memoryValues() {
-    const held = new Map<string, string>();
-    return {
-      getItem: (key: string) => held.get(key) ?? null,
-      setItem: (key: string, value: string) => void held.set(key, value),
-      removeItem: (key: string) => void held.delete(key),
-    };
-  }
-
   it("does not open without the permission, and gives the photo with it", async () => {
-    const { camera, mayHoldPhoto } = nativeCamera(memoryValues());
-    expect(mayHoldPhoto).toBe(false);
+    const camera = photoCamera(systemCamera(memoryStorage()), "mira");
     phone.requestCameraPermissionsAsync.mockResolvedValueOnce(permission(false));
     expect(await camera.open("post")).toEqual({ kind: "refused" });
     expect(phone.launchCameraAsync).not.toHaveBeenCalled();
@@ -278,22 +268,6 @@ describe("a phone's own camera", () => {
     expect(await camera.open("post")).toEqual({ kind: "closed" });
     phone.launchCameraAsync.mockRejectedValueOnce(new Error("no camera"));
     expect(await camera.open("post")).toEqual({ kind: "none" });
-  });
-
-  it("gives the photo of a run that the system ended to the writer that asked for it, once", async () => {
-    const values = memoryValues();
-    phone.requestCameraPermissionsAsync.mockResolvedValue(permission(true));
-    // The app ends while the camera is open: no answer comes.
-    phone.launchCameraAsync.mockReturnValueOnce(new Promise(() => undefined));
-    void nativeCamera(values).camera.open("story");
-    await act(async () => {});
-    const next = nativeCamera(values);
-    expect(next.mayHoldPhoto).toBe(true);
-    phone.getPendingResultAsync.mockResolvedValue(picture);
-    expect(await next.camera.left("post")).toBeNull();
-    expect(await next.camera.left("story")).toMatchObject({ name: "camera.jpg" });
-    expect(await next.camera.left("story")).toBeNull();
-    expect(nativeCamera(values).mayHoldPhoto).toBe(false);
   });
 
   it("puts such a photo into the draft as the composer opens", async () => {

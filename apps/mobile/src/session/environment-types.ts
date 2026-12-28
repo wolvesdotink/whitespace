@@ -197,8 +197,8 @@ export type SessionEnvironment =
        * and `encodePhoto` the composer offers no photos.
        */
       readonly pickPhotos?: (multiple?: boolean) => Promise<readonly PickedPhoto[]>;
-      /** The camera, for a photo beside the picked ones, where the platform gives the app one. */
-      readonly camera?: Camera | undefined;
+      /** The camera of `account`, for a photo beside the picked ones, where the platform gives the app one. */
+      readonly camera?: ((account: string) => Camera | undefined) | undefined;
       /**
        * Writes the copy of a picked photo that the composer publishes: a
        * new JPEG from decoded pixels (`PhotoEncoder`).

@@ -58,7 +58,7 @@ export function defaultEnvironment(): SessionEnvironment {
       saveFile: download,
       decodeImage: webDecoder,
       pickPhotos: webPickPhotos,
-      camera: webCamera(),
+      camera: webCamera,
       encodePhoto: webPhotoEncoder,
       push: webPush(),
       ...(RECORDINGS_OFFERED && {
