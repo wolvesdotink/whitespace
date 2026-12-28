@@ -104,6 +104,9 @@ pub enum StructureType {
     /// A side's signature under the terms of a collaboration, signed by a
     /// device key of the person who acts. Code 80.
     TermsSignature,
+    /// The likes and views of a post of a collaboration, signed by the hub
+    /// media key. Code 81.
+    FiguresRecord,
     /// A hub key certificate, signed by the hub root key. Code 48.
     HubKeyCertificate,
     /// A key standing answer of the key directory, signed by the hub
@@ -149,6 +152,7 @@ impl StructureType {
             Self::Comment => 64,
             Self::CommentRecord => 65,
             Self::TermsSignature => 80,
+            Self::FiguresRecord => 81,
             Self::HubKeyCertificate => 48,
             Self::MlsKeyCertificate => 19,
             Self::ReceivingKey => 23,
@@ -191,6 +195,9 @@ impl StructureType {
             Self::CommentRecord => SigningContext::new(b"whitespace/comments/v1/record"),
             Self::TermsSignature => {
                 SigningContext::new(b"whitespace/collaborations/v1/terms-signature")
+            }
+            Self::FiguresRecord => {
+                SigningContext::new(b"whitespace/collaborations/v1/figures-record")
             }
             Self::HubKeyCertificate => {
                 SigningContext::new(b"whitespace/directory/v1/hub-key-certificate")
@@ -237,6 +244,7 @@ impl StructureType {
             | Self::Comment
             | Self::CommentRecord
             | Self::TermsSignature
+            | Self::FiguresRecord
             | Self::KeyStanding
             | Self::RootKeyStatement
             | Self::ProviderEntry
@@ -270,8 +278,8 @@ pub(crate) trait Codec: Sized {
 /// [`DeviceCertificate`], [`DeviceRevocation`], [`SignOut`], [`RootKeyChange`],
 /// [`RootKeyReplacement`], [`AccountDeletion`] and
 /// [`ExportHeader`], a
-/// [`Post`], a [`Publication`], a [`Story`], a [`Comment`], a [`CommentRecord`], a [`TermsSignature`], or one
-/// of the directory structures
+/// [`Post`], a [`Publication`], a [`Story`], a [`Comment`], a [`CommentRecord`], a [`TermsSignature`], a
+/// [`FiguresRecord`], or one of the directory structures
 /// [`HubKeyCertificate`], [`KeyStanding`], [`RootKeyStatement`] and
 /// [`ProviderEntry`], an [`MlsKeyCertificate`], a [`ReceivingKey`], a
 /// [`BackupKey`], a [`BackupIndex`] or a [`ConnectionStatement`]. Other crates cannot implement it.
@@ -305,6 +313,7 @@ pub(crate) trait Codec: Sized {
 /// [`Comment`]: crate::comment::Comment
 /// [`CommentRecord`]: crate::comment::CommentRecord
 /// [`TermsSignature`]: crate::terms::TermsSignature
+/// [`FiguresRecord`]: crate::figures::FiguresRecord
 /// [`HubKeyCertificate`]: crate::directory::HubKeyCertificate
 /// [`KeyStanding`]: crate::directory::KeyStanding
 /// [`RootKeyStatement`]: crate::directory::RootKeyStatement

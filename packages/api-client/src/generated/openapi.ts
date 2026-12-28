@@ -305,6 +305,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/collaborations/requests/{id}/drafts/{draft}/figures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Share the figures of a part.
+         * @description The side that delivered a part shows the other side how often its post was
+         *     liked and viewed. The hub takes both numbers now and once, and signs them.
+         *     Nothing changes them or takes them back. A repeat changes nothing.
+         */
+        post: operations["share_collaboration_figures"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/collaborations/requests/{id}/parts": {
         parameters: {
             query?: never;
@@ -7480,6 +7502,28 @@ export interface components {
              * @description When it said so, in seconds since the Unix epoch.
              */
             answered_at?: number | null;
+            /**
+             * Format: int64
+             * @description When the hub took the likes and views, in seconds since the Unix epoch.
+             *     Absent until then.
+             */
+            figures_at?: number | null;
+            /**
+             * Format: int64
+             * @description When the hub looks for the likes and views, in seconds since the Unix epoch.
+             *     For a story that is its end, and for a post 7 days after it went live. It
+             *     takes them then, unless the part is deleted or a moderator withholds it.
+             *     For such a post, and for one whose terms share them only later, it looks
+             *     again each day until day 60, and this is the next day. Absent unless the
+             *     terms that hold share the figures, and once the hub took them or gave up.
+             */
+            figures_due?: number | null;
+            /**
+             * @description Both numbers, as an envelope of structure type 81 (section 11 of
+             *     docs/protocol/collaborations.md) in base64url without padding. Absent
+             *     until the hub took them, and while its key may not sign.
+             */
+            figures_record?: string | null;
             /** @description The id of the post or story, 66 lowercase hex digits. */
             id: string;
             /**
@@ -15159,6 +15203,79 @@ export interface operations {
                 };
             };
             /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_reachable`. */
+            422: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    share_collaboration_figures: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+                /** @description The post id of the draft that went live, 66 lowercase hex digits. */
+                draft: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hub took the figures. The parts as they stand now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationParts"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. `draft_not_found`: the caller delivered no such draft that went live. `post_not_found`: its post is deleted, or a moderator withholds it. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `figures_agreed`: the terms that hold share the figures, so the hub takes them when `figures_due` says. `request_removed`. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request has a body. */
             413: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

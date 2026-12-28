@@ -44,7 +44,7 @@ impl Table {
         let mut tx = self.site.pool.begin().await.unwrap();
         let draft = ContentId::from_text(draft).unwrap();
         let (state, at) = (self.state(), UnixTime::from_secs(START));
-        let live = DraftRecords.draft_goes_live(&state, &mut tx, &draft, at);
+        let live = DraftRecords.draft_goes_live(&state, &mut tx, &draft, None, at);
         assert_eq!(live.await.unwrap(), GoesLive::Live { paid_by: None });
         tx.commit().await.unwrap();
     }
@@ -129,6 +129,26 @@ async fn only_the_newest_draft_goes_live_and_only_with_a_yes(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn the_exports_of_both_sides_hold_the_figures_of_a_part(pool: PgPool) {
+    let table = Table::start(pool).await;
+    table.agree_on(posts(1, &["The door."])).await;
+    let draft = table.submitted(0, "A door.").await;
+    table.approve(2, &draft).await;
+    table.publish(&draft).await;
+    let taken = "UPDATE collaborations.drafts
+                 SET figures_due = NULL, figures_at = live_at, likes = 3, views = 40";
+    table.site.run(&[taken]).await;
+    for side in [1, 2] {
+        let records = table.site.export(account(side)).await.into_iter();
+        let drafts = records.filter(|record| record["kind"] == "draft");
+        let of = |record: Value| json!([record["data"]["figures_at"], record["data"]["figures"]]);
+        let figures = drafts.map(of);
+        let taken = json!([START, { "likes": 3, "views": 40 }]);
+        assert_eq!(figures.collect::<Vec<_>>(), [taken]);
+    }
+}
+
+#[sqlx::test(migrations = false)]
 async fn a_publication_and_a_new_draft_at_once_take_turns(pool: PgPool) {
     let table = Table::start(pool.clone()).await;
     table.agree_on(posts(1, &["The door."])).await;
@@ -148,7 +168,7 @@ async fn a_publication_and_a_new_draft_at_once_take_turns(pool: PgPool) {
             if stored {
                 let at = UnixTime::from_secs(START);
                 let state = table.state();
-                let live = DraftRecords.draft_goes_live(&state, &mut tx, &id, at);
+                let live = DraftRecords.draft_goes_live(&state, &mut tx, &id, None, at);
                 assert_eq!(live.await.unwrap(), GoesLive::Live { paid_by: None });
                 tx.commit().await.unwrap();
             } else {

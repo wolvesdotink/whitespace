@@ -1582,7 +1582,7 @@ async fn get_views(
         .ok_or_else(|| malformed("The query names 1 to 50 post ids, and there is no body."))?;
     let author = reading_account(&state, &signed, ActingRole::Editor).await?;
     let mut conn = state.pool().acquire().await?;
-    let found = store::views::of(&mut conn, &author, &ids).await?;
+    let found = store::views::of(&mut conn, &author, &ids, true).await?;
     Ok(Json(ViewCounts::new(&ids, &found)))
 }
 

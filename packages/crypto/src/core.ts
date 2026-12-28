@@ -361,6 +361,14 @@ export interface StoryDraftToVerify extends GivenDraft {
   readonly mention?: Uint8Array;
 }
 
+/** The likes and views of a part of a collaboration, as the hub signed them. */
+export interface VerifiedFigures {
+  readonly likes: number;
+  readonly views: number;
+  /** When the hub took both numbers, by its clock. */
+  readonly takenAt: UnixSeconds;
+}
+
 /** What `ViewerState.verifyTerms` checks. */
 export interface TermsToVerify {
   /** The envelope with the signature, decoded. */
@@ -2238,6 +2246,22 @@ export class ViewerState {
     );
     try {
       return Object.freeze({ signedAt: unixSeconds(made.signedAt), forItself: made.forItself });
+    } finally {
+      made.free();
+    }
+  }
+
+  /**
+   * Verifies the likes and views of `draft`, 33 bytes, the id of the draft that
+   * went live, of `account`, 16 bytes, the side that delivered the part
+   * (collaborations protocol section 11).
+   */
+  verifyFigures(record: Uint8Array, draft: Uint8Array, account: Uint8Array): VerifiedFigures {
+    const now = this.#now();
+    const made = call(() => this.#state.verifyFigures(record, draft, account, now));
+    try {
+      const { likes, views, takenAt } = made;
+      return Object.freeze({ likes, views, takenAt: unixSeconds(takenAt) });
     } finally {
       made.free();
     }

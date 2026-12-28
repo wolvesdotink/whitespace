@@ -1,8 +1,8 @@
 # Whitespace collaborations protocol, version 1
 
-Status: draft, 2026-12-23. The reference implementation is the `terms` module of `crates/ws-protocol`, and for section 10 its `directory` module.
+Status: draft, 2026-12-23. The reference implementation is the `terms` module of `crates/ws-protocol`, for section 10 its `directory` module, and for section 11 its `figures` module.
 
-This document defines what two sides sign when they agree on a collaboration: the terms, how they are encoded, the signature of a side under them, and how the other side verifies it. It also defines how the two sides verify a draft of a part. It is written so that anyone can build an app or a hub from this text alone, under any licence, without our code.
+This document defines what two sides sign when they agree on a collaboration: the terms, how they are encoded, the signature of a side under them, and how the other side verifies it. It also defines how the two sides verify a draft of a part, and the likes and views of a part that went live. It is written so that anyone can build an app or a hub from this text alone, under any licence, without our code.
 
 It does not cover requests, how a draft is approved, the project or how money moves. [Decision 0011](../decisions/0011-collaborations.md) describes how these work together. This document reuses the envelope of the storage protocol, `docs/protocol/storage.md`, and the text rules and error codes of the posts protocol, `docs/protocol/posts.md`, and refers to their sections as "storage section N" and "posts section N".
 
@@ -18,9 +18,10 @@ It does not cover requests, how a draft is approved, the project or how money mo
 8. Verifying a signature
 9. Changing terms
 10. Verifying a draft
-11. Versioning and extension
-12. Error codes
-13. Test vectors
+11. Figures
+12. Versioning and extension
+13. Error codes
+14. Test vectors
 
 ## 1. Conventions
 
@@ -156,7 +157,7 @@ The title becomes the name of a project, which has at most 60 grapheme clusters.
 |---|---|---|---|---|
 | 80 | terms signature | device key | ML-DSA-65 | `whitespace/collaborations/v1/terms-signature` |
 
-Codes 80 to 95 are for this document. No other protocol may use a context string that starts with `whitespace/collaborations/`. Storage section 6.5, identity section 7.3, posts section 6.2, directory section 5.2 and comments section 6.2 list the other codes.
+Codes 80 to 95 are for this document. Section 11 has code 81. No other protocol may use a context string that starts with `whitespace/collaborations/`. Storage section 6.5, identity section 7.3, posts section 6.2, directory section 5.2 and comments section 6.2 list the other codes.
 
 The payload:
 
@@ -228,20 +229,60 @@ The hub names the times, and no signature covers them. A hub that lies about the
 
 Rejected alternative: a record that the hub signs for each draft. It would prove when a draft came. The hub alone would hold the key, and the two sides already take its word for the days to answer.
 
-## 11. Versioning and extension
+## 11. Figures
 
-As posts section 17: the terms and the signature each have a version byte, a reader keeps and ignores an unknown optional extension and refuses an unknown critical one. Nobody signs terms with an extension their app does not know (section 6), because the app cannot show it.
+| Type code | Structure | Signer | Parameter set | Context string (ASCII) |
+|---|---|---|---|---|
+| 81 | figures record | hub media key | ML-DSA-65 | `whitespace/collaborations/v1/figures-record` |
 
-## 12. Error codes
+The hub states how often a part was liked and viewed at one time. It gives the record to the two sides alone. The payload:
 
-The codes of posts section 18.1 with the meanings of sections 5 and 8, and two more: `terms_mismatch` of section 8, and `out_of_range` of section 6, beside the publish codes of posts section 18.2 that apply to text.
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| content | content id | the id of the draft that went live. A post that is public has the same id, a story that ran had another (section 10) |
+| account | `bytes[16]` | the account that published it |
+| likes | `u64` | how many accounts liked it |
+| views | `u64` | how often it was viewed |
+| taken at | `u64` | when the hub took both numbers, by its clock |
+| extensions | extension list | storage section 6.6 |
 
-## 13. Test vectors
+The hub takes the numbers of a part once. It MAY sign a new record with the same fields, for example after its media key changed.
+
+### 11.1 Verifying a figures record
+
+The verifier knows the id of the draft that was approved and the account of the side that delivered it. In this order, it:
+
+1. Looks up the signer key id among the hub media keys (directory section 6). An unknown or a revoked one: `wrong_signer`.
+2. Verifies the envelope as structure type 81 with that key, and parses the payload.
+3. Refuses a record of another draft or account: `publication_mismatch`.
+4. Refuses one taken more than 300 seconds after its current time: `not_yet_valid`.
+
+The record proves what the hub said, and no more. A hub that counts wrongly, or lies, signs a wrong number. It holds no name of anybody who liked or viewed, and does not say that the post or story is still there. Devices of the two sides sign nothing here, so a device that is revoked later changes nothing about a record.
+
+A side that wants to show the record without the hub also keeps the certificates of the media key. A kept record no longer verifies once that key is revoked, or once no certificate of it holds any more (section 4 of the [directory protocol](directory.md), "An archived copy outside the hub"). The side then asks the hub for a new one.
+
+### 11.2 Decision: the hub media key signs
+
+A viewer already holds the key, and its other records are of the same kind: what the hub states about a post or story, its publication for example.
+
+Rejected alternatives: a signature of the author, who does not know the numbers but from the hub, and an unsigned answer, which the other side could show to nobody.
+
+## 12. Versioning and extension
+
+As posts section 17: the terms, the signature and the figures record each have a version byte, a reader keeps and ignores an unknown optional extension and refuses an unknown critical one. Nobody signs terms with an extension their app does not know (section 6), because the app cannot show it.
+
+## 13. Error codes
+
+The codes of posts section 18.1 with the meanings of sections 5 and 8, with `publication_mismatch` of sections 10 and 11, and two more: `terms_mismatch` of section 8, and `out_of_range` of section 6, beside the publish codes of posts section 18.2 that apply to text.
+
+## 14. Test vectors
 
 The file `crates/ws-protocol/tests/vectors/collaborations-v1.json` holds machine-readable test vectors. As for the posts vectors, the vectors decide when this document and the reference implementation disagree.
 
-- `keys`: the signing keys by name: `seed`, `verifying_key` and `key_id`. `creator-ml-dsa-87` is an ML-DSA-87 key, which cannot sign terms.
+- `keys`: the signing keys by name: `seed`, `verifying_key` and `key_id`. `creator-ml-dsa-87` is an ML-DSA-87 key, which cannot sign terms, and `hub-media` signs figures.
 - `accounts`: account ids by name, in hex.
 - `signatures`: each case has `name`, `description`, `envelope` (hex), `directory` (the one key the directory knows: `key` and `account` by name, and `revoked_at` or `null`), `account` (the person who signed, by name), `terms` (the terms id the verifier shows), `side`, `received_at`, `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "id": ..., "contents": ..., "agreeable": ...}` with the content id of the envelope, every parsed field, and the outcome of section 6, `ok` or a code.
+- `figures`: each case has `name`, `description`, `envelope`, `directory` (the one key the directory knows: `key` by name, and `revoked_at` or `null`), `post` and `account` (the post id and the account by name that the verifier asks for), `now`, and `expected`: either `{"result": "error", "code": ...}`, or `{"result": "ok", "likes": ..., "views": ..., "taken_at": ...}`.
 
 The signatures were made in the deterministic mode of FIPS 204, so an implementation can reproduce every envelope from the seeds. The command that regenerates the file is in its `regenerate` member. Regenerating is only for deliberate changes to the format, and this document changes with it.

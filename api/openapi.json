@@ -2090,6 +2090,143 @@
         "x-whitespace-limit-class": "invitation_write"
       }
     },
+    "/collaborations/requests/{id}/drafts/{draft}/figures": {
+      "post": {
+        "tags": [
+          "collaborations"
+        ],
+        "summary": "Share the figures of a part.",
+        "description": "The side that delivered a part shows the other side how often its post was\nliked and viewed. The hub takes both numbers now and once, and signs them.\nNothing changes them or takes them back. A repeat changes nothing.",
+        "operationId": "share_collaboration_figures",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The request, 32 lowercase hex digits. It was accepted.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "draft",
+            "in": "path",
+            "description": "The post id of the draft that went live, 66 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organisation",
+            "in": "query",
+            "description": "Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The hub took the figures. The parts as they stand now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollaborationParts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`request_not_found`, `organisation_not_found`. `draft_not_found`: the caller delivered no such draft that went live. `post_not_found`: its post is deleted, or a moderator withholds it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`figures_agreed`: the terms that hold share the figures, so the hub takes them when `figures_due` says. `request_removed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_reachable`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "invitation_write"
+      }
+    },
     "/collaborations/requests/{id}/parts": {
       "get": {
         "tags": [
@@ -34148,6 +34285,30 @@
             ],
             "format": "int64",
             "description": "When it said so, in seconds since the Unix epoch."
+          },
+          "figures_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the hub took the likes and views, in seconds since the Unix epoch.\nAbsent until then.",
+            "minimum": 0
+          },
+          "figures_due": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the hub looks for the likes and views, in seconds since the Unix epoch.\nFor a story that is its end, and for a post 7 days after it went live. It\ntakes them then, unless the part is deleted or a moderator withholds it.\nFor such a post, and for one whose terms share them only later, it looks\nagain each day until day 60, and this is the next day. Absent unless the\nterms that hold share the figures, and once the hub took them or gave up."
+          },
+          "figures_record": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Both numbers, as an envelope of structure type 81 (section 11 of\ndocs/protocol/collaborations.md) in base64url without padding. Absent\nuntil the hub took them, and while its key may not sign."
           },
           "id": {
             "type": "string",

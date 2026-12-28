@@ -973,7 +973,7 @@ pub(crate) async fn publish(
         .execute(&mut *tx)
         .await?;
     if let Some((drafts, _)) = approved {
-        let live = drafts.draft_goes_live(state, &mut tx, &post_id, now);
+        let live = drafts.draft_goes_live(state, &mut tx, &post_id, None, now);
         match live.await? {
             GoesLive::NotPaid => return Err(draft_not_approved()),
             GoesLive::Live { paid_by: None } => {}

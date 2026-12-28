@@ -358,6 +358,7 @@ impl Setup {
                 ws_identity::IdentityDirectory::with_clock(clock.clone()),
             )))
             .with_derivation_signer(media_key.clone())
+            .with_figures_signer(media_key.clone())
             .with_record_signer(media_key.clone());
         // These tests move the hub clock and repeat requests of one account,
         // such as exports, more often than the rate limits allow.

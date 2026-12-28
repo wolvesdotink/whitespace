@@ -1,6 +1,6 @@
 import { Panel, PillButton, Text } from "@whitespace/ui";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useRef } from "react";
+import { type ReactNode, useCallback, useRef } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
@@ -14,6 +14,7 @@ import type { AccountApi } from "../session/controller";
 import { dateOf } from "../statements/sentences";
 import { ActsFor } from "./ActsFor";
 import type { PartDraft } from "./api";
+import { FiguresOfPart } from "./FiguresOfPart";
 import { isApproved, type PartShown, readParts } from "./parts";
 import { draftHref, newDraftHref, requestsPath } from "./routes";
 import { type Shown, whoOf } from "./TermsScreen";
@@ -92,6 +93,13 @@ export function PartsScreen({
               who={whoOf(read.shown, intl, "collaborations.terms.nobody")}
               isHidden={read.shown.removed || (!part.isOwn && !isThere(read.shown))}
               read={(draft) => linkTo(draftHref(request, draft, organisation))}
+              figures={(other) => (
+                <FiguresOfPart
+                  {...{ api, request, organisation, other, again }}
+                  shown={part}
+                  isOver={read.shown.removed || !isThere(read.shown)}
+                />
+              )}
               {...(!read.shown.removed && {
                 write: linkTo(newDraftHref(request, part.at, organisation)),
               })}
@@ -113,6 +121,7 @@ function Part({
   isHidden,
   read,
   write,
+  figures,
 }: {
   shown: PartShown;
   who: Who;
@@ -122,6 +131,8 @@ function Part({
   read: (draft: string) => ReturnType<ReturnType<typeof useLinkTo>>;
   /** Opens the form for a draft. */
   write?: ReturnType<ReturnType<typeof useLinkTo>>;
+  /** What the page says of its likes and views to whoever reads beside the other side of that name. */
+  figures: (other: string) => ReactNode;
 }) {
   const intl = useIntl();
   const name = who(part.by === "first" ? "second" : "first") ?? who(part.by) ?? "";
@@ -143,6 +154,7 @@ function Part({
       ) : (
         <>
           <DraftState {...{ draft, isOwn }} who={name} />
+          {figures(name)}
           <PillButton
             {...(isOwn && isApproved(draft)
               ? {

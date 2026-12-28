@@ -290,6 +290,10 @@ const COLLABORATION_MESSAGES = {
   draft_not_found: "collaborations.error.draftGone",
   // The app's own: `not_reachable` of a draft, see `collaborationRefusal`, and see collaborations/api.ts.
   draft_not_reachable: "collaborations.error.draftNotReachable",
+  figures_agreed: "collaborations.error.figuresAgreed",
+  // The app's own: see `shareFigures` in collaborations/api.ts.
+  figures_not_reachable: "collaborations.error.figuresNotReachable",
+  part_post_gone: "collaborations.error.partPostGone",
   story_mention_refused: "collaborations.error.mentionRefused",
   draft_changed: "collaborations.error.draftChanged",
   draft_used: "collaborations.error.draftUsed",
@@ -305,6 +309,8 @@ const COLLABORATION_MESSAGES = {
     | CollaborationProblemCode
     | "organisation_not_found"
     | "draft_not_reachable"
+    | "figures_not_reachable"
+    | "part_post_gone"
     | "story_mention_refused"
     | "draft_not_approved"
     | "cannot_ask"

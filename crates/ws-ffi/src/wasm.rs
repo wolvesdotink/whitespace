@@ -36,7 +36,7 @@ use zeroize::Zeroize;
 use self::results::{
     CleanFile, CleanVideo, CollaborationTerms, DerivedObject, HeldBackupKey, ImageVersion,
     SignedComment, SignedManifest, SignedPost, SignedStatement, SignedStory, VerifiedComment,
-    VerifiedPost, VerifiedStory, VerifiedTermsSignature,
+    VerifiedFigures, VerifiedPost, VerifiedStory, VerifiedTermsSignature,
 };
 use crate::{ClientError, ErrorCode};
 
@@ -1567,6 +1567,23 @@ impl ViewerState {
             terms,
             side,
             time(received_at)?,
+            time(system_time)?,
+        ))?)
+    }
+
+    /// Verifies the likes and views of a part of a collaboration.
+    #[wasm_bindgen(js_name = verifyFigures)]
+    pub fn verify_figures(
+        &self,
+        record: &[u8],
+        draft: &[u8],
+        account: &[u8],
+        system_time: f64,
+    ) -> JsResult<VerifiedFigures> {
+        VerifiedFigures::new(wrap(self.0.verify_figures(
+            record,
+            draft,
+            account,
             time(system_time)?,
         ))?)
     }

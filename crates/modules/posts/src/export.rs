@@ -100,7 +100,7 @@ async fn write(
                 .await
                 .map_err(export_error)?;
             let ids: Vec<ContentId> = page.iter().map(|row| row.post_id).collect();
-            let views = store::views::of(conn, account, &ids)
+            let views = store::views::of(conn, account, &ids, true)
                 .await
                 .map_err(export_error)?;
             let collections = store::collections::of(conn, &ids)

@@ -19,6 +19,7 @@ use ws_protocol::{AccountId, ContentId, Error, KeyId, UnixTime};
 
 use crate::answers::Answer;
 use crate::error::{Code, Failure, unverified};
+use crate::figures::{self, Figures};
 use crate::moderation::lookup;
 use crate::parts;
 use crate::prices;
@@ -285,9 +286,16 @@ pub(crate) struct Draft {
     pub(crate) note: Option<String>,
     /// When it went live.
     pub(crate) live_at: Option<i64>,
+    /// When the hub takes the figures of the part, if the terms that hold share
+    /// them.
+    pub(crate) figures_due: Option<i64>,
+    pub(crate) figures: Option<Figures>,
+    /// The record of `figures` that the hub signed for whoever reads the parts.
+    pub(crate) record: Option<Vec<u8>>,
 }
 
-/// The columns of a [`Draft`].
+/// The columns of a [`Draft`]. The last is the array that
+/// [`Figures::from_row`] reads.
 type DraftRow = (
     Vec<u8>,
     i64,
@@ -296,11 +304,13 @@ type DraftRow = (
     Option<i64>,
     Option<String>,
     Option<i64>,
+    Option<i64>,
+    Option<[i64; 3]>,
 );
 
 impl Draft {
     fn from_row(row: DraftRow) -> Result<Self, Failure> {
-        let (id, submitted_at, answer_by, answer, answered_at, note, live_at) = row;
+        let (id, submitted_at, answer_by, answer, answered_at, note, live_at, due, figures) = row;
         let answer = answer.map(Answer::from_row).transpose()?;
         Ok(Self {
             id: read_id(&id)?,
@@ -309,6 +319,9 @@ impl Draft {
             answer: answer.zip(answered_at),
             note,
             live_at,
+            figures_due: due,
+            figures: figures.map(Figures::from_row).transpose()?,
+            record: None,
         })
     }
 }
@@ -359,6 +372,7 @@ pub(crate) async fn read(
             let only = versions.other_gone.then_some(versions.side);
             drafts_of(&mut tx, request, only).await?
         };
+        figures::fill(state, &mut tx, terms, &mut drafts).await?;
         let stages = prices::stages(state, &mut tx, request, terms).await?;
         for (key, part) in keys(terms).into_iter().zip(&terms.fields().parts) {
             parts.push(PartNow {
@@ -385,6 +399,8 @@ type Row = (
     Option<i64>,
     Option<String>,
     Option<i64>,
+    Option<i64>,
+    Option<[i64; 3]>,
 );
 
 /// The drafts of `request` by their part, the newest first. With `only`, those
@@ -396,7 +412,8 @@ async fn drafts_of(
 ) -> Result<HashMap<PartKey, Vec<Draft>>, Failure> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT part, nth, content_id, submitted_at, answer_by, answer, answered_at,
-                CASE WHEN $2::smallint IS NULL THEN note END AS note, live_at
+                CASE WHEN $2::smallint IS NULL THEN note END AS note, live_at, figures_due,
+                CASE WHEN figures_at IS NOT NULL THEN ARRAY[figures_at, likes, views] END
          FROM collaborations.drafts
          WHERE request = $1 AND ($2::smallint IS NULL OR side = $2) ORDER BY number DESC",
     )
@@ -405,10 +422,12 @@ async fn drafts_of(
     .fetch_all(conn)
     .await?;
     let mut drafts = HashMap::<PartKey, Vec<Draft>>::new();
-    for (words, nth, id, submitted_at, answer_by, answer, answered_at, note, live) in rows {
-        let draft =
-            Draft::from_row((id, submitted_at, answer_by, answer, answered_at, note, live))?;
+    for (words, nth, id, submitted, by, answer, answered, note, live, due, figures) in rows {
+        let row = (
+            id, submitted, by, answer, answered, note, live, due, figures,
+        );
         let key = PartKey { words, nth };
+        let draft = Draft::from_row(row)?;
         drafts.entry(key).or_default().push(draft);
     }
     Ok(drafts)
@@ -434,7 +453,7 @@ pub(crate) struct Whole {
 /// [`Whole`].
 type WholeRow = (i16, i16, Vec<u8>, Option<Vec<u8>>, i64, Option<Vec<u8>>);
 
-fn draft_not_found() -> Failure {
+pub(crate) fn draft_not_found() -> Failure {
     Failure::refuse(
         Code::DraftNotFound,
         "The request has no such draft that the caller reads.",
@@ -551,11 +570,25 @@ impl CollaborationDrafts for DraftRecords {
         state: &'a AppState,
         conn: &'a mut PgConnection,
         content: &'a ContentId,
+        story: Option<&'a ContentId>,
         at: UnixTime,
     ) -> LookupFuture<'a, GoesLive> {
         Box::pin(async move {
-            let live = parts::go_live(state, conn, content, at);
+            let live = parts::go_live(state, conn, content, story, at);
             live.await.map_err(lookup)
+        })
+    }
+
+    fn stories_ended<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        ended: &'a [(ContentId, Option<u64>)],
+        now: UnixTime,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            let taken = figures::take_last(state, conn, ended, now);
+            taken.await.map_err(lookup)
         })
     }
 
@@ -633,6 +666,7 @@ type ExportedRow = (
     Option<String>,
     Option<i64>,
     Option<Vec<u8>>,
+    Option<[i64; 3]>,
 );
 
 /// The drafts of `request` for the export of `account`, the oldest first: all
@@ -648,7 +682,8 @@ pub(crate) async fn exported(
         "SELECT d.side, d.last_day, CASE WHEN own.side = d.side THEN d.envelope END,
                 d.content_id, d.submitted_at, d.answer_by, d.answer, d.answered_at,
                 CASE WHEN own.side <> d.side OR r.removed_by = '{}' THEN d.note END, d.live_at,
-                CASE WHEN own.side = d.side THEN d.mention END
+                CASE WHEN own.side = d.side THEN d.mention END,
+                CASE WHEN d.figures_at IS NOT NULL THEN ARRAY[d.figures_at, d.likes, d.views] END
          FROM collaborations.requests r
          CROSS JOIN LATERAL (SELECT CASE WHEN r.sender = $2 THEN 1 ELSE 2 END AS side) own
          JOIN collaborations.drafts d ON d.request = r.id
@@ -660,23 +695,13 @@ pub(crate) async fn exported(
     .fetch_all(conn)
     .await?;
     let read = |row: ExportedRow| {
-        let (
-            side,
-            last_day,
-            envelope,
-            id,
-            submitted_at,
-            answer_by,
-            answer,
-            at,
-            note,
-            live,
-            mention,
-        ) = row;
+        let (side, last_day, envelope, id, submitted, by, answer, at, note, live, mention, figures) =
+            row;
+        let draft = (id, submitted, by, answer, at, note, live, None, figures);
         Ok(Exported {
             by: read_side(side)?,
             last_day,
-            draft: Draft::from_row((id, submitted_at, answer_by, answer, at, note, live))?,
+            draft: Draft::from_row(draft)?,
             envelope,
             mention,
         })

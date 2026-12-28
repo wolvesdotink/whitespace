@@ -353,7 +353,10 @@ async fn decide(
     // After everything that can refuse, and before the row of the story, since
     // a refusal commits.
     let live = match drafts.zip(draft) {
-        Some((drafts, draft)) => drafts.draft_goes_live(state, conn, draft, now).await?,
+        Some((drafts, draft)) => {
+            let live = drafts.draft_goes_live(state, conn, draft, Some(&story_id), now);
+            live.await?
+        }
         None => GoesLive::Live { paid_by: None },
     };
     let GoesLive::Live { paid_by } = live else {
