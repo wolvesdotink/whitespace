@@ -9,6 +9,7 @@ import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-lib
 import type { ComponentType } from "react";
 import { AccessibilityInfo, AppState, StyleSheet, Text } from "react-native";
 import ReportStoryRoute from "../app/report/story/[story]";
+import { isolate } from "../i18n/isolate";
 import type { PostImage } from "../images/read";
 import { OwnProfileScreen } from "../profile/OwnProfileScreen";
 import { ReportScreen } from "../report/ReportScreen";
@@ -395,6 +396,11 @@ it("does not say that an account has no story when its one story needs a newer v
 it.each([
   ["its author's label", { paidPartnership: true }, en["advertising.label"]],
   ["the mark", { markedAsAd: true } as const, en["advertising.marked"]],
+  [
+    "who paid",
+    { paidPartnership: true, paidBy: { id: "c".repeat(32), name: "Studio North" } },
+    en["advertising.paidBy"].replace("{name}", isolate("Studio North")),
+  ],
 ])("says %s above a story, in its name and when it comes up", async (_, says, label) => {
   const memory = memoryApi(world([FIRST, { ...SECOND, ...says }]));
   await renderStories(memory);

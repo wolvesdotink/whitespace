@@ -143,7 +143,12 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
       async () => {
         const sent = await send();
         if (sent.ok) await again();
-        return sent;
+        // The hub answers the same if the money of the part is not there.
+        const isRefused = !sent.ok && sent.problem.kind === "collaboration";
+        const isMoney = isRefused && now?.of.part.price != null;
+        return isMoney && sent.problem.code === "draft_not_approved"
+          ? { ok: false, problem: { kind: "collaboration", code: "part_money_away" } as const }
+          : sent;
       },
       () => {
         done();
@@ -185,6 +190,9 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
   const who = whoOf(shown, intl, "collaborations.terms.nobody");
   const other = who(shown.side === "first" ? "second" : "first") ?? "";
   const isNewest = drafts[0] === draft;
+  const isOver = of.money === "returned";
+  // The hub takes an answer while the payer's bank asks for the money, but publishes nothing.
+  const isDisputed = of.money === "disputed" && draft.live_at == null;
   const byline =
     isOwn || shown.other === null ? undefined : personByline(shown.other, intl, linkTo);
   const story = read?.kind === "story" ? read : null;
@@ -213,8 +221,13 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
         <PartWords {...{ part, payment, who }} />
       </Panel>
       <View ref={state} tabIndex={-1}>
-        <DraftState {...{ draft, isOwn }} who={other} />
+        {isOver ? (
+          <Text>{intl.formatMessage({ id: "collaborations.error.partOver" })}</Text>
+        ) : (
+          <DraftState {...{ draft, isOwn }} who={other} />
+        )}
       </View>
+      {isDisputed && <Text>{intl.formatMessage({ id: "collaborations.error.partDisputed" })}</Text>}
       {!isNewest && <Text>{intl.formatMessage({ id: "collaborations.draft.older" })}</Text>}
       {item !== null &&
         (item.kind === "text" || item.kind === "post" ? (
@@ -257,9 +270,12 @@ export function DraftScreen({ api, request, draft: id, organisation }: Props) {
         read.kind !== "unverified" &&
         draft.live_at == null &&
         isNewest &&
+        !isOver &&
         !shown.removed &&
         (isOwn
-          ? isApproved(draft) && !isNameGone && <Publish {...acts} draft={read} own={shown.own} />
+          ? isApproved(draft) &&
+            !isNameGone &&
+            !isDisputed && <Publish {...acts} draft={read} own={shown.own} />
           : draft.answer == null && (
               <Answer
                 {...{ ...acts, rounds, naming }}
@@ -435,7 +451,7 @@ function StoryShown({
         <StoryFrame
           {...{ content, caption }}
           label={caption}
-          paidPartnership={shows.paidPartnership}
+          advertised={shows}
           store={storesFor(api).images}
           testID="draft-story"
         />

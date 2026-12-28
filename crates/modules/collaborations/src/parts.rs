@@ -20,7 +20,8 @@ use crate::submitted::Submitted;
 use crate::terms::{held, read_side};
 
 /// For how many days after an approval a part stays open when its last day is
-/// over: the time to publish what was approved.
+/// over: the time to publish what was approved. The app repeats it in `parts.ts`,
+/// and in the sentences `collaborations.money.*`.
 const DAYS_TO_PUBLISH: u64 = 3;
 /// How many days after the last day of its part the hub forgets the post of a
 /// draft that did not go live. No answer is outstanding by then.

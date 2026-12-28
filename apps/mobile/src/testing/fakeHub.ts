@@ -261,6 +261,7 @@ export function fakeHub(
         return answer(404, problem(404, "nothing_shown").body);
       // No organisation has a public page, unless a test queues one.
       case "GET /organisations/{account}":
+      case "GET /organisations/{account}/page":
         return answer(404, problem(404, "not_found").body);
       // No report and no statement, in the shape from before those of stories.
       case "GET /moderation/reports":

@@ -3,13 +3,7 @@ import { useCallback } from "react";
 import { useIntl } from "react-intl";
 import { isolate } from "../i18n/isolate";
 import { useRead } from "../money/useRead";
-import type { AccountApi, Outcome } from "../session/controller";
-
-/** The name of `organisation`, for which the account acts. */
-export async function nameOfOwn(api: AccountApi, organisation: string): Promise<Outcome<string>> {
-  const answer = await api.organisations.read(organisation);
-  return answer.ok ? { ok: true, value: answer.value.name } : answer;
-}
+import type { AccountApi } from "../session/controller";
 
 /** Says for whom a page acts, so that nobody answers or signs for the wrong side. */
 export function ActsFor({ name }: { name: string }) {
@@ -23,7 +17,7 @@ export function ActsFor({ name }: { name: string }) {
 
 /** The same for `organisation` by id. Without its name the page has no answer from the hub either, and says why. */
 export function ActsForOne({ api, organisation }: { api: AccountApi; organisation: string }) {
-  const read = useCallback(() => nameOfOwn(api, organisation), [api, organisation]);
-  const [name] = useRead(read, false);
-  return name?.ok ? <ActsFor name={name.value} /> : null;
+  const read = useCallback(() => api.organisations.read(organisation), [api, organisation]);
+  const [own] = useRead(read, false);
+  return own?.ok ? <ActsFor name={own.value.name} /> : null;
 }

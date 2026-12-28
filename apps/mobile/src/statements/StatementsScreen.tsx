@@ -515,12 +515,10 @@ function RemovedContent({
   }
   const date = new Date(shown.publishedAt * 1000);
   const images = shown.parts.some((part) => part.kind === "image");
-  const advertising = advertisingOf(shown);
+  const advertising = advertisingOf(shown, intl);
   return (
     <>
-      {advertising !== null && (
-        <Text variant="label">{intl.formatMessage({ id: advertising })}</Text>
-      )}
+      {advertising !== null && <Text variant="label">{advertising}</Text>}
       {shown.parts.map((part, index) =>
         part.kind === "text" ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: a post never changes, so its parts keep their places.

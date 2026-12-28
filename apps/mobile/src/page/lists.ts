@@ -92,10 +92,11 @@ export function postItem(
     case "text": {
       const date = intl.formatDate(new Date(post.publishedAt * 1000), { dateStyle: "medium" });
       const blocks = blocksOf(post.parts, intl);
-      const advertising = advertisingOf(post);
+      const advertising = advertisingOf(post, intl);
       const header = {
         date,
-        ...(advertising !== null && { advertising: intl.formatMessage({ id: advertising }) }),
+        ...(advertising !== null && { advertising }),
+        ...(post.paidBy !== undefined && { payer: post.paidBy.id }),
         ...extra,
       };
       // A post of text alone keeps the text card, which sets short text large.

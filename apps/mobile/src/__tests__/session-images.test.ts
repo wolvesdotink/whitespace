@@ -26,6 +26,8 @@ import {
   signedPage,
 } from "../testing/signedPosts";
 
+jest.mock("../members/offered", () => ({ VOICES_OFFERED: true }));
+
 /** An account other than the fixture's author, with no posts. */
 const OTHER = "c".repeat(32);
 
@@ -313,12 +315,37 @@ it("gives a story its signed label or the hub's mark, and says that another is o
   const laid = {
     ...kept,
     markedAsAd: true,
-    story: { ...kept.story, storyIdText: "s0", content, words, mentioned: OTHER },
+    story: {
+      ...kept.story,
+      storyIdText: "s0",
+      content,
+      words,
+      mentioned: OTHER,
+      paidPartnership: false,
+    },
   };
-  const list = { ok: true, stories: [kept, laid], failed: 0, delisted: 1, unsupported: ["s2"] };
+  const paidBy = "b".repeat(32);
+  const list = {
+    ok: true,
+    stories: [
+      { ...kept, paidBy },
+      { ...laid, paidBy },
+    ],
+    failed: 0,
+    delisted: 1,
+    unsupported: ["s2"],
+  };
   const readAccountStories = async () => list as unknown as core.StoryList;
-  const { api } = await signedIn(OTHER, { readAccountStories });
-  expect(await api.readStories(AUTHOR, new AbortController().signal)).toMatchObject({
+  const { api, hub } = await signedIn(OTHER, { readAccountStories });
+  const payer = { id: paidBy, name: "Studio North" };
+  hub.queue("GET /organisations/{account}/page", {
+    status: 200,
+    body: { ...payer, website: "https://north.example" },
+  });
+  const read = await api.readStories(AUTHOR, new AbortController().signal);
+  // The hub cannot put a name on a story that its author did not label.
+  expect(read.ok && read.value.stories.map((story) => story.paidBy)).toEqual([undefined, payer]);
+  expect(read).toMatchObject({
     ok: true,
     value: {
       stories: [

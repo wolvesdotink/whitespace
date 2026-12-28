@@ -2,6 +2,8 @@
 // one: what is taken, and the next value that is not.
 
 import type { CollaborationTerms } from "@whitespace/crypto";
+import { MESSAGES } from "@whitespace/i18n";
+import { createIntl } from "react-intl";
 import { draftOf, inputOf, type TermsDraft } from "../collaborations/termsDraft";
 
 /** Today in the terms, January 10, 2027. */
@@ -29,10 +31,12 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
-const with_ = (changes: Partial<TermsDraft>) =>
-  inputOf({ ...draftOf(TERMS, "", "second"), ...changes }, 2, null);
+/** The second side is an organisation, so it pays for what the first delivers. */
+const begun = (locale: "en" | "de" = "en", terms = TERMS) =>
+  draftOf(terms, "", "second", ["second"], createIntl({ locale, messages: MESSAGES[locale] }));
+const with_ = (changes: Partial<TermsDraft>) => inputOf({ ...begun(), ...changes }, 2, null);
 const part = (changes: object) => ({
-  parts: draftOf(TERMS, "", "second").parts.map((one) => ({ ...one, ...changes })),
+  parts: begun().parts.map((one) => ({ ...one, ...changes })),
 });
 it.each<[string, Partial<TermsDraft>, Partial<TermsDraft>]>([
   ["days to answer", { answerDays: "14" }, { answerDays: "15" }],
@@ -48,7 +52,28 @@ it.each<[string, Partial<TermsDraft>, Partial<TermsDraft>]>([
   ["some words of a part", part({ shows: "a" }), part({ shows: "\n" })],
   ["a day", part({ lastDay: TODAY }), part({ lastDay: null })],
   ["a day to come", part({ lastDay: TODAY }), part({ lastDay: TODAY - 1 })],
+  ["the least price", part({ price: "10" }), part({ price: "9.99" })],
+  ["the highest price", part({ price: "2000" }), part({ price: "2000,01" })],
+  ["a price that is one", part({ price: " " }), part({ price: "1.000" })],
 ])("holds the form to its limits: %s", (_, taken, refused_) => {
   expect(with_(taken)).not.toBeNull();
   expect(with_(refused_)).toBeNull();
 });
+
+it.each(["en", "de"] as const)(
+  "keeps the prices of the terms that hold, also of a part whose day is over: %s",
+  (locale) => {
+    const prices = [1250, 200_000, 40_050];
+    const [first] = TERMS.parts;
+    if (first === undefined) throw new Error("no part");
+    const payment = { payer: "second", commissionRate: 500 } as const;
+    const terms = {
+      ...TERMS,
+      parts: prices.map((price, at) => ({ ...first, price, lastDay: TODAY - 1 + at })),
+      payment,
+    };
+    const input = inputOf(begun(locale, terms), 2, terms);
+    expect(input?.parts.map(({ price }) => price)).toEqual(prices);
+    expect(input?.payer).toBe("second");
+  },
+);

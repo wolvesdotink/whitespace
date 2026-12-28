@@ -21,7 +21,8 @@ use crate::store::{ACCEPTED, id};
 use crate::terms::{acting_side, changed, held, stored};
 
 /// From how many days before its last day a part can be paid. The money of a
-/// part waits at most 90 days: section 8 of the decision.
+/// part waits at most 90 days: section 8 of the decision. The app repeats it in
+/// `MoneyOfPart.tsx`.
 const PAY_AHEAD: u64 = 45;
 
 impl PartKey {

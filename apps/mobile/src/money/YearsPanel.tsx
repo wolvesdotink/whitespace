@@ -9,7 +9,11 @@ import { euros } from "./amount";
 import type { MoneyApi, ReceivedYear, ReceivingApi } from "./api";
 import { useRead } from "./useRead";
 
-const SUMS = ["received", "fees", "commission", "given_back", "transferred"] as const;
+const SUMS = ["received", "work", "fees", "commission", "given_back", "transferred"] as const;
+
+/** The sums of a year that say something: agreed work only where somebody was paid for it. */
+const sumsOf = ({ total }: ReceivedYear) =>
+  SUMS.filter((sum) => sum !== "work" || total.work !== 0);
 
 /** What came in each year, with a file of its months for a tax return. Nothing before money came. */
 export function YearsPanel({
@@ -56,7 +60,7 @@ export function YearsPanel({
               <Text variant="label" level={3}>
                 {`${year.year}`}
               </Text>
-              {SUMS.map((sum) => (
+              {sumsOf(year).map((sum) => (
                 <Text key={sum}>
                   {intl.formatMessage(
                     { id: "money.years.sum" },
@@ -99,22 +103,24 @@ export function YearsPanel({
  * the decimal comma of German with semicolons, and need the mark at the start
  * to read the letters as UTF-8.
  */
-function fileOf(intl: IntlShape, account: string, { year, months, total }: ReceivedYear): string {
+function fileOf(intl: IntlShape, account: string, of: ReceivedYear): string {
+  const { year, months, total } = of;
+  const sums = sumsOf(of);
   const comma = intl.locale.startsWith("de");
   const amount = (cents: number) => (cents / 100).toFixed(2).replace(".", comma ? "," : ".");
   const words = (id: MessageId) => intl.formatMessage({ id });
   const rows = [
     [
       words("money.years.month"),
-      ...SUMS.map((sum) => words(`money.years.${sum}`)),
+      ...sums.map((sum) => words(`money.years.${sum}`)),
       words("money.years.currency"),
     ],
     ...months.map(({ month, moved }) => [
       `${year}-${`${month}`.padStart(2, "0")}`,
-      ...SUMS.map((sum) => amount(moved[sum])),
+      ...sums.map((sum) => amount(moved[sum])),
       "EUR",
     ]),
-    [words("money.years.whole"), ...SUMS.map((sum) => amount(total[sum])), "EUR"],
+    [words("money.years.whole"), ...sums.map((sum) => amount(total[sum])), "EUR"],
     [],
     [words("money.years.account"), account],
     [words("money.years.asOf"), new Date().toISOString().slice(0, 10)],

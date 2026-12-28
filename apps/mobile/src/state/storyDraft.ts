@@ -208,6 +208,9 @@ function keepsStory(problem: Problem): boolean {
     case "voice":
       // The hub asks for the role before it looks for an earlier copy.
       return problem.why === "role";
+    case "collaboration":
+      // Signed before the part had a price: the next one has the label.
+      return problem.code !== "missing_partnership_label";
     default:
       return true;
   }
@@ -530,6 +533,11 @@ export class StoryDraftStore {
     );
   }
 
+  /** Whether the story says that it is advertising. A part with a price always does. */
+  #isLabelled({ paidPartnership }: StoryDraft): boolean {
+    return paidPartnership || this.#part?.isPaid === true;
+  }
+
   /** Resolves to what became of the device's copy, or `null` if the hub did not take the story. */
   async #publishText(draft: TextStory, language: string | null): Promise<Keeping | null> {
     let story = draft.kept;
@@ -537,7 +545,8 @@ export class StoryDraftStore {
     const by = this.#organisationOf(draft);
     this.#set({ ...draft, status: SENDING });
     if (story === null) {
-      const { text, paidPartnership, mention } = draft;
+      const { text, mention } = draft;
+      const paidPartnership = this.#isLabelled(draft);
       const whom = mention?.account ?? null;
       const signed = await this.#api.signStory(text, language, paidPartnership, by, whom);
       if (this.#stop.signal.aborted) return null;
@@ -660,7 +669,8 @@ export class StoryDraftStore {
     signal: AbortSignal,
     onProgress: (progress: PublishProgress) => void,
   ): Promise<MediaStoryOutcome> {
-    const { paidPartnership, words, resumable } = draft;
+    const { words, resumable } = draft;
+    const paidPartnership = this.#isLabelled(draft);
     const mention = draft.mention?.account ?? null;
     const by = { organisation: this.#organisationOf(draft), part: this.#part };
     const shared = { ...by, language, paidPartnership, mention, words };

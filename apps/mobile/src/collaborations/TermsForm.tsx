@@ -1,4 +1,4 @@
-import type { CollaborationTerms, TermsSide } from "@whitespace/crypto";
+import type { CollaborationTerms, TermsSide, TermsVersion } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import { Checkbox, Panel, PillButton, Text, TextField } from "@whitespace/ui";
 import { type ReactNode, useEffect, useRef } from "react";
@@ -9,8 +9,10 @@ import { type FocusTarget, focus } from "../components/focus";
 import { FormButtons, Warning } from "../members/form";
 import { Section } from "../members/Section";
 import type { Change } from "../members/useChange";
+import { euros } from "../money/amount";
+import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import type { TermsInput } from "./api";
-import { dateOf, type Who } from "./TermsText";
+import { dateOf, paid, priceWords, type Who } from "./TermsText";
 import {
   dayIn,
   inputOf,
@@ -20,6 +22,8 @@ import {
   newPart,
   numberIn,
   type PartDraft,
+  priceOf,
+  pricesBeyond,
   type TermsDraft,
 } from "./termsDraft";
 
@@ -35,8 +39,12 @@ export function TermsForm({
   enter,
   number,
   held,
+  newer,
   side,
+  payers,
+  commission,
   who,
+  named,
   change,
   send,
   cancel,
@@ -46,9 +54,17 @@ export function TermsForm({
   number: number;
   /** The terms that hold, `null` while none do. */
   held: CollaborationTerms | null;
+  /** The version that came after the one the draft began with, `null` without one. */
+  newer: TermsVersion | null;
   side: TermsSide;
+  /** The sides that can pay. */
+  payers: readonly TermsSide[];
+  /** What the hub would write beside prices, `null` while it takes none. */
+  commission: number | null;
   /** Whom a side is, for a button that stands alone. */
   who: Who;
+  /** The same within a sentence. */
+  named: Who;
   change: Change;
   send: (input: TermsInput) => void;
   cancel: () => void;
@@ -59,7 +75,12 @@ export function TermsForm({
   const partsStart = useRef<FocusTarget>(null);
   // Parts that were there when the form opened take no focus.
   const added = useRef<number>(null);
-  const { parts } = draft;
+  const { parts, payer } = draft;
+  // Prices that were there before the hub closed show, or they would go out unseen,
+  // and their fields stay while the person takes the last one out.
+  const hadPrices = useRef(false);
+  hadPrices.current ||= parts.some(({ price }) => price);
+  const hasPrices = payer !== null && (commission !== null || hadPrices.current);
   const disabled = change.busy;
   const set = (changed: Partial<TermsDraft>) => enter({ ...draft, ...changed });
   const setPart = (part: PartDraft) =>
@@ -82,8 +103,8 @@ export function TermsForm({
       />
     );
   };
-  const sides = (selected: TermsSide, choose: (side: TermsSide) => void) =>
-    SIDES.map((of) => (
+  const sides = (selected: TermsSide, choose: (side: TermsSide) => void, among = SIDES) =>
+    among.map((of) => (
       <Choice
         key={of}
         label={who(of) ?? say("collaborations.write.you")}
@@ -95,6 +116,16 @@ export function TermsForm({
   const input = inputOf(draft, number, held);
   // After a lost answer "Try again" sends the same, and a second button could send it as one more version.
   const lost = change.failed !== null && change.failed.again !== null;
+  const dropped = newer?.terms && input ? pricesBeyond(newer.terms, input) : [];
+  const question =
+    dropped.length === 0
+      ? null
+      : say("collaborations.write.drops", {
+          number: newer?.number ?? 0,
+          dropped: dropped.length,
+          prices: intl.formatList(dropped.map((price) => euros(intl, price))),
+        });
+  const { confirming, ask, cancel: keep, trigger } = useConfirmation(question);
   return (
     <>
       <Panel gap="lg">
@@ -115,6 +146,16 @@ export function TermsForm({
           </Choices>
         ) : (
           <Text>{say("collaborations.write.ownerStays")}</Text>
+        )}
+        {hasPrices && payers.length > 1 && (
+          <Choices question={say("collaborations.write.payer")} testID="terms-payer">
+            {sides(payer, (chosen) => set({ payer: chosen }), payers)}
+          </Choices>
+        )}
+        {hasPrices && commission !== null && (
+          <Text testID="terms-commission">
+            {paid({ payer, commissionRate: commission }, intl, named)}
+          </Text>
         )}
         {numberField("answerDays")}
         {numberField("changeRounds")}
@@ -161,7 +202,13 @@ export function TermsForm({
               {...tooLong(part.shows, LIMITS.part)}
               disabled={disabled}
             />
-            <DaysField {...{ part, held, setPart, disabled }} />
+            <DaysField {...{ part, payer, held, setPart, disabled }} />
+            {hasPrices && (
+              <PriceField
+                {...{ part, payer, commission, setPart, disabled }}
+                name={named(part.by)}
+              />
+            )}
             {parts.length > 1 && (
               <PillButton
                 label={say("collaborations.write.removePart", { number: at + 1 })}
@@ -198,13 +245,26 @@ export function TermsForm({
           disabled={disabled}
         />
         {input === null && <Text tone="muted">{say("collaborations.write.missing")}</Text>}
-        <FormButtons
-          label={say("collaborations.write.send", { number })}
-          send={() => input !== null && send(input)}
-          change={change}
-          cancel={cancel}
-          ready={input !== null && !lost}
-        />
+        {confirming && question !== null && input !== null && !lost ? (
+          <Confirm
+            question={question}
+            confirmLabel={say("collaborations.write.send", { number })}
+            cancelLabel={say("common.cancel")}
+            onConfirm={() => send(input)}
+            onCancel={keep}
+            busy={change.busy}
+            inScroll
+          />
+        ) : (
+          <FormButtons
+            trigger={trigger}
+            label={say("collaborations.write.send", { number })}
+            send={() => (question === null ? input !== null && send(input) : ask())}
+            change={change}
+            cancel={cancel}
+            ready={input !== null && !lost && newer?.terms !== null}
+          />
+        )}
       </Panel>
     </>
   );
@@ -235,11 +295,13 @@ function Choice({
 /** In how many days a part goes live, with the day that this means below it. */
 function DaysField({
   part,
+  payer,
   held,
   setPart,
   disabled,
 }: {
   part: PartDraft;
+  payer: TermsSide | null;
   held: CollaborationTerms | null;
   setPart: (part: PartDraft) => void;
   disabled: boolean;
@@ -250,7 +312,7 @@ function DaysField({
   const isOutside = days.trim() !== "" && lastDay === null;
   const error = isOutside
     ? intl.formatMessage({ id: "collaborations.write.limits" }, { least, most })
-    : isLate(part, held) && intl.formatMessage({ id: "collaborations.write.late" });
+    : isLate(part, payer, held) && intl.formatMessage({ id: "collaborations.write.late" });
   return (
     <TextField
       testID="part-days"
@@ -268,6 +330,50 @@ function DaysField({
             )
       }
       {...(error !== false && { error })}
+      disabled={disabled}
+    />
+  );
+}
+
+/** What the other side pays for a part, with what is left of it for whoever delivers. */
+function PriceField({
+  part,
+  payer,
+  commission,
+  name,
+  setPart,
+  disabled,
+}: {
+  part: PartDraft;
+  payer: TermsSide;
+  commission: number | null;
+  /** Who delivers it, `null` for the reader. */
+  name: string | null;
+  setPart: (part: PartDraft) => void;
+  disabled: boolean;
+}) {
+  const intl = useIntl();
+  if (part.by === payer)
+    return <Text tone="muted">{intl.formatMessage({ id: "collaborations.write.noPrice" })}</Text>;
+  const price = priceOf(part, payer);
+  const [least, most] = LIMITS.price;
+  const limits = { minimum: euros(intl, least), maximum: euros(intl, most) };
+  return (
+    <TextField
+      testID="part-price"
+      label={intl.formatMessage({ id: "collaborations.write.price" })}
+      value={part.price}
+      onChangeText={(text) => setPart({ ...part, price: text })}
+      inputMode="decimal"
+      autoComplete="off"
+      hint={
+        price == null || commission === null
+          ? intl.formatMessage({ id: "collaborations.write.priceHint" }, limits)
+          : priceWords(intl, price, commission, name)
+      }
+      {...(price === undefined && {
+        error: intl.formatMessage({ id: "money.give.outside" }, limits),
+      })}
       disabled={disabled}
     />
   );

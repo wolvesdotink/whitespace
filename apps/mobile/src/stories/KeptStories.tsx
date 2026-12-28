@@ -200,7 +200,7 @@ function KeptStoryEntry({
               ? { kind: "text", text }
               : { kind: "image", words: photo.words, image: localPicture(story.id, photo) }
           }
-          paidPartnership={story.paidPartnership}
+          advertised={story}
           caption={date}
           label={intl.formatMessage({ id: "keptStories.of" }, { date })}
           testID="kept-frame"

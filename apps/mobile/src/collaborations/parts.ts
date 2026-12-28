@@ -1,8 +1,9 @@
 import type { CollaborationTerms, TermsPart, VerifiedFigures } from "@whitespace/crypto";
 import type { AccountApi, Outcome } from "../session/controller";
-import type { PartDraft } from "./api";
+import type { PartDraft, PartMoney } from "./api";
 import { readShown, type Shown } from "./TermsScreen";
 import { samePart } from "./TermsText";
+import { today } from "./termsDraft";
 
 /** A part of the terms that hold, with how far it is. */
 export type PartShown = {
@@ -17,6 +18,8 @@ export type PartShown = {
   readonly author: string;
   /** How many more times the terms let the other side ask for changes. */
   readonly rounds: number;
+  /** Where its money is, or `null` without a price. */
+  readonly money: PartMoney | null;
   /** Its drafts, the newest first. */
   readonly drafts: readonly PartDraft[];
   /** The numbers that the hub signed for the newest, `null` without a record. */
@@ -27,6 +30,8 @@ export type PartsShown = {
   readonly shown: Shown;
   /** The version that holds, or `null` while none does. */
   readonly holds: number | null;
+  /** Whether the hub is open for paid work. */
+  readonly isOpen: boolean;
   /** In how many days a draft is answered. */
   readonly answerDays: number;
   readonly parts: readonly PartShown[];
@@ -54,7 +59,7 @@ export async function readParts(
     if ((stand.value.holds ?? null) !== holds) continue;
     const { verifyFigures } = api.collaborations;
     const parts = (terms?.parts ?? []).map((part, at): PartShown => {
-      const drafts = stand.value.parts[at]?.drafts ?? [];
+      const { drafts = [], money = null } = stand.value.parts[at] ?? {};
       const author = terms?.accounts[part.by] ?? "";
       const [newest] = drafts;
       const record = newest?.figures_record ?? null;
@@ -66,6 +71,7 @@ export async function readParts(
         isOwn: part.by === side,
         author,
         rounds: Math.max(0, (terms?.changeRounds ?? 0) - asked),
+        money,
         drafts,
         figures:
           newest === undefined || record === null
@@ -75,10 +81,30 @@ export async function readParts(
     });
     return {
       ok: true,
-      value: { shown: read.value, holds, answerDays: terms?.answerDays ?? 0, parts },
+      value: {
+        shown: read.value,
+        holds,
+        isOpen: stand.value.paid_work_open,
+        answerDays: terms?.answerDays ?? 0,
+        parts,
+      },
     };
   }
   return { ok: false, problem: { kind: "collaboration", code: "terms_changed" } };
+}
+
+/** Whether the last day of the part is over, so that nobody submits another draft. */
+export const isLate = ({ part }: PartShown) => part.lastDay < today();
+
+/** For how many days after its approval a draft keeps its part open. The hub has it as `DAYS_TO_PUBLISH`. */
+const DAYS_TO_PUBLISH = 3;
+
+/** Whether the newest draft still waits for its answer or was approved just now, which keeps the money. */
+export function isHeldByDraft({ drafts: [newest] }: PartShown): boolean {
+  if (newest === undefined) return false;
+  if (newest.answer == null) return true;
+  const until = (newest.answered_at ?? 0) + DAYS_TO_PUBLISH * 86_400;
+  return newest.answer !== "changes" && until * 1000 > Date.now();
 }
 
 /** Whether its author can publish `draft`: the other side approved it, and it is not public. */

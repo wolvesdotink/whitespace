@@ -165,7 +165,7 @@ it("says who pays, the commission and what is left of a price before anybody sig
   expect(screen.getByTestId("confirm-question")).toHaveTextContent(
     /private project.* It becomes public once the first part with a price goes live\./,
   );
-  // The form knows no prices, and a version without them would drop these.
+  // The hub takes no prices now, and a version without them would drop these.
   expect(screen.queryByRole("button", { name: en["collaborations.write.new"] })).toBeNull();
 });
 

@@ -15,7 +15,8 @@ import { dateOf } from "../statements/sentences";
 import { ActsFor } from "./ActsFor";
 import type { PartDraft } from "./api";
 import { FiguresOfPart } from "./FiguresOfPart";
-import { isApproved, type PartShown, readParts } from "./parts";
+import { MoneyOfPart } from "./MoneyOfPart";
+import { isApproved, isLate, type PartShown, readParts } from "./parts";
 import { draftHref, newDraftHref, requestsPath } from "./routes";
 import { type Shown, whoOf } from "./TermsScreen";
 import { PartWords, type Who } from "./TermsText";
@@ -29,11 +30,14 @@ export function PartsScreen({
   api,
   request,
   organisation = null,
+  paidFor = null,
 }: {
   api: AccountApi;
   request: string;
   /** For which organisation the account acts, if it is not a side itself. */
   organisation?: string | null;
+  /** The place of the part that the browser comes back from paying for. */
+  paidFor?: number | null;
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
@@ -86,25 +90,36 @@ export function PartsScreen({
           {read.holds === null && (
             <Text>{intl.formatMessage({ id: "collaborations.terms.holdsNothing" })}</Text>
           )}
-          {read.parts.map((part) => (
-            <Part
-              key={part.at}
-              shown={part}
-              who={whoOf(read.shown, intl, "collaborations.terms.nobody")}
-              isHidden={read.shown.removed || (!part.isOwn && !isThere(read.shown))}
-              read={(draft) => linkTo(draftHref(request, draft, organisation))}
-              figures={(other) => (
-                <FiguresOfPart
-                  {...{ api, request, organisation, other, again }}
-                  shown={part}
-                  isOver={read.shown.removed || !isThere(read.shown)}
-                />
-              )}
-              {...(!read.shown.removed && {
-                write: linkTo(newDraftHref(request, part.at, organisation)),
-              })}
-            />
-          ))}
+          {read.parts.map((part) => {
+            const isHidden = read.shown.removed || (!part.isOwn && !isThere(read.shown));
+            return (
+              <Part
+                key={part.at}
+                shown={part}
+                number={read.parts.length > 1 ? part.at + 1 : null}
+                who={whoOf(read.shown, intl, "collaborations.terms.nobody")}
+                isHidden={isHidden}
+                read={(draft) => linkTo(draftHref(request, draft, organisation))}
+                figures={(other) => (
+                  <FiguresOfPart
+                    {...{ api, request, organisation, other, again }}
+                    shown={part}
+                    isOver={read.shown.removed || !isThere(read.shown)}
+                  />
+                )}
+                {...(!read.shown.removed && {
+                  write: linkTo(newDraftHref(request, part.at, organisation)),
+                })}
+                money={(other) => (
+                  <MoneyOfPart
+                    {...{ api, request, organisation, read, other, isHidden, again }}
+                    shown={part}
+                    isBack={part.at === paidFor}
+                  />
+                )}
+              />
+            );
+          })}
         </>
       )}
     </ActionScreen>
@@ -116,14 +131,18 @@ const isThere = ({ other }: Shown) =>
   other !== null && (other.page?.name != null || other.byline.kind === "profile");
 
 function Part({
-  shown: { part, payment, isOwn, drafts },
+  shown,
+  number,
   who,
   isHidden,
   read,
   write,
   figures,
+  money,
 }: {
   shown: PartShown;
+  /** Its number, `null` for the only one. */
+  number: number | null;
   who: Who;
   /** Whether a part without a draft can have one that the hub does not show. */
   isHidden: boolean;
@@ -133,17 +152,37 @@ function Part({
   write?: ReturnType<ReturnType<typeof useLinkTo>>;
   /** What the page says of its likes and views to whoever reads beside the other side of that name. */
   figures: (other: string) => ReactNode;
+  /** What the page says of its price to whoever reads beside the other side of that name. */
+  money: (other: string) => ReactNode;
 }) {
   const intl = useIntl();
+  const { part, payment, isOwn, money: stage, drafts } = shown;
   const name = who(part.by === "first" ? "second" : "first") ?? who(part.by) ?? "";
   const [draft] = drafts;
+  // Before the payment nobody begins, nobody goes on while the payer's bank asks
+  // for the money, and once it went back the part is over.
+  const isStopped = stage === "not_paid" || stage === "disputed" || stage === "returned";
+  // Its money left, or no draft can come in time any more.
+  const isDone = stage === "released" || (stage === "paid" && isLate(shown));
   const mayWrite =
-    isOwn && (draft === undefined || (draft.answer ?? null) !== null) && !draft?.live_at;
+    isOwn &&
+    !isStopped &&
+    !isDone &&
+    (draft === undefined || (draft.answer ?? null) !== null) &&
+    !draft?.live_at;
   return (
     <Panel testID="part">
+      {number !== null && (
+        <Text variant="caption" tone="muted">
+          {intl.formatMessage({ id: "collaborations.write.part" }, { number })}
+        </Text>
+      )}
       <PartWords {...{ part, payment, who }} />
+      {money(name)}
       {draft === undefined ? (
-        !isHidden && (
+        !isHidden &&
+        !isStopped &&
+        !isDone && (
           <Text testID="part-state">
             {intl.formatMessage(
               { id: "collaborations.parts.noDraft" },
@@ -153,10 +192,10 @@ function Part({
         )
       ) : (
         <>
-          <DraftState {...{ draft, isOwn }} who={name} />
+          {stage !== "returned" && <DraftState {...{ draft, isOwn }} who={name} />}
           {figures(name)}
           <PillButton
-            {...(isOwn && isApproved(draft)
+            {...(isOwn && !isStopped && isApproved(draft)
               ? {
                   variant: "primary",
                   label: intl.formatMessage({ id: "collaborations.parts.publish" }),

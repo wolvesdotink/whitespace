@@ -25,6 +25,8 @@ export type CollaborationThread = components["schemas"]["CollaborationThread"];
 export type TermsInput = components["schemas"]["CollaborationTermsInput"];
 /** Where the parts of the terms that hold stand, each with its drafts, the newest first. */
 export type PartsStand = components["schemas"]["CollaborationParts"];
+/** Where the money of a part with a price is. `returned`: it went back, or is about to, and the part is over. */
+export type PartMoney = components["schemas"]["CollaborationMoney"];
 /** One draft of a part, without its content. */
 export type PartDraft = components["schemas"]["CollaborationDraft"];
 /** Which draft to read, and the side that delivers it. All three in hex. */
@@ -98,6 +100,12 @@ export interface CollaborationsApi {
   nameForThread(request: string, account: string, belongs: boolean): Promise<Outcome<null>>;
   /** Where the parts stand, by the hub's word. The words of each are in the terms. */
   readParts(request: string): Promise<Outcome<PartsStand>>;
+  /**
+   * Takes back what the own side paid for the part at `part` of the version
+   * that holds, because it did not come. The part is over then. Doing it twice
+   * is safe.
+   */
+  takeBackMoney(request: string, version: number, part: number): Promise<Outcome<null>>;
   /** What one draft shows, checked on this device. A draft that is live has no content here. */
   readDraft(draft: DraftToRead): Promise<Outcome<DraftRead>>;
   /** Approves exactly this draft of the other side. Doing it twice is safe. */
@@ -283,6 +291,11 @@ function sideApi(hub: ApiClient, held: Held, organisation: string | null): Colla
         ? held.readTerms(request, organisation)
         : { ok: false, problem: { kind: "collaboration", code: "request_not_found" } },
     readParts,
+    takeBackMoney: async (id, number, part) => {
+      const body = { number, part };
+      const path = "/collaborations/requests/{id}/parts/return";
+      return done(await hub.post(path, { path: { id }, query, body }));
+    },
     readDraft: (draft) => held.readDraft(draft, organisation),
     approveDraft: async (id, draft) => {
       const path = { id, draft };

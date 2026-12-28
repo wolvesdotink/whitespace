@@ -23,7 +23,7 @@ import { ReportPageLink } from "../report/ReportLink";
 import type { AccountApi, Outcome } from "../session/controller";
 import { type Byline, bylinesOf, type Person, storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
-import { ActsFor, nameOfOwn } from "./ActsFor";
+import { ActsFor } from "./ActsFor";
 import type { TermsInput } from "./api";
 import { sidesOf } from "./requests";
 import { partsPath, reportRequestHref, requestsPath, threadHref } from "./routes";
@@ -42,6 +42,8 @@ export type Shown = TermsRead & {
   readonly other: Person | null;
   /** The name of the organisation for which the account acts, if it does. */
   readonly own: string | null;
+  /** Whether the account is an owner of it. Nobody else pays for an organisation. */
+  readonly isOwner: boolean;
   /** What names whoever signed for a side that is an organisation, by account. */
   readonly signers: ReadonlyMap<string, Byline>;
   /** The title of the request, if the list that led here has it. */
@@ -56,7 +58,7 @@ export async function readShown(
 ): Promise<Outcome<Shown>> {
   const [answer, own] = await Promise.all([
     api.collaborations.of(organisation).readTerms(request),
-    organisation === null ? null : nameOfOwn(api, organisation),
+    organisation === null ? null : api.organisations.read(organisation),
   ]);
   if (!answer.ok) return answer;
   if (own?.ok === false) return own;
@@ -76,7 +78,28 @@ export async function readShown(
   );
   const [named, signers] = await Promise.all([sidesOf(api, others), bylinesOf(api, signed)]);
   const other = named.get(account ?? "") ?? null;
-  return { ok: true, value: { ...answer.value, title, other, own: own?.value ?? null, signers } };
+  const isOwner = own?.value.role === "owner";
+  return {
+    ok: true,
+    value: { ...answer.value, title, other, own: own?.value.name ?? null, isOwner, signers },
+  };
+}
+
+/** What the page shows, with the commission the hub would write beside prices, `null` while it takes none. */
+type Page = Shown & { readonly commission: number | null };
+
+async function readPage(
+  api: AccountApi,
+  request: string,
+  organisation: string | null,
+): Promise<Outcome<Page>> {
+  const [shown, stand] = await Promise.all([
+    readShown(api, request, organisation),
+    api.collaborations.of(organisation).readParts(request),
+  ]);
+  if (!shown.ok) return shown;
+  if (!stand.ok) return stand;
+  return { ok: true, value: { ...shown.value, commission: stand.value.commission ?? null } };
 }
 
 /**
@@ -104,7 +127,7 @@ export function TermsScreen({
   const [draft, setDraft] = useState<TermsDraft | null>(null);
   const [opened, setWriting] = useState(false);
   const [answer, again] = useRead(
-    useCallback(() => readShown(api, request, organisation), [api, request, organisation]),
+    useCallback(() => readPage(api, request, organisation), [api, request, organisation]),
     false,
   );
   // A draft for a request that was removed meanwhile has nowhere to go.
@@ -134,7 +157,7 @@ export function TermsScreen({
     </ActionScreen>
   );
   const change = useChange(again);
-  const last = useRef<Shown>(null);
+  const last = useRef<Page>(null);
   if (answer?.ok) last.current = answer.value;
   // Without a line, what the person was about to sign or is writing stays on the page.
   const isKept = change.failed !== null || writing;
@@ -157,7 +180,8 @@ export function TermsScreen({
         />
       ),
     );
-  const { other, own, versions, project, side, holds, title, removed } = shown;
+  const { other, own, versions, project, side, holds, title, removed, commission } = shown;
+  const payers = SIDES.filter((of) => shown.organisations[of]);
   const who = whoOf(shown, intl, "collaborations.terms.nobody");
   const newest = versions[0];
   const write = (input: TermsInput) =>
@@ -173,16 +197,18 @@ export function TermsScreen({
         storesFor(api).announcer.say("collaborations.write.said", { number: input.number });
       },
     );
-  if (writing && draft !== null)
+  if (writing && draft !== null) {
+    const newer = newest !== undefined && newest.number > draft.base ? newest : null;
     return page(
       <>
         {/* Nobody replaces words they have not seen. */}
-        {newest !== undefined && newest.number > draft.base && (
-          <Newer {...{ newest, who }} base={versions.find((one) => one.number === draft.base)} />
+        {newer !== null && (
+          <Newer {...{ who }} newest={newer} base={versions.find((v) => v.number === draft.base)} />
         )}
         <TermsForm
-          {...{ draft, side, change }}
+          {...{ draft, side, change, payers, commission, newer }}
           who={whoOf(shown, intl, "collaborations.write.otherSide")}
+          named={who}
           number={(newest?.number ?? 0) + 1}
           held={versions.find(({ number }) => number === holds)?.terms ?? null}
           enter={(entered) => {
@@ -197,6 +223,7 @@ export function TermsScreen({
         />
       </>,
     );
+  }
   return page(
     <>
       {own !== null && <ActsFor name={own} />}
@@ -214,20 +241,22 @@ export function TermsScreen({
       ) : (
         <Versions {...{ api, request, organisation, shown, change, who }} read={again} />
       )}
-      {/* What this app cannot show, nobody replaces unseen, and the form knows no prices. */}
-      {newest?.terms !== null && (newest?.terms.payment ?? null) === null && !removed && (
-        <PillButton
-          label={intl.formatMessage({
-            id: newest === undefined ? "collaborations.write.first" : "collaborations.write.new",
-          })}
-          onPress={() => {
-            change.clear();
-            setDraft(draft ?? draftOf(newest?.terms ?? null, title, side));
-            setWriting(true);
-          }}
-          disabled={change.busy}
-        />
-      )}
+      {/* What this app cannot show, nobody replaces unseen, nor prices that the hub would not take again. */}
+      {newest?.terms !== null &&
+        ((newest?.terms.payment ?? null) === null || commission !== null) &&
+        !removed && (
+          <PillButton
+            label={intl.formatMessage({
+              id: newest === undefined ? "collaborations.write.first" : "collaborations.write.new",
+            })}
+            onPress={() => {
+              change.clear();
+              setDraft(draft ?? draftOf(newest?.terms ?? null, title, side, payers, intl));
+              setWriting(true);
+            }}
+            disabled={change.busy}
+          />
+        )}
       {holds !== null && (
         <PillButton
           label={intl.formatMessage({ id: "collaborations.parts.open" })}

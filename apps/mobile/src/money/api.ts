@@ -123,6 +123,12 @@ export interface MoneyApi extends Device, ReceivingApi {
    */
   pay(payment: Payment): Promise<Outcome<string>>;
   /**
+   * Asks for the provider's page on which `organisation` pays for the part at
+   * `index` of the version of the terms that this device showed. Every owner
+   * gets the same page at each repeat, so nobody pays twice.
+   */
+  payPart(organisation: string, part: components["schemas"]["PartInput"]): Promise<Outcome<string>>;
+  /**
    * What became of a payment, or `null` if the hub never got it, so that
    * nobody can have paid it. One that ended is under way no more.
    */
@@ -330,6 +336,17 @@ export function moneyApi(hub: ApiClient, kept: AccountValue<string>, device: Dev
         else kept.write(earlier);
       }
       const noPage = problem.kind === "payment" && problem.code === "provider_unavailable";
+      return failed(noPage ? { kind: "payment", code: "no_page" } : problem);
+    },
+    payPart: async (organisation, body) => {
+      const answer = await hub.post("/payments/parts", { query: { organisation }, body });
+      if (answer.ok) return pageOf(answer.data.url);
+      const problem = problemOf(answer.error, "payment");
+      if (problem.kind !== "payment") return failed(problem);
+      // The words for these two codes are those of a support.
+      if (problem.code === "cannot_receive")
+        return failed({ kind: "payment", code: "part_closed" });
+      const noPage = problem.code === "provider_unavailable";
       return failed(noPage ? { kind: "payment", code: "no_page" } : problem);
     },
     readPayment: async (id) => {

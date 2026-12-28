@@ -3,7 +3,8 @@ import { type ComponentProps, useRef, useState, useSyncExternalStore } from "rea
 import { useIntl } from "react-intl";
 import { type GestureResponderEvent, Platform, Pressable, ScrollView, View } from "react-native";
 import { useSwipe } from "../components/swipe";
-import { advertisingOf } from "../page/advertising";
+import { AdvertisingLabel } from "../page/AdvertisingLabel";
+import { type Advertised, advertisingOf } from "../page/advertising";
 import { useNodeQuestion } from "../page/NodeQuestion";
 import { PostPhoto, useWanted } from "../page/PostImages";
 import { RecordingPlayer, type RecordingPlayerProps } from "../player/RecordingPlayer";
@@ -44,8 +45,7 @@ export function StoryFrame({
   content,
   caption,
   label,
-  paidPartnership,
-  markedAsAd,
+  advertised,
   onStep,
   onClose,
   scrolled = false,
@@ -57,8 +57,7 @@ export function StoryFrame({
   content: StoryContent;
   caption: string;
   label: string;
-  paidPartnership: boolean;
-  markedAsAd?: true | undefined;
+  advertised: Advertised;
   onStep?: (step: 1 | -1) => void;
   onClose?: () => void;
   scrolled?: boolean;
@@ -69,8 +68,7 @@ export function StoryFrame({
 }) {
   const intl = useIntl();
   const theme = useTheme();
-  const mark = advertisingOf({ paidPartnership, ...(markedAsAd && { markedAsAd }) });
-  const advertising = mark === null ? null : intl.formatMessage({ id: mark });
+  const advertising = advertisingOf(advertised, intl);
   const width = useRef(0);
   // What the screen leaves for the frame.
   const [space, setSpace] = useState<{ width: number; height: number } | null>(null);
@@ -221,9 +219,11 @@ export function StoryFrame({
   return (
     <>
       {advertising !== null && (
-        <Text variant="label" testID={`${testID}-advertising`}>
-          {advertising}
-        </Text>
+        <AdvertisingLabel
+          text={advertising}
+          payer={advertised.paidBy?.id}
+          testID={`${testID}-advertising`}
+        />
       )}
       {!scrolled && about}
       <View

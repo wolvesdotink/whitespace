@@ -42,6 +42,8 @@ type PartToTell = {
   readonly store: StoryDraftStore;
   /** What the part shows, and what becomes of the draft. */
   readonly about: ReactNode;
+  /** Whether it has a price. */
+  readonly isPaid: boolean;
   readonly leave: () => void;
   /** The organisation that delivers it, or `null` for the person. */
   readonly organisation: string | null;
@@ -272,7 +274,7 @@ export function StoryWriter({
                 image: { ...preview.image, altText: constructText(draft.altText) },
               }
         }
-        paidPartnership={draft.paidPartnership}
+        advertised={{ paidPartnership: draft.paidPartnership || part?.isPaid === true }}
         caption={intl.formatMessage({ id: "storyWriter.previewCaption" })}
         label={intl.formatMessage({ id: "storyWriter.preview" })}
         testID="story-preview"
@@ -448,6 +450,7 @@ export function StoryWriter({
         <AdvertisingChoice
           words="storyWriter"
           checked={draft.paidPartnership}
+          isPaidPart={part?.isPaid === true}
           editable={!sending}
           onChange={(paid) => storyDraft.setPaidPartnership(paid)}
         />

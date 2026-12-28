@@ -60,6 +60,8 @@ export interface ShownStory {
   readonly delisted: readonly string[];
   /** Whether the hub marked it as advertising that lacks its author's label: the hub's word, unsigned. */
   readonly markedAsAd: boolean;
+  /** The organisation that paid for it, hex, by the hub's word, unsigned: a public page. */
+  readonly paidBy: string | null;
   /** What a player may load for a video story, and the provider ids to load it from. */
   readonly playback: {
     readonly objects: readonly DerivedObject[];
@@ -312,6 +314,7 @@ function checkStories(
             Array.isArray(entry.delisted) ? entry.delisted.filter(isHexString) : [],
           ),
           markedAsAd: entry.marked_as_ad === true,
+          paidBy: isHexString(entry.paid_by) ? entry.paid_by : null,
           playback,
         }),
       );

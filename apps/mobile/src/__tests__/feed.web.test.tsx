@@ -156,6 +156,19 @@ it.each([
   },
 );
 
+it("names who paid in the label, in the name of the post and as one link to their page", async () => {
+  const paidBy = { id: "c".repeat(32), name: "Studio North" };
+  await renderFeed({
+    ...textPost("a1", ADA, "Morning light.", 1_800_000_300),
+    ...LABELLED,
+    paidBy,
+  });
+  const label = en["advertising.paidBy"].replace("{name}", isolate(paidBy.name));
+  const article = await findByLabel(`Ada, ${label}, Morning light.`);
+  const links = [...article.querySelectorAll("a")].filter((a) => a.textContent === label);
+  expect(links.map((a) => a.getAttribute("href"))).toEqual([`/organisation-page/${paidBy.id}`]);
+});
+
 it("reads the mark after everything new to who moves by keys from post to post, which passes it", async () => {
   await renderFeed(textPost("a1", ADA, "Morning light.", 1_800_000_300));
   const article = await findByLabel("Ada, Morning light.");
