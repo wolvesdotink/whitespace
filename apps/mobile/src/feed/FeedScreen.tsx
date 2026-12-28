@@ -9,8 +9,8 @@ import { useLatest } from "../page/LikeControl";
 import { listMore, listStatus } from "../page/lists";
 import { usePictures } from "../page/PageAvatar";
 import { Timeline } from "../page/Timeline";
-import { nameOf, pictureOfByline } from "../people/PeopleList";
-import { storiesHref } from "../people/routes";
+import { personName, pictureOfPerson } from "../people/PeopleList";
+import { projectStoriesHref, storiesHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
 import { endOfNew, firstSeen, newestOf, unopenedFirst } from "./rules";
@@ -86,7 +86,7 @@ export function FeedScreen({ api }: { api: AccountApi }) {
   const stories = useMemo(() => unopenedFirst(row), [row]);
   const pictureUri = usePictures(
     useMemo(
-      () => stories.flatMap(({ byline }) => pictureOfByline(byline).picture ?? []),
+      () => stories.flatMap(({ person }) => pictureOfPerson(person).picture ?? []),
       [stories],
     ),
   );
@@ -120,11 +120,11 @@ export function FeedScreen({ api }: { api: AccountApi }) {
           <StoryRow
             testID="story-row"
             label={intl.formatMessage({ id: "storyRow.label" })}
-            items={stories.map(({ account, newestStoryId, byline }) => {
-              const name = nameOf(byline, intl);
+            items={stories.map(({ account, newestStoryId, person }) => {
+              const name = personName(person, intl);
               // The ring shows a new story to the eye only, so the name says it too.
               const seen = openedIds.has(newestStoryId);
-              const { picture } = pictureOfByline(byline);
+              const { picture } = pictureOfPerson(person);
               const uri = picture && pictureUri(picture);
               return {
                 key: account,
@@ -137,7 +137,10 @@ export function FeedScreen({ api }: { api: AccountApi }) {
                 ),
               };
             })}
-            onOpen={(account) => router.push(storiesHref(account))}
+            onOpen={(id) => {
+              const isProject = stories.some((entry) => entry.account === id && entry.isProject);
+              router.push(isProject ? projectStoriesHref(id) : storiesHref(id));
+            }}
             add={{
               name: intl.formatMessage({ id: "storyRow.add" }),
               label: intl.formatMessage({ id: "ownProfile.newStory" }),

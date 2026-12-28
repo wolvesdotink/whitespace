@@ -326,6 +326,10 @@ export function personName({ page, byline }: Person, intl: IntlShape): string {
     : nameOf(byline, intl);
 }
 
+/** The picture of an account, an organisation or a project in a list, or nothing. */
+export const pictureOfPerson = ({ id, page, byline }: Person) =>
+  page ? pictureOf(id, page.picture) : pictureOfByline(byline);
+
 /** The picture of whom a line names, as a member to spread, or nothing. */
 export function pictureOfByline(byline: Byline): ReturnType<typeof pictureOf> {
   switch (byline.kind) {

@@ -117,6 +117,8 @@ export function fakeHub(
   const script: Record<string, Scripted[]> = {};
   /** Each request the hub got. `query` is the query string, when there is one. */
   const requests: { method: string; path: string; query?: string; signed: boolean }[] = [];
+  /** The body of each, empty for none. */
+  const bodies: string[] = [];
   const rootKeyIds = new Map<string, string>();
   const created = new Set<string>();
   const revoked = new Set<string>();
@@ -137,6 +139,7 @@ export function fakeHub(
     const body = init.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
     const signature = new Headers(init.headers).get("Whitespace-Signature");
     const query = searchParams.toString();
+    bodies.push(body);
     requests.push({
       method,
       path: pathname,
@@ -450,6 +453,7 @@ export function fakeHub(
   return {
     fetch,
     requests,
+    bodies,
     profiles,
     closed,
     pages,

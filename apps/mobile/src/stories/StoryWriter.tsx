@@ -15,9 +15,9 @@ import { LanguageChoice } from "../compose/LanguageChoice";
 import { RecordingDraft } from "../compose/RecordingDraft";
 import { altRoomOf, deviceLanguages, roomOf, wordsRoomOf } from "../compose/rules";
 import { VoiceChoice } from "../compose/VoiceChoice";
-import { languagesOf } from "../compose/voices";
+import { languagesOf, type Speaker } from "../compose/voices";
 import { isolate } from "../i18n/isolate";
-import { storiesHref } from "../people/routes";
+import { projectStoriesHref, storiesHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { CameraStep } from "../photos/CameraStep";
 import type { PreparedPhoto } from "../photos/prepare";
@@ -31,6 +31,7 @@ import {
   holdsStory,
   makingOf,
   type StoryDraftStore,
+  type StoryProject,
   stoppable,
 } from "../state/storyDraft";
 import { localPicture } from "./localPicture";
@@ -54,6 +55,9 @@ type PartToTell = {
   /** The organisation that delivers it, or `null` for the person. */
   readonly organisation: string | null;
 };
+
+/** A story that shows in a project, whose store says which and by whom. */
+type InProject = { readonly store: StoryDraftStore; readonly leave: () => void };
 
 /**
  * Writes a story, a text, a photo or a video, and publishes it. The story
@@ -80,24 +84,28 @@ type PartToTell = {
  * where those of an organisation can be deleted by whoever could publish them.
  * With `part` it writes a draft for that part and submits it. Who it is by is
  * agreed, and it takes no video, which the hub converts only once it is published.
+ * With `project` it writes a story for that project. Who it is by was chosen on
+ * the way here, and who will see it stands above the field.
  */
 export function StoryWriter({
   api,
   published = storyPublishedHere,
   part,
+  project,
 }: {
   api: AccountApi;
   published?: DeviceFlag;
   part?: PartToTell;
+  project?: InProject;
 }) {
   const intl = useIntl();
   const theme = useTheme();
   const router = useRouter();
   const home = useLeave();
-  const leave = part?.leave ?? home;
+  const leave = (part ?? project)?.leave ?? home;
   const locales = useLocales();
   const { storyDraft: ownDraft, images } = storesFor(api);
-  const storyDraft = part?.store ?? ownDraft;
+  const storyDraft = (part ?? project)?.store ?? ownDraft;
   const draft = useSnapshot(storyDraft);
   // A story the hub takes after the person left opens nothing.
   const shown = useRef(true);
@@ -178,6 +186,8 @@ export function StoryWriter({
   const publish = async () => {
     if (await storyDraft.publish(language, published)) {
       if (shown.current && part !== undefined) leave();
+      else if (shown.current && draft.project !== null)
+        router.replace(projectStoriesHref(draft.project.id, voice?.id));
       else if (shown.current)
         router.replace(voice ? storiesHref(voice.id, "editor") : storiesHref(api.account));
     }
@@ -328,7 +338,11 @@ export function StoryWriter({
             <Notice
               testID="story-unanswered"
               text={intl.formatMessage({
-                id: kept ? "storyWriter.mayBePublished" : "storyWriter.secondStory",
+                id: !kept
+                  ? "storyWriter.secondStory"
+                  : project === undefined
+                    ? "storyWriter.mayBePublished"
+                    : "storyWriter.project.mayBePublished",
               })}
             />
           )}
@@ -385,15 +399,19 @@ export function StoryWriter({
         </Text>
         {part?.about ?? (
           <>
-            <VoiceChoice
-              api={api}
-              voice={voice}
-              unread={unreadVoice}
-              means="storyWriter.voiceMeans"
-              editable={!sending}
-              onPick={(id) => storyDraft.pickVoice(id)}
-              onChoose={(chosen) => storyDraft.setVoice(chosen)}
-            />
+            {draft.project === null ? (
+              <VoiceChoice
+                api={api}
+                voice={voice}
+                unread={unreadVoice}
+                means="storyWriter.voiceMeans"
+                editable={!sending}
+                onPick={(id) => storyDraft.pickVoice(id)}
+                onChoose={(chosen) => storyDraft.setVoice(chosen)}
+              />
+            ) : (
+              <WhoWillSee project={draft.project} voice={voice} />
+            )}
             {promises}
           </>
         )}
@@ -460,7 +478,7 @@ export function StoryWriter({
           why={intl.formatMessage({ id: "storyWriter.languageWhy" })}
           onChoose={(choice) => storyDraft.setLanguage(choice)}
         />
-        {voice === null && unreadVoice === null && part === undefined && (
+        {voice === null && unreadVoice === null && (part ?? project) === undefined && (
           <PartnershipChoice
             api={api}
             partnership={draft.partnership}
@@ -548,6 +566,25 @@ export function StoryWriter({
         </View>
       )}
     </ActionScreen>
+  );
+}
+
+/** Who will see a story in `project`, by `voice` or by the person, and who can take it off. */
+function WhoWillSee({ project, voice }: { project: StoryProject; voice: Speaker | null }) {
+  const intl = useIntl();
+  const theme = useTheme();
+  const values = {
+    project: isolate(project.name),
+    voice: voice === null ? "none" : "organisation",
+    name: isolate(voice?.name ?? ""),
+  };
+  return (
+    <View testID="story-readers" aria-live="polite" style={{ gap: theme.space.xs }}>
+      <Text>{intl.formatMessage({ id: `storyWriter.project.${project.readers}` }, values)}</Text>
+      <Text variant="caption" tone="muted">
+        {intl.formatMessage({ id: "storyWriter.project.off" }, values)}
+      </Text>
+    </View>
   );
 }
 

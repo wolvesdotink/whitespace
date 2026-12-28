@@ -75,6 +75,13 @@ it.each([
     "places.error.member",
   ],
   ["a page of others", 404, "page_not_found", "take_off", "pagePost.notAllowed"],
+  [
+    "a story in a project of others",
+    404,
+    "page_not_found",
+    "take_story_off",
+    "stories.project.notAllowed",
+  ],
   ["an organisation without a public page", 409, "page_not_public", "place", "places.error.public"],
   ["a project that went public", 409, "project_public", "place", "places.error.nowPublic"],
   ["a hub that publishes no project", 403, "projects_closed", "project", "projects.error.closed"],

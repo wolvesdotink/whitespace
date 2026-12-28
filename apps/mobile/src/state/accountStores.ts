@@ -8,7 +8,7 @@ import { type Device, type DeviceList, devicesList } from "../devices/devices";
 import { ReplacementStore } from "../devices/replacement";
 import type { SeenUntil } from "../feed/rules";
 import type { Pictured, PublicWords } from "../members/api";
-import { VOICES_OFFERED } from "../members/offered";
+import { PROJECTS_OFFERED, VOICES_OFFERED } from "../members/offered";
 import { ConversationStore } from "../messages/store";
 import { type NotificationEntry, readNotificationsPage } from "../notifications/notifications";
 import { NewNotifications } from "../notifications/seen";
@@ -32,7 +32,7 @@ import { keptImages } from "../stories/localPicture";
 import { OpenedStories } from "../stories/opened";
 import { Announcer } from "./announcer";
 import { BlockStore } from "./blocks";
-import { type Draft, DraftStore, platformClock, unfinished } from "./draft";
+import { type Draft, DraftStore, type PartToDeliver, platformClock, unfinished } from "./draft";
 import { FollowStore } from "./follows";
 import { HighlightKeeper } from "./highlights";
 import { ImageStore } from "./images";
@@ -45,7 +45,12 @@ import { PartDrafts } from "./partDrafts";
 import { picturesFor } from "./pictures";
 import { SeenStore } from "./seen";
 import { StoryArchive } from "./storyArchive";
-import { type StoryDraft, StoryDraftStore, unfinishedStory } from "./storyDraft";
+import {
+  type ProjectToTell,
+  type StoryDraft,
+  StoryDraftStore,
+  unfinishedStory,
+} from "./storyDraft";
 import { StoryRowStore } from "./storyRow";
 
 /** Who wrote a post of the feed, as far as the app could tell. */
@@ -100,6 +105,8 @@ export type AccountStores = {
   /** The drafts for parts of a collaboration that the account writes. */
   readonly partDrafts: PartDrafts<Draft, DraftStore>;
   readonly partStories: PartDrafts<StoryDraft, StoryDraftStore>;
+  /** The stories being written for projects, each under its project and the organisation it is by. */
+  readonly projectStories: PartDrafts<StoryDraft, StoryDraftStore, ProjectToTell>;
   /** The story being written, with the signed story kept for "Try again". */
   readonly storyDraft: StoryDraftStore;
   /** The own stories that this device keeps after they end, and the choice whether it does. */
@@ -155,11 +162,20 @@ export function storesFor(api: AccountApi): AccountStores {
   const storyRow = new StoryRowStore(
     async () => {
       const answer = await api.readStoryRow();
+      if (!answer.ok) return answer;
+      const value = answer.value.filter(({ isProject }) => PROJECTS_OFFERED || !isProject);
       // An id that no answer names any more draws no ring: it is forgotten.
-      if (answer.ok) opened.keep(answer.value.map((entry) => entry.newestStoryId));
-      return answer;
+      opened.keep(value.map((entry) => entry.newestStoryId));
+      return { ok: true, value };
     },
-    (accounts) => bylinesOf(api, accounts),
+    (entries) =>
+      peopleOf(
+        api,
+        entries.map(({ account }) => account),
+        new Map(
+          entries.flatMap(({ account, isProject }) => (isProject ? [[account, "project"]] : [])),
+        ),
+      ),
     opened.getSnapshot,
   );
   const feedSeen = api.feedSeenStorage();
@@ -257,9 +273,13 @@ export function storesFor(api: AccountApi): AccountStores {
   const archive = new StoryArchive(api.account, api.archiveStore());
   const keeper = new HighlightKeeper(api, highlights, images, archive, platformClock);
   const storyDraft = new StoryDraftStore(api, announcer, platformClock, kept, archive);
-  const partStories = new PartDrafts(
-    (part) => new StoryDraftStore(api, announcer, platformClock, undefined, archive, part),
-    (story: StoryDraft) => (unfinishedStory(story) ? "words" : "none"),
+  const storyTo = (to: PartToDeliver | ProjectToTell) =>
+    new StoryDraftStore(api, announcer, platformClock, undefined, archive, to);
+  const unsentStory = (story: StoryDraft) => (unfinishedStory(story) ? "words" : "none");
+  const partStories = new PartDrafts(storyTo, unsentStory);
+  const projectStories = new PartDrafts<StoryDraft, StoryDraftStore, ProjectToTell>(
+    storyTo,
+    unsentStory,
   );
   const markOf = (organisation?: string) =>
     new NewNotifications(api.seenStorage(organisation), async (newerThan) => {
@@ -283,6 +303,7 @@ export function storesFor(api: AccountApi): AccountStores {
     draft,
     partDrafts,
     partStories,
+    projectStories,
     storyDraft,
     archive,
     keptImages: keptImages(archive, api.decodeImage),
@@ -359,6 +380,7 @@ export function endStores(api: AccountApi): void {
   ended?.draft.end();
   for (const draft of ended?.partDrafts.all() ?? []) draft.end();
   for (const story of ended?.partStories.all() ?? []) story.end();
+  for (const story of ended?.projectStories.all() ?? []) story.end();
   ended?.keeper.end();
   ended?.storyDraft.end();
   ended?.conversations.close();

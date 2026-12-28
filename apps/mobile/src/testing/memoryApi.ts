@@ -67,6 +67,7 @@ import {
   type AccountStories,
   type AccountsPage,
   type AppealReceived,
+  type AskedProject,
   type BlocksApi,
   type Collection,
   type CommentsFrom,
@@ -681,14 +682,15 @@ export function memoryApi(
     };
   };
   /** As the hub publishes a signed story: once, also when it comes again. */
-  const storeStory = (id: string) => {
+  /** On the page of `project`, or of its author. */
+  const storeStory = (id: string, project: string | null) => {
     const story = signedStories.get(id);
     if (story === undefined) return;
-    const { account } = story;
-    const held = state.stories.get(account) ?? [];
+    const page = project ?? story.account;
+    const held = state.stories.get(page) ?? [];
     if (held.some((other) => other.id === id)) return;
     const at = state.time;
-    state.stories.set(account, [...held, { ...story, id, publishedAt: at, expiresAt: at + 86400 }]);
+    state.stories.set(page, [...held, { ...story, id, publishedAt: at, expiresAt: at + 86400 }]);
   };
 
   /** As the hub keeps a draft of a part: once, also when it comes again. */
@@ -699,6 +701,9 @@ export function memoryApi(
   };
   const submitted = ({ request, number, part }: PartOfTerms) =>
     `POST /collaborations/requests/${request}/drafts ${number}/${part}`;
+
+  const into = (project: AskedProject | null) =>
+    project === null ? "" : ` into ${project.id}${project.membersOnly ? " for members" : ""}`;
 
   /** The words the session signs into a story with media. */
   const laidOver = ({ words }: Pick<ImageStoryRun, "words">) => {
@@ -732,13 +737,13 @@ export function memoryApi(
     };
     if (run.signal.aborted) return { kind: "aborted", resumable: { ...held, story } };
     const id = story.signed.storyIdText;
-    const { part } = run;
-    requests.push(part === null ? `PUT /stories/${id}` : submitted(part));
+    const { part, project } = run;
+    requests.push(part === null ? `PUT /stories/${id}${into(project)}` : submitted(part));
     if (part !== null && step === undefined) {
       storeDraft(part, id);
       return { kind: "submitted", storyId: id };
     }
-    if (step === undefined || step.stored === true) storeStory(id);
+    if (step === undefined || step.stored === true) storeStory(id, project?.id ?? null);
     return step === undefined
       ? { kind: "published", storyId: id, publication: new Uint8Array() }
       : { ...step, resumable: { ...held, story } };
@@ -1324,6 +1329,18 @@ export function memoryApi(
       );
       return { ok: true, value: { stories, failed: false, unsupported: [] } };
     },
+    readProjectStories: async (project, member) => {
+      requests.push(`GET /stories/${member ? "by-project" : "by-account"}/${project}`);
+      const answer = queued<AccountStories>("readProjectStories");
+      if (answer !== undefined) return answer;
+      const stories = state.stories.get(project) ?? [];
+      return { ok: true, value: { stories, failed: false, unsupported: [] } };
+    },
+    takeStoryOff: async (story, project, organisation) => {
+      const acting = ofOrganisation(organisation ?? undefined);
+      requests.push(`DELETE /stories/${story}/pages/${project}${acting}`);
+      return queued<null>("takeStoryOff") ?? { ok: true, value: null };
+    },
     readStoryRow: async () => {
       requests.push("GET /stories/following");
       const answer = queued<readonly StoryRowAccount[]>("readStoryRow");
@@ -1357,14 +1374,15 @@ export function memoryApi(
         mentioned,
       }),
     }),
-    publishStory: async (signed, _, __, part = null, partnership = null) => {
+    publishStory: async (signed, _, __, part = null, partnership = null, project = null) => {
       const id = signed.storyIdText;
       const counts = partnership === null ? "" : ` for ${partnership}`;
-      requests.push(part === null ? `PUT /stories/${id}${counts}` : submitted(part));
+      const sent = `PUT /stories/${id}${counts}${into(project)}`;
+      requests.push(part === null ? sent : submitted(part));
       // A queued refusal comes before the hub holds the story.
       const answer = await queued<null>("publishStory");
       if (answer?.ok === false) return answer;
-      if (part === null) storeStory(id);
+      if (part === null) storeStory(id, project?.id ?? null);
       else storeDraft(part, id);
       return { ok: true, value: null };
     },
