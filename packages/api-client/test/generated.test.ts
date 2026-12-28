@@ -68,13 +68,15 @@ describe("generated files", () => {
     // and so are a post's published comments, an account's live stories and a
     // photo that the hub relays from somebody's own computer. A
     // report without an account is sent by nobody the hub knows, and read by its
-    // code. The payment provider signs its webhook itself. A new unsigned
-    // operation fails here on purpose, so that someone looks at it.
+    // code. The payment provider signs its webhook itself. The hub does not
+    // learn who lets which device in. A new unsigned operation fails here on
+    // purpose, so that someone looks at it.
     expect(
       Object.keys(actual)
         .filter((key) => !actual[key])
         .sort(),
     ).toEqual([
+      "delete /identity/approval-boxes/{name}",
       "get /comments/by-post/{post_id}",
       "get /costs/months",
       "get /directory/accounts/{account}/key-standings",
@@ -85,6 +87,7 @@ describe("generated files", () => {
       "get /directory/providers/{provider_id}",
       "get /healthz",
       "get /identity/accounts/{account}/deletion",
+      "get /identity/approval-boxes/{name}",
       "get /identity/sign-up",
       "get /legal/{document}/{language}",
       "get /media/pictures/{page}/{content_id}",
@@ -120,6 +123,7 @@ describe("generated files", () => {
       "post /moderation/open-reports/complaint",
       "post /moderation/open-reports/state",
       "post /payments/webhook",
+      "put /identity/approval-boxes/{name}/messages/{number}",
     ]);
   });
 });

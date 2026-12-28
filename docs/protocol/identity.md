@@ -31,6 +31,7 @@ The storage protocol, `docs/protocol/storage.md`, is the companion document. Thi
 19. The order of building root key changes
 20. An organisation's account
 21. Openers
+22. Approval by a device that is signed in
 
 ## 1. Conventions
 
@@ -983,6 +984,9 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | openers of an account | 16 (section 21) |
 | credential id of a passkey | 1 to 1023 bytes, as WebAuthn allows |
 | name of an opener | 1 to 64 bytes of UTF-8 |
+| first message of an approval | 4096 bytes |
+| second and third message of an approval | 12288 bytes |
+| lifetime of the box of an approval, and of a code that a signed-in device shows | 600 seconds |
 | root key changes of an account | 32, one a year for a working life. A change that lists ten devices takes 15 KB, and 32 of the largest ones 1.8 MB, extensions included. Replacements count, and of an organisation's 32 places the last 8 are for them alone (section 20.6) |
 | age of a root key change or replacement when it is recorded | 86400 seconds, plus the skew |
 | a device key is new | 1209600 seconds (14 days) |
@@ -1049,6 +1053,8 @@ The file `crates/ws-protocol/tests/vectors/identity-phrase-v1.json` holds the ve
 The file `crates/ws-protocol/tests/vectors/identity-key-sharing-v1.json` holds the vectors of section 20: `keys` and `recipients` by name with their seeds; `receiving_keys`, each with `envelope`, `key`, `account`, `status` (`active` or `revoked`, the directory's word on the device key) and `now`; and `shares`, each with `share`, `organisation`, `expected_key` and `recipient`. `expected` is the error code or the contents, for a share the kind of the key and its seed. Sealing is randomized, so the reference tests keep the stored shares while they still open.
 
 The file `crates/ws-protocol/tests/vectors/identity-openers-v1.json` holds the vectors of section 21. `openers` gives each opener's secret with the key pair, the tag key and the tag that come from it. `lists` and `requests` are envelopes with the keys, the account and the hub that the verifier expects, for a list also the one it `held`. `sign_ins` are answers of a hub to a device that signs in, by an honest hub and by one that lies, each with the `share`, the `openers`, the `statement` and the `changes`. The case with a `note` is an attack that passes (section 21.7). `shares` holds the sealed copies of these cases again, by name: sealing is randomized, so the reference tests keep them while each case gives its outcome.
+
+The file `crates/ws-protocol/tests/vectors/identity-approval-v1.json` holds the vectors of section 22: the `secret`, the `audience`, the `account`, the `root_key` and the seeds of the new device's two keys, and an exchange for each direction with its `code`, `box_name`, `offer` and `answer`, what is inside the answer, and for an `S` code the `nonce` and the `digits`. Sealing is randomized, so the reference tests keep the stored messages while they still open.
 
 The command that regenerates `identity-v1.json` is in its `regenerate` member:
 
@@ -1384,3 +1390,91 @@ A request ends after 7 days, for the hub and for the devices, because whoever ag
 Anybody who knows the hash of an opener's public key gets the answer of section 21.5: the account, the copy, which they cannot open, and the whole list with the names, days and credential ids of its openers. The hash comes from the opener's secret, and the hub, whoever reads its database and the account's devices know it.
 
 What a hub sees: how many openers an account has, their kinds, names, days and credential ids, and when each is used to sign in.
+
+## 22. Approval by a device that is signed in
+
+A device that is signed in lets a new one in, over a QR code and a box at the hub that the hub cannot read. The root secret does not travel: the approving device signs the certificate of the new device key itself. This section replaces nothing of section 10.8, by which the new device enrols afterwards. No app uses it yet.
+
+Either device can show the code. Whoever photographs it knows everything in it, and so does somebody who sends a picture of their own code. The rules below hold against both, also if they work together with the hub.
+
+### 22.1 The code
+
+The text of the code has 132 characters: `WS1`, then `N` if the new device shows it or `S` if the device that is signed in does, then 64 bytes in uppercase hexadecimal:
+
+| Field | Type | Rule |
+|---|---|---|
+| secret | `bytes[32]` | from a secure random source, new for each code |
+| bound | `bytes[32]` | the BLAKE3 hash of the offer (`N`), or of the nonce (`S`) |
+
+A text that begins with `WS` and another digit gives `unknown_version`, and every other text `malformed`. A device that expects the other letter gives `wrong_structure_type`. The text is no web address, so that the camera app of a phone does nothing with it.
+
+The QR code has version 6, error correction level M and one segment in alphanumeric mode, so every code has 41 modules a side. A device shows it dark on light with four light modules around it.
+
+Every device derives with BLAKE3 `derive_key`. `hub` is the audience of section 10.2, and `shown by` the byte 1 for `N` and 2 for `S`:
+
+| What | Context | Over |
+|---|---|---|
+| the name of the box | `whitespace/identity/v1/approval-box` | the secret |
+| the key of the offer | `whitespace/identity/v1/approval-key` | the secret, `hub`, `shown by`, the byte 1 |
+| the key of the answer | `whitespace/identity/v1/approval-key` | the secret, `hub`, `shown by`, the byte 2, the shared secret of the encapsulation, the BLAKE3 hash of the offer |
+| the six digits | `whitespace/identity/v1/approval-digits` | the secret, `hub`, the BLAKE3 hash of the offer, the nonce |
+
+The digits are the first eight bytes of the last one as a `u64`, modulo 1,000,000, written with six digits.
+
+### 22.2 The messages
+
+The **offer** comes from the new device, which makes a device key and an ML-KEM-1024 key pair for it and stores neither: the version byte 1, then XChaCha20-Poly1305 under the key of the offer as in section 10.9 (24 bytes of random nonce, then ciphertext and tag), with the version byte as associated data. Inside are the encoded device key and the encoded encapsulation key.
+
+The **nonce** is 32 random bytes in the clear. Only an approval with an `S` code has it.
+
+The **answer** comes from the device that is signed in: the version byte 1, the encoded ciphertext of an encapsulation to the key in the offer, then XChaCha20-Poly1305 under the key of the answer, with all bytes before it as associated data. Inside are the account id, the encoded root key and the device certificate (section 8).
+
+Another version byte gives `unknown_version`, a seal that does not open `bad_signature`, and a key of another parameter set `unsupported_algorithm`.
+
+### 22.3 The new device shows the code
+
+1. The new device puts its offer into the box and shows the code.
+2. The device that is signed in scans it, reads the box and compares the hash of the offer with the code. Another one gives `hash_mismatch`, and it MUST stop.
+3. It asks the person whether to sign in a new device that can read and write everything as they do. After their yes and a touch on an opener it signs the certificate and puts the answer into the box.
+4. The new device opens the answer as section 22.5 says.
+
+### 22.4 The device that is signed in shows the code
+
+For a computer without a camera. Its code cannot bind the offer, which does not exist yet. So the digits do.
+
+1. The computer draws the secret and the nonce, and shows a code that binds the nonce.
+2. The new device scans it and puts its offer into the box.
+3. The computer takes the first offer it reads and MUST NOT take another one for this code. It MUST take none once 600 seconds have passed on its own clock since it made the code. Then it puts the nonce into the box.
+4. The new device compares the hash of the nonce with the code, `hash_mismatch` for another one, and only then shows the six digits. Before that it MUST NOT open an answer, which gives `hash_mismatch`, too.
+5. The person types the digits on the computer. Others give `hash_mismatch`. For the right ones the approval goes on as in step 3 of section 22.3.
+
+The nonce comes after the offer, so nobody can look for an offer whose digits fit those of the honest one, whatever they know of the code and even if the hub helps them: they have one try in a million. Rejected alternative: digits over the secret and the offer alone. Whoever photographed the code finds an offer with the same digits in seconds, and then only the hub's rules on the box stand between them and the account.
+
+### 22.5 What the new device checks
+
+It opens the answer with its own key, verifies the certificate with the root key inside (section 8) and compares its own device key, `wrong_signer` for another one. Then the device MUST NOT keep the account before it has
+
+- compared the root key with that of the root key statement of the account (directory section 11.4),
+- enrolled by section 10.8,
+- shown the person the handle that the hub gives for the account, and got their yes.
+
+The last one stands against somebody who photographed the code and answers first, with an account of their own. No handle is in the answer, since they would write the one the person expects there. On a no the device signs out (section 9.2).
+
+### 22.6 The box
+
+A box holds up to three messages in a fixed order, and its name is all that the hub is told. Whoever knows the name may read it, write the next message and empty it, without a signature: a signature would tell the hub which account approves.
+
+- The first message makes the box. The hub deletes it 600 seconds later.
+- Each place takes one message. The same one again is no error, and any other one is refused, `approval_used`.
+- Emptying a box deletes the messages and **keeps the name taken** until the 600 seconds are over. Otherwise somebody who photographed the code could take the honest offer out and put their own in.
+
+The device that opened the answer empties the box.
+
+### 22.7 What stays open
+
+- Somebody sends a person a picture of their own `N` code. If the person scans it in the app, says yes and touches their opener, the stranger is in. The question of step 3 stands against it, and that the device is new for 14 days (section 9.7). An offer carries no name of the device, because a stranger would write a friendly one there.
+- Two devices approve the same new one. The answer of the later one is refused, `approval_used`, and its certificate reaches nobody.
+- An answer that comes after the new device gave up opens nowhere: the keys were never stored.
+- A device whose key is revoked can still approve if its holder has an opener of the account, because the root key signs and not the device. A stolen opener ends with a new root key (section 21.6), not here.
+- The hub sees that two addresses use one box, and when. It can compare them with the enrolment that follows.
+- Whoever photographed the code can use up the box, so that the person has to begin anew.

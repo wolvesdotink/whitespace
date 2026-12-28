@@ -1,6 +1,67 @@
 /* @ts-self-types="./ws_ffi.d.ts" */
 
 /**
+ * A new device that somebody let in.
+ */
+export class ApprovedDevice {
+    static __wrap(ptr) {
+        const obj = Object.create(ApprovedDevice.prototype);
+        obj.__wbg_ptr = ptr;
+        ApprovedDeviceFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ApprovedDeviceFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_approveddevice_free(ptr, 0);
+    }
+    /**
+     * The account id.
+     * @returns {Uint8Array}
+     */
+    account() {
+        const ret = wasm.approveddevice_account(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * The certificate of the device key.
+     * @returns {Uint8Array}
+     */
+    certificate() {
+        const ret = wasm.approveddevice_certificate(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * The encoded root key.
+     * @returns {Uint8Array}
+     */
+    rootKey() {
+        const ret = wasm.approveddevice_rootKey(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * The session of the device.
+     * @returns {Session}
+     */
+    session() {
+        const ret = wasm.approveddevice_session(this.__wbg_ptr);
+        return Session.__wrap(ret);
+    }
+}
+if (Symbol.dispose) ApprovedDevice.prototype[Symbol.dispose] = ApprovedDevice.prototype.free;
+
+/**
  * A clean copy.
  */
 export class CleanFile {
@@ -709,6 +770,150 @@ export class MessengerKeys {
 if (Symbol.dispose) MessengerKeys.prototype[Symbol.dispose] = MessengerKeys.prototype.free;
 
 /**
+ * A device that wants in.
+ */
+export class NewDevice {
+    static __wrap(ptr) {
+        const obj = Object.create(NewDevice.prototype);
+        obj.__wbg_ptr = ptr;
+        NewDeviceFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        NewDeviceFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_newdevice_free(ptr, 0);
+    }
+    /**
+     * The name of the box.
+     * @returns {string}
+     */
+    boxName() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.newdevice_boxName(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The text of the code.
+     * @returns {string}
+     */
+    code() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.newdevice_code(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The six digits.
+     * @param {Uint8Array | number[]} nonce
+     * @returns {string}
+     */
+    digits(nonce) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passArray8ToWasm0(nonce, wasm.__wbindgen_malloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.newdevice_digits(this.__wbg_ptr, ptr0, len0);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * The first message for the box.
+     * @returns {Uint8Array}
+     */
+    offer() {
+        const ret = wasm.newdevice_offer(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * Opens the last message in the box.
+     * @param {Uint8Array | number[]} answer
+     * @param {number} system_time
+     * @returns {ApprovedDevice}
+     */
+    openAnswer(answer, system_time) {
+        const val2 = +system_time;
+        const ptr0 = passArray8ToWasm0(answer, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.newdevice_openAnswer(this.__wbg_ptr, ptr0, len0, val2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ApprovedDevice.__wrap(ret[0]);
+    }
+    /**
+     * A new device that scanned the code of one that is signed in.
+     * @param {string} code
+     * @param {Uint8Array | number[]} hub_root_key
+     * @returns {NewDevice}
+     */
+    static scan(code, hub_root_key) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(code, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(hub_root_key, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.newdevice_scan(ptr0, len0, ptr1, len1);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return NewDevice.__wrap(ret[0]);
+    }
+    /**
+     * A new device that shows the code itself.
+     * @param {Uint8Array | number[]} hub_root_key
+     * @returns {NewDevice}
+     */
+    static show(hub_root_key) {
+        const ptr0 = passArray8ToWasm0(hub_root_key, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.newdevice_show(ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return NewDevice.__wrap(ret[0]);
+    }
+}
+if (Symbol.dispose) NewDevice.prototype[Symbol.dispose] = NewDevice.prototype.free;
+
+/**
  * Checks downloaded bytes against a content id and size.
  */
 export class ObjectCheck {
@@ -770,6 +975,77 @@ export class ObjectCheck {
     }
 }
 if (Symbol.dispose) ObjectCheck.prototype[Symbol.dispose] = ObjectCheck.prototype.free;
+
+/**
+ * The new device that stands before the person.
+ */
+export class OfferedDevice {
+    static __wrap(ptr) {
+        const obj = Object.create(OfferedDevice.prototype);
+        obj.__wbg_ptr = ptr;
+        OfferedDeviceFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        OfferedDeviceFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_offereddevice_free(ptr, 0);
+    }
+    /**
+     * The last message for the box.
+     * @param {RootKey} root_key
+     * @param {Uint8Array | number[]} account
+     * @param {number} issued_at
+     * @returns {Uint8Array}
+     */
+    approve(root_key, account, issued_at) {
+        _assertClass(root_key, RootKey);
+        const val2 = +issued_at;
+        const ptr0 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.offereddevice_approve(this.__wbg_ptr, root_key.__wbg_ptr, ptr0, len0, val2);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v3;
+    }
+    /**
+     * The device that shows `code`.
+     * @param {string} code
+     * @param {Uint8Array | number[]} offer
+     * @param {Uint8Array | number[]} hub_root_key
+     * @returns {OfferedDevice}
+     */
+    static fromCode(code, offer, hub_root_key) {
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passStringToWasm0(code, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(offer, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(hub_root_key, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.offereddevice_fromCode(ptr0, len0, ptr1, len1, ptr2, len2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return OfferedDevice.__wrap(ret[0]);
+    }
+}
+if (Symbol.dispose) OfferedDevice.prototype[Symbol.dispose] = OfferedDevice.prototype.free;
 
 /**
  * An account that an opener opened.
@@ -2040,6 +2316,53 @@ export class RootKey {
 if (Symbol.dispose) RootKey.prototype[Symbol.dispose] = RootKey.prototype.free;
 
 /**
+ * What a scanned code says.
+ */
+export class ScannedCode {
+    static __wrap(ptr) {
+        const obj = Object.create(ScannedCode.prototype);
+        obj.__wbg_ptr = ptr;
+        ScannedCodeFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ScannedCodeFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_scannedcode_free(ptr, 0);
+    }
+    /**
+     * The name of the box.
+     * @returns {string}
+     */
+    get boxName() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.scannedcode_boxName(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Whether a new device shows the code.
+     * @returns {boolean}
+     */
+    get shownByNewDevice() {
+        const ret = wasm.scannedcode_shownByNewDevice(this.__wbg_ptr);
+        return ret !== 0;
+    }
+}
+if (Symbol.dispose) ScannedCode.prototype[Symbol.dispose] = ScannedCode.prototype.free;
+
+/**
  * The copy of the root secret for one opener.
  */
 export class SealedToOpener {
@@ -2686,6 +3009,93 @@ export class Session {
     }
 }
 if (Symbol.dispose) Session.prototype[Symbol.dispose] = Session.prototype.free;
+
+/**
+ * A device that is signed in and shows the code itself.
+ */
+export class ShownApproval {
+    static __wrap(ptr) {
+        const obj = Object.create(ShownApproval.prototype);
+        obj.__wbg_ptr = ptr;
+        ShownApprovalFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ShownApprovalFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_shownapproval_free(ptr, 0);
+    }
+    /**
+     * The name of the box.
+     * @returns {string}
+     */
+    boxName() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.shownapproval_boxName(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The text of the code.
+     * @returns {string}
+     */
+    code() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.shownapproval_code(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Makes a code.
+     * @param {Uint8Array | number[]} hub_root_key
+     * @param {number} system_time
+     * @returns {ShownApproval}
+     */
+    static show(hub_root_key, system_time) {
+        const val2 = +system_time;
+        const ptr0 = passArray8ToWasm0(hub_root_key, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.shownapproval_show(ptr0, len0, val2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ShownApproval.__wrap(ret[0]);
+    }
+    /**
+     * Takes the first message in the box, once.
+     * @param {Uint8Array | number[]} offer
+     * @param {number} system_time
+     * @returns {UnconfirmedDevice}
+     */
+    takeOffer(offer, system_time) {
+        const val2 = +system_time;
+        const ptr0 = passArray8ToWasm0(offer, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.shownapproval_takeOffer(this.__wbg_ptr, ptr0, len0, val2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return UnconfirmedDevice.__wrap(ret[0]);
+    }
+}
+if (Symbol.dispose) ShownApproval.prototype[Symbol.dispose] = ShownApproval.prototype.free;
 
 /**
  * A signed comment.
@@ -3342,6 +3752,53 @@ export class TermsPart {
     }
 }
 if (Symbol.dispose) TermsPart.prototype[Symbol.dispose] = TermsPart.prototype.free;
+
+/**
+ * The one device that answered to a shown code.
+ */
+export class UnconfirmedDevice {
+    static __wrap(ptr) {
+        const obj = Object.create(UnconfirmedDevice.prototype);
+        obj.__wbg_ptr = ptr;
+        UnconfirmedDeviceFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        UnconfirmedDeviceFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_unconfirmeddevice_free(ptr, 0);
+    }
+    /**
+     * The device before the person.
+     * @param {string} digits
+     * @returns {OfferedDevice}
+     */
+    confirm(digits) {
+        const ptr0 = passStringToWasm0(digits, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.unconfirmeddevice_confirm(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return OfferedDevice.__wrap(ret[0]);
+    }
+    /**
+     * The second message for the box.
+     * @returns {Uint8Array}
+     */
+    nonce() {
+        const ret = wasm.unconfirmeddevice_nonce(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+}
+if (Symbol.dispose) UnconfirmedDevice.prototype[Symbol.dispose] = UnconfirmedDevice.prototype.free;
 
 /**
  * A verified comment, with its times checked by [`number`].
@@ -5159,6 +5616,23 @@ export function contentIdText(data) {
 }
 
 /**
+ * The modules of the QR code for an approval code.
+ * @param {string} text
+ * @returns {Uint8Array}
+ */
+export function drawCode(text) {
+    const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.drawCode(ptr0, len0);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v2;
+}
+
+/**
  * Every error code, so the TypeScript side can check its list.
  * @returns {string[]}
  */
@@ -5257,6 +5731,42 @@ export function postIdText(envelope) {
     } finally {
         wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
     }
+}
+
+/**
+ * Reads the text of an approval code.
+ * @param {string} text
+ * @returns {ScannedCode}
+ */
+export function readApprovalCode(text) {
+    const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.readApprovalCode(ptr0, len0);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ScannedCode.__wrap(ret[0]);
+}
+
+/**
+ * The text of a QR code in a picture.
+ * @param {Uint8Array | number[]} luma
+ * @param {number} width
+ * @param {number} height
+ * @returns {string | undefined}
+ */
+export function readCode(luma, width, height) {
+    const val2 = +width;
+    const val3 = +height;
+    const ptr0 = passArray8ToWasm0(luma, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.readCode(ptr0, len0, val2, val3);
+    let v4;
+    if (ret[0] !== 0) {
+        v4 = getStringFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v4;
 }
 
 /**
@@ -5407,6 +5917,9 @@ function __wbg_get_imports() {
     };
 }
 
+const ApprovedDeviceFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_approveddevice_free(ptr, 1));
 const CleanFileFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_cleanfile_free(ptr, 1));
@@ -5434,9 +5947,15 @@ const ImageVersionFinalization = (typeof FinalizationRegistry === 'undefined')
 const MessengerKeysFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_messengerkeys_free(ptr, 1));
+const NewDeviceFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_newdevice_free(ptr, 1));
 const ObjectCheckFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_objectcheck_free(ptr, 1));
+const OfferedDeviceFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_offereddevice_free(ptr, 1));
 const OpenedAccountFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_openedaccount_free(ptr, 1));
@@ -5467,12 +5986,18 @@ const PostDraftFinalization = (typeof FinalizationRegistry === 'undefined')
 const RootKeyFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_rootkey_free(ptr, 1));
+const ScannedCodeFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_scannedcode_free(ptr, 1));
 const SealedToOpenerFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_sealedtoopener_free(ptr, 1));
 const SessionFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_session_free(ptr, 1));
+const ShownApprovalFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_shownapproval_free(ptr, 1));
 const SignedCommentFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_signedcomment_free(ptr, 1));
@@ -5500,6 +6025,9 @@ const StoryDraftFinalization = (typeof FinalizationRegistry === 'undefined')
 const TermsPartFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_termspart_free(ptr, 1));
+const UnconfirmedDeviceFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_unconfirmeddevice_free(ptr, 1));
 const VerifiedCommentFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_verifiedcomment_free(ptr, 1));

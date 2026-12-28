@@ -12,6 +12,31 @@ export interface CopyHost {
 
 
 /**
+ * A new device that somebody let in.
+ */
+export class ApprovedDevice {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The account id.
+     */
+    account(): Uint8Array;
+    /**
+     * The certificate of the device key.
+     */
+    certificate(): Uint8Array;
+    /**
+     * The encoded root key.
+     */
+    rootKey(): Uint8Array;
+    /**
+     * The session of the device.
+     */
+    session(): Session;
+}
+
+/**
  * A clean copy.
  */
 export class CleanFile {
@@ -280,6 +305,43 @@ export class MessengerKeys {
 }
 
 /**
+ * A device that wants in.
+ */
+export class NewDevice {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The name of the box.
+     */
+    boxName(): string;
+    /**
+     * The text of the code.
+     */
+    code(): string;
+    /**
+     * The six digits.
+     */
+    digits(nonce: Uint8Array | number[]): string;
+    /**
+     * The first message for the box.
+     */
+    offer(): Uint8Array;
+    /**
+     * Opens the last message in the box.
+     */
+    openAnswer(answer: Uint8Array | number[], system_time: number): ApprovedDevice;
+    /**
+     * A new device that scanned the code of one that is signed in.
+     */
+    static scan(code: string, hub_root_key: Uint8Array | number[]): NewDevice;
+    /**
+     * A new device that shows the code itself.
+     */
+    static show(hub_root_key: Uint8Array | number[]): NewDevice;
+}
+
+/**
  * Checks downloaded bytes against a content id and size.
  */
 export class ObjectCheck {
@@ -301,6 +363,23 @@ export class ObjectCheck {
      * Bytes accepted so far.
      */
     readonly received: number;
+}
+
+/**
+ * The new device that stands before the person.
+ */
+export class OfferedDevice {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The last message for the box.
+     */
+    approve(root_key: RootKey, account: Uint8Array | number[], issued_at: number): Uint8Array;
+    /**
+     * The device that shows `code`.
+     */
+    static fromCode(code: string, offer: Uint8Array | number[], hub_root_key: Uint8Array | number[]): OfferedDevice;
 }
 
 /**
@@ -654,6 +733,23 @@ export class RootKey {
 }
 
 /**
+ * What a scanned code says.
+ */
+export class ScannedCode {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The name of the box.
+     */
+    readonly boxName: string;
+    /**
+     * Whether a new device shows the code.
+     */
+    readonly shownByNewDevice: boolean;
+}
+
+/**
  * The copy of the root secret for one opener.
  */
 export class SealedToOpener {
@@ -792,6 +888,31 @@ export class Session {
      * alone.
      */
     signVideoStory(content: PostDraft, manifest: Uint8Array | number[], draft: StoryDraft, created_at: number): SignedStory;
+}
+
+/**
+ * A device that is signed in and shows the code itself.
+ */
+export class ShownApproval {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The name of the box.
+     */
+    boxName(): string;
+    /**
+     * The text of the code.
+     */
+    code(): string;
+    /**
+     * Makes a code.
+     */
+    static show(hub_root_key: Uint8Array | number[], system_time: number): ShownApproval;
+    /**
+     * Takes the first message in the box, once.
+     */
+    takeOffer(offer: Uint8Array | number[], system_time: number): UnconfirmedDevice;
 }
 
 /**
@@ -1013,6 +1134,23 @@ export class TermsPart {
      * What it shows.
      */
     readonly shows: string;
+}
+
+/**
+ * The one device that answered to a shown code.
+ */
+export class UnconfirmedDevice {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The device before the person.
+     */
+    confirm(digits: string): OfferedDevice;
+    /**
+     * The second message for the box.
+     */
+    nonce(): Uint8Array;
 }
 
 /**
@@ -1430,6 +1568,11 @@ export function contentId(data: Uint8Array | number[]): Uint8Array;
 export function contentIdText(data: Uint8Array | number[]): string;
 
 /**
+ * The modules of the QR code for an approval code.
+ */
+export function drawCode(text: string): Uint8Array;
+
+/**
  * Every error code, so the TypeScript side can check its list.
  */
 export function errorCodes(): string[];
@@ -1465,6 +1608,16 @@ export function mediaTypeMime(code: number): string | undefined;
 export function postIdText(envelope: Uint8Array | number[]): string;
 
 /**
+ * Reads the text of an approval code.
+ */
+export function readApprovalCode(text: string): ScannedCode;
+
+/**
+ * The text of a QR code in a picture.
+ */
+export function readCode(luma: Uint8Array | number[], width: number, height: number): string | undefined;
+
+/**
  * Reads one version of the terms of a collaboration.
  */
 export function readTerms(terms: Uint8Array | number[]): CollaborationTerms;
@@ -1483,6 +1636,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_approveddevice_free: (a: number, b: number) => void;
     readonly __wbg_cleanfile_free: (a: number, b: number) => void;
     readonly __wbg_cleanvideo_free: (a: number, b: number) => void;
     readonly __wbg_collaborationterms_free: (a: number, b: number) => void;
@@ -1492,7 +1646,9 @@ export interface InitOutput {
     readonly __wbg_heldbackupkey_free: (a: number, b: number) => void;
     readonly __wbg_imageversion_free: (a: number, b: number) => void;
     readonly __wbg_messengerkeys_free: (a: number, b: number) => void;
+    readonly __wbg_newdevice_free: (a: number, b: number) => void;
     readonly __wbg_objectcheck_free: (a: number, b: number) => void;
+    readonly __wbg_offereddevice_free: (a: number, b: number) => void;
     readonly __wbg_openedaccount_free: (a: number, b: number) => void;
     readonly __wbg_opener_free: (a: number, b: number) => void;
     readonly __wbg_openerentry_free: (a: number, b: number) => void;
@@ -1503,8 +1659,10 @@ export interface InitOutput {
     readonly __wbg_postblock_free: (a: number, b: number) => void;
     readonly __wbg_postdraft_free: (a: number, b: number) => void;
     readonly __wbg_rootkey_free: (a: number, b: number) => void;
+    readonly __wbg_scannedcode_free: (a: number, b: number) => void;
     readonly __wbg_sealedtoopener_free: (a: number, b: number) => void;
     readonly __wbg_session_free: (a: number, b: number) => void;
+    readonly __wbg_shownapproval_free: (a: number, b: number) => void;
     readonly __wbg_signedcomment_free: (a: number, b: number) => void;
     readonly __wbg_signedmanifest_free: (a: number, b: number) => void;
     readonly __wbg_signedopenerlist_free: (a: number, b: number) => void;
@@ -1514,12 +1672,17 @@ export interface InitOutput {
     readonly __wbg_staffkey_free: (a: number, b: number) => void;
     readonly __wbg_storydraft_free: (a: number, b: number) => void;
     readonly __wbg_termspart_free: (a: number, b: number) => void;
+    readonly __wbg_unconfirmeddevice_free: (a: number, b: number) => void;
     readonly __wbg_verifiedcomment_free: (a: number, b: number) => void;
     readonly __wbg_verifiedfigures_free: (a: number, b: number) => void;
     readonly __wbg_verifiedpost_free: (a: number, b: number) => void;
     readonly __wbg_verifiedstory_free: (a: number, b: number) => void;
     readonly __wbg_verifiedtermssignature_free: (a: number, b: number) => void;
     readonly __wbg_viewerstate_free: (a: number, b: number) => void;
+    readonly approveddevice_account: (a: number) => [number, number];
+    readonly approveddevice_certificate: (a: number) => [number, number];
+    readonly approveddevice_rootKey: (a: number) => [number, number];
+    readonly approveddevice_session: (a: number) => number;
     readonly checkPostDraft: (a: number) => number;
     readonly cleanSound: (a: any) => [number, number, number];
     readonly cleanVideo: (a: any, b: number) => [number, number, number];
@@ -1556,6 +1719,7 @@ export interface InitOutput {
     readonly derivedobject_size: (a: number) => number;
     readonly draftfault_block: (a: number) => number;
     readonly draftfault_code: (a: number) => [number, number];
+    readonly drawCode: (a: number, b: number) => [number, number, number, number];
     readonly errorCodes: () => [number, number];
     readonly exportrequest_body: (a: number) => [number, number];
     readonly exportrequest_generate: (a: number, b: number, c: number, d: number) => [number, number, number];
@@ -1575,10 +1739,19 @@ export interface InitOutput {
     readonly mediaTypeCode: (a: number, b: number) => number;
     readonly mediaTypeMime: (a: number) => [number, number];
     readonly messengerkeys_view: (a: number) => any;
+    readonly newdevice_boxName: (a: number) => [number, number];
+    readonly newdevice_code: (a: number) => [number, number];
+    readonly newdevice_digits: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly newdevice_offer: (a: number) => [number, number];
+    readonly newdevice_openAnswer: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly newdevice_scan: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly newdevice_show: (a: number, b: number) => [number, number, number];
     readonly objectcheck_finish: (a: number) => [number, number];
     readonly objectcheck_new: (a: number, b: number, c: number) => [number, number, number];
     readonly objectcheck_received: (a: number) => number;
     readonly objectcheck_update: (a: number, b: number, c: number) => [number, number];
+    readonly offereddevice_approve: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly offereddevice_fromCode: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly openedaccount_account: (a: number) => [number, number];
     readonly openedaccount_openers: (a: number) => number;
     readonly openedaccount_rootKey: (a: number) => number;
@@ -1625,6 +1798,8 @@ export interface InitOutput {
     readonly postdraft_addText: (a: number, b: number, c: number) => void;
     readonly postdraft_addVideo: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number];
     readonly postdraft_new: (a: number, b: number, c: number) => number;
+    readonly readApprovalCode: (a: number, b: number) => [number, number, number];
+    readonly readCode: (a: number, b: number, c: number, d: number) => [number, number];
     readonly readTerms: (a: number, b: number) => [number, number, number];
     readonly rootkey_backupKey: (a: number) => [number, number, number, number];
     readonly rootkey_certifyDevice: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
@@ -1645,6 +1820,8 @@ export interface InitOutput {
     readonly rootkey_signOpeners: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly rootkey_signOpenersWith: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly rootkey_verifyingKey: (a: number) => [number, number];
+    readonly scannedcode_boxName: (a: number) => [number, number];
+    readonly scannedcode_shownByNewDevice: (a: number) => number;
     readonly sealedtoopener_id: (a: number) => [number, number];
     readonly sealedtoopener_share: (a: number) => [number, number];
     readonly session_account: (a: number) => [number, number];
@@ -1675,6 +1852,10 @@ export interface InitOutput {
     readonly session_signVideoStory: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly session_signVideoStoryManifest: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly sha256Text: (a: number, b: number) => [number, number];
+    readonly shownapproval_boxName: (a: number) => [number, number];
+    readonly shownapproval_code: (a: number) => [number, number];
+    readonly shownapproval_show: (a: number, b: number, c: number) => [number, number, number];
+    readonly shownapproval_takeOffer: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly signedcomment_body: (a: number) => [number, number];
     readonly signedcomment_commentId: (a: number) => [number, number];
     readonly signedcomment_commentIdText: (a: number) => [number, number];
@@ -1711,6 +1892,8 @@ export interface InitOutput {
     readonly termspart_lastDay: (a: number) => number;
     readonly termspart_price: (a: number) => number;
     readonly termspart_shows: (a: number) => [number, number];
+    readonly unconfirmeddevice_confirm: (a: number, b: number, c: number) => [number, number, number];
+    readonly unconfirmeddevice_nonce: (a: number) => [number, number];
     readonly verifiedcomment_accountText: (a: number) => [number, number];
     readonly verifiedcomment_commentIdText: (a: number) => [number, number];
     readonly verifiedcomment_createdAt: (a: number) => number;
@@ -1796,8 +1979,8 @@ export interface InitOutput {
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
-    readonly __externref_table_dealloc: (a: number) => void;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __externref_table_dealloc: (a: number) => void;
     readonly __externref_drop_slice: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

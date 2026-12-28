@@ -7963,6 +7963,206 @@
         "x-whitespace-limit-class": "device_keys"
       }
     },
+    "/identity/approval-boxes/{name}": {
+      "get": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Read the box of an approval.",
+        "description": "Each of the two devices asks again until the other one's message is there.\n\nNot signed: the hub does not learn whose devices these are. The messages\nare sealed under a key from the QR code, but for the nonce of the second\nplace, which says nothing.",
+        "operationId": "read_approval_box",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The name of the box, 64 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The messages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalBoxView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`: the name does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`approval_not_found`: the box does not exist yet, was emptied or expired.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `approval_read`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "approval_read"
+      },
+      "delete": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Empty the box of an approval.",
+        "description": "The device that read the last message does it, or one that gives up. The\nname stays taken until the box would have expired. A box that does not\nexist gets the same answer.\n\nNot signed: the hub does not learn whose devices these are.",
+        "operationId": "empty_approval_box",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The name of the box, 64 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No message lies in the box."
+          },
+          "400": {
+            "description": "`malformed`: the name does not parse.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `approval_box`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "approval_box"
+      }
+    },
+    "/identity/approval-boxes/{name}/messages/{number}": {
+      "put": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Put a message into the box of an approval.",
+        "description": "A new device and one that is signed in find the same box, whose name both\nknow from a QR code (section 22 of the identity protocol). The first\nmessage makes the box, which then lasts 600 seconds. Each place takes one\nmessage and never another, also after somebody emptied the box: so whoever\nphotographed the code cannot put something else into the place of what one\nof the two devices sent.\n\nNot signed: the hub does not learn whose devices these are.",
+        "operationId": "put_approval_message",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The name of the box, 64 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "The place of the message, from 1 to 3.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewApprovalMessage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The same message already lay there."
+          },
+          "201": {
+            "description": "The message lies in the box."
+          },
+          "400": {
+            "description": "`malformed`: the name, the number or the body does not parse. `over_limit`: the message is too long.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`approval_not_found`: no such box is open, or the message before this one is missing.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`approval_used`: another message had this place.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `approval_box`. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-whitespace-limit-class": "approval_box"
+      }
+    },
     "/identity/backup-key": {
       "get": {
         "tags": [
@@ -38756,6 +38956,22 @@
           }
         }
       },
+      "ApprovalBoxView": {
+        "type": "object",
+        "description": "What lies in a box.",
+        "required": [
+          "messages"
+        ],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every message so far in its order, each in base64url without padding."
+          }
+        }
+      },
       "AreaView": {
         "type": "object",
         "description": "A place that a post can be about: a country, a region or a town.",
@@ -45836,6 +46052,20 @@
           "comment_id": {
             "type": "string",
             "description": "The comment id, 66 lowercase hex digits."
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewApprovalMessage": {
+        "type": "object",
+        "description": "One message for the other device.",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "The message, in base64url without padding: at most 4096 bytes for the\nfirst of a box, and 12288 for each later one."
           }
         },
         "additionalProperties": false

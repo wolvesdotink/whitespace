@@ -130,6 +130,14 @@ Decisions:
 
 When the hub adds a device to an account that exists, it publishes `identity.account_keys_changed` (`ws_core::AccountKeysChanged`) in the same transaction, with the account and the new key id. The [notifications module](../notifications/README.md) wakes the account's other devices by it. The first device of an account publishes nothing, nor does an enrolment that is repeated. The event does not say what changed, so a root key change and a pause use it too. Rejected: an event per change, which every handler would treat alike.
 
+## The box of an approval
+
+A device that is signed in can let a new one in ([identity protocol](../../../docs/protocol/identity.md), section 22). The two exchange up to three messages through a box at the hub: `PUT /identity/approval-boxes/{name}/messages/{number}` takes `{"message": "<base64url>"}`, `GET /identity/approval-boxes/{name}` answers with `messages`, and `DELETE` empties the box. The hub deletes it 600 seconds after the first message.
+
+- **No request is signed.** The hub learns that two addresses share a box, and sees a device enrol soon after. Rejected: a signature of the device that approves, which would allow a limit for each account and tell the hub which device let which one in.
+- **A place takes one message, and a name one offer, also once the box is empty.** Whoever photographed the code knows the name. If a deleted box freed it, they could delete it and put their own device into the place of the new one. Rejected: deleting the row with the box.
+- **The hub does not know which device showed the code.** The number of messages would tell it, and nothing reads it. Rejected: a column for it, with rules for who may write next, which the hub could not enforce on requests that nobody signed.
+
 ## The keys of an organisation
 
 The members of an organisation share its keys ([identity protocol](../../../docs/protocol/identity.md), section 20). `PUT /identity/receiving-key` takes `{"receiving_key": "<base64url>"}`, an envelope that the device itself signed, and answers 204. The queries of the other routes name the `organisation`.

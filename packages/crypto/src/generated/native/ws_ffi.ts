@@ -112,6 +112,34 @@ export function contentIdText(data: Uint8Array): string {
     }
 
 /**
+ * The QR code for `text`, which is that of an approval code: [`CODE_SIDE`] rows of as many
+ * modules, 1 for a dark one and 0 for a light one. Whoever shows it leaves
+ * four light modules around it, and shows it dark on light.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for a text of more than 154
+ * characters, or with one outside of a QR code's alphanumeric mode. Any other
+ * text is drawn, whatever it says.
+ */
+export function drawCode(text: string): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_func_draw_code(
+        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
  * The audience of the hub whose root key is `hub_root_key`: its key id,
  * 32 bytes, as the hub's `WS_API_AUDIENCE` names it in hex.
  *
@@ -202,6 +230,57 @@ export function postIdText(envelope: Uint8Array): string /*throws*/ {
     );
     try {
         return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
+ * Reads the text of an approval code.
+ *
+ * # Errors
+ *
+ * [`Malformed`](ErrorCode::Malformed) for a text that is no approval code,
+ * and [`UnknownVersion`](ErrorCode::UnknownVersion) for one of a newer
+ * version.
+ */
+export function readApprovalCode(text: string): ScannedCode /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_func_read_approval_code(
+        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeScannedCode.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+
+/**
+ * The text of such a QR code in the picture of a camera, or `None`.
+ *
+ * `luma` holds the brightness of each pixel, row by row without a gap. A
+ * picture of another size than `width` times `height`, or of more than four
+ * million pixels, has no code.
+ */
+export function readCode(luma: Uint8Array, width: number, height: number): string | undefined {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_func_read_code(
+        FfiConverterUint8Array.lower(luma, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt32.lower(width, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt32.lower(height, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalString.lift(__rb);
     } finally {
         nativeModule().rustbuffer_free(__rb);
     }
@@ -2230,6 +2309,60 @@ const FfiConverterTypePostDraft = (() => {
 })();
 
 /**
+ * What a scanned approval code says before anybody opens its box.
+ */
+export type ScannedCode = {
+    /**
+     * The name of the box, as the hub's paths write it: 64 lowercase hex
+     * digits.
+     */
+    boxName: string,
+    /**
+     * Whether a new device shows the code. Otherwise one that is signed in
+     * does.
+     */
+    shownByNewDevice: boolean
+}
+
+/**
+ * Generated factory for {@link ScannedCode} record objects.
+ */
+export const ScannedCode = (() => {
+    const defaults = () => ({
+    });
+    const create = (() => {
+        return uniffiCreateRecord<ScannedCode, ReturnType<typeof defaults>>(defaults);
+    })();
+    return Object.freeze({
+        create,
+        new: create,
+        defaults: () => Object.freeze(defaults()) as Partial<ScannedCode>,
+    });
+})();
+
+const FfiConverterTypeScannedCode = (() => {
+    type TypeName = ScannedCode;
+    class FFIConverter extends AbstractFfiConverterByteArray<TypeName> {
+        readFromCursor(c: UniffiCursor): TypeName {
+            return {
+                boxName: FfiConverterString.readFromCursor(c), 
+                shownByNewDevice: FfiConverterBool.readFromCursor(c)
+            };
+        }
+        writeIntoCursor(value: TypeName, c: UniffiCursor): void {
+            FfiConverterString.writeIntoCursor(value.boxName, c);
+            FfiConverterBool.writeIntoCursor(value.shownByNewDevice, c);
+        }
+        allocationSize(value: TypeName): number {
+            return FfiConverterString.allocationSize(value.boxName) +
+             FfiConverterBool.allocationSize(value.shownByNewDevice);
+            
+        }
+    };
+    return new FFIConverter();
+})();
+
+/**
  * The copy of the root secret for one opener.
  */
 export type SealedToOpener = {
@@ -3850,1399 +3983,6 @@ const uniffiTypeClientErrorObjectFactory: UniffiObjectFactory<ClientErrorLike> =
 const FfiConverterTypeClientError = new FfiConverterObject(uniffiTypeClientErrorObjectFactory);
 const FfiConverterTypeClientError__as_error = new FfiConverterObjectAsError("ClientError", FfiConverterTypeClientError);
 
-export type ExportRequestLike = ExportRequest;
-
-
-/**
- * One export request of one account at one hub: a fresh ML-KEM-1024 key
- * pair whose public half goes into the request body, and whose private
- * half opens the answer once.
- *
- * Section 10.9 asks for a new key pair per request, and for the device to
- * accept at most one result for a request and then discard the key. So
- * [`open`](Self::open) drops the key on its first call, whether the export
- * opens or not; a second call fails with
- * [`InvalidInput`](ErrorCode::InvalidInput). A failed export needs a new
- * request, and so a new `ExportRequest`.
- */
-export class ExportRequest extends UniffiAbstractObject {
-
-    readonly [uniffiTypeNameSymbol] = "ExportRequest";
-    readonly [destructorGuardSymbol]: UniffiGcObject;
-    readonly [pointerLiteralSymbol]: UniffiHandle;
-    // No primary constructor declared for this class.
-private constructor(pointer: UniffiHandle) {
-    super();
-    this[pointerLiteralSymbol] = pointer;
-    this[destructorGuardSymbol] = uniffiTypeExportRequestObjectFactory.bless(pointer);
-}
-
-    
-/**
- * A new key pair from the platform's secure random source, for the
- * export of `account` from the hub whose root key is `hub_root_key`.
- *
- * # Errors
- *
- * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
- * 16 bytes or a hub root key that does not decode,
- * [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for a hub
- * root key that is not ML-DSA-87, and
- * [`Randomness`](ErrorCode::Randomness).
- */
-    static generate(account: Uint8Array, hubRootKey: Uint8Array): ExportRequestLike /*throws*/ {
-    return FfiConverterTypeExportRequest.lift(uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_constructor_exportrequest_generate(
-        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(hubRootKey, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    ));
-    }
-    
-
-    
-/**
- * The JSON body of `POST /identity/accounts/{account}/export`:
- * `{"recipient_key":"<base64url>"}`, the encoded encapsulation key.
- * Sign the request with the session of the account, and keep the
- * value of its `Whitespace-Signature` header for [`open`](Self::open).
- */
-    body(): string {
-    const __rb: Uint8Array = uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_exportrequest_body(
-                uniffiTypeExportRequestObjectFactory.clonePointer(this),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-
-    uniffiDestroy(): void {
-        const ptr = (this as any)[destructorGuardSymbol];
-        if (ptr !== undefined) {
-            const pointer = uniffiTypeExportRequestObjectFactory.pointer(this);
-            uniffiTypeExportRequestObjectFactory.freePointer(pointer);
-            uniffiTypeExportRequestObjectFactory.unbless(ptr);
-            delete (this as any)[destructorGuardSymbol];
-        }
-    }
-
-    static instanceOf(obj_: any): obj_ is ExportRequest {
-        return uniffiTypeExportRequestObjectFactory.isConcreteType(obj_);
-    }
-
-    
-}
-
-const uniffiTypeExportRequestObjectFactory: UniffiObjectFactory<ExportRequestLike> = (() => {
-    
-    /// <reference lib="es2021" />
-    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
-        uniffiTypeExportRequestObjectFactory.freePointer(heldValue);
-    });
-    
-    return {
-    create(pointer: UniffiHandle): ExportRequestLike {
-        const instance = Object.create(ExportRequest.prototype);
-        instance[pointerLiteralSymbol] = pointer;
-        instance[destructorGuardSymbol] = this.bless(pointer);
-        instance[uniffiTypeNameSymbol] = "ExportRequest";
-        return instance;
-    },
-
-    
-    bless(p: UniffiHandle): UniffiGcObject {
-        const ptr = {
-            p, // make sure this object doesn't get optimized away.
-            markDestroyed: () => undefined,
-        };
-        if (registry) {
-            registry.register(ptr, p, ptr);
-        }
-        return ptr;
-    },
-
-    unbless(ptr_: UniffiGcObject) {
-        if (registry) {
-            registry.unregister(ptr_);
-        }
-    },
-
-    pointer(obj_: ExportRequestLike): UniffiHandle {
-        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
-            throw new UniffiInternalError.UnexpectedNullPointer();
-        }
-        return (obj_ as any)[pointerLiteralSymbol];
-    },
-
-    clonePointer(obj_: ExportRequestLike): UniffiHandle {
-        const pointer = this.pointer(obj_);
-        return uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_exportrequest(pointer, callStatus),
-            /*liftString:*/ FfiConverterString.lift
-        );
-    },
-
-    freePointer(pointer: UniffiHandle): void {
-        uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_exportrequest(pointer, callStatus),
-            /*liftString:*/ FfiConverterString.lift
-        );
-    },
-
-    isConcreteType(obj_: any): obj_ is ExportRequestLike {
-        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "ExportRequest";
-    },
-}})();
-const FfiConverterTypeExportRequest = new FfiConverterObject(uniffiTypeExportRequestObjectFactory);
-
-export type MessengerLike = Messenger;
-
-
-/**
- * The conversations of the device of one [`Session`], over
- * `ws_mls::Messenger`, whose documentation says when to call what.
- *
- * Ids are lowercase hex, and MLS messages, key packages and standings
- * base64url, as the hub writes them. An operation answers in JSON:
- *
- * - `{"ask": account}`: ask the directory for the account, hand what
- * [`ViewerState::key_standings`](crate::ViewerState::key_standings) makes of
- * the answer to [`learn`](Self::learn) and repeat the operation.
- * - `null`: the messenger refused, and nothing changed. `{"refused": why}` is
- * the same for a group that would hold too many devices, `group_full`, or
- * get too many at once, `too_many_added`, and for an account that nobody can
- * take out before it is back with a device, `no_device`.
- * - `{"outcome": what}`: it worked. Write each row of [`changes`](Self::changes) with the
- * [`change`](Self::change) of it, all or none, and call
- * [`saved`](Self::saved), which gives the result. `outcome` is what the
- * app stores in the same write. If the write fails, drop the messenger and
- * open it from what the store holds.
- */
-export class Messenger extends UniffiAbstractObject {
-
-    readonly [uniffiTypeNameSymbol] = "Messenger";
-    readonly [destructorGuardSymbol]: UniffiGcObject;
-    readonly [pointerLiteralSymbol]: UniffiHandle;
-    // No primary constructor declared for this class.
-private constructor(pointer: UniffiHandle) {
-    super();
-    this[pointerLiteralSymbol] = pointer;
-    this[destructorGuardSymbol] = uniffiTypeMessengerObjectFactory.bless(pointer);
-}
-
-    
-/**
- * Opens the conversations of the device of `session` from the rows of its
- * store. Without rows it makes the device's MLS identity, so there are
- * [`changes`](Self::changes) to write.
- *
- * The keys that seal the rows come from the device key.
- *
- * # Errors
- *
- * [`SignedOut`](ErrorCode::SignedOut), [`InvalidInput`](ErrorCode::InvalidInput)
- * for a name that is no name of a row, and
- * [`StateCorrupt`](ErrorCode::StateCorrupt) for rows that do not open.
- */
-    static open(session: SessionLike, names: Array<string>, values: Array<Uint8Array>, now: bigint): MessengerLike /*throws*/ {
-    return FfiConverterTypeMessenger.lift(uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_constructor_messenger_open(
-        FfiConverterTypeSession.lower(session, nativeModule().rustbuffer_alloc),
-        FfiConverterSequenceString.lower(names, nativeModule().rustbuffer_alloc),
-        FfiConverterSequenceBytes.lower(values, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    ));
-    }
-    
-
-    
-/**
- * The other accounts in a conversation, as `ws_mls::Messenger::accounts`
- * says it.
- */
-    accounts(conversation: string): Array<string> /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_accounts(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterSequenceString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The account whose device added this one, as
- * `ws_mls::Messenger::added_by` says it.
- */
-    addedBy(conversation: string): string | undefined /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_added_by(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterOptionalString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Takes the hub's answer to the [`request`](Self::request): the code of
- * its refusal, or `None`.
- */
-    answered(conversation: string, refusal: string | undefined, now: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_answered(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-        FfiConverterOptionalString.lower(refusal, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Encrypts the reference to a photo that is at a provider, as
- * [`encrypt`](Self::encrypt) does a text. The caption may be empty.
- */
-    attach(conversation: string, message: string, photo: string, caption: string, now: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_attach(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
-        FfiConverterString.lower(photo, nativeModule().rustbuffer_alloc),
-        FfiConverterString.lower(caption, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The account whose commit this device refused, as
- * `ws_mls::Messenger::blamed` says it.
- */
-    blamed(conversation: string): string | undefined /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_blamed(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterOptionalString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The new bytes of a row of [`changes`](Self::changes), or `None` to
- * delete it.
- */
-    change(name: string): Uint8Array | undefined {
-    const __rb: Uint8Array = uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_change(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterOptionalBytes.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The names of the rows to write, 64 hex digits each.
- */
-    changes(): Array<string> {
-    const __rb: Uint8Array = uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_changes(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterSequenceString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Whether a text can be sent.
- *
- * # Errors
- *
- * The code of the first rule that it breaks.
- */
-    check(text: string): void /*throws*/ {uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_messenger_check(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    }
-    
-/**
- * Whether a group can have this name.
- *
- * # Errors
- *
- * The code of the first rule that it breaks.
- */
-    checkName(name: string): void /*throws*/ {uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_messenger_check_name(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    }
-    
-/**
- * Starts a direct chat with the one of `accounts`, or a `group` with
- * them. Outcome: its id.
- */
-    create(accounts: Array<string>, group: boolean, packages: Array<string>, now: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_create(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterSequenceString.lower(accounts, nativeModule().rustbuffer_alloc),
-        FfiConverterBool.lower(group, nativeModule().rustbuffer_alloc),
-        FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The ids of the device keys in a conversation.
- */
-    devices(conversation: string): Array<string> /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_devices(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterSequenceString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Seals a photo for one conversation: the key, 32 bytes, and then what to
- * upload. The photo was prepared as one of a post is.
- *
- * # Errors
- *
- * [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) and
- * [`OverLimit`](ErrorCode::OverLimit) by the limits of a post, so that
- * every receiver loads and shows it.
- */
-    enclose(mediaType: string, photo: Uint8Array): Uint8Array /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_enclose(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(mediaType, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(photo, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterUint8Array.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Encrypts a text under the id `message` of 32 hex digits. `reply_to`
- * names what it answers: a message that `reply_account` sent, or without
- * an account a story by its content id. Result: the message for the hub.
- */
-    encrypt(conversation: string, message: string, text: string, replyTo: string | undefined, replyAccount: string | undefined, now: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_encrypt(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
-        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
-        FfiConverterOptionalString.lower(replyTo, nativeModule().rustbuffer_alloc),
-        FfiConverterOptionalString.lower(replyAccount, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Encrypts the name of a group under the id `message`, as
- * [`encrypt`](Self::encrypt) does a text.
- */
-    encryptName(conversation: string, message: string, name: string, now: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_encrypt_name(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
-        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Makes the request that takes `account` out of a group.
- */
-    expel(conversation: string, account: string, now: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_expel(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-        FfiConverterString.lower(account, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Before the first entry of a page of the queue: from now on only a new
- * answer of the directory says that it does not list a device. With
- * `all`, no earlier answer counts any more.
- */
-    forget(all: boolean): void {uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_messenger_forget(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterBool.lower(all, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    }
-    
-/**
- * A name for a row in the place of one that would tell the store something.
- */
-    hide(name: string): string {
-    const __rb: Uint8Array = uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_hide(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Makes the request that brings `accounts` into a group, with `packages` of
- * their devices.
- */
-    invite(conversation: string, accounts: Array<string>, packages: Array<string>, now: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_invite(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-        FfiConverterSequenceString.lower(accounts, nativeModule().rustbuffer_alloc),
-        FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Takes what the directory says of `account`, as
- * [`ViewerState::key_standings`](crate::ViewerState::key_standings)
- * verified it: this does not check it again.
- */
-    learn(account: string, standings: string): void /*throws*/ {uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_messenger_learn(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(account, nativeModule().rustbuffer_alloc),
-        FfiConverterString.lower(standings, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    }
-    
-/**
- * Leaves a conversation with every device of the account. If another
- * commit comes first, [`refresh`](Self::refresh) makes the request again.
- */
-    leave(conversation: string, now: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_leave(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The device keys of `account` that the directory lists as active, or
- * `None` if it was not asked since [`forget`](Self::forget).
- */
-    listed(account: string): Array<string> | undefined /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_listed(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(account, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterOptionalSequenceString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The accounts of a conversation without a device in it, as
- * `ws_mls::Messenger::missing` says it.
- */
-    missing(conversation: string): Array<string> /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_missing(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterSequenceString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The lines in the sealed bytes of `part`, one of the parts of
- * [`read_index`](Self::read_index), in the form of
- * [`seal_lines`](Self::seal_lines). A message that this version cannot
- * show has no text, and no id either if it cannot read it at all.
- *
- * # Errors
- *
- * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
- * index names, and the errors of messaging section 11.4.
- */
-    openLines(part: string, sealed: Uint8Array): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_open_lines(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(part, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The plaintext, in base64url, of a text message whose `evidence` came
- * from [`process`](Self::process) with `plaintext` `null`: what a report of
- * it shows the hub.
- *
- * # Errors
- *
- * The code of the first rule that the text breaks, which no such message does.
- */
-    plaintext(message: string, text: string, replyTo: string | undefined, replyAccount: string | undefined): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_plaintext(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
-        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
-        FfiConverterOptionalString.lower(replyTo, nativeModule().rustbuffer_alloc),
-        FfiConverterOptionalString.lower(replyAccount, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Makes a key package. Result: the package. It refuses for a device that
- * holds the keys of `ws_mls::MOST_PACKAGES`.
- */
-    prepare(lastResort: boolean, now: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_prepare(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterBool.lower(lastResort, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Processes an entry of the queue as the hub served it, with the tree of
- * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
- * `name`, `changed`, `devices_go`, `ended`, `left_out`, `repeated`,
- * `refused` or `stuck`. The `evidence` of a message is what a report of it needs beside
- * the text, the group, the sender and the time, or `null` for one that
- * nobody can report: one that this version cannot show, or that came
- * without a tag.
- * An entry that this version cannot read is refused.
- */
-    process(entry: string, tree: string | undefined, now: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_process(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(entry, nativeModule().rustbuffer_alloc),
-        FfiConverterOptionalString.lower(tree, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * What [`write_index`](Self::write_index) made the payload of, for one
- * that [`RootKey::open_backup`](crate::RootKey::open_backup) verified:
- * this does not check it again.
- *
- * # Errors
- *
- * The payload errors of messaging section 11.3.
- */
-    readIndex(payload: Uint8Array): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_read_index(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterUint8Array.lower(payload, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Makes the request that removes the devices that have to go and adds
- * those of `packages`, if there are any, or the leave that waits.
- */
-    refresh(conversation: string, packages: Array<string>, now: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_refresh(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-        FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Starts a conversation in place of `old`, as [`create`](Self::create)
- * does, with everybody who belongs to it. `packages` can lack some of them.
- * `without` is the account that it leaves out, which only
- * [`blamed`](Self::blamed) names.
- */
-    replace(old: string, without: string | undefined, accounts: Array<string>, group: boolean, packages: Array<string>, now: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_replace(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(old, nativeModule().rustbuffer_alloc),
-        FfiConverterOptionalString.lower(without, nativeModule().rustbuffer_alloc),
-        FfiConverterSequenceString.lower(accounts, nativeModule().rustbuffer_alloc),
-        FfiConverterBool.lower(group, nativeModule().rustbuffer_alloc),
-        FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Says that the hub took the last package of last resort, so the keys of
- * those before it go in 31 days.
- */
-    replaced(now: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_replaced(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * What a conversation takes the place of, as `ws_mls::Messenger::replaces`
- * says it: `{"group_id": id, "without": account or null}`, or `null`.
- */
-    replaces(conversation: string): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_replaces(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The request that waits for the hub, `{"create": body}`,
- * `{"commit": body}` or `{"leave": body}` with the body of the route, or
- * `null`.
- */
-    request(conversation: string): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_request(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The photo in `sealed`, as a provider served it for the reference `photo`
- * of a message.
- *
- * # Errors
- *
- * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
- * message names. [`Malformed`](ErrorCode::Malformed) and
- * [`SizeMismatch`](ErrorCode::SizeMismatch) if the sender named a wrong
- * key or size.
- */
-    reveal(photo: string, sealed: Uint8Array): Uint8Array /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_reveal(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(photo, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterUint8Array.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Says that the changes are on disk, and gives the result of the operation
- * in JSON.
- */
-    saved(): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_saved(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Seals a row of the app's own for the store, bound to its name.
- */
-    seal(name: string, text: string): Uint8Array /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_seal(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
-        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterUint8Array.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Seals as many of `lines`, from the first on, as one part of a backup
- * holds: a JSON list of `MessageLine` with its `conversation` and its
- * `place` in it. Returns how many it took, 4 bytes with the high one
- * first, then the key of the part, 32 bytes, and then what to upload.
- *
- * # Errors
- *
- * [`InvalidInput`](ErrorCode::InvalidInput) for a line that no backup
- * holds (messaging section 11.1) and for an empty list, and
- * [`OverLimit`](ErrorCode::OverLimit) if the first line alone is too long.
- */
-    sealLines(lines: string): Uint8Array /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_seal_lines(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(lines, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterUint8Array.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Opens what [`seal`](Self::seal) made under this name.
- *
- * # Errors
- *
- * [`StateCorrupt`](ErrorCode::StateCorrupt).
- */
-    unseal(name: string, sealed: Uint8Array): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_unseal(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The payload of the index of a backup, for
- * [`Session::seal_backup`](crate::Session::seal_backup): JSON with the
- * `account`, `written_at`, `conversations` and `parts`. A conversation is
- * its `id`, either the account it is `with` or a `group` with a `name` and
- * the `others`, and the group that it `replaces` if the device shows both
- * as one. A group can have a `founder` and a `thread`. A part is a
- * `content_id`, a `key` and a `size`.
- *
- * # Errors
- *
- * [`InvalidInput`](ErrorCode::InvalidInput),
- * [`Malformed`](ErrorCode::Malformed) for a conversation named twice and
- * a name that no group can have, and [`OverLimit`](ErrorCode::OverLimit)
- * for more than one index holds.
- */
-    writeIndex(index: string): Uint8Array /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_messenger_write_index(
-                uniffiTypeMessengerObjectFactory.clonePointer(this),
-        FfiConverterString.lower(index, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterUint8Array.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-
-    uniffiDestroy(): void {
-        const ptr = (this as any)[destructorGuardSymbol];
-        if (ptr !== undefined) {
-            const pointer = uniffiTypeMessengerObjectFactory.pointer(this);
-            uniffiTypeMessengerObjectFactory.freePointer(pointer);
-            uniffiTypeMessengerObjectFactory.unbless(ptr);
-            delete (this as any)[destructorGuardSymbol];
-        }
-    }
-
-    static instanceOf(obj_: any): obj_ is Messenger {
-        return uniffiTypeMessengerObjectFactory.isConcreteType(obj_);
-    }
-
-    
-}
-
-const uniffiTypeMessengerObjectFactory: UniffiObjectFactory<MessengerLike> = (() => {
-    
-    /// <reference lib="es2021" />
-    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
-        uniffiTypeMessengerObjectFactory.freePointer(heldValue);
-    });
-    
-    return {
-    create(pointer: UniffiHandle): MessengerLike {
-        const instance = Object.create(Messenger.prototype);
-        instance[pointerLiteralSymbol] = pointer;
-        instance[destructorGuardSymbol] = this.bless(pointer);
-        instance[uniffiTypeNameSymbol] = "Messenger";
-        return instance;
-    },
-
-    
-    bless(p: UniffiHandle): UniffiGcObject {
-        const ptr = {
-            p, // make sure this object doesn't get optimized away.
-            markDestroyed: () => undefined,
-        };
-        if (registry) {
-            registry.register(ptr, p, ptr);
-        }
-        return ptr;
-    },
-
-    unbless(ptr_: UniffiGcObject) {
-        if (registry) {
-            registry.unregister(ptr_);
-        }
-    },
-
-    pointer(obj_: MessengerLike): UniffiHandle {
-        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
-            throw new UniffiInternalError.UnexpectedNullPointer();
-        }
-        return (obj_ as any)[pointerLiteralSymbol];
-    },
-
-    clonePointer(obj_: MessengerLike): UniffiHandle {
-        const pointer = this.pointer(obj_);
-        return uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_messenger(pointer, callStatus),
-            /*liftString:*/ FfiConverterString.lift
-        );
-    },
-
-    freePointer(pointer: UniffiHandle): void {
-        uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_messenger(pointer, callStatus),
-            /*liftString:*/ FfiConverterString.lift
-        );
-    },
-
-    isConcreteType(obj_: any): obj_ is MessengerLike {
-        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "Messenger";
-    },
-}})();
-const FfiConverterTypeMessenger = new FfiConverterObject(uniffiTypeMessengerObjectFactory);
-
-export type ObjectCheckLike = ObjectCheck;
-
-
-/**
- * Checks downloaded bytes against the content id and size a verified
- * manifest names, piece by piece (storage section 8.6).
- *
- * Feed the bytes in order with [`update`](Self::update), then call
- * [`finish`](Self::finish). Nothing of the bytes may be shown, stored as
- * final or passed on before `finish` succeeds. `update` fails as soon as
- * more bytes arrive than declared, so a download can stop there.
- */
-export class ObjectCheck extends UniffiAbstractObject {
-
-    readonly [uniffiTypeNameSymbol] = "ObjectCheck";
-    readonly [destructorGuardSymbol]: UniffiGcObject;
-    readonly [pointerLiteralSymbol]: UniffiHandle;
-/**
- * A check for the object `content_id` (33 bytes) of exactly `size`
- * bytes.
- *
- * # Errors
- *
- * [`InvalidInput`](ErrorCode::InvalidInput) for a content id that is
- * not 33 bytes of a known hash algorithm.
- */
-    constructor(contentId: Uint8Array, size: bigint) /*throws*/ {
-        super();
-        const pointer =
-            uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_constructor_objectcheck_new(
-        FfiConverterUint8Array.lower(contentId, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(size, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-        this[pointerLiteralSymbol] = pointer;
-        this[destructorGuardSymbol] = uniffiTypeObjectCheckObjectFactory.bless(pointer);
-    }
-
-    
-
-    
-/**
- * Checks the size and the hash of everything fed. Call it once.
- *
- * # Errors
- *
- * [`SizeMismatch`](ErrorCode::SizeMismatch) for another size,
- * [`HashMismatch`](ErrorCode::HashMismatch) for another hash, and
- * [`InvalidInput`](ErrorCode::InvalidInput) on a second call.
- */
-    finish(): void /*throws*/ {uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_objectcheck_finish(
-                uniffiTypeObjectCheckObjectFactory.clonePointer(this),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    }
-    
-/**
- * Bytes accepted so far.
- */
-    received(): bigint {
-    return FfiConverterUInt64.lift(uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_objectcheck_received(
-                uniffiTypeObjectCheckObjectFactory.clonePointer(this),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    ));
-    }
-    
-/**
- * Adds the next piece.
- *
- * # Errors
- *
- * [`SizeMismatch`](ErrorCode::SizeMismatch) once more bytes arrived
- * than declared, and every call after it.
- * [`InvalidInput`](ErrorCode::InvalidInput) after
- * [`finish`](Self::finish).
- */
-    update(data: Uint8Array): void /*throws*/ {uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_objectcheck_update(
-                uniffiTypeObjectCheckObjectFactory.clonePointer(this),
-        FfiConverterUint8Array.lower(data, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    }
-    
-
-    uniffiDestroy(): void {
-        const ptr = (this as any)[destructorGuardSymbol];
-        if (ptr !== undefined) {
-            const pointer = uniffiTypeObjectCheckObjectFactory.pointer(this);
-            uniffiTypeObjectCheckObjectFactory.freePointer(pointer);
-            uniffiTypeObjectCheckObjectFactory.unbless(ptr);
-            delete (this as any)[destructorGuardSymbol];
-        }
-    }
-
-    static instanceOf(obj_: any): obj_ is ObjectCheck {
-        return uniffiTypeObjectCheckObjectFactory.isConcreteType(obj_);
-    }
-
-    
-}
-
-const uniffiTypeObjectCheckObjectFactory: UniffiObjectFactory<ObjectCheckLike> = (() => {
-    
-    /// <reference lib="es2021" />
-    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
-        uniffiTypeObjectCheckObjectFactory.freePointer(heldValue);
-    });
-    
-    return {
-    create(pointer: UniffiHandle): ObjectCheckLike {
-        const instance = Object.create(ObjectCheck.prototype);
-        instance[pointerLiteralSymbol] = pointer;
-        instance[destructorGuardSymbol] = this.bless(pointer);
-        instance[uniffiTypeNameSymbol] = "ObjectCheck";
-        return instance;
-    },
-
-    
-    bless(p: UniffiHandle): UniffiGcObject {
-        const ptr = {
-            p, // make sure this object doesn't get optimized away.
-            markDestroyed: () => undefined,
-        };
-        if (registry) {
-            registry.register(ptr, p, ptr);
-        }
-        return ptr;
-    },
-
-    unbless(ptr_: UniffiGcObject) {
-        if (registry) {
-            registry.unregister(ptr_);
-        }
-    },
-
-    pointer(obj_: ObjectCheckLike): UniffiHandle {
-        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
-            throw new UniffiInternalError.UnexpectedNullPointer();
-        }
-        return (obj_ as any)[pointerLiteralSymbol];
-    },
-
-    clonePointer(obj_: ObjectCheckLike): UniffiHandle {
-        const pointer = this.pointer(obj_);
-        return uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_objectcheck(pointer, callStatus),
-            /*liftString:*/ FfiConverterString.lift
-        );
-    },
-
-    freePointer(pointer: UniffiHandle): void {
-        uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_objectcheck(pointer, callStatus),
-            /*liftString:*/ FfiConverterString.lift
-        );
-    },
-
-    isConcreteType(obj_: any): obj_ is ObjectCheckLike {
-        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "ObjectCheck";
-    },
-}})();
-const FfiConverterTypeObjectCheck = new FfiConverterObject(uniffiTypeObjectCheckObjectFactory);
-
 export type OpenerListLike = OpenerList;
 
 
@@ -6117,156 +4857,6 @@ const uniffiTypeRootKeyObjectFactory: UniffiObjectFactory<RootKeyLike> = (() => 
 }})();
 const FfiConverterTypeRootKey = new FfiConverterObject(uniffiTypeRootKeyObjectFactory);
 
-export type OpenedAccountLike = OpenedAccount;
-
-
-/**
- * An account that a passkey or a key file opened on a device that knew
- * nothing of it.
- */
-export class OpenedAccount extends UniffiAbstractObject {
-
-    readonly [uniffiTypeNameSymbol] = "OpenedAccount";
-    readonly [destructorGuardSymbol]: UniffiGcObject;
-    readonly [pointerLiteralSymbol]: UniffiHandle;
-    // No primary constructor declared for this class.
-private constructor(pointer: UniffiHandle) {
-    super();
-    this[pointerLiteralSymbol] = pointer;
-    this[destructorGuardSymbol] = uniffiTypeOpenedAccountObjectFactory.bless(pointer);
-}
-
-    
-
-    
-/**
- * The account id, 16 bytes.
- */
-    account(): Uint8Array {
-    const __rb: Uint8Array = uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_openedaccount_account(
-                uniffiTypeOpenedAccountObjectFactory.clonePointer(this),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterUint8Array.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The openers of the account.
- */
-    openers(): OpenerListLike {
-    return FfiConverterTypeOpenerList.lift(uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_openedaccount_openers(
-                uniffiTypeOpenedAccountObjectFactory.clonePointer(this),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    ));
-    }
-    
-/**
- * The root key, to certify this device's key. Neither store it nor show
- * its phrase.
- */
-    rootKey(): RootKeyLike {
-    return FfiConverterTypeRootKey.lift(uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_openedaccount_root_key(
-                uniffiTypeOpenedAccountObjectFactory.clonePointer(this),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    ));
-    }
-    
-
-    uniffiDestroy(): void {
-        const ptr = (this as any)[destructorGuardSymbol];
-        if (ptr !== undefined) {
-            const pointer = uniffiTypeOpenedAccountObjectFactory.pointer(this);
-            uniffiTypeOpenedAccountObjectFactory.freePointer(pointer);
-            uniffiTypeOpenedAccountObjectFactory.unbless(ptr);
-            delete (this as any)[destructorGuardSymbol];
-        }
-    }
-
-    static instanceOf(obj_: any): obj_ is OpenedAccount {
-        return uniffiTypeOpenedAccountObjectFactory.isConcreteType(obj_);
-    }
-
-    
-}
-
-const uniffiTypeOpenedAccountObjectFactory: UniffiObjectFactory<OpenedAccountLike> = (() => {
-    
-    /// <reference lib="es2021" />
-    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
-        uniffiTypeOpenedAccountObjectFactory.freePointer(heldValue);
-    });
-    
-    return {
-    create(pointer: UniffiHandle): OpenedAccountLike {
-        const instance = Object.create(OpenedAccount.prototype);
-        instance[pointerLiteralSymbol] = pointer;
-        instance[destructorGuardSymbol] = this.bless(pointer);
-        instance[uniffiTypeNameSymbol] = "OpenedAccount";
-        return instance;
-    },
-
-    
-    bless(p: UniffiHandle): UniffiGcObject {
-        const ptr = {
-            p, // make sure this object doesn't get optimized away.
-            markDestroyed: () => undefined,
-        };
-        if (registry) {
-            registry.register(ptr, p, ptr);
-        }
-        return ptr;
-    },
-
-    unbless(ptr_: UniffiGcObject) {
-        if (registry) {
-            registry.unregister(ptr_);
-        }
-    },
-
-    pointer(obj_: OpenedAccountLike): UniffiHandle {
-        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
-            throw new UniffiInternalError.UnexpectedNullPointer();
-        }
-        return (obj_ as any)[pointerLiteralSymbol];
-    },
-
-    clonePointer(obj_: OpenedAccountLike): UniffiHandle {
-        const pointer = this.pointer(obj_);
-        return uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_openedaccount(pointer, callStatus),
-            /*liftString:*/ FfiConverterString.lift
-        );
-    },
-
-    freePointer(pointer: UniffiHandle): void {
-        uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_openedaccount(pointer, callStatus),
-            /*liftString:*/ FfiConverterString.lift
-        );
-    },
-
-    isConcreteType(obj_: any): obj_ is OpenedAccountLike {
-        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "OpenedAccount";
-    },
-}})();
-const FfiConverterTypeOpenedAccount = new FfiConverterObject(uniffiTypeOpenedAccountObjectFactory);
-
 export type OpenerLike = Opener;
 
 
@@ -6478,70 +5068,25 @@ const uniffiTypeOpenerObjectFactory: UniffiObjectFactory<OpenerLike> = (() => {
 }})();
 const FfiConverterTypeOpener = new FfiConverterObject(uniffiTypeOpenerObjectFactory);
 
-export type SessionLike = Session;
+export type OpenedAccountLike = OpenedAccount;
 
 
 /**
- * A device key and the one account and hub it acts for.
- *
- * Identity section 6 asks for a separate device key per account, and
- * section 10.2 for the hub's audience in every signed request. A session
- * fixes both when it is made, so a request or post cannot be signed for
- * another account or hub than the one the key belongs to. The device key
- * exists only inside a session: [`generate`](Self::generate) makes it
- * together with the session, after the account id is known.
- *
- * The session signs requests, posts, the index of its backup and its own
- * sign-out. It cannot sign
- * a certificate or a revocation: that needs the [`RootKey`](crate::RootKey).
- *
- * The secret stays inside the handle. Only
- * [`export_for_device_storage`](Self::export_for_device_storage) gives it
- * out, in the stored form of this crate. A successful
- * [`sign_out`](Self::sign_out) drops this handle's device key. Later calls
- * cannot sign with that handle. Delete any stored session copy.
+ * An account that a passkey or a key file opened on a device that knew
+ * nothing of it.
  */
-export class Session extends UniffiAbstractObject {
+export class OpenedAccount extends UniffiAbstractObject {
 
-    readonly [uniffiTypeNameSymbol] = "Session";
+    readonly [uniffiTypeNameSymbol] = "OpenedAccount";
     readonly [destructorGuardSymbol]: UniffiGcObject;
     readonly [pointerLiteralSymbol]: UniffiHandle;
     // No primary constructor declared for this class.
 private constructor(pointer: UniffiHandle) {
     super();
     this[pointerLiteralSymbol] = pointer;
-    this[destructorGuardSymbol] = uniffiTypeSessionObjectFactory.bless(pointer);
+    this[destructorGuardSymbol] = uniffiTypeOpenedAccountObjectFactory.bless(pointer);
 }
 
-    
-/**
- * Generates a new device key from the platform's secure random source
- * for `account` on the hub whose root key is `hub_root_key`.
- *
- * `hub_root_key` is the encoded ML-DSA-87 hub root key that ships with
- * the app. Its key id is the audience of every request the session
- * signs.
- *
- * # Errors
- *
- * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
- * 16 bytes or a hub root key that does not decode,
- * [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for a hub
- * root key that is not ML-DSA-87, and
- * [`Randomness`](ErrorCode::Randomness).
- */
-    static generate(account: Uint8Array, hubRootKey: Uint8Array): SessionLike /*throws*/ {
-    return FfiConverterTypeSession.lift(uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_constructor_session_generate(
-        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(hubRootKey, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    ));
-    }
     
 
     
@@ -6551,8 +5096,8 @@ private constructor(pointer: UniffiHandle) {
     account(): Uint8Array {
     const __rb: Uint8Array = uniffiCaller.rustCall(
             /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_account(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
+                return nativeModule().uniffi_ws_ffi_fn_method_openedaccount_account(
+                uniffiTypeOpenedAccountObjectFactory.clonePointer(this),
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
@@ -6565,164 +5110,13 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
- * The account id as the hub writes it: 32 lowercase hex digits.
+ * The openers of the account.
  */
-    accountText(): string {
-    const __rb: Uint8Array = uniffiCaller.rustCall(
+    openers(): OpenerListLike {
+    return FfiConverterTypeOpenerList.lift(uniffiCaller.rustCall(
             /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_account_text(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The JSON body of `POST /identity/accounts/{account}/certificates`,
- * which enrols this session's device key in an existing account:
- * `{"certificate":"<base64url>"}`. The method verifies the certificate
- * before returning the body, and the caller signs the request
- * separately with this session.
- *
- * # Errors
- *
- * As for [`create_account_body`](Self::create_account_body).
- */
-    addDeviceBody(certificate: Uint8Array, rootKey: Uint8Array, deviceTime: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_add_device_body(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterUint8Array.lower(certificate, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(rootKey, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(deviceTime, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The audience: the key id of the hub root key, 32 bytes.
- */
-    audience(): Uint8Array {
-    const __rb: Uint8Array = uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_audience(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterUint8Array.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The JSON body of `POST /identity/accounts`, which creates the
- * account this session was generated for:
- * `{"account":"<hex>","certificate":"<base64url>"}`.
- *
- * Sign the request with [`sign_request`](Self::sign_request) of this
- * session: the hub records the certificate only from a request the
- * certified key signed (identity section 10.8).
- *
- * The certificate is checked first against `root_key`, the encoded
- * root verifying key the account was reserved with, and against this
- * session's account and device key, at `device_time`. So a
- * certificate for another key or account fails here and not at the
- * hub.
- *
- * # Errors
- *
- * [`InvalidInput`](ErrorCode::InvalidInput) or
- * [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for a root
- * key that is not an ML-DSA-87 verifying key, the verification errors
- * of identity section 8, and [`WrongSigner`](ErrorCode::WrongSigner)
- * for a certificate of another device key.
- */
-    createAccountBody(certificate: Uint8Array, rootKey: Uint8Array, deviceTime: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_create_account_body(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterUint8Array.lower(certificate, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(rootKey, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(deviceTime, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The encoded ML-DSA-65 device verifying key, tag byte `0x31`
- * included. The root key certifies it.
- */
-    deviceKey(): Uint8Array {
-    const __rb: Uint8Array = uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_device_key(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterUint8Array.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * The key id of the device key, 32 bytes.
- */
-    deviceKeyId(): Uint8Array {
-    const __rb: Uint8Array = uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_device_key_id(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterUint8Array.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Whether the session signed out.
- */
-    isSignedOut(): boolean {
-    return FfiConverterBool.lift(uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_is_signed_out(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
+                return nativeModule().uniffi_ws_ffi_fn_method_openedaccount_openers(
+                uniffiTypeOpenedAccountObjectFactory.clonePointer(this),
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
@@ -6730,550 +5124,51 @@ private constructor(pointer: UniffiHandle) {
     }
     
 /**
- * Opens a share of a key of `organisation` that is sealed to this
- * device. `expected` is the encoded key the device trusts already: the
- * root key it pinned for the organisation, or a voice key that this root
- * key certified (identity section 20.4).
- *
- * # Errors
- *
- * [`InvalidInput`](ErrorCode::InvalidInput) for an account or a key that
- * does not decode, [`SignedOut`](ErrorCode::SignedOut) after a sign-out,
- * the parse errors of a share,
- * [`WrongAccount`](ErrorCode::WrongAccount) for another organisation,
- * [`WrongSigner`](ErrorCode::WrongSigner) for another key than
- * `expected`, and [`BadSignature`](ErrorCode::BadSignature) for a share
- * that is sealed to another device or was changed.
+ * The root key, to certify this device's key. Neither store it nor show
+ * its phrase.
  */
-    openShare(organisation: Uint8Array, expected: Uint8Array, share: Uint8Array): OrganisationKeyLike /*throws*/ {
-    return FfiConverterTypeOrganisationKey.lift(uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+    rootKey(): RootKeyLike {
+    return FfiConverterTypeRootKey.lift(uniffiCaller.rustCall(
             /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_open_share(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterUint8Array.lower(organisation, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(expected, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(share, nativeModule().rustbuffer_alloc),
+                return nativeModule().uniffi_ws_ffi_fn_method_openedaccount_root_key(
+                uniffiTypeOpenedAccountObjectFactory.clonePointer(this),
                 callStatus);
             },
             /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
     ));
-    }
-    
-/**
- * The receiving key of this device (identity section 20.3), signed by
- * its device key: the envelope for `PUT /identity/receiving-key`. The
- * key is the same on every call, because it comes from the device key,
- * and its private half never leaves this crate.
- *
- * # Errors
- *
- * [`SignedOut`](ErrorCode::SignedOut) after a sign-out, and
- * [`SigningFailed`](ErrorCode::SigningFailed).
- */
-    receivingKey(issuedAt: bigint): Uint8Array /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_receiving_key(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterUInt64.lower(issuedAt, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterUint8Array.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Asks the other devices of the account to add `opener`, which this
- * device made and cannot add itself, because it has no opener at hand
- * (identity section 21.6). Returns the envelope.
- *
- * # Errors
- *
- * [`WrongAccount`](ErrorCode::WrongAccount) for an opener of another
- * account, [`WrongAudience`](ErrorCode::WrongAudience) for one that was
- * made for another hub, [`SignedOut`](ErrorCode::SignedOut) after a
- * sign-out, and [`SigningFailed`](ErrorCode::SigningFailed).
- */
-    requestOpener(opener: OpenerEntryLike, signedAt: bigint): Uint8Array /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_request_opener(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterTypeOpenerEntry.lower(opener, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(signedAt, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterUint8Array.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Signs the index of a backup, a payload of `Messenger::write_index`,
- * and seals it to `backup_key`, from
- * [`ViewerState::backup_key`](crate::ViewerState::backup_key).
- *
- * # Errors
- *
- * [`SignedOut`](ErrorCode::SignedOut), the payload errors for bytes that
- * are no index, [`WrongAccount`](ErrorCode::WrongAccount) for an index
- * of another account, [`InvalidInput`](ErrorCode::InvalidInput) for a
- * key that does not decode,
- * [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for one that
- * is not ML-KEM-1024, and the signing errors.
- */
-    sealBackup(payload: Uint8Array, backupKey: Uint8Array): Uint8Array /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_seal_backup(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterUint8Array.lower(payload, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(backupKey, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterUint8Array.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Builds and signs a comment on the post `post_id`, 33 bytes
- * (comments protocol, section 6), and returns the envelope, the
- * comment id and the JSON body of `PUT /comments/{comment_id}`.
- * `created_at` is the device's clock.
- *
- * The hub's publish rule of comments section 8 runs first, so a text
- * the hub would refuse is not signed. A comment in place of one the
- * reviewer sent back is a new comment: sign it here, and name the old
- * one in the body's `replaces`, outside the signed bytes.
- *
- * # Errors
- *
- * [`SignedOut`](ErrorCode::SignedOut),
- * [`InvalidInput`](ErrorCode::InvalidInput) for a post id that is not
- * 33 bytes, [`Malformed`](ErrorCode::Malformed) for an empty text, a
- * text that breaks the format rule or a language tag that is not
- * well-formed, [`OverLimit`](ErrorCode::OverLimit), the publish codes
- * ([`TooLong`](ErrorCode::TooLong) for more than 2000 grapheme
- * clusters or 10000 bytes), and the signing errors.
- */
-    signComment(postId: Uint8Array, text: string, language: string | undefined, createdAt: bigint): SignedComment /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_comment(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterUint8Array.lower(postId, nativeModule().rustbuffer_alloc),
-        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
-        FfiConverterOptionalString.lower(language, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterTypeSignedComment.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Builds and signs an image story (stories protocol, section 7) and
- * returns the envelope, the story id and the JSON body of
- * `PUT /stories/{story_id}`.
- *
- * `manifest` is the envelope that
- * [`sign_story_manifest`](Self::sign_story_manifest) of this session
- * returned for the same original. It must have an expiry time and
- * list exactly one original whose content id matches `image`.
- * `created_at` is the device's clock.
- *
- * # Errors
- *
- * [`SignedOut`](ErrorCode::SignedOut),
- * [`InvalidInput`](ErrorCode::InvalidInput) for an image whose
- * content id is not 33 bytes, the envelope and verification errors
- * of the manifest,
- * [`ManifestMismatch`](ErrorCode::ManifestMismatch) for a manifest
- * that does not list the image's original,
- * [`LastingManifest`](ErrorCode::LastingManifest) for a manifest
- * without an expiry time, or
- * [`ExpiringManifest`](ErrorCode::ExpiringManifest) for one with it if
- * `draft` is for approval,
- * [`Expired`](ErrorCode::Expired) for a manifest too old at
- * `created_at`,
- * [`Malformed`](ErrorCode::Malformed) for an aspect ratio other than
- * 9:16, what [`story_words_fault`] finds, `InvalidInput` for a mentioned
- * account of the wrong length, and the signing errors.
- */
-    signImageStory(image: DraftImage, manifest: Uint8Array, draft: StoryDraft, createdAt: bigint): SignedStory /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_image_story(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterTypeDraftImage.lower(image, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(manifest, nativeModule().rustbuffer_alloc),
-        FfiConverterTypeStoryDraft.lower(draft, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterTypeSignedStory.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Signs the media manifest of the originals of `draft` (storage
- * section 7), each at the provider `provider`, 32 bytes: the hub's
- * hosted provider, from the grant the hub issued for it. It returns
- * the envelope, the manifest id and the JSON body of
- * `PUT /media/manifests/{manifest_id}`.
- *
- * The manifest lists each original of the draft's blocks once,
- * in block order, and does not expire. Sign it once per draft and
- * keep the envelope: a resent registration must carry the same bytes,
- * and [`sign_post`](Self::sign_post) takes them.
- *
- * # Errors
- *
- * [`SignedOut`](ErrorCode::SignedOut), the first fault of
- * [`check_post_draft`](crate::check_post_draft),
- * [`InvalidInput`](ErrorCode::InvalidInput) for a draft without
- * originals or a provider id that is not 32 bytes, and the signing
- * errors.
- */
-    signManifest(draft: PostDraft, provider: Uint8Array, createdAt: bigint): SignedManifest /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_manifest(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterTypePostDraft.lower(draft, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(provider, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterTypeSignedManifest.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Signs out (identity section 9.2): signs a sign-out with the device
- * key, then drops the key. It returns the signed envelope and the JSON
- * body for `POST /identity/accounts/{account}/sign-outs`, whose HTTP
- * request requires no `Whitespace-Signature` header.
- *
- * A successful sign-out drops this handle's device key. Later calls
- * cannot sign with that handle. Delete any stored session copy. Send
- * the body to the hub, and resend the same body if the answer is lost.
- * The sign-out takes effect when the hub records it.
- *
- * # Errors
- *
- * [`SignedOut`](ErrorCode::SignedOut) if the session signed out
- * before, and the signing errors. On a signing error the key stays.
- */
-    signOut(deviceTime: bigint): SignedStatement /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_out(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterUInt64.lower(deviceTime, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterTypeSignedStatement.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Signs one API request (identity section 10) and returns the value of
- * the `Whitespace-Signature` header.
- *
- * `path` and `query` are the request target as it is sent: the path
- * up to the first `?`, not decoded, and the raw query after it without
- * the `?`, empty if there is none. `body` is the body bytes as sent,
- * empty if there is none. `device_time` is the device's clock in
- * seconds since the Unix epoch, possibly corrected by the offset to
- * the hub's `Date` header (identity section 13). Request acceptance
- * includes the system-time window and the applicable replay,
- * key-standing and signature checks.
- *
- * Each call draws a new nonce from the platform's secure random
- * source, so a retry must call this again.
- *
- * # Errors
- *
- * [`SignedOut`](ErrorCode::SignedOut), the method, path and query
- * errors of identity sections 10.3 and 10.4
- * ([`Malformed`](ErrorCode::Malformed),
- * [`OverLimit`](ErrorCode::OverLimit)), and
- * [`SigningFailed`](ErrorCode::SigningFailed).
- */
-    signRequest(method: string, path: string, query: string, body: Uint8Array, deviceTime: bigint): string /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_request(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterString.lower(method, nativeModule().rustbuffer_alloc),
-        FfiConverterString.lower(path, nativeModule().rustbuffer_alloc),
-        FfiConverterString.lower(query, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(body, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(deviceTime, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterString.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Builds and signs a text story (stories protocol, section 7) and
- * returns the envelope, the story id and the JSON body of
- * `PUT /stories/{story_id}`. `created_at` is the device's clock: the
- * hub publishes the story only while its clock is less than 300
- * seconds past it, so sign a story when it is sent and sign it anew
- * after the hub refuses it with `expired`.
- *
- * The hub's publish rule (stories section 10, step 3) runs first, so
- * a text the hub would refuse is not signed.
- *
- * # Errors
- *
- * [`SignedOut`](ErrorCode::SignedOut),
- * [`Malformed`](ErrorCode::Malformed) for an empty text, a text that
- * breaks the format rule, a language tag that is not well-formed or a
- * draft with words, [`InvalidInput`](ErrorCode::InvalidInput) for a
- * mentioned account of the wrong length,
- * [`OverLimit`](ErrorCode::OverLimit), the publish codes
- * ([`TooLong`](ErrorCode::TooLong) for more than 5000 grapheme
- * clusters), and the signing errors.
- */
-    signStory(text: string, draft: StoryDraft, createdAt: bigint): SignedStory /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_story(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
-        FfiConverterTypeStoryDraft.lower(draft, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterTypeSignedStory.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Signs the media manifest of one original for an image story at the
- * provider `provider`, 32 bytes: the hub's hosted provider, from the
- * grant. The manifest expires at `created_at` plus 86400 seconds
- * (stories section 7.3), so the story's media end with the story.
- *
- * `image` names the one original. Sign once per story attempt, keep
- * the envelope, and pass it to
- * [`sign_image_story`](Self::sign_image_story). After an `expired`
- * refusal, sign a new manifest and a new story.
- *
- * # Errors
- *
- * [`SignedOut`](ErrorCode::SignedOut),
- * [`InvalidInput`](ErrorCode::InvalidInput) for a content id that is
- * not 33 bytes, a provider id that is not 32 bytes, or a `created_at`
- * at which the expiry overflows,
- * [`Malformed`](ErrorCode::Malformed) for an aspect ratio other than
- * 9:16, and the signing errors.
- */
-    signStoryManifest(image: DraftImage, provider: Uint8Array, createdAt: bigint): SignedManifest /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_story_manifest(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterTypeDraftImage.lower(image, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(provider, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterTypeSignedManifest.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Signs `terms`, the exact bytes the app shows, for `side`, and returns
- * the envelope. `signed_at` is the device's clock.
- *
- * # Errors
- *
- * [`SignedOut`](crate::ErrorCode::SignedOut),
- * [`InvalidInput`](crate::ErrorCode::InvalidInput) for a side other than
- * 1 and 2, the errors of [`read_terms`](crate::read_terms), the codes of
- * section 6 for terms nobody may sign, and the signing errors.
- */
-    signTerms(terms: Uint8Array, side: number, signedAt: bigint): Uint8Array /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_terms(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterUint8Array.lower(terms, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt8.lower(side, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(signedAt, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterUint8Array.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Builds and signs a video story (stories protocol, section 7.4), as
- * [`sign_image_story`](Self::sign_image_story) does for an image.
- * `manifest` is the envelope
- * [`sign_video_story_manifest`](Self::sign_video_story_manifest)
- * returned for the same video.
- *
- * # Errors
- *
- * Those of [`sign_image_story`](Self::sign_image_story), with
- * [`AspectMismatch`](ErrorCode::AspectMismatch) for a video that no post
- * may show either.
- */
-    signVideoStory(video: DraftVideo, manifest: Uint8Array, draft: StoryDraft, createdAt: bigint): SignedStory /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_video_story(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterTypeDraftVideo.lower(video, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(manifest, nativeModule().rustbuffer_alloc),
-        FfiConverterTypeStoryDraft.lower(draft, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterTypeSignedStory.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
-    }
-    
-/**
- * Signs the media manifest of a video and its poster for a video story,
- * as [`sign_story_manifest`](Self::sign_story_manifest) does for an
- * image. Pass it to [`sign_video_story`](Self::sign_video_story).
- *
- * # Errors
- *
- * Those of [`sign_story_manifest`](Self::sign_story_manifest), with
- * [`AspectMismatch`](ErrorCode::AspectMismatch) for a video that no post
- * may show either.
- */
-    signVideoStoryManifest(video: DraftVideo, provider: Uint8Array, createdAt: bigint): SignedManifest /*throws*/ {
-    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
-            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
-            /*caller:*/ (callStatus) => {
-                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_video_story_manifest(
-                uniffiTypeSessionObjectFactory.clonePointer(this),
-        FfiConverterTypeDraftVideo.lower(video, nativeModule().rustbuffer_alloc),
-        FfiConverterUint8Array.lower(provider, nativeModule().rustbuffer_alloc),
-        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
-                callStatus);
-            },
-            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
-    );
-    try {
-        return FfiConverterTypeSignedManifest.lift(__rb);
-    } finally {
-        nativeModule().rustbuffer_free(__rb);
-    }
     }
     
 
     uniffiDestroy(): void {
         const ptr = (this as any)[destructorGuardSymbol];
         if (ptr !== undefined) {
-            const pointer = uniffiTypeSessionObjectFactory.pointer(this);
-            uniffiTypeSessionObjectFactory.freePointer(pointer);
-            uniffiTypeSessionObjectFactory.unbless(ptr);
+            const pointer = uniffiTypeOpenedAccountObjectFactory.pointer(this);
+            uniffiTypeOpenedAccountObjectFactory.freePointer(pointer);
+            uniffiTypeOpenedAccountObjectFactory.unbless(ptr);
             delete (this as any)[destructorGuardSymbol];
         }
     }
 
-    static instanceOf(obj_: any): obj_ is Session {
-        return uniffiTypeSessionObjectFactory.isConcreteType(obj_);
+    static instanceOf(obj_: any): obj_ is OpenedAccount {
+        return uniffiTypeOpenedAccountObjectFactory.isConcreteType(obj_);
     }
 
     
 }
 
-const uniffiTypeSessionObjectFactory: UniffiObjectFactory<SessionLike> = (() => {
+const uniffiTypeOpenedAccountObjectFactory: UniffiObjectFactory<OpenedAccountLike> = (() => {
     
     /// <reference lib="es2021" />
     const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
-        uniffiTypeSessionObjectFactory.freePointer(heldValue);
+        uniffiTypeOpenedAccountObjectFactory.freePointer(heldValue);
     });
     
     return {
-    create(pointer: UniffiHandle): SessionLike {
-        const instance = Object.create(Session.prototype);
+    create(pointer: UniffiHandle): OpenedAccountLike {
+        const instance = Object.create(OpenedAccount.prototype);
         instance[pointerLiteralSymbol] = pointer;
         instance[destructorGuardSymbol] = this.bless(pointer);
-        instance[uniffiTypeNameSymbol] = "Session";
+        instance[uniffiTypeNameSymbol] = "OpenedAccount";
         return instance;
     },
 
@@ -7295,33 +5190,33 @@ const uniffiTypeSessionObjectFactory: UniffiObjectFactory<SessionLike> = (() => 
         }
     },
 
-    pointer(obj_: SessionLike): UniffiHandle {
+    pointer(obj_: OpenedAccountLike): UniffiHandle {
         if ((obj_ as any)[destructorGuardSymbol] === undefined) {
             throw new UniffiInternalError.UnexpectedNullPointer();
         }
         return (obj_ as any)[pointerLiteralSymbol];
     },
 
-    clonePointer(obj_: SessionLike): UniffiHandle {
+    clonePointer(obj_: OpenedAccountLike): UniffiHandle {
         const pointer = this.pointer(obj_);
         return uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_session(pointer, callStatus),
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_openedaccount(pointer, callStatus),
             /*liftString:*/ FfiConverterString.lift
         );
     },
 
     freePointer(pointer: UniffiHandle): void {
         uniffiCaller.rustCall(
-            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_session(pointer, callStatus),
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_openedaccount(pointer, callStatus),
             /*liftString:*/ FfiConverterString.lift
         );
     },
 
-    isConcreteType(obj_: any): obj_ is SessionLike {
-        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "Session";
+    isConcreteType(obj_: any): obj_ is OpenedAccountLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "OpenedAccount";
     },
 }})();
-const FfiConverterTypeSession = new FfiConverterObject(uniffiTypeSessionObjectFactory);
+const FfiConverterTypeOpenedAccount = new FfiConverterObject(uniffiTypeOpenedAccountObjectFactory);
 
 export type ViewerStateLike = ViewerState;
 
@@ -8921,6 +6816,3167 @@ const uniffiTypeOrganisationKeyObjectFactory: UniffiObjectFactory<OrganisationKe
 }})();
 const FfiConverterTypeOrganisationKey = new FfiConverterObject(uniffiTypeOrganisationKeyObjectFactory);
 
+export type SessionLike = Session;
+
+
+/**
+ * A device key and the one account and hub it acts for.
+ *
+ * Identity section 6 asks for a separate device key per account, and
+ * section 10.2 for the hub's audience in every signed request. A session
+ * fixes both when it is made, so a request or post cannot be signed for
+ * another account or hub than the one the key belongs to. The device key
+ * exists only inside a session: [`generate`](Self::generate) makes it
+ * together with the session, after the account id is known.
+ *
+ * The session signs requests, posts, the index of its backup and its own
+ * sign-out. It cannot sign
+ * a certificate or a revocation: that needs the [`RootKey`](crate::RootKey).
+ *
+ * The secret stays inside the handle. Only
+ * [`export_for_device_storage`](Self::export_for_device_storage) gives it
+ * out, in the stored form of this crate. A successful
+ * [`sign_out`](Self::sign_out) drops this handle's device key. Later calls
+ * cannot sign with that handle. Delete any stored session copy.
+ */
+export class Session extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "Session";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeSessionObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * Generates a new device key from the platform's secure random source
+ * for `account` on the hub whose root key is `hub_root_key`.
+ *
+ * `hub_root_key` is the encoded ML-DSA-87 hub root key that ships with
+ * the app. Its key id is the audience of every request the session
+ * signs.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes or a hub root key that does not decode,
+ * [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for a hub
+ * root key that is not ML-DSA-87, and
+ * [`Randomness`](ErrorCode::Randomness).
+ */
+    static generate(account: Uint8Array, hubRootKey: Uint8Array): SessionLike /*throws*/ {
+    return FfiConverterTypeSession.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_session_generate(
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(hubRootKey, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * The account id, 16 bytes.
+ */
+    account(): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_account(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The account id as the hub writes it: 32 lowercase hex digits.
+ */
+    accountText(): string {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_account_text(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The JSON body of `POST /identity/accounts/{account}/certificates`,
+ * which enrols this session's device key in an existing account:
+ * `{"certificate":"<base64url>"}`. The method verifies the certificate
+ * before returning the body, and the caller signs the request
+ * separately with this session.
+ *
+ * # Errors
+ *
+ * As for [`create_account_body`](Self::create_account_body).
+ */
+    addDeviceBody(certificate: Uint8Array, rootKey: Uint8Array, deviceTime: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_add_device_body(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(certificate, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(rootKey, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(deviceTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The audience: the key id of the hub root key, 32 bytes.
+ */
+    audience(): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_audience(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The JSON body of `POST /identity/accounts`, which creates the
+ * account this session was generated for:
+ * `{"account":"<hex>","certificate":"<base64url>"}`.
+ *
+ * Sign the request with [`sign_request`](Self::sign_request) of this
+ * session: the hub records the certificate only from a request the
+ * certified key signed (identity section 10.8).
+ *
+ * The certificate is checked first against `root_key`, the encoded
+ * root verifying key the account was reserved with, and against this
+ * session's account and device key, at `device_time`. So a
+ * certificate for another key or account fails here and not at the
+ * hub.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) or
+ * [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for a root
+ * key that is not an ML-DSA-87 verifying key, the verification errors
+ * of identity section 8, and [`WrongSigner`](ErrorCode::WrongSigner)
+ * for a certificate of another device key.
+ */
+    createAccountBody(certificate: Uint8Array, rootKey: Uint8Array, deviceTime: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_create_account_body(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(certificate, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(rootKey, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(deviceTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The encoded ML-DSA-65 device verifying key, tag byte `0x31`
+ * included. The root key certifies it.
+ */
+    deviceKey(): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_device_key(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The key id of the device key, 32 bytes.
+ */
+    deviceKeyId(): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_device_key_id(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Whether the session signed out.
+ */
+    isSignedOut(): boolean {
+    return FfiConverterBool.lift(uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_is_signed_out(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * Opens a share of a key of `organisation` that is sealed to this
+ * device. `expected` is the encoded key the device trusts already: the
+ * root key it pinned for the organisation, or a voice key that this root
+ * key certified (identity section 20.4).
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account or a key that
+ * does not decode, [`SignedOut`](ErrorCode::SignedOut) after a sign-out,
+ * the parse errors of a share,
+ * [`WrongAccount`](ErrorCode::WrongAccount) for another organisation,
+ * [`WrongSigner`](ErrorCode::WrongSigner) for another key than
+ * `expected`, and [`BadSignature`](ErrorCode::BadSignature) for a share
+ * that is sealed to another device or was changed.
+ */
+    openShare(organisation: Uint8Array, expected: Uint8Array, share: Uint8Array): OrganisationKeyLike /*throws*/ {
+    return FfiConverterTypeOrganisationKey.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_open_share(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(organisation, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(expected, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(share, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * The receiving key of this device (identity section 20.3), signed by
+ * its device key: the envelope for `PUT /identity/receiving-key`. The
+ * key is the same on every call, because it comes from the device key,
+ * and its private half never leaves this crate.
+ *
+ * # Errors
+ *
+ * [`SignedOut`](ErrorCode::SignedOut) after a sign-out, and
+ * [`SigningFailed`](ErrorCode::SigningFailed).
+ */
+    receivingKey(issuedAt: bigint): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_receiving_key(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterUInt64.lower(issuedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Asks the other devices of the account to add `opener`, which this
+ * device made and cannot add itself, because it has no opener at hand
+ * (identity section 21.6). Returns the envelope.
+ *
+ * # Errors
+ *
+ * [`WrongAccount`](ErrorCode::WrongAccount) for an opener of another
+ * account, [`WrongAudience`](ErrorCode::WrongAudience) for one that was
+ * made for another hub, [`SignedOut`](ErrorCode::SignedOut) after a
+ * sign-out, and [`SigningFailed`](ErrorCode::SigningFailed).
+ */
+    requestOpener(opener: OpenerEntryLike, signedAt: bigint): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_request_opener(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterTypeOpenerEntry.lower(opener, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(signedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Signs the index of a backup, a payload of `Messenger::write_index`,
+ * and seals it to `backup_key`, from
+ * [`ViewerState::backup_key`](crate::ViewerState::backup_key).
+ *
+ * # Errors
+ *
+ * [`SignedOut`](ErrorCode::SignedOut), the payload errors for bytes that
+ * are no index, [`WrongAccount`](ErrorCode::WrongAccount) for an index
+ * of another account, [`InvalidInput`](ErrorCode::InvalidInput) for a
+ * key that does not decode,
+ * [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for one that
+ * is not ML-KEM-1024, and the signing errors.
+ */
+    sealBackup(payload: Uint8Array, backupKey: Uint8Array): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_seal_backup(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(payload, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(backupKey, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Builds and signs a comment on the post `post_id`, 33 bytes
+ * (comments protocol, section 6), and returns the envelope, the
+ * comment id and the JSON body of `PUT /comments/{comment_id}`.
+ * `created_at` is the device's clock.
+ *
+ * The hub's publish rule of comments section 8 runs first, so a text
+ * the hub would refuse is not signed. A comment in place of one the
+ * reviewer sent back is a new comment: sign it here, and name the old
+ * one in the body's `replaces`, outside the signed bytes.
+ *
+ * # Errors
+ *
+ * [`SignedOut`](ErrorCode::SignedOut),
+ * [`InvalidInput`](ErrorCode::InvalidInput) for a post id that is not
+ * 33 bytes, [`Malformed`](ErrorCode::Malformed) for an empty text, a
+ * text that breaks the format rule or a language tag that is not
+ * well-formed, [`OverLimit`](ErrorCode::OverLimit), the publish codes
+ * ([`TooLong`](ErrorCode::TooLong) for more than 2000 grapheme
+ * clusters or 10000 bytes), and the signing errors.
+ */
+    signComment(postId: Uint8Array, text: string, language: string | undefined, createdAt: bigint): SignedComment /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_comment(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(postId, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(language, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeSignedComment.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Builds and signs an image story (stories protocol, section 7) and
+ * returns the envelope, the story id and the JSON body of
+ * `PUT /stories/{story_id}`.
+ *
+ * `manifest` is the envelope that
+ * [`sign_story_manifest`](Self::sign_story_manifest) of this session
+ * returned for the same original. It must have an expiry time and
+ * list exactly one original whose content id matches `image`.
+ * `created_at` is the device's clock.
+ *
+ * # Errors
+ *
+ * [`SignedOut`](ErrorCode::SignedOut),
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an image whose
+ * content id is not 33 bytes, the envelope and verification errors
+ * of the manifest,
+ * [`ManifestMismatch`](ErrorCode::ManifestMismatch) for a manifest
+ * that does not list the image's original,
+ * [`LastingManifest`](ErrorCode::LastingManifest) for a manifest
+ * without an expiry time, or
+ * [`ExpiringManifest`](ErrorCode::ExpiringManifest) for one with it if
+ * `draft` is for approval,
+ * [`Expired`](ErrorCode::Expired) for a manifest too old at
+ * `created_at`,
+ * [`Malformed`](ErrorCode::Malformed) for an aspect ratio other than
+ * 9:16, what [`story_words_fault`] finds, `InvalidInput` for a mentioned
+ * account of the wrong length, and the signing errors.
+ */
+    signImageStory(image: DraftImage, manifest: Uint8Array, draft: StoryDraft, createdAt: bigint): SignedStory /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_image_story(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterTypeDraftImage.lower(image, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(manifest, nativeModule().rustbuffer_alloc),
+        FfiConverterTypeStoryDraft.lower(draft, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeSignedStory.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Signs the media manifest of the originals of `draft` (storage
+ * section 7), each at the provider `provider`, 32 bytes: the hub's
+ * hosted provider, from the grant the hub issued for it. It returns
+ * the envelope, the manifest id and the JSON body of
+ * `PUT /media/manifests/{manifest_id}`.
+ *
+ * The manifest lists each original of the draft's blocks once,
+ * in block order, and does not expire. Sign it once per draft and
+ * keep the envelope: a resent registration must carry the same bytes,
+ * and [`sign_post`](Self::sign_post) takes them.
+ *
+ * # Errors
+ *
+ * [`SignedOut`](ErrorCode::SignedOut), the first fault of
+ * [`check_post_draft`](crate::check_post_draft),
+ * [`InvalidInput`](ErrorCode::InvalidInput) for a draft without
+ * originals or a provider id that is not 32 bytes, and the signing
+ * errors.
+ */
+    signManifest(draft: PostDraft, provider: Uint8Array, createdAt: bigint): SignedManifest /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_manifest(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterTypePostDraft.lower(draft, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(provider, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeSignedManifest.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Signs out (identity section 9.2): signs a sign-out with the device
+ * key, then drops the key. It returns the signed envelope and the JSON
+ * body for `POST /identity/accounts/{account}/sign-outs`, whose HTTP
+ * request requires no `Whitespace-Signature` header.
+ *
+ * A successful sign-out drops this handle's device key. Later calls
+ * cannot sign with that handle. Delete any stored session copy. Send
+ * the body to the hub, and resend the same body if the answer is lost.
+ * The sign-out takes effect when the hub records it.
+ *
+ * # Errors
+ *
+ * [`SignedOut`](ErrorCode::SignedOut) if the session signed out
+ * before, and the signing errors. On a signing error the key stays.
+ */
+    signOut(deviceTime: bigint): SignedStatement /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_out(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterUInt64.lower(deviceTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeSignedStatement.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Signs one API request (identity section 10) and returns the value of
+ * the `Whitespace-Signature` header.
+ *
+ * `path` and `query` are the request target as it is sent: the path
+ * up to the first `?`, not decoded, and the raw query after it without
+ * the `?`, empty if there is none. `body` is the body bytes as sent,
+ * empty if there is none. `device_time` is the device's clock in
+ * seconds since the Unix epoch, possibly corrected by the offset to
+ * the hub's `Date` header (identity section 13). Request acceptance
+ * includes the system-time window and the applicable replay,
+ * key-standing and signature checks.
+ *
+ * Each call draws a new nonce from the platform's secure random
+ * source, so a retry must call this again.
+ *
+ * # Errors
+ *
+ * [`SignedOut`](ErrorCode::SignedOut), the method, path and query
+ * errors of identity sections 10.3 and 10.4
+ * ([`Malformed`](ErrorCode::Malformed),
+ * [`OverLimit`](ErrorCode::OverLimit)), and
+ * [`SigningFailed`](ErrorCode::SigningFailed).
+ */
+    signRequest(method: string, path: string, query: string, body: Uint8Array, deviceTime: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_request(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterString.lower(method, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(path, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(query, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(body, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(deviceTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Builds and signs a text story (stories protocol, section 7) and
+ * returns the envelope, the story id and the JSON body of
+ * `PUT /stories/{story_id}`. `created_at` is the device's clock: the
+ * hub publishes the story only while its clock is less than 300
+ * seconds past it, so sign a story when it is sent and sign it anew
+ * after the hub refuses it with `expired`.
+ *
+ * The hub's publish rule (stories section 10, step 3) runs first, so
+ * a text the hub would refuse is not signed.
+ *
+ * # Errors
+ *
+ * [`SignedOut`](ErrorCode::SignedOut),
+ * [`Malformed`](ErrorCode::Malformed) for an empty text, a text that
+ * breaks the format rule, a language tag that is not well-formed or a
+ * draft with words, [`InvalidInput`](ErrorCode::InvalidInput) for a
+ * mentioned account of the wrong length,
+ * [`OverLimit`](ErrorCode::OverLimit), the publish codes
+ * ([`TooLong`](ErrorCode::TooLong) for more than 5000 grapheme
+ * clusters), and the signing errors.
+ */
+    signStory(text: string, draft: StoryDraft, createdAt: bigint): SignedStory /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_story(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
+        FfiConverterTypeStoryDraft.lower(draft, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeSignedStory.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Signs the media manifest of one original for an image story at the
+ * provider `provider`, 32 bytes: the hub's hosted provider, from the
+ * grant. The manifest expires at `created_at` plus 86400 seconds
+ * (stories section 7.3), so the story's media end with the story.
+ *
+ * `image` names the one original. Sign once per story attempt, keep
+ * the envelope, and pass it to
+ * [`sign_image_story`](Self::sign_image_story). After an `expired`
+ * refusal, sign a new manifest and a new story.
+ *
+ * # Errors
+ *
+ * [`SignedOut`](ErrorCode::SignedOut),
+ * [`InvalidInput`](ErrorCode::InvalidInput) for a content id that is
+ * not 33 bytes, a provider id that is not 32 bytes, or a `created_at`
+ * at which the expiry overflows,
+ * [`Malformed`](ErrorCode::Malformed) for an aspect ratio other than
+ * 9:16, and the signing errors.
+ */
+    signStoryManifest(image: DraftImage, provider: Uint8Array, createdAt: bigint): SignedManifest /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_story_manifest(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterTypeDraftImage.lower(image, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(provider, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeSignedManifest.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Signs `terms`, the exact bytes the app shows, for `side`, and returns
+ * the envelope. `signed_at` is the device's clock.
+ *
+ * # Errors
+ *
+ * [`SignedOut`](crate::ErrorCode::SignedOut),
+ * [`InvalidInput`](crate::ErrorCode::InvalidInput) for a side other than
+ * 1 and 2, the errors of [`read_terms`](crate::read_terms), the codes of
+ * section 6 for terms nobody may sign, and the signing errors.
+ */
+    signTerms(terms: Uint8Array, side: number, signedAt: bigint): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_terms(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(terms, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt8.lower(side, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(signedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Builds and signs a video story (stories protocol, section 7.4), as
+ * [`sign_image_story`](Self::sign_image_story) does for an image.
+ * `manifest` is the envelope
+ * [`sign_video_story_manifest`](Self::sign_video_story_manifest)
+ * returned for the same video.
+ *
+ * # Errors
+ *
+ * Those of [`sign_image_story`](Self::sign_image_story), with
+ * [`AspectMismatch`](ErrorCode::AspectMismatch) for a video that no post
+ * may show either.
+ */
+    signVideoStory(video: DraftVideo, manifest: Uint8Array, draft: StoryDraft, createdAt: bigint): SignedStory /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_video_story(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterTypeDraftVideo.lower(video, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(manifest, nativeModule().rustbuffer_alloc),
+        FfiConverterTypeStoryDraft.lower(draft, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeSignedStory.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Signs the media manifest of a video and its poster for a video story,
+ * as [`sign_story_manifest`](Self::sign_story_manifest) does for an
+ * image. Pass it to [`sign_video_story`](Self::sign_video_story).
+ *
+ * # Errors
+ *
+ * Those of [`sign_story_manifest`](Self::sign_story_manifest), with
+ * [`AspectMismatch`](ErrorCode::AspectMismatch) for a video that no post
+ * may show either.
+ */
+    signVideoStoryManifest(video: DraftVideo, provider: Uint8Array, createdAt: bigint): SignedManifest /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_session_sign_video_story_manifest(
+                uniffiTypeSessionObjectFactory.clonePointer(this),
+        FfiConverterTypeDraftVideo.lower(video, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(provider, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(createdAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterTypeSignedManifest.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeSessionObjectFactory.pointer(this);
+            uniffiTypeSessionObjectFactory.freePointer(pointer);
+            uniffiTypeSessionObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is Session {
+        return uniffiTypeSessionObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeSessionObjectFactory: UniffiObjectFactory<SessionLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeSessionObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): SessionLike {
+        const instance = Object.create(Session.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "Session";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: SessionLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: SessionLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_session(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_session(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is SessionLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "Session";
+    },
+}})();
+const FfiConverterTypeSession = new FfiConverterObject(uniffiTypeSessionObjectFactory);
+
+export type ApprovedDeviceLike = ApprovedDevice;
+
+
+/**
+ * A new device that somebody let in. The hub does not know it yet.
+ */
+export class ApprovedDevice extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "ApprovedDevice";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeApprovedDeviceObjectFactory.bless(pointer);
+}
+
+    
+
+    
+/**
+ * The account that the device is in, 16 bytes. Whoever photographed the
+ * code can answer with an account of theirs, so the person has to see
+ * whose it is.
+ */
+    account(): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_approveddevice_account(
+                uniffiTypeApprovedDeviceObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The certificate of the device key, for
+ * [`Session::add_device_body`](crate::Session::add_device_body).
+ */
+    certificate(): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_approveddevice_certificate(
+                uniffiTypeApprovedDeviceObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The encoded root key that signed the certificate. The caller compares
+ * it with the one that the key directory names for the account.
+ */
+    rootKey(): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_approveddevice_root_key(
+                uniffiTypeApprovedDeviceObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The session of the device.
+ */
+    session(): SessionLike {
+    return FfiConverterTypeSession.lift(uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_approveddevice_session(
+                uniffiTypeApprovedDeviceObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeApprovedDeviceObjectFactory.pointer(this);
+            uniffiTypeApprovedDeviceObjectFactory.freePointer(pointer);
+            uniffiTypeApprovedDeviceObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is ApprovedDevice {
+        return uniffiTypeApprovedDeviceObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeApprovedDeviceObjectFactory: UniffiObjectFactory<ApprovedDeviceLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeApprovedDeviceObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): ApprovedDeviceLike {
+        const instance = Object.create(ApprovedDevice.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "ApprovedDevice";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: ApprovedDeviceLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: ApprovedDeviceLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_approveddevice(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_approveddevice(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is ApprovedDeviceLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "ApprovedDevice";
+    },
+}})();
+const FfiConverterTypeApprovedDevice = new FfiConverterObject(uniffiTypeApprovedDeviceObjectFactory);
+
+export type ExportRequestLike = ExportRequest;
+
+
+/**
+ * One export request of one account at one hub: a fresh ML-KEM-1024 key
+ * pair whose public half goes into the request body, and whose private
+ * half opens the answer once.
+ *
+ * Section 10.9 asks for a new key pair per request, and for the device to
+ * accept at most one result for a request and then discard the key. So
+ * [`open`](Self::open) drops the key on its first call, whether the export
+ * opens or not; a second call fails with
+ * [`InvalidInput`](ErrorCode::InvalidInput). A failed export needs a new
+ * request, and so a new `ExportRequest`.
+ */
+export class ExportRequest extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "ExportRequest";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeExportRequestObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * A new key pair from the platform's secure random source, for the
+ * export of `account` from the hub whose root key is `hub_root_key`.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not
+ * 16 bytes or a hub root key that does not decode,
+ * [`UnsupportedAlgorithm`](ErrorCode::UnsupportedAlgorithm) for a hub
+ * root key that is not ML-DSA-87, and
+ * [`Randomness`](ErrorCode::Randomness).
+ */
+    static generate(account: Uint8Array, hubRootKey: Uint8Array): ExportRequestLike /*throws*/ {
+    return FfiConverterTypeExportRequest.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_exportrequest_generate(
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(hubRootKey, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * The JSON body of `POST /identity/accounts/{account}/export`:
+ * `{"recipient_key":"<base64url>"}`, the encoded encapsulation key.
+ * Sign the request with the session of the account, and keep the
+ * value of its `Whitespace-Signature` header for [`open`](Self::open).
+ */
+    body(): string {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_exportrequest_body(
+                uniffiTypeExportRequestObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeExportRequestObjectFactory.pointer(this);
+            uniffiTypeExportRequestObjectFactory.freePointer(pointer);
+            uniffiTypeExportRequestObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is ExportRequest {
+        return uniffiTypeExportRequestObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeExportRequestObjectFactory: UniffiObjectFactory<ExportRequestLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeExportRequestObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): ExportRequestLike {
+        const instance = Object.create(ExportRequest.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "ExportRequest";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: ExportRequestLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: ExportRequestLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_exportrequest(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_exportrequest(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is ExportRequestLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "ExportRequest";
+    },
+}})();
+const FfiConverterTypeExportRequest = new FfiConverterObject(uniffiTypeExportRequestObjectFactory);
+
+export type MessengerLike = Messenger;
+
+
+/**
+ * The conversations of the device of one [`Session`], over
+ * `ws_mls::Messenger`, whose documentation says when to call what.
+ *
+ * Ids are lowercase hex, and MLS messages, key packages and standings
+ * base64url, as the hub writes them. An operation answers in JSON:
+ *
+ * - `{"ask": account}`: ask the directory for the account, hand what
+ * [`ViewerState::key_standings`](crate::ViewerState::key_standings) makes of
+ * the answer to [`learn`](Self::learn) and repeat the operation.
+ * - `null`: the messenger refused, and nothing changed. `{"refused": why}` is
+ * the same for a group that would hold too many devices, `group_full`, or
+ * get too many at once, `too_many_added`, and for an account that nobody can
+ * take out before it is back with a device, `no_device`.
+ * - `{"outcome": what}`: it worked. Write each row of [`changes`](Self::changes) with the
+ * [`change`](Self::change) of it, all or none, and call
+ * [`saved`](Self::saved), which gives the result. `outcome` is what the
+ * app stores in the same write. If the write fails, drop the messenger and
+ * open it from what the store holds.
+ */
+export class Messenger extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "Messenger";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeMessengerObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * Opens the conversations of the device of `session` from the rows of its
+ * store. Without rows it makes the device's MLS identity, so there are
+ * [`changes`](Self::changes) to write.
+ *
+ * The keys that seal the rows come from the device key.
+ *
+ * # Errors
+ *
+ * [`SignedOut`](ErrorCode::SignedOut), [`InvalidInput`](ErrorCode::InvalidInput)
+ * for a name that is no name of a row, and
+ * [`StateCorrupt`](ErrorCode::StateCorrupt) for rows that do not open.
+ */
+    static open(session: SessionLike, names: Array<string>, values: Array<Uint8Array>, now: bigint): MessengerLike /*throws*/ {
+    return FfiConverterTypeMessenger.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_messenger_open(
+        FfiConverterTypeSession.lower(session, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(names, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceBytes.lower(values, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * The other accounts in a conversation, as `ws_mls::Messenger::accounts`
+ * says it.
+ */
+    accounts(conversation: string): Array<string> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_accounts(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The account whose device added this one, as
+ * `ws_mls::Messenger::added_by` says it.
+ */
+    addedBy(conversation: string): string | undefined /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_added_by(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Takes the hub's answer to the [`request`](Self::request): the code of
+ * its refusal, or `None`.
+ */
+    answered(conversation: string, refusal: string | undefined, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_answered(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(refusal, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Encrypts the reference to a photo that is at a provider, as
+ * [`encrypt`](Self::encrypt) does a text. The caption may be empty.
+ */
+    attach(conversation: string, message: string, photo: string, caption: string, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_attach(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(photo, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(caption, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The account whose commit this device refused, as
+ * `ws_mls::Messenger::blamed` says it.
+ */
+    blamed(conversation: string): string | undefined /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_blamed(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The new bytes of a row of [`changes`](Self::changes), or `None` to
+ * delete it.
+ */
+    change(name: string): Uint8Array | undefined {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_change(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalBytes.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The names of the rows to write, 64 hex digits each.
+ */
+    changes(): Array<string> {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_changes(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Whether a text can be sent.
+ *
+ * # Errors
+ *
+ * The code of the first rule that it breaks.
+ */
+    check(text: string): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_messenger_check(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * Whether a group can have this name.
+ *
+ * # Errors
+ *
+ * The code of the first rule that it breaks.
+ */
+    checkName(name: string): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_messenger_check_name(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * Starts a direct chat with the one of `accounts`, or a `group` with
+ * them. Outcome: its id.
+ */
+    create(accounts: Array<string>, group: boolean, packages: Array<string>, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_create(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterSequenceString.lower(accounts, nativeModule().rustbuffer_alloc),
+        FfiConverterBool.lower(group, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The ids of the device keys in a conversation.
+ */
+    devices(conversation: string): Array<string> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_devices(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Seals a photo for one conversation: the key, 32 bytes, and then what to
+ * upload. The photo was prepared as one of a post is.
+ *
+ * # Errors
+ *
+ * [`MediaTypeNotSupported`](ErrorCode::MediaTypeNotSupported) and
+ * [`OverLimit`](ErrorCode::OverLimit) by the limits of a post, so that
+ * every receiver loads and shows it.
+ */
+    enclose(mediaType: string, photo: Uint8Array): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_enclose(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(mediaType, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(photo, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Encrypts a text under the id `message` of 32 hex digits. `reply_to`
+ * names what it answers: a message that `reply_account` sent, or without
+ * an account a story by its content id. Result: the message for the hub.
+ */
+    encrypt(conversation: string, message: string, text: string, replyTo: string | undefined, replyAccount: string | undefined, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_encrypt(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(replyTo, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(replyAccount, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Encrypts the name of a group under the id `message`, as
+ * [`encrypt`](Self::encrypt) does a text.
+ */
+    encryptName(conversation: string, message: string, name: string, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_encrypt_name(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Makes the request that takes `account` out of a group.
+ */
+    expel(conversation: string, account: string, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_expel(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Before the first entry of a page of the queue: from now on only a new
+ * answer of the directory says that it does not list a device. With
+ * `all`, no earlier answer counts any more.
+ */
+    forget(all: boolean): void {uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_messenger_forget(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterBool.lower(all, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * A name for a row in the place of one that would tell the store something.
+ */
+    hide(name: string): string {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_hide(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Makes the request that brings `accounts` into a group, with `packages` of
+ * their devices.
+ */
+    invite(conversation: string, accounts: Array<string>, packages: Array<string>, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_invite(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(accounts, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Takes what the directory says of `account`, as
+ * [`ViewerState::key_standings`](crate::ViewerState::key_standings)
+ * verified it: this does not check it again.
+ */
+    learn(account: string, standings: string): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_messenger_learn(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(standings, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * Leaves a conversation with every device of the account. If another
+ * commit comes first, [`refresh`](Self::refresh) makes the request again.
+ */
+    leave(conversation: string, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_leave(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The device keys of `account` that the directory lists as active, or
+ * `None` if it was not asked since [`forget`](Self::forget).
+ */
+    listed(account: string): Array<string> | undefined /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_listed(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(account, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterOptionalSequenceString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The accounts of a conversation without a device in it, as
+ * `ws_mls::Messenger::missing` says it.
+ */
+    missing(conversation: string): Array<string> /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_missing(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterSequenceString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The lines in the sealed bytes of `part`, one of the parts of
+ * [`read_index`](Self::read_index), in the form of
+ * [`seal_lines`](Self::seal_lines). A message that this version cannot
+ * show has no text, and no id either if it cannot read it at all.
+ *
+ * # Errors
+ *
+ * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+ * index names, and the errors of messaging section 11.4.
+ */
+    openLines(part: string, sealed: Uint8Array): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_open_lines(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(part, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The plaintext, in base64url, of a text message whose `evidence` came
+ * from [`process`](Self::process) with `plaintext` `null`: what a report of
+ * it shows the hub.
+ *
+ * # Errors
+ *
+ * The code of the first rule that the text breaks, which no such message does.
+ */
+    plaintext(message: string, text: string, replyTo: string | undefined, replyAccount: string | undefined): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_plaintext(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(message, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(replyTo, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(replyAccount, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Makes a key package. Result: the package. It refuses for a device that
+ * holds the keys of `ws_mls::MOST_PACKAGES`.
+ */
+    prepare(lastResort: boolean, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_prepare(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterBool.lower(lastResort, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Processes an entry of the queue as the hub served it, with the tree of
+ * a welcome. Outcome: an object whose `kind` is `message`, `joined`,
+ * `name`, `changed`, `devices_go`, `ended`, `left_out`, `repeated`,
+ * `refused` or `stuck`. The `evidence` of a message is what a report of it needs beside
+ * the text, the group, the sender and the time, or `null` for one that
+ * nobody can report: one that this version cannot show, or that came
+ * without a tag.
+ * An entry that this version cannot read is refused.
+ */
+    process(entry: string, tree: string | undefined, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_process(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(entry, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(tree, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * What [`write_index`](Self::write_index) made the payload of, for one
+ * that [`RootKey::open_backup`](crate::RootKey::open_backup) verified:
+ * this does not check it again.
+ *
+ * # Errors
+ *
+ * The payload errors of messaging section 11.3.
+ */
+    readIndex(payload: Uint8Array): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_read_index(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(payload, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Makes the request that removes the devices that have to go and adds
+ * those of `packages`, if there are any, or the leave that waits.
+ */
+    refresh(conversation: string, packages: Array<string>, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_refresh(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Starts a conversation in place of `old`, as [`create`](Self::create)
+ * does, with everybody who belongs to it. `packages` can lack some of them.
+ * `without` is the account that it leaves out, which only
+ * [`blamed`](Self::blamed) names.
+ */
+    replace(old: string, without: string | undefined, accounts: Array<string>, group: boolean, packages: Array<string>, now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_replace(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(old, nativeModule().rustbuffer_alloc),
+        FfiConverterOptionalString.lower(without, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(accounts, nativeModule().rustbuffer_alloc),
+        FfiConverterBool.lower(group, nativeModule().rustbuffer_alloc),
+        FfiConverterSequenceString.lower(packages, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Says that the hub took the last package of last resort, so the keys of
+ * those before it go in 31 days.
+ */
+    replaced(now: bigint): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_replaced(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterUInt64.lower(now, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * What a conversation takes the place of, as `ws_mls::Messenger::replaces`
+ * says it: `{"group_id": id, "without": account or null}`, or `null`.
+ */
+    replaces(conversation: string): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_replaces(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The request that waits for the hub, `{"create": body}`,
+ * `{"commit": body}` or `{"leave": body}` with the body of the route, or
+ * `null`.
+ */
+    request(conversation: string): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_request(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(conversation, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The photo in `sealed`, as a provider served it for the reference `photo`
+ * of a message.
+ *
+ * # Errors
+ *
+ * [`HashMismatch`](ErrorCode::HashMismatch) for other bytes than the
+ * message names. [`Malformed`](ErrorCode::Malformed) and
+ * [`SizeMismatch`](ErrorCode::SizeMismatch) if the sender named a wrong
+ * key or size.
+ */
+    reveal(photo: string, sealed: Uint8Array): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_reveal(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(photo, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Says that the changes are on disk, and gives the result of the operation
+ * in JSON.
+ */
+    saved(): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_saved(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Seals a row of the app's own for the store, bound to its name.
+ */
+    seal(name: string, text: string): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_seal(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+        FfiConverterString.lower(text, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Seals as many of `lines`, from the first on, as one part of a backup
+ * holds: a JSON list of `MessageLine` with its `conversation` and its
+ * `place` in it. Returns how many it took, 4 bytes with the high one
+ * first, then the key of the part, 32 bytes, and then what to upload.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for a line that no backup
+ * holds (messaging section 11.1) and for an empty list, and
+ * [`OverLimit`](ErrorCode::OverLimit) if the first line alone is too long.
+ */
+    sealLines(lines: string): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_seal_lines(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(lines, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Opens what [`seal`](Self::seal) made under this name.
+ *
+ * # Errors
+ *
+ * [`StateCorrupt`](ErrorCode::StateCorrupt).
+ */
+    unseal(name: string, sealed: Uint8Array): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_unseal(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(name, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(sealed, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The payload of the index of a backup, for
+ * [`Session::seal_backup`](crate::Session::seal_backup): JSON with the
+ * `account`, `written_at`, `conversations` and `parts`. A conversation is
+ * its `id`, either the account it is `with` or a `group` with a `name` and
+ * the `others`, and the group that it `replaces` if the device shows both
+ * as one. A group can have a `founder` and a `thread`. A part is a
+ * `content_id`, a `key` and a `size`.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput),
+ * [`Malformed`](ErrorCode::Malformed) for a conversation named twice and
+ * a name that no group can have, and [`OverLimit`](ErrorCode::OverLimit)
+ * for more than one index holds.
+ */
+    writeIndex(index: string): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_messenger_write_index(
+                uniffiTypeMessengerObjectFactory.clonePointer(this),
+        FfiConverterString.lower(index, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeMessengerObjectFactory.pointer(this);
+            uniffiTypeMessengerObjectFactory.freePointer(pointer);
+            uniffiTypeMessengerObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is Messenger {
+        return uniffiTypeMessengerObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeMessengerObjectFactory: UniffiObjectFactory<MessengerLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeMessengerObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): MessengerLike {
+        const instance = Object.create(Messenger.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "Messenger";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: MessengerLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: MessengerLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_messenger(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_messenger(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is MessengerLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "Messenger";
+    },
+}})();
+const FfiConverterTypeMessenger = new FfiConverterObject(uniffiTypeMessengerObjectFactory);
+
+export type NewDeviceLike = NewDevice;
+
+
+/**
+ * A device that wants in, with the keys it made for this.
+ *
+ * It has no stored form: a device that gives up drops it.
+ */
+export class NewDevice extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "NewDevice";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeNewDeviceObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * A new device that scanned the code of one that is signed in.
+ *
+ * # Errors
+ *
+ * Those of [`show`](Self::show) and [`read_approval_code`], and
+ * [`WrongStructureType`](ErrorCode::WrongStructureType) if another new
+ * device shows the code.
+ */
+    static scan(code: string, hubRootKey: Uint8Array): NewDeviceLike /*throws*/ {
+    return FfiConverterTypeNewDevice.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_newdevice_scan(
+        FfiConverterString.lower(code, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(hubRootKey, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * A new device that shows the code itself, for the hub whose root key is
+ * `hub_root_key`.
+ *
+ * # Errors
+ *
+ * Those of the hub root key as for [`Session::generate`], and
+ * [`Randomness`](ErrorCode::Randomness).
+ */
+    static show(hubRootKey: Uint8Array): NewDeviceLike /*throws*/ {
+    return FfiConverterTypeNewDevice.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_newdevice_show(
+        FfiConverterUint8Array.lower(hubRootKey, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * The name of the box, 64 lowercase hex digits.
+ */
+    boxName(): string {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_newdevice_box_name(
+                uniffiTypeNewDeviceObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The text of the code, for a device that shows it. Whoever reads it can
+ * take part in the approval, so it goes nowhere but on the screen.
+ */
+    code(): string {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_newdevice_code(
+                uniffiTypeNewDeviceObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The six digits that the person types on the other device. For a device
+ * that scanned: `nonce` is the second message in the box.
+ *
+ * # Errors
+ *
+ * [`HashMismatch`](ErrorCode::HashMismatch) if somebody else put the
+ * nonce there, and [`WrongStructureType`](ErrorCode::WrongStructureType)
+ * on a device that shows the code.
+ */
+    digits(nonce: Uint8Array): string /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_newdevice_digits(
+                uniffiTypeNewDeviceObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(nonce, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The first message for the box.
+ */
+    offer(): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_newdevice_offer(
+                uniffiTypeNewDeviceObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Opens the last message in the box.
+ *
+ * # Errors
+ *
+ * [`HashMismatch`](ErrorCode::HashMismatch) on a device that scanned the
+ * code and has not shown its [`digits`](Self::digits) yet,
+ * [`BadSignature`](ErrorCode::BadSignature) for an answer to another
+ * device or a changed one, the errors of a device certificate, and
+ * [`WrongSigner`](ErrorCode::WrongSigner) for a certificate of another
+ * device key.
+ */
+    openAnswer(answer: Uint8Array, systemTime: bigint): ApprovedDeviceLike /*throws*/ {
+    return FfiConverterTypeApprovedDevice.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_newdevice_open_answer(
+                uniffiTypeNewDeviceObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(answer, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeNewDeviceObjectFactory.pointer(this);
+            uniffiTypeNewDeviceObjectFactory.freePointer(pointer);
+            uniffiTypeNewDeviceObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is NewDevice {
+        return uniffiTypeNewDeviceObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeNewDeviceObjectFactory: UniffiObjectFactory<NewDeviceLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeNewDeviceObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): NewDeviceLike {
+        const instance = Object.create(NewDevice.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "NewDevice";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: NewDeviceLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: NewDeviceLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_newdevice(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_newdevice(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is NewDeviceLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "NewDevice";
+    },
+}})();
+const FfiConverterTypeNewDevice = new FfiConverterObject(uniffiTypeNewDeviceObjectFactory);
+
+export type ObjectCheckLike = ObjectCheck;
+
+
+/**
+ * Checks downloaded bytes against the content id and size a verified
+ * manifest names, piece by piece (storage section 8.6).
+ *
+ * Feed the bytes in order with [`update`](Self::update), then call
+ * [`finish`](Self::finish). Nothing of the bytes may be shown, stored as
+ * final or passed on before `finish` succeeds. `update` fails as soon as
+ * more bytes arrive than declared, so a download can stop there.
+ */
+export class ObjectCheck extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "ObjectCheck";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+/**
+ * A check for the object `content_id` (33 bytes) of exactly `size`
+ * bytes.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for a content id that is
+ * not 33 bytes of a known hash algorithm.
+ */
+    constructor(contentId: Uint8Array, size: bigint) /*throws*/ {
+        super();
+        const pointer =
+            uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_objectcheck_new(
+        FfiConverterUint8Array.lower(contentId, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(size, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+        this[pointerLiteralSymbol] = pointer;
+        this[destructorGuardSymbol] = uniffiTypeObjectCheckObjectFactory.bless(pointer);
+    }
+
+    
+
+    
+/**
+ * Checks the size and the hash of everything fed. Call it once.
+ *
+ * # Errors
+ *
+ * [`SizeMismatch`](ErrorCode::SizeMismatch) for another size,
+ * [`HashMismatch`](ErrorCode::HashMismatch) for another hash, and
+ * [`InvalidInput`](ErrorCode::InvalidInput) on a second call.
+ */
+    finish(): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_objectcheck_finish(
+                uniffiTypeObjectCheckObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+/**
+ * Bytes accepted so far.
+ */
+    received(): bigint {
+    return FfiConverterUInt64.lift(uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_objectcheck_received(
+                uniffiTypeObjectCheckObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * Adds the next piece.
+ *
+ * # Errors
+ *
+ * [`SizeMismatch`](ErrorCode::SizeMismatch) once more bytes arrived
+ * than declared, and every call after it.
+ * [`InvalidInput`](ErrorCode::InvalidInput) after
+ * [`finish`](Self::finish).
+ */
+    update(data: Uint8Array): void /*throws*/ {uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => { nativeModule().uniffi_ws_ffi_fn_method_objectcheck_update(
+                uniffiTypeObjectCheckObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(data, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeObjectCheckObjectFactory.pointer(this);
+            uniffiTypeObjectCheckObjectFactory.freePointer(pointer);
+            uniffiTypeObjectCheckObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is ObjectCheck {
+        return uniffiTypeObjectCheckObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeObjectCheckObjectFactory: UniffiObjectFactory<ObjectCheckLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeObjectCheckObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): ObjectCheckLike {
+        const instance = Object.create(ObjectCheck.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "ObjectCheck";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: ObjectCheckLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: ObjectCheckLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_objectcheck(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_objectcheck(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is ObjectCheckLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "ObjectCheck";
+    },
+}})();
+const FfiConverterTypeObjectCheck = new FfiConverterObject(uniffiTypeObjectCheckObjectFactory);
+
+export type OfferedDeviceLike = OfferedDevice;
+
+
+/**
+ * On the device that is signed in: the new device that stands before the
+ * person.
+ */
+export class OfferedDevice extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "OfferedDevice";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeOfferedDeviceObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * The device that shows `code`, from the first message in its box.
+ *
+ * # Errors
+ *
+ * Those of [`read_approval_code`] and of the hub root key,
+ * [`WrongStructureType`](ErrorCode::WrongStructureType) if a device that
+ * is signed in shows the code,
+ * [`HashMismatch`](ErrorCode::HashMismatch) if another device made the
+ * offer, and [`BadSignature`](ErrorCode::BadSignature) if it was made for
+ * another hub.
+ */
+    static fromCode(code: string, offer: Uint8Array, hubRootKey: Uint8Array): OfferedDeviceLike /*throws*/ {
+    return FfiConverterTypeOfferedDevice.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_offereddevice_from_code(
+        FfiConverterString.lower(code, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(offer, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(hubRootKey, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * The last message for the box: it lets the device into `account`, whose
+ * root key is `root_key`. Only after the person was asked and said yes.
+ *
+ * # Errors
+ *
+ * [`InvalidInput`](ErrorCode::InvalidInput) for an account that is not 16
+ * bytes, and the signing errors.
+ */
+    approve(rootKey: RootKeyLike, account: Uint8Array, issuedAt: bigint): Uint8Array /*throws*/ {
+    const __rb: Uint8Array = uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_offereddevice_approve(
+                uniffiTypeOfferedDeviceObjectFactory.clonePointer(this),
+        FfiConverterTypeRootKey.lower(rootKey, nativeModule().rustbuffer_alloc),
+        FfiConverterUint8Array.lower(account, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(issuedAt, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeOfferedDeviceObjectFactory.pointer(this);
+            uniffiTypeOfferedDeviceObjectFactory.freePointer(pointer);
+            uniffiTypeOfferedDeviceObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is OfferedDevice {
+        return uniffiTypeOfferedDeviceObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeOfferedDeviceObjectFactory: UniffiObjectFactory<OfferedDeviceLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeOfferedDeviceObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): OfferedDeviceLike {
+        const instance = Object.create(OfferedDevice.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "OfferedDevice";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: OfferedDeviceLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: OfferedDeviceLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_offereddevice(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_offereddevice(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is OfferedDeviceLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "OfferedDevice";
+    },
+}})();
+const FfiConverterTypeOfferedDevice = new FfiConverterObject(uniffiTypeOfferedDeviceObjectFactory);
+
+export type UnconfirmedDeviceLike = UnconfirmedDevice;
+
+
+/**
+ * The one device that answered to a [`ShownApproval`]. It may be that of
+ * somebody who photographed the code.
+ */
+export class UnconfirmedDevice extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "UnconfirmedDevice";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeUnconfirmedDeviceObjectFactory.bless(pointer);
+}
+
+    
+
+    
+/**
+ * The device before the person, for the six digits that they read on it.
+ *
+ * # Errors
+ *
+ * [`HashMismatch`](ErrorCode::HashMismatch) for other digits: the person
+ * mistyped, or another device answered.
+ */
+    confirm(digits: string): OfferedDeviceLike /*throws*/ {
+    return FfiConverterTypeOfferedDevice.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_unconfirmeddevice_confirm(
+                uniffiTypeUnconfirmedDeviceObjectFactory.clonePointer(this),
+        FfiConverterString.lower(digits, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+/**
+ * The second message for the box. The new device shows its six digits
+ * once it has this.
+ */
+    nonce(): Uint8Array {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_unconfirmeddevice_nonce(
+                uniffiTypeUnconfirmedDeviceObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterUint8Array.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeUnconfirmedDeviceObjectFactory.pointer(this);
+            uniffiTypeUnconfirmedDeviceObjectFactory.freePointer(pointer);
+            uniffiTypeUnconfirmedDeviceObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is UnconfirmedDevice {
+        return uniffiTypeUnconfirmedDeviceObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeUnconfirmedDeviceObjectFactory: UniffiObjectFactory<UnconfirmedDeviceLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeUnconfirmedDeviceObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): UnconfirmedDeviceLike {
+        const instance = Object.create(UnconfirmedDevice.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "UnconfirmedDevice";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: UnconfirmedDeviceLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: UnconfirmedDeviceLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_unconfirmeddevice(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_unconfirmeddevice(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is UnconfirmedDeviceLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "UnconfirmedDevice";
+    },
+}})();
+const FfiConverterTypeUnconfirmedDevice = new FfiConverterObject(uniffiTypeUnconfirmedDeviceObjectFactory);
+
+export type ShownApprovalLike = ShownApproval;
+
+
+/**
+ * A device that is signed in and shows the code itself, for a computer
+ * without a camera.
+ */
+export class ShownApproval extends UniffiAbstractObject {
+
+    readonly [uniffiTypeNameSymbol] = "ShownApproval";
+    readonly [destructorGuardSymbol]: UniffiGcObject;
+    readonly [pointerLiteralSymbol]: UniffiHandle;
+    // No primary constructor declared for this class.
+private constructor(pointer: UniffiHandle) {
+    super();
+    this[pointerLiteralSymbol] = pointer;
+    this[destructorGuardSymbol] = uniffiTypeShownApprovalObjectFactory.bless(pointer);
+}
+
+    
+/**
+ * Makes a code that counts for ten minutes from `system_time`, this
+ * device's clock.
+ *
+ * # Errors
+ *
+ * Those of [`NewDevice::show`].
+ */
+    static show(hubRootKey: Uint8Array, systemTime: bigint): ShownApprovalLike /*throws*/ {
+    return FfiConverterTypeShownApproval.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_constructor_shownapproval_show(
+        FfiConverterUint8Array.lower(hubRootKey, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    
+/**
+ * The name of the box, 64 lowercase hex digits.
+ */
+    boxName(): string {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_shownapproval_box_name(
+                uniffiTypeShownApprovalObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * The text of the code. Whoever reads it can take part in the approval,
+ * so it goes nowhere but on the screen.
+ */
+    code(): string {
+    const __rb: Uint8Array = uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_shownapproval_code(
+                uniffiTypeShownApprovalObjectFactory.clonePointer(this),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    );
+    try {
+        return FfiConverterString.lift(__rb);
+    } finally {
+        nativeModule().rustbuffer_free(__rb);
+    }
+    }
+    
+/**
+ * Takes the first message in the box, once: with a second offer to choose
+ * from, whoever photographed the code could look for one with the digits
+ * of the first.
+ *
+ * # Errors
+ *
+ * [`Expired`](ErrorCode::Expired) once ten minutes passed, if the clock
+ * went back, or for a second call, also after one that failed; and
+ * [`BadSignature`](ErrorCode::BadSignature) or
+ * [`Malformed`](ErrorCode::Malformed) for something else than an offer
+ * with this code. Each needs a new code.
+ */
+    takeOffer(offer: Uint8Array, systemTime: bigint): UnconfirmedDeviceLike /*throws*/ {
+    return FfiConverterTypeUnconfirmedDevice.lift(uniffiCaller.rustCallWithError(
+            /*liftError:*/ FfiConverterTypeClientError__as_error.lift.bind(FfiConverterTypeClientError__as_error),
+            /*caller:*/ (callStatus) => {
+                return nativeModule().uniffi_ws_ffi_fn_method_shownapproval_take_offer(
+                uniffiTypeShownApprovalObjectFactory.clonePointer(this),
+        FfiConverterUint8Array.lower(offer, nativeModule().rustbuffer_alloc),
+        FfiConverterUInt64.lower(systemTime, nativeModule().rustbuffer_alloc),
+                callStatus);
+            },
+            /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+    ));
+    }
+    
+
+    uniffiDestroy(): void {
+        const ptr = (this as any)[destructorGuardSymbol];
+        if (ptr !== undefined) {
+            const pointer = uniffiTypeShownApprovalObjectFactory.pointer(this);
+            uniffiTypeShownApprovalObjectFactory.freePointer(pointer);
+            uniffiTypeShownApprovalObjectFactory.unbless(ptr);
+            delete (this as any)[destructorGuardSymbol];
+        }
+    }
+
+    static instanceOf(obj_: any): obj_ is ShownApproval {
+        return uniffiTypeShownApprovalObjectFactory.isConcreteType(obj_);
+    }
+
+    
+}
+
+const uniffiTypeShownApprovalObjectFactory: UniffiObjectFactory<ShownApprovalLike> = (() => {
+    
+    /// <reference lib="es2021" />
+    const registry = uniffiFinalizationRegistry<UniffiHandle>((heldValue: UniffiHandle) => {
+        uniffiTypeShownApprovalObjectFactory.freePointer(heldValue);
+    });
+    
+    return {
+    create(pointer: UniffiHandle): ShownApprovalLike {
+        const instance = Object.create(ShownApproval.prototype);
+        instance[pointerLiteralSymbol] = pointer;
+        instance[destructorGuardSymbol] = this.bless(pointer);
+        instance[uniffiTypeNameSymbol] = "ShownApproval";
+        return instance;
+    },
+
+    
+    bless(p: UniffiHandle): UniffiGcObject {
+        const ptr = {
+            p, // make sure this object doesn't get optimized away.
+            markDestroyed: () => undefined,
+        };
+        if (registry) {
+            registry.register(ptr, p, ptr);
+        }
+        return ptr;
+    },
+
+    unbless(ptr_: UniffiGcObject) {
+        if (registry) {
+            registry.unregister(ptr_);
+        }
+    },
+
+    pointer(obj_: ShownApprovalLike): UniffiHandle {
+        if ((obj_ as any)[destructorGuardSymbol] === undefined) {
+            throw new UniffiInternalError.UnexpectedNullPointer();
+        }
+        return (obj_ as any)[pointerLiteralSymbol];
+    },
+
+    clonePointer(obj_: ShownApprovalLike): UniffiHandle {
+        const pointer = this.pointer(obj_);
+        return uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_clone_shownapproval(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    freePointer(pointer: UniffiHandle): void {
+        uniffiCaller.rustCall(
+            /*caller:*/ (callStatus) => nativeModule().uniffi_ws_ffi_fn_free_shownapproval(pointer, callStatus),
+            /*liftString:*/ FfiConverterString.lift
+        );
+    },
+
+    isConcreteType(obj_: any): obj_ is ShownApprovalLike {
+        return obj_[destructorGuardSymbol] && obj_[uniffiTypeNameSymbol] === "ShownApproval";
+    },
+}})();
+const FfiConverterTypeShownApproval = new FfiConverterObject(uniffiTypeShownApprovalObjectFactory);
+
 // FfiConverter for number | undefined
 const FfiConverterOptionalUInt32 = new FfiConverterOptional(FfiConverterUInt32);
 
@@ -8960,14 +10016,11 @@ const FfiConverterOptionalTypeStoryWords = new FfiConverterOptional(FfiConverter
 // FfiConverter for Array<PostBlock>
 const FfiConverterSequenceTypePostBlock = new FfiConverterArray(FfiConverterTypePostBlock);
 
-// FfiConverter for Array<string> | undefined
-const FfiConverterOptionalSequenceString = new FfiConverterOptional(FfiConverterSequenceString);
+// FfiConverter for Array<Uint8Array>
+const FfiConverterSequenceBytes = new FfiConverterArray(FfiConverterUint8Array);
 
 // FfiConverter for Array<OpenerInfo>
 const FfiConverterSequenceTypeOpenerInfo = new FfiConverterArray(FfiConverterTypeOpenerInfo);
-
-// FfiConverter for Array<Uint8Array>
-const FfiConverterSequenceBytes = new FfiConverterArray(FfiConverterUint8Array);
 
 // FfiConverter for Array<bigint>
 const FfiConverterSequenceUInt64 = new FfiConverterArray(FfiConverterUInt64);
@@ -8977,6 +10030,9 @@ const FfiConverterSequenceTypeDerivedObject = new FfiConverterArray(FfiConverter
 
 // FfiConverter for Array<ImageVersion>
 const FfiConverterSequenceTypeImageVersion = new FfiConverterArray(FfiConverterTypeImageVersion);
+
+// FfiConverter for Array<string> | undefined
+const FfiConverterOptionalSequenceString = new FfiConverterOptional(FfiConverterSequenceString);
 
 // FfiConverter for DraftFault | undefined
 const FfiConverterOptionalTypeDraftFault = new FfiConverterOptional(FfiConverterTypeDraftFault);
@@ -9012,6 +10068,9 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_func_content_id_text() !== 21321) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_content_id_text");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_func_draw_code() !== 4312) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_draw_code");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_func_hub_audience() !== 60039) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_hub_audience");
     }
@@ -9024,6 +10083,12 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_func_post_id_text() !== 27817) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_post_id_text");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_func_read_approval_code() !== 52789) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_read_approval_code");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_func_read_code() !== 31420) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_read_code");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_func_read_terms() !== 42590) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_read_terms");
     }
@@ -9032,6 +10097,18 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_func_story_words_fault() !== 45256) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_story_words_fault");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_approveddevice_account() !== 39472) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_approveddevice_account");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_approveddevice_certificate() !== 39940) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_approveddevice_certificate");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_approveddevice_root_key() !== 33304) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_approveddevice_root_key");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_approveddevice_session() !== 3389) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_approveddevice_session");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_exportrequest_generate() !== 35434) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_exportrequest_generate");
@@ -9156,6 +10233,27 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_messenger_write_index() !== 4563) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_messenger_write_index");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_constructor_newdevice_scan() !== 24201) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_newdevice_scan");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_constructor_newdevice_show() !== 25443) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_newdevice_show");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_newdevice_box_name() !== 3919) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_newdevice_box_name");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_newdevice_code() !== 59273) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_newdevice_code");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_newdevice_digits() !== 3094) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_newdevice_digits");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_newdevice_offer() !== 3903) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_newdevice_offer");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_newdevice_open_answer() !== 17788) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_newdevice_open_answer");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_objectcheck_new() !== 1239) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_objectcheck_new");
     }
@@ -9167,6 +10265,12 @@ function uniffiEnsureInitialized() {
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_objectcheck_update() !== 38570) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_objectcheck_update");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_constructor_offereddevice_from_code() !== 48062) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_offereddevice_from_code");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_offereddevice_approve() !== 6988) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_offereddevice_approve");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_method_openedaccount_account() !== 31116) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_openedaccount_account");
@@ -9339,6 +10443,24 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_method_session_sign_video_story_manifest() !== 41600) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_session_sign_video_story_manifest");
     }
+    if (nativeModule().uniffi_ws_ffi_checksum_constructor_shownapproval_show() !== 54927) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_shownapproval_show");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_shownapproval_box_name() !== 17927) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_shownapproval_box_name");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_shownapproval_code() !== 32585) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_shownapproval_code");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_shownapproval_take_offer() !== 21797) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_shownapproval_take_offer");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_unconfirmeddevice_confirm() !== 19272) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_unconfirmeddevice_confirm");
+    }
+    if (nativeModule().uniffi_ws_ffi_checksum_method_unconfirmeddevice_nonce() !== 19374) {
+        throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_method_unconfirmeddevice_nonce");
+    }
     if (nativeModule().uniffi_ws_ffi_checksum_constructor_viewerstate_new() !== 18165) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_constructor_viewerstate_new");
     }
@@ -9450,6 +10572,7 @@ function uniffiEnsureInitialized() {
 export default Object.freeze({
   initialize: uniffiEnsureInitialized,
   converters: {
+    FfiConverterTypeApprovedDevice,
     FfiConverterTypeBlockKind,
     FfiConverterTypeCleanFile,
     FfiConverterTypeCleanVideo,
@@ -9468,7 +10591,9 @@ export default Object.freeze({
     FfiConverterTypeHeldBackupKey,
     FfiConverterTypeImageVersion,
     FfiConverterTypeMessenger,
+    FfiConverterTypeNewDevice,
     FfiConverterTypeObjectCheck,
+    FfiConverterTypeOfferedDevice,
     FfiConverterTypeOpenedAccount,
     FfiConverterTypeOpener,
     FfiConverterTypeOpenerEntry,
@@ -9479,8 +10604,10 @@ export default Object.freeze({
     FfiConverterTypePostBlock,
     FfiConverterTypePostDraft,
     FfiConverterTypeRootKey,
+    FfiConverterTypeScannedCode,
     FfiConverterTypeSealedToOpener,
     FfiConverterTypeSession,
+    FfiConverterTypeShownApproval,
     FfiConverterTypeSignedComment,
     FfiConverterTypeSignedManifest,
     FfiConverterTypeSignedOpenerList,
@@ -9491,6 +10618,7 @@ export default Object.freeze({
     FfiConverterTypeStoryImage,
     FfiConverterTypeStoryWords,
     FfiConverterTypeTermsPart,
+    FfiConverterTypeUnconfirmedDevice,
     FfiConverterTypeVerifiedComment,
     FfiConverterTypeVerifiedFigures,
     FfiConverterTypeVerifiedPost,

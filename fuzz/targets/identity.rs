@@ -1,8 +1,8 @@
 //! What people and their devices sign about an account, before the hub or
 //! another device trusts it. A payload comes after its structure code. The
 //! parser runs behind the signature, so each payload is signed first. The
-//! codes below 5 are bytes that carry no envelope, and what a hub answers to
-//! a sign-in.
+//! codes below 6 are bytes that carry no envelope, and what a hub answers to
+//! a sign-in, and the text of an approval code.
 
 #![no_main]
 
@@ -18,7 +18,7 @@ use ws_fuzz::protocol::directory::{
 use ws_fuzz::protocol::{EnvelopeSpec, account, identity_key, now, other_account};
 use ws_protocol::directory::{HubKeyring, RootKeyChain, SignInAnswer, open_account};
 use ws_protocol::identity::{
-    Audience, CanonicalQuery, HttpRequest, KeyShare, Opener, OpenerShare,
+    ApprovalCode, Audience, CanonicalQuery, HttpRequest, KeyShare, Opener, OpenerShare,
     ROOT_KEY_ACCEPTANCE_CONTEXT, RequestSignature, RootKeyReplacement, SignedAccountDeletion,
     SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate, SignedOpenerRequest,
     SignedOpeners, SignedReceivingKey, SignedRootKeyChange, SignedRootKeyReplacement,
@@ -136,6 +136,13 @@ fuzz_target!(|data: &[u8]| {
                 changes: &[],
             };
             assert!(open_account(&OPENER, &answer, &hub.keyring, now).is_err());
+        }
+        5 => {
+            if let Some(code) = std::str::from_utf8(payload).ok()
+                && let Ok(read) = ApprovalCode::from_text(code)
+            {
+                assert!(*read.to_text() == code);
+            }
         }
         16 => check(StructureType::DeviceCertificate, &ROOT, payload, |bytes| {
             let verified =

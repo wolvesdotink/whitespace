@@ -6,10 +6,11 @@
 | --- | --- |
 | `backup` | The key, the index and the parts of a message backup, and the messages in it, by `ws-protocol` |
 | `directory` | Hub key certificates, key standings, root key statements, provider entries, stored revocations and sealed exports, by `ws-protocol` |
-| `identity` | Device and MLS key certificates, revocations, sign-outs, deletions, receiving keys, root key changes, key shares, openers and the requests for them, the sign-in with an opener at a dishonest hub, signed requests and query strings, by `ws-protocol` |
+| `identity` | Device and MLS key certificates, revocations, sign-outs, deletions, receiving keys, root key changes, key shares, openers and the requests for them, approval codes, the sign-in with an opener at a dishonest hub, signed requests and query strings, by `ws-protocol` |
 | `image` | Photos, by `ws-imaging` |
 | `mls` | Key packages, the start of a group, commits, leaves and messages, as the hub reads them with `ws-mls` |
 | `post` | Posts, stories and comments, by `ws-protocol` |
+| `qr` | Pictures of a camera with a QR code, by `ws-qr` |
 | `storage` | Manifests and upload grants, by `ws-protocol` |
 | `video` | MP4 and QuickTime files, by `ws-video` |
 

@@ -44,6 +44,7 @@ const CRYPTO_PATHS = [
   "crates/ws-protocol/",
   "crates/ws-mls/",
   "crates/ws-ffi/",
+  "crates/ws-qr/",
   "crates/ws-video/",
   "packages/crypto/scripts/",
   "packages/crypto/src/generated/",

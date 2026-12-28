@@ -317,9 +317,8 @@ impl Hub {
             "language" => one("en"),
             "media_type" => one("1"),
             "after" | "number" => one("0"),
-            "device_key_id" | "draft" | "key_id" | "manifest_id" | "message_id" | "provider_id" => {
-                one(NONE)
-            }
+            "device_key_id" | "draft" | "key_id" | "manifest_id" | "message_id" | "name"
+            | "provider_id" => one(NONE),
             _ => panic!("the read {path} takes the unknown {parameter}"),
         }
     }
