@@ -1209,7 +1209,7 @@ async fn get_post(
 /// A post in a project, for its members.
 ///
 /// The same answer as `GET /posts/{post_id}`, also while the project is not public,
-/// for a member of it and for an owner or admin of an organisation that is one.
+/// for a member of it and for whoever acts there for an organisation that is one.
 /// Everybody else gets what everyone does.
 #[utoipa::path(
     get,
@@ -1885,8 +1885,8 @@ async fn list_posts(
 /// The posts of a project, for its members.
 ///
 /// What is in the project, newest first as in `GET /posts/by-account/{account}`,
-/// also while the project is not public. The caller is a member of it, or an
-/// owner or admin of an organisation that is one. Everybody else reads what
+/// also while the project is not public. The caller is a member of it, or acts
+/// there for an organisation that is one. Everybody else reads what
 /// everyone does: of a project that is not public, and of an id that is none,
 /// an empty page.
 #[utoipa::path(
@@ -2027,7 +2027,8 @@ async fn list_own_posts(
 ///
 /// With `organisation` an owner or an admin of it says so for a post in its
 /// voice, which another organisation never takes and a project does that the
-/// organisation is a member of.
+/// organisation is a member of. An editor of it moves such a post into and out
+/// of the projects for which it named them, and changes nothing else.
 #[utoipa::path(
     put,
     path = "/{post_id}/pages",
@@ -2060,7 +2061,7 @@ async fn list_own_posts(
                            organisation or a project with this id, the project is archived, or \
                            this hub has no pages that take posts. `organisation_not_found`: the \
                            caller is no owner or admin of an organisation with this id that has \
-                           a voice key.",
+                           a voice key, nor an editor whom it named for each project of the move.",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -2180,7 +2181,8 @@ async fn put_post_topic(
 
 /// Take a post off a page.
 ///
-/// An owner or an admin of an organisation or a project takes a post off it.
+/// An owner or an admin of an organisation or a project takes a post off it,
+/// and so does whoever acts for an organisation that is one in the project.
 /// It stays where else it shows, and one that shows nowhere else is read by
 /// its author alone from then on. A post taken off a project that is not
 /// public shows nowhere, until its author says so. Idempotent: 204 also when
@@ -2192,7 +2194,7 @@ async fn put_post_topic(
     params(
         ("post_id" = String, Path, description = "The post id, 66 lowercase hex digits."),
         ("page" = String, Path, description = "The id of the organisation or the project, 32 lowercase hex digits."),
-        ("organisation" = Option<String>, Query, description = "The id of an organisation that owns the project or is an admin of it, 32 lowercase hex digits. The caller is an owner or admin of the organisation, else 404 `organisation_not_found`."),
+        ("organisation" = Option<String>, Query, description = "The id of an organisation that owns the project or is an admin of it, 32 lowercase hex digits. The caller is an owner or admin of the organisation, or a member it named for the project, else 404 `organisation_not_found`."),
     ),
     security(("whitespace_signature" = [])),
     responses(
@@ -2215,7 +2217,8 @@ async fn put_post_topic(
             description = "`page_not_found`: the caller is neither owner nor admin of an \
                            organisation or a project with this id, or this hub has no pages \
                            that take posts. `organisation_not_found`: the caller is no owner or \
-                           admin of an organisation with this id.",
+                           admin of an organisation with this id, and it did not name them for \
+                           the project.",
             body = Problem,
             content_type = "application/problem+json",
         ),

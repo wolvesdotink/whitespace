@@ -321,7 +321,7 @@ use ws_core::{
     DraftStanding, FollowGraph, ForPartnership, GoesLive, HeldManifest, HeldPost, HubDirectory,
     ImageHints, KeyDirectory, ManifestReceipt, ManifestRecords, ManifestReleased, ManifestUse,
     PageKind, PageStanding, Pages, PostStanding, ShowsImage, SignedRequest, Standing,
-    acting_account, may_act, publish as publish_event,
+    acting_account, acts_in, may_act, publish as publish_event,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::post::{Publication, Receipts, SignedPost, SignedPublication};
@@ -736,9 +736,7 @@ pub(crate) async fn publish(
         if voice.is_none() {
             places::lock_standing(state, &mut tx, &person).await?;
         } else if wanted.organisation.is_some()
-            // In projects the owners and admins of an organisation act for it.
-            || wanted.project.is_some()
-                && !may_act(state, &mut tx, &person, &account, ActingRole::Admin, &[]).await?
+            || !acts_there(state, &mut tx, &person, &account, wanted).await?
         {
             return Err(places::page_not_found());
         }
@@ -747,6 +745,10 @@ pub(crate) async fn publish(
         let shows = wanted.unwrap_or(Places::TIMELINE);
         let draft = media_key.map(|_| &post_id);
         places::lock_new(state, &mut tx, &account, shows, None, draft).await?;
+        // Again under the project's lock, for whom the organisation named.
+        if !acts_there(state, &mut tx, &caller.account(), &account, shows).await? {
+            return Err(places::page_not_found());
+        }
     }
     // Read after the pages, since who leaves a project locks it before the
     // collaboration.
@@ -1063,6 +1065,21 @@ async fn room_for_highlight(conn: &mut PgConnection, account: &AccountId) -> Res
         ));
     }
     Ok(())
+}
+
+/// Whether `person` acts for `account`, whose new post it is, in the project that
+/// `wanted` names, if any.
+async fn acts_there(
+    state: &AppState,
+    conn: &mut PgConnection,
+    person: &AccountId,
+    account: &AccountId,
+    wanted: Places,
+) -> Result<bool, Failure> {
+    match wanted.project {
+        None => Ok(true),
+        Some(project) => Ok(acts_in(state, conn, person, account, project.as_bytes()).await?),
+    }
 }
 
 /// The organisation in whose voice `post` speaks, or `None` for a post that

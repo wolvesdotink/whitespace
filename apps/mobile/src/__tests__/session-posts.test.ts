@@ -826,6 +826,7 @@ describe("a post by an organisation", () => {
     const refused = (code: string) => ({ ok: false, problem: { kind: "project", code } });
     const empty = { items: [], nextCursor: null };
     const page = { projects: [], invitations: [], next_cursor: null };
+    const members = { members: [], next_cursor: null };
     for (const [route, act, status, body, value] of [
       ["GET /projects", () => projects.list(null), 200, page, empty],
       ["GET /projects/invitations", () => projects.readReceivedInvitations(null), 200, page, empty],
@@ -844,6 +845,37 @@ describe("a post by an organisation", () => {
         null,
       ],
       ["POST /projects/{account}/leave", () => projects.leave(B), 204, null, null],
+      ["GET /projects/{account}/members", () => projects.readMembers(B, null), 200, members, empty],
+      [
+        "GET /projects/{account}/invitations",
+        () => projects.readSentInvitations(B, null),
+        200,
+        page,
+        empty,
+      ],
+      [
+        "POST /projects/{account}/invitations",
+        () => projects.invite(B, C, "admin"),
+        201,
+        { id: C },
+        null,
+      ],
+      [
+        `DELETE /projects/{account}/members/${C}`,
+        () => projects.removeMember(B, C),
+        204,
+        null,
+        null,
+      ],
+      ["GET /projects/{account}/named", () => projects.readNamed(B), 200, { people: [C] }, [C]],
+      [`PUT /projects/{account}/named/${C}`, () => projects.setNamed(B, C, true), 204, null, null],
+      [
+        `DELETE /projects/{account}/named/${C}`,
+        () => projects.setNamed(B, C, false),
+        204,
+        null,
+        null,
+      ],
     ] as const) {
       hub.queue(
         route,

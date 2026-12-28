@@ -29,3 +29,12 @@ export function offers(own: ProjectEntry, member: Role, self: boolean): Offers<R
   const given = own.role === "owner" ? ROLES : invites(own);
   return { roles: given.filter((role) => role !== member), remove: true };
 }
+
+/**
+ * The same for whoever acts for an organisation: what an admin does, and
+ * nothing to the organisation's own membership.
+ */
+export const actingOffers = (own: ProjectEntry, member: Role, self: boolean): Offers<Role> =>
+  self
+    ? { roles: [], remove: false }
+    : offers(own.role === "owner" ? { ...own, role: "admin" } : own, member, false);

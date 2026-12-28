@@ -6,11 +6,11 @@ use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{Page, Position, one_more};
 use ws_protocol::AccountId;
 
-use crate::acting::Acting;
+use crate::acting::{Acting, Actor};
 use crate::error::{Code, Failure};
 use crate::store::{
     Member, MemberRow, ORGANISATION, ROLE_ADMIN, ROLE_OWNER, below_admin, delete_without_members,
-    id, lock_for_member, lock_to_change, membership, not_a_member, read, tell,
+    id, lock_for_member, membership, not_a_member, read, tell,
 };
 
 /// The cursor prefix of a project's members.
@@ -25,8 +25,8 @@ pub(crate) async fn list(
     after: Option<Position>,
     limit: usize,
 ) -> Result<Page<Member>, Failure> {
-    let (mut tx, ref caller) = acting.begin_read().await?;
-    let found = read(&mut tx, caller, project).await?;
+    let (mut tx, actor) = acting.begin_read_in(project).await?;
+    let found = read(&mut tx, &actor.account, project).await?;
     let found = found.ok_or_else(not_a_member)?;
     let rows: Vec<MemberRow> = sqlx::query_as(
         "SELECT member, member_kind, role, joined_at FROM projects.members
@@ -60,6 +60,18 @@ fn owner_stays() -> Failure {
     )
 }
 
+/// Refuses whoever an organisation named what they would do to its own
+/// membership: its owners and admins decide about that.
+fn refuse_named(actor: &Actor, target: &AccountId) -> Result<(), Failure> {
+    if actor.named && actor.account == *target {
+        return Err(Failure::refuse(
+            Code::Forbidden,
+            "The owners and admins of an organisation decide about its own membership.",
+        ));
+    }
+    Ok(())
+}
+
 /// Sets the role of `target` and returns the membership.
 ///
 /// The owner or an admin makes a member who is not the owner contributor or
@@ -75,10 +87,13 @@ pub(crate) async fn set_role(
     role: i16,
 ) -> Result<Member, Failure> {
     let refuse = |code, detail| Err(Failure::refuse(code, detail));
-    let (mut tx, ref caller, _) = acting.begin_write_on(target).await?;
-    let (_, caller_role) = lock_to_change(&mut tx, project, caller)
+    let (mut tx, actor, _) = acting.begin_write_on_in(project, target).await?;
+    let caller = &actor.account;
+    let (_, caller_role) = acting
+        .lock(&mut tx, project, &actor)
         .await?
         .ok_or_else(not_a_member)?;
+    refuse_named(&actor, target)?;
     // Before the target is read, so that a contributor gets the same answer
     // for a member and for an account that is none.
     if caller != target && caller_role < ROLE_ADMIN {
@@ -154,10 +169,12 @@ pub(crate) async fn remove(
     project: &[u8; 16],
     target: &AccountId,
 ) -> Result<(), Failure> {
-    let (mut tx, ref caller) = acting.begin_write().await?;
-    let Some((_, caller_role)) = lock_to_change(&mut tx, project, caller).await? else {
+    let (mut tx, actor) = acting.begin_write_in(project).await?;
+    let caller = &actor.account;
+    let Some((_, caller_role)) = acting.lock(&mut tx, project, &actor).await? else {
         return Ok(());
     };
+    refuse_named(&actor, target)?;
     if caller_role < ROLE_ADMIN {
         return Err(below_admin());
     }

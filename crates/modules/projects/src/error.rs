@@ -66,8 +66,12 @@ pub enum Code {
     /// `project_public`: the project is public already, and stays so.
     ProjectPublic,
     /// `page_not_public`: the page of the organisation is not public, so it
-    /// neither owns nor joins a project.
+    /// neither owns nor joins a project, and invites nobody.
     PageNotPublic,
+    /// `not_a_member`: the person is no member of the organisation.
+    NotAMember,
+    /// `named_limit_reached`: the organisation named 20 members for the project.
+    NamedLimitReached,
     /// `projects_closed`: no project of this hub goes public yet.
     ProjectsClosed,
 }
@@ -107,6 +111,8 @@ impl RefusalCode for Code {
             Self::WordsChanged => "words_changed",
             Self::ProjectPublic => "project_public",
             Self::PageNotPublic => "page_not_public",
+            Self::NotAMember => "not_a_member",
+            Self::NamedLimitReached => "named_limit_reached",
             Self::ProjectsClosed => "projects_closed",
         }
     }
@@ -132,11 +138,14 @@ impl RefusalCode for Code {
             | Self::PartOpen
             | Self::WordsChanged
             | Self::ProjectPublic
-            | Self::PageNotPublic => StatusCode::CONFLICT,
+            | Self::PageNotPublic
+            | Self::NamedLimitReached => StatusCode::CONFLICT,
             Self::NotFound | Self::InvitationNotFound => StatusCode::NOT_FOUND,
             Self::AccountDeleted => StatusCode::GONE,
             Self::Forbidden | Self::ProjectsClosed => StatusCode::FORBIDDEN,
-            Self::CannotInviteAccount | Self::InvalidRole => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::CannotInviteAccount | Self::InvalidRole | Self::NotAMember => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
         }
     }
 }

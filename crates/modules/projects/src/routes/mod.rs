@@ -6,6 +6,7 @@
 mod bodies;
 mod invitations;
 mod members;
+mod named;
 mod search;
 
 use axum::Json;
@@ -90,6 +91,22 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(members::list_project_members),
         ))
         .routes(limited(
+            LimitClass::AccountRead,
+            routes!(named::list_named_people),
+        ))
+        .routes(limited(
+            LimitClass::AccountRead,
+            routes!(named::list_projects_named_in),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(named::name_person),
+        ))
+        .routes(open_to_suspended(limited(
+            LimitClass::InvitationWrite,
+            routes!(named::take_name_back),
+        )))
+        .routes(limited(
             LimitClass::ProfileSearch,
             routes!(search::search_projects),
         ))
@@ -99,6 +116,10 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
 
 /// The parameter that names the organisation a request acts for.
 const ORGANISATION: &str = "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, else 404 `organisation_not_found`. Without it, the caller acts for themselves.";
+
+/// [`ORGANISATION`] for a request about one project, which also those make whom
+/// the organisation named there.
+const ORGANISATION_IN: &str = "The id of the organisation to act for, 32 lowercase hex digits. The caller is an owner or admin of it, or a member whom it named for this project, else 404 `organisation_not_found`. Without it, the caller acts for themselves.";
 
 fn kind(kind: i16) -> PageKind {
     match kind {
@@ -264,7 +285,7 @@ async fn create_project(
     tag = "projects",
     params(
         ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
-        ("organisation" = Option<String>, Query, description = ORGANISATION),
+        ("organisation" = Option<String>, Query, description = ORGANISATION_IN),
     ),
     security(("whitespace_signature" = [])),
     responses(
@@ -284,8 +305,8 @@ async fn create_project(
         ),
         (
             status = 404,
-            description = "`organisation_not_found`: the caller is no owner or admin of an \
-                           organisation with this id. `not_found`: the project does not exist, or it is \
+            description = "`organisation_not_found`: the caller does not act for \
+                           this organisation there. `not_found`: the project does not exist, or it is \
                            private and the caller is not a member.",
             body = Problem,
             content_type = "application/problem+json",
@@ -326,7 +347,7 @@ async fn get_project(
     tag = "projects",
     params(
         ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
-        ("organisation" = Option<String>, Query, description = ORGANISATION),
+        ("organisation" = Option<String>, Query, description = ORGANISATION_IN),
     ),
     request_body = ProjectWordsInput,
     security(("whitespace_signature" = [])),
@@ -335,7 +356,7 @@ async fn get_project(
         (status = 400, description = "`malformed`, `name_too_short`, `name_too_long`, `name_bad_characters`, `name_check_mark`, `description_too_long`, `description_bad_characters`, `too_many_line_breaks`, `invalid_links`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller is a contributor.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller does not act for this organisation there. `not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`words_changed`, `project_archived`.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),

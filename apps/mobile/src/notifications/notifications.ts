@@ -708,6 +708,14 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
     },
   ],
   [
+    "project_named",
+    {
+      members: new Set(["kind", "project"]),
+      sentence: "notifications.projectNamed",
+      links: [{ label: "projects.link", href: PROJECTS_PATH }],
+    },
+  ],
+  [
     "project_announced",
     {
       members: new Set(["kind", "project", "public_at"]),

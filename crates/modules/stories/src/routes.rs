@@ -277,8 +277,8 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
                            of the organisation the story names is not verified, a moderator \
                            removed its page, or none of its owners has an open account. \
                            `mention_refused`: the story cannot mention this account, which \
-                           is the story's own, no person with an open account, not in the \
-                           private project the story is for, or in a block with whoever \
+                           is the story's own, no person with an open account, not on the \
+                           list of members of the private project the story is for, or in a block with whoever \
                            publishes. The answer does not say which. \
                            `draft_not_approved`: the other side of the collaboration did \
                            not approve `draft`, the story shows something else, or the story \
@@ -541,7 +541,7 @@ async fn delete_story(
     params(
         ("story_id" = String, Path, description = "The story id, 66 lowercase hex digits."),
         ("project" = String, Path, description = "The project, 32 lowercase hex digits."),
-        ("organisation" = Option<String>, Query, description = "The id of an organisation that owns the project or is an admin of it, 32 lowercase hex digits. The caller is an owner or admin of the organisation."),
+        ("organisation" = Option<String>, Query, description = "The id of an organisation that owns the project or is an admin of it, 32 lowercase hex digits. The caller is an owner or admin of the organisation, or a member it named for the project."),
     ),
     security(("whitespace_signature" = [])),
     responses(
@@ -549,7 +549,7 @@ async fn delete_story(
         (status = 400, description = "`malformed`: the path does not parse, or the request has a body or another query than `organisation`. Or the signature header does not parse.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The request is not signed, or the signature was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`account_suspended`: a suspended person takes nothing off for an organisation.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`page_not_found`: the caller is neither owner nor admin of a project with this id. `organisation_not_found`: the caller is no owner or admin of an organisation with this id.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`page_not_found`: the caller is neither owner nor admin of a project with this id. `organisation_not_found`: the caller is no owner or admin of an organisation with this id, and it did not name them for the project.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted the caller's account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is larger than any body this module reads.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -899,7 +899,7 @@ async fn account_stories(
 ///
 /// As `GET /stories/by-account/{account}`, also while the project is not
 /// public, and with those sent while it was not. The caller is a member of it,
-/// or an owner or admin of an organisation that is one. Everybody else reads
+/// or acts there for an organisation that is one. Everybody else reads
 /// what everyone does. The caller's own story that was taken off the project is
 /// there too, with `taken_off`.
 #[utoipa::path(

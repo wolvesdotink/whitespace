@@ -13,6 +13,7 @@ use ws_protocol::AccountId;
 
 use crate::PlaceRecords;
 use crate::error::Failure;
+use crate::named::is_named;
 use crate::store::{ORGANISATION, ROLE_ADMIN, ROLE_OWNER, id, membership};
 
 /// The role of `person` in the project.
@@ -103,15 +104,23 @@ impl Pages for ProjectPages {
             .fetch_all(&mut *conn)
             .await?;
             for admin in admins.into_iter().map(AccountId::from_bytes) {
+                // By their role if they have one that acts, whatever was named.
                 let role = ActingRole::Admin;
+                let named = !self.0.holds_role(conn, person, &admin, role).await?
+                    && is_named(conn, page.as_bytes(), &admin, person).await?;
+                let least = if named {
+                    ActingRole::Member
+                } else {
+                    ActingRole::Admin
+                };
                 let acts = admin == *person
-                    || self.0.holds_role(conn, person, &admin, role).await?
-                        && self.0.acts_for(conn, person, &admin, role).await?;
+                    || self.0.holds_role(conn, person, &admin, least).await?
+                        && self.0.acts_for(conn, person, &admin, least).await?;
                 if !acts {
                     continue;
                 }
-                // Every change of a role locks the project exclusively, so the
-                // role is read again under this lock.
+                // Every change of a role and of a name locks the project
+                // exclusively, so both are read again under this lock.
                 let open: Option<bool> = sqlx::query_scalar(
                     "SELECT archived_at IS NULL FROM projects.projects WHERE id = $1 FOR SHARE",
                 )
@@ -119,7 +128,10 @@ impl Pages for ProjectPages {
                 .fetch_optional(&mut *conn)
                 .await?;
                 let role = role_of(conn, page.as_bytes(), &admin).await?;
-                return Ok(open == Some(true) && role.is_some_and(|role| role >= ROLE_ADMIN));
+                let still = !named || is_named(conn, page.as_bytes(), &admin, person).await?;
+                return Ok(open == Some(true)
+                    && still
+                    && role.is_some_and(|role| role >= ROLE_ADMIN));
             }
             Ok(false)
         })
@@ -133,19 +145,30 @@ impl Pages for ProjectPages {
     ) -> LookupFuture<'a, Vec<AccountId>> {
         Box::pin(async move {
             let ids: Vec<&[u8]> = ids.iter().map(id).collect();
-            let rows: Vec<([u8; 16], [u8; 16])> = sqlx::query_as(
-                "SELECT project, member FROM projects.members
-                 WHERE project = ANY($1) AND (member = $2 OR member_kind = $3)
-                 ORDER BY member = $2 DESC",
+            let rows: Vec<([u8; 16], [u8; 16], bool)> = sqlx::query_as(
+                "SELECT m.project, m.member, n.person IS NOT NULL
+                 FROM projects.members m
+                 LEFT JOIN projects.named n ON n.project = m.project
+                     AND n.organisation = m.member AND n.person = $2
+                 WHERE m.project = ANY($1) AND (m.member = $2 OR m.member_kind = $3)
+                 ORDER BY m.member = $2 DESC",
             )
             .bind(ids)
             .bind(id(person))
             .bind(ORGANISATION)
             .fetch_all(&mut *conn)
             .await?;
-            let mut acts = HashMap::from([(*person, true)]);
+            // By the least role that acts for a member: one that named the person
+            // needs them to belong to it alone.
+            let own = (*person, ActingRole::Admin);
+            let mut acts = HashMap::from([(own, true)]);
             let mut read = Vec::new();
-            for (project, member) in rows {
+            for (project, member, named) in rows {
+                let least = if named {
+                    ActingRole::Member
+                } else {
+                    ActingRole::Admin
+                };
                 let (project, member) = (
                     AccountId::from_bytes(project),
                     AccountId::from_bytes(member),
@@ -154,11 +177,11 @@ impl Pages for ProjectPages {
                 if read.contains(&project) {
                     continue;
                 }
-                if let Entry::Vacant(unasked) = acts.entry(member) {
-                    let holds = self.0.holds_role(conn, person, &member, ActingRole::Admin);
+                if let Entry::Vacant(unasked) = acts.entry((member, least)) {
+                    let holds = self.0.holds_role(conn, person, &member, least);
                     unasked.insert(holds.await?);
                 }
-                if acts.get(&member) == Some(&true) {
+                if acts.get(&(member, least)) == Some(&true) {
                     read.push(project);
                 }
             }

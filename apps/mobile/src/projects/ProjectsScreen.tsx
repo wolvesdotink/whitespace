@@ -2,6 +2,7 @@ import { useIntl } from "react-intl";
 import { MembershipsScreen } from "../members/MembershipsScreen";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
+import { NamedProjects } from "./NamedProjects";
 import { ROLE_WORDS } from "./roles";
 import { NEW_PROJECT_PATH, projectHref } from "./routes";
 
@@ -16,7 +17,10 @@ const WORDS = {
   create: "newProject.title",
 } as const;
 
-/** The projects the account is a member of, and the invitations to others. */
+/**
+ * The projects the account is a member of, the invitations to others, and
+ * those in which it acts for an organisation.
+ */
 export function ProjectsScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   return (
@@ -35,6 +39,8 @@ export function ProjectsScreen({ api }: { api: AccountApi }) {
       }
       hrefOf={projectHref}
       createHref={NEW_PROJECT_PATH}
-    />
+    >
+      <NamedProjects api={api} />
+    </MembershipsScreen>
   );
 }

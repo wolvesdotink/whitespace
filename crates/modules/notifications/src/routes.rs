@@ -237,6 +237,13 @@ pub enum About {
         /// The project's id, 32 lowercase hex digits.
         project: String,
     },
+    /// An organisation to which the caller belongs named them to act for it in a
+    /// project. The client leads the person to `GET /projects/named`, which names
+    /// both.
+    ProjectNamed {
+        /// The project's id, 32 lowercase hex digits.
+        project: String,
+    },
     /// A project of which the caller is a member is public, or goes public
     /// unless its owner calls it off, with the names and roles of all members.
     /// Once a paid part of it is live, the owner cannot.
@@ -588,6 +595,9 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::ProjectOwned(project) => About::ProjectOwned {
             project: hex(&project),
         },
+        Subject::ProjectNamed(project) => About::ProjectNamed {
+            project: hex(&project),
+        },
         Subject::ProjectAnnounced(project) => About::ProjectAnnounced {
             project: hex(&project),
             public_at: (known.public_at.iter())
@@ -743,7 +753,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `suspension_ended`, `payout_failed`, `website_unproven`, `verification_ended`,
 /// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
-/// `project_owned`, `project_announced`, `project_part_expected`, `key_shared`,
+/// `project_owned`, `project_named`, `project_announced`, `project_part_expected`, `key_shared`,
 /// `collaboration_requested`, `collaboration_accepted`, `terms_written`,
 /// `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
 /// `draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,

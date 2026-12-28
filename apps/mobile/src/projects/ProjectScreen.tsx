@@ -1,18 +1,24 @@
 import type { MessageId } from "@whitespace/i18n";
+import { useCallback, useState } from "react";
 import { type IntlShape, useIntl } from "react-intl";
 import { isolate } from "../i18n/isolate";
 import type { AskedAction } from "../members/AskedActions";
+import { managesPage } from "../members/api";
 import type { HandOver } from "../members/MemberPanel";
 import { MemberScreen, type Tools } from "../members/MemberScreen";
 import { PROJECTS_OFFERED } from "../members/offered";
 import { Section } from "../members/Section";
 import { PageFollowers, WayToPage } from "../members/WayToPage";
 import { ProjectMoney } from "../money/ProjectMoney";
+import { useLeave } from "../people/useLeave";
+import { Opening } from "../places/Opening";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
+import { PagedList } from "../state/pagedList";
 import type { Project, ProjectEntry, Role } from "./api";
-import { editsWords, invites, offers, ROLE_WORDS } from "./roles";
-import { membersPostsHref, projectPageHref, projectPostsHref } from "./routes";
+import { NamedPeople } from "./NamedPeople";
+import { actingOffers, editsWords, invites, offers, ROLE_WORDS } from "./roles";
+import { membersPostsHref, PROJECTS_PATH, projectPageHref, projectPostsHref } from "./routes";
 
 const WORDS = {
   loading: "project.loading",
@@ -28,10 +34,11 @@ const HAND_OVER: HandOver<Role> = {
   done: "project.handedOver",
 };
 
-/** Who sees the project, from when on, and that it is archived. */
+/** Who sees the project, from when on, and that it is archived, to a member or to who is `acting` for one. */
 function note(
   { archived, isPrivate, publicAt, publicIsFinal, publicWithPart, partFrom, pageRemoved }: Project,
   intl: IntlShape,
+  acting = false,
 ): string {
   const seen = pageRemoved
     ? "project.pageRemoved"
@@ -48,19 +55,114 @@ function note(
       ? ["project.archived"]
       : [seen, "project.archived"];
   const isAnnounced = seen === "project.announced" || seen === "project.announcedFinal";
-  if (isAnnounced && PROJECTS_OFFERED) ids.splice(1, 0, "project.announcedPosts");
+  if (isAnnounced && acting) ids[0] = "projects.acting.announced";
+  else if (isAnnounced && PROJECTS_OFFERED) ids.splice(1, 0, "project.announcedPosts");
   if (publicWithPart) ids.push(partFrom === null ? "project.withPart" : "project.withPartFrom");
   const day = (at: number | null) => new Date((at ?? 0) * 1000);
   const values = { date: day(publicAt), from: day(partFrom) };
   return ids.map((id) => intl.formatMessage({ id }, values)).join(" ");
 }
 
+/** One project as its members see it, or as `organisation` does, for which the account acts. */
+export function ProjectScreen({
+  api,
+  id,
+  organisation = null,
+}: {
+  api: AccountApi;
+  id: string;
+  organisation?: string | null;
+}) {
+  return organisation === null ? (
+    <OwnProjectScreen api={api} id={id} />
+  ) : (
+    <ActingProjectScreen api={api} id={id} organisation={organisation} />
+  );
+}
+
+/**
+ * The project in the name of an organisation. Whoever acts for it does here
+ * what an admin does, and its owners and admins also name who else does. The
+ * organisation leaves in the list of its projects, and hands over, publishes
+ * and archives none in the app.
+ */
+function ActingProjectScreen({
+  api,
+  id,
+  organisation,
+}: {
+  api: AccountApi;
+  id: string;
+  organisation: string;
+}) {
+  const intl = useIntl();
+  const leave = useLeave(PROJECTS_PATH);
+  const read = useCallback(() => api.organisations.read(organisation), [api, organisation]);
+  const [requests] = useState(() => api.projectsOf(organisation));
+  // Not the account's own list, in which it can be a member with another role.
+  const [entries] = useState(() => new PagedList<ProjectEntry>(requests.list));
+  return (
+    <Opening testID="project" back={leave} read={read} loading="project.loading">
+      {(page) => (
+        <MemberScreen<Role, ProjectEntry, Project>
+          api={api}
+          id={id}
+          kind="project"
+          requests={requests}
+          acting={{ account: organisation, name: page.name }}
+          entries={entries}
+          words={WORDS}
+          roles={ROLE_WORDS}
+          invites={invites}
+          offers={actingOffers}
+          note={(project, intl) => note(project, intl, true)}
+          pictured={editsWords}
+          editable={wordsShow}
+          part={({ isPrivate, archived }, change) => (
+            <>
+              {PROJECTS_OFFERED && isPrivate && (
+                <Section title={intl.formatMessage({ id: "project.posts" })}>
+                  <WayToPage
+                    href={membersPostsHref(id, organisation)}
+                    label={intl.formatMessage({ id: "membersPosts.title" })}
+                  />
+                </Section>
+              )}
+              {!isPrivate && (
+                <Section title={intl.formatMessage({ id: "organisation.publicPage" })}>
+                  <WayToPage href={projectPageHref(id)} />
+                </Section>
+              )}
+              {managesPage(page) && (
+                <NamedPeople
+                  api={api}
+                  project={id}
+                  organisation={page}
+                  archived={archived}
+                  change={change}
+                />
+              )}
+            </>
+          )}
+          actions={noActions}
+        />
+      )}
+    </Opening>
+  );
+}
+
+const noActions = () => [];
+
+/** Who will see new words, for whoever may change them. */
+const wordsShow = (page: Project) =>
+  !editsWords(page) ? null : page.isPrivate ? "project.wordsShow" : "organisation.wordsShow";
+
 /**
  * One project as its members see it. It has one owner, who may leave only
  * after handing it over or archiving it: asked to leave, the app says so
  * and leads to the members, with the button that archives beside it.
  */
-export function ProjectScreen({ api, id }: { api: AccountApi; id: string }) {
+function OwnProjectScreen({ api, id }: { api: AccountApi; id: string }) {
   const intl = useIntl();
   const { projects, announcer } = storesFor(api);
   const actions = (
@@ -152,9 +254,7 @@ export function ProjectScreen({ api, id }: { api: AccountApi; id: string }) {
       handOver={HAND_OVER}
       note={note}
       pictured={editsWords}
-      editable={(page) =>
-        !editsWords(page) ? null : page.isPrivate ? "project.wordsShow" : "organisation.wordsShow"
-      }
+      editable={wordsShow}
       part={({ isPrivate }) => (
         <>
           {PROJECTS_OFFERED && (
