@@ -292,14 +292,19 @@ function reasonOf(error: unknown): PasskeyFailure["reason"] {
   }
 }
 
-/** The secret as bytes of its own. Some password managers answer in a form of theirs, which counts as none. */
+/**
+ * The secret as bytes of its own, and the ones that came are wiped. Some
+ * password managers answer in a form of theirs, which counts as none.
+ */
 function secretOf(value: unknown): Uint8Array | null {
-  const bytes = ArrayBuffer.isView(value)
-    ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice()
+  const came = ArrayBuffer.isView(value)
+    ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     : value instanceof ArrayBuffer
       ? new Uint8Array(value)
       : null;
-  return bytes?.length === SECRET_BYTES ? bytes : null;
+  const bytes = came?.length === SECRET_BYTES ? came.slice() : null;
+  came?.fill(0);
+  return bytes;
 }
 
 const challenge = () => crypto.getRandomValues(new Uint8Array(32));

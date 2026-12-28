@@ -22,6 +22,7 @@ const secret = new Uint8Array(32).fill(3);
 
 test("a phone's passkey gives the same secret as in a browser: it is asked for the same input", async () => {
   const asked: Uint8Array[] = [];
+  const came = secret.slice();
   const phone = nativePasskeys(
     {
       create: async (host, forAccount, name, existing, input) => {
@@ -32,7 +33,7 @@ test("a phone's passkey gives the same secret as in a browser: it is asked for t
       open: async (host, ids, input) => {
         expect([host, ids]).toEqual(["app.example", [id]]);
         asked.push(input);
-        return { id, account, secret };
+        return { id, account, secret: came };
       },
       close: () => {},
     },
@@ -44,6 +45,8 @@ test("a phone's passkey gives the same secret as in a browser: it is asked for t
     secret: null,
   });
   expect(await phone.open([id])).toEqual({ ok: true, id, account, secret });
+  // Whoever gets the answer wipes it, so nothing is left in the bytes of the module.
+  expect(came).toEqual(new Uint8Array(32));
   // No passkey among none. Without this rule a browser would offer any of the host.
   expect(await phone.open([])).toEqual({ ok: false, reason: "dismissed" });
   const input = new TextEncoder().encode("whitespace/identity/v1/opener");
@@ -57,7 +60,7 @@ test("a phone says why there is no secret, and a provider's half answer counts a
     ok: false,
     reason: "dismissed",
   });
-  expect(await phone(async () => ({ id, account, secret: id }))).toEqual({
+  expect(await phone(async () => ({ id, account, secret: id.slice() }))).toEqual({
     ok: false,
     reason: "no_secret",
   });
