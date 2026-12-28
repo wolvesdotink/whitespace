@@ -8,13 +8,14 @@ use sqlx::PgPool;
 use ws_core::{Caller, KeyDirectory, OrganisationAccounts};
 use ws_crypto::SigningKey;
 use ws_protocol::AccountId;
-use ws_protocol::limits::NEW_DEVICE_SECS;
+use ws_protocol::limits::{MAX_OPENER_REQUEST_AGE_SECS, NEW_DEVICE_SECS};
 
 use super::common::*;
 use super::gated_hub;
 use crate::IdentityDirectory;
 use crate::env::Env;
 use crate::hooks::Point;
+use crate::store::opener_requests::delete_expired;
 use crate::store::organisations::delete_expired_approvals;
 use crate::store::write_due_revocations;
 
@@ -221,26 +222,21 @@ async fn a_due_revocation_counts_in_every_step_without_the_worker(pool: PgPool) 
 /// The hub accepted the request of the phone when another device blocks the
 /// phone, and the revocation is due or not when the phone's step runs.
 #[sqlx::test(migrations = false)]
-async fn a_device_paused_meanwhile_revokes_adds_and_deletes_nothing(pool: PgPool) {
+async fn a_device_paused_meanwhile_revokes_and_deletes_nothing(pool: PgPool) {
     let (hub, gates) = gated_hub(pool).await;
     let revokes = Point::RevocationVerified;
     let deletes = Point::DeletionVerified;
-    let adds = Point::OpenersAccepted;
     for (step, passed, status, code) in [
         (revokes, 0, FORBIDDEN, "device_paused"),
         (revokes, NEW_DEVICE_SECS, UNAUTHORIZED, "wrong_signer"),
         (deletes, 0, FORBIDDEN, "device_paused"),
         (deletes, NEW_DEVICE_SECS, UNAUTHORIZED, "wrong_signer"),
-        (adds, 0, FORBIDDEN, "device_paused"),
-        (adds, NEW_DEVICE_SECS, UNAUTHORIZED, "wrong_signer"),
     ] {
         let (account, phone, laptop) = phone_and_laptop(&hub).await;
         let request = if step == revokes {
             let first = key_id(&account.device);
             let envelope = revocation(&account.root, account.id, first, hub.now());
             hub.revocation_request(&account, &envelope, &phone)
-        } else if step == adds {
-            hub.openers_request(&account, &hub.openers(&account, &[7], 1), &phone)
         } else {
             let envelope = deletion(&account.root, account.id, &hub.audience, hub.now());
             hub.deletion_request(&account, &envelope, &phone)
@@ -275,11 +271,10 @@ async fn a_paused_device_reads_the_openers_and_a_new_root_key_ends_the_thiefs(po
     // The copy for the opener that was there is not the thief's to send.
     added["shares"].as_array_mut().unwrap().remove(0);
     let reply = hub
-        .send(hub.openers_request(&account, &added, &thief))
+        .send(hub.put_request(&account, &thief, "/identity/openers", &added))
         .await;
     reply.assert_status(StatusCode::NO_CONTENT);
-    let blocked = block(&hub, &account, &thief, &account.device).await;
-    blocked.assert_status(StatusCode::ACCEPTED);
+    hub.ask_for_opener(&account).await;
 
     let read = async || {
         let path = "/identity/openers";
@@ -289,6 +284,12 @@ async fn a_paused_device_reads_the_openers_and_a_new_root_key_ends_the_thiefs(po
             .assert_status(StatusCode::OK)
             .clone()
     };
+    let asking = async || read().await["requests"].as_array().map(Vec::len);
+    assert_eq!(asking().await, Some(1));
+    let blocked = block(&hub, &account, &thief, &account.device).await;
+    blocked.assert_status(StatusCode::ACCEPTED);
+    // Whoever blocked it does not see what it asks.
+    assert_eq!(asking().await, Some(0));
     let view = read().await;
     assert_eq!(view["openers"], added["openers"]);
     let senders = |view: &Value| -> Vec<Value> {
@@ -301,7 +302,7 @@ async fn a_paused_device_reads_the_openers_and_a_new_root_key_ends_the_thiefs(po
     both.sort_by_key(|sender| *sender == theirs);
     assert_eq!(both, [mine.clone(), theirs]);
     let alone = hub.openers(&account, &[7], 3);
-    let request = hub.openers_request(&account, &alone, &account.device);
+    let request = hub.put_request(&account, &account.device, "/identity/openers", &alone);
     hub.send(request)
         .await
         .assert_refused(FORBIDDEN, "device_paused");
@@ -318,6 +319,58 @@ async fn a_paused_device_reads_the_openers_and_a_new_root_key_ends_the_thiefs(po
     let request = hub.signed_post(&path, &along, &account.device, account.id);
     hub.send(request).await.assert_status(StatusCode::CREATED);
     assert_eq!(senders(&read().await), [mine]);
+}
+
+/// The same for what a device puts: its step comes after the acceptance.
+#[sqlx::test(migrations = false)]
+async fn a_device_paused_meanwhile_changes_no_opener_and_no_receiving_key(pool: PgPool) {
+    let (hub, gates) = gated_hub(pool).await;
+    let hub = hub.with_voices();
+    let (paused, ended) = (
+        (0, FORBIDDEN, "device_paused"),
+        (NEW_DEVICE_SECS, UNAUTHORIZED, "wrong_signer"),
+    );
+    let unpaused = (0, UNAUTHORIZED, "wrong_signer");
+    for (path, (passed, status, code)) in [
+        ("/identity/openers", paused),
+        ("/identity/openers", ended),
+        ("/identity/opener-request", ended),
+        ("/identity/opener-requests/", ended),
+        ("/identity/receiving-key", unpaused),
+    ] {
+        let (account, phone, laptop) = phone_and_laptop(&hub).await;
+        let body = match path {
+            "/identity/openers" => hub.openers(&account, &[7], 1),
+            "/identity/opener-request" => hub.asks(&account, &phone, &hub.key_file(&account, 8)),
+            _ => json!({"receiving_key": b64(b"nobody reads it")}),
+        };
+        let request = if path == "/identity/opener-requests/" {
+            let own = format!("{path}{}", hex(key_id(&phone).as_bytes()));
+            hub.signed_request("DELETE", &own, String::new(), &phone, account.id)
+        } else {
+            hub.put_request(&account, &phone, path, &body)
+        };
+        let passes = gates.arm(Point::RequestPassed);
+        let reply = tokio::spawn({
+            let hub = hub.clone();
+            async move { hub.send(request).await }
+        });
+        passes.reached().await;
+        let blocked = block(&hub, &account, &laptop, &phone).await;
+        blocked.assert_status(StatusCode::ACCEPTED);
+        hub.clock.advance(passed);
+        passes.release();
+        let reply = reply.await.unwrap_or_else(|err| panic!("{err}"));
+        reply.assert_refused(status, code);
+        if passed > 0 {
+            // Once refused as due it stays so, also when the clock steps back.
+            let due = hub.now();
+            hub.clock.set(due - 1);
+            let reply = hub.read_keys(&account, &phone).await;
+            reply.assert_refused(UNAUTHORIZED, "wrong_signer");
+            hub.clock.set(due);
+        }
+    }
 }
 
 #[sqlx::test(migrations = false)]
@@ -358,6 +411,40 @@ async fn a_due_revocation_counts_for_the_other_modules_before_the_worker_writes_
     .await
     .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(told, 1);
+}
+
+/// The worker deletes the opener requests whose time is over, no second before,
+/// and waits for no transaction that holds one.
+#[sqlx::test(migrations = false)]
+async fn expired_opener_requests_go_without_waiting_for_one_in_use(pool: PgPool) {
+    let hub = Hub::start(pool.clone()).await;
+    let env = Env::new(hub.clock.clone());
+    let asks = async || {
+        let account = hub.create_account().await;
+        hub.ask_for_opener(&account).await;
+        key_id(&account.device).as_bytes().to_vec()
+    };
+    let left = async || -> Vec<Vec<u8>> {
+        let left = "SELECT device FROM identity.opener_requests ORDER BY ends_at, device";
+        sqlx::query_scalar(left).fetch_all(&pool).await.unwrap()
+    };
+    let (held, _expired) = (asks().await, asks().await);
+    hub.clock.advance(MAX_OPENER_REQUEST_AGE_SECS + 299);
+    delete_expired(&pool, &env).await.unwrap();
+    assert_eq!(left().await.len(), 2);
+    let open = asks().await;
+    hub.clock.advance(1);
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM identity.opener_requests WHERE device = $1 FOR UPDATE")
+        .bind(&held)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tokio::time::timeout(WAIT_LIMIT, delete_expired(&pool, &env))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(left().await, [held, open]);
 }
 
 /// The worker deletes the approvals of voice keys that expired, and waits for

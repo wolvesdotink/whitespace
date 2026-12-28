@@ -8653,6 +8653,189 @@
         "x-whitespace-limit-class": "key_directory"
       }
     },
+    "/identity/opener-request": {
+      "put": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Ask your other devices to take your opener into the list.",
+        "description": "For a device that was let in without an opener: it made one, and somebody\nhas to agree on a device that has one at hand. It changes nothing until a\nlist with the opener comes. The hub keeps one request for each device, the\nlast, for 7 days. A repeat of it succeeds and changes nothing.",
+        "operationId": "ask",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewOpenerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The hub has the request."
+          },
+          "400": {
+            "description": "The body, the request or the signature header does not parse: `malformed`, `over_limit`, `unknown_version`, `unknown_critical_extension`, `unsupported_algorithm`, `wrong_structure_type`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`wrong_signer`, `bad_signature`: another key than the caller's device signed it. `wrong_account`, `wrong_audience`. `opener_mismatch`: the entry names another root key than the account's, so the device makes a new one.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`opener_in_use`: the opener is in a list already.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`not_yet_valid`: the request is dated more than 300 seconds ahead. `expired`: it is older than 7 days.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "own_keys"
+      }
+    },
+    "/identity/opener-requests/{device}": {
+      "delete": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Delete what a device asked.",
+        "description": "Any device of the account can, once somebody said no. A device that is new\ntakes back its own only. Without a request the answer is the same.",
+        "operationId": "drop_request",
+        "parameters": [
+          {
+            "name": "device",
+            "in": "path",
+            "description": "The key id of the device that asked, 64 lowercase hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The hub has no request of this device for the account."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The request is not signed, or the signature was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`device_too_new`: the caller's device is new, and another one asked.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`: the hub deleted the caller's account.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `own_keys`, or, for a signed request whose signature verified, its device key did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "own_keys"
+      }
+    },
     "/identity/openers": {
       "get": {
         "tags": [
@@ -46540,6 +46723,20 @@
         },
         "additionalProperties": false
       },
+      "NewOpenerRequest": {
+        "type": "object",
+        "description": "What a device without an opener at hand asks.",
+        "required": [
+          "request"
+        ],
+        "properties": {
+          "request": {
+            "type": "string",
+            "description": "The request, a signed envelope of structure type 30 in base64url\nwithout padding."
+          }
+        },
+        "additionalProperties": false
+      },
       "NewOpeners": {
         "type": "object",
         "description": "The next list of openers of an account.",
@@ -46958,6 +47155,13 @@
           "change"
         ],
         "properties": {
+          "backup_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first backup key statement that the new root key signs, a signed\nenvelope in base64url without padding. Without it the account's devices\nmake no backup until one of them brings it."
+          },
           "change": {
             "type": "string",
             "description": "The root key change envelope, structure type 20, signed by the\naccount's root key and accepted by the new one, in base64url without\npadding."
@@ -47468,11 +47672,30 @@
           }
         }
       },
+      "OpenerRequestView": {
+        "type": "object",
+        "description": "A device asks the others to take its opener into the list. The device that\nanswers verifies the request before it shows it.",
+        "required": [
+          "device",
+          "request"
+        ],
+        "properties": {
+          "device": {
+            "type": "string",
+            "description": "The key id of the device that asks, 64 lowercase hex digits."
+          },
+          "request": {
+            "type": "string",
+            "description": "The request, a signed envelope in base64url without padding."
+          }
+        }
+      },
       "OpenersView": {
         "type": "object",
         "description": "The openers of the caller's account.",
         "required": [
-          "notes"
+          "notes",
+          "requests"
         ],
         "properties": {
           "notes": {
@@ -47488,6 +47711,13 @@
               "null"
             ],
             "description": "The last list the hub took, a signed envelope in base64url without\npadding. Null if the account has none."
+          },
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenerRequestView"
+            },
+            "description": "What devices of the account ask, at most one for each."
           }
         }
       },

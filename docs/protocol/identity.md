@@ -612,7 +612,7 @@ Verifying, with the root key the verifier expects to be replaced, the account an
 5. The hub clock is more than 86400 seconds plus the skew after signed at: `expired`. So an envelope that a device kept and the person gave up cannot take effect later. It is more than 300 seconds before signed at: `not_yet_valid`. A change dated after C would verify for nobody.
 6. It records the envelope and the time C by the hub clock, makes the new root key the account's, writes down the revocations that are due, records the change as the revocation, at R = C, of every device key that does not go on and has none yet, and drops the other waiting ones.
 
-A person with openers sends their next list with the change, and the hub checks and records it in the same step (section 21.6).
+A person with openers sends their next list with the change, and the hub checks and records it in the same step (section 21.6). The request can also carry the first backup key statement of the new root key (messaging section 11.2), which the hub checks and records in this step too.
 
 The change takes effect at C, with no delay. A key revoked before keeps its first revocation and its R (section 9.4). The hub MUST keep every change until it deletes the account.
 
@@ -1373,6 +1373,8 @@ A name can consist of spaces or of characters that nobody sees. Parsing takes it
 Verifying, with a device key that the directory shows for the account: storage section 6.2 as structure type 30, then parsing, then `wrong_audience`, `wrong_account`, `not_yet_valid`, `expired` once 7 days and 300 seconds have passed since signed at, `wrong_signer` if the device key is revoked, and last `opener_mismatch` if the entry names another root key than the account's current one.
 
 The request adds nothing. A device of the account shows it to the person, and after their consent seals the root secret to the entry's public key and signs a list with the entry in it. It cannot check the tag: a device that asks with a false one shuts out its own opener and no other.
+
+The hub verifies a request as above and refuses one whose opener is in a list already. It keeps the last one of each device and gives it to the account's devices only. It MUST give it to nobody once the opener is in the list, the device key ended or is paused, or the root key was replaced. A new device (section 9.7) may delete its own request and no other, `device_too_new`: a thief could otherwise keep the owner's from ever being answered.
 
 A request ends after 7 days, for the hub and for the devices, because whoever agrees should have asked just now. Without an end the hub could show an old one again, whose opener the person has given away since.
 

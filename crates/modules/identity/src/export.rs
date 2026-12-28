@@ -8,7 +8,7 @@ use ws_protocol::{AccountId, KeyId};
 
 use crate::error::Failure;
 use crate::sharing::SharedKeyKind;
-use crate::store::{self, Device, openers};
+use crate::store::{self, Device, opener_requests, openers};
 use crate::text;
 
 /// Writes what the hub records about the account's keys: the account with
@@ -122,6 +122,11 @@ async fn write(
             "first_opened_on": note.first_opened_on,
         });
         sink.record("opener", &record).await?;
+    }
+    let requests = opener_requests::of_account(conn, account, None).await;
+    for (device, request) in requests.map_err(export_error)? {
+        let record = json!({"device": text::hex(&device), "request": text::base64(&request)});
+        sink.record("opener_request", &record).await?;
     }
 
     if let Some((version, body, minimum_age, accepted_at, request_body, signature)) =

@@ -7,6 +7,7 @@ use tracing::error;
 
 use crate::{
     BUSY, ExportError, HandlerError, LookupError, Problem, Suspended, loggable_database_error,
+    signature_rejection,
 };
 
 /// The refusal codes of one module, as they appear in the `code` member of
@@ -43,7 +44,8 @@ pub enum Failure<C> {
     /// The caller's account is suspended.
     Suspended(Suspended),
     /// Another module, asked through a trait, gave the answer. It has logged
-    /// what was its own failure.
+    /// what was its own failure. A 401, for a device that ended after the
+    /// signature was accepted, names the scheme to sign with.
     Answered(Box<Problem>),
     /// The database failed. The client gets a 503.
     Database(sqlx::Error),
@@ -124,7 +126,7 @@ impl<C: RefusalCode> IntoResponse for Failure<C> {
                 .with_detail(detail)
                 .into_response(),
             Self::Suspended(suspended) => Problem::from(suspended).into_response(),
-            Self::Answered(problem) => problem.into_response(),
+            Self::Answered(problem) => signature_rejection(*problem),
             Self::Database(err) => {
                 error!(error = %loggable_database_error(&err), "{}: database error", C::MODULE);
                 Problem::new(StatusCode::SERVICE_UNAVAILABLE)

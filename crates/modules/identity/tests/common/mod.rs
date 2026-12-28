@@ -25,9 +25,10 @@ use ws_identity::{
 use ws_protocol::directory::{HubKeyCertificate, HubKeyRole, HubKeyState, HubKeyring};
 use ws_protocol::identity::{
     AccountDeletion, Audience, BackupKey, DeviceCertificate, DeviceRevocation, DeviceState,
-    ExpectedExport, ExportHeader, ExportOpenError, HttpRequest, Opener, OpenerKind, OpenerShare,
-    Openers, RequestNonce, RequestSignature, RootKeyChange, RootKeyChangeFields, SignOut,
-    SignedExportHeader, backup_key_pair, open_sealed_export, request_id,
+    ExpectedExport, ExportHeader, ExportOpenError, HttpRequest, Opener, OpenerEntry, OpenerKind,
+    OpenerRequest, OpenerShare, Openers, RequestNonce, RequestSignature, RootKeyChange,
+    RootKeyChangeFields, SignOut, SignedExportHeader, backup_key_pair, open_sealed_export,
+    request_id,
 };
 use ws_protocol::{AccountId, KeyId, StructureType, UnixTime};
 
@@ -339,6 +340,11 @@ impl Hub {
     /// organisation.
     pub fn acting(&self, acts_for: impl ws_core::ActsFor) -> Self {
         self.restarted(self.state.clone().with_acts_for(acts_for))
+    }
+
+    /// This hub after a restart that opens it to accounts of organisations.
+    pub fn with_voices(&self) -> Self {
+        self.restarted(self.state.clone().with_extension(ws_core::VoicesOpen))
     }
 
     fn restarted(&self, state: AppState) -> Self {
@@ -755,24 +761,27 @@ impl Hub {
             .to_vec()
     }
 
+    /// The entry of the key file whose bytes are all `byte`, for `account`.
+    pub fn key_file(&self, account: &Account, byte: u8) -> OpenerEntry {
+        let (root, now) = (account.root.verifying_key(), self.at_now());
+        let kind = OpenerKind::KeyFile;
+        Opener::from_secret(&[byte; 32])
+            .entry(&self.audience, account.id, root, kind, "file", now)
+            .unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    fn at_now(&self) -> UnixTime {
+        UnixTime::from_secs(self.now())
+    }
+
     /// The body with the list of `account` that has this `number` and a key file
     /// for each of `files`, whose bytes are all that one, with a copy for each.
     pub fn openers(&self, account: &Account, files: &[u8], number: u32) -> Value {
-        let (root, now) = (&account.root, UnixTime::from_secs(self.now()));
-        let entry = |file: &u8| {
-            let kind = OpenerKind::KeyFile;
-            Opener::from_secret(&[*file; 32])
-                .entry(
-                    &self.audience,
-                    account.id,
-                    root.verifying_key(),
-                    kind,
-                    "file",
-                    now,
-                )
-                .unwrap_or_else(|err| panic!("{err}"))
-        };
-        let entries: Vec<_> = files.iter().map(entry).collect();
+        let (root, now) = (&account.root, self.at_now());
+        let entries: Vec<_> = files
+            .iter()
+            .map(|file| self.key_file(account, *file))
+            .collect();
         let shares = entries.iter().map(|entry| {
             let share = OpenerShare::seal(account.id, root, entry.public_key());
             b64(share.unwrap_or_else(|err| panic!("{err}")).as_bytes())
@@ -784,21 +793,39 @@ impl Hub {
         json!({"openers": b64(list.as_bytes()), "shares": shares})
     }
 
-    /// The request with which `device` puts a list of openers.
-    pub fn openers_request(
+    /// The body with which `device` asks for `entry`, signed now.
+    pub fn asks(&self, account: &Account, device: &SigningKey, entry: &OpenerEntry) -> Value {
+        let request = OpenerRequest::new(self.audience, account.id, entry.clone(), self.at_now());
+        let request = request.sign(device).unwrap_or_else(|err| panic!("{err}"));
+        json!({"request": b64(request.as_bytes())})
+    }
+
+    /// The account's first device asks for another key file. Returns the body
+    /// it sent.
+    pub async fn ask_for_opener(&self, account: &Account) -> Value {
+        let body = self.asks(account, &account.device, &self.key_file(account, 8));
+        let path = "/identity/opener-request";
+        self.send(self.put_request(account, &account.device, path, &body))
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+        body
+    }
+
+    /// A request that puts `body` to `path`, signed by `device`.
+    pub fn put_request(
         &self,
         account: &Account,
-        body: &Value,
         device: &SigningKey,
+        path: &str,
+        body: &Value,
     ) -> Request<Body> {
-        let path = "/identity/openers";
         self.signed_request("PUT", path, body.to_string(), device, account.id)
     }
 
     /// Gives `account` its first list of openers. Returns the body it sent.
     pub async fn put_first_opener(&self, account: &Account) -> Value {
         let body = self.openers(account, &[7], 1);
-        self.send(self.openers_request(account, &body, &account.device))
+        self.send(self.put_request(account, &account.device, "/identity/openers", &body))
             .await
             .assert_status(StatusCode::NO_CONTENT);
         body

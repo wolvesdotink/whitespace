@@ -25,6 +25,8 @@
 //! | `GET /identity/accounts/{account}/deletion` | nobody | It says only whether and when the account was deleted. |
 //! | `GET /identity/openers`, `PUT /identity/openers/opened` | a device key of this account | Which passkeys a person has is their own business. |
 //! | `PUT /identity/openers` | a device key of this account, the list in the body is signed by the root key | Somebody who has only the device cannot add a way in, and a device that is new can only add. |
+//! | `PUT /identity/opener-request` | the device key that signed the request in the body | It adds nothing. A person agrees to it on another device, which signs the list. |
+//! | `DELETE /identity/opener-requests/{device}` | a device key of this account, one that is not new unless it asked itself | Whoever says no deletes it, and a thief cannot delete the owner's. |
 //! | `PUT /identity/receiving-key` | a device key | The device names the key to which others encrypt for it. |
 //! | `GET /identity/receiving-keys` | a device key of an owner or admin of the organisation | Whom they can share the voice key with is nobody else's business. |
 //! | `PUT /identity/key-shares/{device}` | a device key of an owner or admin of the organisation | A role lets somebody pass on the voice key, and only an owner the root key. |
@@ -82,7 +84,7 @@
 //! | `unknown_critical_extension`, `wrong_structure_type` | | 400 |
 //! | `missing_signature`, `replayed` | 401 | |
 //! | `wrong_signer`, `wrong_account`, `bad_signature` | 401 | 403 |
-//! | `wrong_audience`, `device_too_new`, `sign_up_closed`, `invitation_unknown`, `invitation_over`, `not_approved` | | 403 |
+//! | `wrong_audience`, `device_too_new`, `sign_up_closed`, `invitation_unknown`, `invitation_over`, `not_approved`, `opener_mismatch` | | 403 |
 //! | `device_paused` | 403 | |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
@@ -286,8 +288,8 @@ impl Default for Identity {
 }
 
 /// How often the worker writes down the waiting revocations that are due, and
-/// deletes the approvals of voice keys and the boxes of new devices that
-/// expired. All count without it.
+/// deletes the approvals of voice keys, the boxes of new devices and the opener
+/// requests that expired. All of it counts without the worker.
 const DUE_INTERVAL: Duration = Duration::from_secs(60);
 
 async fn write_due_revocations(env: Env, state: AppState, shutdown: CancellationToken) -> TaskExit {
@@ -296,7 +298,8 @@ async fn write_due_revocations(env: Env, state: AppState, shutdown: Cancellation
             let written = store::write_due_revocations(state.pool(), &env).await;
             let cleaned = store::organisations::delete_expired_approvals(state.pool(), &env).await;
             let boxes = approval::delete_expired(state.pool(), &env).await;
-            for done in [written, cleaned, boxes] {
+            let ended = store::opener_requests::delete_expired(state.pool(), &env).await;
+            for done in [written, cleaned, boxes, ended] {
                 match done {
                     Ok(()) => {}
                     Err(error::Failure::Database(error)) => tracing::warn!(
@@ -433,6 +436,11 @@ impl Module for Identity {
                 26,
                 "boxes for the approval of a new device",
                 include_str!("../migrations/0026_approval_boxes.sql"),
+            ),
+            Migration::new(
+                27,
+                "requests for an opener",
+                include_str!("../migrations/0027_opener_requests.sql"),
             ),
         ]
     }

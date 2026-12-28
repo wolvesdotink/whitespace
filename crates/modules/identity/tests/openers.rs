@@ -8,9 +8,9 @@ use common::*;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_crypto::SigningKey;
-use ws_protocol::UnixTime;
 use ws_protocol::identity::{Audience, Opener, OpenerEntry, OpenerKind, OpenerShare, Openers};
-use ws_protocol::limits::NEW_DEVICE_SECS;
+use ws_protocol::limits::{MAX_OPENER_REQUEST_AGE_SECS, NEW_DEVICE_SECS};
+use ws_protocol::{AccountId, UnixTime};
 
 const NO_CONTENT: StatusCode = StatusCode::NO_CONTENT;
 const BAD: StatusCode = StatusCode::BAD_REQUEST;
@@ -89,7 +89,8 @@ async fn put(
 }
 
 async fn put_body(hub: &Hub, account: &Account, device: &SigningKey, body: &Value) -> Reply {
-    hub.send(hub.openers_request(account, body, device)).await
+    let path = "/identity/openers";
+    hub.send(hub.put_request(account, device, path, body)).await
 }
 
 async fn read(hub: &Hub, account: &Account) -> Value {
@@ -122,6 +123,26 @@ fn note(entry: &OpenerEntry, by: &SigningKey, taken_on: u64, opened: Option<u64>
     })
 }
 
+async fn asks(hub: &Hub, account: &Account, device: &SigningKey, entry: &OpenerEntry) -> Reply {
+    let body = hub.asks(account, device, entry);
+    let path = "/identity/opener-request";
+    hub.send(hub.put_request(account, device, path, &body))
+        .await
+}
+
+/// The devices whose requests the account's own devices read, sorted.
+async fn asking(hub: &Hub, account: &Account) -> Vec<String> {
+    let requests = read(hub, account).await["requests"].clone();
+    let requests = requests.as_array().unwrap().iter();
+    requests
+        .map(|request| request["device"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn named(device: &SigningKey) -> String {
+    hex(key_id(device).as_bytes())
+}
+
 async fn told_devices(hub: &Hub) -> i64 {
     sqlx::query_scalar(
         "SELECT count(*) FROM ws_core.events WHERE topic = 'identity.account_keys_changed'",
@@ -138,7 +159,7 @@ async fn an_opener_finds_its_copy_until_somebody_removes_it(pool: PgPool) {
     let (account, other) = (hub.create_account().await, hub.create_account().await);
     assert_eq!(
         read(&hub, &account).await,
-        json!({"openers": null, "notes": []})
+        json!({"openers": null, "notes": [], "requests": []})
     );
     let one = entry(&hub, &account, 1);
     let first = list(&hub, &account, &[&one], 1);
@@ -161,7 +182,7 @@ async fn an_opener_finds_its_copy_until_somebody_removes_it(pool: PgPool) {
     hub.clock.advance(86_400);
     opened(&hub, &account, &one).await.assert_status(NO_CONTENT);
     let notes = [note(&one, &account.device, TODAY, Some(TODAY))];
-    let kept = json!({"openers": b64(&first), "notes": notes});
+    let kept = json!({"openers": b64(&first), "notes": notes, "requests": []});
     assert_eq!(read(&hub, &account).await, kept);
 
     // The same key file for a second account would open only one of the two.
@@ -366,15 +387,20 @@ async fn a_new_root_key_takes_the_openers_along_that_stay(pool: PgPool) {
     };
     let comes = entry(&hub, &new, 3);
     let change = hub.root_key_change(&account, &new.root, None, &[&account.device], &[]);
+    let asked = asks(&hub, &account, &account.device, &entry(&hub, &account, 4)).await;
+    asked.assert_status(NO_CONTENT);
+    let backups = |root: &SigningKey| b64(&hub.backup_key(&account, root, 1));
+    let (backup_key, old_backup_key) = (backups(&new.root), backups(&account.root));
     let path = format!("/identity/accounts/{}/root-key-changes", account.hex());
-    let send = async |openers: Option<Value>| {
-        let mut body = json!({"change": b64(&change)});
+    let send_with = async |openers: Option<Value>, backup_key: &str| {
+        let mut body = json!({"change": b64(&change), "backup_key": backup_key});
         if let Some(openers) = openers {
             body["openers"] = openers;
         }
         hub.send(hub.signed_post(&path, &body, &account.device, account.id))
             .await
     };
+    let send = async |openers| send_with(openers, &backup_key).await;
     let next = [&stays, &comes];
     let copies = next.map(|entry| share(&new, &new.root, entry));
     let copies = [&copies[0], &copies[1]];
@@ -397,10 +423,15 @@ async fn a_new_root_key_takes_the_openers_along_that_stay(pool: PgPool) {
     );
     let reply = send(Some(taken)).await;
     reply.assert_refused(CONFLICT, "opener_in_use");
-    // Nothing of the refused ones stayed: the old list still follows itself.
-    assert_eq!(read(&hub, &account).await["openers"], b64(&before));
-
     let after = list(&hub, &new, &next, 1);
+    let reply = send_with(Some(body(&after, &copies)), &old_backup_key).await;
+    reply.assert_refused(FORBIDDEN, "wrong_signer");
+    // Nothing of the refused ones stayed: the old list still follows itself.
+    let view = read(&hub, &account).await;
+    assert_eq!(view["openers"], b64(&before));
+    assert_eq!(view["requests"].as_array().unwrap().len(), 1);
+    assert_eq!(hub.read_backup_key(&account).await, Value::Null);
+
     // The second time is the answer that got lost.
     for status in [StatusCode::CREATED, StatusCode::OK] {
         send(Some(body(&after, &copies)))
@@ -409,6 +440,8 @@ async fn a_new_root_key_takes_the_openers_along_that_stay(pool: PgPool) {
     }
     let view = read(&hub, &account).await;
     assert_eq!(view["openers"], b64(&after));
+    assert_eq!(view["requests"], json!([]), "it names the old root key");
+    assert_eq!(hub.read_backup_key(&account).await, backup_key);
     let notes = view["notes"].as_array().unwrap();
     assert_eq!(notes.len(), 2);
     assert!(notes.contains(&note(&stays, &account.device, TODAY, Some(TODAY))));
@@ -439,6 +472,98 @@ async fn a_new_root_key_can_end_every_opener(pool: PgPool) {
     let path = format!("/identity/accounts/{}/root-key-changes", account.hex());
     let reply = hub.send(hub.signed_post(&path, &along, &account.device, account.id));
     reply.await.assert_status(StatusCode::CREATED);
-    let kept = json!({"openers": b64(&none), "notes": []});
+    let kept = json!({"openers": b64(&none), "notes": [], "requests": []});
     assert_eq!(read(&hub, &account).await, kept);
+}
+
+#[sqlx::test(migrations = false)]
+async fn what_a_device_asks_stands_until_its_opener_is_in_the_list(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let (account, other) = (hub.create_account().await, hub.create_account().await);
+    let phone = device_key();
+    hub.add_device(&account, &phone).await;
+    let (one, two) = (entry(&hub, &account, 1), entry(&hub, &account, 2));
+    let first = list(&hub, &account, &[&one], 1);
+    let reply = put(&hub, &account, &account.device, &first, &[&one]).await;
+    reply.assert_status(NO_CONTENT);
+    let told = told_devices(&hub).await;
+
+    let foreign = Account {
+        id: account.id,
+        root: root_key(),
+        device: device_key(),
+    };
+    for (entry, status, code) in [
+        (&one, CONFLICT, "opener_in_use"),
+        (&entry(&hub, &foreign, 2), FORBIDDEN, "opener_mismatch"),
+    ] {
+        let reply = asks(&hub, &account, &phone, entry).await;
+        reply.assert_refused(status, code);
+    }
+    let path = "/identity/opener-request";
+    let body = hub.asks(&account, &account.device, &two);
+    let reply = hub.send(hub.put_request(&account, &phone, path, &body));
+    reply.await.assert_refused(FORBIDDEN, "wrong_signer");
+    assert_eq!(told_devices(&hub).await, told);
+
+    // The last one counts, and a repeat is the answer that got lost.
+    let reply = asks(&hub, &account, &phone, &entry(&hub, &account, 3)).await;
+    reply.assert_status(NO_CONTENT);
+    let body = hub.asks(&account, &phone, &two);
+    for _ in 0..2 {
+        let reply = hub.send(hub.put_request(&account, &phone, path, &body));
+        reply.await.assert_status(NO_CONTENT);
+    }
+    assert_eq!(told_devices(&hub).await, told + 2);
+    let request = json!({"device": named(&phone), "request": body["request"]});
+    assert_eq!(read(&hub, &account).await["requests"], json!([request]));
+    assert_eq!(asking(&hub, &other).await, [""; 0]);
+
+    let second = list(&hub, &account, &[&one, &two], 2);
+    let reply = put(&hub, &account, &account.device, &second, &[&two]).await;
+    reply.assert_status(NO_CONTENT);
+    assert_eq!(asking(&hub, &account).await, [""; 0]);
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_request_ends_with_a_no_with_its_device_and_after_a_week(pool: PgPool) {
+    let hub = Hub::start(pool).await;
+    let (account, other) = (hub.create_account().await, hub.create_account().await);
+    let (phone, laptop) = (device_key(), device_key());
+    for (device, byte) in [(&phone, 1), (&laptop, 2)] {
+        hub.add_device(&account, device).await;
+        let reply = asks(&hub, &account, device, &entry(&hub, &account, byte)).await;
+        reply.assert_status(NO_CONTENT);
+    }
+    let mut both = [named(&phone), named(&laptop)];
+    both.sort();
+    let drops = async |by: &SigningKey, of: AccountId, device: &SigningKey| {
+        let path = format!("/identity/opener-requests/{}", named(device));
+        hub.send(hub.signed_request("DELETE", &path, String::new(), by, of))
+            .await
+    };
+    // A thief's new device cannot silence the owner's.
+    let reply = drops(&laptop, account.id, &phone).await;
+    reply.assert_refused(FORBIDDEN, "device_too_new");
+    let reply = drops(&other.device, other.id, &phone).await;
+    reply.assert_status(NO_CONTENT);
+    assert_eq!(asking(&hub, &account).await, both);
+    for (by, device) in [(&laptop, &laptop), (&account.device, &phone)] {
+        let reply = drops(by, account.id, device).await;
+        reply.assert_status(NO_CONTENT);
+    }
+    assert_eq!(asking(&hub, &account).await, [""; 0]);
+
+    for (device, byte) in [(&phone, 1), (&laptop, 2)] {
+        let reply = asks(&hub, &account, device, &entry(&hub, &account, byte)).await;
+        reply.assert_status(NO_CONTENT);
+    }
+    let ended = sign_out(&laptop, account.id, hub.now());
+    let reply = hub.sign_out(&account, &ended).await;
+    reply.assert_status(StatusCode::CREATED);
+    assert_eq!(asking(&hub, &account).await, [named(&phone)]);
+    hub.clock.advance(MAX_OPENER_REQUEST_AGE_SECS + 299);
+    assert_eq!(asking(&hub, &account).await, [named(&phone)]);
+    hub.clock.advance(1);
+    assert_eq!(asking(&hub, &account).await, [""; 0]);
 }

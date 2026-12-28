@@ -4,6 +4,7 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::Response;
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
@@ -13,7 +14,7 @@ use ws_protocol::identity::KeyShare;
 use ws_protocol::{AccountId, KeyId};
 
 use crate::error::{Code, Failure, Place};
-use crate::routes::{Shared, envelope, malformed};
+use crate::routes::{Shared, envelope, json, malformed, refused};
 use crate::store::organisations::{NO_ROLES, lookup_failure};
 use crate::store::{self, sharing};
 use crate::text;
@@ -208,11 +209,14 @@ pub(crate) async fn put_receiving_key(
     State(state): State<AppState>,
     Extension(shared): Extension<Shared>,
     signed: SignedRequest,
-) -> Result<StatusCode, Problem> {
-    open(&state)?;
-    let new: NewReceivingKey = signed.json()?;
-    let bytes = envelope(&new.receiving_key, "receiving key")?;
-    sharing::put_receiving_key(state.pool(), &signed.caller(), &bytes, &shared.env).await?;
+) -> Result<StatusCode, Response> {
+    let names = async || {
+        open(&state)?;
+        let new: NewReceivingKey = json(signed.body())?;
+        let bytes = envelope(&new.receiving_key, "receiving key")?;
+        sharing::put_receiving_key(state.pool(), &signed.caller(), &bytes, &shared.env).await
+    };
+    names().await.map_err(refused)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
