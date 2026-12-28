@@ -9,6 +9,7 @@ import {
   newProfile,
   openAccountPage,
   openProfile,
+  openStoryWriter,
   secondAccount,
   signedInAccount,
 } from "../support/app";
@@ -51,7 +52,7 @@ test("a person keeps a photo story on their profile, somebody else finds it ther
     }
   });
   await openProfile(page);
-  await page.getByRole("button", { name: text("ownProfile.newStory") }).click();
+  await openStoryWriter(page);
   const pixels = decodePng(scene(640, 480, 0));
   if (pixels === null) throw new Error("the scene did not decode");
   const chooser = page.waitForEvent("filechooser");

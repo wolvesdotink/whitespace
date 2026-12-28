@@ -51,6 +51,7 @@ import {
 } from "../money/api";
 import { storedSeen } from "../notifications/seen";
 import { edits } from "../organisations/voiceMenu";
+import type { PostRecording } from "../player/read";
 import { type News, NO_PUSH, storedPushChoice } from "../push/push";
 import type { RecordingKit } from "../recordings/prepare";
 import { subjectOf } from "../reports/reports";
@@ -83,6 +84,7 @@ import {
   type PhotoKit,
   type Post,
   type PostComment,
+  type PostPart,
   type PublicProfile,
   pagesOf,
   type Readers,
@@ -417,11 +419,28 @@ export function photo(original: string, ratio = 4 / 5, altText = "A photo."): Po
   };
 }
 
-/** A post with text, images and parts this version cannot show, in this order. */
+/** A video of a story or a post that verified, 9 by 16, with its poster. */
+export function videoOf(original: string, altText = "", durationMillis = 5000): PostRecording {
+  return {
+    ...{ medium: "video", original, title: "", altText, ratio: 9 / 16 },
+    ...{ picture: photo(`poster-${original}`, 9 / 16, altText), seconds: durationMillis / 1000 },
+    ...{ removed: false, open: "" },
+  };
+}
+
+/** The files of a block that are uploaded: a photo, or a video and its poster. */
+function filesOf(block: PendingPost["blocks"][number]) {
+  if (block.kind === "image") return [block.image];
+  if (block.kind !== "video") return [];
+  const { video } = block;
+  return [video, { contentId: video.poster, size: video.posterSize }];
+}
+
+/** A post with text, images, videos and parts this version cannot show, in this order. */
 export function imagePost(
   id: string,
   author: string,
-  parts: readonly (string | PostImage | { readonly kind: "unsupported" })[],
+  parts: readonly (string | PostImage | Extract<PostPart, { kind: "recording" | "unsupported" }>)[],
   publishedAt: number,
 ): VerifiedPost {
   return {
@@ -1332,17 +1351,13 @@ export function memoryApi(
     publishVideoStory: (run) => {
       videoStoryRuns.push(run);
       const { contentId, words, durationMillis } = run.recording;
-      const recording = {
-        medium: "video" as const,
-        title: "",
-        altText: constructText(words),
-        picture: null,
-        ratio: 9 / 16,
-        seconds: durationMillis / 1000,
-        removed: false,
-        open: "",
-      };
-      return runStory(run, contentId, { kind: "video", recording, words: laidOver(run) });
+      const recording = videoOf(contentId, constructText(words), durationMillis);
+      const signed = { manifest: `of-${contentId}`, durationMillis, width: 1080, height: 1920 };
+      return runStory(run, contentId, { kind: "video", recording, words: laidOver(run), signed });
+    },
+    readVideoSize: async (manifest, original) => {
+      requests.push(`GET /media/manifests/${manifest}`);
+      return queued<number>("readVideoSize") ?? { ok: true, value: original.length };
     },
     readPublisher: async (what, id, organisation) => {
       const path = what === "post" ? "posts" : "stories";
@@ -1571,6 +1586,13 @@ export function memoryApi(
           altText: constructText(photo.altText),
         },
       }));
+      if (post.recording?.poster) {
+        const { contentId, size, durationMillis, words, poster } = post.recording;
+        const picture = { poster: poster.contentId, posterSize: poster.size };
+        const { width, height } = poster;
+        const file = { contentId, size, durationMillis, width, height, ...picture };
+        blocks.push({ kind: "video", video: { ...file, altText: constructText(words) } });
+      }
       const text = constructText(post.text);
       if (text !== "") blocks.push({ kind: "text", text });
       if (blocks.length === 0) return { ok: false, fault: { code: "empty", block: null } };
@@ -1590,7 +1612,9 @@ export function memoryApi(
         part: post.part ?? null,
         provider: null,
         uploads: post.heldAt
-          ? Object.fromEntries(post.photos.map((one) => [one.contentId, { step: "held" }]))
+          ? Object.fromEntries(
+              blocks.flatMap(filesOf).map((one) => [one.contentId, { step: "held" }]),
+            )
           : (from?.uploads ?? {}),
         manifest: null,
         post: null,
@@ -1630,9 +1654,7 @@ export function memoryApi(
       // Uploads: every original the provider does not hold yet. Progress
       // comes as the client core reports it: once at the start, then before
       // and after each upload, counting the originals the provider holds.
-      const images = pending.blocks.flatMap((block) =>
-        block.kind === "image" ? [block.image] : [],
-      );
+      const images = pending.blocks.flatMap(filesOf);
       const progress = (stage: "uploading" | "registering" | "publishing") => {
         const held = images.filter((image) => pending.uploads[image.contentId]?.step === "held");
         run.onProgress?.({
@@ -1705,6 +1727,11 @@ export function memoryApi(
         const newest = Math.max(1_800_000_000, ...own.map(publishedOf)) + 60;
         const parts = pending.blocks.flatMap((block) => {
           if (block.kind === "text") return block.text;
+          if (block.kind === "video") {
+            const { contentId, altText = "", durationMillis } = block.video;
+            const recording = videoOf(contentId, altText, durationMillis);
+            return { kind: "recording" as const, recording };
+          }
           if (block.kind !== "image") return [];
           const { contentId, width, height, altText } = block.image;
           return photo(contentId, width / height, altText);

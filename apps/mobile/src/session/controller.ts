@@ -488,6 +488,17 @@ export type VideoStoryContent = {
   readonly recording: PostRecording;
   /** As over a picture. */
   readonly words: StoryWords | null;
+  /**
+   * What a post of the same video states beside, all but its size, which
+   * `readVideoSize` asks the hub. `null` for a copy that this device keeps.
+   */
+  readonly signed: {
+    /** The id of its manifest. */
+    readonly manifest: string;
+    readonly durationMillis: number;
+    readonly width: number;
+    readonly height: number;
+  } | null;
 };
 
 /** What a verified story shows: a text card, one image or one video. */
@@ -1058,6 +1069,12 @@ export interface AccountApi extends BlocksApi {
   publishImageStory(run: ImageStoryRun): Promise<MediaStoryOutcome>;
   /** Advances a video story as `publishImageStory` does a photo story (`publishVideoStory`). */
   publishVideoStory(run: VideoStoryRun): Promise<MediaStoryOutcome>;
+  /**
+   * The size in bytes of the video `original` of this account's live story
+   * with `manifest`. A new manifest of the same video states it, and no read
+   * of a story does. Signed: the hub answers whoever made the manifest alone.
+   */
+  readVideoSize(manifest: string, original: string): Promise<Outcome<number>>;
   /**
    * Which member published a post or a story in the voice of `organisation`,
    * for its owners and admins, or `null` if it has none with this id or the
@@ -3618,6 +3635,21 @@ export class SessionController {
           video && ((options) => env.core.publishVideoStory({ ...options, video, bytes })),
         );
       },
+      readVideoSize: async (manifest, original) => {
+        const path = { manifest_id: manifest };
+        const answer = await hub.get("/media/manifests/{manifest_id}", { path });
+        if (!answer.ok) {
+          const { error } = answer;
+          const isOver = error.kind === "problem" && error.is("manifest_not_found");
+          const problem = problemOf(error, "signed");
+          return { ok: false, problem: isOver ? { kind: "highlight", why: "over" } : problem };
+        }
+        // The hub refuses a manifest with another size than its bytes have, so a wrong one publishes nothing.
+        const size = answer.data.objects.find((one) => one.content_id === original)?.size;
+        return Number.isSafeInteger(size) && size !== undefined
+          ? { ok: true, value: size }
+          : { ok: false, problem: { kind: "unexpected" } };
+      },
       readPublisher: async (what, id, organisation) => {
         // Every id of a story has the form of one of a post.
         if (!isPostId(id) || !isAccountIdValue(organisation)) return { ok: true, value: null };
@@ -4727,7 +4759,12 @@ export class SessionController {
                   ),
               },
             );
-            storyContent = { kind: "video", recording, words };
+            const { durationMs, width, height } = content;
+            if (shown.manifest === null || durationMs === null || width === null || height === null)
+              throw new Error("a video without its fields");
+            const manifest = crypto.contentIdText(shown.manifest);
+            const signed = { manifest, durationMillis: durationMs, width, height };
+            storyContent = { kind: "video", recording, words, signed };
           } else {
             storyContent = stillStory(shown.story, content, hints, kept);
           }
@@ -5427,7 +5464,7 @@ function recordingOf(
   versionsOf: ReturnType<typeof versionsIn>,
   delisted: readonly string[],
   kept: Pick<PostImage, "addresses" | "shownBy">,
-  open: Exclude<PostRecording["open"], string>,
+  open: Extract<PostRecording["open"], { readonly account: string }>,
 ): PostRecording {
   const { recordingOriginal: original, durationMs, width, height } = block;
   // A block of a verified post names its original and its length.
@@ -5437,6 +5474,7 @@ function recordingOf(
   const altText = block.altText ?? "";
   return {
     medium: video ? "video" : "sound",
+    original,
     title: block.title ?? "",
     altText,
     picture:

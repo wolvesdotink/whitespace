@@ -79,6 +79,29 @@ it("hands over the photo and the texts of a copy as files, and says when that fa
   expect(await screen.findByText(en["problem.storage"])).toBeOnTheScreen();
 });
 
+it("hands over a video as a file, and leaves it on the disk until somebody asks for it", async () => {
+  const files: ExportFile[] = [];
+  const { api } = memoryApi({}, { saveFile: async (file) => files.push(file) });
+  const { archive } = storesFor(api);
+  await archive.turn(true);
+  const FILM = Uint8Array.of(4, 5, 6, 7);
+  const photo = { size: 3, mediaType: "image/jpeg", altText: "The tide.", words: null };
+  const video = { contentId: "f1", size: 4, durationMillis: 5000, width: 9, height: 16 };
+  await archive.keep({ ...story, id: "v", text: "", photo, video }, async (part) =>
+    part === "video" ? FILM : PHOTO,
+  );
+  const read = jest.spyOn(archive, "video");
+  await renderScreens(api, { index: () => <KeptStoriesScreen api={api} /> }, "/");
+  await screen.findByRole("button", { name: en["keptStories.saveVideo"] });
+  expect(read).not.toHaveBeenCalled();
+  await press(en["keptStories.saveVideo"]);
+  await waitFor(() => expect(files).toHaveLength(1));
+  expect(files).toEqual([
+    { name: "whitespace-story-2026-12-23.mp4", mediaType: "video/mp4", bytes: FILM },
+  ]);
+  expect(screen.queryByRole("button", { name: en["keptStories.savePhoto"] })).toBeNull();
+});
+
 it("deletes one copy, or all of them, after a question", async () => {
   const archive = await open();
   const [newer] = screen.getAllByRole("button", { name: en["keptStories.delete"] });

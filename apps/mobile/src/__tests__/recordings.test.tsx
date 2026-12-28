@@ -356,17 +356,30 @@ it.each<[string, (store: StoryDraftStore) => void, object]>([
   },
 );
 
-it("says of a story's video that this device does not keep it, while it keeps stories", async () => {
-  const { api, storyDraft, finish } = setup(true);
-  void storyDraft.addVideo(PICKED);
-  await finish();
+it("keeps a copy of a story's video with its picture, before the draft lets go of them", async () => {
+  const { api, storyDraft, memory, held, finish } = setup();
   const { archive } = storesFor(api);
   await archive.turn(true);
-  await renderScreens(api, { index: () => <StoryWriter api={api} /> }, "/");
-  expect(await screen.findByTestId("story-video-not-kept")).toBeOnTheScreen();
-  await act(() => archive.turn(false));
-  expect(screen.queryByTestId("story-video-not-kept")).toBeNull();
-  endStores(api);
+  void storyDraft.addVideo(PICKED);
+  await finish();
+  storyDraft.setAltText(" The tide comes in. ");
+  storyDraft.setRights(true);
+  storyDraft.setWords({ place: "top", text: "Up here." });
+  expect(await storyDraft.publish("en", { set: jest.fn() })).toBe(true);
+  expect(held()).toEqual([]);
+  const id = memory.world.stories.get(OWN)?.[0]?.id ?? "";
+  expect(archive.getSnapshot()).toMatchObject({
+    stories: [
+      {
+        ...{ id, text: "", language: "en" },
+        photo: { altText: "The tide comes in.", words: { place: "top", text: "Up here." } },
+        video: { contentId: "copy", size: 4, durationMillis: 20_000, width: 320, height: 240 },
+      },
+    ],
+  });
+  const text = (bytes: Uint8Array | null) => new TextDecoder().decode(bytes ?? undefined);
+  expect(text(await archive.video(id))).toBe("copy");
+  expect(text(await archive.photo(id))).toBe("picture at 2");
 });
 
 it("says of a story's video what is wrong with its description, and that the hub checks it", async () => {

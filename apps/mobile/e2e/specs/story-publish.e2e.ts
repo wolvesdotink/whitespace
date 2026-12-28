@@ -14,6 +14,7 @@ import {
   newProfile,
   openAccountPage,
   openProfile,
+  openStoryWriter,
   secondAccount,
   signedInAccount,
 } from "../support/app";
@@ -72,7 +73,7 @@ test("a person writes a text story, publishes it from the own profile, and delet
   await page.emulateMedia({ reducedMotion: "reduce" });
   await reader.page.emulateMedia({ reducedMotion: "reduce" });
   await openProfile(page);
-  await page.getByRole("button", { name: text("ownProfile.newStory") }).click();
+  await openStoryWriter(page);
 
   // The writer, before this device published a story: the sentences about
   // expiry stand above the field.
@@ -182,7 +183,7 @@ test("a person publishes a photo as a story that mentions somebody, who sees it 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await reader.page.emulateMedia({ reducedMotion: "reduce" });
   await openProfile(page);
-  await page.getByRole("button", { name: text("ownProfile.newStory") }).click();
+  await openStoryWriter(page);
   const writer = page.getByTestId("story-writer");
   await page.getByTestId("story-text").fill(WORDS);
 

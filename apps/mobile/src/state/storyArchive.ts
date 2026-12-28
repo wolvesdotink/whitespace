@@ -5,10 +5,10 @@
 import type { SecretStore, StoryWords } from "@whitespace/crypto";
 import type { Outcome } from "../session/controller";
 
-/** What one device keeps at most, with the photos. */
+/** What one device keeps at most, with the photos and videos. */
 export const ARCHIVE_MAX_BYTES = 300 * 2 ** 20;
 
-/** A photo of a kept story, without its bytes. */
+/** A photo of a kept story, or the picture of its video, without its bytes. */
 export type KeptPhoto = {
   readonly size: number;
   readonly mediaType: string;
@@ -17,19 +17,30 @@ export type KeptPhoto = {
   readonly words: StoryWords | null;
 };
 
+/** The video of a kept story as it was published, an MP4, without its bytes. */
+export type KeptVideo = {
+  readonly contentId: string;
+  readonly size: number;
+  readonly durationMillis: number;
+  readonly width: number;
+  readonly height: number;
+};
+
 /** One story as it was published. Whom it mentioned is not kept. */
 export type KeptStory = {
   readonly id: string;
   /** When it was published, in seconds. */
   readonly at: number;
-  /** Empty for one with a photo. */
+  /** Empty for one with a photo or a video. */
   readonly text: string;
   readonly language: string | null;
   readonly paidPartnership: boolean;
+  /** For one with a video its picture, with the description. */
   readonly photo: KeptPhoto | null;
+  readonly video?: KeptVideo;
 };
 
-/** The one record, which holds the choice too. Each photo has a name of its own. */
+/** The one record, which holds the choice too. Each photo and each video has a name of its own. */
 type Archive = {
   readonly account: string;
   readonly on: boolean;
@@ -52,11 +63,26 @@ export type ShownArchive =
 export type Keeping = "off" | "kept" | "full" | "failed";
 
 const RECORD = "story-archive";
-const photoOf = (id: string) => `${RECORD}-${id}` as const;
+/** What the file `id` of the record is stored under: a photo has the id of its story. */
+const fileOf = (id: string) => `${RECORD}-${id}` as const;
+/** The id of the video of the story `id`, which has a picture under the story's own. */
+const videoOf = (id: string) => `${id}-video`;
 
-const encoded = (archive: Archive) => new TextEncoder().encode(JSON.stringify(archive));
-const photoBytes = (archive: Archive) =>
-  archive.stories.reduce((sum, { photo }) => sum + (photo?.size ?? 0), 0);
+/**
+ * Each video has an entry of its own beside its story, `{ id, file: true }`. An
+ * app from before videos takes the record for one it cannot read: it shows
+ * nothing false and changes nothing, and at the end of the session it erases
+ * the file of every entry, so also this one.
+ */
+function encoded({ stories, ...archive }: Archive): Uint8Array {
+  const files = stories.flatMap(({ id, video }) => (video ? { id: videoOf(id), file: true } : []));
+  return new TextEncoder().encode(JSON.stringify({ ...archive, stories: [...stories, ...files] }));
+}
+const fileBytes = (archive: Archive) =>
+  archive.stories.reduce(
+    (sum, { photo, video }) => sum + (photo?.size ?? 0) + (video?.size ?? 0),
+    0,
+  );
 
 function isPhoto(value: unknown): value is KeptPhoto {
   const { size, mediaType, altText, words }: Partial<Record<keyof KeptPhoto, unknown>> =
@@ -71,6 +97,15 @@ function isPhoto(value: unknown): value is KeptPhoto {
   );
 }
 
+function isVideo(value: unknown): value is KeptVideo {
+  const { contentId, ...numbers }: Partial<Record<keyof KeptVideo, unknown>> = Object(value);
+  const { size, durationMillis, width, height } = numbers;
+  return (
+    typeof contentId === "string" &&
+    [size, durationMillis, width, height].every((one) => typeof one === "number")
+  );
+}
+
 function isStory(value: unknown): value is KeptStory {
   const story: Partial<Record<keyof KeptStory, unknown>> = Object(value);
   return (
@@ -79,7 +114,8 @@ function isStory(value: unknown): value is KeptStory {
     typeof story.text === "string" &&
     (story.language === null || typeof story.language === "string") &&
     typeof story.paidPartnership === "boolean" &&
-    (story.photo === null || isPhoto(story.photo))
+    (story.photo === null ? story.video === undefined : isPhoto(story.photo)) &&
+    (story.video === undefined || isVideo(story.video))
   );
 }
 
@@ -88,35 +124,33 @@ const heldIn = (bytes: Uint8Array): Partial<Record<keyof Archive, unknown>> =>
 
 /** The archive in `bytes`. Throws for bytes this version did not write: they are never replaced unread. */
 function decoded(bytes: Uint8Array): Archive {
-  const { account, on, stories } = heldIn(bytes);
-  if (
-    typeof account !== "string" ||
-    typeof on !== "boolean" ||
-    !Array.isArray(stories) ||
-    !stories.every(isStory)
-  ) {
+  const { account, on, stories: entries } = heldIn(bytes);
+  const stories: unknown[] = Array.isArray(entries)
+    ? entries.filter((entry) => Object(entry).file !== true)
+    : [null];
+  if (typeof account !== "string" || typeof on !== "boolean" || !stories.every(isStory)) {
     throw new Error("no story archive of this version");
   }
   return { account, on, stories };
 }
 
-/** Deletes the photos that `bytes` names, also where another version of the app wrote them. */
-async function erasePhotos(store: SecretStore, bytes: Uint8Array): Promise<void> {
+/** Deletes the photos and videos that `bytes` names, also where another version of the app wrote them. */
+async function eraseFiles(store: SecretStore, bytes: Uint8Array): Promise<void> {
   const { stories } = heldIn(bytes);
   for (const story of Array.isArray(stories) ? stories : []) {
     const { id }: { id?: unknown } = Object(story);
-    if (typeof id === "string") await store.delete(photoOf(id));
+    if (typeof id === "string") await store.delete(fileOf(id));
   }
 }
 
 /**
- * Erases the archive of whichever account has it. The photos go before the
+ * Erases the archive of whichever account has it. The files go before the
  * record that names them, so that a call after an interrupted one ends it.
  */
 export async function eraseStoryArchive(store: SecretStore): Promise<void> {
   const bytes = await store.get(RECORD);
   if (bytes === null) return;
-  await erasePhotos(store, bytes);
+  await eraseFiles(store, bytes);
   await store.delete(RECORD);
 }
 
@@ -154,7 +188,7 @@ export class StoryArchive {
             kind: "ready",
             on: archive.on,
             stories: archive.stories,
-            bytes: photoBytes(archive) + encoded(archive).length,
+            bytes: fileBytes(archive) + encoded(archive).length,
           };
     for (const listener of this.#listeners) listener();
   }
@@ -177,7 +211,7 @@ export class StoryArchive {
       if (changed === null) return archive;
       if (await this.#store.replace(RECORD, bytes, encoded(changed))) {
         // Only now: the write says that this account is the one signed in.
-        if (others && bytes !== null) await erasePhotos(this.#store, bytes);
+        if (others && bytes !== null) await eraseFiles(this.#store, bytes);
         this.#show(changed);
         return changed;
       }
@@ -205,20 +239,25 @@ export class StoryArchive {
   }
 
   /**
-   * Keeps `story`, with the bytes `photo` reads, if the person turned that on.
+   * Keeps `story`, with the files that `read` gives, if the person turned that on.
    * Nothing makes room by itself: a story that does not fit is not kept. After
    * a failure nothing of the story stays.
    */
-  async keep(story: KeptStory, photo: () => Promise<Uint8Array>): Promise<Keeping> {
+  async keep(
+    story: KeptStory,
+    read: (part: "photo" | "video") => Promise<Uint8Array>,
+  ): Promise<Keeping> {
     let keeping = await this.#enter(story).catch((): Keeping => "failed");
     if (keeping === "kept" && story.photo !== null) {
-      // The record names the photo before it is there, so nothing lies here unnamed.
-      keeping = await photo()
-        .then((bytes) => this.#store.replace(photoOf(story.id), null, bytes))
-        .then(
-          (): Keeping => "kept",
-          (): Keeping => "failed",
-        );
+      // The record names the files before they are there, so nothing lies here unnamed.
+      try {
+        await this.#store.replace(fileOf(story.id), null, await read("photo"));
+        if (story.video) {
+          await this.#store.replace(fileOf(videoOf(story.id)), null, await read("video"));
+        }
+      } catch {
+        keeping = "failed";
+      }
     }
     if (keeping === "failed") await this.remove(story.id);
     if (keeping === "full" || keeping === "failed") this.#missed.add(story.id);
@@ -230,7 +269,7 @@ export class StoryArchive {
     const entered: { keeping: Keeping } = { keeping: "off" };
     await this.#change((archive) => {
       const next = { ...archive, stories: [story, ...archive.stories] };
-      const fits = photoBytes(next) + encoded(next).length <= this.#most;
+      const fits = fileBytes(next) + encoded(next).length <= this.#most;
       entered.keeping = !archive.on ? "off" : fits ? "kept" : "full";
       return entered.keeping === "kept" ? next : null;
     });
@@ -255,7 +294,10 @@ export class StoryArchive {
   #drop(which: () => Promise<readonly string[]>): Promise<Outcome<null>> {
     return this.#settled(async () => {
       const ids = new Set(await which());
-      for (const id of ids) await this.#store.delete(photoOf(id));
+      for (const id of ids) {
+        await this.#store.delete(fileOf(id));
+        await this.#store.delete(fileOf(videoOf(id)));
+      }
       await this.#change((archive) => {
         const stories = archive.stories.filter((story) => !ids.has(story.id));
         return stories.length === archive.stories.length ? null : { ...archive, stories };
@@ -264,8 +306,13 @@ export class StoryArchive {
     });
   }
 
-  /** The photo of a kept story, `null` if this device lost it. */
+  /** The photo of a kept story, or the picture of its video, `null` if this device lost it. */
   photo(id: string): Promise<Uint8Array | null> {
-    return this.#store.get(photoOf(id));
+    return this.#store.get(fileOf(id));
+  }
+
+  /** The video of a kept story, `null` if it has none or this device lost it. */
+  video(id: string): Promise<Uint8Array | null> {
+    return this.#store.get(fileOf(videoOf(id)));
   }
 }

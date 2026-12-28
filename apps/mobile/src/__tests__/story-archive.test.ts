@@ -31,6 +31,13 @@ const pictured = (id: string): KeptStory => ({
   },
 });
 
+const FILM = new Uint8Array(500).fill(9);
+const filmed = (id: string): KeptStory => ({
+  ...pictured(id),
+  video: { contentId: "f1", size: FILM.length, durationMillis: 5000, width: 9, height: 16 },
+});
+const film = async (part: "photo" | "video") => (part === "video" ? FILM : PHOTO);
+
 async function turnedOn(store: SecretStore = new MemorySecretStore(), most?: number) {
   const archive = new StoryArchive(OWN, store, most);
   expect(await archive.turn(true)).toEqual({ ok: true, value: true });
@@ -134,6 +141,35 @@ it("changes nothing of a new account from a tab whose session ended", async () =
   expect(await late.turn(true)).toMatchObject({ ok: false });
   expect(await late.clear()).toMatchObject({ ok: true });
   expect(await found(store)).toEqual({ on: true, ids: ["a"], photos: [true] });
+});
+
+it("keeps a video with its picture, counts both, and deletes both", async () => {
+  const store = new MemorySecretStore();
+  const archive = await turnedOn(store, 1_300);
+  expect(await archive.keep(filmed("a"), film)).toBe("kept");
+  expect(await archive.keep(filmed("b"), film)).toBe("full");
+  expect(await archive.photo("a")).toEqual(PHOTO);
+  expect(await archive.video("a")).toEqual(FILM);
+  await archive.read();
+  const read = archive.getSnapshot();
+  expect(read).toMatchObject({ stories: [filmed("a")] });
+  expect(read.kind === "ready" && read.bytes).toBeGreaterThan(PHOTO.length + FILM.length);
+  await archive.remove("a");
+  expect([await archive.photo("a"), await archive.video("a")]).toEqual([null, null]);
+});
+
+it("names each file of a video in the record, so that an app from before videos erases both and shows neither", async () => {
+  const store = new MemorySecretStore();
+  await (await turnedOn(store)).keep(filmed("a"), film);
+  const record = await store.get("story-archive");
+  const { stories } = JSON.parse(new TextDecoder().decode(record ?? new Uint8Array()));
+  const [, file] = stories;
+  // It erased the file of each id, and took no record with an entry that had no time.
+  expect(stories.map(({ id }: { id: string }) => id)).toEqual(["a", "a-video"]);
+  expect(file).not.toHaveProperty("at");
+  await eraseStoryArchive(store);
+  expect(await store.get("story-archive-a")).toBeNull();
+  expect(await store.get("story-archive-a-video")).toBeNull();
 });
 
 it("erases photos and record, also of a record another version wrote", async () => {

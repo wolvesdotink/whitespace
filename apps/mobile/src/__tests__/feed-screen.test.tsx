@@ -487,6 +487,7 @@ async function renderFeedWithViewer(api: AccountApi) {
     _layout: () => <Stack screenOptions={{ headerShown: false }} />,
     index: () => <FeedScreen api={api} />,
     "account-stories/[account]": Viewer,
+    "new-story": Viewer,
   });
 }
 
@@ -494,6 +495,9 @@ const previews = () =>
   within(screen.getByTestId("story-row"))
     .getAllByRole("button")
     .map((node) => (node.props as { accessibilityLabel?: string }).accessibilityLabel);
+
+/** Waits until the row shows somebody's preview. */
+const rowRead = () => screen.findAllByTestId(/^story-[0-9a-f]{32}$/);
 
 it("shows the followed accounts with a live story in the hub's order, and a preview opens their stories", async () => {
   // The hub's order: C's story is newer than B's; D has none.
@@ -506,8 +510,9 @@ it("shows the followed accounts with a live story in the hub's order, and a prev
   });
   await renderFeedWithViewer(memory.api);
   await screen.findByText("Morning light on the harbour.");
-  await screen.findByTestId("story-row");
+  await rowRead();
   expect(previews()).toEqual([
+    en["ownProfile.newStory"],
     `${inSentence(RTL_NAME)}, new story, open their stories`,
     `${inSentence(LONG_NAME)}, new story, open their stories`,
   ]);
@@ -520,13 +525,15 @@ it("shows the followed accounts with a live story in the hub's order, and a prev
 it.each([
   ["no account in the answer", { ok: true, value: [] } as const],
   ["a failed read", refused({ kind: "server" })],
-])("shows no row for %s, and the feed below loads", async (_, answer) => {
+])("shows only the way to write a story for %s, and the feed below loads", async (_, answer) => {
   const memory = memoryApi({ ...world(), stories: new Map([[B, [storyOf(B, 60)]]]) });
   memory.queue("readStoryRow", answer);
-  await renderFeed(memory.api);
+  await renderFeedWithViewer(memory.api);
   expect(await screen.findByText("Morning light on the harbour.")).toBeOnTheScreen();
   expect(memory.count("GET /stories/following")).toBe(1);
-  expect(screen.queryByTestId("story-row")).toBeNull();
+  expect(previews()).toEqual([en["ownProfile.newStory"]]);
+  await fireEvent.press(screen.getByRole("button", { name: en["ownProfile.newStory"] }));
+  expect(screen).toHavePathname("/new-story");
 });
 
 it("shows the picture of an author at the post and in the story row, and asks for it once", async () => {
@@ -603,7 +610,7 @@ it("puts unopened stories first once the row is read again, and shows no request
   ]);
   const memory = memoryApi({ ...world(), stories });
   await renderFeed(memory.api);
-  await screen.findByTestId("story-row");
+  await rowRead();
   const order = () =>
     screen.getAllByTestId(/^story-[bcd]{32}$/).map((node) => String(node.props["testID"])[6]);
   expect(order()).toEqual(["b", "c", "d"]);
@@ -625,8 +632,8 @@ it("reads the names of the first accounts of the row only, and of the next on re
     stories: new Map(accounts.map((account, i) => [account, [storyOf(account, 60 + i)]])),
   });
   await renderFeed(memory.api);
-  await screen.findByTestId("story-row");
-  expect(previews()).toHaveLength(ROW_STEP + 1); // the previews and "More stories"
+  await rowRead();
+  expect(previews()).toHaveLength(ROW_STEP + 2); // the previews, "New story" and "More stories"
   expect(memory.count("GET /profiles/by-account/")).toBe(ROW_STEP);
   await fireEvent.press(screen.getByRole("button", { name: en["storyRow.more"] }));
   expect(await screen.findByTestId(`story-${accounts[ROW_STEP]}`)).toBeOnTheScreen();

@@ -395,6 +395,8 @@ export function Player({
             <View
               style={{
                 flexDirection: "row",
+                // On a narrow page the time and the buttons go under the slider.
+                flexWrap: "wrap",
                 alignItems: "center",
                 gap: theme.space.xs,
                 // The glyphs of the outer buttons line up with the text.
@@ -415,7 +417,9 @@ export function Player({
                 </Text>
               ) : (
                 <>
-                  <div style={{ position: "relative", flex: 1, minWidth: 0 }}>
+                  <div
+                    style={{ position: "relative", flex: `1 1 ${theme.touch.min}px`, minWidth: 0 }}
+                  >
                     {peaks !== null && <Waveform peaks={peaks} played={now.at / now.length} />}
                     <input
                       type="range"

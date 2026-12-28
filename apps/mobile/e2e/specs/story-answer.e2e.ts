@@ -9,6 +9,7 @@ import {
   openAccountPage,
   openApp,
   openProfile,
+  openStoryWriter,
   secondAccount,
   signedInAccount,
 } from "../support/app";
@@ -50,7 +51,7 @@ test("a reader answers a story, its author reads which one, and no request names
   const ada = await secondAccount(newContext, newProfile("Ada Author"));
   for (const one of [page, ada.page]) await one.emulateMedia({ reducedMotion: "reduce" });
   await openProfile(ada.page);
-  await button(ada.page, text("ownProfile.newStory")).click();
+  await openStoryWriter(ada.page);
   await ada.page.getByTestId("story-text").fill(WORDS);
   const published = ada.page.waitForRequest((request) => request.method() === "PUT");
   await button(ada.page, text("storyWriter.publish")).click();

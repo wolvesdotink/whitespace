@@ -629,10 +629,10 @@ export type Problem =
   | { readonly kind: "story_video"; readonly fault: "refused" | "too_slow" | "no_room" | "not_yet" }
   /**
    * A story did not become a highlight. `full`: the profile holds as many as
-   * there can be (409 `too_many_highlights`). `no_photo`: neither the hub nor
-   * this device has the photo of the story.
+   * there can be (409 `too_many_highlights`). `no_photo`, `no_video`: neither the hub nor
+   * this device has the photo or the video of the story. `over`: the story ended meanwhile.
    */
-  | { readonly kind: "highlight"; readonly why: "full" | "no_photo" }
+  | { readonly kind: "highlight"; readonly why: "full" | "no_photo" | "no_video" | "over" }
   /** The post's author turned comments off (409 `comments_closed`). Nothing was stored. */
   | { readonly kind: "comments_closed" }
   /** The post takes comments of followers only (409 `followers_only`), and the account is none. */
@@ -1056,6 +1056,13 @@ export function problemOfThrown(error: unknown): Problem {
   return { kind: "unexpected" };
 }
 
+const HIGHLIGHT_MESSAGES = {
+  full: "highlights.full",
+  no_photo: "highlights.noPhoto",
+  no_video: "highlights.noVideo",
+  over: "highlights.over",
+} as const;
+
 /** The message a screen shows for a problem, with its values. */
 export function messageOf(problem: Problem): {
   id: MessageId;
@@ -1181,7 +1188,7 @@ export function messageOf(problem: Problem): {
     case "storage_full":
       return { id: "problem.storageFull" };
     case "highlight":
-      return { id: problem.why === "full" ? "highlights.full" : "highlights.noPhoto" };
+      return { id: HIGHLIGHT_MESSAGES[problem.why] };
     case "photos_not_kept":
       return { id: "problem.photosNotKept" };
     case "node_unreachable":
