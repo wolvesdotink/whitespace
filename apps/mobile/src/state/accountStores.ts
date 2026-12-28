@@ -249,7 +249,11 @@ export function storesFor(api: AccountApi): AccountStores {
     },
   );
   const nodes = new NodeChoices(api.account, api.nodeStorage());
-  const images = new ImageStore(api.readImage, { nodes, relay: api.relayImage });
+  const images = new ImageStore(api.readImage, {
+    nodes,
+    relay: api.relayImage,
+    preview: api.readPreview,
+  });
   const archive = new StoryArchive(api.account, api.archiveStore());
   const keeper = new HighlightKeeper(api, highlights, images, archive, platformClock);
   const storyDraft = new StoryDraftStore(api, announcer, platformClock, kept, archive);

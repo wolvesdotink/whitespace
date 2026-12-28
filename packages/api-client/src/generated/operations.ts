@@ -808,6 +808,23 @@ export const operationTable = {
       }
     }
   },
+  "/media/previews-for-members/{post_or_story_id}/{object_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "bytes"
+      }
+    }
+  },
+  "/media/previews/{post_or_story_id}/{object_id}": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "bytes"
+      }
+    }
+  },
   "/media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}": {
     "get": {
       "signed": true,

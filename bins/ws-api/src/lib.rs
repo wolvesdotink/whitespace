@@ -655,10 +655,17 @@ pub fn with_hosted_media(state: AppState, media: HostedMedia) -> AppState {
 }
 
 /// `state` with `egress`, over which the modules fetch from addresses that
-/// strangers name, and the way to people's storage nodes over it, for viewers
-/// too with `relay`. A system that cannot set up HTTPS keeps the hub running:
-/// it logs the error, and nobody can connect a node.
-fn with_nodes(state: AppState, hub_root: &VerifyingKey, egress: Egress, relay: bool) -> AppState {
+/// strangers name, and the way to people's storage nodes over it, for new
+/// uploads with `uploads` and for viewers with `relay`. A system that cannot set
+/// up HTTPS keeps the hub running: it logs the error, and nobody can connect a
+/// node.
+fn with_nodes(
+    state: AppState,
+    hub_root: &VerifyingKey,
+    egress: Egress,
+    uploads: bool,
+    relay: bool,
+) -> AppState {
     if egress == Egress::Own {
         warn!(
             "this process itself fetches from the addresses strangers name: set WS_FETCH_SOCKET \
@@ -666,11 +673,19 @@ fn with_nodes(state: AppState, hub_root: &VerifyingKey, egress: Egress, relay: b
         );
     }
     let nodes = ws_media::Nodes::new(hub_root, &egress);
+    let nodes = nodes.map(|nodes| if uploads { nodes.with_uploads() } else { nodes });
     let relay = relay.then(|| ws_media::Relay::new(&egress)).transpose();
     let state = state.with_extension(egress);
     match nodes.and_then(|nodes| Ok((nodes, relay?))) {
-        Ok((nodes, None)) => state.with_extension(nodes),
-        Ok((nodes, Some(relay))) => state.with_extension(nodes).with_extension(relay),
+        Ok((nodes, relay)) => {
+            let (open, relayed) = (nodes.is_open(), relay.is_some());
+            info!(open, relayed, "photos on people's own computers");
+            let state = state.with_extension(nodes);
+            match relay {
+                Some(relay) => state.with_extension(relay),
+                None => state,
+            }
+        }
         Err(error) => {
             error!(%error, "the hub cannot reach storage nodes");
             state
@@ -1117,7 +1132,13 @@ pub async fn run(config: Config) -> Result<(), RunError> {
         }
         state = with_hosted_media(state, media);
     }
-    state = with_nodes(state, &config.root_key, config.egress, config.media_relay);
+    state = with_nodes(
+        state,
+        &config.root_key,
+        config.egress,
+        config.storage_nodes,
+        config.media_relay,
+    );
     state = config
         .push
         .install(state)

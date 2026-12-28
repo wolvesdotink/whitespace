@@ -104,10 +104,10 @@ impl From<Missing> for Failure {
     }
 }
 
-/// The one answer to whatever the relay does not serve, so that it tells
+/// The one answer to whatever this reader does not get, so that it tells
 /// nobody which posts, stories and photos exist.
-fn not_found() -> Failure {
-    Failure::refuse(Code::NotFound, "The hub relays no such photo.")
+pub(crate) fn not_found() -> Failure {
+    Failure::refuse(Code::NotFound, "The hub has no such photo for this reader.")
 }
 
 /// Where a photo is and what it is, from the manifest the hub verified.
@@ -267,13 +267,7 @@ pub(crate) async fn relayed(
         "This hub does not relay photos. Load them from their provider.",
     ))?;
     let mut conn = state.pool().acquire().await?;
-    let author = author(state, &mut conn, &content, &viewer).await?;
-    let users = state
-        .manifest_users()
-        .ok_or(Failure::Internal("the app has no manifest users"))?;
-    let Some(manifest) = users.content_manifest(&mut conn, &content).await? else {
-        return Err(not_found());
-    };
+    let (author, manifest) = shown_manifest(state, &mut conn, &content, &viewer).await?;
     let source = store::source(&mut conn, &manifest, &photo).await?;
     let source = source.ok_or_else(not_found)?;
     drop(conn);
@@ -283,6 +277,22 @@ pub(crate) async fn relayed(
         media_type: source.media_type,
         body: relay.body(author, bytes),
     })
+}
+
+/// The author and the manifest of `content`, a post, a story or a draft that
+/// `viewer` reads now. Any other content is [`not_found`].
+pub(crate) async fn shown_manifest(
+    state: &AppState,
+    conn: &mut PgConnection,
+    content: &ContentId,
+    viewer: &Viewer,
+) -> Result<(AccountId, ContentId), Failure> {
+    let author = author(state, conn, content, viewer).await?;
+    let users = state
+        .manifest_users()
+        .ok_or(Failure::Internal("the app has no manifest users"))?;
+    let manifest = users.content_manifest(conn, content).await?;
+    Ok((author, manifest.ok_or_else(not_found)?))
 }
 
 /// The account of `content`, a post, a story or a draft that `viewer` reads now.

@@ -2196,7 +2196,8 @@ export interface paths {
          *        and this hub, that it is at most an hour old, and that the hub took
          *        no newer one of this node. The code the account is connected by gets
          *        the first answer again, without another check, while it is that young.
-         *     2. That no other node is connected.
+         *     2. That no other node is connected, and that the hub connects nodes, or
+         *        that this one is connected already.
          *     3. The address: HTTPS, a public DNS name, port 443.
          *     4. The limits: one connect an hour after hosted storage, one attempt at
          *        a time, and 3 failed attempts a day.
@@ -2205,8 +2206,8 @@ export interface paths {
          *        lease and returns it. This takes at most 20 seconds.
          *
          *     A newer code of the connected node changes its address, for every
-         *     account on it. Uploads still go to hosted storage: `POST /media/grants`
-         *     names where.
+         *     account on it. New photos then go to the node: `POST /media/grants` names
+         *     where each one goes.
          */
         post: operations["post_node"];
         /**
@@ -2270,6 +2271,51 @@ export interface paths {
          *     answered. The hub writes nothing about who read it.
          */
         get: operations["get_picture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/previews-for-members/{post_or_story_id}/{object_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Load the small preview of a photo of a post or a story in a private project.
+         * @description As the unsigned route, and also for what the caller reads as a member of a
+         *     project. An app asks here only after the unsigned route said `not_found`
+         *     about something in a project, since the hub learns who asks.
+         */
+        get: operations["get_preview_for_member"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/media/previews/{post_or_story_id}/{object_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Load the small preview of a photo on somebody's own computer.
+         * @description For a photo of a post or a story that everyone reads. An app shows it while
+         *     the computer that keeps the photo is slow or does not answer. The preview is
+         *     the hub's word: the author did not sign it. The hub does not ask the
+         *     computer, and stores nothing about who asked: the request is not signed.
+         */
+        get: operations["get_preview"];
         put?: never;
         post?: never;
         delete?: never;
@@ -20795,7 +20841,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `wrong_account`: the code is for another account. `wrong_audience`: it is for another hub. `wrong_signer`, `bad_signature`: the node's signature does not verify. `device_too_new`: an owner of an organisation signed in on this device less than 14 days ago. */
+            /** @description `wrong_account`: the code is for another account. `wrong_audience`: it is for another hub. `wrong_signer`, `bad_signature`: the node's signature does not verify. `device_too_new`: an owner of an organisation signed in on this device less than 14 days ago. `nodes_closed`: this hub connects no new nodes now. */
             403: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -21112,6 +21158,110 @@ export interface operations {
                 };
             };
             /** @description `hosted_storage_off`: the hub runs without hosted storage. `unavailable`: the hosted provider is not ready, with `Retry-After`. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_preview_for_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of the post or the story that shows the photo, 66 lowercase hex digits. */
+                post_or_story_id: string;
+                /** @description The content id of the photo, 66 lowercase hex digits. */
+                object_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preview, at most 64 KiB. */
+            200: {
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description `malformed`: an id does not parse, or the request has a query or a body. Or the signature header does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request is not signed, or the signature was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: whatever the reason, the hub has no such preview for the caller. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_relay`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage, where the previews are. */
+            503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of the post or the story that shows the photo, 66 lowercase hex digits. */
+                post_or_story_id: string;
+                /** @description The content id of the photo, 66 lowercase hex digits. */
+                object_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The preview, at most 64 KiB. */
+            200: {
+                content: {
+                    "application/octet-stream": number[];
+                };
+            };
+            /** @description `malformed`: an id does not parse. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `sign_in_required`: the account shows this only to people who are signed in, and the request carries no reading pass. `reading_pass_refused`: the reading pass ended or is not one of this hub. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_found`: whatever the reason, the hub has no such preview for this reader: there is no such post or story, or not for everyone, or it does not show this photo, or the photo is not on somebody's own computer. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `media_relay`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `hosted_storage_off`: the hub runs without hosted storage, where the previews are. */
             503: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

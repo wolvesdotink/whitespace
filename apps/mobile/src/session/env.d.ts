@@ -9,7 +9,7 @@ declare namespace NodeJS {
     readonly EXPO_PUBLIC_SOURCE_URL?: string;
     /** The commit or release of this build, for "Free software". Without it the page names none. */
     readonly EXPO_PUBLIC_VERSION?: string;
-    /** `open` in a test build shows the way to connect a computer of one's own (`node/open.ts`). */
+    /** `open` shows the way to connect a computer of one's own (`node/open.ts`). */
     readonly EXPO_PUBLIC_OWN_COMPUTER?: string;
     /** `on` offers messages between two people (`src/messages/offered.ts`). */
     readonly EXPO_PUBLIC_MESSAGES?: string;

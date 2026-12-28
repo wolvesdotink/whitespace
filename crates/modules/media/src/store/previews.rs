@@ -1,6 +1,6 @@
 //! The previews of images that live on people's storage nodes: a small copy
-//! at the hub's hosted storage, so that a moderator sees a reported picture
-//! while the node is silent. See step 7 of "Publishing with a node" in
+//! at the hub's hosted storage, so that readers see it while the node is slow
+//! or silent, and a moderator a reported picture. See step 7 of "Publishing with a node" in
 //! `docs/decisions/0005-connect-a-node.md`.
 //!
 //! A preview is an object at the hosted provider that no account holds, so
@@ -197,10 +197,11 @@ pub(crate) async fn drop_unneeded(
     Ok(())
 }
 
-/// For [`ws_core::ManifestRecords::preview_for_case`]. A manifest without a
+/// The preview of `original` as an image of the manifest `manifest_id`, for
+/// readers and for [`ws_core::ManifestRecords::preview_for_case`]. A manifest without a
 /// lease at another provider has none, also when somebody else keeps the same
 /// photo on a node.
-pub(crate) async fn preview_for_case(
+pub(crate) async fn of_manifest(
     pool: &PgPool,
     hosted: &HostedMedia,
     manifest_id: &ContentId,

@@ -91,8 +91,8 @@
 //!
 //! A person connects a node of their own with the code it printed, see
 //! [`Nodes`]. [`check_nodes`] asks every connected node once a day whether
-//! it still answers, and [`renew_node_leases`] renews what is there. New
-//! uploads go to a node only with [`Nodes::with_uploads`]. With a [`Relay`]
+//! it still answers, and [`renew_node_leases`] renews what is there. People
+//! connect nodes and upload there only with [`Nodes::with_uploads`]. With a [`Relay`]
 //! viewers get the photos there through the hub, and [`write_relayed`] reports
 //! what that sent.
 //!
@@ -181,6 +181,7 @@ mod known;
 mod nodes;
 mod peaks;
 mod photos;
+mod previews;
 mod records;
 mod relay;
 mod renditions;

@@ -270,13 +270,19 @@ fn signed_response(
 
 #[sqlx::test(migrations = false)]
 async fn serves_until_sigterm_then_exits_cleanly(pool: PgPool) {
-    let texts = [("WS_API_LEGAL_TEXTS_DIR", common::LEGAL_TEXTS.to_owned())];
-    let mut server = Server::start_with(&database_url(&pool), KeyFiles::valid(), &texts);
+    let settings = [
+        ("WS_API_LEGAL_TEXTS_DIR", common::LEGAL_TEXTS.to_owned()),
+        ("WS_API_STORAGE_NODES", "on".to_owned()),
+    ];
+    let mut server = Server::start_with(&database_url(&pool), KeyFiles::valid(), &settings);
     let listening = server.wait_for_log("listening");
     let addr: SocketAddr = listening["fields"]["addr"]
         .as_str()
         .and_then(|addr| addr.parse().ok())
         .unwrap_or_else(|| panic!("no address in {listening}"));
+    let nodes = server.wait_for_log("photos on people's own computers");
+    assert_eq!(nodes["fields"]["open"], true);
+    assert_eq!(nodes["fields"]["relayed"], false);
 
     let deadline = Instant::now() + WAIT_LIMIT;
     while http_get(addr, "/readyz").ok() != Some(200) {

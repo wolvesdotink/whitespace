@@ -7,7 +7,9 @@ use ws_core::Reader;
 use super::*;
 use crate::relay::{Relayed, Viewer, relayed};
 
-fn ids(path: Result<Path<(String, String)>, PathRejection>) -> Result<[ContentId; 2], Failure> {
+pub(super) fn ids(
+    path: Result<Path<(String, String)>, PathRejection>,
+) -> Result<[ContentId; 2], Failure> {
     let ids = path.ok().and_then(|Path((content, photo))| {
         Some([
             text::parse_content_id(&content)?,
