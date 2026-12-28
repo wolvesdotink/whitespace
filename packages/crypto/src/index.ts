@@ -116,7 +116,7 @@ export {
   ViewerState,
   WhitespaceCrypto,
 } from "./core.ts";
-export { checkWithPins, pinAccounts } from "./directory.ts";
+export { checkWithPins, pinAccounts, pinFirstContact } from "./directory.ts";
 export {
   type DownloadAttempt,
   type DownloadOptions,
@@ -171,6 +171,7 @@ export {
   type KeyMember,
   OrganisationKeys,
   type OrganisationKeysOptions,
+  type ReplacedKey,
   type ViewerInUse,
 } from "./organisationKeys.ts";
 export {

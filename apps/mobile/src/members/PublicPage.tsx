@@ -62,7 +62,8 @@ export function PublicPage<P extends PublicWords>({
   /** The same function while the screen is open. */
   voiceMenu?: (page: P, post: string) => PostMenuProps;
   edits?: (page: P) => boolean;
-  children: (page: P) => ReactNode;
+  /** `refresh` reads the posts again. */
+  children: (page: P, refresh: () => void) => ReactNode;
 }) {
   const intl = useIntl();
   const leave = useLeave();
@@ -83,7 +84,7 @@ export function PublicPage<P extends PublicWords>({
         voiceMenu={voiceMenu}
         edits={edits?.(answer.value) === true}
       >
-        {children(answer.value)}
+        {children}
       </Found>
     );
   }
@@ -127,7 +128,7 @@ function Found<P extends PublicWords>({
   followable: boolean;
   voiceMenu: ((page: P, post: string) => PostMenuProps) | undefined;
   edits: boolean;
-  children: ReactNode;
+  children: (page: P, refresh: () => void) => ReactNode;
 }) {
   const { name, description, links, manages } = page;
   const intl = useIntl();
@@ -198,7 +199,7 @@ function Found<P extends PublicWords>({
                 </>
               }
             />
-            {children}
+            {children(page, refresh)}
           </View>
         }
         items={items}

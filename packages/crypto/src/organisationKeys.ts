@@ -113,8 +113,17 @@ interface Confirmed {
   readonly kind: KeyKind;
 }
 
+/** The last time a root key took the place of a lost one. */
+export interface ReplacedKey {
+  /** The code of the root key that the directory shows now. */
+  readonly code: string;
+  /** In seconds since the Unix epoch, as whoever made the replacement says. */
+  readonly at: number;
+}
+
 /** The root key that the directory shows now, and the last change that led to it. */
 interface Shown {
+  readonly answer: ServedRootKey;
   readonly rootKey: Uint8Array;
   readonly last: Uint8Array | null;
 }
@@ -354,6 +363,27 @@ export class OrganisationKeys {
   }
 
   /**
+   * `refresh` for those of `organisations` of which this device keeps a root
+   * key. Answers all it keeps one of. A directory answer about one of them that
+   * does not follow from its root key keeps the others from nothing.
+   */
+  async refreshKept(
+    organisations: Iterable<string>,
+    viewer?: ViewerInUse,
+  ): Promise<ReadonlySet<string>> {
+    const kept = new Set((await this.rootKeys()).keys());
+    for (const id of organisations) {
+      if (!kept.has(id)) continue;
+      try {
+        await this.refresh(id, viewer);
+      } catch (error: unknown) {
+        if (!(error instanceof CryptoError)) throw error;
+      }
+    }
+    return kept;
+  }
+
+  /**
    * `refresh`, for somebody who agreed to `agreed`. Returns the root key that
    * the directory shows, also one that is still asked about, and its last
    * change, if any. `null` while there is none, or a set-up goes on.
@@ -395,7 +425,7 @@ export class OrganisationKeys {
         return { ...rest, rootKey, keys: { ...speaking, ...(root && { root }) } };
       });
       if (asked === null) pinInUse(using, certificates, id, answer, pinned);
-      return { rootKey: pinned, last: viewer.rootKeyChanges(id).at(-1) ?? null };
+      return { answer, rootKey: pinned, last: viewer.rootKeyChanges(id).at(-1) ?? null };
     });
   }
 
@@ -425,6 +455,33 @@ export class OrganisationKeys {
     const answer = await this.#client.get(route, { path, cache: "reload" });
     const { error } = answer.ok ? { error: null } : answer;
     return error instanceof ApiProblem && error.status === 404 ? null : need(answer);
+  }
+
+  /**
+   * The last replacement of a lost root key of `organisation` that the
+   * directory shows, for its page, or `null`. Of an organisation this device
+   * keeps a root key of it does what `refresh` does first.
+   */
+  async replaced(organisation: string, viewer?: ViewerInUse): Promise<ReplacedKey | null> {
+    const keeps = (await this.#kept(organisation)).rootKey !== null;
+    const shown = keeps ? await this.#refresh(organisation, null, viewer) : null;
+    const answer = shown?.answer ?? (await this.#served(organisation));
+    if (answer === null) return null;
+    const id = fromHex(organisation);
+    return this.#verifying([], (fresh) => {
+      pinOrganisation(fresh, id, answer, null, () => true);
+      const [at, rootKey] = [fresh.lostKeyReplacedAt(id), fresh.pinnedRootKey(id)];
+      if (at === null || rootKey === null) return null;
+      return { code: compareCode(this.#options.crypto, rootKey), at };
+    });
+  }
+
+  /** The organisations about whose root key the person has to answer. It asks nobody. */
+  async open(): Promise<readonly string[]> {
+    const { organisations } = await this.#stored();
+    return Object.entries(organisations).flatMap(([id, { asked }]) =>
+      asked?.declined === false ? [id] : [],
+    );
   }
 
   /**

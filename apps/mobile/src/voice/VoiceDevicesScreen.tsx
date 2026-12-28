@@ -27,7 +27,7 @@ type Shown = {
 };
 
 async function readShown(api: AccountApi, id: string): Promise<Outcome<Shown>> {
-  const [page, looked] = await Promise.all([api.organisations.read(id), api.voice.lookAgain([id])]);
+  const [page, looked] = await Promise.all([api.organisations.read(id), api.voice.lookAgain(id)]);
   if (!page.ok) return page;
   if (!looked.ok) return looked;
   const voice = await api.voice.read(id);

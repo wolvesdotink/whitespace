@@ -132,6 +132,31 @@ export function pinAgreed(
 }
 
 /**
+ * Pins the root key that the directory shows for `organisation` (hex) in
+ * `viewer`, also one that took the place of a lost one, which `pinAccounts`
+ * refuses (directory protocol section 8.7). Only for first contact with an
+ * account that the hub names as an organisation: one that `viewer` has pinned
+ * stays as it is, and the caller checks that this device keeps no root key of
+ * it. What fails pins nothing.
+ */
+export async function pinFirstContact(
+  client: ApiClient,
+  viewer: ViewerState,
+  organisation: string,
+): Promise<void> {
+  const path = { account: organisation };
+  const answer = await client.get("/directory/accounts/{account}/root-key", { path });
+  const id = fromHex(organisation);
+  if (!answer.ok || viewer.pinnedRootKey(id) !== null) return;
+  try {
+    const { statement } = decoded(answer.data);
+    pinAgreed(viewer, id, answer.data, viewer.statedRootKey(id, statement));
+  } catch {
+    // Pins nothing.
+  }
+}
+
+/**
  * How many root keys one read asks for at a time: fewer than the hub looks
  * up at once (`ROUTE_LOOKUPS` in crates/modules/directory), so that one
  * reader leaves a place for others.

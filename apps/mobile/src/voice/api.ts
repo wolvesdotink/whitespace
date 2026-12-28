@@ -6,6 +6,7 @@ import type {
   KeyKind,
   KeyMember,
   OrganisationKeys,
+  ReplacedKey,
   ViewerInUse,
 } from "@whitespace/crypto";
 import type { OrganisationsApi, Role } from "../organisations/api";
@@ -36,6 +37,14 @@ export interface MainKeyChange {
   readonly replacement: boolean;
 }
 
+/** What a reader reads about the main key of an organisation. */
+export interface ReplacedMainKey {
+  /** The one the person has to compare, or said no to, if this device keeps an older one. */
+  readonly asked: HeldKeys["asked"];
+  /** The last replacement of a lost one, whoever made it, or `null` if there was none. */
+  readonly last: ReplacedKey | null;
+}
+
 /**
  * Who may post as an organisation: this device, and for an owner or admin
  * the devices of the others (docs/decisions/0007-organisation-voice.md,
@@ -57,11 +66,21 @@ export interface VoiceApi {
   /** Keeps the root key of an organisation that the person followed on this device. */
   keepFollow(organisation: string): Promise<void>;
   /**
-   * Asks the directory which root key counts now, of those among
-   * `organisations` whose root key the device keeps. After a look that failed
-   * the device does not know whether one was replaced.
+   * Asks the directory which root key of `organisation` counts now, if the
+   * device keeps one. After a look that failed the device does not know whether
+   * it was replaced.
    */
-  lookAgain(organisations: Iterable<string>): Promise<Outcome<void>>;
+  lookAgain(organisation: string): Promise<Outcome<void>>;
+  /**
+   * The same for those of `organisations` of which the device keeps a root key,
+   * and answers all it keeps one of. What the directory shows of one that does
+   * not follow from its root key ends the look at that one alone.
+   */
+  lookAtKept(organisations: Iterable<string>): Promise<Outcome<ReadonlySet<string>>>;
+  /** What the page of an organisation says to everybody about a replaced main key. */
+  readReplaced(organisation: string): Promise<Outcome<ReplacedMainKey>>;
+  /** The organisations about whose main key the person has not answered. It asks no hub. */
+  readOpenQuestions(): Promise<Outcome<readonly string[]>>;
   /** Erases what the device keeps of `organisation`, once the person left it or ended the follow. */
   forget(organisation: string, why: KeepsFor): Promise<void>;
   /** The same for one organisation, and what the device can do then. */
@@ -214,11 +233,17 @@ export function voiceApi(
     keepFollow: async (organisation) => {
       await keep([organisation], "follow");
     },
-    lookAgain: (organisations) =>
+    lookAgain: (organisation) =>
       run(async (keys) => {
-        const known = await keys.rootKeys();
-        for (const id of organisations) if (known.has(id)) await keys.refresh(id, pins);
+        if ((await keys.rootKeys()).has(organisation)) await keys.refresh(organisation, pins);
       }),
+    lookAtKept: (organisations) => run((keys) => keys.refreshKept(organisations, pins)),
+    readReplaced: (organisation) =>
+      run(async (keys) => {
+        const last = await keys.replaced(organisation, pins);
+        return { asked: (await keys.read(organisation)).asked, last };
+      }),
+    readOpenQuestions: () => run((keys) => keys.open()),
     forget: async (organisation, why) => {
       kept.delete(`${why} ${organisation}`);
       if (why === "follow") waiting.delete(organisation);

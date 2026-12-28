@@ -45,6 +45,7 @@ export type CryptoCore = Pick<
   | "listDevices"
   | "loadViewerState"
   | "pinAccounts"
+  | "pinFirstContact"
   | "checkWithPins"
   | "saveViewerState"
   | "unixSeconds"

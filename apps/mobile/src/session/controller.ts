@@ -2806,7 +2806,7 @@ export class SessionController {
         live,
         stored,
         mediaOf,
-        voices.lookAgain,
+        learnKeys,
       );
       if (!read.ok) return read;
       return {
@@ -3062,12 +3062,29 @@ export class SessionController {
         if (ended.ok) await voices.forget(id, "follow");
         return ended;
       },
-      readPublicPage: async (id) => {
-        const page = await pages.readPublicPage(id);
-        // So that a replaced root key is asked about soon, and not at the next voice key.
-        if (page.ok && VOICES_OFFERED) void voices.lookAgain([id]);
-        return page;
-      },
+    };
+    /**
+     * Looks which root keys count, once `viewer` did not verify what `refused`
+     * wrote. The device goes on by a root key that it keeps, whatever the hub
+     * calls the account by now, until the person agrees to another. Of an
+     * account that it knows no root key of, it can only believe the hub, also
+     * that it is an organisation, whose root key can be a replaced one.
+     */
+    const learnKeys: LearnKeys = async (viewer, refused) => {
+      // The hub names no organisation to a visitor.
+      if (!VOICES_OFFERED || refused.size === 0 || account === "") return false;
+      const pinned = (id: string) => viewer.pinnedRootKey(env.core.fromHex(id));
+      const looked = await voices.lookAtKept(refused.keys());
+      // A device that cannot say what it keeps takes nothing by itself.
+      const kept = looked.ok ? looked.value : refused;
+      for (const id of refused.keys()) {
+        if (!live()) return false;
+        if (kept.has(id) || pinned(id) !== null) continue;
+        if ((await pages.readFound(id)).ok && live()) {
+          await env.core.pinFirstContact(hub, viewer, id);
+        }
+      }
+      return live() && [...refused].some(([id, then]) => String(pinned(id)) !== String(then));
     };
     /**
      * What names the organisations with the ids `paid`, each read once. Without
@@ -3150,7 +3167,7 @@ export class SessionController {
         },
         readDraft: (draft, organisation) =>
           this.#readDraft({
-            ...{ env, crypto, hub, live, stored, mediaOf },
+            ...{ env, crypto, hub, live, stored, mediaOf, learnKeys },
             draft: { ...draft, account, organisation },
           }),
         publishStory: async (approved, organisation) => {
@@ -3729,7 +3746,7 @@ export class SessionController {
           gateOf,
           relayOf,
           payersOf,
-          voices.lookAgain,
+          learnKeys,
         ),
       readProjectStories: (project, member, signal) =>
         this.#readStories(
@@ -3743,7 +3760,7 @@ export class SessionController {
           gateOf,
           relayOf,
           payersOf,
-          voices.lookAgain,
+          learnKeys,
         ),
       readStoryRow: async () => {
         const answer = await env.core.readFollowedStories({ client: hub });
@@ -4714,6 +4731,7 @@ export class SessionController {
       draft: { account, request, draft, author, organisation },
       live,
       stored,
+      learnKeys,
     }: DraftReading,
     signal?: AbortSignal,
   ) {
@@ -4738,7 +4756,8 @@ export class SessionController {
     addCertificates(core, viewer, { directory });
     if (author !== account) await core.pinAccounts(hub, viewer, [author], undefined);
     if (!live() || this.#othersPins !== viewer) return unexpected;
-    const verified = await core.checkWithPins(hub, viewer, undefined, (failed) => {
+    const refused: Refused = new Map();
+    const check = (failed: (author: string, error: unknown) => void) => {
       try {
         const signed = core.fromBase64(envelope);
         const requested = core.fromHex(draft);
@@ -4762,10 +4781,13 @@ export class SessionController {
         const shows = "post" in input ? viewer.verifyDraft(input) : viewer.verifyStoryDraft(input);
         return { input, media, shows };
       } catch (error: unknown) {
+        refused.set(author, viewer.pinnedRootKey(core.fromHex(author)));
         failed(author, error);
         return null;
       }
-    });
+    };
+    let verified = await core.checkWithPins(hub, viewer, undefined, check);
+    if (verified === null && (await learnKeys(viewer, refused))) verified = check(() => {});
     if (!live() || this.#othersPins !== viewer) return unexpected;
     if (verified === null) return unverified;
     const { input, media, shows } = verified;
@@ -5006,7 +5028,7 @@ export class SessionController {
     gateOf: (gate: ImageGate) => ProviderGate,
     relayOf: RelayOf,
     payersOf: PayersOf,
-    lookAgain: VoiceApi["lookAgain"],
+    learnKeys: LearnKeys,
   ): Promise<Outcome<AccountStories>> {
     const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
     if (!live() || !isAccountId(story)) return unexpected;
@@ -5014,18 +5036,20 @@ export class SessionController {
       const viewer =
         this.#othersPins ?? (await this.#newOthersPins(env, crypto, hub, account, live, stored));
       if (viewer === null) return unexpected;
-      const refused = new Set<string>();
+      const refused: Refused = new Map();
       const reading = {
         client: hub,
         viewer,
         signal,
-        refused: (author: string) => void refused.add(author),
+        refused: (author: string, pinned: Uint8Array | null) => void refused.set(author, pinned),
       };
-      const list = await (member === undefined
-        ? env.core.readAccountStories({ ...reading, account: story })
-        : env.core.readProjectStories({ ...reading, project: story, member }));
+      const read = () =>
+        member === undefined
+          ? env.core.readAccountStories({ ...reading, account: story })
+          : env.core.readProjectStories({ ...reading, project: story, member });
+      let list = await read();
+      if (list.ok && (await learnKeys(viewer, refused))) list = await read();
       if (!list.ok) return { ok: false, problem: problemOf(list.error) };
-      if (VOICES_OFFERED && refused.size > 0) await lookAgain(refused);
       const payers = await payersOf(list.stories.map(({ paidBy }) => paidBy));
       if (!live() || this.#othersPins !== viewer) return unexpected;
       const addresses = lookupOf(viewer);
@@ -5177,7 +5201,7 @@ export class SessionController {
    * the person saw would keep a list of the accounts they looked at on the
    * device (principle 3 of the plan). Of the organisations that the person
    * follows or belongs to, `OrganisationKeys` keeps the root key. Once a post
-   * of one shows that it has another now, the device asks which.
+   * of an organisation shows that it has another now, `learnKeys` looks which.
    *
    * The own account's root key never comes from the hub: the state pins it
    * first hand when it is made, so a post that claims the own account
@@ -5198,7 +5222,7 @@ export class SessionController {
     live: () => boolean,
     stored: () => Promise<boolean>,
     mediaOf: (viewer: ViewerState) => PostMedia,
-    lookAgain: VoiceApi["lookAgain"],
+    learnKeys: LearnKeys,
   ): Promise<Outcome<PostsPage>> {
     const unexpected = { ok: false, problem: { kind: "unexpected" } } as const;
     if (!live()) return unexpected;
@@ -5220,17 +5244,16 @@ export class SessionController {
       authors.delete(own);
       await env.core.pinAccounts(hub, viewer, authors, undefined);
       if (!live() || this.#othersPins !== viewer) return unexpected;
-      const refused = new Set<string>();
-      const posts = await env.core.checkWithPins(hub, viewer, undefined, (failed) =>
-        verifyPage(env.core, viewer, mediaOf(viewer), list, page, (author, error) => {
-          refused.add(author);
+      const refused: Refused = new Map();
+      const check = (failed: (author: string, error: unknown) => void) => {
+        refused.clear();
+        return verifyPage(env.core, viewer, mediaOf(viewer), list, page, (author, error) => {
+          refused.set(author, viewer.pinnedRootKey(env.core.fromHex(author)));
           failed(author, error);
-        }),
-      );
-      if (VOICES_OFFERED && refused.size > 0) {
-        // The next page asks again, and this one shows without the answer.
-        await lookAgain(refused);
-      }
+        });
+      };
+      let posts = await env.core.checkWithPins(hub, viewer, undefined, check);
+      if (await learnKeys(viewer, refused)) posts = check(() => {});
       if (!live() || this.#othersPins !== viewer) return unexpected;
       return { ok: true, value: { posts, nextCursor: page.next_cursor ?? null } };
     } catch {
@@ -5591,6 +5614,7 @@ type DraftReading = {
   readonly live: () => boolean;
   readonly stored: () => Promise<boolean>;
   readonly mediaOf: (viewer: ViewerState) => PostMedia;
+  readonly learnKeys: LearnKeys;
 };
 
 /** What the hub derived from a video or a sound, as it serves it. */
@@ -5610,6 +5634,16 @@ type RelayOf = (
   readonly isOff: () => boolean;
   readonly refused: () => RelayRefusal | null;
 };
+
+/** Whose posts or stories did not verify, with the root key that was pinned for them then. */
+type Refused = Map<string, Uint8Array | null>;
+
+/**
+ * Looks which root key those of `refused` have, and answers whether `viewer`
+ * goes by another now than when it refused them, also one that another read
+ * learned meanwhile.
+ */
+type LearnKeys = (viewer: ViewerState, refused: Refused) => Promise<boolean>;
 
 /** What names each of the organisations with these ids whose page can be read. */
 type PayersOf = (

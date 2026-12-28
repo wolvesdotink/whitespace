@@ -13,6 +13,7 @@ import { personName, pictureOfPerson } from "../people/PeopleList";
 import { projectStoriesHref, storiesHref } from "../people/routes";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
+import { OpenMainKeys } from "../voice/OpenMainKeys";
 import { endOfNew, firstSeen, newestOf, unopenedFirst } from "./rules";
 import { useEntryItems } from "./useEntryItems";
 import { useRuns } from "./useRuns";
@@ -154,6 +155,7 @@ export function FeedScreen({ api }: { api: AccountApi }) {
               },
             })}
           />
+          <OpenMainKeys api={api} after={focused ? snapshot.items : null} />
           {row.shown.length > 0 && (
             <Text variant="caption" tone="muted">
               {intl.formatMessage({ id: "storyRow.rule" })}

@@ -5,19 +5,16 @@ import { type RefObject, useState } from "react";
 import { useIntl } from "react-intl";
 import { type FocusTarget, focus } from "../components/focus";
 import type { Change } from "../members/useChange";
-import { CopyButton } from "../organisations/CopyButton";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { dateOf } from "../statements/sentences";
-import { mainKeyPlaces } from "./mainKeyPlaces";
+import { CompareMainKey } from "./CompareMainKey";
 
 /**
  * Asks whether the new main key of an organisation is its own, after one took
  * the place of a lost one without the word of the old one: what changed, when,
- * and what to compare. The app opens no address of the website by itself, or
- * the website would learn who reads the organisation. If another main key
- * comes while the person compares, it says so, and the answers wait until they
- * asked for the new code.
+ * and what to compare. If another main key comes while the person compares, it
+ * says so, and the answers wait until they asked for the new code.
  */
 export function MainKeyQuestion({
   api,
@@ -28,6 +25,7 @@ export function MainKeyQuestion({
   change,
   start,
   onDone,
+  onAgreed,
 }: {
   api: AccountApi;
   id: string;
@@ -39,9 +37,10 @@ export function MainKeyQuestion({
   /** Takes the focus after an answer, since the pressed button leaves. */
   start: RefObject<FocusTarget | null>;
   onDone: () => Promise<unknown>;
+  onAgreed?: () => void;
 }) {
   const intl = useIntl();
-  const { announcer } = storesFor(api);
+  const { announcer, feed } = storesFor(api);
   const { code } = asked;
   const [again, setAgain] = useState(false);
   /** The code that the person saw here. */
@@ -61,8 +60,14 @@ export function MainKeyQuestion({
   const agree = () =>
     change.run(
       () => api.voice.agree(id, code),
-      // After a `false` the page shows what counts by now.
-      (agreed) => finish(agreed ? "mainKey.agreed" : null),
+      (agreed) => {
+        // After a `false` the page shows what counts by now.
+        finish(agreed ? "mainKey.agreed" : null);
+        if (!agreed) return;
+        // What needed the new main key shows from the next read on.
+        feed.markStale();
+        onAgreed?.();
+      },
     );
   const decline = () =>
     change.run(
@@ -72,7 +77,6 @@ export function MainKeyQuestion({
         finish("mainKey.stays");
       },
     );
-  const file = website === null ? null : mainKeyPlaces(website).file;
   return (
     <Panel gap="md" testID="main-key-question">
       <Text variant="title" level={2}>
@@ -95,15 +99,7 @@ export function MainKeyQuestion({
       ) : (
         <>
           <Text>{say("mainKey.compare")}</Text>
-          <Text selectable>{code}</Text>
-          {file !== null && (
-            <>
-              <Text>{say("mainKey.compareWebsite")}</Text>
-              <Text selectable>{file}</Text>
-              <CopyButton text={file} copy="organisation.copyFile" share="organisation.shareFile" />
-            </>
-          )}
-          <Text>{say("mainKey.comparePerson")}</Text>
+          <CompareMainKey code={code} from={from} website={website} />
           <Text>{say("mainKey.untilThen")}</Text>
           <PillButton
             label={say("mainKey.sameCode")}

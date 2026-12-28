@@ -244,8 +244,11 @@ export async function readAccountStories(options: {
   readonly viewer: ViewerState;
   readonly account: string;
   readonly signal?: AbortSignal;
-  /** Hears of each account whose root key does not vouch for a story of its own. */
-  readonly refused?: (account: string) => void;
+  /**
+   * Hears of each account whose root key does not vouch for a story of its
+   * own, and which one `viewer` had pinned then.
+   */
+  readonly refused?: Refused;
 }): Promise<StoryList> {
   const signal = options.signal !== undefined && { signal: options.signal };
   const answer = await options.client.get("/stories/by-account/{account}", {
@@ -272,7 +275,7 @@ export async function readProjectStories(options: {
   readonly project: string;
   readonly member: boolean;
   readonly signal?: AbortSignal;
-  readonly refused?: (account: string) => void;
+  readonly refused?: Refused;
 }): Promise<StoryList> {
   const { client, project } = options;
   const signal = options.signal !== undefined && { signal: options.signal };
@@ -291,6 +294,7 @@ export async function readProjectStories(options: {
 }
 
 type StoryPage = components["schemas"]["StoryPage"];
+type Refused = (account: string, pinned: Uint8Array | null) => void;
 
 /** Pins who wrote the stories of `list`, as `authorOf` says, and checks each against them. */
 async function checkPage(
@@ -298,7 +302,7 @@ async function checkPage(
     readonly client: ApiClient;
     readonly viewer: ViewerState;
     readonly signal?: AbortSignal;
-    readonly refused?: (account: string) => void;
+    readonly refused?: Refused;
   },
   list: StoryPage,
   authorOf: (entry: StoryPage["stories"][number]) => string | null,
@@ -312,15 +316,16 @@ async function checkPage(
     // An abort is the caller's answer, not stories that failed.
     if (error?.kind === "network" && error.aborted) return { ok: false, error };
   }
-  const refused = new Set<string>();
+  const refused = new Map<string, Uint8Array | null>();
   const checked = await checkWithPins(client, viewer, options.signal, (wrong) => {
     refused.clear();
     return checkStories(viewer, authors, list, (author, error) => {
-      if (error instanceof CryptoError && error.code === "wrong_signer") refused.add(author);
+      if (error instanceof CryptoError && error.code === "wrong_signer")
+        refused.set(author, viewer.pinnedRootKey(fromHex(author)));
       wrong(author, error);
     });
   });
-  for (const author of refused) options.refused?.(author);
+  for (const [author, pinned] of refused) options.refused?.(author, pinned);
   return checked;
 }
 
