@@ -9,6 +9,7 @@ import { AppState, Linking, Text } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
 import { DevicesScreen } from "../devices/DevicesScreen";
 import { blockableFrom, type Device, noticesOf } from "../devices/devices";
+import { ReplaceWords } from "../devices/ReplaceWords";
 import { useRead } from "../money/useRead";
 import { PushControl } from "../push/PushControl";
 import { NO_PUSH, type PushMessage } from "../push/push";
@@ -105,9 +106,7 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
   memory.world.devices.push(device("a", AT + DAY));
   await toFront();
   expect(
-    screen.getByText(
-      "Someone signed in to your account with your recovery words on January 16, 2027.",
-    ),
+    screen.getByText("Someone signed in to your account on January 16, 2027."),
   ).toBeOnTheScreen();
   await fireEvent.press(screen.getByRole("button", { name: en["devices.dismiss"] }));
   expect(screen.queryByTestId("account-notice")).toBeNull();
@@ -116,7 +115,7 @@ it("tells of a sign-in found when the app comes to the front, until it is dismis
   // The next start, with one more sign-in, tells only of that one.
   memory.world.devices.push(device("b", AT + 2 * DAY));
   await renderScreens(memory.api, routes);
-  expect(await screen.findByText(/recovery words on January 17, 2027\.$/)).toBeOnTheScreen();
+  expect(await screen.findByText(/^Someone signed in .* on January 17, 2027\.$/)).toBeOnTheScreen();
 });
 
 it("says that the terms changed, with the way to them, until each version is dismissed", async () => {
@@ -153,20 +152,18 @@ it("someone else's device is blocked with the words, and the app says so until n
   const notices = () => (
     <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />
   );
+  // The page of the new key, which this device cannot make yet.
+  memory.api.replacement.prepare = async () => ({ kind: "too_new", until: AT + 14 * DAY });
   const page = () => {
-    const { block } = useLocalSearchParams<{ block: string }>();
+    const { without } = useLocalSearchParams<{ without: string }>();
     return (
       <>
         {notices()}
-        <DevicesScreen api={memory.api} block={block} />
+        <ReplaceWords api={memory.api} leave={() => {}} without={without?.split(",") ?? []} />
       </>
     );
   };
-  const routes = {
-    index: notices,
-    "signed-in-devices": page,
-    "new-recovery-words": () => <Text>replacing</Text>,
-  };
+  const routes = { index: notices, "new-recovery-words": page };
   const { unmount } = await renderScreens(memory.api, routes);
   await fireEvent.press(await screen.findByRole("button", { name: en["devices.someoneElse"] }));
   expect(await screen.findByText(en["devices.blockConfirm"])).toBeOnTheScreen();
@@ -189,11 +186,11 @@ it("someone else's device is blocked with the words, and the app says so until n
   memory.world.devices = memory.world.devices.map((d) => ({ ...d, newUntil: null }));
   await toFront();
   await fireEvent.press(screen.getByRole("link", { name: en["replace.title"] }));
-  expect(await screen.findByText("replacing")).toBeOnTheScreen();
+  expect(screen).toHavePathname("/new-recovery-words");
   await next.unmount();
   memory.world.replacements = { kept: [AT + DAY], endedAt: null };
   await renderScreens(memory.api, routes);
-  expect(await screen.findByText(/^Your recovery words were replaced on/)).toBeOnTheScreen();
+  expect(await screen.findByText(/^Your account got a new key on/)).toBeOnTheScreen();
   expect(screen.queryByTestId("someone-else")).toBeNull();
 });
 
@@ -266,10 +263,11 @@ it("keeps a notice that the person answers before the replacements are read", as
   memory.world.replacements = { kept: [AT - DAY], endedAt: null };
   memory.queue("readReplacements", refused({ kind: "unreachable" }));
   const page = () => <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />;
-  await renderScreens(memory.api, { index: page, "signed-in-devices": page });
+  await renderScreens(memory.api, { index: page, "new-recovery-words": () => null });
   const answer = async () =>
     fireEvent.press(await screen.findByRole("button", { name: en["devices.someoneElse"] }));
   await answer();
+  await act(() => router.back());
   await toFront();
   await answer();
   // The older replacement did not take the words from them.

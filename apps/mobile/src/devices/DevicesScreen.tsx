@@ -27,11 +27,8 @@ const WORDS: DecisionsWords = {
   rule: "devices.rule",
 };
 
-/**
- * The account's devices: this one, the others that act for it, and those
- * that ended. `block` is the id of one whose block the page asks about.
- */
-export function DevicesScreen({ api, block }: { api: AccountApi; block?: string }) {
+/** The account's devices: this one, the others that act for it, and those that ended. */
+export function DevicesScreen({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
   const { devices } = storesFor(api);
@@ -51,30 +48,22 @@ export function DevicesScreen({ api, block }: { api: AccountApi; block?: string 
         </>
       }
     >
-      {(device) => (
-        <DevicePanel
-          key={device.id}
-          device={device}
-          own={own}
-          api={api}
-          asked={device.id === block}
-        />
-      )}
+      {(device) => <DevicePanel key={device.id} device={device} own={own} api={api} />}
     </DecisionsPage>
   );
 }
 
 /** One device, with only what the hub recorded of it, and its block. */
-function DevicePanel({
+export function DevicePanel({
   device,
   own,
   api,
-  asked,
+  asked = false,
 }: {
   device: Device;
   own: Device | undefined;
   api: AccountApi;
-  asked: boolean;
+  asked?: boolean;
 }) {
   const intl = useIntl();
   const { signedInAt, pausedUntil, endedAt } = device;

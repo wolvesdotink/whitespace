@@ -226,10 +226,10 @@ export {
   type PreparationResult,
   prepareReplacement,
   type ReplacementResult,
-  type ReplacePhraseOptions,
-  type ReplacePhraseResult,
+  type ReplaceRootKeyOptions,
+  type ReplaceRootKeyResult,
   readReplacements,
-  replacePhrase,
+  replaceRootKey,
   resealBackups,
   resumeReplacement,
 } from "./phrase.ts";

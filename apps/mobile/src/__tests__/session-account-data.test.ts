@@ -111,14 +111,14 @@ it("does not say that the old words count while it cannot read what became of a 
     loadCore: async () => ({
       ...core,
       readAccountRecord: (store) => (broken ? fails() : core.readAccountRecord(store)),
-      replacePhrase: () => {
+      replaceRootKey: () => {
         broken = true;
         return fails();
       },
     }),
   });
   const { replacement } = state.api;
-  const change = { old: "old", fresh: "new", keep: [] };
+  const change = { from: "old", fresh: "new", keep: [], keepPasskeys: [] };
   expect(await replacement.replace(change)).toMatchObject({ kind: "waiting" });
   // `null` would say that no change is stored.
   expect(await replacement.resume()).toMatchObject({ kind: "problem" });

@@ -169,10 +169,11 @@ export function AccountNotices({
               wasSomeoneElse={() => {
                 // Which words they have is not read yet, so the notice stays.
                 if (someone !== null) dismiss([...notice.ids, someone]);
-                if (replaces) return router.navigate(REPLACE_PATH);
-                const [device] = notice.ids;
-                const one = notice.kind === "signed_in" && notice.ids.length === 1;
-                router.navigate(one ? `${DEVICES_PATH}?block=${device}` : DEVICES_PATH);
+                // It is one page, whether this device can make the new key already or not yet.
+                const without = notice.kind === "signed_in" ? notice.ids.join() : "";
+                router.navigate(
+                  without === "" ? REPLACE_PATH : `${REPLACE_PATH}?without=${without}`,
+                );
               }}
             />
           ))}

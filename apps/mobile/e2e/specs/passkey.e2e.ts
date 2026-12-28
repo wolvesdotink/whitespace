@@ -174,16 +174,16 @@ test("a page gets no passkey of another host", async ({ page, guard }) => {
   expect((await guard.settle()).foreign).toEqual(["CONNECT app.example:443"]);
 });
 
-test("a passkey made at the sign-up opens the account at the next start, and in a browser that knows nothing of it", async ({
+test("a passkey made at the sign-up opens the account at the next start, gives it a new key, and signs in a browser that knows nothing of it", async ({
   page,
   stack,
   shoot,
 }) => {
-  const check = async (name: string) => {
-    await expectNoHorizontalOverflow(page, name);
-    await shoot(page, name);
-    await walkScreen(page, name);
-    await expectAccessible(page, name);
+  const check = async (name: string, on = page) => {
+    await expectNoHorizontalOverflow(on, name);
+    await shoot(on, name);
+    await walkScreen(on, name);
+    await expectAccessible(on, name);
   };
   const profile = newProfile();
   const url = namedUrl(stack);
@@ -221,6 +221,26 @@ test("a passkey made at the sign-up opens the account at the next start, and in 
   await expectTabs(page);
   await page.reload();
   await appReady(page);
+  await expectTabs(page);
+
+  // The passkey makes a new key for the account, and is what opens it from then on.
+  const choose = async (on: Page) => {
+    await openApp(on, new URL("/new-recovery-words", url).href);
+    await expect(on.getByText(text("replace.bodyPasskey"))).toBeVisible();
+    await on.getByRole("button", { name: text("replace.next") }).click();
+    await expect(on.getByRole("button", { name: text("replace.withPasskey") })).toBeDisabled();
+    await on.getByTestId("keep-passkey").click();
+  };
+  // In a tab of its own, since axe ends the authenticator of the page that it looks at.
+  const looked = await page.context().newPage();
+  await choose(looked);
+  await check("passkeys and devices that stay", looked);
+  await looked.close();
+  await choose(page);
+  await page.getByRole("button", { name: text("replace.withPasskey") }).click();
+  await expect(page.getByText(text("replace.replacedPasskeyHelp"))).toBeVisible();
+  await shoot(page, "new key made");
+  await page.getByRole("button", { name: text("replace.done") }).click();
   await expectTabs(page);
 
   // The secret of a passkey stays in the authenticator, also where its owner

@@ -100,7 +100,7 @@ import type { SeenStorage } from "../notifications/seen";
 import { type OrganisationsApi, organisationsApi } from "../organisations/api";
 import { type SharedDraftsApi, type SharedFiles, sharedDraftsApi } from "../organisations/drafts";
 import type { Payer } from "../page/advertising";
-import type { PasskeyApi } from "../passkeys/passkeys";
+import { type PasskeyApi, passkeyOf } from "../passkeys/passkeys";
 import type { Camera } from "../photos/camera";
 import { PUBLISH_TYPE } from "../photos/plan";
 import {
@@ -4528,24 +4528,36 @@ export class SessionController {
             const ready = await env.core.prepareReplacement(crypto, this.#options(env));
             if (!ready.ok) return answerOf(ready);
             const held = (await env.core.readAccountRecord(env.store))?.rootKey === "held";
-            return { kind: "ready", devices: ready.devices.map(deviceOf(own)), held };
+            const devices = ready.devices.map(deviceOf(own));
+            return {
+              kind: "ready",
+              devices,
+              passkeys: ready.openers.map(passkeyOf(env.core.toHex)),
+              held,
+            };
           }),
         check: async (phrase) => {
           const opened = await withRootKey(phrase, async () => null);
           return opened.ok ? null : opened.problem;
         },
         fresh: () => phraseOf(crypto.generateRootKey()),
-        replace: ({ old, fresh, keep }) =>
-          replacing(true, async () => {
-            const held = old === null ? await env.core.loadRootKey(crypto, env.store) : null;
-            const replaced = await env.core.replacePhrase(crypto, {
+        replace: async ({ from, fresh, keep, keepPasskeys }) => {
+          const answer = await replacing(true, async () => {
+            const held = from === null ? await env.core.loadRootKey(crypto, env.store) : null;
+            const replaced = await env.core.replaceRootKey(crypto, {
               ...this.#options(env),
-              oldPhrase: old ?? (held === null ? "" : phraseOf(held)),
+              from: from ?? (held === null ? "" : phraseOf(held)),
               newPhrase: fresh,
               keep: keep.map(({ id, signedInAt }) => ({ key_id: id, recorded_at: signedInAt })),
+              keepOpeners: keepPasskeys.map(({ id }) => id),
             });
             return answerOf(replaced);
-          }),
+          });
+          // A store that failed says nothing of the change.
+          return answer.kind === "waiting" && fresh === null
+            ? { ...answer, byPasskey: true }
+            : answer;
+        },
         reseal: async ({ old, fresh }) => {
           try {
             const phrases = { oldPhrase: old, newPhrase: fresh };
@@ -4631,14 +4643,7 @@ export class SessionController {
           try {
             const read = await env.core.readOpeners(crypto, this.#options(env));
             if (!read.ok) return { ok: false, problem: problemOfOwnKey(read) };
-            const value = read.openers.map(({ id, credentialId, name, madeOn, opened }) => ({
-              id: env.core.toHex(id),
-              credentialId,
-              name,
-              madeAt: madeOn * 86_400,
-              opened,
-            }));
-            return { ok: true, value };
+            return { ok: true, value: read.openers.map(passkeyOf(env.core.toHex)) };
           } catch (error: unknown) {
             return { ok: false, problem: problemOfThrown(error) };
           }

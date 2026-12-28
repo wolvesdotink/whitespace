@@ -12,13 +12,16 @@ import {
   loadSession,
   MemorySecretStore,
   openRootKeyFrom,
+  prepareReplacement,
   provePasskey,
   readAccountRecord,
   readOpeners,
+  replaceRootKey,
   type SecretStore,
   StoreOccupiedError,
   sendOpeners,
   signInWithPasskey,
+  signInWithPhrase,
   signPasskey,
   toHex,
   type WhitespaceCrypto,
@@ -308,6 +311,100 @@ test("a passkey opens the root key for one act on a device that has none", async
     step: "not_signed_in",
   });
   expect(unasked.secret).toEqual(new Uint8Array(32));
+});
+
+describe("a new root key", () => {
+  /** An account on a device without its root key, with the passkeys of two password managers. */
+  async function withTwo() {
+    const one = await withPasskey();
+    const other = { ...one, passkeys: memoryPasskeys() };
+    const list = await signed(other);
+    expect(await sendOpeners(crypto, { ...settings(one.store), list })).toEqual({ ok: true });
+    const words = (await loadRootKey(crypto, one.store))?.phrase() ?? "";
+    const proven = { ...settings(one.store), passkey: await used(one.passkeys) };
+    expect(await provePasskey(crypto, proven)).toMatchObject({ ok: true });
+    // The list is in the order of the ids, and not of who came first.
+    const idOf = async (by: MemoryPasskeys) => {
+      const opener = crypto.opener((await used(by)).secret);
+      const id = toHex(opener.id);
+      opener.dispose();
+      return id;
+    };
+    const [first, second] = [await idOf(one.passkeys), await idOf(other.passkeys)];
+    return { ...one, first, second, lost: other.passkeys, words };
+  }
+
+  /** How a sign-in on a new device ends, by a passkey or by words. */
+  async function signsIn(by: MemoryPasskeys | string) {
+    const options = settings(new MemorySecretStore());
+    const result =
+      typeof by === "string"
+        ? await signInWithPhrase(crypto, { ...options, phrase: by })
+        : await signInWithPasskey(crypto, { ...options, passkey: await used(by) });
+    return result.ok ? "signed in" : result.step;
+  }
+
+  test("goes to the passkeys that stay, and shuts out the others and the old words", async () => {
+    const { store, passkeys, lost: stolen, first, second, words } = await withTwo();
+    const ready = await prepareReplacement(crypto, settings(store));
+    expect(ready.ok && ready.openers.map(({ id }) => toHex(id))).toEqual([first, second].sort());
+    const options = { ...settings(store), newPhrase: null, keep: [] };
+    // The one that is touched has to stay: nothing else shows that somebody gets in.
+    const ending = { ...options, from: await used(passkeys), keepOpeners: [second] };
+    expect(await replaceRootKey(crypto, ending)).toEqual({ ok: false, step: "opener_ends" });
+    const unknown = { ...options, from: await used(passkeys), keepOpeners: [first, "ab"] };
+    expect(await replaceRootKey(crypto, unknown)).toEqual({ ok: false, step: "list_mismatch" });
+    expect(await signsIn(stolen)).toBe("signed in");
+
+    const from = await used(passkeys);
+    expect(await replaceRootKey(crypto, { ...options, from, keepOpeners: [first] })).toEqual({
+      ...{ ok: true, at: expect.any(Number), only_openers: true },
+      backups: { behind: 0, unverified: 0 },
+    });
+    expect(from.secret).toEqual(new Uint8Array(32));
+    expect(await readOpeners(crypto, settings(store))).toMatchObject({
+      openers: [{ name: "one", opened: true }],
+    });
+    expect(await signsIn(passkeys)).toBe("signed in");
+    expect(await signsIn(stolen)).toBe("closed");
+    expect(await signsIn(words)).toBe("replaced");
+    expect(await openRootKeyFrom(crypto, settings(store), await used(passkeys))).toMatchObject({
+      ok: true,
+    });
+  });
+
+  test("is the same one when a change that did not get through is signed again", async () => {
+    const { store, passkeys, lost: other, first, second } = await withTwo();
+    const bodies: string[] = [];
+    const cut: FetchFunction = (url, init) => {
+      if (!url.endsWith("/root-key-changes")) return fetch(url, init);
+      bodies.push(String(init.body));
+      return lost();
+    };
+    const options = { newPhrase: null, keep: [], keepOpeners: [first, second] };
+    const from = await used(passkeys);
+    const waits = await replaceRootKey(crypto, { ...settings(store, cut), ...options, from });
+    expect(waits).toMatchObject({ step: "waiting", only_openers: true });
+    // Nobody but the passkeys can open the new root key by now, and either of them can.
+    const again = { ...options, keepOpeners: [second], from: await used(other) };
+    expect(await replaceRootKey(crypto, { ...settings(store), ...again })).toMatchObject({
+      ok: true,
+      only_openers: true,
+    });
+    expect(bodies).toHaveLength(1);
+    expect(await signsIn(other)).toBe("signed in");
+    expect(await signsIn(passkeys)).toBe("closed");
+  });
+
+  test("can have new words and take the passkeys along", async () => {
+    const { store, passkeys, lost: ended, first, words } = await withTwo();
+    const newPhrase = crypto.generateRootKey().phrase();
+    const options = { ...settings(store), from: words, newPhrase, keep: [], keepOpeners: [first] };
+    expect(await replaceRootKey(crypto, options)).toMatchObject({ ok: true, only_openers: false });
+    expect(await signsIn(newPhrase)).toBe("signed in");
+    expect(await signsIn(passkeys)).toBe("signed in");
+    expect(await signsIn(ended)).toBe("closed");
+  });
 });
 
 test("no list of an account takes in a passkey that was made for another one", async () => {

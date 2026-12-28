@@ -1990,7 +1990,10 @@ export function memoryApi(
     },
     // It replaces the words at once. The tests of the steps bring their own answers.
     replacement: {
-      prepare: async () => ({ kind: "ready", devices: state.devices, held: false }),
+      prepare: async () => ({
+        ...{ kind: "ready", devices: state.devices, held: false },
+        passkeys: state.passkeys ?? [],
+      }),
       check: async () => null,
       fresh: () => "new ".repeat(24).trim(),
       replace: async () => ({ kind: "replaced", at: null }),

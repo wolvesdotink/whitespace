@@ -1,23 +1,28 @@
-// Replacing the recovery words on this device (identity protocol section
-// 6.5): what each result means for the person, and what became of the change
-// this device sent, for as long as the person has not read it.
+// Making a new key for the account on this device (identity protocol section
+// 6.5), by a passkey or by new recovery words: what each result means for the
+// person, and what became of the change this device sent, for as long as the
+// person has not read it.
 
-import type { PreparationResult, ReplacePhraseResult } from "@whitespace/crypto";
+import type { KeyFrom, PreparationResult, ReplaceRootKeyResult } from "@whitespace/crypto";
 import { MESSAGES_OFFERED } from "../messages/offered";
 import { HeldWords } from "../onboarding/heldWords";
+import type { Passkey } from "../passkeys/passkeys";
 import type { AccountApi } from "../session/controller";
-import { type Problem, problemOf, problemOfSignIn } from "../session/problems";
+import { type Problem, problemOf, problemOfOwnKey, problemOfSignIn } from "../session/problems";
 import { type Device, type Replacements, replacedId } from "./devices";
 
 export const REPLACE_PATH = "/new-recovery-words";
 
-/** Which words count, after this device stored a change. */
-export type Settled =
-  /**
-   * The new ones. `at` is when this device's change was signed, or `null` if
-   * nobody here read it. `behind`: as far as the app knows, some backup of the
-   * messages opens only with the old ones.
-   */
+/**
+ * What opens the account, after this device stored a change. `byPasskey`: the
+ * new key came with no words, so there is no paper and the passkeys that the
+ * person chose open it. The words below are then the passkeys.
+ */
+export type Settled = { readonly byPasskey?: true } /**
+ * The new ones. `at` is when this device's change was signed, or `null` if
+ * nobody here read it. `behind`: as far as the app knows, some backup of the
+ * messages opens only with the old ones.
+ */ & (
   | { readonly kind: "replaced"; readonly at: number | null; readonly behind?: true }
   /** The old ones: the hub can no longer record the change. */
   | { readonly kind: "expired" }
@@ -28,7 +33,8 @@ export type Settled =
   /** Nobody knows yet. `problem` is why there is no answer, if the app knows. */
   | { readonly kind: "waiting"; readonly problem: Problem | null }
   /** Nobody knows, and the hub did not take the change as it was: the person types both phrases again. */
-  | { readonly kind: "refused" };
+  | { readonly kind: "refused" }
+);
 
 /** Why this device sent no change. What counted before still does. */
 export type NotSent =
@@ -41,6 +47,7 @@ export type NotSent =
 export type Ready = {
   readonly kind: "ready";
   readonly devices: readonly Device[];
+  readonly passkeys: readonly Passkey[];
   readonly held: boolean;
 };
 
@@ -50,16 +57,21 @@ export type ReplacementApi = {
   check(phrase: string): Promise<Problem | null>;
   /** New words, which nothing stores. */
   fresh(): string;
-  /** `old` is `null` for the words this device holds. */
-  replace(change: {
-    readonly old: string | null;
-    readonly fresh: string;
-    readonly keep: readonly Device[];
-  }): Promise<Settled | NotSent>;
+  replace(change: Change): Promise<Settled | NotSent>;
   /** Sends a stored change again. `null` if none is stored, and then it asks nobody. */
   resume(): Promise<Settled | NotSent | null>;
   /** Changes the backups that the old words open to the new ones. */
   reseal(words: BothWords): Promise<Resealed>;
+};
+
+export type Change = {
+  /** The words, or the passkey as it was used. `null` for the words this device holds. */
+  readonly from: KeyFrom | null;
+  /** The new words, or `null` for a key that only the passkeys that stay open. */
+  readonly fresh: string | null;
+  /** The other devices that stay, and the passkeys. */
+  readonly keep: readonly Device[];
+  readonly keepPasskeys: readonly Passkey[];
 };
 
 export type BothWords = { readonly old: string; readonly fresh: string };
@@ -81,7 +93,16 @@ function replaced(at: number | null, left?: number): Settled {
 }
 
 export function answerOf(
-  result: Exclude<PreparationResult, { ok: true }> | ReplacePhraseResult,
+  result: Exclude<PreparationResult, { ok: true }> | ReplaceRootKeyResult,
+): Settled | NotSent {
+  const answer = meaningOf(result);
+  return isSettled(answer) && "only_openers" in result && result.only_openers
+    ? { ...answer, byPasskey: true }
+    : answer;
+}
+
+function meaningOf(
+  result: Exclude<PreparationResult, { ok: true }> | ReplaceRootKeyResult,
 ): Settled | NotSent {
   if (result.ok) return replaced(result.at, result.backups?.behind);
   switch (result.step) {
@@ -111,6 +132,10 @@ export function answerOf(
       return { kind: "problem", problem: problemOf(result.error, "signed") };
     case "unverified":
       return { kind: "problem", problem: { kind: "sign_in", why: "unverified" } };
+    case "closed":
+    case "other_account":
+      return { kind: "problem", problem: problemOfOwnKey(result) };
+    case "opener_ends":
     case "not_signed_in":
       return { kind: "problem", problem: { kind: "unexpected" } };
   }
@@ -179,20 +204,22 @@ export class ReplacementStore {
       const overtaken =
         answer.kind === "other_window" ||
         (answer.kind === "words" && (answer.which === "old" || !waited));
-      const { old, fresh } = change;
+      const { from, fresh } = change;
       const became = overtaken ? await this.#overtaken(fresh, waited) : answer;
-      if (became.kind === "replaced" && became.behind && old !== null) {
-        this.#words.hold({ old, fresh });
+      const wordsLeft = became.kind === "replaced" && became.behind;
+      if (wordsLeft && typeof from === "string" && fresh !== null) {
+        this.#words.hold({ old: from, fresh });
       }
       return this.#take(became);
     });
 
   /** What counts after another device or window changed the words under a change to `fresh`. */
-  async #overtaken(fresh: string, waited: boolean): Promise<Settled | NotSent> {
+  async #overtaken(fresh: string | null, waited: boolean): Promise<Settled | NotSent> {
     const { resume, check } = this.#api.replacement;
     const stored = await resume();
     // Only a change to the same new words takes the place of one that waits.
     if (stored !== null) return waited || !isSettled(stored) ? stored : { kind: "other_window" };
+    if (fresh === null) return { kind: "other_window" };
     const wrong = await check(fresh);
     if (wrong === null) return replaced(null);
     if (wrong.kind !== "sign_in") return { kind: "problem", problem: wrong };

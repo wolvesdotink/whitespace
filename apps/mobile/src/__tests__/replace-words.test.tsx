@@ -1,12 +1,13 @@
-// Replacing the 24 words: which of its two papers a person is told to go
-// by, after each answer and each interruption, and what the next step does.
+// A new key for the account. By words: which of its two papers a person is told
+// to go by, after each answer and each interruption, and what the next step
+// does. By a passkey: what the person chooses, and what they are told of it.
 
 import {
   ApiNetworkError,
   createApiClient,
   type ApiError as HubError,
 } from "@whitespace/api-client";
-import type { ReplacePhraseResult } from "@whitespace/crypto";
+import type { ReplaceRootKeyResult } from "@whitespace/crypto";
 import { MESSAGES, type MessageId } from "@whitespace/i18n";
 import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
@@ -21,9 +22,10 @@ import {
   type Resealed,
   type Settled,
 } from "../devices/replacement";
+import type { Passkey } from "../passkeys/passkeys";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
-import { memoryApi } from "../testing/memoryApi";
+import { deferred, memoryApi, refused } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
 import { typePhrase } from "../testing/phrase";
 import { renderScreens } from "../testing/screens";
@@ -50,7 +52,11 @@ const words = (word: string) => Array(24).fill(word).join(" ");
  * An account whose hub answers `sent` to the changes, one after the other, and then takes one.
  * Old words that are wrong all at once were replaced: by the change that waited, or by others.
  */
-function account(sent: ReplacePhraseResult[] = [], more: Partial<ReplacementApi> = {}) {
+function account(
+  sent: ReplaceRootKeyResult[] = [],
+  more: Partial<ReplacementApi> = {},
+  passkeys: readonly Passkey[] | null = null,
+) {
   const changes: Parameters<ReplacementApi["replace"]>[0][] = [];
   const devices = [
     device("own"),
@@ -58,7 +64,7 @@ function account(sent: ReplacePhraseResult[] = [], more: Partial<ReplacementApi>
     device("tablet", { signedInAt: AT - 86_400 }),
     device("gone", { endedAt: AT }),
   ];
-  const memory = memoryApi({ devices }, { storage: memoryStorage() });
+  const memory = memoryApi({ devices, passkeys }, { storage: memoryStorage() });
   const made = ["newer", "newest"];
   let counts = "old";
   let stored: Settled | null = null;
@@ -70,10 +76,11 @@ function account(sent: ReplacePhraseResult[] = [], more: Partial<ReplacementApi>
     resume: async () => stored,
     replace: async (change) => {
       changes.push(change);
-      const result = sent.shift() ?? { ok: true, at: AT, backups };
+      const only_openers = change.fresh === null;
+      const result = sent.shift() ?? { ok: true, at: AT, backups, only_openers };
       const answer = answerOf(result);
       const wrong = !result.ok && result.step === "other_root_key" ? result.which : null;
-      if (wrong === "old") counts = stored === null ? "theirs" : change.fresh;
+      if (wrong === "old") counts = stored === null ? "theirs" : (change.fresh ?? "");
       stored = wrong === "new" ? { kind: "waiting", problem: null } : null;
       if (answer.kind === "refused") stored = answer;
       if (answer.kind === "replaced") memory.world.replacements = { kept: [AT], endedAt: null };
@@ -136,7 +143,7 @@ it("sends the change once the new words are typed back, and keeps only the devic
   expect(changes).toEqual([]);
   await press("replace.finish");
   expect(await screen.findByText(en["replace.replaced"])).toBeOnTheScreen();
-  expect(changes).toMatchObject([{ old: "old", fresh: words("newer"), keep: [{ id: "tablet" }] }]);
+  expect(changes).toMatchObject([{ from: "old", fresh: words("newer"), keep: [{ id: "tablet" }] }]);
 });
 
 it("holds a swipe while the new words are at stake, and leaves once the person agrees", async () => {
@@ -176,7 +183,12 @@ it("keeps the old paper while a backup opens only with it, and tries again to ch
     asked.push(both);
     return answers.shift() ?? { behind: false };
   };
-  const left = { ok: true, at: AT, backups: { behind: 1, unverified: 0 } } as const;
+  const left = {
+    ok: true,
+    at: AT,
+    backups: { behind: 1, unverified: 0 },
+    only_openers: false,
+  } as const;
   const { api } = account([left], { reseal });
   await open(api);
   await walk();
@@ -208,19 +220,19 @@ beforeAll(async () => {
 const no = { ok: false } as const;
 
 /** What a person reads, and where the next step leads. */
-type Row = [string, () => ReplacePhraseResult, MessageId[], MessageId, () => Promise<unknown>];
+type Row = [string, () => ReplaceRootKeyResult, MessageId[], MessageId, () => Promise<unknown>];
 const outcome = (id: MessageId) => screen.findByText(en[id]);
 it.each<Row>([
   [
     "no answer",
-    () => ({ ...no, step: "waiting", error: offline }),
+    () => ({ ...no, step: "waiting", error: offline, only_openers: false }),
     ["replace.waiting", "replace.waitingHelp", "problem.unreachable"],
     "common.tryAgain",
     () => outcome("replace.replaced"),
   ],
   [
     "a refusal",
-    () => ({ ...no, step: "waiting", error: revoked }),
+    () => ({ ...no, step: "waiting", error: revoked, only_openers: false }),
     ["replace.waiting", "replace.refusedHelp"],
     "replace.typeAgain",
     async () => {
@@ -230,7 +242,7 @@ it.each<Row>([
   ],
   [
     "a change that came too late",
-    () => ({ ...no, step: "expired" }),
+    () => ({ ...no, step: "expired", only_openers: false }),
     ["replace.expired", "replace.expiredHelp"],
     "replace.again",
     typeOld,
@@ -300,7 +312,7 @@ it("takes the words of a refused change again, over a line that comes and goes",
   const resume = jest.fn(async (): Promise<Settled> => ({ kind: "refused" }));
   const dropped = [
     { ...no, step: "read", error: offline },
-    { ...no, step: "waiting", error: offline },
+    { ...no, step: "waiting", error: offline, only_openers: false },
   ] as const;
   const { api, changes } = account([...dropped], { resume });
   await renderScreens(api, routes(api));
@@ -321,7 +333,7 @@ it("takes the words of a refused change again, over a line that comes and goes",
 
 it("says that the new words count when another window sent the refused change again", async () => {
   const moved = { ...no, step: "other_root_key", which: "old" } as const;
-  const { api } = account([{ ...no, step: "waiting", error: revoked }, moved]);
+  const { api } = account([{ ...no, step: "waiting", error: revoked, only_openers: false }, moved]);
   await open(api);
   await walk();
   const reseal = jest.fn(async (_: BothWords): Promise<Resealed> => ({ behind: false }));
@@ -337,7 +349,8 @@ it("says that the new words count when another window sent the refused change ag
 });
 
 it("keeps the old paper when the page finds an earlier change recorded", async () => {
-  const prepare = async () => answerOf({ ...no, step: "replaced_here", at: AT });
+  const prepare = async () =>
+    answerOf({ ...no, step: "replaced_here", at: AT, only_openers: false });
   const { api } = account([], { prepare: prepare as ReplacementApi["prepare"] });
   await open(api);
   expect(await outcome("replace.behindHelp")).toBeOnTheScreen();
@@ -348,8 +361,8 @@ it("says at the next start which words count, and then no more of the own replac
   let answered = false;
   const resume = async () =>
     answered
-      ? answerOf({ ok: true, at: AT, backups })
-      : answerOf({ ...no, step: "waiting", error: offline });
+      ? answerOf({ ok: true, at: AT, backups, only_openers: false })
+      : answerOf({ ...no, step: "waiting", error: offline, only_openers: false });
   const { api, memory } = account([], { resume });
   memory.world.devices = [device("own")];
   await renderScreens(api, routes(api));
@@ -421,7 +434,168 @@ it("a new device says from which day it can, and leads to the devices until then
   const until = Date.UTC(2027, 0, 29, 12) / 1000;
   const { api } = account([], { prepare: async () => ({ kind: "too_new", until }) });
   await open(api);
-  expect(await screen.findByText(/It can replace the words from January 29, 2027/)).toBeVisible();
+  expect(
+    await screen.findByText(/It can make a new key for your account from January 29, 2027/),
+  ).toBeVisible();
   await fireEvent.press(screen.getByRole("link", { name: en["devices.title"] }));
   expect(await screen.findByText("devices")).toBeOnTheScreen();
+});
+
+describe("by a passkey", () => {
+  const passkey = (id: string, more: Partial<Passkey> = {}): Passkey => ({
+    ...{ id, credentialId: new Uint8Array([id.length]), name: id, madeAt: AT, opened: true },
+    ...more,
+  });
+  const passkeys = [passkey("phone"), passkey("lost one", { opened: false })];
+  const tick = async (id: "keep-passkey" | "keep-device", at: number) => {
+    const box = (await screen.findAllByTestId(id))[at];
+    if (box === undefined) throw new Error("nothing to tick");
+    expect(box).not.toBeChecked();
+    await fireEvent.press(box);
+  };
+  const make = () => screen.getByRole("button", { name: en["replace.withPasskey"] });
+  const toChoice = async () => {
+    await screen.findByText(en["replace.bodyPasskey"]);
+    await press("replace.next");
+    await outcome("replace.passkeysBody");
+  };
+  /** The choice of one passkey and one device, and the sheet. */
+  const byPasskey = async () => {
+    await toChoice();
+    await tick("keep-passkey", 0);
+    await tick("keep-device", 0);
+    await fireEvent.press(make());
+  };
+
+  it("asks for one of the passkeys that stay, and sends what the person ticked", async () => {
+    const { api, changes, memory } = account([], {}, passkeys);
+    const use = jest.spyOn(api.passkeys, "use");
+    await open(api);
+    await toChoice();
+    expect(make()).toBeDisabled();
+    expect(screen.queryByTestId("phrase")).toBeNull();
+    expect(screen.getAllByText(en["replace.passkeyUnused"])).toHaveLength(1);
+    await tick("keep-passkey", 0);
+    await tick("keep-device", 0);
+    const asked = deferred<ReturnType<typeof refused>>();
+    memory.queue("usePasskey", asked.promise);
+    await fireEvent.press(make());
+    expect(screen.getByRole("button", { name: en["passkey.busy"] })).toBeDisabled();
+    await act(async () => asked.resolve(refused({ kind: "passkey", why: "dismissed" })));
+    // The sheet closed, so nothing was sent, and the choice is still there.
+    expect(await outcome("passkey.error.dismissed")).toBeOnTheScreen();
+    expect(changes).toEqual([]);
+    expect(screen.getAllByTestId("keep-passkey")[0]).toBeChecked();
+    await fireEvent.press(make());
+    expect(await outcome("replace.replacedPasskeyHelp")).toBeOnTheScreen();
+    expect(use).toHaveBeenLastCalledWith([passkeys[0]]);
+    expect(changes).toMatchObject([
+      { from: { ok: true }, fresh: null, keep: [{ id: "tablet" }], keepPasskeys: [passkeys[0]] },
+    ]);
+  });
+
+  it("offers none that this device cannot ask for", async () => {
+    const file = passkey("file", { credentialId: null });
+    const { api } = account([], {}, [file, passkey("phone")]);
+    await open(api);
+    await toChoice();
+    await tick("keep-passkey", 0);
+    expect(make()).toBeDisabled();
+    await tick("keep-passkey", 1);
+    expect(make()).toBeEnabled();
+  });
+
+  it.each([
+    ["where the person asks for words", true],
+    ["where this device can use no passkey", false],
+  ])("takes the 24 words %s, and the passkeys that stay", async (_, offered) => {
+    const { api, changes } = account([], {}, passkeys);
+    await open({ ...api, passkeys: { ...api.passkeys, offered } });
+    if (offered) await press("replace.useWords");
+    await typeOld();
+    await tick("keep-passkey", 0);
+    await press("replace.next");
+    await typePhrase(en);
+    await press("replace.finish");
+    expect(await outcome("replace.replacedHelp")).toBeOnTheScreen();
+    expect(changes).toMatchObject([
+      { from: "old", fresh: words("newer"), keep: [], keepPasskeys: [passkeys[0]] },
+    ]);
+  });
+
+  const only = { ...no, only_openers: true } as const;
+  it.each<Row>([
+    [
+      "no answer",
+      () => ({ ...only, step: "waiting", error: offline }),
+      ["replace.waitingPasskey", "replace.waitingPasskeyHelp", "problem.unreachable"],
+      "common.tryAgain",
+      () => outcome("replace.replacedPasskey"),
+    ],
+    [
+      "a refusal",
+      () => ({ ...only, step: "waiting", error: revoked }),
+      ["replace.waitingPasskey", "replace.refusedPasskeyHelp"],
+      "replace.chooseAgain",
+      async () => {
+        expect(await outcome("replace.refusedPasskeyHelp")).toBeOnTheScreen();
+        await press("replace.next");
+        await tick("keep-passkey", 0);
+        await fireEvent.press(make());
+        return outcome("replace.replacedPasskey");
+      },
+    ],
+    [
+      "a change that came too late",
+      () => ({ ...only, step: "expired" }),
+      ["replace.expiredPasskey", "replace.expiredPasskeyHelp"],
+      "replace.again",
+      toChoice,
+    ],
+    [
+      "passkeys that changed meanwhile",
+      () => ({ ...no, step: "list_mismatch" }),
+      ["replace.nothingChangedPasskey", "replace.listChanged"],
+      "replace.chooseAgain",
+      async () => {
+        for (const box of await screen.findAllByTestId("keep-passkey")) {
+          expect(box).not.toBeChecked();
+        }
+      },
+    ],
+    [
+      "a passkey that opens nothing",
+      () => ({ ...no, step: "closed" }),
+      ["passkey.error.closed"],
+      "replace.withPasskey",
+      () => outcome("replace.replacedPasskey"),
+    ],
+  ])(
+    "says after %s what opens the account, and what to do",
+    async (_, sent, sentences, next, then) => {
+      const { api } = account([sent()], {}, passkeys);
+      await open(api);
+      await byPasskey();
+      for (const id of sentences) expect(await screen.findByText(en[id])).toBeOnTheScreen();
+      if (sentences.includes("replace.waitingPasskeyHelp")) {
+        api.replacement.resume = async () => ({ kind: "replaced", at: AT, byPasskey: true });
+      }
+      await press(next);
+      await then();
+    },
+  );
+
+  it("lets the devices go that somebody else signed in on, and names them", async () => {
+    const { api, changes } = account([], {}, passkeys);
+    await renderScreens(api, {
+      index: () => <ReplaceWords api={api} leave={() => {}} without={["thief"]} />,
+    });
+    await toChoice();
+    expect(screen.getAllByTestId("keep-device")).toHaveLength(1);
+    expect(screen.getByText(/^The device that signed in on January 15, 2027/)).toBeOnTheScreen();
+    await tick("keep-passkey", 0);
+    await fireEvent.press(make());
+    await outcome("replace.replacedPasskey");
+    expect(changes).toMatchObject([{ keep: [] }]);
+  });
 });

@@ -239,9 +239,8 @@ it("settles a replacement whose answer was lost at the next start, and shows the
     return sent;
   };
   const fresh = replacement.fresh();
-  expect(await replacement.replace({ old: null, fresh, keep: [] })).toMatchObject({
-    kind: "waiting",
-  });
+  const change = { from: null, fresh, keep: [], keepPasskeys: [] };
+  expect(await replacement.replace(change)).toMatchObject({ kind: "waiting" });
   controller.dispose();
 
   line.loses = () => false;

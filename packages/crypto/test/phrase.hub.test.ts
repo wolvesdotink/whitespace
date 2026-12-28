@@ -24,7 +24,7 @@ import {
   readPost,
   readPostComments,
   readReplacements,
-  replacePhrase,
+  replaceRootKey,
   resealBackups,
   resumeReplacement,
   type SecretStore,
@@ -67,7 +67,10 @@ async function signIn(phrase: string): Promise<MemorySecretStore | string> {
 }
 
 /** A replacement of this device that the directory shows. */
-const done = { ok: true, at: expect.any(Number), backups: { behind: 0, unverified: 0 } };
+const done = {
+  ...{ ok: true, at: expect.any(Number), backups: { behind: 0, unverified: 0 } },
+  only_openers: false,
+};
 
 let accounts = 0;
 
@@ -188,8 +191,14 @@ test.each([
     const store = await copyOf(first, new FailingStore());
     const keep = await listed(store, tablet);
     store.arm(failing);
-    const options = { ...settings(store, transport()), oldPhrase: phrase, newPhrase: next, keep };
-    const cut = await replacePhrase(crypto, options).catch((error: Error) => error.message);
+    const options = {
+      ...settings(store, transport()),
+      from: phrase,
+      newPhrase: next,
+      keep,
+      keepOpeners: [],
+    };
+    const cut = await replaceRootKey(crypto, options).catch((error: Error) => error.message);
     expect(cut).toEqual(failing > 0 ? "full" : expect.objectContaining({ step: "waiting" }));
     expect(await readAccountRecord(store)).toMatchObject({ replacing: true });
     expect(await openRootKey(crypto, store, phrase)).toMatchObject({ ok: true });
@@ -199,6 +208,7 @@ test.each([
     expect(own).toMatchObject({ kept: [expect.any(Number)] });
     expect(resumed).toEqual({
       ok: true,
+      only_openers: false,
       at: own.ok && own.kept[0],
       backups: { behind: 0, unverified: 0 },
     });
@@ -256,20 +266,26 @@ test("a replacement that cannot be right, or cannot be stored, sends nothing", a
   });
   const keep = await listed(store, tablet);
   const other = crypto.generateRootKey().phrase();
-  const right = { ...settings(store, counting), oldPhrase: phrase, newPhrase: next, keep };
+  const right = {
+    ...settings(store, counting),
+    from: phrase,
+    newPhrase: next,
+    keep,
+    keepOpeners: [],
+  };
   for (const [wrong, expected] of [
-    [{ oldPhrase: "words" }, { step: "phrase", which: "old" }],
-    [{ oldPhrase: other }, { step: "other_root_key", which: "old" }],
+    [{ from: "words" }, { step: "phrase", which: "old" }],
+    [{ from: other }, { step: "other_root_key", which: "old" }],
     [{ newPhrase: phrase }, { step: "other_root_key", which: "new" }],
     [
       { keep: keep.map((device) => ({ ...device, recorded_at: device.recorded_at - 1 })) },
       { step: "list_mismatch" },
     ],
   ] as const) {
-    expect(await replacePhrase(crypto, { ...right, ...wrong })).toMatchObject(expected);
+    expect(await replaceRootKey(crypto, { ...right, ...wrong })).toMatchObject(expected);
   }
   store.arm(1);
-  await expect(replacePhrase(crypto, right)).rejects.toThrow("full");
+  await expect(replaceRootKey(crypto, right)).rejects.toThrow("full");
   expect(await readAccountRecord(store)).toMatchObject({ replacing: false });
   expect(sent).toBe(0);
 });
@@ -286,20 +302,20 @@ test("after a refusal the same new phrase is signed again, and no other", async 
     return fetch(url, init);
   });
   const keep = await listed(first, tablet);
-  const options = { ...settings(first), oldPhrase: phrase, newPhrase: next, keep };
-  const answer = await replacePhrase(crypto, { ...options, fetch: refused });
+  const options = { ...settings(first), from: phrase, newPhrase: next, keep, keepOpeners: [] };
+  const answer = await replaceRootKey(crypto, { ...options, fetch: refused });
   if (answer.ok || answer.step !== "waiting") throw new Error("not refused");
   expect(answer.error instanceof ApiProblem && answer.error.is("revoked")).toBe(true);
   const newPhrase = crypto.generateRootKey().phrase();
-  expect(await replacePhrase(crypto, { ...options, newPhrase })).toMatchObject({ which: "new" });
-  expect(await replacePhrase(crypto, options)).toMatchObject({ step: "list_mismatch" });
+  expect(await replaceRootKey(crypto, { ...options, newPhrase })).toMatchObject({ which: "new" });
+  expect(await replaceRootKey(crypto, options)).toMatchObject({ step: "list_mismatch" });
   // What it learned holds against the answer from before the blocking.
   const replay: FetchFunction = async (url, init) =>
     url.endsWith(device) ? Response.json(before) : fetch(url, init);
-  expect(await replacePhrase(crypto, { ...options, fetch: replay })).toMatchObject({
+  expect(await replaceRootKey(crypto, { ...options, fetch: replay })).toMatchObject({
     step: "list_mismatch",
   });
-  expect(await replacePhrase(crypto, { ...options, keep: [] })).toEqual(done);
+  expect(await replaceRootKey(crypto, { ...options, keep: [] })).toEqual(done);
   expect(await openRootKey(crypto, first, next)).toMatchObject({ ok: true });
 
   // The hub leaves out the change that this device verified, or adds one.
@@ -317,13 +333,13 @@ test("after a refusal the same new phrase is signed again, and no other", async 
 test("a new phrase that opens another account is refused before anything is signed", async () => {
   const { first, phrase, next } = await threeDevices();
   const other = await threeDevices();
-  const options = { ...settings(first), oldPhrase: phrase, keep: [] };
-  expect(await replacePhrase(crypto, { ...options, newPhrase: other.phrase })).toEqual({
+  const options = { ...settings(first), from: phrase, keep: [], keepOpeners: [] };
+  expect(await replaceRootKey(crypto, { ...options, newPhrase: other.phrase })).toEqual({
     ok: false,
     step: "new_phrase_used",
   });
   expect(await readAccountRecord(first)).toMatchObject({ replacing: false });
-  expect(await replacePhrase(crypto, { ...options, newPhrase: next })).toEqual(done);
+  expect(await replaceRootKey(crypto, { ...options, newPhrase: next })).toEqual(done);
 });
 
 test("a reader who pinned the replaced root key verifies what a device with the new words signed", async () => {
@@ -351,8 +367,8 @@ test("a reader who pinned the replaced root key verifies what a device with the 
   };
   const readers = [await pinned(), await pinned(), await pinned()] as const;
 
-  const options = { ...settings(first), oldPhrase: phrase, newPhrase: next, keep: [] };
-  expect(await replacePhrase(crypto, options)).toEqual(done);
+  const options = { ...settings(first), from: phrase, newPhrase: next, keep: [], keepOpeners: [] };
+  expect(await replaceRootKey(crypto, options)).toEqual(done);
   const joined = await signIn(next);
   if (typeof joined === "string") throw new Error(joined);
   const device = await publish(joined, "After the change.");
@@ -399,26 +415,38 @@ const after = (part: string, then: () => Promise<unknown>): FetchFunction => {
 test("two tabs that replace the phrase at once leave no change that cannot count", async () => {
   // This tab finished while the other one was about to store another change.
   const one = await threeDevices();
-  const mine = { ...settings(one.first), oldPhrase: one.phrase, newPhrase: one.next, keep: [] };
+  const mine = {
+    ...settings(one.first),
+    from: one.phrase,
+    newPhrase: one.next,
+    keep: [],
+    keepOpeners: [],
+  };
   const finish = after("/key-standings/", async () => {
-    expect(await replacePhrase(crypto, mine)).toEqual(done);
+    expect(await replaceRootKey(crypto, mine)).toEqual(done);
   });
   const theirs = { ...mine, newPhrase: crypto.generateRootKey().phrase(), fetch: finish };
-  await expect(replacePhrase(crypto, theirs)).rejects.toThrow(AccountRecordChangedError);
+  await expect(replaceRootKey(crypto, theirs)).rejects.toThrow(AccountRecordChangedError);
   expect(await readAccountRecord(one.first)).toMatchObject({ replacing: false });
   expect(await openRootKey(crypto, one.first, one.next)).toMatchObject({ ok: true });
 
   // The other tab signed the same change earlier, and is about to store it.
   const two = await threeDevices();
-  const again = { ...settings(two.first), oldPhrase: two.phrase, newPhrase: two.next, keep: [] };
+  const again = {
+    ...settings(two.first),
+    from: two.phrase,
+    newPhrase: two.next,
+    keep: [],
+    keepOpeners: [],
+  };
   let behind = 0;
   const store = after("/key-standings/", async () => {
-    const cut = await replacePhrase(crypto, { ...again, fetch: onChange(lost) });
+    const cut = await replaceRootKey(crypto, { ...again, fetch: onChange(lost) });
     expect(cut).toMatchObject({ step: "waiting" });
     behind = 86_710;
   });
   const clock = () => unixSeconds(systemClock() - behind);
-  const earlier = replacePhrase(crypto, { ...again, clock, fetch: store });
+  const earlier = replaceRootKey(crypto, { ...again, clock, fetch: store });
   await expect(earlier).rejects.toThrow(AccountRecordChangedError);
   expect(await resumeReplacement(crypto, settings(two.first))).toEqual(done);
 
@@ -427,7 +455,8 @@ test("two tabs that replace the phrase at once leave no change that cannot count
   const shared = await copyOf(three.first, new SharedStore());
   const last = {
     ...settings(shared),
-    oldPhrase: three.phrase,
+    from: three.phrase,
+    keepOpeners: [],
     newPhrase: three.next,
     keep: [],
   };
@@ -440,8 +469,8 @@ test("two tabs that replace the phrase at once leave no change that cannot count
     clock: () => unixSeconds(systemClock() - late),
     fetch: cutAtChange(turn),
   };
-  expect(await replacePhrase(crypto, stored)).toMatchObject({ step: "waiting" });
-  shared.overtake = async () => expect(await replacePhrase(crypto, last)).toEqual(done);
+  expect(await replaceRootKey(crypto, stored)).toMatchObject({ step: "waiting" });
+  shared.overtake = async () => expect(await replaceRootKey(crypto, last)).toEqual(done);
   const resumed = resumeReplacement(crypto, settings(shared, onChange(lost)));
   expect(await resumed).toEqual({ ...done, at: null });
 });
@@ -450,7 +479,7 @@ test("a stored change ends when another one was first, or when it is too old", a
   const { first, tablet, phrase, next } = await threeDevices();
   const twin = await copyOf(first, new MemorySecretStore());
   const keep = await listed(first, tablet);
-  const options = { oldPhrase: phrase, newPhrase: next, keep };
+  const options = { from: phrase, newPhrase: next, keep, keepOpeners: [] };
 
   // The clock is right until the last read before the change is signed.
   let behind = 0;
@@ -460,20 +489,23 @@ test("a stored change ends when another one was first, or when it is too old", a
   };
   const clock = () => unixSeconds(systemClock() - behind);
   const old = () => ({ ...settings(first, cutAtChange(transport)), clock, ...options });
-  expect(await replacePhrase(crypto, old())).toMatchObject({ step: "waiting" });
+  expect(await replaceRootKey(crypto, old())).toMatchObject({ step: "waiting" });
   expect(await readAccountRecord(first)).toMatchObject({ replacing: true });
-  expect(await resumeReplacement(crypto, settings(first))).toEqual({ ok: false, step: "expired" });
+  expect(await resumeReplacement(crypto, settings(first))).toMatchObject({
+    ok: false,
+    step: "expired",
+  });
   expect(await readAccountRecord(first)).toMatchObject({ replacing: false });
 
-  const cut = await replacePhrase(crypto, { ...settings(first, onChange(lost)), ...options });
+  const cut = await replaceRootKey(crypto, { ...settings(first, onChange(lost)), ...options });
   expect(cut).toMatchObject({ step: "waiting" });
   // Signed again by a clock that went back, it still waits for the first one.
   behind = 0;
-  expect(await replacePhrase(crypto, old())).toMatchObject({ step: "waiting" });
+  expect(await replaceRootKey(crypto, old())).toMatchObject({ step: "waiting" });
   const offline = settings(first, onChange(lost));
   expect(await resumeReplacement(crypto, offline)).toMatchObject({ step: "waiting" });
   const newPhrase = crypto.generateRootKey().phrase();
-  const won = await replacePhrase(crypto, { ...settings(twin), ...options, newPhrase });
+  const won = await replaceRootKey(crypto, { ...settings(twin), ...options, newPhrase });
   expect(won).toEqual(done);
   const elsewhere = { ok: false, step: "replaced_elsewhere" };
   expect(await resumeReplacement(crypto, settings(first))).toEqual(elsewhere);
@@ -594,8 +626,8 @@ async function restored(phrase: string, chat: string) {
 
 test("the new phrase opens the backups, also that of a device that the change signs out", async () => {
   const { first, phrase, next, both, chat } = await backedUp();
-  const options = { ...settings(first), oldPhrase: phrase, newPhrase: next, keep: [] };
-  expect(await replacePhrase(crypto, options)).toEqual(done);
+  const options = { ...settings(first), from: phrase, newPhrase: next, keep: [], keepOpeners: [] };
+  expect(await replaceRootKey(crypto, options)).toEqual(done);
   expect(await restored(next, chat)).toEqual([["whole", "whole"], 1]);
   // The device goes on with the new key, and nobody typed a phrase for it.
   expect(await both[0].backup.run({ now: true })).toBeNull();
@@ -606,8 +638,9 @@ test("after a stop in between each device seals its own backup anew, and the two
   const { first, tablet, phrase, next, both, chat } = await backedUp();
   const keep = await listed(first, tablet);
   const typed = { oldPhrase: phrase, newPhrase: next };
-  const cut = { ...settings(first, cutAtChange(fetch)), ...typed, keep };
-  expect(await replacePhrase(crypto, cut)).toMatchObject({ step: "waiting" });
+  const replacing = { from: phrase, newPhrase: next, keep, keepOpeners: [] };
+  const cut = { ...settings(first, cutAtChange(fetch)), ...replacing };
+  expect(await replaceRootKey(crypto, cut)).toMatchObject({ step: "waiting" });
   expect(await resealBackups(crypto, { ...settings(first), ...typed })).toMatchObject({
     step: "other_root_key",
     which: "new",
@@ -644,8 +677,8 @@ test("a backup that its device did not write is left as it is, and counted apart
   expect(await other.put("/media/backups/{device_key_id}", { path: theirs, body })).toMatchObject({
     ok: true,
   });
-  const options = { ...settings(first), oldPhrase: phrase, newPhrase: next, keep: [] };
+  const options = { ...settings(first), from: phrase, newPhrase: next, keep: [], keepOpeners: [] };
   const backups = { behind: 0, unverified: 1 };
-  expect(await replacePhrase(crypto, options)).toEqual({ ...done, backups });
+  expect(await replaceRootKey(crypto, options)).toEqual({ ...done, backups });
   expect(await restored(next, chat)).toEqual([["other_phrase", "whole"], 1]);
 });

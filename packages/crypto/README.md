@@ -127,24 +127,27 @@ After every result from `phrase` to `lookup` the device has enrolled nothing and
 - `account_deleted` removes the record of a sign-in, although the answer is unsigned: the person has the phrase, so nothing is lost if it was forged. Rejected: keeping the record as after a creation, which would leave the device between signed in and signed out until the person discards it.
 - The words alone find the account. Rejected: asking for the handle too, which locks out a person without a public profile.
 
-### Replacing the recovery phrase
+### A new root key
 
 `src/phrase.ts` follows identity protocol section 6.5, on a signed-in device that is not new:
 
-1. `prepareReplacement` reads the root key changes and every page of the device list. It says why the phrase cannot be replaced now, or gives the devices to show.
-2. The app lets the person pick the devices to keep, then makes the new phrase with `crypto.generateRootKey().phrase()` and lets them confirm it.
-3. `replacePhrase` takes both phrases and those devices as shown, checks each against the hub's signed answer, stores the signed change in the account record and sends it.
+1. `prepareReplacement` reads the root key changes and every page of the device list. It says why the root key cannot be replaced now, or gives the devices and the openers to show.
+2. The app lets the person pick the devices and openers to keep. For a new phrase it makes one with `crypto.generateRootKey().phrase()` and lets them confirm it.
+3. `replaceRootKey` takes what opens the old root key, a phrase or a passkey as `Passkeys.open` gave it, the new phrase or `null`, and those devices and openers as shown. It checks each device against the hub's signed answer, seals the new root key to each opener that stays, stores the signed change in the account record and sends it with the list, the copies and the backup key in one request.
 
-While `AccountRecord.replacing` is true either phrase can hold, and the app says to keep both papers and calls `resumeReplacement` at each start. Only `ok: true` means that the new one holds, and its `at` says when the change was signed that the hub recorded, so the app tells its own change from another device's. Only `expired` means that the old one does. `new_phrase_used` comes before anything is signed, and the person needs other new words. `replaced_elsewhere` means that neither does. After a refusal, such as `revoked`, the same two phrases go into `replacePhrase` again.
+With `newPhrase: null` nobody sees the new root key. The passkey has to be one of those that stay, or the answer is `opener_ends`, and it opens its copy of the new root key before anything is stored or sent. The account record holds the change and the sealed copies, and no root key. After a refusal the same call takes the new root key from the copy, so any passkey that the first change kept can go on. `only_openers` in a result says that there is no new phrase to speak of.
 
-- The functions take phrases and no `RootKey`, so one call opens, uses and wipes both keys, and a second try after a restart has the same form as the first. Rejected: passing the new `RootKey`, which the app would have to keep and dispose.
-- With `ok: true` comes `backups`, what the new phrase does not open of the backups of messages. `replacePhrase` seals them to it, also those of devices that are gone. The app calls `resealBackups` with both phrases while some are `behind`, as after a stop in between or when the change was recorded only at a later start. Until then only the old phrase opens those. Any that no device of the account wrote as they are count as `unverified` and stay.
+While `AccountRecord.replacing` is true either phrase can hold, and the app says to keep both papers and calls `resumeReplacement` at each start. Only `ok: true` means that the new one holds, and its `at` says when the change was signed that the hub recorded, so the app tells its own change from another device's. Only `expired` means that the old one does. `new_phrase_used` comes before anything is signed, and the person needs other new words. `replaced_elsewhere` means that neither does. After a refusal, such as `revoked`, the same two phrases go into `replaceRootKey` again.
+
+- The functions take phrases or a passkey and no `RootKey`, so one call opens, uses and wipes both keys, and a second try after a restart has the same form as the first. Rejected: passing the new `RootKey`, which the app would have to keep and dispose.
+- An opener that stays has to open the new root key once before the old one goes, because no device keeps either. Rejected: sending the change after a check of the bytes alone, which would lock the person out if the sealing were wrong.
+- With `ok: true` comes `backups`, what the new phrase does not open of the backups of messages. `replaceRootKey` seals them to it, also those of devices that are gone. The app calls `resealBackups` with both phrases while some are `behind`, as after a stop in between or when the change was recorded only at a later start. Until then only the old phrase opens those. Any that no device of the account wrote as they are count as `unverified` and stay.
 - The answer to the change decides nothing, because it is not signed. The directory does, read past the browser's cache.
 - A device that another one kept finds the new root key in `prepareReplacement`, and its record takes it over.
 - All of them write what they learned to the viewer state, also when they end without a new root key, so that a hub cannot show an older answer later. An app that holds a state in memory loads it again after them.
 - Two tabs can run them at once. One that lost the race throws `AccountRecordChangedError` or gives the result of the other.
 
-`blockDevice` revokes another device with the phrase, at once from a device that is not new, and else at `dueAt`.
+`blockDevice` revokes another device with the root key that `openRootKeyFrom` opened, at once from a device that is not new, and else at `dueAt`.
 
 A session after a restart:
 

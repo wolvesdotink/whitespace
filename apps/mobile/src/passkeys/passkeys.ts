@@ -1,6 +1,7 @@
 // The passkeys that open the account, as the hub lists them and this device
 // verified them (identity protocol section 21).
 
+import type { OwnOpener } from "@whitespace/crypto";
 import type { OpenedPasskey, PasskeyQuestion } from "@whitespace/crypto/passkey";
 import type { Outcome } from "../session/controller";
 import { PagedList } from "../state/pagedList";
@@ -17,6 +18,13 @@ export type Passkey = {
   /** Whether a device ever told the hub that it opened the account. */
   readonly opened: boolean;
 };
+
+export const passkeyOf =
+  (toHex: (bytes: Uint8Array) => string) =>
+  ({ id, credentialId, name, madeOn, opened }: OwnOpener): Passkey => ({
+    ...{ id: toHex(id), credentialId, name, opened },
+    madeAt: madeOn * 86_400,
+  });
 
 export type PasskeyApi = {
   /** Whether this device can use one. */

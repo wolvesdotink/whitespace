@@ -44,7 +44,7 @@ export type CryptoCore = Pick<
   | "openRootKeyFrom"
   | "readReplacements"
   | "prepareReplacement"
-  | "replacePhrase"
+  | "replaceRootKey"
   | "resumeReplacement"
   | "resealBackups"
   | "blockDevice"

@@ -32,8 +32,8 @@ import {
 } from "./core.ts";
 import { addCertificates, decoded } from "./directory.ts";
 import { CryptoError, type ErrorCode } from "./errors.ts";
+import { type Own, signedIn, signing } from "./own.ts";
 import type { OpenedPasskey } from "./passkey.ts";
-import { type Own, signedIn, signing } from "./phrase.ts";
 
 /** The hub or the network did not answer what was asked. */
 type NotRead = { readonly ok: false; readonly step: "read"; readonly error: ApiError };
@@ -43,7 +43,11 @@ type NotRead = { readonly ok: false; readonly step: "read"; readonly error: ApiE
  * clock is wrong. The device stops there, and the app offers no way to go on
  * anyway. `code` is what failed.
  */
-type NotVerified = { readonly ok: false; readonly step: "unverified"; readonly code: ErrorCode };
+export type NotVerified = {
+  readonly ok: false;
+  readonly step: "unverified";
+  readonly code: ErrorCode;
+};
 
 type NotSignedIn = { readonly ok: false; readonly step: "not_signed_in" };
 
@@ -124,21 +128,28 @@ export async function readOpeners(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions & { readonly newest?: string | null },
 ): Promise<({ readonly ok: true } & OwnOpeners) | NotSignedIn | NotRead | NotVerified> {
-  return signedIn(crypto, options, async (own) => {
-    const answer = await signing(options, own.session).get("/identity/openers");
-    if (!answer.ok) return notRead(answer.error);
-    const { openers: list = null, notes } = answer.data;
-    const { newest = null } = options;
-    if (list === null && newest !== null) return notVerified("broken_chain");
-    const verified = verify(crypto, options, own, list, newest);
-    if ("ok" in verified) return verified;
-    const opened = new Set(
-      notes.filter((note) => note.first_opened_on !== null).map((note) => note.opener),
-    );
-    const openers = verified.openers.map((one) => ({ ...one, opened: opened.has(toHex(one.id)) }));
-    verified.dispose();
-    return { ok: true, openers, list, holdsRootKey: own.info.rootKey === "held" };
-  });
+  return signedIn(crypto, options, (own) => listOpeners(crypto, options, own, options.newest));
+}
+
+/** `readOpeners`, for the device of `own`. */
+export async function listOpeners(
+  crypto: WhitespaceCrypto,
+  options: CreateAccountOptions,
+  own: Own,
+  newest: string | null = null,
+): Promise<({ readonly ok: true } & OwnOpeners) | NotRead | NotVerified> {
+  const answer = await signing(options, own.session).get("/identity/openers");
+  if (!answer.ok) return notRead(answer.error);
+  const { openers: list = null, notes } = answer.data;
+  if (list === null && newest !== null) return notVerified("broken_chain");
+  const verified = verifiedOpeners(crypto, options, own, list, newest);
+  if ("ok" in verified) return verified;
+  const opened = new Set(
+    notes.filter((note) => note.first_opened_on !== null).map((note) => note.opener),
+  );
+  const openers = verified.openers.map((one) => ({ ...one, opened: opened.has(toHex(one.id)) }));
+  verified.dispose();
+  return { ok: true, openers, list, holdsRootKey: own.info.rootKey === "held" };
 }
 
 /** A signed list with a new opener in it, as the hub takes it. It holds no secret. */
@@ -194,7 +205,7 @@ export async function signPasskey(
       if (!sameBytes(options.passkey.account, own.session.account)) {
         return { ok: false, step: "not_signed_in" };
       }
-      const before = verify(crypto, options, own, options.before);
+      const before = verifiedOpeners(crypto, options, own, options.before);
       if ("ok" in before) return before;
       const signedAt = (options.clock ?? systemClock)();
       const add = opener.entry({
@@ -214,7 +225,7 @@ export async function signPasskey(
           openers: toBase64Url(envelope),
           shares: shares.map(({ share }) => toBase64Url(share)),
         };
-        const after = verify(crypto, options, own, list.openers);
+        const after = verifiedOpeners(crypto, options, own, list.openers);
         if ("ok" in after) return after;
         const { openers } = after;
         after.dispose();
@@ -329,7 +340,7 @@ const notVerified = (code: ErrorCode): NotVerified => ({ ok: false, step: "unver
 const failed = (error: unknown): NotVerified =>
   notVerified(error instanceof CryptoError ? error.code : "malformed");
 
-function openerOf(crypto: WhitespaceCrypto, secret: Uint8Array): Opener {
+export function openerOf(crypto: WhitespaceCrypto, secret: Uint8Array): Opener {
   try {
     return crypto.opener(secret);
   } finally {
@@ -358,7 +369,7 @@ function holding<T>(
 }
 
 /** The verified `list` of the own account, or the empty one that comes before the first. */
-function verify(
+export function verifiedOpeners(
   crypto: WhitespaceCrypto,
   options: CreateAccountOptions,
   { session, rootPublic }: Own,
@@ -384,14 +395,15 @@ function verify(
 /** What a passkey opened, the hub's list as it came, and the id of the opener in hex. */
 type Opened = OpenedAccount & { readonly listed: string; readonly opener: string };
 
-/** `open`, where it has to end at the account and the root key of this device. */
-async function openOwn(
+/** `open`, where it has to end at the account and the root key of this device. A caller that needs the opener afterwards gives it. */
+export async function openOwn(
   crypto: WhitespaceCrypto,
   options: PasskeyOptions,
   own: Own,
+  opener?: Opener,
 ): Promise<Omit<Opened, "account" | "openers"> | Exclude<NotOwn, NotSignedIn>> {
   const { account } = own.session;
-  const opened = await open(crypto, options);
+  const opened = await (opener ? openWith(crypto, options, opener) : open(crypto, options));
   if ("step" in opened) {
     if (opened.step !== "no_account" && opened.step !== "closed") return opened;
     const named = options.passkey.account ?? account;

@@ -1460,6 +1460,15 @@ export interface StoredReplacement {
   readonly signed_at: number;
   /** The new root key's statement of the key for backups, base64url, and the hash of that key. */
   readonly backup: { readonly statement: string; readonly recipient: string };
+  /** What the account's openers get, if it has any. The copies are sealed to them. */
+  readonly openers?: {
+    readonly list: string;
+    readonly shares: readonly string[];
+    /** The new root key's public half, base64url, with which an opener opens its copy. */
+    readonly root_key: string;
+  };
+  /** Nobody has a phrase of the new root key, so an opener alone opens the account. */
+  readonly only_openers?: true;
 }
 
 export interface Parsed {
@@ -1569,7 +1578,22 @@ function isReplacement(value: unknown): value is StoredReplacement {
     "statement" in value.backup &&
     typeof value.backup.statement === "string" &&
     "recipient" in value.backup &&
-    typeof value.backup.recipient === "string"
+    typeof value.backup.recipient === "string" &&
+    (!("openers" in value) || isSealed(value.openers))
+  );
+}
+
+function isSealed(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "list" in value &&
+    typeof value.list === "string" &&
+    "root_key" in value &&
+    typeof value.root_key === "string" &&
+    "shares" in value &&
+    Array.isArray(value.shares) &&
+    value.shares.every((share: unknown) => typeof share === "string")
   );
 }
 
