@@ -156,6 +156,7 @@ async fn run() -> Result<(), Error> {
         host: "example-hub-1".to_owned(),
         version: Some("20261201-aaaaaaaaaaaa"),
         started: time::OffsetDateTime::from_unix_timestamp(1_793_611_800)?,
+        open_parts: Vec::new(),
     };
     let reporting = tokio::spawn(worker.keep_reporting(pool.clone()));
     let hetzner = Hetzner::with_base(&provider().await?, Token::new("stand-in-token")?)?;

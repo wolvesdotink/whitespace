@@ -10,11 +10,12 @@ use ws_protocol::{AccountId, UnixTime};
 use crate::{BasisPoints, CommissionRate, LookupFuture};
 
 /// In the [`AppState`](crate::AppState) of a hub on which organisations pay
-/// for work ([`with_extension`](crate::AppState::with_extension)). No hub
-/// installs it before the questions in section 12 of
-/// `docs/decisions/0011-collaborations.md` are answered. Without it, nobody can
-/// agree on a price or pay for a part, and a worker without it asks for no
-/// month of a partnership. A price needs
+/// for work ([`with_extension`](crate::AppState::with_extension)), and of
+/// its worker: `ws-app` installs it in both if the operator sets
+/// `WS_OPEN_PAID_WORK=on`. Section 12 of
+/// `docs/decisions/0011-collaborations.md` has the questions that need an answer
+/// before. Without it, nobody can agree on a price or pay for a part, and a
+/// worker without it asks for no month of a partnership. A price needs
 /// [`ProjectsOpen`](crate::ProjectsOpen) too, since a paid part takes its
 /// project public.
 ///

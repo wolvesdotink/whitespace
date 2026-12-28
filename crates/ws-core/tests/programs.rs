@@ -10,6 +10,7 @@ fn program(name: &'static str, host: &str, version: Option<&'static str>) -> Pro
         host: host.to_owned(),
         version,
         started: OffsetDateTime::UNIX_EPOCH + Duration::days(20_000),
+        open_parts: Vec::new(),
     }
 }
 

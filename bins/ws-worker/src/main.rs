@@ -7,9 +7,14 @@
 //! `ws_app::config::comment_reviewer` and `PushSenders`, how long a
 //! reporter's contact data stays from `contact_retention`, the operator's
 //! legal texts from `ws_app::legal`, the payment provider from
-//! `ws_app::payments`, and nothing else. At
+//! `ws_app::payments`, which closed parts of the product are open from
+//! `ws_app::open_parts`, and nothing else. At
 //! startup it migrates the database, like the API server (see the `ws_app`
 //! docs for why both do), then runs the ws-core dispatcher.
+//!
+//! It does not run beside a hub whose settings open other parts than its own:
+//! it says so at `error` and exits with status 1, at the start or within ten
+//! seconds of the hub's. Its supervisor starts it again until both agree.
 //!
 //! A shutdown signal during startup stops the startup work at once, even
 //! while migrating waits for another process's migration lock. The worker
@@ -40,6 +45,7 @@
     reason = "a command-line program: startup errors go to stderr before logging is set up"
 )]
 
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -47,8 +53,9 @@ use std::time::Duration;
 use tracing::{error, info, warn};
 use ws_app::config::{CommonConfig, ContactRetention, PushSenders, Vars};
 use ws_app::legal::LegalTexts;
+use ws_app::open_parts::OpenParts;
 use ws_app::payments::Payments;
-use ws_core::{Dispatcher, DispatcherConfig, Task, TaskExit};
+use ws_core::{Dispatcher, DispatcherConfig, Task, TaskExit, loggable_database_error};
 use ws_reviewer_http::HttpReviewer;
 
 /// How long the pool may take to close after the dispatcher stopped.
@@ -72,9 +79,10 @@ fn main() -> ExitCode {
         let texts = LegalTexts::from_vars(&vars)?;
         let push = PushSenders::from_vars(&vars)?;
         let payments = Payments::from_vars(&vars, texts.as_ref())?;
-        Ok((config, reviewer, push, contacts, texts, payments))
+        let parts = OpenParts::from_vars(&vars, &payments)?;
+        Ok((config, reviewer, push, contacts, texts, payments, parts))
     });
-    let (config, reviewer, push, contacts, texts, payments) = match read {
+    let (config, reviewer, push, contacts, texts, payments, parts) = match read {
         Ok(read) => read,
         Err(err) => {
             eprintln!("ws-worker: invalid configuration: {err}");
@@ -92,7 +100,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(config, reviewer, push, contacts, texts, payments)) {
+    match runtime.block_on(run(
+        config, reviewer, push, contacts, texts, payments, parts,
+    )) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             tracing::error!(error = %err, "ws-worker failed");
@@ -108,6 +118,7 @@ async fn run(
     contacts: ContactRetention,
     texts: Option<LegalTexts>,
     payments: Payments,
+    parts: OpenParts,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let shutdown = ws_app::listen_for_shutdown()?;
     let registry = ws_app::registry()?;
@@ -129,8 +140,14 @@ async fn run(
         }
     };
 
-    let mut fault = None;
+    // Why the worker stops itself: the first reason counts.
+    let fault = OnceCell::new();
     if migrated {
+        // Before it wakes a device or asks for money by the wrong settings.
+        let differs = parts.disagreement(&pool).await;
+        if let Some(differs) = differs.map_err(|err| loggable_database_error(&err))? {
+            return Err(differs.into());
+        }
         let dispatcher_config = DispatcherConfig::default();
         let grace = test_grace().unwrap_or(
             dispatcher_config
@@ -141,9 +158,9 @@ async fn run(
         if let Some(reviewer) = reviewer {
             state = state.with_comment_reviewer(reviewer);
         }
-        state = payments.install(push.install(state));
+        state = parts.install(payments.install(push.install(state)));
         let dispatcher = Dispatcher::new(state.clone(), &registry, dispatcher_config)?;
-        let program = ws_app::this_program("ws-worker");
+        let program = ws_app::this_program("ws-worker", parts.names());
         let reporting = tokio::spawn(program.keep_reporting(pool.clone()));
         // `stop` ends the dispatcher and the tasks: on the signal, or when
         // a task fails.
@@ -181,19 +198,31 @@ async fn run(
                                 panicked,
                                 "a module task ended before the shutdown signal, so the worker stops",
                             );
-                            fault.get_or_insert((module, task));
+                            fault.get_or_init(|| {
+                                format!("the task {task} of the module {module} failed")
+                            });
                             stop.cancel();
                         }
                     }
                 }
             });
         };
+        // The hub alone started again with other settings.
+        let differs = async {
+            tokio::select! {
+                found = parts.until_a_hub_differs(&pool) => {
+                    fault.get_or_init(|| found);
+                    stop.cancel();
+                }
+                () = stop.cancelled() => {}
+            }
+        };
         let deadline = async {
             stop.cancelled().await;
             tokio::time::sleep(grace).await;
         };
         tokio::select! {
-            () = work => {}
+            _ = async { tokio::join!(work, differs) } => {}
             // Dropping the dispatcher's future cancels its round, including
             // any handlers still running. Deliveries it claimed and did not
             // record keep their claim until the lease runs out. Then a
@@ -218,11 +247,9 @@ async fn run(
         warn!("database pool did not close in time");
     }
     info!("stopped");
-    match fault {
+    match fault.into_inner() {
         None => Ok(()),
-        Some((module, task)) => {
-            Err(format!("the task {task} of the module {module} failed").into())
-        }
+        Some(fault) => Err(fault.into()),
     }
 }
 

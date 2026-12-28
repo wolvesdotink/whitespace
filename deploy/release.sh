@@ -12,6 +12,9 @@
 # EXPO_PUBLIC_OPS_URL, if set, is where the admin app finds ws-ops, such as
 # https://ops.example.org.
 # CARGO wraps cargo and pnpm if set, such as in a queue for a shared machine.
+# EXPO_PUBLIC_PROJECTS, EXPO_PUBLIC_VOICES and EXPO_PUBLIC_COLLABORATIONS, if
+# `on`, show parts of the app that the hub has to open first: see "Open the
+# closed parts" in docs/deploy.md.
 # EXPO_PUBLIC_SOURCE_URL, if set, is where the apps say the source is: set it
 # if you changed Whitespace.
 set -euo pipefail

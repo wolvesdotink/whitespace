@@ -4,12 +4,14 @@
 //! [`Program::keep_reporting`]. `ws-ops` answers operators with
 //! [`running_programs`], so that after an update they see whether every
 //! server runs the same version. A row names a program and a server and
-//! nothing of a person.
+//! nothing of a person. It also holds which closed parts of the product the
+//! program's settings open, so that two programs which have to agree on that
+//! can see it.
 
 use std::convert::Infallible;
 use std::time::Duration;
 
-use sqlx::PgPool;
+use sqlx::{PgPool, Row as _};
 use time::OffsetDateTime;
 use tokio::time::MissedTickBehavior;
 use tracing::warn;
@@ -30,6 +32,8 @@ pub struct Program {
     pub version: Option<&'static str>,
     /// When it started, by the clock of its host.
     pub started: OffsetDateTime,
+    /// The settings that open a closed part of the product, those that are on.
+    pub open_parts: Vec<&'static str>,
 }
 
 /// A program as [`running_programs`] finds it.
@@ -48,6 +52,9 @@ pub struct SeenProgram {
     /// Whether it has not reported for more than three minutes, so it is
     /// stopped or cannot reach the database.
     pub silent: bool,
+    /// The settings that open a closed part of the product, those that are on.
+    /// `None` if the release it runs is from before the first one.
+    pub open_parts: Option<Vec<String>>,
 }
 
 impl Program {
@@ -64,16 +71,17 @@ impl Program {
                 DELETE FROM ws_core.programs
                 WHERE last_seen < now() - interval '30 days' AND (name, host) <> ($1, $2)
             )
-            INSERT INTO ws_core.programs (name, host, version, started, last_seen)
-            VALUES ($1, $2, $3, $4, now())
+            INSERT INTO ws_core.programs (name, host, version, started, last_seen, open_parts)
+            VALUES ($1, $2, $3, $4, now(), $5)
             ON CONFLICT (name, host) DO UPDATE
                 SET version = excluded.version, started = excluded.started,
-                    last_seen = excluded.last_seen",
+                    last_seen = excluded.last_seen, open_parts = excluded.open_parts",
         )
         .bind(self.name)
         .bind(&self.host)
         .bind(self.version)
         .bind(self.started)
+        .bind(&self.open_parts)
         .execute(pool)
         .await?;
         Ok(())
@@ -103,32 +111,24 @@ impl Program {
 ///
 /// The database's.
 pub async fn running_programs(pool: &PgPool) -> Result<Vec<SeenProgram>, sqlx::Error> {
-    let rows: Vec<(
-        String,
-        String,
-        Option<String>,
-        OffsetDateTime,
-        OffsetDateTime,
-        bool,
-    )> = sqlx::query_as(
+    let rows = sqlx::query(
         "SELECT name, host, version, started, last_seen,
-                last_seen < now() - interval '3 minutes'
+                last_seen < now() - interval '3 minutes' AS silent, open_parts
             FROM ws_core.programs ORDER BY name, host",
     )
     .fetch_all(pool)
     .await?;
-    let programs = rows
-        .into_iter()
-        .map(
-            |(name, host, version, started, last_seen, silent)| SeenProgram {
-                name,
-                host,
-                version,
-                started,
-                last_seen,
-                silent,
-            },
-        )
-        .collect();
-    Ok(programs)
+    rows.iter()
+        .map(|row| {
+            Ok(SeenProgram {
+                name: row.try_get("name")?,
+                host: row.try_get("host")?,
+                version: row.try_get("version")?,
+                started: row.try_get("started")?,
+                last_seen: row.try_get("last_seen")?,
+                silent: row.try_get("silent")?,
+                open_parts: row.try_get("open_parts")?,
+            })
+        })
+        .collect()
 }
