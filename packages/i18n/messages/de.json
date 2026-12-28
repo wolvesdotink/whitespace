@@ -2641,6 +2641,7 @@
   "collaborations.terms.sameWriter": "Auch Version {number} ist von {who}. Wenn du die nicht gelesen hast, lies den ganzen Text.",
   "collaborations.terms.before": "Vorher: {text}",
   "collaborations.terms.partNew": "Neu oder geändert",
+  "collaborations.terms.partPrice": "Preis: {was, select, none {keiner} other {{was}}}, jetzt {now, select, none {keiner} other {{now}}}",
   "collaborations.terms.partsGone": "Nicht mehr in den Bedingungen",
   "collaborations.terms.project": "Projekt öffnen",
   "collaborations.thread.title": "Nachrichten",

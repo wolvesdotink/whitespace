@@ -4,12 +4,10 @@
 // story count for it and say who paid, both pages show the other side as a
 // partner, and the person ends it.
 //
-// No month ends here. A month that is over, its confirmation and an objection
-// to it are in src/__tests__/partnership.test.tsx.
+// No month ends here. apps/admin/e2e/whole-partnership.e2e.ts walks on from a
+// paid month to the bank.
 
-import { randomBytes } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { loadCrypto } from "@whitespace/crypto";
 import { expect, test } from "../fixtures";
 import {
   isolated,
@@ -23,10 +21,10 @@ import {
   signedInAccount,
 } from "../support/app";
 import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
-import { createOrganisation, ownAuthor } from "../support/hub";
+import { acceptedRequest } from "../support/collaboration";
 import { walkScreen } from "../support/keyboard";
 import { text } from "../support/messages";
-import { answerProvider, leadToProvider, providerOf } from "../support/provider";
+import { providerOf } from "../support/provider";
 
 test.use({
   collaborations: true,
@@ -65,59 +63,17 @@ test("an organisation pays for a month, a post and a story count for it, both pa
   newContext,
   stack,
 }) => {
-  const crypto = await loadCrypto();
   const provider = providerOf(stack);
   const [, { page: ada, profile }] = await Promise.all([
     signedInAccount(vera, newProfile("Vera Viewer")),
     secondAccount(newContext, newProfile("Ada Author")),
   ]);
-  await Promise.all([leadToProvider(stack, vera), leadToProvider(stack, ada)]);
-
-  // Vera's organisation has a public page and a voice, and takes requests.
-  // Ada can receive money, and asks it.
-  const { client } = await ownAuthor(vera, crypto, stack);
-  const org = await createOrganisation(client, {
-    name: MUSEUM,
-    description: "Ships and the people who built them.",
-    website: "https://harbour.example",
-    legal_notice: { entity: MUSEUM, address: "1 Quay Road", contact: "mail@harbour.example" },
-  });
-  const query = { organisation: org };
-  await Promise.all([
-    (async () => {
-      await openApp(vera, `/organisation/${org}`);
-      await button(vera, text("voice.setUp")).click();
-      await expect(vera.getByTestId("voice")).toContainText(text("voice.can", { name: of }));
-    })(),
-    (async () => {
-      await answerProvider(ada);
-      await expect(ada.getByTestId("receiving")).toBeVisible();
-      await provider("events");
-    })(),
-  ]);
-  const taken = await client.put("/collaborations/requests-from", {
-    query,
-    body: { requests_from: "everyone" },
-  });
-  if (!taken.ok) throw new Error(taken.error.message);
-  const asked = await (await ownAuthor(ada, crypto, stack)).client.post(
-    "/collaborations/requests",
-    {
-      body: {
-        account: org,
-        title: TITLE,
-        brief: "One story each month.",
-        creation_key: randomBytes(16).toString("hex"),
-      },
-    },
+  // Ada asks the organisation of Vera, which accepts.
+  const { organisation: org, request } = await acceptedRequest(
+    stack,
+    { owner: vera, person: ada },
+    { name: MUSEUM, title: TITLE },
   );
-  if (!asked.ok) throw new Error(asked.error.message);
-  const request = asked.data.id;
-  const accepted = await client.post("/collaborations/requests/{id}/accept", {
-    path: { id: request },
-    query,
-  });
-  if (!accepted.ok) throw new Error(accepted.error.message);
 
   await test.step("terms, signed by both", async () => {
     // The list of requests hands the form the title.

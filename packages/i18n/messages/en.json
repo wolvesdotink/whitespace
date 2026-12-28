@@ -2641,6 +2641,7 @@
   "collaborations.terms.sameWriter": "Version {number} was written by {who} too. If you have not read that one, read the whole text.",
   "collaborations.terms.before": "Before: {text}",
   "collaborations.terms.partNew": "New or changed",
+  "collaborations.terms.partPrice": "Price: {was, select, none {none} other {{was}}}, now {now, select, none {none} other {{now}}}",
   "collaborations.terms.partsGone": "No longer in the terms",
   "collaborations.terms.project": "Open the project",
   "collaborations.thread.title": "Messages",

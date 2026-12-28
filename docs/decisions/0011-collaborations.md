@@ -311,7 +311,7 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | 19 | Partnerships in the app: writing their terms, paying, ending and confirming, the choice in the composer, and the partners on both pages, all built | 17, 18 | 500 |
 | 20 | The report category for a missing label, and the platform's mark, in the hub (500) and in both apps (250). Built | Nothing | 750 |
 | 22 | Figures attached to a request (section 2), in the hub (250) and in the app (200). Built | 2, 3 | 450 |
-| 21 | One paid part and one month from the request to the payout, in both apps against the double | 17, 19 | tests |
+| 21 | One paid part and one month from the request to the payout, in both apps against the double. Built: `whole-part.e2e.ts` and `whole-partnership.e2e.ts` in `apps/admin/e2e` | 17, 19 | tests |
 | | **`PaidWorkOpen` can be set** | the answers of section 12, step 17 of 0006 | |
 
 ## 14. Questions for the owner
