@@ -142,6 +142,7 @@ impl From<Refusal> for CopyRefusal {
 
 /// A finished clean copy: what an upload states of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct CleanFile {
     /// The content id of the copy, 66 lowercase hex digits.
     pub content_id_text: String,
@@ -153,6 +154,7 @@ pub struct CleanFile {
 
 /// The clean copy of a video.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct CleanVideo {
     /// The file.
     pub file: CleanFile,

@@ -49,6 +49,8 @@ export type RecordingRefusal =
   | "no_picture"
   /** The time of an upload passed before the file was there. */
   | "too_slow"
+  /** The provider takes no file part by part, and a phone sends it no other way. */
+  | "no_parts"
   /** The provider lost it, and this device has none: it came with the last draft of a part. */
   | "gone";
 

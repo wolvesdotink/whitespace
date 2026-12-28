@@ -13,6 +13,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./clean-copy": "./src/cleanCopy.ts",
+    "./phone-copy": "./src/phoneCopy.ts",
     "./device-store": "./src/deviceStore.ts",
     "./feed": "./src/feed.ts",
     "./phone-feed": "./src/phoneFeed.ts",

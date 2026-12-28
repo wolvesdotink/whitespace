@@ -1088,6 +1088,7 @@
   "compose.recording.refused.noRoom": "The app could not store the copy of {name}. Make room on this device and add it again. A private window may not be able to store it: use a normal one then.",
   "compose.recording.refused.noPicture": "This device cannot show {name}, so the app has no picture for it. Save the video again as H.264, or add it on another device.",
   "compose.recording.refused.tooSlow": "{name} did not arrive in the time an upload has. Post again on a faster line, or choose a smaller file.",
+  "compose.recording.refused.noParts": "This app cannot send {name} to the storage of your account yet. Post it on a computer.",
   "compose.progress.uploading": "Uploading photo {place} of {photos}…",
   "compose.progress.recording": "On a slow line this can take long. Keep this page open until it is done, or stop and publish later.",
   "compose.progress.publishing": "Publishing…",
