@@ -360,12 +360,13 @@ it.each([
     publishedAt: 1,
     envelope: "signed",
     playable: true,
+    held: null,
   } as const;
   expect(await api.publishDraft("1", { ...post, ...signature })).toMatchObject({
     problem: { kind: "voice", why: "not_public" },
   });
   // Its answer was lost before, or somebody did not approve it.
-  const story = { kind: "story", content: null, shows: TOLD, playable: true } as const;
+  const story = { kind: "story", content: null, shows: TOLD, playable: true, held: null } as const;
   expect(await api.publishDraft("1", { ...story, id: "3" })).toEqual({ ok: true, value: null });
   expect(await api.publishDraft("1", { ...story, id: "4" })).toMatchObject({
     problem: { code: "story_mention_refused" },

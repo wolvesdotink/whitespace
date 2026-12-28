@@ -208,7 +208,11 @@ it("plays a draft of a part after another read of it, and says of a draft whethe
   const poster = originals[0]?.picture;
   const id = "1f".repeat(16);
   /** What the hub answers next, with the derivation of the first video as `first`. */
-  const answer = (first: string | undefined = derivations[0], delisted: readonly string[] = []) =>
+  const answer = (
+    first: string | undefined = derivations[0],
+    delisted: readonly string[] = [],
+    locations: readonly { provider_id: string }[] = [],
+  ) =>
     hub.queue("GET /collaborations/requests/{account}/drafts/{post_id}", {
       status: 200,
       body: {
@@ -217,20 +221,28 @@ it("plays a draft of a part after another read of it, and says of a draft whethe
         derivations: [first, derivations[1], derivations[2]].map((derivation, at) => ({
           source: originals[at]?.original,
           derivation: b64(derivation ?? ""),
-          ...{ locations: [], delisted: [], lost: [] },
+          ...{ locations, delisted: [], lost: [] },
         })),
         directory: { hub_key_certificates, key_standings: [b64(post.standing)] },
       },
     });
   const reads = { request: id, draft: post.post_id, author: AUTHOR };
-  const read = async () => {
-    const draft = await api.collaborations.of(null).readDraft(reads);
+  const read = async (organisation: string | null = null) => {
+    const draft = await api.collaborations.of(organisation).readDraft(reads);
     if (!draft.ok || draft.value.kind !== "text") throw new Error("the draft does not verify");
     return draft.value;
   };
   answer();
   const draft = await read();
   expect(draft.playable).toBe(true);
+  // What the next draft can name without an upload, and at which provider.
+  const [film] = draft.held?.blocks ?? [];
+  expect(film?.recordingOriginal).toBe(originals[0]?.original);
+  expect(film?.recordingSize).toBeGreaterThan(0);
+  expect(draft.held?.provider).toBe(poster && typeof poster === "object" && poster.locations[0]);
+  // A sound may have no picture, and an organisation's uploads count for all of its editors.
+  answer(undefined, [], [{ provider_id: "e".repeat(64) }]);
+  expect((await read(OTHER)).held).toMatchObject({ provider: "e".repeat(64), signer: OTHER });
   const video = draft.parts.find((part) => part.kind === "recording")?.recording;
   const open = video?.open;
   if (typeof open !== "object" || !("read" in open)) throw new Error("nothing opens the video");

@@ -296,6 +296,35 @@ export class ImageStore {
     };
   }
 
+  /**
+   * What `image` holds once it is there, the way it comes to a screen, or `null`
+   * where it does not come, also because its node waits for the person's yes.
+   */
+  async load(
+    image: PostImage,
+  ): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
+    const done = this.want(image);
+    try {
+      const settled = () =>
+        this.#ended || !["waiting", "loading"].includes(this.stateOf(image).kind);
+      await new Promise<void>((resolve) => {
+        const look = () => {
+          if (!settled()) return;
+          stop();
+          resolve();
+        };
+        const stop = this.subscribe(look);
+        look();
+      });
+      const decoded = this.#entries.get(keyOf(image))?.decoded;
+      const read = await decoded?.read?.().catch(() => null);
+      if (decoded === undefined || !read) return null;
+      return { bytes: new Uint8Array(read), width: decoded.width, height: decoded.height };
+    } finally {
+      done();
+    }
+  }
+
   /** Fetches an image again after a failure that another try can change. */
   retry(image: PostImage): void {
     const entry = this.#entries.get(keyOf(image));

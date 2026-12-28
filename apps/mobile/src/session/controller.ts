@@ -4810,9 +4810,11 @@ export class SessionController {
       }
     };
     const id = media && crypto.contentIdText(media.envelope);
+    // Where the lease of the manifest is, and so each file of the draft.
+    const provider = derivations[0]?.locations[0]?.provider_id;
     return {
       ok: true,
-      value: { viewer, shows, envelope, delisted, manifest: id, playsOf },
+      value: { viewer, shows, envelope, delisted, manifest: id, playsOf, provider },
     } as const;
   }
 
@@ -4848,6 +4850,13 @@ export class SessionController {
         recordingsOf(shows).map((block) => [block.recordingOriginal, playsOf(block)]),
       );
       const playable = [...plays.values()].every((one) => typeof one !== "string");
+      const signed = "storyIdText" in shows ? [shows.content] : shows.blocks;
+      const blocks = signed.flatMap((block) => (block.kind === "text" ? [] : [block]));
+      const { organisation } = reading.draft;
+      const key = this.#session?.deviceKeyId;
+      const provider = opened.value.provider ?? blocks.flatMap((block) => block.imageLocations)[0];
+      const signer = organisation ?? (key && core.toHex(key));
+      const held = provider && signer ? { provider, signer, blocks } : null;
       if ("storyIdText" in shows) {
         const { content, words, accountText: account } = shows;
         const kept = { addresses, shownBy: { id: draft, inProject: true } };
@@ -4866,7 +4875,7 @@ export class SessionController {
         }
         return {
           ok: true,
-          value: { id: draft, kind: "story", content: shown, shows, playable },
+          value: { id: draft, kind: "story", content: shown, shows, playable, held },
         };
       }
       const parts = partsOf(core, shows, { display_hints: [], delisted }, () => [], {
@@ -4890,6 +4899,7 @@ export class SessionController {
           publishedAt: shows.publishedAt,
           envelope,
           playable,
+          held,
         },
       };
     } catch {

@@ -6,6 +6,7 @@
 
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import { scene } from "@whitespace/crypto/test-png";
 import { expect, test } from "../fixtures";
 import { appDir } from "../harness/paths";
 import {
@@ -15,7 +16,7 @@ import {
   secondAccount,
   signedInAccount,
 } from "../support/app";
-import { expectAccessible, expectNoHorizontalOverflow } from "../support/checks";
+import { expectAccessible, expectDrawn, expectNoHorizontalOverflow } from "../support/checks";
 import { agreedParts } from "../support/collaboration";
 import { walkScreen } from "../support/keyboard";
 import { expectAnnounced } from "../support/live";
@@ -23,6 +24,7 @@ import { text } from "../support/messages";
 
 test.use({ collaborations: true, recordings: true, hubOrigin: "other" });
 
+const PIER = Buffer.from(scene(1080, 1080, 1));
 const press = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
 const confirm = (page: Page, name: string) =>
   page.getByTestId("confirm").getByRole("button", { name, exact: true }).click();
@@ -67,7 +69,7 @@ test("a video or a sound is played by the other side before it is approved, and 
     },
     {
       ...{ add: "compose-add-recording", file: "sound.m4a", words: "The harbour at night" },
-      ...{ body: "compose-text", says: "Listen to the last ferry.", submitted: 5 },
+      ...{ body: "compose-text", says: "Listen to the last ferry.", submitted: 6 },
     },
   ].entries()) {
     const name =
@@ -87,6 +89,12 @@ test("a video or a sound is played by the other side before it is approved, and 
     const rights = ada.getByRole("checkbox", { name: text("compose.recording.rights") });
     await rights.click();
     await ada.getByTestId(body).fill("Not yet.");
+    if (index === 2) {
+      const photos = ada.waitForEvent("filechooser");
+      await ada.getByTestId("compose-add-photos").press("Enter");
+      await (await photos).setFiles({ name: "pier.png", mimeType: "image/png", buffer: PIER });
+      await ada.getByTestId("compose-alt-1").fill("A pier in the evening.");
+    }
     await shoot(ada, `form for a draft of ${name}`);
     const submit = async () => {
       await press(ada, text("collaborations.draft.submit"));
@@ -107,12 +115,29 @@ test("a video or a sound is played by the other side before it is approved, and 
     const asked = (on: Page) =>
       expect(on.getByTestId("request-draft").getByTestId("part-state")).toContainText("Say when");
     await asked(vera);
-    // The form still holds the file, its words and the tick, and uploads nothing again.
+    // The form still holds the file, its words and the tick, and uploads nothing again. After a
+    // reload it has them from the hub, all but the tick, and plays the file from there.
     await link(ada, "read");
     await asked(ada);
-    await ada.goBack();
+    if (index === 0) await ada.goBack();
+    else await openApp(ada, parts);
     await link(ada, "writeAnother");
     await expect(ada.getByTestId("compose-recording-words")).toHaveValue(words);
+    if (index > 0) {
+      await expect(ada.getByTestId(body)).toHaveValue("Not yet.");
+      await expect(ada.getByText(text("compose.recording.notHere"))).toBeVisible();
+      if (index === 2) {
+        await expect(ada.getByTestId("compose-alt-1")).toHaveValue("A pier in the evening.");
+        await expectDrawn(ada, "compose-photo-1", "Photo 1 of 1: A pier in the evening.");
+      }
+      await expect(rights).not.toBeChecked();
+      await rights.click();
+      await press(ada, text("recording.play"));
+      await plays(ada, "compose-recording");
+      await expectNoHorizontalOverflow(ada, `form after a reload for ${name}`);
+      await expectAccessible(ada, `form after a reload for ${name}`);
+      await shoot(ada, `form after a reload for ${name}`);
+    }
     await expect(rights).toBeChecked();
     await ada.getByTestId(body).fill(says);
     await submit();

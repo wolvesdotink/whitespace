@@ -4,6 +4,7 @@
 
 import type { PendingPost } from "@whitespace/crypto";
 import type { FileBytes, PhotoRefusal, PreparedPhoto } from "../photos/prepare";
+import type { PostRecording } from "../player/read";
 import type {
   PickedRecording,
   Poster,
@@ -13,6 +14,7 @@ import type {
   RecordingUse,
 } from "../recordings/prepare";
 import type { AccountApi, ComposedRecording, PhotoKit } from "../session/controller";
+import type { LastRecording, LoadPicture } from "./lastDraft";
 
 /** The video or the sound of a draft. */
 export type DraftRecording = {
@@ -37,8 +39,8 @@ export type DraftRecording = {
         readonly durationMillis: number;
         /** As `RecordingCopy` says. */
         readonly hiddenStart: boolean;
-        /** Where the screen plays the copy, until it leaves the draft. */
-        readonly uri: string;
+        /** Where the screen plays the copy, until it leaves the draft: an address in this page, or for one that this device does not have as its draft plays. */
+        readonly open: PostRecording["open"];
         readonly poster: Pick<Poster, "uri" | "width" | "height"> | null;
         /** Whether the video gets another picture or the sound a cover, which publishing waits for. */
         readonly drawing: boolean;
@@ -47,6 +49,11 @@ export type DraftRecording = {
 
 /** What a picked file begins with. */
 const NEW = { words: "", rights: false, cover: null } as const;
+
+/** Whether this device has the file of the recording: not of one that the last draft of a part brought. */
+export function isHere({ copy }: DraftRecording): boolean {
+  return copy.kind === "making" || typeof copy.open === "string";
+}
 
 /** Whether nothing is left to make of it, so that it can be published. */
 export function recordingReady({ copy }: DraftRecording): boolean {
@@ -96,7 +103,9 @@ export class RecordingFiles {
   readonly #host: RecordingHost;
   /** The files, once they are ready. */
   #files: {
-    readonly copy: RecordingCopy;
+    readonly copy:
+      | RecordingCopy
+      | (LastRecording["file"] & Partial<Record<"blob" | "release", undefined>>);
     readonly poster: Poster | null;
     readonly cover: PreparedPhoto | null;
   } | null = null;
@@ -150,12 +159,45 @@ export class RecordingFiles {
     }
     if (typeof made === "string") return { key, why: made };
     this.#files = { copy: made, poster, cover: null };
-    const { contentId, size, durationMillis, hiddenStart, uri } = made;
-    const facts = { contentId, size, durationMillis, hiddenStart, uri, poster };
+    const { contentId, size, durationMillis, hiddenStart, uri: open } = made;
+    const facts = { contentId, size, durationMillis, hiddenStart, open, poster };
     const copy = { kind: "ready", ...facts, drawing: false } as const;
     show({ ...NEW, key, name, copy });
     say("compose.recording.ready");
     return null;
+  }
+
+  /**
+   * Takes the recording of the last draft over, without the tick that no
+   * request carries. Its file stays at the provider, and `load` brings its
+   * picture. Resolves to whether nothing is missing, or the draft let go of it.
+   */
+  async takeOver({ shown, file }: LastRecording, load: LoadPicture): Promise<boolean> {
+    const { show } = this.#host;
+    this.#keys += 1;
+    const stop = new AbortController();
+    this.#copying = stop;
+    const { picture, medium, title, altText, open } = shown;
+    const video = medium === "video";
+    const words = video ? altText : title;
+    const name = video ? "video.mp4" : "sound.m4a";
+    const begun = { ...NEW, key: `recording-${this.#keys}`, name, words };
+    show({ ...begun, copy: { kind: "making", percent: 0 } });
+    // A cover is square, and nothing reads the frame of a video's picture.
+    const loaded = picture && typeof picture !== "string" ? await load(picture, 1) : null;
+    if (stop.signal.aborted) {
+      loaded?.release();
+      return true;
+    }
+    if (video && loaded === null) return false;
+    const poster = video ? loaded : null;
+    const cover = video ? null : loaded;
+    this.#files = { copy: file, poster, cover };
+    show({
+      ...{ ...begun, cover: cover && { uri: cover.uri, altText } },
+      copy: { kind: "ready", ...file, hiddenStart: false, open, poster, drawing: false },
+    });
+    return video || picture === null || cover !== null;
   }
 
   /** Whether the person says that they may publish the file. */
@@ -169,7 +211,7 @@ export class RecordingFiles {
     const { kit, get, edit, say } = this.#host;
     const files = this.#files;
     const before = get();
-    if (files === null || before?.copy.kind !== "ready" || before.copy.drawing) return;
+    if (!files?.copy.blob || before?.copy.kind !== "ready" || before.copy.drawing) return;
     edit({ ...before, copy: { ...before.copy, drawing: true } });
     const poster = await kit?.poster(files.copy, seconds);
     const recording = get();
@@ -243,7 +285,7 @@ export class RecordingFiles {
   /** Stops the work on the files and deletes them. */
   drop(): void {
     this.#copying?.abort();
-    this.#files?.copy.release();
+    this.#files?.copy.release?.();
     this.#files?.poster?.release();
     this.#files?.cover?.release();
     this.#files = null;

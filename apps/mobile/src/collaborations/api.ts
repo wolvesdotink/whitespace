@@ -3,6 +3,7 @@
 
 import type { ApiClient, components } from "@whitespace/api-client";
 import type {
+  PostBlock,
   TermsRead,
   TermsSide,
   TermsVersion,
@@ -37,8 +38,22 @@ export type PartnershipMonth = components["schemas"]["CollaborationMonth"];
 export type PartDraft = components["schemas"]["CollaborationDraft"];
 /** Which draft to read, and the side that delivers it. All three in hex. */
 export type DraftToRead = Readonly<Record<"request" | "draft" | "author", string>>;
-/** Whether this device verified what plays each video and sound of a draft. */
-type Playable = { readonly playable: boolean };
+/** The files of a draft that verified, which the next draft of the part can name without an upload. */
+export type HeldFiles = {
+  /** The provider that holds them for as long as the hub keeps the draft. */
+  readonly provider: string;
+  /** For whom an upload beside them counts, as `MediaStoryResumable` has it. */
+  readonly signer: string;
+  /** What its author signed of each. */
+  readonly blocks: readonly (Pick<PostBlock, "imageOriginal" | "aspectRatio"> &
+    Partial<Pick<PostBlock, "recordingOriginal" | "recordingSize" | "durationMs">>)[];
+};
+type Playable = {
+  /** Whether this device verified what plays each video and sound of a draft. */
+  readonly playable: boolean;
+  /** `null` for a draft without files. */
+  readonly held: HeldFiles | null;
+};
 /**
  * What a draft shows, once this device verified that `author` signed it, with
  * the exact post that goes public. Its time is when the hub received it.
