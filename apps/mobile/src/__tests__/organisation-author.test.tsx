@@ -21,6 +21,7 @@ import { inSentence } from "../testing/fixtures";
 import { memoryApi, OWN, profileOf, textPost } from "../testing/memoryApi";
 import type { StoredOrganisation } from "../testing/memoryPages";
 import { renderScreens } from "../testing/screens";
+import type { VoiceApi } from "../voice/api";
 
 jest.mock("../members/offered", () => ({ PLACES_OFFERED: true, VOICES_OFFERED: true }));
 let mockApi: AccountApi;
@@ -32,6 +33,7 @@ jest.mock("../session/SessionProvider", () => ({
 const en = MESSAGES.en;
 const NORTH = "a1".repeat(16);
 const GONE = "a2".repeat(16);
+const SILENT = "a4".repeat(16);
 const MIRA = "b1".repeat(16);
 const POST = `01${"1".repeat(64)}`;
 const STORY = `01${"5".repeat(64)}`;
@@ -114,6 +116,91 @@ it("leads from a post under its name in the feed to its page, and from there to 
   await fireEvent.press(await screen.findByRole("link", { name: en["stories.open"] }));
   expect(await screen.findByRole("heading", { name: "Studio North" })).toBeOnTheScreen();
   expect(screen.getByText("The ink is dry.")).toBeOnTheScreen();
+});
+
+it("leads a follower from the feed to the question about a new main key, and shows its posts after a yes", async () => {
+  const { api: base } = hub();
+  const code = "01234 56789 01234 56789 01234 56789";
+  let agreed = false;
+  let looked = false;
+  let answers = false;
+  // Without the new main key the device cannot check the posts.
+  const checked =
+    <A extends unknown[]>(read: (...args: A) => ReturnType<AccountApi["readPagePosts"]>) =>
+    async (...args: A) => {
+      const page = await read(...args);
+      // Only then does the device know of the question.
+      looked = true;
+      if (!page.ok || agreed) return page;
+      const posts = page.value.posts.map(({ id }) => ({ id, kind: "unverified" }) as const);
+      return { ...page, value: { ...page.value, posts } };
+    };
+  const agree = jest.fn<ReturnType<VoiceApi["agree"]>, [string, string]>(async () => {
+    agreed = true;
+    return { ok: true, value: true };
+  });
+  const api = {
+    ...base,
+    organisations: {
+      ...base.organisations,
+      readFound: async (id: string) =>
+        id === SILENT
+          ? ({ ok: false, problem: { kind: "unreachable" } } as const)
+          : base.organisations.readFound(id),
+    },
+    readFeed: checked(base.readFeed),
+    readPagePosts: checked(base.readPagePosts),
+    voice: {
+      ...base.voice,
+      readOpenQuestions: async () =>
+        ({ ok: true, value: looked && !agreed ? [GONE, NORTH, SILENT] : [] }) as const,
+      readReplaced: async () => {
+        if (!answers) return { ok: false, problem: { kind: "unreachable" } } as const;
+        const asked = agreed ? null : { code, declined: false, replacedAt: NOW };
+        return { ok: true, value: { asked, last: { code, at: NOW } } } as const;
+      },
+      agree,
+    },
+  };
+  await renderScreens(api, {
+    index: () => <FeedScreen api={api} />,
+    "organisation-page/[organisation]": () => <PublicPageScreen api={api} id={NORTH} />,
+  });
+  const from = inSentence("Studio North");
+  const words = (id: keyof typeof en) => en[id].replaceAll("{from}", from);
+  // One whose page is gone has nowhere to ask, and one that did not answer still may.
+  const panels = await screen.findAllByTestId("main-key-open");
+  expect(panels).toHaveLength(2);
+  expect(panels[1]).toHaveTextContent(en["mainKey.openUnnamed"], { exact: false });
+  expect(screen.getByText(words("mainKey.open"))).toBeOnTheScreen();
+  const [toNorth] = screen.getAllByRole("link", { name: en["mainKey.openPage"] });
+  if (toNorth === undefined) throw new Error("no way to the page");
+  await fireEvent.press(toNorth);
+  // A look that failed does not pass for an organisation that replaced nothing.
+  expect(await screen.findByText(words("mainKey.notLooked"))).toBeOnTheScreen();
+  answers = true;
+  await press(en["common.tryAgain"]);
+  const question = within(await screen.findByTestId("main-key-question"));
+  expect(question.getByText(code)).toBeOnTheScreen();
+  expect(
+    question.getByText("https://studio.north.example/.well-known/whitespace-root-key.txt"),
+  ).toBeOnTheScreen();
+  expect(await screen.findByText(en["timeline.unverified"])).toBeOnTheScreen();
+  expect(screen.queryByTestId("main-key-replaced")).toBeNull();
+
+  await press(en["mainKey.sameCode"]);
+  expect(await screen.findByText("Doors open at eight")).toBeOnTheScreen();
+  expect(agree).toHaveBeenCalledWith(NORTH, code);
+  // From then on it says when, and lets the person compare again.
+  const replaced = within(await screen.findByTestId("main-key-replaced"));
+  expect(replaced.getByText(/gives January 15, 2027 as the date/)).toBeOnTheScreen();
+  expect(replaced.queryByText(code)).toBeNull();
+  await press(en["organisation.showCode"]);
+  expect(replaced.getByText(code)).toBeOnTheScreen();
+
+  await act(async () => router.back());
+  expect(await screen.findByText("Doors open at eight")).toBeOnTheScreen();
+  expect(screen.queryByTestId("main-key-open")).toBeNull();
 });
 
 const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));

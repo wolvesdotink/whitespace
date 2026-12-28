@@ -45,7 +45,7 @@ async function readShown(api: AccountApi, id: string): Promise<Outcome<Shown>> {
     return { ok: true, value: { page, keys: null } };
   }
   // A device without the old main key hears of a new one only if it asks.
-  const looked = await api.voice.lookAgain([id]);
+  const looked = await api.voice.lookAgain(id);
   if (!looked.ok) return looked;
   const voice = await api.voice.read(id);
   if (!voice.ok) return voice;

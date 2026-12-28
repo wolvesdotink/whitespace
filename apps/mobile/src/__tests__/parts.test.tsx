@@ -16,9 +16,11 @@ import { PartsScreen } from "../collaborations/PartsScreen";
 import { partKey } from "../collaborations/parts";
 import type { PostRecording } from "../player/read";
 import { storesFor } from "../state/accountStores";
+import { inSentence } from "../testing/fixtures";
 import { memoryApi, OWN, photo, profileOf, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
 
+jest.mock("../members/offered", () => ({ PLACES_OFFERED: true, VOICES_OFFERED: true }));
 jest.mock("../player/RecordingPlayer", () => ({ PLAYS: true, RecordingPlayer: () => null }));
 /** The player of the web; a phone build has none, and says so in `PLAYS`. */
 const player = jest.requireMock<{ PLAYS: boolean }>("../player/RecordingPlayer");
@@ -548,8 +550,17 @@ it("offers no approval of what it cannot show, and no more rounds than agreed", 
   player.PLAYS = true;
 });
 
-it("shows nothing of a draft that does not verify", async () => {
-  await openDraft(hub([[hers, [waiting]]], { drafts: [{ id: "draft-1", kind: "unverified" }] }));
+it("shows nothing of a draft that does not verify, and leads to a new main key of its author", async () => {
+  const memory = hub([[hers, [waiting]]], { drafts: [{ id: "draft-1", kind: "unverified" }] });
+  const { organisations, voice } = memory.api;
+  jest
+    .spyOn(organisations, "readFound")
+    .mockImplementation(async (id) => ({ ok: true, value: { id, name: id, website: "" } }));
+  const others = "a3".repeat(16);
+  jest.spyOn(voice, "readOpenQuestions").mockResolvedValue({ ok: true, value: [others, MIRA] });
+  await openDraft(memory);
+  const text = en["mainKey.openDraft"].replace("{from}", inSentence(MIRA));
+  expect(within(await screen.findByTestId("main-key-open")).getByText(text)).toBeOnTheScreen();
   expect(await screen.findByText(en["collaborations.draft.unverified"])).toBeOnTheScreen();
   expect(screen.queryByRole("button", { name: en["collaborations.draft.approve"] })).toBeNull();
 });

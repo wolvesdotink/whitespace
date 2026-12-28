@@ -1,6 +1,7 @@
 // The main key of an organisation, with two owners. One of them replaces it by
 // means of the website, as somebody with a stolen device and that website
-// could. The other is asked, says no, and replaces it again.
+// could. The other is asked, says no, and replaces it again. Somebody who
+// follows it is asked in the end as well.
 
 import { randomBytes } from "node:crypto";
 import type { Page } from "@playwright/test";
@@ -63,6 +64,11 @@ test("an owner is asked about a main key that another one replaced, says no and 
   await openApp(page, `/organisation/${id}`);
   await button(page, text("voice.setUp")).click();
   await expect(page.getByTestId("voice")).toContainText(text("voice.can", { name: from }));
+  const reader = (await secondAccount(newContext, newProfile("Finn Follower"))).page;
+  await openApp(reader, `/organisation-page/${id}`);
+  await button(reader, text("follow.follow")).click();
+  await expect(button(reader, text("follow.unfollow"))).toBeVisible();
+
   await page.getByRole("link", { name: text("mainKey.title"), exact: true }).click();
   await expect(page.getByTestId("main-key-change")).toBeVisible();
   await inspect(page, "an owner has the main key");
@@ -113,4 +119,21 @@ test("an owner is asked about a main key that another one replaced, says no and 
   await inspect(other.page, "the question on the page of the organisation");
   await button(other.page, text("mainKey.sameCode")).click();
   await expect(asked).toHaveCount(0);
+
+  // The page of the organisation asks its followers. Until they answer, the feed says so.
+  await openApp(reader, `/organisation-page/${id}`);
+  const readers = reader.getByTestId("main-key-question");
+  await expect(readers).toContainText(own);
+  await inspect(reader, "the question to a follower");
+  await openApp(reader, "/");
+  await expect(reader.getByTestId("main-key-open")).toContainText(from);
+  await inspect(reader, "the feed of a follower");
+  await reader.getByRole("link", { name: text("mainKey.openPage"), exact: true }).click();
+  await button(reader, text("mainKey.sameCode")).click();
+  await expect(reader.getByTestId("main-key-part")).toBeFocused();
+  const replaced = reader.getByTestId("main-key-replaced");
+  await button(reader, text("organisation.showCode")).click();
+  await expect(replaced).toContainText(own);
+  await expect(readers).toHaveCount(0);
+  await inspect(reader, "the page after a yes");
 });

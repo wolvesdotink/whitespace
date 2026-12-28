@@ -140,9 +140,9 @@ async function open(
   let looked = false;
   const calls = {
     ...memory.api.voice,
-    lookAgain: async (ids: Iterable<string>) => {
+    lookAgain: async (id: string) => {
       if (!world.answers) return LOST;
-      looked ||= [...ids].includes(ID);
+      looked ||= id === ID;
       return { ok: true, value: undefined } as const;
     },
     read: async () => {

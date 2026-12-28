@@ -50,7 +50,7 @@ async function readShown(
   api: AccountApi,
   { id, role }: Pick<Organisation, "id" | "role">,
 ): Promise<Outcome<Shown>> {
-  const looked = await api.voice.lookAgain([id]);
+  const looked = await api.voice.lookAgain(id);
   if (!looked.ok) return looked;
   const voice = await api.voice.read(id);
   if (!voice.ok) return voice;

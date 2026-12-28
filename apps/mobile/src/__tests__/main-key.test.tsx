@@ -81,9 +81,9 @@ async function open(role: Role, start: Partial<World> = {}, website = "https://n
     ...memory.api,
     voice: {
       ...memory.api.voice,
-      lookAgain: async (ids: Iterable<string>) => {
+      lookAgain: async (id: string) => {
         if (!world.answers) return LOST;
-        looked ||= [...ids].includes(ID);
+        looked ||= id === ID;
         return { ok: true, value: undefined } as const;
       },
       read: async () => {
