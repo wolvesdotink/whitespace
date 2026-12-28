@@ -839,6 +839,7 @@ export const collaborationProblemCodes = [
   "no_rounds_left",
   "part_live",
   "draft_used",
+  "figures_agreed",
   "page_not_public",
   "not_a_member",
   "thread_people_limit_reached",

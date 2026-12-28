@@ -1,6 +1,6 @@
 # 0011: Collaborations, partnerships and the directory
 
-Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. Step 2 is built too, the reports in the hub and in both apps, and requests to and of organisations in the hub and in the phone app. So are steps 7 to 9, posts and stories as parts, with their drafts and approvals, in the hub and in the phone app, step 20, the report of a missing label and the platform's mark, step 22, the figures in a request, and steps 11 and 12, the directory in the hub and in the phone app. Of step 14 the payments module has its share, the charge, the release and the return, and the signed terms can hold prices, which both sides read in the phone app and which the hub takes and asks payment for, and the money of a part follows it until it is done or went back. No hub is open for that yet. No build of the phone app offers requests before the owner of the platform decides so. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
+Status: proposed, 2026-12-23. Step 1 is built, in the [collaborations module](../../crates/modules/collaborations/README.md), and so are step 4, the [collaborations protocol](../protocol/collaborations.md) with its test vectors and the client core, and step 5, the versions of the terms and their signatures in the hub and the project that they create. Step 2 is built too, the reports in the hub and in both apps, and requests to and of organisations in the hub and in the phone app. So are steps 7 to 9, posts and stories as parts, with their drafts and approvals, in the hub and in the phone app, step 20, the report of a missing label and the platform's mark, step 22, the figures in a request, and steps 11 and 12, the directory in the hub and in the phone app. Step 10, the shared figures of posts and stories, is built in the protocol, the client core, the hub and the phone app. Of step 14 the payments module has its share, the charge, the release and the return, and the signed terms can hold prices, which both sides read in the phone app and which the hub takes and asks payment for, and the money of a part follows it until it is done or went back. No hub is open for that yet. No build of the phone app offers requests before the owner of the platform decides so. It details steps 23, 24 and 26 of [decision 0006](0006-money.md) and "Requests and collaborations", "Partnerships" and "Counts" in [the plan](../PLAN.md). Applies to a new module `crates/modules/collaborations`, to the payments, projects, posts, stories, social, moderation and messaging modules, and to the app.
 
 Marks: **[code]** read in this repository on 2026-12-23, **[?]** not checked. Everything else is a decision or follows from the plan and 0006. This is not legal advice.
 
@@ -189,7 +189,9 @@ The hub notes who paid in the transaction that publishes the post or the story. 
 | Likes and views of a part | its author. The other side only what was shared | no | no |
 | That the two work together | yes | yes | once the project is public |
 
-**Shared figures.** The author presses "Share the figures", or agreed to it in the terms. The hub then writes likes, views and the time into a report, signs it, and the other side can keep and verify it. A story's number is final when the story ends, so its report is written then, and only if the terms asked for it: afterwards the hub has no number any more [code]. The report is a new kind of record, and the test that lists who may ask for the hub's signer gets a row. Rejected: letting the other side read the live number, which gives them a view into the account that nobody ends.
+**Shared figures.** The author presses "Share the figures", or agreed to it in the terms. The hub then writes likes, views and the time into a report, signs it, and the other side can keep and verify it. A part has one report, and nothing changes it. If the terms share the figures, the hub takes them 7 days after the post went live, and the author cannot press the button before: a report from the first minute would keep the promise and say nothing. Without the terms the author chooses the moment. A story's number is final when the story ends, so its report is written then, and only if the terms asked for it: afterwards the hub has no number any more [code]. One that is deleted or withheld before its end gets none. The report is a new kind of record, and the test that lists who may ask for the hub's signer gets a row. Rejected: letting the other side read the live number, which gives them a view into the account that nobody ends. Rejected too: a report on every press, which comes to the same.
+
+**What outlasts what.** The report stays when the author deletes the post, and none is made of a post that is deleted or that a moderator withholds. It goes from the hub with the account of the author. While a removal of the request stands neither side reads it. The other side keeps what it saved. The hub signs the report and no device does, so a device that is revoked later changes nothing about it. If the hub's own key is revoked, or no certificate of it holds any more, a saved report no longer verifies ([directory protocol](../protocol/directory.md), section 4), and the hub signs the same numbers again for whoever asks.
 
 ## 8. When a side objects
 
@@ -262,7 +264,7 @@ One switch in `ws-core`, `PaidWorkOpen`, which no hub sets. Without it, nobody p
 
 ## 13. Building it
 
-Each step is one change, or several where it is above 500 lines. Sizes are lines of source without tests, with comments and route descriptions. The first estimate was 9,150 lines in all. Step 1 came to 1,450 instead of 500, because nine routes, two tables, the export and the deletion need more than was counted. The other steps that add routes or tables, and the protocol step, which every client has to learn, are corrected by that. The app steps stay as estimated, but for step 6. It has the lists of requests now, which stood in step 3, because nobody finds the terms without them. Cut into its five parts, it comes to 1,950 instead of 500. Step 2 grew from 900 to 2,100, because a new kind of content touches every list and every read of the moderation module, and its figures became step 22. All steps together come to about 20,950 lines.
+Each step is one change, or several where it is above 500 lines. Sizes are lines of source without tests, with comments and route descriptions. The first estimate was 9,150 lines in all. Step 1 came to 1,450 instead of 500, because nine routes, two tables, the export and the deletion need more than was counted. The other steps that add routes or tables, and the protocol step, which every client has to learn, are corrected by that. The app steps stay as estimated, but for step 6. It has the lists of requests now, which stood in step 3, because nobody finds the terms without them. Cut into its five parts, it comes to 1,950 instead of 500. Step 2 grew from 900 to 2,100, because a new kind of content touches every list and every read of the moderation module, and its figures became step 22. All steps together come to about 21,450 lines.
 
 | Step | What | Needs | Lines |
 |---|---|---|---|
@@ -275,7 +277,7 @@ Each step is one change, or several where it is above 500 lines. Sizes are lines
 | 7 | Parts that are posts: drafts, approval, silence, publishing only what was approved. While a part is open, neither side leaves the project, and nobody archives it | 5, step 14 of 0007 | 1,000 |
 | 8 | App: submitting, reading a draft, approving, publishing | 6, 7 | 500 |
 | 9 | Stories as parts, and the kept version | 7 | 600 |
-| 10 | Shared figures: the signed report, for posts and stories, with the app | 7, 9, view counts | 800 |
+| 10 | Shared figures: the record in the protocol and the client core, then the hub, then the app, then the figures of stories. Built | 7, 9, view counts | 1,300 |
 | | **Work without a price is complete and can open** | step 16 of 0007 | |
 | 11 | The directory in the hub: joining it with the monthly band, then the list that others read. Built | 1 | 900 |
 | 12 | The directory in the app. Built | 3, 11 | 400 |
@@ -324,6 +326,10 @@ For the owner to confirm, built as section 10 says:
 14. **May a band begin up to a tenth above its round number, so that nobody can work out the number?** Recommendation: yes. Some people then read one band too low.
 15. **Does the directory go without a sentence of its own?** Recommendation: yes, until a field of the profile with its own report carries it.
 16. **Does the directory list people only, so that an organisation cannot say in it that it looks for work together?** Recommendation: yes.
+
+For the owner to confirm, built as section 7 says:
+
+20. **Does the hub take the figures that the terms share 7 days after a post went live, once, and not when the author says so?** Recommendation: yes. The alternative is the day that the author chooses, which is the best one for them.
 
 ## What this changes elsewhere
 

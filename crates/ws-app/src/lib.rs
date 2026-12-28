@@ -90,8 +90,10 @@ pub fn registry_with_costs(costs: ws_costs::Costs) -> Result<ModuleRegistry, ws_
 /// and for the delisting of a removed post's media and the deletion of what
 /// a deleted post or story named the answers of the posts and the stories
 /// module which manifests they name, for the removal of ended stories
-/// the moderation module's answer which of them a case needs, and for the
-/// places with posts the identity module's answer whose posts everybody reads.
+/// the moderation module's answer which of them a case needs and the
+/// collaborations module's drafts, which take the last numbers of a part, and
+/// for the places with posts the identity module's answer whose posts everybody
+/// reads.
 ///
 /// It holds no comment reviewer: the worker adds the one its settings name
 /// ([`config::comment_reviewer`]). Without one, the review of comments
@@ -127,6 +129,7 @@ pub fn handler_state(pool: PgPool) -> AppState {
         .with_open_invitations(ws_organisations::InvitationRecords)
         .with_project_places(ws_projects::PlaceRecords)
         .with_collaboration_requests(ws_collaborations::RequestRecords)
+        .with_collaboration_drafts(ws_collaborations::DraftRecords)
         .with_pages(ws_organisations::OrganisationRecords(Box::new(
             ws_identity::IdentityDirectory::new(),
         )))
@@ -237,6 +240,7 @@ mod tests {
         assert!(state.open_invitations().is_some());
         assert!(state.project_places().is_some());
         assert!(state.collaboration_requests().is_some());
+        assert!(state.collaboration_drafts().is_some());
         assert!(state.published_stories().is_some());
         assert_eq!(state.pages().len(), 2);
     }

@@ -109,7 +109,7 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, bool>;
 
     /// Notes that the approved draft `content` is public from `at` on, in the
-    /// transaction that publishes it, or the story that shows the same. Call it after
+    /// transaction that publishes it, or `story`, which shows the same. Call it after
     /// [`lock_draft`](Self::lock_draft) or [`lock_story`](Self::lock_story) and
     /// after the locks of device keys.
     fn draft_goes_live<'a>(
@@ -117,8 +117,23 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
         state: &'a AppState,
         conn: &'a mut PgConnection,
         content: &'a ContentId,
+        story: Option<&'a ContentId>,
         at: UnixTime,
     ) -> LookupFuture<'a, GoesLive>;
+
+    /// Takes the likes and views of the parts among `ended`, the stories that
+    /// ended by `now`, in the transaction that ends them: the hub has none of
+    /// them afterwards. Beside each story stands how often it was viewed, or
+    /// `None` if it was deleted, withheld or taken off its project before its
+    /// end. A part gets no figures of such a one. The caller holds the hub clock.
+    /// It locks the drafts of these stories, in the order of their ids.
+    fn stories_ended<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        ended: &'a [(ContentId, Option<u64>)],
+        now: UnixTime,
+    ) -> LookupFuture<'a, ()>;
 
     /// Whether the collaboration of `project` has an open part, so nobody
     /// archives the project, and with `account` whether that is one of its two

@@ -6,6 +6,7 @@ use sqlx::PgConnection;
 use ws_core::{
     AppState, DraftStanding, GoesLive, ManifestReleased, PartStage, begin_write, hex, publish,
 };
+use ws_protocol::limits::STORY_LIFETIME_SECS;
 use ws_protocol::story::SignedStory;
 use ws_protocol::terms::{PartKind, Side};
 use ws_protocol::{AccountId, ContentId, UnixTime};
@@ -27,6 +28,9 @@ const FORGET_AFTER: u64 = 60;
 /// For how many days after a story ran the hub keeps its approved draft: 7 until
 /// the part is done, and then as long as other modules keep what a case needs.
 const KEEP_STORIES: u64 = 7 + 184;
+/// How many days after a post went live as a part the hub takes its figures, if
+/// the terms share them.
+const FIGURES_AFTER: u64 = 7;
 /// How many drafts one transaction forgets.
 const BATCH: i64 = 100;
 
@@ -120,6 +124,7 @@ pub(crate) async fn go_live(
     state: &AppState,
     conn: &mut PgConnection,
     draft: &ContentId,
+    story: Option<&ContentId>,
     at: UnixTime,
 ) -> Result<GoesLive, Failure> {
     let draft = draft.to_bytes();
@@ -136,8 +141,13 @@ pub(crate) async fn go_live(
     if !prices::go_live(state, conn, &request, (&terms, key)).await? {
         return Ok(GoesLive::NotPaid);
     }
+    // The numbers of a story are final at its end, and gone afterwards.
+    let figures_after = match story {
+        Some(_) => STORY_LIFETIME_SECS,
+        None => FIGURES_AFTER * DAY,
+    };
     sqlx::query(
-        "UPDATE collaborations.drafts SET live_at = $2,
+        "UPDATE collaborations.drafts SET live_at = $2, figures_due = $4, story_id = $5,
              envelope = CASE WHEN kind = $3 THEN envelope END,
              manifest_id = CASE WHEN kind = $3 THEN manifest_id END,
              mention = NULL
@@ -146,6 +156,8 @@ pub(crate) async fn go_live(
     .bind(&draft[..])
     .bind(stamp(at)?)
     .bind(i16::from(PartKind::Story.code()))
+    .bind(stamp(at.saturating_add(figures_after))?)
+    .bind(story.map(|story| story.to_bytes().to_vec()))
     .execute(conn)
     .await?;
     let has_price = part_of(&terms, &key).is_some_and(|part| part.price.is_some());

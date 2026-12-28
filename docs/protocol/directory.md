@@ -135,7 +135,7 @@ A verifier keeps verified answers and uses them later. Every answer is checked a
 
 ### An archived copy outside the hub
 
-A derivation or publication record that someone keeps outside the hub, in an archive or a cache, verifies only while the media key that signed it has a certificate that holds. If the hub renews the certificate of a retired media key (section 6.4), the copy keeps verifying. If the hub instead signs the record again under a current media key and lets the old key's certificates end, the copy stops verifying at the last certificate's valid until plus the skew, with `wrong_signer`. Its holder must then fetch the new record from the hub. If the hub no longer serves the post, because it deleted it or stopped, no record verifies any more, although the copy is the one the hub signed. Version 1 has no statement that keeps a record valid after its key's certificates end.
+A derivation, publication or figures record that someone keeps outside the hub, in an archive or a cache, verifies only while the media key that signed it has a certificate that holds. If the hub renews the certificate of a retired media key (section 6.4), the copy keeps verifying. If the hub instead signs the record again under a current media key and lets the old key's certificates end, the copy stops verifying at the last certificate's valid until plus the skew, with `wrong_signer`. Its holder must then fetch the new record from the hub. If the hub no longer serves the post, because it deleted it or stopped, no derivation or publication record verifies any more, although the copy is the one the hub signed. Version 1 has no statement that keeps a record valid after its key's certificates end.
 
 ### What version 1 does not protect
 

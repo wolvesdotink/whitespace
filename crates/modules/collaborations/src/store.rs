@@ -978,6 +978,15 @@ pub(crate) async fn erase(
         let ids =
             |rows: Vec<&([u8; 16], _, _, _)>| rows.iter().map(|r| r.0.to_vec()).collect::<Vec<_>>();
         let kept = ids(kept);
+        // In the order in which the end of stories locks them, so that neither
+        // waits for the other in a cycle.
+        sqlx::query(
+            "SELECT 1 FROM collaborations.drafts WHERE request = ANY($1)
+             ORDER BY content_id FOR UPDATE",
+        )
+        .bind(ids(rows.iter().collect()))
+        .execute(&mut *tx)
+        .await?;
         sqlx::query("DELETE FROM collaborations.requests WHERE id = ANY($1)")
             .bind(ids(ended))
             .execute(&mut *tx)

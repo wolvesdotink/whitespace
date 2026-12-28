@@ -17,6 +17,7 @@ mod support;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use support::*;
+use ws_protocol::figures::SignedFiguresRecord;
 use ws_protocol::post::{DirectoryAnswers, KeyStatus, PublishCode};
 use ws_protocol::terms::{Payment, Side, SignedTerms, Terms, TermsFields, TermsSignature};
 use ws_protocol::{AccountId, ContentId, Error, Extension, KeyId, StructureType, UnixTime};
@@ -27,7 +28,7 @@ const VECTOR_FILE: &str = concat!(
 );
 const REGENERATE: &str =
     "WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test terms_vectors";
-const KEY_NAMES: [&str; 3] = ["creator", "other-creator", "creator-ml-dsa-87"];
+const KEY_NAMES: [&str; 4] = ["creator", "other-creator", "creator-ml-dsa-87", "hub-media"];
 
 fn account_named(name: &str) -> AccountId {
     match name {
@@ -342,6 +343,89 @@ fn answered(mut case: Value) -> (Value, Result<Result<(), PublishCode>, Error>) 
     (case, outcome)
 }
 
+/// The payload of a figures record of the post `content` of `account`.
+fn figures(content: &[u8], account: &str, taken_at: u64) -> Vec<u8> {
+    let mut p = vec![1];
+    p.extend(ContentId::of(content).to_bytes());
+    p.extend(account_named(account).as_bytes());
+    for number in [12, 340, taken_at] {
+        p.extend(u64::to_be_bytes(number));
+    }
+    p.push(0);
+    p
+}
+
+/// A figures record that the hub media key signed, with the status of that key.
+fn record(payload: Vec<u8>, revoked_at: Option<u64>) -> Value {
+    let spec = EnvelopeSpec::new(StructureType::FiguresRecord, payload, &key("hub-media")).build();
+    json!({ "envelope": hex(&spec), "directory": { "key": "hub-media", "revoked_at": revoked_at } })
+}
+
+#[rustfmt::skip]
+fn figures_cases() -> Vec<(&'static str, &'static str, Value, Result<(), Error>)> {
+    use Error::*;
+    let plain = || figures(b"post", "account", NOW);
+    let changed = |f: fn(&mut Vec<u8>)| { let mut p = plain(); f(&mut p); record(p, None) };
+    let mut device = record(plain(), None);
+    device["directory"]["key"] = json!("creator");
+    let comment = EnvelopeSpec::new(StructureType::CommentRecord, plain(), &key("hub-media")).build();
+    let mut other = record(plain(), None);
+    other["envelope"] = json!(hex(&comment));
+    vec![
+        ("plain", "The likes and views of a post.", record(plain(), None), Ok(())),
+        ("taken-at-skew", "Taken 300 seconds after now, the most the skew allows.", record(figures(b"post", "account", NOW + 300), None), Ok(())),
+        ("taken-ahead", "Taken 301 seconds after now.", record(figures(b"post", "account", NOW + 301), None), Err(NotYetValid)),
+        ("other-post", "The record names another post than the verifier asked for.", record(figures(b"other", "account", NOW), None), Err(PublicationMismatch)),
+        ("other-account", "The record names another account than the side that delivered the part.", record(figures(b"post", "other-account", NOW), None), Err(PublicationMismatch)),
+        ("key-revoked", "The hub media key was revoked, after it signed.", record(plain(), Some(NOW)), Err(WrongSigner)),
+        ("key-unknown", "The directory knows a device key and not the hub media key.", device, Err(WrongSigner)),
+        ("other-structure", "The payload, signed as a comment record.", other, Err(WrongStructureType)),
+        ("record-version", "A record of version 2.", changed(|p| p[0] = 2), Err(UnknownVersion)),
+        ("trailing", "A byte after the payload.", changed(|p| p.push(0)), Err(Malformed)),
+        ("extension", "The unknown critical extension 2.", changed(|p| { p.pop(); p.extend([1, 0, 2, 0, 0]); }), Err(UnknownCriticalExtension)),
+    ]
+}
+
+/// The figures case `case` with what it gives.
+fn with_figures(
+    (name, description, mut case, intended): (&str, &str, Value, Result<(), Error>),
+) -> Value {
+    let known = &case["directory"];
+    let signer = key(known["key"].as_str().unwrap());
+    let status = known["revoked_at"].as_u64();
+    let status = status.map_or(KeyStatus::Active, |at| {
+        KeyStatus::RevokedAt(UnixTime::from_secs(at))
+    });
+    let directory = DirectoryAnswers::from_hub_records();
+    let directory = if known["key"] == "creator" {
+        directory.with_device_key(signer.verifying_key(), account(), status)
+    } else {
+        directory.with_hub_media_key(signer.verifying_key(), status)
+    };
+    let post = ContentId::of(b"post");
+    let envelope = unhex(case["envelope"].as_str().unwrap());
+    let record = SignedFiguresRecord::from_bytes(&envelope).unwrap();
+    let verified = record.verify(&directory, (&post, &account()), now());
+    assert_eq!(
+        verified.as_ref().map(|_| ()).map_err(|e| *e),
+        intended,
+        "{name}"
+    );
+    case["name"] = json!(name);
+    case["description"] = json!(description);
+    case["post"] = json!(post.to_text());
+    case["account"] = json!("account");
+    case["now"] = json!(NOW);
+    case["expected"] = match verified {
+        Ok(record) => {
+            let r = record.contents();
+            json!({ "result": "ok", "likes": r.likes(), "views": r.views(), "taken_at": r.taken_at().as_secs() })
+        }
+        Err(error) => json!({ "result": "error", "code": error.code() }),
+    };
+    case
+}
+
 fn generate() -> String {
     let cases: Vec<Value> = cases()
         .into_iter()
@@ -380,6 +464,7 @@ fn generate() -> String {
         "keys": serde_json::Map::from_iter(keys),
         "accounts": serde_json::Map::from_iter(accounts),
         "signatures": cases,
+        "figures": figures_cases().into_iter().map(with_figures).collect::<Vec<_>>(),
     });
     serde_json::to_string_pretty(&file).unwrap() + "\n"
 }

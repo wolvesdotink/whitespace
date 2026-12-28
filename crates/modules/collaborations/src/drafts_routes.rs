@@ -22,6 +22,7 @@ use ws_protocol::terms::PartKind;
 use crate::answers::{self, Answer};
 use crate::drafts::{self, Draft, PartNow, Whole};
 use crate::error::{Code, Failure, unverified};
+use crate::figures;
 use crate::prices;
 use crate::routes::ORGANISATION;
 use crate::submitted::Submitted;
@@ -62,6 +63,10 @@ pub(crate) fn without_body() -> OpenApiRouter<AppState> {
         .routes(limited(
             LimitClass::InvitationWrite,
             routes!(approve_collaboration_draft),
+        ))
+        .routes(limited(
+            LimitClass::InvitationWrite,
+            routes!(share_collaboration_figures),
         ))
 }
 
@@ -104,6 +109,23 @@ pub struct CollaborationDraft {
     /// When the post went live, in seconds since the Unix epoch. It is read
     /// at `GET /posts/{post_id}` from then on.
     pub live_at: Option<i64>,
+    /// When the hub looks for the likes and views, in seconds since the Unix epoch.
+    /// For a story that is its end, and for a post 7 days after it went live. It
+    /// takes them then, unless the part is deleted or a moderator withholds it.
+    /// For such a post, and for one whose terms share them only later, it looks
+    /// again each day until day 60, and this is the next day. Absent unless the
+    /// terms that hold share the figures, and once the hub took them or gave up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub figures_due: Option<i64>,
+    /// When the hub took the likes and views, in seconds since the Unix epoch.
+    /// Absent until then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub figures_at: Option<u64>,
+    /// Both numbers, as an envelope of structure type 81 (section 11 of
+    /// docs/protocol/collaborations.md) in base64url without padding. Absent
+    /// until the hub took them, and while its key may not sign.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub figures_record: Option<String>,
 }
 
 /// The answer to a draft.
@@ -283,6 +305,9 @@ pub(crate) fn draft_view(draft: Draft) -> CollaborationDraft {
         answered_at: draft.answer.map(|(_, at)| at),
         note: draft.note,
         live_at: draft.live_at,
+        figures_due: draft.figures_due,
+        figures_at: draft.figures.map(|figures| figures.taken_at),
+        figures_record: draft.record.map(|bytes| URL_SAFE_NO_PAD.encode(bytes)),
     }
 }
 
@@ -481,6 +506,43 @@ async fn approve_collaboration_draft(
     let (request, draft) = ids(path)?;
     organisation_query::<Code>(&signed)?;
     answers::answer(&state, &signed, &request, &draft, None).await?;
+    read(&state, &signed, &request).await
+}
+
+/// Share the figures of a part.
+///
+/// The side that delivered a part shows the other side how often its post was
+/// liked and viewed. The hub takes both numbers now and once, and signs them.
+/// Nothing changes them or takes them back. A repeat changes nothing.
+#[utoipa::path(
+    post,
+    path = "/requests/{id}/drafts/{draft}/figures",
+    tag = "collaborations",
+    params(
+        ("id" = String, Path, description = "The request, 32 lowercase hex digits. It was accepted."),
+        ("draft" = String, Path, description = "The post id of the draft that went live, 66 lowercase hex digits."),
+        ("organisation" = Option<String>, Query, description = ORGANISATION),
+    ),
+    security(("whitespace_signature" = [])),
+    responses(
+        (status = 200, description = "The hub took the figures. The parts as they stand now.", body = CollaborationParts),
+        (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`request_not_found`, `organisation_not_found`. `draft_not_found`: the caller delivered no such draft that went live. `post_not_found`: its post is deleted, or a moderator withholds it.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`figures_agreed`: the terms that hold share the figures, so the hub takes them when `figures_due` says. `request_removed`.", body = Problem, content_type = "application/problem+json"),
+        (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
+        (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "`not_reachable`.", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn share_collaboration_figures(
+    State(state): State<AppState>,
+    path: PathIds,
+    signed: SignedRequest,
+) -> Result<Json<CollaborationParts>, Failure> {
+    let (request, draft) = ids(path)?;
+    organisation_query::<Code>(&signed)?;
+    figures::share(&state, &signed, &request, &draft).await?;
     read(&state, &signed, &request).await
 }
 

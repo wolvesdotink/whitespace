@@ -1,7 +1,9 @@
 // The way of two people from a request to work together to the published post
 // and story, against the real hub: Vera asks, Ada accepts and writes the terms,
 // both sign, Ada writes the post they agreed on, Vera asks for changes and then
-// approves, and Ada publishes. Then the same for a story with a photo.
+// approves, and Ada publishes. Ada shares the post's likes and views, which
+// both then read as the hub signed them. Then a story with a photo goes the
+// same way.
 
 import type { Page } from "@playwright/test";
 import { scene } from "@whitespace/crypto/test-png";
@@ -74,6 +76,8 @@ test("two people agree on a post and a story, and each goes live as the other si
   await kinds.getByText(text("collaborations.write.story"), { exact: true }).click();
   await ada.getByTestId("part-shows").last().fill("The pier in the morning.");
   await ada.getByTestId("part-days").last().fill("14");
+  // So Ada decides alone when the figures are shared.
+  await ada.getByRole("checkbox", { name: text("collaborations.terms.figuresYes") }).click();
   await inspect(ada, "form for the terms");
   await press(ada, text("collaborations.write.send", { number: 1 }));
   await press(ada, text("collaborations.sign.signVersion", { number: 1 }));
@@ -144,8 +148,20 @@ test("two people agree on a post and a story, and each goes live as the other si
   await expect(ada.getByText(FINAL)).toBeVisible();
   await openAccountPage(page, profile.handle);
   await expect(page.getByText(FINAL)).toBeVisible();
+  await press(page, text("like.toggle"));
+  await expectAnnounced(page, "announcements", text("like.added"));
 
   await openApp(ada, parts);
+  await press(ada, text("collaborations.figures.share"));
+  await inspect(ada, "question before sharing the figures");
+  await confirm(ada, text("collaborations.figures.share"));
+  // How many views the hub has written by now is its own affair.
+  const figures = /1 like, (no|\d+) views?.* and signed the numbers/;
+  await expect(ada.getByTestId("part-figures")).toHaveText(figures);
+  await openApp(page, parts);
+  await expect(page.getByTestId("part-figures")).toHaveText(figures);
+  await inspect(page, "part with its figures");
+
   await follow(ada, text("collaborations.parts.write"));
   const chooser = ada.waitForEvent("filechooser");
   await press(ada, text("storyWriter.addPhoto"));

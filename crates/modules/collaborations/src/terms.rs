@@ -58,6 +58,15 @@ pub(crate) fn side_of(sides: &[AccountId; 2], account: &AccountId) -> Option<Sid
     }
 }
 
+/// The account that `side` of `sides` is.
+pub(crate) const fn account_of(sides: &[AccountId; 2], side: Side) -> AccountId {
+    let [first, second] = sides;
+    match side {
+        Side::First => *first,
+        Side::Second => *second,
+    }
+}
+
 const fn other_side(sides: &[AccountId; 2], side: Side) -> AccountId {
     let [first, second] = sides;
     match side {
@@ -172,11 +181,7 @@ impl<'a> Party<'a> {
 
     /// The account that this side is.
     pub(crate) const fn account(&self) -> AccountId {
-        let [first, second] = self.sides;
-        match self.side {
-            Side::First => first,
-            Side::Second => second,
-        }
+        account_of(&self.sides, self.side)
     }
 
     /// The version that holds, with its number.

@@ -2905,6 +2905,20 @@ export class SessionController {
       collaborations: collaborationsApi(hub, {
         readTerms: (request, organisation) =>
           this.#readTerms(env, crypto, hub, { account, request, organisation }, live, stored),
+        verifyFigures: ({ draft, author, record }) => {
+          const viewer = this.#othersPins;
+          if (!live() || viewer === undefined) return null;
+          const { core } = env;
+          try {
+            return viewer.verifyFigures(
+              core.fromBase64(record),
+              core.fromHex(draft),
+              core.fromHex(author),
+            );
+          } catch {
+            return null;
+          }
+        },
         readDraft: (draft, organisation) =>
           this.#readDraft(
             env,

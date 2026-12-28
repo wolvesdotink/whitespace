@@ -43,6 +43,7 @@ interface FixtureJson {
   image_story: PublishedStoryJson;
   terms: string;
   terms_signature: string;
+  figures_record: string;
   provider: { id: string; entry: string; addresses: string[] };
   boundary: BoundaryJson;
 }
@@ -117,6 +118,7 @@ export interface Fixture {
   /** Terms between the account, first, and another one, and its signature under them. */
   terms: Uint8Array;
   termsSignature: Uint8Array;
+  figuresRecord: Uint8Array;
   /** A provider entry the hub directory key signed, and the addresses it states. */
   provider: { id: string; entry: Uint8Array; addresses: string[] };
   boundary: Boundary;
@@ -166,6 +168,7 @@ export function loadFixture(): Fixture {
     },
     terms: fromHex(json.terms),
     termsSignature: fromHex(json.terms_signature),
+    figuresRecord: fromHex(json.figures_record),
     provider: {
       id: json.provider.id,
       entry: fromHex(json.provider.entry),

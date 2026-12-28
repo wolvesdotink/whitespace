@@ -1,6 +1,7 @@
 //! What a viewer keeps to verify what the hub serves.
 
 mod drafts;
+mod figures;
 mod stored;
 mod terms;
 
@@ -20,6 +21,7 @@ use ws_protocol::{
     SignedDerivation, TimeFloor, UnixTime, VerifiedDerivation, VerifiedManifest,
 };
 
+pub use self::figures::VerifiedFigures;
 use self::stored::{MAGIC, Stored, VERSION, put_len, write_list};
 use crate::encoding::{self, base64url, hex};
 use crate::error::{ErrorCode, Result};

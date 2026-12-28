@@ -719,7 +719,7 @@ impl PublishedPosts for PostsRecords {
         post_ids: &'a [ContentId],
     ) -> LookupFuture<'a, Vec<(ContentId, u64)>> {
         Box::pin(async move {
-            store::views::of(conn, author, post_ids)
+            store::views::of(conn, author, post_ids, false)
                 .await
                 .map_err(lookup_error)
         })

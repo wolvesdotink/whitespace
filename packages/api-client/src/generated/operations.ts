@@ -147,6 +147,14 @@ export const operationTable = {
       }
     }
   },
+  "/collaborations/requests/{id}/drafts/{draft}/figures": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/collaborations/requests/{id}/parts": {
     "get": {
       "signed": true,

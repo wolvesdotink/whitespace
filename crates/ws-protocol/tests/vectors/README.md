@@ -14,7 +14,7 @@
 
 `comments-v1.json` holds the test vectors for version 1 of the comments protocol: comments as the hub receives them, and comment records as a viewer verifies them. Section 15 of [docs/protocol/comments.md](../../../../docs/protocol/comments.md) explains it.
 
-`collaborations-v1.json` holds the test vectors for version 1 of the collaborations protocol: signatures under the terms of a collaboration as the other side verifies them. Section 12 of [docs/protocol/collaborations.md](../../../../docs/protocol/collaborations.md) explains it.
+`collaborations-v1.json` holds the test vectors for version 1 of the collaborations protocol: signatures under the terms of a collaboration as the other side verifies them, and the figures of a part as the hub signs them. Section 14 of [docs/protocol/collaborations.md](../../../../docs/protocol/collaborations.md) explains it.
 
 `stories-v1.json` holds the test vectors for version 1 of the stories protocol: stories and their publication records as a viewer verifies them, before and after their end. Section 13 of [docs/protocol/stories.md](../../../../docs/protocol/stories.md) explains it.
 

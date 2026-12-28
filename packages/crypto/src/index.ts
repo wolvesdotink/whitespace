@@ -105,6 +105,7 @@ export {
   unixSeconds,
   unixSecondsFromMillis,
   type VerifiedComment,
+  type VerifiedFigures,
   type VerifiedImageContent,
   type VerifiedPost,
   type VerifiedStory,

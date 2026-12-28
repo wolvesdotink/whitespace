@@ -3751,7 +3751,7 @@ async fn an_organisation_and_a_person_ask_each_other_to_work_together(pool: PgPo
     ];
     let below = ("/collaborations", &filled[..]);
     let asked = refused_to(&site, &org, [&editor, person], below, &words(person)).await;
-    assert_eq!(asked, 24);
+    assert_eq!(asked, 25);
 
     // Whoever chose nothing takes requests from an organisation while its page
     // is public, and none from its admin.

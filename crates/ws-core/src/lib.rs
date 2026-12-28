@@ -28,8 +28,10 @@
 //!   directory module for what it serves. [`ConnectedNodes`]: how that
 //!   module reads the address of a node a person connected. [`HubRecordSigner`]: how the
 //!   posts and comments modules get their records signed with the hub
-//!   media key, which only the binary holds, and [`DerivationSigner`]:
-//!   how the media module gets its derivation records signed.
+//!   media key, which only the binary holds, [`DerivationSigner`]:
+//!   how the media module gets its derivation records signed, and
+//!   [`FiguresSigner`]: how the collaborations module gets its figures
+//!   records signed.
 //!   [`MessageTagger`]: how the messaging module gets the hub's tag on a
 //!   message, and [`MessageChecker`]: how the moderation module checks a
 //!   reported one.
@@ -270,7 +272,7 @@ pub use reading::{
     READING_PASS_HEADER, READING_PASS_REFUSED, READING_PASS_SECURITY_SCHEME, Reader, ReadingAccess,
     ReadingPass, SIGN_IN_REQUIRED, sign_in_required,
 };
-pub use record_signer::{DerivationSigner, HubRecordSigner};
+pub use record_signer::{DerivationSigner, FiguresSigner, HubRecordSigner};
 pub use records::{
     AccountBlocked, AccountCount, AccountStanding, AccountSuspension, AnsweredStanding, BUSY,
     BlockCheck, CommentLimit, CommentOf, CommentStanding, ConnectedNodes, ContentCases,

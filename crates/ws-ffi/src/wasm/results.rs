@@ -896,6 +896,45 @@ impl TermsPart {
     }
 }
 
+/// The verified likes and views of a part, each checked by [`number`].
+#[wasm_bindgen]
+pub struct VerifiedFigures {
+    likes: f64,
+    views: f64,
+    taken_at: f64,
+}
+
+impl VerifiedFigures {
+    pub(super) fn new(verified: crate::VerifiedFigures) -> JsResult<Self> {
+        Ok(Self {
+            likes: number(verified.likes)?,
+            views: number(verified.views)?,
+            taken_at: number(verified.taken_at)?,
+        })
+    }
+}
+
+#[wasm_bindgen]
+impl VerifiedFigures {
+    /// How many accounts liked it.
+    #[wasm_bindgen(getter)]
+    pub fn likes(&self) -> f64 {
+        self.likes
+    }
+
+    /// How often it was viewed.
+    #[wasm_bindgen(getter)]
+    pub fn views(&self) -> f64 {
+        self.views
+    }
+
+    /// When the hub took both numbers, by its clock.
+    #[wasm_bindgen(getter, js_name = takenAt)]
+    pub fn taken_at(&self) -> f64 {
+        self.taken_at
+    }
+}
+
 /// A verified signature under the terms, with its time checked by [`number`].
 #[wasm_bindgen]
 pub struct VerifiedTermsSignature {

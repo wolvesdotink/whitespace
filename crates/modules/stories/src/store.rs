@@ -42,7 +42,10 @@
 //! project, that of a request to work together, device key rows, clock row, new
 //! rows. No transaction that holds one of this
 //! module's rows waits for the clock row, and the removal of ended stories
-//! waits for no row. So no two transactions wait for each other in a cycle.
+//! waits for no row but those of the drafts that ran
+//! ([`ws_core::CollaborationDrafts::stories_ended`]). Nobody who holds one of
+//! these waits for a story or the clock, except for the publication, which has
+//! the clock before. So no two transactions wait for each other in a cycle.
 //!
 //! The receipt time and the publication time of a story are one reading
 //! of the hub clock, taken while the signing key's shared lock is held. A
@@ -424,19 +427,22 @@ pub(crate) async fn manifest_use(
 /// that is not deleted while a case of `cases` needs it. Returns how many
 /// it removed. Drops the bytes of a story its author deleted, ended or not,
 /// once no case needs it. Publishes [`StoryEnded`] and [`ManifestReleased`] for
-/// each story that ended or whose bytes went. It asks with the rows locked, so
+/// each story that ended or whose bytes went, and tells the drafts of `state`
+/// the last views of those that ended. It asks with the rows locked, so
 /// a report that found the story live is seen, and passes over a row a report
 /// or a like holds until the next round. Two workers can run it at once and a
 /// crash loses nothing.
 pub(crate) async fn remove_ended(
-    pool: &PgPool,
+    state: &AppState,
     directory: &dyn KeyDirectory,
     cases: &dyn ContentCases,
 ) -> Result<u64, Failure> {
+    let drafts = state.collaboration_drafts();
+    let drafts = drafts.ok_or(Failure::Internal("the app has no drafts"))?;
     let mut removed = 0u64;
     let mut after = (-1, Vec::new());
     loop {
-        let mut tx = begin(pool).await?;
+        let mut tx = begin(state.pool()).await?;
         let now = directory.hub_clock(&mut tx).await?;
         let ended_by = ended_by(now)?;
         let rows: Vec<Row> = sqlx::query_as(
@@ -474,6 +480,10 @@ pub(crate) async fn remove_ended(
                 ended(&mut tx, &id, account, manifest.as_deref()).await?;
             }
         }
+        let just_ended = rows.iter().filter(|(_, _, _, just_ended, ..)| *just_ended);
+        let just_ended: Vec<_> = just_ended.map(|(id, ..)| id.clone()).collect();
+        let last = views::last(&mut tx, &just_ended).await?;
+        drafts.stories_ended(state, &mut tx, &last, now).await?;
         sqlx::query(
             "UPDATE stories.stories SET kept = true
              WHERE story_id = ANY($1) AND published_at <= $2 AND NOT kept",

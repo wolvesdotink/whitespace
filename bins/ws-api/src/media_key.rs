@@ -1,13 +1,15 @@
 //! The hub media key: the ML-DSA-65 key that signs publication records
 //! (section 12.5 of `docs/protocol/posts.md`), comment records (section 7
-//! of `docs/protocol/comments.md`) and derivation records (section 9.2 of
-//! `docs/protocol/storage.md`).
+//! of `docs/protocol/comments.md`), derivation records (section 9.2 of
+//! `docs/protocol/storage.md`) and figures records (section 11 of
+//! `docs/protocol/collaborations.md`).
 
 use std::fmt;
 
-use ws_core::{DerivationSigner, HubRecordSigner};
+use ws_core::{DerivationSigner, FiguresSigner, HubRecordSigner};
 use ws_crypto::{SIGNING_SEED_LEN, SignatureAlgorithm, SigningKey, VerifyingKey};
 use ws_protocol::comment::{CommentRecord, SignedCommentRecord};
+use ws_protocol::figures::{FiguresRecord, SignedFiguresRecord};
 use ws_protocol::post::{Publication, SignedPublication};
 use ws_protocol::{Derivation, KeyId, SignedDerivation, UnixTime};
 use zeroize::Zeroizing;
@@ -16,8 +18,9 @@ use zeroize::Zeroizing;
 /// and puts it into the app state as the [`HubRecordSigner`], with
 /// [`AppState::with_record_signer`](ws_core::AppState::with_record_signer).
 /// The posts module signs every new publication record through it, the
-/// comments module every comment record, and the media module every
-/// derivation record through the [`DerivationSigner`]. None can reach the
+/// comments module every comment record, the media module every
+/// derivation record through the [`DerivationSigner`], and the collaborations
+/// module every figures record through the [`FiguresSigner`]. None can reach the
 /// key: this type lives in the binary, which no module depends on, and the
 /// state hands modules only the interface.
 ///
@@ -146,6 +149,19 @@ impl DerivationSigner for HubMediaKey {
     }
 
     fn sign_derivation(&self, record: &Derivation) -> Result<SignedDerivation, ws_protocol::Error> {
+        record.sign(&self.key)
+    }
+}
+
+impl FiguresSigner for HubMediaKey {
+    fn check_signing(&self, at: UnixTime) -> Result<(), String> {
+        Self::check_signing(self, at)
+    }
+
+    fn sign_figures(
+        &self,
+        record: &FiguresRecord,
+    ) -> Result<SignedFiguresRecord, ws_protocol::Error> {
         record.sign(&self.key)
     }
 }

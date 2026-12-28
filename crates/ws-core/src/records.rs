@@ -1019,9 +1019,10 @@ pub trait PublishedPosts: Any + Send + Sync + 'static {
         reader: Option<&'a AccountId>,
     ) -> LookupFuture<'a, Vec<(ContentId, AccountId)>>;
 
-    /// How often each of `post_ids` that is a post of `author` was viewed. A
-    /// count is for its owner alone, so the caller asks only for whoever acts
-    /// and chose to show it. Locks nothing.
+    /// How often each of `post_ids` that is a post of `author` was viewed, 0
+    /// for one that nobody viewed. A post that is deleted or that a moderator
+    /// withholds is left out. A count is for its owner alone, so the caller
+    /// asks only for whoever chose to show it. Locks nothing.
     fn post_views<'a>(
         &'a self,
         _conn: &'a mut PgConnection,

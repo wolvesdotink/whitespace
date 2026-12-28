@@ -90,6 +90,11 @@ export function memoryCollaborations(
       const gone = { kind: "collaboration", code: "not_in_thread" } as const;
       return value === undefined ? { ok: false, problem: gone } : { ok: true, value };
     },
+    // A record verifies here if it names what it is read as.
+    verifyFigures: ({ draft, author, record }) => {
+      const { of, ...figures } = JSON.parse(record);
+      return of === `${author} ${draft}` ? figures : null;
+    },
     of: (organisation) => {
       if (organisation === null) return own;
       const push = (request: string) => hub.requests.push(`${request} for ${organisation}`);
@@ -289,6 +294,20 @@ function memorySide(
           ? `PUT /posts/${draft.id} ${draft.envelope}`
           : `PUT /stories/ as ${draft.id}`,
         () => stand(draft.id, { live_at: 1_800_000_000 }),
+      ),
+    // The hub would count: these numbers stand for its own.
+    shareFigures: (request, draft) =>
+      write(
+        "shareFigures",
+        `POST /collaborations/requests/${request}/drafts/${draft}/figures`,
+        () => {
+          const read = terms.get(request);
+          const held = read?.versions.find(({ number }) => number === read.holds)?.terms;
+          const of = `${read && held?.accounts[read.side]} ${draft}`;
+          const takenAt = 1_800_600_000;
+          const figures_record = JSON.stringify({ of, likes: 1, views: 1200, takenAt });
+          stand(draft, { figures_at: takenAt, figures_record });
+        },
       ),
     answerRequest: (id, answer) =>
       write("answerRequest", `POST /collaborations/requests/${id}/${answer}`, () => {

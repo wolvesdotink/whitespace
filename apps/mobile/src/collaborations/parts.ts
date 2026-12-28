@@ -1,4 +1,4 @@
-import type { CollaborationTerms, TermsPart } from "@whitespace/crypto";
+import type { CollaborationTerms, TermsPart, VerifiedFigures } from "@whitespace/crypto";
 import type { AccountApi, Outcome } from "../session/controller";
 import type { PartDraft } from "./api";
 import { readShown, type Shown } from "./TermsScreen";
@@ -19,6 +19,8 @@ export type PartShown = {
   readonly rounds: number;
   /** Its drafts, the newest first. */
   readonly drafts: readonly PartDraft[];
+  /** The numbers that the hub signed for the newest, `null` without a record. */
+  readonly figures: VerifiedFigures | "unverified" | null;
 };
 
 export type PartsShown = {
@@ -50,17 +52,25 @@ export async function readParts(
     const { holds, side, versions } = read.value;
     const terms = versions.find(({ number }) => number === holds)?.terms ?? null;
     if ((stand.value.holds ?? null) !== holds) continue;
-    const parts = (terms?.parts ?? []).map((part, at) => {
+    const { verifyFigures } = api.collaborations;
+    const parts = (terms?.parts ?? []).map((part, at): PartShown => {
       const drafts = stand.value.parts[at]?.drafts ?? [];
+      const author = terms?.accounts[part.by] ?? "";
+      const [newest] = drafts;
+      const record = newest?.figures_record ?? null;
       const asked = drafts.filter(({ answer }) => answer === "changes").length;
       return {
         part,
         payment: terms?.payment ?? null,
         at,
         isOwn: part.by === side,
-        author: terms?.accounts[part.by] ?? "",
+        author,
         rounds: Math.max(0, (terms?.changeRounds ?? 0) - asked),
         drafts,
+        figures:
+          newest === undefined || record === null
+            ? null
+            : (verifyFigures({ draft: newest.id, author, record }) ?? "unverified"),
       };
     });
     return {

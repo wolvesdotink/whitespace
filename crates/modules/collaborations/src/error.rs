@@ -30,7 +30,8 @@ pub enum Code {
     /// `account_deleted`: the hub deleted this account.
     AccountDeleted,
     /// `post_not_found`: a post whose figures the caller attaches is none of
-    /// its posts that everyone reads.
+    /// its posts that everyone reads, or the post of a part whose figures it
+    /// shares is deleted or withheld.
     PostNotFound,
     /// `not_reachable`: the caller cannot send a request to this account, for
     /// a reason the answer does not distinguish.
@@ -82,6 +83,9 @@ pub enum Code {
     MissingPartnershipLabel,
     /// `draft_used`: the draft is public already, or another part has it.
     DraftUsed,
+    /// `figures_agreed`: the terms that hold share the figures of the part, so the
+    /// hub takes them at its time.
+    FiguresAgreed,
     /// `page_not_public`: the organisation the caller acts for has no public
     /// page, so it sends no request, and owns and joins no project.
     PageNotPublic,
@@ -144,6 +148,7 @@ impl RefusalCode for Code {
             Self::PartLive => "part_live",
             Self::MissingPartnershipLabel => PublishCode::MissingPartnershipLabel.code(),
             Self::DraftUsed => "draft_used",
+            Self::FiguresAgreed => "figures_agreed",
             Self::PageNotPublic => "page_not_public",
             Self::NotAMember => "not_a_member",
             Self::ThreadPeopleLimitReached => "thread_people_limit_reached",
@@ -183,6 +188,7 @@ impl RefusalCode for Code {
             | Self::PartNotPaid
             | Self::PartDisputed
             | Self::PartOpen
+            | Self::FiguresAgreed
             | Self::PageNotPublic => StatusCode::CONFLICT,
             Self::RequestNotFound
             | Self::PartNotFound

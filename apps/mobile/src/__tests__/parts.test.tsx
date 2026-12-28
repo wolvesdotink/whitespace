@@ -184,6 +184,82 @@ it("shows the price of a part and what is left of it", async () => {
   );
 });
 
+const signed = (author: string, likes: number, views: number) => ({
+  figures_at: 1_800_604_800,
+  figures_record: JSON.stringify({
+    of: `${author} draft-1`,
+    likes,
+    views,
+    takenAt: 1_800_604_800,
+  }),
+});
+const live = { ...approved, live_at: 1_800_100_000 };
+
+it("shows both sides the figures of a part that this device verified, or why there are none", async () => {
+  const [own, hers] = [part("The loft at night."), part("The way home.", { by: "first" })];
+  await open(
+    hub([
+      [own, [{ ...live, ...signed(OWN, 1, 1200) }]],
+      [hers, [{ ...live, ...signed(MIRA, 0, 0) }]],
+      [hers, [{ ...live, ...signed(OWN, 7, 70) }]],
+      [own, [{ ...live, figures_at: 1_800_604_800 }]],
+      [own, [{ ...live, figures_due: 1_800_704_800 }]],
+      [hers, [{ ...live, id: "draft-2", ...signed(MIRA, 7, 70) }]],
+      [{ ...own, kind: "story" }, [{ ...live, figures_due: 1_800_186_400 }]],
+      // Nobody shared these, and the terms do not ask for it.
+      [hers, [live]],
+      [{ ...own, kind: "story" }, [live]],
+      [own, [approved]],
+    ]),
+  );
+  const shown = await screen.findAllByTestId("part-figures");
+  for (const [at, words] of [
+    /1 like, 1,200 views.*counted on January 22, 2027 and signed the numbers/,
+    /No likes, no views/,
+    /could not verify the numbers/,
+    /counted the likes and views on January 22, 2027, but cannot show them/,
+    /If the post can be seen on January 23, 2027, Whitespace counts its likes and views/,
+    /could not verify the numbers/,
+    /If the story can be seen until it ends on January 17, 2027, Whitespace counts its likes and views/,
+  ].entries())
+    expect(shown[at]).toHaveTextContent(words);
+  expect(shown).toHaveLength(7);
+  expect(shown[2]).not.toHaveTextContent(/7/);
+  expect(screen.queryByRole("button", { name: en["collaborations.figures.share"] })).toBeNull();
+});
+
+it("shares the figures of an own post after a question, and only once", async () => {
+  const memory = hub([[part("The loft at night."), [live]]]);
+  memory.queue("shareFigures", {
+    ok: false,
+    problem: { kind: "collaboration", code: "part_post_gone" },
+  });
+  // The hub takes them, and its answer is lost.
+  memory.queue("shareFigures", { ok: false, problem: { kind: "unreachable" } });
+  await open(memory);
+  const share = () => screen.findByRole("button", { name: en["collaborations.figures.share"] });
+  await fireEvent.press(await share());
+  expect(screen.getByTestId("confirm-question")).toHaveTextContent(
+    /Mira.* can then read .*pass on the numbers.*You cannot take this back/,
+  );
+  const sent = `POST /collaborations/requests/${REQUEST}/drafts/draft-1/figures`;
+  expect(memory.requests).not.toContain(sent);
+  await fireEvent.press(await share());
+  expect(await screen.findByText(en["collaborations.error.partPostGone"])).toBeOnTheScreen();
+  await fireEvent.press(await share());
+  await fireEvent.press(await share());
+  expect(await screen.findByText("1 like, 1,200 views")).toBeOnTheScreen();
+  expect(screen.queryByText(en["problem.unreachable"])).toBeNull();
+  expect(screen.queryByRole("button", { name: en["collaborations.figures.share"] })).toBeNull();
+  expect(memory.requests.filter((one) => one === sent)).toHaveLength(2);
+});
+
+it.each([{ removed: true }, { isGone: true }])("offers no figures to share if %o", async (over) => {
+  await open(hub([[part("The loft at night."), [live]]], over));
+  expect(await screen.findByTestId("part-state")).toBeOnTheScreen();
+  expect(screen.queryByTestId("part-figures")).toBeNull();
+});
+
 it("reads the terms again when the hub answers for another version", async () => {
   const memory = hub([[part("The loft at night."), [waiting]]]);
   memory.queue("readParts", { ok: true, value: { holds: 2, parts: [{ drafts: [] }] } });

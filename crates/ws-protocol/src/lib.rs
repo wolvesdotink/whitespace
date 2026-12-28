@@ -179,6 +179,7 @@ pub mod directory;
 mod download;
 mod envelope;
 mod error;
+pub mod figures;
 mod franking;
 mod grant;
 pub mod http;

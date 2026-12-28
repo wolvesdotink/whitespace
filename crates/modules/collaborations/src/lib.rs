@@ -82,6 +82,9 @@ const REMOVAL_INTERVAL: Duration = Duration::from_secs(3600);
 /// earlier month: every entry has the new one an hour after the month began.
 const BAND_INTERVAL: Duration = Duration::from_secs(3600);
 
+/// How often the worker looks for parts whose figures are due.
+const FIGURES_INTERVAL: Duration = Duration::from_secs(3600);
+
 /// How often the worker looks for drafts whose time to answer runs out.
 const ANSWER_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -170,6 +173,16 @@ impl Module for Collaborations {
                 "kept stories",
                 include_str!("../migrations/0015_kept_stories.sql"),
             ),
+            Migration::new(
+                16,
+                "the figures of a part",
+                include_str!("../migrations/0016_shared_figures.sql"),
+            ),
+            Migration::new(
+                17,
+                "the figures of a story",
+                include_str!("../migrations/0017_story_figures.sql"),
+            ),
         ]
     }
 
@@ -200,6 +213,9 @@ impl Module for Collaborations {
             }),
             Task::every("answer_drafts", ANSWER_INTERVAL, |state| async move {
                 answer_drafts(&state).await
+            }),
+            Task::every("take_figures", FIGURES_INTERVAL, |state| async move {
+                take_figures(&state).await
             }),
         ]
     }
@@ -238,6 +254,18 @@ pub async fn take_bands(state: &AppState) -> Result<(), String> {
 /// What failed, without what a database error quotes.
 pub async fn answer_drafts(state: &AppState) -> Result<(), String> {
     answers::answer_for_the_silent(state)
+        .await
+        .map_err(|failure| failure.into_handler_error().to_string())
+}
+
+/// One round of the task that takes the figures of the parts that went live 7
+/// days ago, if the terms share them.
+///
+/// # Errors
+///
+/// As [`answer_drafts`].
+pub async fn take_figures(state: &AppState) -> Result<(), String> {
+    figures::take_due(state)
         .await
         .map_err(|failure| failure.into_handler_error().to_string())
 }

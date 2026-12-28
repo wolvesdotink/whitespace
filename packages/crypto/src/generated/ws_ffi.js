@@ -2971,6 +2971,53 @@ export class VerifiedComment {
 if (Symbol.dispose) VerifiedComment.prototype[Symbol.dispose] = VerifiedComment.prototype.free;
 
 /**
+ * The verified likes and views of a part, each checked by [`number`].
+ */
+export class VerifiedFigures {
+    static __wrap(ptr) {
+        const obj = Object.create(VerifiedFigures.prototype);
+        obj.__wbg_ptr = ptr;
+        VerifiedFiguresFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        VerifiedFiguresFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_verifiedfigures_free(ptr, 0);
+    }
+    /**
+     * How many accounts liked it.
+     * @returns {number}
+     */
+    get likes() {
+        const ret = wasm.verifiedfigures_likes(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * When the hub took both numbers, by its clock.
+     * @returns {number}
+     */
+    get takenAt() {
+        const ret = wasm.verifiedfigures_takenAt(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * How often it was viewed.
+     * @returns {number}
+     */
+    get views() {
+        const ret = wasm.verifiedfigures_views(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) VerifiedFigures.prototype[Symbol.dispose] = VerifiedFigures.prototype.free;
+
+/**
  * A verified post, with its times checked by [`number`].
  */
 export class VerifiedPost {
@@ -3958,6 +4005,36 @@ export class ViewerState {
         return VerifiedPost.__wrap(ret[0]);
     }
     /**
+     * Verifies the likes and views of a part of a collaboration.
+     * @param {Uint8Array | number[]} record
+     * @param {Uint8Array | number[]} draft
+     * @param {Uint8Array | number[]} account
+     * @param {number} system_time
+     * @returns {VerifiedFigures}
+     */
+    verifyFigures(record, draft, account, system_time) {
+        const val4 = +system_time;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArray8ToWasm0(record, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(draft, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passArray8ToWasm0(account, wasm.__wbindgen_malloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.viewerstate_verifyFigures(this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, val4);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return VerifiedFigures.__wrap(ret[0]);
+    }
+    /**
      * Verifies the derivations of the images of a post.
      * @param {Uint8Array | number[]} record
      * @param {Uint8Array | number[]} post
@@ -4748,6 +4825,9 @@ const TermsPartFinalization = (typeof FinalizationRegistry === 'undefined')
 const VerifiedCommentFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_verifiedcomment_free(ptr, 1));
+const VerifiedFiguresFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_verifiedfigures_free(ptr, 1));
 const VerifiedPostFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_verifiedpost_free(ptr, 1));
