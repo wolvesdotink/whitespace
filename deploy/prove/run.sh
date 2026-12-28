@@ -426,22 +426,24 @@ back() { on hub "/opt/whitespace/releases/$first/deploy/setup.sh" hub worker >"$
 fails back
 grep -q '^setup.sh: ANDROID_CERTS in site.env is missing' "$work/hub.log"
 on hub sh -c "echo ANDROID_CERTS=$certs >>/etc/whitespace/site.env"
-# Passkeys belong to the host the app was built for.
-on hub sh -c 'cp /etc/whitespace/site.env /root/site.env; echo APP_HOST=elsewhere.example.org >>/etc/whitespace/site.env'
-fails back
-grep -q '^setup.sh: the web app in this release was not built for https://elsewhere' "$work/hub.log"
-on hub cp /root/site.env /etc/whitespace/site.env
+# Passkeys belong to the host the app was built for, and pages below it could ask for them.
+for wrong in APP_HOST=elsewhere.example.org ADMIN_HOST=admin.app.example.org; do
+  on hub sh -c "cp /etc/whitespace/site.env /root/site.env; echo $wrong >>/etc/whitespace/site.env"
+  fails back
+  grep -qE '^setup.sh: (the web app in this release was not built for https://elsewhere|admin.app.example.org lies below APP_HOST)' "$work/hub.log"
+  on hub cp /root/site.env /etc/whitespace/site.env
+done
 back
 diff - <(links) <<EOF
-{"applinks":{"details":[{"appIDs":["TEAM123456.org.example.app"],"components":[{"/":"/u/*"},{"/":"/post-comments/*"},{"/":"/organisation-page/*"},{"/":"/project-page/*"},{"/":"/account-stories/*"}]}]}}
+{"applinks":{"details":[{"appIDs":["TEAM123456.org.example.app"],"components":[{"/":"/u/*"},{"/":"/post-comments/*"},{"/":"/organisation-page/*"},{"/":"/project-page/*"},{"/":"/account-stories/*"}]}]},"webcredentials":{"apps":["TEAM123456.org.example.app"]}}
 200 application/json
-[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"org.example.app","sha256_cert_fingerprints":["${certs//,/\",\"}"]}}]
+[{"relation":["delegate_permission/common.handle_all_urls","delegate_permission/common.get_login_creds"],"target":{"namespace":"android_app","package_name":"org.example.app","sha256_cert_fingerprints":["${certs//,/\",\"}"]}}]
 200 application/json
 EOF
 [ "$(on hub readlink /opt/whitespace/current)" = "/opt/whitespace/releases/$first" ]
 node client.mjs check anna ben
 web_push true
-say "an update with renewed certificates and a key for web push, the way back, the files that open links, and a release for another app address is refused"
+say "an update with renewed certificates and a key for web push, the way back, the files that open links and let the apps use passkeys, and two hosts that are refused"
 
 on hub systemctl start whitespace-files-backup
 node client.mjs delete ben

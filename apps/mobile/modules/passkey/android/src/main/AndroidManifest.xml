@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
+  <application>
+    <!-- For signing in with a Google account, which this app does not offer.
+      The library for passkeys brings them along. -->
+    <activity
+      android:name="com.google.android.gms.auth.api.signin.internal.SignInHubActivity"
+      tools:node="remove" />
+    <service
+      android:name="com.google.android.gms.auth.api.signin.RevocationBoundService"
+      tools:node="remove" />
+  </application>
+</manifest>

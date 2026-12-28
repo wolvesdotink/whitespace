@@ -19,7 +19,10 @@ it("opens the pages people send each other, the ones the web server names", () =
   expect(appConfig({ config: {} }).ios).not.toHaveProperty("associatedDomains");
   Object.assign(process.env, { WS_WEB_APP_URL: "https://app.example.org" });
   const { ios, android } = appConfig({ config: {} });
-  expect(ios.associatedDomains).toEqual(["applinks:app.example.org"]);
+  expect(ios.associatedDomains).toEqual([
+    "applinks:app.example.org",
+    "webcredentials:app.example.org",
+  ]);
   const opened = android.intentFilters[0]?.data.map(
     (link: { pathPrefix: string }) => link.pathPrefix,
   );
