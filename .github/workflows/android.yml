@@ -120,7 +120,7 @@ jobs:
           (
             set -euo pipefail
             cd "$RUNNER_TEMP"
-            curl --proto '=https' --tlsv1.2 -sSfLO https://dl.google.com/android/repository/android-ndk-r27b-linux.zip
+            curl --proto '=https' --tlsv1.2 --retry 4 --retry-all-errors -sSfLO https://dl.google.com/android/repository/android-ndk-r27b-linux.zip
             echo "${NDK_SHA256}  android-ndk-r27b-linux.zip" | sha256sum --check --strict
             unzip -q android-ndk-r27b-linux.zip
             rm android-ndk-r27b-linux.zip
@@ -160,7 +160,7 @@ jobs:
           prebuild_pid=$!
           name="qemu_${QEMU_RELEASE%-*}_linux-amd64.tar.gz"
           mkdir "$RUNNER_TEMP/qemu"
-          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/$name" \
+          curl --proto '=https' --tlsv1.2 --retry 4 --retry-all-errors -sSfL -o "$RUNNER_TEMP/$name" \
             "https://github.com/tonistiigi/binfmt/releases/download/deploy/${QEMU_RELEASE}/${name}"
           echo "${QEMU_SHA256}  $RUNNER_TEMP/$name" | sha256sum --check --strict
           tar xzf "$RUNNER_TEMP/$name" -C "$RUNNER_TEMP/qemu" qemu-aarch64
