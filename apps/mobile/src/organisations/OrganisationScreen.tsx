@@ -14,6 +14,7 @@ import { VoicePart } from "../voice/VoicePart";
 import { isPublic, type Organisation, type OrganisationEntry, type Role } from "./api";
 import { PublicPart } from "./PublicPart";
 import { invites, offers, ROLE_WORDS } from "./roles";
+import { SharedDraftsPart } from "./SharedDraftsScreen";
 
 const WORDS = {
   loading: "organisation.loading",
@@ -83,6 +84,7 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
           {VOICES_OFFERED && page.role !== "member" && (
             <VoicePart api={api} page={page} change={change} />
           )}
+          {VOICES_OFFERED && <SharedDraftsPart id={page.id} />}
           {page.role === "owner" && <OrganisationMoney api={api} page={page} />}
         </>
       )}

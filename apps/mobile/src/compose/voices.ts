@@ -14,10 +14,10 @@ export type Speaker = {
 };
 
 /** The language a post or a story by `voice` carries until the person chooses one, and those to choose from. */
-export function languagesOf(voice: Speaker | null, device: readonly string[]) {
+export function languagesOf(voice: Speaker | null, device: readonly string[], isShared = false) {
   // By an organisation it is that of its posts: the device's could tell who of
   // its members wrote it.
-  const usual = voice === null ? (device[0] ?? null) : voice.language;
+  const usual = voice === null ? (isShared ? null : (device[0] ?? null)) : voice.language;
   return { usual, offered: usual === null || device.includes(usual) ? device : [usual, ...device] };
 }
 

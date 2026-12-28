@@ -33,7 +33,14 @@ import { OpenedStories } from "../stories/opened";
 import { forgetRefused, unblocked } from "./afterBlock";
 import { Announcer } from "./announcer";
 import { BlockStore } from "./blocks";
-import { type Draft, DraftStore, type PartToDeliver, platformClock, unfinished } from "./draft";
+import {
+  type Draft,
+  DraftStore,
+  type DraftToShare,
+  type PartToDeliver,
+  platformClock,
+  unfinished,
+} from "./draft";
 import { FollowStore } from "./follows";
 import { HighlightKeeper } from "./highlights";
 import { ImageStore } from "./images";
@@ -125,8 +132,8 @@ export type AccountStores = {
   readonly reportDrafts: Map<string, ReportDraft>;
   readonly reportComplaints: Map<string, string>;
   readonly draft: DraftStore;
-  /** The drafts for parts of a collaboration that the account writes. */
-  readonly partDrafts: PartDrafts<Draft, DraftStore>;
+  /** The drafts for parts of a collaboration that the account writes, and those that an organisation shares. */
+  readonly partDrafts: PartDrafts<Draft, DraftStore, PartToDeliver | DraftToShare>;
   readonly partStories: PartDrafts<StoryDraft, StoryDraftStore>;
   /** The stories being written for projects, each under its project and the organisation it is by. */
   readonly projectStories: PartDrafts<StoryDraft, StoryDraftStore, ProjectToTell>;
@@ -277,18 +284,25 @@ export function storesFor(api: AccountApi): AccountStores {
     kept,
   );
   const partDrafts = new PartDrafts(
-    (part) =>
+    (to: PartToDeliver | DraftToShare) =>
       new DraftStore(
         api,
         {
-          published: () => announcer.say("collaborations.draft.submitted"),
+          published: (isPost) =>
+            announcer.say(
+              isPost
+                ? "compose.published"
+                : "sharedBy" in to
+                  ? "sharedDrafts.saved"
+                  : "collaborations.draft.submitted",
+            ),
           mayHold: () => {},
           say: (message) => announcer.say(message),
         },
         api.pendingStore(),
         platformClock,
         undefined,
-        part,
+        to,
       ),
     (draft: Draft) => {
       if (draft.pending !== "none") return "pending";

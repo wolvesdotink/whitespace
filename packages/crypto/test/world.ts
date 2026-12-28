@@ -265,6 +265,12 @@ export class World {
       });
     }
     // The own list, whose first page holds none of them.
+    if (method === "PUT" && url.includes("/drafts/")) {
+      const body: unknown = JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array()));
+      this.drafts.push({ url, body });
+      for (const id of this.manifests.keys()) this.inUse.add(id);
+      return json(200, { version: this.drafts.length });
+    }
     if (method === "POST" && url.startsWith("/collaborations/requests/")) {
       const body: unknown = JSON.parse(new TextDecoder().decode(request.body ?? new Uint8Array()));
       this.drafts.push({ url, body });

@@ -10,16 +10,10 @@ import { useLeave } from "../people/useLeave";
 import type { AccountApi } from "../session/controller";
 import type { PageKind } from "../session/problems";
 import { storesFor } from "../state/accountStores";
-import type { Entry, NameWords, PagesApi } from "./api";
+import { type Entry, type NameWords, newCreationKey, type PagesApi } from "./api";
 import { LIST_PATHS } from "./routes";
 import { ChangeNotice, useChange } from "./useChange";
 import { WordsFields } from "./WordsFields";
-
-/** 16 random bytes in hex, which name what a form makes. */
-export function newCreationKey(): string {
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
 
 /**
  * The form that makes an organisation or a project. It draws one creation

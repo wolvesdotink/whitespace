@@ -40,7 +40,7 @@ export type PartDraft = components["schemas"]["CollaborationDraft"];
 export type DraftToRead = Readonly<Record<"request" | "draft" | "author", string>>;
 /** The files of a draft that verified, which the next draft of the part can name without an upload. */
 export type HeldFiles = {
-  /** The provider that holds them for as long as the hub keeps the draft. */
+  /** The provider that holds them for as long as the hub keeps the draft. Empty if none has them any more. */
   readonly provider: string;
   /** For whom an upload beside them counts, as `MediaStoryResumable` has it. */
   readonly signer: string;

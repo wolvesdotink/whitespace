@@ -5,7 +5,7 @@ import { View } from "react-native";
 import { Choices } from "../components/Choices";
 import { type FocusTarget, focus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
-import { newCreationKey } from "../members/CreateScreen";
+import { newCreationKey } from "../members/api";
 import { useLinkTo } from "../navigation/useLinkTo";
 import { Confirm, useConfirmation } from "../onboarding/Confirm";
 import { checkBio } from "../profile/rules";
