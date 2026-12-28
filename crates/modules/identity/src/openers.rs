@@ -17,7 +17,7 @@ use ws_protocol::limits::MAX_OPENERS;
 use crate::error::{Code, Failure, Place};
 use crate::routes::{Shared, envelope, json, malformed, refused};
 use crate::store::openers::{self, NewList};
-use crate::store::{opener_requests, peek_hub_clock};
+use crate::store::{earlier_backups, opener_requests, peek_hub_clock};
 use crate::text;
 use crate::verifier::IdentityVerifier;
 
@@ -83,6 +83,10 @@ pub struct OpenersView {
     pub notes: Vec<OpenerNote>,
     /// What devices of the account ask, at most one for each.
     pub requests: Vec<OpenerRequestView>,
+    /// The backup keys of the account's earlier root keys, sealed for the
+    /// current one, in base64url without padding. Null if there are none. A
+    /// device takes them along when it changes the root key.
+    pub earlier_backups: Option<String>,
 }
 
 /// A device asks the others to take its opener into the list. The device that
@@ -160,6 +164,7 @@ pub(crate) async fn get_openers(
     let notes = openers::taken(&mut tx, &account).await?;
     let clock = peek_hub_clock(&mut tx, &shared.env).await?;
     let requests = opener_requests::of_account(&mut tx, &account, Some(clock)).await?;
+    let earlier_backups = earlier_backups::sealed(&mut tx, &account).await?;
     Ok(Json(OpenersView {
         openers: list.as_deref().map(text::base64),
         notes: (notes.iter())
@@ -176,6 +181,7 @@ pub(crate) async fn get_openers(
                 request: text::base64(request),
             })
             .collect(),
+        earlier_backups: earlier_backups.as_deref().map(text::base64),
     }))
 }
 

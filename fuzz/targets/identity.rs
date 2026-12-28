@@ -18,7 +18,7 @@ use ws_fuzz::protocol::directory::{
 use ws_fuzz::protocol::{EnvelopeSpec, account, identity_key, now, other_account};
 use ws_protocol::directory::{HubKeyring, RootKeyChain, SignInAnswer, open_account};
 use ws_protocol::identity::{
-    ApprovalCode, Audience, CanonicalQuery, HttpRequest, KeyShare, Opener, OpenerShare,
+    ApprovalCode, Audience, CanonicalQuery, EarlierBackups, HttpRequest, KeyShare, Opener, OpenerShare,
     ROOT_KEY_ACCEPTANCE_CONTEXT, RequestSignature, RootKeyReplacement, SignedAccountDeletion,
     SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate, SignedOpenerRequest,
     SignedOpeners, SignedReceivingKey, SignedRootKeyChange, SignedRootKeyReplacement,
@@ -122,6 +122,12 @@ fuzz_target!(|data: &[u8]| {
             if let Ok(share) = OpenerShare::from_bytes(payload) {
                 assert!(share.as_bytes() == payload);
                 let _ = OPENER.open_share(&share, account, root);
+            }
+        }
+        6 => {
+            if let Ok(earlier) = EarlierBackups::from_bytes(payload) {
+                assert!(earlier.as_bytes() == payload);
+                let _ = earlier.open(account, &ROOT);
             }
         }
         // A hub that made a root secret of its own: no list that it signs with

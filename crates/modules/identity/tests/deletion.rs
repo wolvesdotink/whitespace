@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use ws_core::{AppState, Dispatcher, DispatcherConfig, ModuleRegistry};
 use ws_identity::Identity;
 use ws_protocol::StructureType;
-use ws_protocol::identity::Audience;
+use ws_protocol::identity::{Audience, EarlierBackups, backup_key_pair};
 use ws_protocol::limits::NEW_DEVICE_SECS;
 
 /// Works off the outbox once, so that a finished erasure is finished.
@@ -61,7 +61,11 @@ async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPoo
         .assert_status(StatusCode::NO_CONTENT);
     let new_root = root_key();
     let change = hub.root_key_change(&account, &new_root, None, &[&account.device], &[]);
-    let changed = hub.change_root_key(&account, &change, &account.device);
+    let pair = backup_key_pair(&account.root).unwrap();
+    let earlier = EarlierBackups::seal(account.id, &new_root, &[pair]).unwrap();
+    let path = format!("/identity/accounts/{}/root-key-changes", account.hex());
+    let body = json!({"change": b64(&change), "earlier_backups": b64(earlier.as_bytes())});
+    let changed = hub.send(hub.signed_post(&path, &body, &account.device, account.id));
     changed.await.assert_status(StatusCode::CREATED);
     account.root = new_root;
 
@@ -99,6 +103,7 @@ async fn a_deletion_removes_the_account_and_refuses_everything_after(pool: PgPoo
         "SELECT count(*) FROM identity.device_keys WHERE account = $1",
         "SELECT count(*) FROM identity.root_key_changes WHERE account = $1",
         "SELECT count(*) FROM identity.backup_keys WHERE account = $1",
+        "SELECT count(*) FROM identity.earlier_backups WHERE account = $1",
         "SELECT count(*) FROM identity.openers WHERE account = $1",
         "SELECT count(*) FROM identity.opener_lists WHERE account = $1",
         "SELECT count(*) FROM identity.opener_requests WHERE account = $1",

@@ -83,12 +83,13 @@ An opener is a passkey or a key file that opens the account's root key ([identit
 | Call | What it does |
 |---|---|
 | `PUT /identity/openers` with `{"openers", "shares"}` | Takes the next list, and a copy for each opener that is new in it. 204 |
-| `GET /identity/openers` | `{"openers", "notes", "requests"}`: the last list, for each opener the day the hub took it, the device that sent it and the day it first opened its copy, and what devices ask, each with its `device` |
+| `GET /identity/openers` | `{"openers", "notes", "requests", "earlier_backups"}`: the last list, for each opener the day the hub took it, the device that sent it and the day it first opened its copy, what devices ask, each with its `device`, and the sealed backup keys of earlier root keys |
 | `PUT /identity/openers/opened` with `{"opener"}` | Notes that day, once. 204 |
 | `PUT /identity/opener-request` with `{"request"}` | A device without an opener at hand asks the others to take its own into the list. 204 |
 | `DELETE /identity/opener-requests/{device}` | Deletes what that device asked: somebody said no, or it takes it back. 204 |
 | `POST /identity/opener-lookups` with `{"opener"}` | For a sign-in, without a signature: `{"account", "share", "openers"}` |
-| `POST /identity/accounts/{account}/root-key-changes` with `{"change", "openers": {"openers", "shares"}, "backup_key"}` | Takes the openers along: the first list of the new root key, and a copy for every opener in it. Takes the backup key too, if it is there |
+| `POST /identity/accounts/{account}/root-key-changes` with `{"change", "openers": {"openers", "shares"}, "backup_key", "earlier_backups"}` | Takes the openers along: the first list of the new root key, and a copy for every opener in it. Takes the backup key and the sealed ones of earlier root keys too, if they are there |
+| `DELETE /identity/earlier-backups/{root_key}` | Deletes the sealed backup keys that were brought with this root key: no backup needs them any more. 204 |
 
 `opener` is the hash of its public key, 64 hex digits. A device that signs in reads the root key statement and its changes from `GET /directory/accounts/{account}/root-key`, as with the recovery phrase.
 
@@ -105,6 +106,8 @@ An opener is a passkey or a key file that opens the account's root key ([identit
 - **A new request wakes the other devices** with the same event as a new opener, because somebody has to answer it there. A repeat wakes nobody.
 - **A paused device's request shows nowhere,** because somebody blocked that device. It stands again if a new root key keeps the device, and then it names the old one and is gone.
 - **The backup key of the new root key comes with the change,** so that no device seals a backup to a key that nobody can open any more, and none has to bring it afterwards. It is not required: an account need not have backups. Rejected: a request of its own alone, which gets lost if the app ends in between.
+- **The backup keys of earlier root keys lie here sealed,** for a device that finishes what the one that changed the root key began (section 21.8). A change without them gets 409 `earlier_backups_missing` if the hub keeps some, and one with more keys than it has root keys before it `over_limit`: a thief who filled the copy could otherwise keep the owner from the next root key. They come with the openers and not with `GET /identity/backup-key`, because a paused device reads these too, and it may replace the root key.
+- **A device says when they can go,** and names the root key they are sealed for, so that a late one deletes none of a later change. Rejected: the hub looks whether a backup still needs them. The backups belong to the media module, and nobody would see a device that is about to write one.
 - **The hub checks no copy.** It cannot open one, so a device proves its own (`packages/crypto/README.md`, "Openers").
 
 ## Who may read what an account publishes
@@ -296,6 +299,7 @@ A failure or timeout during preparation answers before any byte of the export an
 - The outbox history: past event payloads in `ws_core.events` and their deliveries.
 - The stored follow counts and the positions that order each follow list.
 - The directory's stored answers about the account, which are signed copies of the identity records in the bundle.
+- The sealed backup keys of earlier root keys. Only the root secret opens them, and the backups that need them are in no file either.
 - The account's upload grants, and the objects behind its manifests and their leases. The `media` section holds the manifests themselves (media module README, "Account export").
 
 Outbox messages and deliveries are internal history and can describe past changes absent from the exported records. The dispatcher removes events naming the deleted account after their deliveries are done. The export omits stored follow counts and positions. The lengths of its lists count visible follows in the export snapshot. Stored counters can still include edges awaiting deletion cleanup.

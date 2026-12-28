@@ -105,6 +105,9 @@ fn main() {
     let approval = vectors("identity-approval");
     let codes = strings(&approval, "exchanges", "code");
     identity.extend(codes.map(|code| after(5, code.as_bytes())));
+    let earlier = vectors("identity-earlier-backups");
+    let earlier = strings(&earlier, "cases", "sealed");
+    identity.extend(earlier.map(|sealed| after(6, &unhex(sealed))));
     write("identity", identity);
     // The code inside its light border, at three pixels to a module.
     let modules = ws_qr::draw(&"WS1N".repeat(33)).expect("a code");

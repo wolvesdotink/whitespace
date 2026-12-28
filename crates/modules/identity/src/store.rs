@@ -84,8 +84,9 @@
 //! | [`sharing::put_receiving_key`] | | | one `FOR NO KEY UPDATE` | | |
 //! | [`sharing::put_share`] | | `FOR SHARE`, in id order, then the organisation's row in its module | the recipient's `FOR SHARE` | no; then the share | |
 //! | [`record_revocation`] of a device revocation | | `FOR SHARE` first | the revoked one and the one that asks `FOR NO KEY UPDATE`, in key id order | last | |
-//! | [`record_root_key_change`] | | `FOR NO KEY UPDATE` first | every one `FOR NO KEY UPDATE`, in key id order | last; then the rows of `openers`, then those of `opener_requests` | |
+//! | [`record_root_key_change`] | | `FOR NO KEY UPDATE` first | every one `FOR NO KEY UPDATE`, in key id order | last; then the rows of `openers`, those of `opener_requests` and that of `earlier_backups` | |
 //! | [`openers::put`], and [`opener_requests`], every write but the worker's | | `FOR NO KEY UPDATE` first | the one that asks `FOR SHARE` | last; then the rows of `openers`, then those of `opener_requests` | |
+//! | [`earlier_backups::delete`] | | `FOR NO KEY UPDATE` first | the one that asks `FOR SHARE` | last; then the row of `earlier_backups` | |
 //! | [`record_backup_key`], then its row of `backup_keys` | | `FOR SHARE` first | | | |
 //! | [`lock_key_standing`], [`lock_recorded_devices`], for another module | | | one, or several in key id order, `FOR SHARE` | the caller's, last | |
 //! | [`lock_standing`], for another module | | `FOR SHARE`, in id order, before any lock of the caller | | the caller's, last | |
@@ -119,7 +120,8 @@
 //! losses, Postgres ends one of the two.
 //! Rows of `opener_requests` come after the clock and after those of `openers`.
 //! Whoever takes several holds the account's row, and the end of a device takes
-//! its one alone.
+//! its one alone. The row of `earlier_backups` is one for each account, and
+//! whoever takes it holds the account's row.
 //! The tasks that delete expired approvals and expired requests hold neither, so
 //! they skip a locked row and wait for none. A reversal, which lifts without
 //! it, waits for neither an account, a key nor the clock afterwards. After its account row, an
@@ -184,7 +186,8 @@ use ws_core::{
 use ws_crypto::{ContentHash, VerifyingKey};
 use ws_protocol::directory::RootKeyStep;
 use ws_protocol::identity::{
-    Audience, DeviceState, RootKeyChangeFields, SignedBackupKey, VerifiedBackupKey, VerifiedRequest,
+    Audience, DeviceState, EarlierBackups, RootKeyChangeFields, SignedBackupKey, VerifiedBackupKey,
+    VerifiedRequest,
 };
 use ws_protocol::limits::{
     MAX_CLOCK_SKEW_SECS, MAX_ROOT_KEY_CHANGE_AGE_SECS, MAX_ROOT_KEY_CHANGES, NEW_DEVICE_SECS,
@@ -200,6 +203,7 @@ use crate::terms::Accepted;
 
 use sharing::BOTH;
 
+pub(crate) mod earlier_backups;
 pub(crate) mod opener_requests;
 pub(crate) mod openers;
 pub(crate) mod organisations;
@@ -1749,10 +1753,12 @@ pub(crate) async fn refuse_new_signer(
     Ok(())
 }
 
-/// What comes with a root key change, signed by the new root key, as received.
+/// What comes with a root key change, signed by the new root key or sealed for
+/// it, as received.
 pub(crate) struct TakenAlong {
     pub(crate) openers: Option<openers::NewList>,
     pub(crate) backup_key: Option<SignedBackupKey>,
+    pub(crate) earlier_backups: Option<EarlierBackups>,
 }
 
 impl TakenAlong {
@@ -1762,7 +1768,7 @@ impl TakenAlong {
         account: &AccountId,
         change: &RootKeyStep,
         audience: &Audience,
-        clock: UnixTime,
+        (number, clock): (i32, UnixTime),
     ) -> Result<(Option<openers::NextOpeners<'_>>, Option<VerifiedBackupKey>), Failure> {
         let root_keys = (change.old_root_key(), change.new_root_key());
         let openers = self.openers.as_ref();
@@ -1773,6 +1779,9 @@ impl TakenAlong {
         let backup_key = backup_key
             .transpose()
             .map_err(|err| Failure::protocol(err, Place::Content, "backup key"))?;
+        let earlier = self.earlier_backups.as_ref();
+        let new = (change.new_root_key(), number);
+        earlier_backups::check_change(conn, account, new, earlier).await?;
         Ok((openers, backup_key))
     }
 }
@@ -1833,7 +1842,10 @@ pub(crate) async fn record_root_key_change(
             return Err(refusal);
         }
     };
-    let (openers, backup_key) = match along.check(&mut tx, account, change, audience, clock).await {
+    let (openers, backup_key) = match along
+        .check(&mut tx, account, change, audience, (number, clock))
+        .await
+    {
         Ok(checked) => checked,
         Err(refusal) => {
             tx.commit().await?;
@@ -1847,6 +1859,9 @@ pub(crate) async fn record_root_key_change(
     }
     if let Some(statement) = backup_key {
         write_backup_key(&mut tx, account, &statement).await?;
+    }
+    if let Some(earlier) = &along.earlier_backups {
+        earlier_backups::write(&mut tx, earlier).await?;
     }
     // Each names the root key that this change replaced.
     sqlx::query("DELETE FROM identity.opener_requests WHERE account = $1")
@@ -2598,6 +2613,7 @@ async fn erase(
              ORDER BY account FOR UPDATE)",
         "DELETE FROM identity.suspensions WHERE account = $1",
         "DELETE FROM identity.backup_keys WHERE account = $1",
+        "DELETE FROM identity.earlier_backups WHERE account = $1",
         "DELETE FROM identity.openers WHERE account = $1",
         "DELETE FROM identity.opener_lists WHERE account = $1",
         "DELETE FROM identity.opener_requests WHERE account = $1",

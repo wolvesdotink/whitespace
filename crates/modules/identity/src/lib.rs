@@ -27,6 +27,7 @@
 //! | `PUT /identity/openers` | a device key of this account, the list in the body is signed by the root key | Somebody who has only the device cannot add a way in, and a device that is new can only add. |
 //! | `PUT /identity/opener-request` | the device key that signed the request in the body | It adds nothing. A person agrees to it on another device, which signs the list. |
 //! | `DELETE /identity/opener-requests/{device}` | a device key of this account, one that is not new unless it asked itself | Whoever says no deletes it, and a thief cannot delete the owner's. |
+//! | `DELETE /identity/earlier-backups/{root_key}` | a device key of this account that is not new | They open the backups that nobody sealed anew yet, so a thief's device must not delete them. |
 //! | `PUT /identity/receiving-key` | a device key | The device names the key to which others encrypt for it. |
 //! | `GET /identity/receiving-keys` | a device key of an owner or admin of the organisation | Whom they can share the voice key with is nobody else's business. |
 //! | `PUT /identity/key-shares/{device}` | a device key of an owner or admin of the organisation | A role lets somebody pass on the voice key, and only an owner the root key. |
@@ -75,7 +76,7 @@
 //! `sign_up_closed`, `invitation_unknown`, `invitation_over`, `not_approved`,
 //! `voice_key_replaced`, `last_voice_key`, `organisation_not_found`,
 //! `not_a_recipient`, `opener_not_found`, `opener_in_use`, `openers_missing`,
-//! `approval_used` and `approval_not_found`. The status
+//! `approval_used`, `approval_not_found` and `earlier_backups_missing`. The status
 //! depends on the code and on where the check failed, see [`status`]:
 //!
 //! | Code | In the signature of a request | In the body or path |
@@ -88,7 +89,7 @@
 //! | `device_paused` | 403 | |
 //! | `not_yet_valid` | 401 | 422 |
 //! | `expired` | 401 | 422 |
-//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient`, `opener_in_use`, `openers_missing`, `approval_used` | | 409 |
+//! | `broken_chain`, `key_in_use`, `root_key_in_use`, `revoked`, `account_exists`, `terms_not_current`, `account_busy`, `export_in_progress`, `voice_key_replaced`, `last_voice_key`, `not_a_recipient`, `opener_in_use`, `openers_missing`, `approval_used`, `earlier_backups_missing` | | 409 |
 //! | `unknown_account`, `not_deleted`, `organisation_not_found`, `opener_not_found`, `approval_not_found` | | 404 |
 //! | `account_deleted` | | 410 |
 //! | `export_busy` | | 429 |
@@ -441,6 +442,11 @@ impl Module for Identity {
                 27,
                 "requests for an opener",
                 include_str!("../migrations/0027_opener_requests.sql"),
+            ),
+            Migration::new(
+                28,
+                "backup keys of earlier root keys",
+                include_str!("../migrations/0028_earlier_backups.sql"),
             ),
         ]
     }
