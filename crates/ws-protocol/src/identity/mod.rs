@@ -14,6 +14,9 @@
 //!   organisation's keys are encrypted for this device.
 //! - [`BackupKey`]: the root key names the key to which the account's
 //!   devices seal their backups.
+//! - [`Openers`]: the root key lists the passkeys and key files that open the
+//!   sealed copies of its secret.
+//! - [`OpenerRequest`]: a device key asks that an opener joins the list.
 //! - [`DeviceRevocation`]: the root key revokes one device key of the
 //!   account.
 //! - [`SignOut`]: a device key revokes itself.
@@ -26,9 +29,11 @@
 //!   sends to which device, for which request.
 //! - [`KeyShare`]: the voice key or the root key of an organisation, sealed
 //!   to one receiving key. It is not signed.
+//! - [`OpenerShare`]: the root secret of a person, sealed to one opener in the
+//!   same format. It is not signed.
 //! - [`RequestSignature`]: a device key signs one API request.
 //!
-//! All but the last two travel in the signed envelope that the storage
+//! All but the last three travel in the signed envelope that the storage
 //! structures use, with their own structure types and signing contexts. As
 //! there, parsing gives a [`Signed`](crate::Signed) value whose contents
 //! cannot be read, and only `verify` gives a [`Verified`](crate::Verified)
@@ -125,6 +130,7 @@ mod deletion;
 mod export;
 mod key_sharing;
 mod messaging_key;
+mod opener;
 mod request;
 mod revocation;
 mod root_key_change;
@@ -147,12 +153,18 @@ pub use export::{
     check_export_signer, open_sealed_export, request_id,
 };
 pub use key_sharing::{
-    KEY_SHARE_CONTEXT, KEY_SHARE_MAGIC, KEY_SHARE_VERSION, KeyShare, RECEIVING_KEY_ALGORITHM,
-    RECEIVING_KEY_VERSION, ReceivingKey, SharedKey, SignedReceivingKey, VerifiedReceivingKey,
+    KEY_SHARE_CONTEXT, KEY_SHARE_MAGIC, KEY_SHARE_VERSION, KeyShare, OpenerShare,
+    RECEIVING_KEY_ALGORITHM, RECEIVING_KEY_VERSION, ReceivingKey, SharedKey, SignedReceivingKey,
+    VerifiedReceivingKey,
 };
 pub use messaging_key::{
     MLS_KEY_ALGORITHM, MLS_KEY_CERTIFICATE_VERSION, MlsKeyCertificate, SignedMlsKeyCertificate,
     VerifiedMlsKeyCertificate,
+};
+pub use opener::{
+    OPENER_KEY_ALGORITHM, OPENER_KEY_CONTEXT, OPENER_REQUEST_VERSION, OPENER_SECRET_LEN,
+    OPENER_TAG_CONTEXT, OPENERS_VERSION, Opener, OpenerEntry, OpenerKind, OpenerRequest, Openers,
+    SignedOpenerRequest, SignedOpeners, VerifiedOpenerRequest, VerifiedOpeners,
 };
 pub use request::{
     Audience, CanonicalQuery, HttpRequest, REQUEST_CONTEXT, REQUEST_MAGIC, REQUEST_VERSION,

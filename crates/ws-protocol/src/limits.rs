@@ -102,10 +102,23 @@ pub const MAX_PLANNED_ROOT_KEY_CHANGES: usize = 24;
 /// seconds, before the clock skew: 24 hours. Not a parser limit.
 pub const MAX_ROOT_KEY_CHANGE_AGE_SECS: u64 = 86_400;
 
+/// How long after its signed at an opener request counts, in seconds, before
+/// the clock skew: 7 days. Section 21.6 of `docs/protocol/identity.md`.
+pub const MAX_OPENER_REQUEST_AGE_SECS: u64 = 7 * 86_400;
+
 /// How long a device key is new after the hub recorded its certificate, in
 /// seconds: 14 days. Not a parser limit. Section 9.7 of
 /// `docs/protocol/identity.md` says what a new device cannot do.
 pub const NEW_DEVICE_SECS: u64 = 14 * 86_400;
+
+/// Most openers of one account. Section 21 of `docs/protocol/identity.md`.
+pub const MAX_OPENERS: usize = 16;
+
+/// Longest credential id of a passkey in bytes, as WebAuthn allows.
+pub const MAX_CREDENTIAL_ID_LEN: usize = 1023;
+
+/// Longest name of an opener, in bytes of UTF-8.
+pub const MAX_OPENER_NAME_LEN: usize = 64;
 
 /// Longest value of the request signature header, in characters.
 pub const MAX_SIGNATURE_HEADER_LEN: usize = 8192;

@@ -13,10 +13,11 @@ use ws_protocol::{
     backup::SignedBackupIndex,
     identity::{
         AccountDeletion, Audience, BackupKey, DeviceCertificate, DeviceRevocation, DeviceState,
-        HttpRequest, MlsKeyCertificate, REQUEST_CONTEXT, ROOT_KEY_ACCEPTANCE_CONTEXT, ReceivingKey,
-        RequestNonce, RequestSignature, RootKeyChange, RootKeyChangeFields,
-        SIGNATURE_BLOCK_HEADER_LEN, STAFF_REQUEST_CONTEXT, SignOut, SignedAccountDeletion,
-        SignedBackupKey, SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate,
+        HttpRequest, MlsKeyCertificate, Opener, OpenerEntry, OpenerKind, OpenerRequest, Openers,
+        REQUEST_CONTEXT, ROOT_KEY_ACCEPTANCE_CONTEXT, ReceivingKey, RequestNonce, RequestSignature,
+        RootKeyChange, RootKeyChangeFields, SIGNATURE_BLOCK_HEADER_LEN, STAFF_REQUEST_CONTEXT,
+        SignOut, SignedAccountDeletion, SignedBackupKey, SignedDeviceCertificate,
+        SignedDeviceRevocation, SignedMlsKeyCertificate, SignedOpenerRequest, SignedOpeners,
         SignedReceivingKey, SignedRootKeyChange, SignedSignOut, VerifiedRequest, backup_key_pair,
         canonical_request,
     },
@@ -61,7 +62,7 @@ fn verify_sign_out(bytes: &[u8]) -> Result<ws_protocol::identity::VerifiedSignOu
 }
 
 /// The structures signed in envelopes, with the key that signs each.
-const ENVELOPE_TYPES: [(StructureType, &str); 14] = [
+const ENVELOPE_TYPES: [(StructureType, &str); 16] = [
     (StructureType::MediaManifest, "device"),
     (StructureType::UploadGrant, "device"),
     (StructureType::Derivation, "device"),
@@ -76,7 +77,23 @@ const ENVELOPE_TYPES: [(StructureType, &str); 14] = [
     (StructureType::ReceivingKey, "device"),
     (StructureType::BackupKey, "root"),
     (StructureType::BackupIndex, "device"),
+    (StructureType::Openers, "root"),
+    (StructureType::OpenerRequest, "device"),
 ];
+
+fn opener_entry() -> OpenerEntry {
+    let kind = OpenerKind::KeyFile;
+    Opener::from_secret(&[0x73; 32])
+        .entry(
+            &hub_audience(),
+            account(),
+            root().verifying_key(),
+            kind,
+            "Key file",
+            now(),
+        )
+        .unwrap()
+}
 
 fn mls_key() -> ws_crypto::SigningKey {
     ws_crypto::SigningKey::from_random_seed(ws_crypto::SignatureAlgorithm::MlDsa87, &[0x71; 32])
@@ -135,7 +152,18 @@ fn payload(structure: StructureType) -> Vec<u8> {
             // No conversation, no part, no extension.
             [&head[..], &[0; 5]].concat()
         }
-        _ => unreachable!("fourteen structure types"),
+        StructureType::Openers => {
+            Openers::new(hub_audience(), account(), vec![opener_entry()], 1, now())
+                .unwrap()
+                .to_payload_bytes()
+                .unwrap()
+        }
+        StructureType::OpenerRequest => {
+            OpenerRequest::new(hub_audience(), account(), opener_entry(), now())
+                .to_payload_bytes()
+                .unwrap()
+        }
+        _ => unreachable!("sixteen structure types"),
     }
 }
 
@@ -193,7 +221,20 @@ fn verify_as(structure: StructureType, bytes: &[u8], key: &VerifyingKey) -> Resu
         StructureType::BackupIndex => SignedBackupIndex::from_bytes(bytes)?
             .verify(key, &account(), now())
             .map(|_| ()),
-        _ => unreachable!("fourteen structure types"),
+        StructureType::Openers => SignedOpeners::from_bytes(bytes)?
+            .verify(key, &account(), &hub_audience(), None, now())
+            .map(|_| ()),
+        StructureType::OpenerRequest => SignedOpenerRequest::from_bytes(bytes)?
+            .verify(
+                key,
+                &account(),
+                &hub_audience(),
+                KeyStatus::Active,
+                root().verifying_key(),
+                now(),
+            )
+            .map(|_| ()),
+        _ => unreachable!("sixteen structure types"),
     }
 }
 
@@ -293,6 +334,18 @@ fn identity_type_codes_contexts_and_parameter_sets() {
             MlDsa65,
             "whitespace/identity/v1/backup-index",
         ),
+        (
+            StructureType::Openers,
+            27,
+            MlDsa87,
+            "whitespace/identity/v1/openers",
+        ),
+        (
+            StructureType::OpenerRequest,
+            30,
+            MlDsa65,
+            "whitespace/identity/v1/opener-request",
+        ),
     ];
     for (structure, code, algorithm, context) in table {
         assert_eq!(structure.code(), code);
@@ -309,7 +362,7 @@ fn identity_type_codes_contexts_and_parameter_sets() {
     contexts.push(STAFF_REQUEST_CONTEXT.as_bytes());
     contexts.sort_unstable();
     contexts.dedup();
-    assert_eq!(contexts.len(), 18);
+    assert_eq!(contexts.len(), 20);
 }
 
 #[test]

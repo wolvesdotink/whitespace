@@ -126,6 +126,11 @@ pub enum StructureType {
     BackupKey,
     /// The index of a message backup, signed by a device key. Code 26.
     BackupIndex,
+    /// The openers of an account, signed by its root key. Code 27.
+    Openers,
+    /// The request of a device that its opener joins them, signed by its
+    /// device key. Code 30.
+    OpenerRequest,
     /// A connection statement, signed by a node's identity key. Code 6.
     ConnectionStatement,
 }
@@ -158,6 +163,8 @@ impl StructureType {
             Self::ReceivingKey => 23,
             Self::BackupKey => 25,
             Self::BackupIndex => 26,
+            Self::Openers => 27,
+            Self::OpenerRequest => 30,
             Self::ConnectionStatement => 6,
             Self::KeyStanding => 49,
             Self::RootKeyStatement => 50,
@@ -211,6 +218,8 @@ impl StructureType {
             Self::ReceivingKey => SigningContext::new(b"whitespace/identity/v1/receiving-key"),
             Self::BackupKey => SigningContext::new(b"whitespace/identity/v1/backup-key"),
             Self::BackupIndex => SigningContext::new(b"whitespace/identity/v1/backup-index"),
+            Self::Openers => SigningContext::new(b"whitespace/identity/v1/openers"),
+            Self::OpenerRequest => SigningContext::new(b"whitespace/identity/v1/opener-request"),
             Self::ConnectionStatement => {
                 SigningContext::new(b"whitespace/storage/v1/connection-statement")
             }
@@ -230,6 +239,7 @@ impl StructureType {
             | Self::RootKeyReplacement
             | Self::AccountDeletion
             | Self::BackupKey
+            | Self::Openers
             | Self::HubKeyCertificate => SignatureAlgorithm::MlDsa87,
             Self::MediaManifest
             | Self::UploadGrant
@@ -251,6 +261,7 @@ impl StructureType {
             | Self::MlsKeyCertificate
             | Self::ReceivingKey
             | Self::BackupIndex
+            | Self::OpenerRequest
             | Self::ConnectionStatement => SIGNATURE_ALGORITHM,
         }
     }
@@ -282,7 +293,8 @@ pub(crate) trait Codec: Sized {
 /// [`FiguresRecord`], or one of the directory structures
 /// [`HubKeyCertificate`], [`KeyStanding`], [`RootKeyStatement`] and
 /// [`ProviderEntry`], an [`MlsKeyCertificate`], a [`ReceivingKey`], a
-/// [`BackupKey`], a [`BackupIndex`] or a [`ConnectionStatement`]. Other crates cannot implement it.
+/// [`BackupKey`], a [`BackupIndex`], [`Openers`], an [`OpenerRequest`] or a
+/// [`ConnectionStatement`]. Other crates cannot implement it.
 ///
 /// The trait gives no access to the payload codec, so a generic function
 /// cannot read the contents of an envelope it has not verified:
@@ -322,6 +334,8 @@ pub(crate) trait Codec: Sized {
 /// [`ReceivingKey`]: crate::identity::ReceivingKey
 /// [`BackupKey`]: crate::identity::BackupKey
 /// [`BackupIndex`]: crate::backup::BackupIndex
+/// [`Openers`]: crate::identity::Openers
+/// [`OpenerRequest`]: crate::identity::OpenerRequest
 /// [`ConnectionStatement`]: crate::ConnectionStatement
 pub trait Structure: private::Sealed {
     /// The structure type in the envelope header.

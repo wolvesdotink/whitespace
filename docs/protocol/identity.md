@@ -30,6 +30,7 @@ The storage protocol, `docs/protocol/storage.md`, is the companion document. Thi
 18. Open questions
 19. The order of building root key changes
 20. An organisation's account
+21. Openers
 
 ## 1. Conventions
 
@@ -165,7 +166,7 @@ None to the formats. `AccountId` stays 16 bytes. Storage section 12 now refers t
 
 | Key | Parameter set | Held by | Signs |
 |---|---|---|---|
-| root key | ML-DSA-87 | the account holder | device certificates, device revocations, root key changes, root key replacements of an organisation, account deletions, backup keys (messaging section 11.2) |
+| root key | ML-DSA-87 | the account holder | device certificates, device revocations, root key changes, root key replacements of an organisation, account deletions, backup keys (messaging section 11.2), lists of openers (section 21.4) |
 | device key | ML-DSA-65 | one device | sign-outs, API requests, media manifests (storage section 8), posts (posts protocol, section 6) |
 
 Rules:
@@ -385,6 +386,8 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 24 | root key replacement | an organisation's new root key | ML-DSA-87 | `whitespace/identity/v1/root-key-replacement` |
 | 25 | backup key | root key | ML-DSA-87 | `whitespace/identity/v1/backup-key` |
 | 26 | backup index | device key | ML-DSA-65 | `whitespace/identity/v1/backup-index` |
+| 27 | openers | root key | ML-DSA-87 | `whitespace/identity/v1/openers` |
+| 30 | opener request | device key | ML-DSA-65 | `whitespace/identity/v1/opener-request` |
 | 32 | post | device key | ML-DSA-65 | `whitespace/posts/v1/post` |
 | 33 | publication record | hub media key | ML-DSA-65 | `whitespace/posts/v1/publication` |
 | 34 | story | device key | ML-DSA-65 | `whitespace/posts/v1/story` |
@@ -397,9 +400,9 @@ The canonical form starts with its own magic, ASCII `wsrq`. An envelope starts w
 | 80 | terms signature | device key | ML-DSA-65 | `whitespace/collaborations/v1/terms-signature` |
 | none | signed request | device key | ML-DSA-65 | `whitespace/identity/v1/api-request` |
 
-Codes 1 to 6 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 64 and 65 are defined in the comments protocol, `docs/protocol/comments.md`, which reserves codes up to 79 (its section 6.2). Code 80 is defined in the collaborations protocol, `docs/protocol/collaborations.md`, which reserves codes up to 95 (its section 7). Codes 16 to 31 are for identity structures. 19 is the MLS key certificate, defined in `docs/protocol/messaging.md` section 5.2. 20 is the root key change of section 9.6, whose inner signature has the context `whitespace/identity/v1/root-key-acceptance` and no type code. 22 is the export header of section 10.9, the one identity structure a hub key signs. 23 is the receiving key of section 20.3 and 24 the root key replacement of section 20.6. 25 is the backup key, defined in `docs/protocol/messaging.md` section 11.2, and 26 the backup index of its section 11.3. Codes 27 to 31 are not assigned. No other protocol may use a context string that starts with `whitespace/identity/`.
+Codes 1 to 6 are defined in the storage protocol. Codes 32 and 33 are defined in the posts protocol, `docs/protocol/posts.md`, which reserves codes up to 47 (its section 6.2). Codes 48 to 51 are defined in the directory protocol, `docs/protocol/directory.md`, which reserves codes up to 63 (its section 5.2). Codes 64 and 65 are defined in the comments protocol, `docs/protocol/comments.md`, which reserves codes up to 79 (its section 6.2). Code 80 is defined in the collaborations protocol, `docs/protocol/collaborations.md`, which reserves codes up to 95 (its section 7). Codes 16 to 31 are for identity structures. 19 is the MLS key certificate, defined in `docs/protocol/messaging.md` section 5.2. 20 is the root key change of section 9.6, whose inner signature has the context `whitespace/identity/v1/root-key-acceptance` and no type code. 22 is the export header of section 10.9, the one identity structure a hub key signs. 23 is the receiving key of section 20.3 and 24 the root key replacement of section 20.6. 25 is the backup key, defined in `docs/protocol/messaging.md` section 11.2, and 26 the backup index of its section 11.3. 27 is the list of openers of section 21.4 and 30 the opener request of section 21.6. Codes 28 and 29 are kept for the way back by mail of [decision 0016](../decisions/0016-sign-in.md), and 31 is not assigned. No other protocol may use a context string that starts with `whitespace/identity/`.
 
-Every purpose outside MLS uses a nonempty FIPS 204 context string, so a signature for MLS cannot verify for another purpose and the reverse (see `ws_crypto::SigningContext`). A device key signs ten kinds of message: manifests, posts, stories, comments, terms of collaborations, sign-outs, requests, MLS key certificates, receiving keys and backup indexes. The hub media key signs four: derivations (storage section 9), publication records, comment records (comments section 7) and figures records (collaborations section 11). Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
+Every purpose outside MLS uses a nonempty FIPS 204 context string, so a signature for MLS cannot verify for another purpose and the reverse (see `ws_crypto::SigningContext`). A device key signs eleven kinds of message: manifests, posts, stories, comments, terms of collaborations, sign-outs, requests, MLS key certificates, receiving keys, backup indexes and opener requests. The hub media key signs four: derivations (storage section 9), publication records, comment records (comments section 7) and figures records (collaborations section 11). Each has its own context, and each envelope type its own type code, so no signature of one kind verifies as another.
 
 A staff key, which acts for a staff member and not for an account, signs requests in the canonical form of section 10.3 under the context `whitespace/staff/v1/api-request`, see [staff requests](staff.md).
 
@@ -975,6 +978,9 @@ A parser MUST check each limit as soon as it has read the value the limit applie
 | query pairs | 0 to 128 |
 | device keys listed in a root key change or replacement | 1 to 1024 |
 | voice keys of an organisation that no change or replacement has ended | 1024 |
+| openers of an account | 16 (section 21) |
+| credential id of a passkey | 1 to 1023 bytes, as WebAuthn allows |
+| name of an opener | 1 to 64 bytes of UTF-8 |
 | root key changes of an account | 32, one a year for a working life. A change that lists ten devices takes 15 KB, and 32 of the largest ones 1.8 MB, extensions included. Replacements count, and of an organisation's 32 places the last 8 are for them alone (section 20.6) |
 | age of a root key change or replacement when it is recorded | 86400 seconds, plus the skew |
 | a device key is new | 1209600 seconds (14 days) |
@@ -995,7 +1001,7 @@ A new signature parameter set for device or root keys gets a new payload version
 
 ## 16. Error codes
 
-This document uses the codes of storage section 18 and adds five. An implementation MUST agree with the vectors on whether each case is accepted, and SHOULD report the same code, which it does if it performs the checks in the order this document gives.
+This document uses the codes of storage section 18 and adds six. An implementation MUST agree with the vectors on whether each case is accepted, and SHOULD report the same code, which it does if it performs the checks in the order this document gives.
 
 | Code | Meaning |
 |---|---|
@@ -1010,8 +1016,9 @@ This document uses the codes of storage section 18 and adds five. An implementat
 | `not_yet_valid` | a time lies more than the allowed skew in the future |
 | `expired` | a request's or account deletion's time lies more than the allowed skew in the past; a root key change reached the hub more than a day and the skew after it was signed |
 | `wrong_account` | a structure or request names another account than expected; also a device revocation for a key that is not a device key of the signing account |
-| `wrong_audience` | an account deletion, a root key change or a root key replacement names another hub than the one that verifies it |
-| `broken_chain` | a root key change does not follow the account's recorded changes; a backup key is older than the one held |
+| `wrong_audience` | an account deletion, a root key change, a root key replacement, a list of openers or an opener request names another hub than the one that verifies it |
+| `broken_chain` | a root key change does not follow the account's recorded changes; a backup key or a list of openers is older than the one held |
+| `opener_mismatch` | a list has no entry of this opener, or the opener did not make the entry's tag, or an opener request names another root key than the current one (section 21) |
 | `device_too_new` | the device that asks is new, and what it asks for needs one that is not |
 | `device_paused` | a waiting revocation pauses the device key that signed the request |
 | `missing_signature` | a request without a `Whitespace-Signature` header |
@@ -1038,6 +1045,8 @@ The file `crates/ws-protocol/tests/vectors/identity-export-v1.json` holds a stor
 The file `crates/ws-protocol/tests/vectors/identity-phrase-v1.json` holds the vectors of the recovery phrase (section 6.1): seeds in hex with their phrases, other spellings that read as the last of these, and texts that are refused with the fault and the position of a wrong word. The entries named after BIP-39 are published vectors of that scheme. A test of `crates/ws-ffi` checks the file.
 
 The file `crates/ws-protocol/tests/vectors/identity-key-sharing-v1.json` holds the vectors of section 20: `keys` and `recipients` by name with their seeds; `receiving_keys`, each with `envelope`, `key`, `account`, `status` (`active` or `revoked`, the directory's word on the device key) and `now`; and `shares`, each with `share`, `organisation`, `expected_key` and `recipient`. `expected` is the error code or the contents, for a share the kind of the key and its seed. Sealing is randomized, so the reference tests keep the stored shares while they still open.
+
+The file `crates/ws-protocol/tests/vectors/identity-openers-v1.json` holds the vectors of section 21. `openers` gives each opener's secret with the key pair, the tag key and the tag that come from it. `lists` and `requests` are envelopes with the keys, the account and the hub that the verifier expects, for a list also the one it `held`. `sign_ins` are answers of a hub to a device that signs in, by an honest hub and by one that lies, each with the `share`, the `openers`, the `statement` and the `changes`. The case with a `note` is an attack that passes (section 21.7). `shares` holds the sealed copies of these cases again, by name: sealing is randomized, so the reference tests keep them while each case gives its outcome.
 
 The command that regenerates `identity-v1.json` is in its `regenerate` member:
 
@@ -1223,3 +1232,145 @@ An organisation can stop being verified by a website and come back to it, for ex
 **After a theft.** A thief with an unlocked device of an owner can make a planned change A from the root key to their own. The way back is a replacement B: its old root key is the thief's, its previous change is A, and it lists the voice keys that the thief added as ended, except the current one, which the owner's app replaces next. For every app that took B, no change or certificate counts any more that the thief's root key or the one before it signs afterwards. An honest hub records nothing from them. A revocation that one of them could make before B still verifies for the voice keys that B ends, with whatever time R the hub names, so against a dishonest hub B does not settle how much of what those keys signed still counts. A second change that the thief signs after A names the same previous change as B, and the hub records one of the two. A change that names B as the one before it needs the signature of B's new root key.
 
 Decision: a type of its own, with the fields of a change. Rejected alternatives: a root key change with an empty acceptance or a flag, which every reader of type 20 would have to refuse by a rule instead of by its type; the signature of the current voice key beside it, because that key can be lost too and former editors have it.
+
+## 21. Openers
+
+[Decision 0016](../decisions/0016-sign-in.md) replaces the recovery phrase of section 6.1 with passkeys and key files. This section defines what a hub stores for them and what a device checks. Nothing uses it yet, and sections 6.1 to 6.5 hold until the app drops the phrase.
+
+The **root secret** is the 32-byte FIPS 204 seed of a person's root key. The hub keeps it sealed, once for each **opener** of the account, and can open none of the copies. An organisation has no openers: its root key is passed on by section 20.
+
+### 21.1 What an opener is
+
+An opener gives the same 32 secret bytes whenever its holder uses it:
+
+- A passkey: the output of the WebAuthn extension PRF for the input `whitespace/identity/v1/opener`, in ASCII.
+- A key file: 32 bytes from a secure random source.
+
+From this secret a device derives two things, each with BLAKE3 `derive_key`:
+
+| What | Context | Over |
+|---|---|---|
+| the 64-byte seed of an ML-KEM-1024 key pair | `whitespace/identity/v1/opener-key` | the secret and the byte 1, then the secret and the byte 2, 32 bytes each |
+| the 32-byte tag key | `whitespace/identity/v1/opener-tag` | the secret |
+
+The hub gets the public key and never the tag key. A device MUST NOT store the secret, the key pair or the tag key, and MUST wipe them after the act they were for.
+
+### 21.2 Entry and tag
+
+| Field | Type | Rule |
+|---|---|---|
+| kind | `u8` | 1 passkey, 2 key file |
+| public key | `bytes[1569]` | an ML-KEM-1024 encapsulation key in the `ws-crypto` encoding, tag byte `0x21` |
+| credential id length | `u16` | 1 to 1023 for a passkey, 0 for a key file |
+| credential id | bytes | the WebAuthn credential id |
+| made on | `u32` | days since 1 January 1970, UTC, by the device's clock |
+| name length | `u8` | 1 to 64 |
+| name | bytes | UTF-8 without LF and without the code points that posts section 9.1.1 refuses |
+| tag | `bytes[32]` | see below |
+| tagged root key | `bytes[32]` | key id of the root key in the tag |
+
+The **tag** is BLAKE3 in keyed mode under the tag key, over 80 bytes: the key id of the hub root key, the account id, and the key id of the account's root key at the time the opener is added. Whoever has the opener can check it, and nobody else.
+
+An entry never changes. After a root key change the openers that stay keep their entries byte for byte, with the tag over the earlier root key. Rejected alternative: a new tag whenever the opener is at hand. A hub that kept the old entry could go on using it, and devices would sign lists that nobody asked them to change.
+
+The name and the day are for people to read. Whoever made the entry chose both.
+
+Parsing: another tag byte of the public key gives `unsupported_algorithm`; a credential id or a name above its limit `over_limit`; an invalid public key, another kind, a length that does not fit the kind, an empty name and a refused one `malformed`.
+
+### 21.3 The sealed copy
+
+A copy of the root secret is a key share of section 20.4 with these differences:
+
+- The kind is 3.
+- The account of the person stands in place of the organisation.
+- The recipient is the hash of the opener's public key.
+
+A reader of an organisation's shares MUST refuse kind 3, and a reader of openers' shares every other kind: `unsupported_algorithm`.
+
+A device that knows the account's root key opens a copy as section 20.4 says, with that root key as the expected one. A device that signs in knows none and MUST do all of section 21.5.
+
+A device seals a copy only to the public key of an opener it holds in this moment, or of an entry in the list that the person was shown (section 21.6).
+
+### 21.4 The list of openers
+
+Structure type 27, signed by the root key.
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| audience | `bytes[32]` | the key id of the hub root key |
+| account | `bytes[16]` | the account id |
+| number | `u32` | 1 for the first list of a root key, one more for each later one |
+| signed at | `u64` | seconds since the Unix epoch, device clock |
+| count | `u8` | 0 to 16 |
+| entries | entries of section 21.2 | sorted by the BLAKE3 hash of the public key, strictly ascending |
+| extensions | extension list | storage section 6.6 |
+
+Parsing: version other than 1 gives `unknown_version`, number 0 and entries out of order or twice `malformed`, a count above 16 `over_limit`.
+
+Verifying, with the root key the verifier expects: storage section 6.2 as structure type 27, then parsing, then `wrong_audience`, `wrong_account`, `not_yet_valid`, and last `broken_chain` if the verifier holds a list of the same root key with a higher number, or one with the same number and other contents. The number counts for one root key, so whoever used up the numbers of a root key has used them up for that one alone.
+
+The number keeps a device from going back behind a list it has seen. It shows no device that a list is the newest.
+
+### 21.5 Signing in with an opener
+
+The device asks the hub with the hash of the opener's public key. It gets the sealed copy, the list, the account's root key statement and the root key changes, oldest first. It knows the hub root key and nothing of the account. In this order:
+
+1. It parses the copy and opens it with the opener's key pair. `bad_signature` if it is sealed to another opener or was changed, `wrong_signer` if the secret does not give the key that the copy names. The account of the copy is the account from here on.
+2. It verifies the list with the root key of the copy, and finds the entry of its own public key. There is none: `opener_mismatch`.
+3. It computes the tag over the root key that the entry names and compares in constant time. Another tag: `opener_mismatch`.
+4. It verifies the statement (directory section 11.4). Another account in it gives `wrong_account`, and another root key than that of the copy `root_key_changed`. Then it verifies the changes by steps 3 to 5 of directory section 8.6. The root key in the tag stands where the pinned one stands in step 6 there: it is a root key of the chain, at any place, or the answer is `root_key_changed`. Every step after it is a root key change (type 20), or the answer is `root_key_replaced`.
+
+Then the device pins the root key by the same statement and changes (directory section 8.6). If it knows a later root key of the account, that fails, and so does the sign-in. At last it certifies its device key with the root key and enrols by section 10.8.
+
+An error at any step ends the sign-in. Until then the device MUST NOT send anything but the hash, and MUST NOT offer to go on.
+
+Why each step is there. The hub knows the public key, so it can seal a root secret of its own to it, sign a list with it and state that this is the account's root key: steps 1, 2 and the statement show nothing alone. It cannot make a tag, so step 3 leaves it only the root key that was the account's when the opener was added. Step 4 leads from there to the root key of the copy over the signatures of each holder before.
+
+### 21.6 Who may change the list
+
+A device signs a list only because the person changes something in it. It MUST read and verify the list first, take none below the highest number it has seen of this root key, and show the person every entry of it. Adding and removing an opener takes the root secret, and so an opener at hand.
+
+The hub MUST take a list only with the next number: 1 for the first list of a root key, then one more than the last. Otherwise one list with the highest number of all ends every change of the openers until the root key is replaced.
+
+A new device (section 9.7) may add openers and nothing else. The hub MUST refuse a list from it, `device_too_new`, unless
+
+- every entry of the list before is still there byte for byte,
+- at least one entry is new,
+- and it has at most 12 entries. So four places always stay for a device that is not new.
+
+The hub MUST take shares from a new device only for the entries that are new. Without these rules a stolen passkey locks the owner out on the first day: by a removal, a false tag, a share that does not open, or a full list. Rejected alternative: a limit for each device. A thief passes it with more devices.
+
+**What a thief with a stolen passkey can still do on the first day:** hold the root secret and read the backups with it, enrol devices, pause older ones, and add openers up to that limit under names and days of their choice. So the hub MUST keep the day on which it took each entry and the device that sent it, and the app shows these beside the name and the day that the maker chose.
+
+A name can consist of spaces or of characters that nobody sees. Parsing takes it, because which characters those are changes with each version of Unicode. The app refuses such a name when it makes an entry, and shows "without a name" when it reads one.
+
+**A device without an opener at hand** makes one and asks the others. Structure type 30, signed by its device key:
+
+| Field | Type | Rule |
+|---|---|---|
+| version | `u8` | 1 |
+| audience | `bytes[32]` | the key id of the hub root key |
+| account | `bytes[16]` | the account id |
+| signed at | `u64` | seconds since the Unix epoch, device clock |
+| entry | entry of section 21.2 | as it is to stand in the list |
+| extensions | extension list | storage section 6.6 |
+
+Verifying, with a device key that the directory shows for the account: storage section 6.2 as structure type 30, then parsing, then `wrong_audience`, `wrong_account`, `not_yet_valid`, `expired` once 7 days and 300 seconds have passed since signed at, `wrong_signer` if the device key is revoked, and last `opener_mismatch` if the entry names another root key than the account's current one.
+
+The request adds nothing. A device of the account shows it to the person, and after their consent seals the root secret to the entry's public key and signs a list with the entry in it. It cannot check the tag: a device that asks with a false one shuts out its own opener and no other.
+
+A request ends after 7 days, for the hub and for the devices, because whoever agrees should have asked just now. Without an end the hub could show an old one again, whose opener the person has given away since.
+
+### 21.7 What a dishonest hub can still do
+
+- Refuse, or say that no account belongs to the hash.
+- Hide a root key change: hand out the copy and the list from before it, with a fresh statement for the old root key. The device then acts with a replaced root key. Everybody who knows of the change refuses what it signs, and the hub learns no secret.
+- Hand out an old list of the current root key, with an opener that was removed since or without one that was added. With such a hub, an opener that was removed still opens the account. Only a new root key shuts it out.
+- **Make a false change together with somebody who holds an earlier root secret of the account,** such as the thief of an opener. If the tag of an opener names that root key or an earlier one, the change leads from there to a root key of the hub's own, and every step of section 21.5 passes. A new root key does not end this. It ends once every opener whose tag names that root key or an earlier one is replaced by one with a fresh secret, whose tag names the new root key, and the old ones are gone from the person's devices. The same key file added again does not help: its secret is the same, and the hub can go on using the old entry. For a device that pinned an earlier root key the same holds (directory section 8.6). The vector `a-false-change-by-the-hub-and-the-holder-of-an-old-root-secret` passes and says so.
+- Keep copies that it should have deleted, of openers that were removed and of earlier root secrets. It can open none. But whoever gets such an opener later, a passkey from an old computer for example, gets with the hub's help the root secret of that time. With it they read the backups of that time, and together with the hub they can make the false change above.
+- Break the rules of section 21.6, which it alone enforces. A device still shows every entry before it signs.
+- Give out the state from before an account was deleted.
+- Choose the account, if a person put one key file into two accounts at the same hub. Both are theirs.
+
+What a hub sees: how many openers an account has, their kinds, names, days and credential ids, and when each is used to sign in.
