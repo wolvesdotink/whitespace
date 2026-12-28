@@ -281,6 +281,8 @@ fn manifest_records(state: &AppState) -> Result<&dyn ManifestRecords, Failure> {
                            `draft_not_approved`: the other side of the collaboration did \
                            not approve `draft`, the story shows something else, or the story \
                            is a draft itself. \
+                           `project_opens_later`: the story is a part with a price, and its \
+                           project is public only from the time in `until` on. \
                            `media_not_scanned`: the hub \
                            holds no pixel size for the image or the poster, or has not finished \
                            with the video.",

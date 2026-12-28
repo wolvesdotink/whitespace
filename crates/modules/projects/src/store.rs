@@ -8,16 +8,18 @@
 //!    every change of a project's words or members and an invite go through,
 //!    and in both erasures, in ascending id order there. `FOR SHARE` in
 //!    [`crate::invitations::accept`] and for the callers of
-//!    [`crate::PlaceRecords`].
+//!    [`crate::PlaceRecords`]. `FOR NO KEY UPDATE` for a publication that can
+//!    take the project public (`ws_core::lock_projects_to_publish`).
 //! 3. Invitation rows: `FOR UPDATE` in an accept, through the unique
 //!    constraint in an invite, through the delete in a removal and in
 //!    archiving.
 
-use sqlx::{PgConnection, Postgres, Transaction};
+use sqlx::{Connection as _, PgConnection, Postgres, Transaction};
 use time::OffsetDateTime;
 use ws_core::{
     AppState, Event, LookupError, LookupFuture, Page, Position, ProjectAnnounced, ProjectDeleted,
-    ProjectFounder, ProjectFounding, ProjectPlaceOffered, begin_write, hex, public_organisations,
+    ProjectFounder, ProjectFounding, ProjectPartExpected, ProjectPlaceOffered, begin_write, hex,
+    public_organisations,
 };
 use ws_protocol::AccountId;
 
@@ -161,6 +163,41 @@ pub(crate) async fn announce(
     let published = ws_core::publish_all(tx, &events).await;
     published.map_err(unpublished)?;
     Ok(())
+}
+
+async fn announce_to_all(
+    tx: &mut Transaction<'_, Postgres>,
+    project: &[u8; 16],
+) -> Result<(), Failure> {
+    let members: Vec<[u8; 16]> =
+        sqlx::query_scalar("SELECT member FROM projects.members WHERE project = $1")
+            .bind(&project[..])
+            .fetch_all(&mut **tx)
+            .await?;
+    announce(tx, project, &members).await
+}
+
+/// Those of `projects` that go public with the first paid part of their
+/// collaboration, and of which only the members read the page until then. None
+/// that a moderator removed, and none whose first paid part is live.
+pub(crate) async fn public_with_part(
+    state: &AppState,
+    conn: &mut PgConnection,
+    projects: &[[u8; 16]],
+) -> Result<Vec<[u8; 16]>, Failure> {
+    let Some(drafts) = state.collaboration_drafts() else {
+        return Ok(Vec::new());
+    };
+    let ids: Vec<&[u8]> = projects.iter().map(|id| &id[..]).collect();
+    let private: Vec<[u8; 16]> = sqlx::query_scalar(
+        "SELECT id FROM projects.projects
+         WHERE id = ANY($1) AND coalesce(public_at > now(), TRUE)
+           AND archived_at IS NULL AND removed_by = '{}' AND NOT is_final",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(drafts.public_with_part(conn, &private).await?)
 }
 
 /// The one 404 of the routes that name a project.
@@ -379,12 +416,7 @@ pub(crate) async fn publish(acting: &Acting<'_>, project: &[u8; 16]) -> Result<P
     .execute(&mut *tx)
     .await?;
     if announced.rows_affected() > 0 {
-        let members: Vec<[u8; 16]> =
-            sqlx::query_scalar("SELECT member FROM projects.members WHERE project = $1")
-                .bind(&project[..])
-                .fetch_all(&mut *tx)
-                .await?;
-        announce(&mut tx, project, &members).await?;
+        announce_to_all(&mut tx, project).await?;
     }
     let found = read(&mut tx, caller, project).await?;
     tx.commit().await?;
@@ -392,14 +424,15 @@ pub(crate) async fn publish(acting: &Acting<'_>, project: &[u8; 16]) -> Result<P
 }
 
 /// The owner calls off that the project goes public. A repeat changes
-/// nothing. A project that is public already stays so. A device that is new
+/// nothing. A project that is public already stays so, and so does the day once
+/// a paid part went live. A device that is new
 /// may: the owner who lost a phone must stop what it announced, and who calls
 /// off without right costs a new announcement.
 pub(crate) async fn call_off(acting: &Acting<'_>, project: &[u8; 16]) -> Result<Project, Failure> {
     let (mut tx, ref caller, _) = begin_as_owner(acting, project).await?;
     sqlx::query(
         "UPDATE projects.projects SET public_at = NULL
-         WHERE id = $1 AND public_at > clock_timestamp()",
+         WHERE id = $1 AND public_at > clock_timestamp() AND NOT is_final",
     )
     .bind(&project[..])
     .execute(&mut *tx)
@@ -410,7 +443,7 @@ pub(crate) async fn call_off(acting: &Acting<'_>, project: &[u8; 16]) -> Result<
     if found.public_at.is_some() {
         return Err(Failure::refuse(
             Code::ProjectPublic,
-            "The project is public, and stays so.",
+            "The project is public, or a paid part of it is and the project follows. It stays so.",
         ));
     }
     tx.commit().await?;
@@ -432,11 +465,12 @@ pub(crate) async fn archive(acting: &Acting<'_>, project: &[u8; 16]) -> Result<(
 
 /// Marks a project the caller holds `FOR UPDATE` as archived, and removes
 /// its open invitations, which nobody can accept any more. One that is not
-/// public by now stays private.
+/// public by now stays private, unless a paid part of it went live.
 async fn write_archived(conn: &mut PgConnection, project: &[u8]) -> Result<(), Failure> {
     sqlx::query(
         "UPDATE projects.projects SET archived_at = now(),
-             public_at = CASE WHEN public_at <= clock_timestamp() THEN public_at END
+             public_at = CASE WHEN is_final OR public_at <= clock_timestamp()
+                              THEN public_at END
          WHERE id = $1 AND archived_at IS NULL",
     )
     .bind(project)
@@ -461,6 +495,10 @@ pub(crate) struct Project {
     pub(crate) is_private: bool,
     /// Since when it is public, or when it goes public.
     pub(crate) public_at: Option<OffsetDateTime>,
+    /// Whether nobody calls that off any more, because a paid part went live.
+    pub(crate) is_final: bool,
+    /// The day before which no paid part takes it public, if that lies ahead.
+    pub(crate) part_from: Option<OffsetDateTime>,
     /// The moderation cases that removed its page.
     pub(crate) removed_by: Vec<Vec<u8>>,
     pub(crate) archived_at: Option<OffsetDateTime>,
@@ -550,6 +588,8 @@ pub(crate) async fn create(
         created_at,
         is_private: true,
         public_at: None,
+        is_final: false,
+        part_from: None,
         removed_by: Vec::new(),
         archived_at: None,
         role: Some(ROLE_OWNER),
@@ -613,6 +653,93 @@ impl ProjectFounding for PlaceRecords {
             Ok(project)
         })
     }
+
+    fn lock_to_go_public<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, Option<i64>> {
+        Box::pin(async move {
+            let day: Option<Option<i64>> = sqlx::query_scalar(
+                "SELECT CASE WHEN part_from > now()
+                             THEN ceil(extract(epoch FROM least(public_at, part_from)))::bigint END
+                 FROM projects.projects
+                 WHERE id = $1 AND archived_at IS NULL AND coalesce(public_at > now(), TRUE)
+                 FOR NO KEY UPDATE",
+            )
+            .bind(&project[..])
+            .fetch_optional(conn)
+            .await?;
+            Ok(day.flatten())
+        })
+    }
+
+    fn price_changed<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+        sides: Option<&'a [AccountId; 2]>,
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            // A part of the caller's transaction, as an event needs one.
+            let mut tx = conn.begin().await?;
+            let waiting: Vec<[u8; 16]> = sqlx::query_scalar(
+                "SELECT member FROM projects.members WHERE project = $1 AND member <> ALL($2)",
+            )
+            .bind(&project[..])
+            .bind(sides.map(|sides| sides.iter().map(id).collect::<Vec<_>>()))
+            .fetch_all(&mut *tx)
+            .await?;
+            // A whole second, so that every answer names the same time.
+            let changed = sqlx::query(
+                "UPDATE projects.projects
+                 SET part_from = CASE WHEN $2 THEN
+                         date_trunc('second', now() + make_interval(days => $3, secs => 1)) END
+                 WHERE id = $1 AND NOT is_final AND archived_at IS NULL
+                     AND coalesce(public_at > now(), TRUE)",
+            )
+            .bind(&project[..])
+            .bind(!waiting.is_empty())
+            .bind(NOTICE_DAYS)
+            .execute(&mut *tx)
+            .await?;
+            if changed.rows_affected() > 0 {
+                let event = |member: &[u8; 16]| ProjectPartExpected {
+                    project: hex(project),
+                    account: hex(member),
+                };
+                let events: Vec<_> = waiting.iter().map(event).collect();
+                let told = ws_core::publish_all(&mut tx, &events).await;
+                told.map_err(|_| LookupError::Internal("the members could not be told"))?;
+            }
+            Ok(tx.commit().await?)
+        })
+    }
+
+    fn go_public<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        project: &'a [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        Box::pin(async move {
+            // A part of the caller's transaction, as an event needs one.
+            let mut tx = conn.begin().await?;
+            let went = sqlx::query(
+                "UPDATE projects.projects
+                 SET public_at = least(public_at, greatest(part_from, now())), is_final = TRUE
+                 WHERE id = $1 AND NOT is_final AND archived_at IS NULL
+                     AND coalesce(public_at > now(), TRUE)",
+            )
+            .bind(&project[..])
+            .execute(&mut *tx)
+            .await?;
+            if went.rows_affected() > 0 {
+                let told = announce_to_all(&mut tx, project).await;
+                told.map_err(|_| LookupError::Internal("the members could not be told"))?;
+            }
+            Ok(tx.commit().await?)
+        })
+    }
 }
 
 /// The columns of a [`Project`] after its id, in its order.
@@ -621,6 +748,8 @@ type Row = (
     String,
     Vec<String>,
     OffsetDateTime,
+    bool,
+    Option<OffsetDateTime>,
     bool,
     Option<OffsetDateTime>,
     Vec<Vec<u8>>,
@@ -640,7 +769,10 @@ pub(crate) async fn read(
     let row: Option<Row> = sqlx::query_as(
         "SELECT p.name, p.description, p.links, p.created_at,
                 coalesce(p.public_at > now(), TRUE) OR p.removed_by <> '{}',
-                p.public_at, p.removed_by, p.archived_at, m.role, o.member, o.member_kind
+                p.public_at, p.is_final,
+                CASE WHEN p.part_from > now() AND coalesce(p.public_at > now(), TRUE)
+                     THEN least(p.public_at, p.part_from) END,
+                p.removed_by, p.archived_at, m.role, o.member, o.member_kind
          FROM projects.projects p
          LEFT JOIN projects.members m
              ON m.project = p.id AND m.member = $2
@@ -654,8 +786,8 @@ pub(crate) async fn read(
     .fetch_optional(conn)
     .await?;
     Ok(row.map(|row| {
-        let (name, description, links, created_at, is_private, public_at, ..) = row;
-        let (.., removed_by, archived_at, role, owner, owner_kind) = row;
+        let (name, description, links, created_at, is_private, public_at, is_final, ..) = row;
+        let (.., part_from, removed_by, archived_at, role, owner, owner_kind) = row;
         Project {
             id: *project,
             name,
@@ -664,6 +796,8 @@ pub(crate) async fn read(
             created_at,
             is_private,
             public_at,
+            is_final,
+            part_from,
             removed_by,
             archived_at,
             role,

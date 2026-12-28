@@ -223,8 +223,9 @@ export interface components {
             type: string;
             /**
              * Format: int64
-             * @description When the suspension ends, in seconds since the Unix epoch. An
-             *     extension member, set with the code `account_suspended`.
+             * @description Until when the refusal holds, in seconds since the Unix epoch. An
+             *     extension member, set with the codes `account_suspended`,
+             *     `reports_set_aside` and `project_opens_later`.
              * @example 1767225600
              */
             until?: number | null;

@@ -43,12 +43,14 @@
 //! reads in its statements or its reports; the handler of
 //! `moderation.complaint_decided` ([`ws_core::ComplaintDecided`]) writes it.
 //!
-//! Six kinds say what another account did: [`About::PostCommented`], once
+//! Seven kinds say what another account did: [`About::PostCommented`], once
 //! per post however many comments it gets, [`About::Followed`],
 //! [`About::OrganisationInvited`], [`About::ProjectInvited`],
-//! [`About::ProjectOwned`] and [`About::ProjectAnnounced`], from [`ws_core::CommentPublished`],
+//! [`About::ProjectOwned`], [`About::ProjectAnnounced`] and
+//! [`About::ProjectPartExpected`], from [`ws_core::CommentPublished`],
 //! [`ws_core::Followed`], [`ws_core::AccountInvited`],
-//! [`ws_core::ProjectPlaceOffered`] and [`ws_core::ProjectAnnounced`].
+//! [`ws_core::ProjectPlaceOffered`], [`ws_core::ProjectAnnounced`] and
+//! [`ws_core::ProjectPartExpected`].
 //! [`About::SupportReceived`] says that somebody gave the account money, from
 //! [`ws_core::SupportReceived`]. [`About::SupportGivenBack`] and
 //! [`About::SupportTakenBack`] say that money went back, from
@@ -129,9 +131,9 @@ use ws_core::{
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Followed, FormerOwnerLogin,
     KeyShared, MarkedAsAd, MessagesWarned, Migration, Module, MonthlySupportChanged,
     OrganisationRemoved, PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved,
-    PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
-    ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription,
-    SupportReceived, SupportWentBack, SuspensionEnded, Task, WebsiteUnproven,
+    PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectPartExpected, ProjectPlaceOffered,
+    ProjectRemoved, ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved,
+    Subscription, SupportReceived, SupportWentBack, SuspensionEnded, Task, WebsiteUnproven,
 };
 
 pub use messages::{MessageChoice, MessageTargets};
@@ -339,6 +341,11 @@ impl Module for Notifications {
                 "area_removed",
                 include_str!("../migrations/0039_area_removed.sql"),
             ),
+            Migration::new(
+                40,
+                "a paid part expected",
+                include_str!("../migrations/0040_part_expected.sql"),
+            ),
         ]
     }
 
@@ -371,6 +378,7 @@ impl Module for Notifications {
             events::notify::<AccountInvited>("notify_organisation_invited"),
             events::notify::<ProjectPlaceOffered>("notify_project_place"),
             events::notify::<ProjectAnnounced>("notify_project_announced"),
+            events::notify::<ProjectPartExpected>("notify_project_part_expected"),
             events::notify::<SupportReceived>("notify_support_received"),
             events::notify::<SupportWentBack>("notify_support_went_back"),
             events::notify::<MonthlySupportChanged>("notify_monthly_support"),

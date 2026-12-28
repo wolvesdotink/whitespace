@@ -881,7 +881,7 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
 ///    unless it is an organisation the caller may publish for, then the rate
 ///    limit its members share, and for a new post `page_not_public`. Then for a
 ///    new post the pages it is to show on, as in `PUT /posts/{post_id}/pages`,
-///    and `draft_not_approved`.
+///    `draft_not_approved` and `project_opens_later`.
 /// 5. Steps 4 to 11 of section 11 with the hub's own receipt times for
 ///    the post and its manifest, its record of each signing key's
 ///    standing and the hub clock: `wrong_signer`, `wrong_structure_type`,
@@ -964,6 +964,8 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
                            `draft_not_approved`: the post is a draft that the other side of a \
                            collaboration did not approve, or a newer draft or newer terms \
                            took its place. \
+                           `project_opens_later`: the post is a part with a price, and its \
+                           project is public only from the time in `until` on. \
                            `too_many_highlights`: the caller has 50 highlights. One that a \
                            moderator removed counts until they delete it. \
                            `manifest_mismatch`: the hub holds no manifest of the id the post \
@@ -2046,7 +2048,11 @@ async fn list_own_posts(
         (
             status = 409,
             description = "`page_not_public`: the website of the organisation is not verified, a \
-                           moderator removed its page, or none of its owners has an open account.",
+                           moderator removed its page, or none of its owners has an open account. \
+                           Or the post is a part with a price, the side that paid can still \
+                           object, and not everybody reads this project. \
+                           `project_opens_later`: the same for the project of the \
+                           collaboration, which is public only from the time in `until` on.",
             body = Problem,
             content_type = "application/problem+json",
         ),

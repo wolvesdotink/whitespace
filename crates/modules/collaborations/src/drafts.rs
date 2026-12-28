@@ -544,6 +544,27 @@ async fn manifest_of(
 pub struct DraftRecords;
 
 impl CollaborationDrafts for DraftRecords {
+    fn draft_project<'a>(
+        &'a self,
+        state: &'a AppState,
+        conn: &'a mut PgConnection,
+        content: &'a ContentId,
+        author: &'a AccountId,
+    ) -> LookupFuture<'a, Option<[u8; 16]>> {
+        Box::pin(async move {
+            let paid = prices::project_of_paid(state, conn, content, author);
+            paid.await.map_err(lookup)
+        })
+    }
+
+    fn public_with_part<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        projects: &'a [[u8; 16]],
+    ) -> LookupFuture<'a, Vec<[u8; 16]>> {
+        Box::pin(async move { prices::agreed(conn, projects).await.map_err(lookup) })
+    }
+
     fn lock_draft<'a>(
         &'a self,
         conn: &'a mut PgConnection,

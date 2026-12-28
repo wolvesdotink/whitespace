@@ -19,7 +19,8 @@ use sqlx::{PgConnection, PgPool};
 use ws_collaborations::{DraftRecords, SignedParts};
 use ws_core::{
     AgreedParts, BasisPoints, CollaborationDrafts, CommissionRate, DraftStanding, LookupFuture,
-    PaidPart, PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay, PartsMoney, parse_hex,
+    PaidPart, PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay, PartsMoney, ProjectsOpen,
+    parse_hex,
 };
 use ws_protocol::post::TextBlock;
 use ws_protocol::story::{Story, StoryContent};
@@ -110,7 +111,10 @@ impl Work {
         let (rate, money) = (Arc::new(AtomicU16::new(500)), Money::default());
         let open = PaidWorkOpen(Arc::new(Rate(rate.clone())));
         let moves = PartsMoney(Arc::new(money.clone()));
-        let add = |state: ws_core::AppState| state.with_extension(open).with_extension(moves);
+        let add = |state: ws_core::AppState| {
+            let state = state.with_extension(open).with_extension(ProjectsOpen);
+            state.with_extension(moves)
+        };
         let mut table = Table::start_with(pool, add).await;
         Self {
             organisation: table.ask_organisation().await,
@@ -172,8 +176,9 @@ fn priced(number: u32, parts: &[(&str, Option<u32>)]) -> Value {
 }
 
 #[sqlx::test(migrations = false)]
-async fn a_hub_that_is_not_open_for_paid_work_takes_no_price(pool: PgPool) {
-    let mut table = Table::start(pool).await;
+async fn a_hub_whose_projects_do_not_go_public_takes_no_price(pool: PgPool) {
+    let open = PaidWorkOpen(Arc::new(Rate(Arc::new(AtomicU16::new(500)))));
+    let mut table = Table::start_with(pool, |state| state.with_extension(open)).await;
     table.ask_organisation().await;
     let refused = table.write(1, priced(1, &[("A", Some(5000))])).await;
     refused.assert_refused(StatusCode::FORBIDDEN, "paid_work_closed");
@@ -326,6 +331,43 @@ async fn a_part_is_paid_by_the_terms_that_hold_and_near_its_day(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+async fn a_part_can_take_the_project_public_once_a_price_is_signed(pool: PgPool) {
+    let work = Work::start(pool).await;
+    let can = async || {
+        let mut conn = work.table.site.pool.acquire().await.unwrap();
+        let found = DraftRecords.public_with_part(&mut conn, &[PROJECT]).await;
+        found.unwrap() == [PROJECT]
+    };
+    work.agree(priced(1, &[("A", None)])).await;
+    assert!(!can().await);
+    let written = work.table.write(1, priced(2, &[("A", Some(5000))])).await;
+    written.assert_status(StatusCode::CREATED);
+    assert!(!can().await);
+    work.sign(2).await;
+    assert!(can().await);
+    let remove = "UPDATE collaborations.requests SET removed_by = '{\\x00}'";
+    work.table.site.run(&[remove]).await;
+    assert!(can().await, "a reversal gives the part back");
+}
+
+#[sqlx::test(migrations = false)]
+async fn the_project_hears_of_the_first_price_and_of_the_last(pool: PgPool) {
+    let work = Work::start(pool).await;
+    work.agree(priced(1, &[("A", None)])).await;
+    let written = work.table.write(1, priced(2, &[("A", Some(5000))])).await;
+    written.assert_status(StatusCode::CREATED);
+    let told = || work.table.projects.prices.lock().unwrap().clone();
+    assert_eq!(told(), []);
+    work.sign(2).await;
+    let sides = Some([account(1), account(ORGANISATION)]);
+    assert_eq!(told(), [sides]);
+    work.agree(priced(3, &[("A", Some(6000))])).await;
+    assert_eq!(told(), [sides]);
+    work.agree(priced(4, &[("A", None)])).await;
+    assert_eq!(told(), [sides, None]);
+}
+
+#[sqlx::test(migrations = false)]
 async fn what_is_paid_or_has_a_draft_keeps_its_price_or_goes(pool: PgPool) {
     let work = Work::start(pool).await;
     let (a, b, c) = (("A", Some(5000)), ("B", Some(5000)), ("C", None));
@@ -424,6 +466,19 @@ async fn a_part_with_a_price_takes_a_labelled_draft_once_it_is_paid(pool: PgPool
     for reply in submit(true).await {
         reply.assert_status(StatusCode::CREATED);
     }
+    // A stranger who knows its id does not learn that it is one of a paid part.
+    let parts = work.table.parts(1).await.body["parts"].clone();
+    let draft = parts[1]["drafts"][0]["id"].as_str().unwrap();
+    let draft = ContentId::from_text(draft).unwrap();
+    let moves = PartsMoney(Arc::new(work.money.clone()));
+    let state = work.table.state().with_extension(moves);
+    let project = async |author| {
+        let mut conn = work.table.site.pool.acquire().await.unwrap();
+        let author = account(author);
+        let project = DraftRecords.draft_project(&state, &mut conn, &draft, &author);
+        project.await.unwrap()
+    };
+    assert_eq!([project(1).await, project(9).await], [Some(PROJECT), None]);
     assert_eq!(all(PartStage::Live).await, "paid");
     assert_eq!(all(PartStage::Done).await, "released");
 }

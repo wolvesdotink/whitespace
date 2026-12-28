@@ -15,9 +15,9 @@ use ws_core::{
     Event, ExportError, ExportFuture, ExportSink, Followed, FormerOwnerLogin, HandlerError,
     KeyShared, MarkedAsAd, MessagesWarned, MonthlyChange, MonthlySupportChanged,
     OrganisationRemoved, PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved,
-    PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
-    ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription,
-    SupportReceived, SupportWentBack, SuspensionEnded, WebsiteUnproven, parse_hex,
+    PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectPartExpected, ProjectPlaceOffered,
+    ProjectRemoved, ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved,
+    Subscription, SupportReceived, SupportWentBack, SuspensionEnded, WebsiteUnproven, parse_hex,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -133,6 +133,16 @@ impl Notice for ProjectAnnounced {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let project = parse_hex(self.project.as_bytes())?;
         Some((account(&self.account)?, Subject::ProjectAnnounced(project)))
+    }
+}
+
+impl Notice for ProjectPartExpected {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let project = parse_hex(self.project.as_bytes())?;
+        Some((
+            account(&self.account)?,
+            Subject::ProjectPartExpected(project),
+        ))
     }
 }
 

@@ -658,6 +658,16 @@ const KINDS: ReadonlyMap<string, KindWords> = new Map<string, KindWords>([
       voice: { sentence: "notifications.voice.projectAnnounced", links: VOICE_PROJECTS },
     },
   ],
+  [
+    "project_part_expected",
+    {
+      members: new Set(["kind", "project", "part_from"]),
+      since: "part_from",
+      sentence: "notifications.projectPartExpected",
+      links: [{ label: "notifications.openProject", href: (project) => projectHref(project) }],
+      voice: { sentence: "notifications.voice.projectPartExpected", links: VOICE_PROJECTS },
+    },
+  ],
 ]);
 
 const UNKNOWN: EntryWords = { sentence: "notifications.unknown", links: [] };

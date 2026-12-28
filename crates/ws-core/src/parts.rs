@@ -13,7 +13,9 @@ use crate::{BasisPoints, CommissionRate, LookupFuture};
 /// for work ([`with_extension`](crate::AppState::with_extension)). No hub
 /// installs it before the questions in section 12 of
 /// `docs/decisions/0011-collaborations.md` are answered. Without it, nobody can
-/// agree on a price or pay for a part.
+/// agree on a price or pay for a part. A price needs
+/// [`ProjectsOpen`](crate::ProjectsOpen) too, since a paid part takes its
+/// project public.
 ///
 /// It holds the rate that the hub writes as the commission into new terms.
 #[derive(Clone)]

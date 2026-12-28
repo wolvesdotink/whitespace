@@ -28,8 +28,14 @@ export type Project = ProjectEntry &
     readonly links: readonly string[];
     /** Whether only its members read it now. */
     readonly isPrivate: boolean;
-    /** When it goes or went public, in seconds since the Unix epoch, if its owner announced it. */
+    /** When it goes or went public, in seconds since the Unix epoch, if somebody set the day. */
     readonly publicAt: number | null;
+    /** Whether nobody calls `publicAt` off any more, because a paid part is live. */
+    readonly publicIsFinal: boolean;
+    /** Whether the first paid part of its collaboration takes it public without a new notice. */
+    readonly publicWithPart: boolean;
+    /** Before when no paid part does that, in seconds since the Unix epoch, if that lies ahead. */
+    readonly partFrom: number | null;
     /** Whether a moderator's decision removed the public page, which then only members see. */
     readonly pageRemoved: boolean;
   };
@@ -77,6 +83,9 @@ const pageOf = (sent: SentPage & SentEntry, role: Role): Project => ({
   picture: sent.picture ?? null,
   isPrivate: sent.is_private !== false,
   publicAt: sent.public_at ?? null,
+  publicIsFinal: sent.public_is_final === true,
+  publicWithPart: sent.public_with_part === true,
+  partFrom: sent.part_from ?? null,
   pageRemoved: isRemoved(sent),
 });
 

@@ -30,9 +30,10 @@ const OWN = {
   joined: "organisations.joined",
   declined: "organisations.declined",
   invitedPublic: "projects.invitedPublic",
+  invitedWithPart: "projects.invitedWithPart",
 } as const satisfies Subject;
 export type Subject = Readonly<
-  Record<"memberships" | "joined" | "declined" | "invitedPublic", MessageId>
+  Record<"memberships" | "joined" | "declined" | "invitedPublic" | "invitedWithPart", MessageId>
 >;
 
 /** How an entry is left in the list, for one that has no page to do it on. */
@@ -165,7 +166,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
                     invitation={invitation}
                     words={roles}
                     joining={words.joining}
-                    invitedPublic={about.invitedPublic}
+                    about={about}
                     change={change}
                     accept={() =>
                       void change.run(
@@ -272,10 +273,10 @@ function LeavePart<E extends Entry<string>>({
 }
 
 function InvitationPanel<R extends string>({
-  invitation: { name, role, inviter, invitedBy, publicAt },
+  invitation: { name, role, inviter, invitedBy, publicAt, publicWithPart },
   words,
   joining,
-  invitedPublic,
+  about,
   change: { busy, failed },
   accept,
   decline,
@@ -283,7 +284,7 @@ function InvitationPanel<R extends string>({
   invitation: Invitation<R>;
   words: RoleWords<R>;
   joining: MessageId | undefined;
-  invitedPublic: MessageId;
+  about: Subject;
   change: Change;
   accept: () => void;
   decline: () => void;
@@ -304,9 +305,10 @@ function InvitationPanel<R extends string>({
       {joining !== undefined && <Text>{intl.formatMessage({ id: joining })}</Text>}
       {publicAt && (
         <Text>
-          {intl.formatMessage({ id: invitedPublic }, { date: new Date(publicAt * 1000) })}
+          {intl.formatMessage({ id: about.invitedPublic }, { date: new Date(publicAt * 1000) })}
         </Text>
       )}
+      {publicWithPart && <Text>{intl.formatMessage({ id: about.invitedWithPart })}</Text>}
       {inviter === null ? (
         <Text tone="muted">{intl.formatMessage({ id: "organisations.inviterDeleted" })}</Text>
       ) : (

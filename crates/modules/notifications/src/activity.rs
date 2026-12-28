@@ -23,6 +23,8 @@ pub(crate) struct Known {
     pub(crate) comments: Vec<DecidedComment>,
     /// Since when a project of the account is public, or will be.
     pub(crate) public_at: Vec<([u8; 16], i64)>,
+    /// Before when no paid part takes a project of the account public.
+    pub(crate) part_from: Vec<([u8; 16], i64)>,
     /// The stories that mention the account.
     pub(crate) mentions: Vec<StoryMention>,
     /// The requests whose thread waits for the word of the account, each with
@@ -90,7 +92,8 @@ async fn ended(
             Subject::OrganisationInvited(id) => inviting.push(id),
             Subject::ProjectInvited(id)
             | Subject::ProjectOwned(id)
-            | Subject::ProjectAnnounced(id) => projects.push(id),
+            | Subject::ProjectAnnounced(id)
+            | Subject::ProjectPartExpected(id) => projects.push(id),
             Subject::OrganisationPayoutFailed(_) | Subject::OrganisationLoginOpen(_) => {
                 owned.push(row.subject);
             }
@@ -213,6 +216,10 @@ async fn ended(
             ProjectPlace::Announced(at) => {
                 known.public_at.push((id, at));
                 (Subject::ProjectAnnounced(id), None)
+            }
+            ProjectPlace::PartExpected(at) => {
+                known.part_from.push((id, at));
+                (Subject::ProjectPartExpected(id), None)
             }
         }));
     }

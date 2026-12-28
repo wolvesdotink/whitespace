@@ -323,7 +323,7 @@ The flow:
 2. It sends a request with a brief.
 3. Both sides negotiate in an encrypted thread. That thread is an MLS group of the people involved. For an organisation these are its owners, its admins and the members it names.
 4. They agree on terms: deliverables, deadlines, price. Terms are structured data on the server, signed by both parties. The platform has to read them to handle payment and disputes.
-5. The agreement creates a project with both sides as members. Every collaboration is a project. It stays private to its members until its owner publishes it. When the terms carry a price, it becomes public at the latest when its first deliverable goes live, so that anyone can see who was involved in a paid post.
+5. The agreement creates a project with both sides as members. Every collaboration is a project. It stays private to its members until its owner publishes it. When the terms carry a price, it becomes public at the latest when its first deliverable goes live, or up to 7 days later if others were members before there was a price, so that anyone can see who was involved in a paid post.
 6. The side that pays does so. Stripe holds the funds.
 7. The side that delivers submits drafts in the project. The other side approves or asks for changes.
 8. The post goes live in the project with a mandatory paid-partnership label.
@@ -532,7 +532,7 @@ The public launch needs reports, decisions with a statement of reasons, the on-c
 - A project starts private and its owner publishes it. Any person or verified organisation can create one, and people and organisations join by invitation.
 - An organisation's and a project's counts are visible to its members.
 - Organisations are verified by their website before their page goes public, and by legal entity before any money. Until then an organisation can only prepare its page.
-- Any person or verified organisation can send a project request to anyone, and the recipient controls who may. Every accepted request becomes a project. A paid one is public at the latest when its first deliverable goes live.
+- Any person or verified organisation can send a project request to anyone, and the recipient controls who may. Every accepted request becomes a project. A paid one is public at the latest when its first deliverable goes live, or up to 7 days later if others were members before there was a price.
 - Partnerships are monthly paid agreements for stated work. Each side chooses whether its page shows one.
 - Support comes one-off, monthly and towards goals. It is a gift with nothing in return, paid on the website, and final (see open question 5).
 - Nobody sells goods, files or access on Whitespace. Paid work between the parties of a collaboration or partnership is not a sale of goods.

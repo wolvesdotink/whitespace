@@ -458,9 +458,12 @@ export type Problem =
   /**
    * The hub puts no post of this account on the page: the account is no
    * member there or the project is archived (404 `page_not_found`), or the
-   * page of the organisation is not public (409 `page_not_public`).
+   * page of the organisation, or of the project for a paid part, is not public
+   * (409 `page_not_public`).
    */
   | { readonly kind: "not_placed"; readonly why: "no_member" | "not_public" }
+  /** The post is a paid part, and its project is public only from `until` on (409 `project_opens_later`). */
+  | { readonly kind: "not_placed"; readonly why: "opens_later"; readonly until: number }
   /** The hub publishes no new post for a page, for the reasons of `not_placed`. */
   | { readonly kind: "not_published"; readonly why: "no_member" | "not_public" }
   /**
@@ -889,6 +892,9 @@ export function problemOf(error: ApiError, context?: ProblemContext): Problem {
       if (context === "place" && code === "page_not_public") {
         return { kind: "not_placed", why: "not_public" };
       }
+      if (context === "place" && code === "project_opens_later" && data.until !== null) {
+        return { kind: "not_placed", why: "opens_later", until: data.until };
+      }
       if (context === "take_off" && code === "page_not_found") return { kind: "not_taken_off" };
       if (error.status === 404 && code === "page_not_found") return { kind: "page_gone" };
       if (error.status === 404 && code === "post_not_found") return { kind: "post_gone" };
@@ -1103,6 +1109,12 @@ export function messageOf(problem: Problem): {
     case "page_gone":
       return { id: "follow.pageGone" };
     case "not_placed":
+      if (problem.why === "opens_later") {
+        return {
+          id: "places.error.opensLater",
+          values: { date: new Date(problem.until * 1000) },
+        };
+      }
       return { id: problem.why === "no_member" ? "places.error.member" : "places.error.public" };
     case "not_published":
       return {

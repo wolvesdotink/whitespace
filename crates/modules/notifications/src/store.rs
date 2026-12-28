@@ -48,6 +48,10 @@ const MENTIONED: &str = "story_mentioned";
 /// has a week to leave, and one project makes one, of a member who joined it.
 const ANNOUNCED: &str = "project_announced";
 
+/// The kind of a project that goes public with its first paid part. As
+/// [`ANNOUNCED`], for who has a week to leave from now on.
+const PART_EXPECTED: &str = "project_part_expected";
+
 /// The kind of a key of an organisation that went to a new device. None may go
 /// unread, since the device can be a thief's, and one organisation makes one.
 const KEY_SHARED: &str = "key_shared";
@@ -82,8 +86,9 @@ const COLLECTED: &str = "post_collected";
 
 /// The kinds under the bound for decisions that a list leaves out once what
 /// they say has ended.
-const ENDING: [&str; 14] = [
+const ENDING: [&str; 15] = [
     ANNOUNCED,
+    PART_EXPECTED,
     KEY_SHARED,
     ACCEPTED,
     WRITTEN,
@@ -174,6 +179,9 @@ pub(crate) enum Subject {
     /// The project with this id, of which the account is a member, goes
     /// public.
     ProjectAnnounced([u8; 16]),
+    /// The project with this id, of which the account is a member, goes public
+    /// with its first paid part.
+    ProjectPartExpected([u8; 16]),
     /// The account got the payment with this id.
     SupportReceived([u8; 16]),
     /// Money that the account gave with the payment with this id goes back to
@@ -263,6 +271,7 @@ impl Subject {
             Self::ProjectInvited(_) => "project_invited",
             Self::ProjectOwned(_) => "project_owned",
             Self::ProjectAnnounced(_) => ANNOUNCED,
+            Self::ProjectPartExpected(_) => PART_EXPECTED,
             Self::SupportReceived(_) => "support_received",
             Self::SupportGivenBack(_) => "support_given_back",
             Self::SupportTakenBack(_) => "support_taken_back",
@@ -314,6 +323,7 @@ impl Subject {
             | Self::ProjectInvited(id)
             | Self::ProjectOwned(id)
             | Self::ProjectAnnounced(id)
+            | Self::ProjectPartExpected(id)
             | Self::SupportReceived(id)
             | Self::SupportGivenBack(id)
             | Self::SupportTakenBack(id)
@@ -377,6 +387,7 @@ impl Subject {
             "project_invited" => Self::ProjectInvited,
             "project_owned" => Self::ProjectOwned,
             ANNOUNCED => Self::ProjectAnnounced,
+            PART_EXPECTED => Self::ProjectPartExpected,
             "support_received" => Self::SupportReceived,
             "support_given_back" => Self::SupportGivenBack,
             "support_taken_back" => Self::SupportTakenBack,
@@ -520,6 +531,7 @@ async fn add_on(
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (account, kind, subject) DO UPDATE SET seq = $2, made_at = $5
          WHERE n.kind IN ('post_commented', 'post_collected', 'comment_decided', 'project_announced',
+                          'project_part_expected',
                           'monthly_charge_failed', 'monthly_terms_changed',
                           'monthly_commission_changed', 'key_shared', 'organisation_payout_failed',
                           'organisation_login_open', 'terms_written',
