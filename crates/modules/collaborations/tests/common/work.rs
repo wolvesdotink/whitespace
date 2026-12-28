@@ -79,6 +79,7 @@ impl PartMoney for Money {
         _: &'a [u8; 16],
         key: &'a [u8; 32],
         to: PartStage,
+        _: Option<UnixTime>,
     ) -> LookupFuture<'a, bool> {
         self.moved.lock().unwrap().push((*key, to));
         let is_paid = self

@@ -183,12 +183,16 @@ pub trait PartMoney: Send + Sync + 'static {
     /// [`Objected`]: PartStage::Objected
     /// [`Done`]: PartStage::Done
     /// [`Back`]: PartStage::Back
+    ///
+    /// `at` is when the hub published a part that goes [`Live`]. Its seven days count
+    /// from then, so both modules name the same end. Without it they begin now.
     fn move_to<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         request: &'a [u8; 16],
         key: &'a [u8; 32],
         to: PartStage,
+        at: Option<UnixTime>,
     ) -> LookupFuture<'a, bool>;
 }
 

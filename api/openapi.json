@@ -17439,7 +17439,7 @@
           "notifications"
         ],
         "summary": "The caller's notifications, or those of an organisation.",
-        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,\n`post_off_organisation`, `post_off_project`, `story_off_project`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_gone` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nshare, the role or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
+        "description": "With `organisation` the caller reads the list of an organisation in which\nthey are an editor, an admin or an owner. Everybody who may read it reads\nthe same list, and the hub does not record who did.\n\nNewest first, 125 a page: what was done to the caller or decided about\nthem, each a pointer to where they read it. The kinds are\n`post_removed`, `report_decided`, `comment_removed`,\n`complaint_decided`, `story_removed`, `profile_removed`,\n`organisation_removed`, `project_removed`, `request_removed`,\n`picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,\n`suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`, `website_taken`, `organisation_deleted`,\n`post_off_organisation`, `post_off_project`, `story_off_project`,\n`comment_not_published`, `appeal_decided`,\n`post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,\n`project_owned`, `project_named`, `project_announced`, `project_part_expected`, `share_offered`, `key_shared`,\n`collaboration_requested`, `collaboration_accepted`, `terms_written`,\n`terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,\n`draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,\n`objection_decided`, `month_over`, `month_not_charged`, `partnership_ended`,\n`part_gone`, `part_live`, `support_received`, `support_given_back`,\n`support_taken_back`, `monthly_charge_failed`, `monthly_ended`,\n`monthly_terms_changed` and `monthly_commission_changed`.\nThose from `comment_not_published` to `part_live` are left out while the\ncomments, the mention, the follow, the invitation, the ownership, the announcement, the\nshare, the role or the request do not stand, a mention, a follow, an invitation and a request that\nwaits for an answer also while a block stands between the caller and the\nother account. Pass `cursor` from the last page for the next. Pass `newer_than`, the highest `id` the device has shown, to get\nonly the newer ones. The hub keeps no record of what the caller read,\nexcept for an account that chose pushes for news: then the first page\nwithout `newer_than` notes the highest `id`, so that no push announces it.",
         "operationId": "list_own",
         "parameters": [
           {
@@ -36907,6 +36907,32 @@
           },
           {
             "type": "object",
+            "description": "A part that the caller paid for was published. Each part makes one. When it\nwas and what became of its money stands in\n`GET /collaborations/requests/{id}/parts`.",
+            "required": [
+              "request",
+              "object_until",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "part_live"
+                ]
+              },
+              "object_until": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Until when the caller can object to the part, in seconds since the Unix\nepoch. The day in the parts counts, which can be later."
+              },
+              "request": {
+                "type": "string",
+                "description": "The request's id, 32 lowercase hex digits."
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "An organisation added the caller to the message thread of a request, and\nthe caller hides being its member. So they belong to the thread only once\nthey say so at\n`PUT /collaborations/requests/{id}/thread/people/{account}`. Nobody else\nis told.",
             "required": [
               "request",
@@ -39529,6 +39555,10 @@
               "null"
             ],
             "description": "The other side. Missing once the hub deleted its account: the request\nstays if both sides signed terms."
+          },
+          "agreed": {
+            "type": "boolean",
+            "description": "Whether both sides signed a version of the terms, so that one holds.\nAbsent when false."
           },
           "brief": {
             "type": "string",

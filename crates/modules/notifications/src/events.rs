@@ -14,12 +14,12 @@ use ws_core::{
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, DataGiven, Delivery,
     DeviceRevoked, Event, ExportError, ExportFuture, ExportSink, Followed, FormerOwnerLogin,
     HandlerError, KeyShared, MarkedAsAd, MessagesWarned, MonthlyChange, MonthlySupportChanged,
-    OrganisationDeleted, OrganisationKeyChanged, OrganisationRemoved, PageKind, PayoutFailed,
-    PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved, PostTopicRemoved, ProfileRemoved,
-    ProjectAnnounced, ProjectNamed, ProjectPartExpected, ProjectPlaceOffered, ProjectRemoved,
-    RemovalFell, ReportDecided, RequestRemoved, ShareOffered, StoryEnded, StoryMentionChanged,
-    StoryRemoved, Subscription, SupportReceived, SupportWentBack, SuspensionEnded, TakenOffPage,
-    WebsiteTaken, WebsiteUnproven, parse_hex,
+    OrganisationDeleted, OrganisationKeyChanged, OrganisationRemoved, PageKind, PartLive,
+    PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved, PostTopicRemoved,
+    ProfileRemoved, ProjectAnnounced, ProjectNamed, ProjectPartExpected, ProjectPlaceOffered,
+    ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, ShareOffered, StoryEnded,
+    StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
+    SuspensionEnded, TakenOffPage, WebsiteTaken, WebsiteUnproven, parse_hex,
 };
 use ws_protocol::{AccountId, ContentId};
 
@@ -110,6 +110,15 @@ impl Notice for CollaborationChanged {
         };
         let request = parse_hex(self.request.as_bytes())?;
         Some((account(&self.account)?, subject(request)))
+    }
+}
+
+impl Notice for PartLive {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let until = self.object_until;
+        let both = format!("{}{}{until:016x}", self.request, self.part);
+        let part = parse_hex(both.as_bytes())?;
+        Some((account(&self.account)?, Subject::PartLive(part)))
     }
 }
 

@@ -430,6 +430,9 @@ pub(crate) async fn read(
                     draft.gone_at = draft.gone_at.filter(|_| draft.gone_at != draft.live_at);
                 }
             }
+            for draft in &mut drafts {
+                draft.live_at = (draft.live_at).map(|at| prices::went_live(paid.as_ref(), at));
+            }
             parts.push(PartNow {
                 drafts,
                 money: name.map(|name| (name, paid)),

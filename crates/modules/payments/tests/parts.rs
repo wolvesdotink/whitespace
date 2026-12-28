@@ -50,7 +50,7 @@ async fn to(site: &Site, payment: &Paid, stage: PartStage, after: u64) -> bool {
     let request = *payment.id.as_bytes();
     let part = [request, request].concat().try_into().unwrap();
     let mut tx = begin_write(&site.pool).await.unwrap();
-    let moved = move_part(&mut tx, (&request, &part), stage, site.at(after)).await;
+    let moved = move_part(&mut tx, (&request, &part), (stage, None), site.at(after)).await;
     tx.commit().await.unwrap();
     moved.unwrap()
 }

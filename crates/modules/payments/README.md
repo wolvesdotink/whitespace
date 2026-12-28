@@ -279,7 +279,7 @@ An organisation pays for a part of terms that two sides signed, and the money wa
 | `stage` | The money | Goes back by itself |
 |---|---|---|
 | `waits` | Waits. Nothing is public | On day 62, and at once if the account of whoever delivers is deleted |
-| `live` | Waits seven days, in which the side that paid can object. Then the part is `done` | - |
+| `live` | Waits seven days from the publication, whose time the collaborations module names. The side that paid can object until then. Then the part is `done` | - |
 | `objected` | Waits for the decision of staff, which makes it `done` or `back` | On day 83, and at once if nothing was live and the account of whoever delivers is deleted |
 | `done` | Goes out by the rules of every transfer and payout, not before the seventh day | If the account at the provider cannot receive it: at once if the hub's account is deleted, otherwise on day 83 |
 | `back` | Goes back, also when somebody pays only after this | - |
