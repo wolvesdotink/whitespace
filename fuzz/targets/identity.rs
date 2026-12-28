@@ -1,7 +1,8 @@
 //! What people and their devices sign about an account, before the hub or
 //! another device trusts it. A payload comes after its structure code. The
 //! parser runs behind the signature, so each payload is signed first. The
-//! codes below 3 are bytes that carry no envelope.
+//! codes below 5 are bytes that carry no envelope, and what a hub answers to
+//! a sign-in.
 
 #![no_main]
 
@@ -10,12 +11,17 @@ use std::sync::LazyLock;
 use libfuzzer_sys::fuzz_target;
 use ws_crypto::{DecapsulationKey, KEM_SEED_LEN, KemAlgorithm, SigningKey};
 use ws_fuzz::check;
-use ws_fuzz::protocol::{account, identity_key, now, other_account};
-use ws_protocol::directory::RootKeyChain;
+use ws_fuzz::protocol::directory::{
+    ACCOUNT, ANSWERED, CERT_ISSUED, CERT_UNTIL, CERTIFIED_AT, dkey, dkey_bytes, envelope,
+    hub_cert_payload, root_payload,
+};
+use ws_fuzz::protocol::{EnvelopeSpec, account, identity_key, now, other_account};
+use ws_protocol::directory::{HubKeyring, RootKeyChain, SignInAnswer, open_account};
 use ws_protocol::identity::{
-    Audience, CanonicalQuery, HttpRequest, KeyShare, ROOT_KEY_ACCEPTANCE_CONTEXT, RequestSignature,
-    RootKeyReplacement, SignedAccountDeletion, SignedDeviceCertificate, SignedDeviceRevocation,
-    SignedMlsKeyCertificate, SignedReceivingKey, SignedRootKeyChange, SignedRootKeyReplacement,
+    Audience, CanonicalQuery, HttpRequest, KeyShare, Opener, OpenerShare,
+    ROOT_KEY_ACCEPTANCE_CONTEXT, RequestSignature, RootKeyReplacement, SignedAccountDeletion,
+    SignedDeviceCertificate, SignedDeviceRevocation, SignedMlsKeyCertificate, SignedOpenerRequest,
+    SignedOpeners, SignedReceivingKey, SignedRootKeyChange, SignedRootKeyReplacement,
     SignedSignOut,
 };
 use ws_protocol::post::KeyStatus;
@@ -31,6 +37,33 @@ static HUB: LazyLock<Audience> =
 static OTHER_DEVICE: LazyLock<SigningKey> = LazyLock::new(|| identity_key("other-device"));
 static RECIPIENT: LazyLock<DecapsulationKey> = LazyLock::new(|| {
     DecapsulationKey::from_random_seed(KemAlgorithm::MlKem1024, &[0x81; KEM_SEED_LEN])
+});
+
+/// The passkey of the vectors, which knows the account's true root key.
+static OPENER: LazyLock<Opener> = LazyLock::new(|| Opener::from_secret(&[0xe1; 32]));
+
+struct DishonestHub {
+    keyring: HubKeyring,
+    root: SigningKey,
+    share: Vec<u8>,
+    statement: Vec<u8>,
+}
+
+static DISHONEST_HUB: LazyLock<DishonestHub> = LazyLock::new(|| {
+    let mut keyring = HubKeyring::new(dkey("hub-root").verifying_key()).expect("a root key");
+    let key = dkey_bytes("hub-directory");
+    let payload = hub_cert_payload(3, &key, CERT_ISSUED, CERT_UNTIL, 1, 0);
+    let certificate = envelope(StructureType::HubKeyCertificate, payload, "hub-root");
+    keyring.add(&certificate, now()).expect("a certificate");
+    let root = dkey("other-root");
+    let share = OpenerShare::seal(account(), &root, OPENER.public_key()).expect("a share");
+    let payload = root_payload(ACCOUNT, &dkey_bytes("other-root"), CERTIFIED_AT, ANSWERED);
+    DishonestHub {
+        keyring,
+        root,
+        share: share.as_bytes().to_vec(),
+        statement: envelope(StructureType::RootKeyStatement, payload, "hub-directory"),
+    }
 });
 
 /// Where the root keys of a change lie in its payload, and where its devices
@@ -85,6 +118,25 @@ fuzz_target!(|data: &[u8]| {
                 let _ = share.open(&other_account(), OTHER_DEVICE.verifying_key(), &RECIPIENT);
             }
         }
+        3 => {
+            if let Ok(share) = OpenerShare::from_bytes(payload) {
+                assert!(share.as_bytes() == payload);
+                let _ = OPENER.open_share(&share, account, root);
+            }
+        }
+        // A hub that made a root secret of its own: no list that it signs with
+        // it opens the account, whatever true entries stand in the list.
+        4 => {
+            let hub = &*DISHONEST_HUB;
+            let list = EnvelopeSpec::new(StructureType::Openers, payload.to_vec(), &hub.root);
+            let answer = SignInAnswer {
+                share: &hub.share,
+                openers: &list.build(),
+                statement: &hub.statement,
+                changes: &[],
+            };
+            assert!(open_account(&OPENER, &answer, &hub.keyring, now).is_err());
+        }
         16 => check(StructureType::DeviceCertificate, &ROOT, payload, |bytes| {
             let verified =
                 SignedDeviceCertificate::from_bytes(bytes)?.verify(root, account, now)?;
@@ -124,6 +176,16 @@ fuzz_target!(|data: &[u8]| {
                 KeyStatus::Active,
                 now,
             )?;
+            Ok(verified.contents().to_payload_bytes())
+        }),
+        27 => check(StructureType::Openers, &ROOT, payload, |bytes| {
+            let verified =
+                SignedOpeners::from_bytes(bytes)?.verify(root, account, &HUB, None, now)?;
+            Ok(verified.contents().to_payload_bytes())
+        }),
+        30 => check(StructureType::OpenerRequest, &DEVICE, payload, |bytes| {
+            let signed = SignedOpenerRequest::from_bytes(bytes)?;
+            let verified = signed.verify(device, account, &HUB, KeyStatus::Active, root, now)?;
             Ok(verified.contents().to_payload_bytes())
         }),
         // Both have the layout of a replacement here: a change has the new

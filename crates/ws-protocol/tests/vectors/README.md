@@ -8,6 +8,8 @@
 
 `identity-key-sharing-v1.json` holds the test vectors for section 20 of the identity protocol: receiving keys, and shares of an organisation's keys. Sealing a share is randomized too, so `tests/key_sharing_vectors.rs` keeps the stored shares while they give the outcomes it intends.
 
+`identity-openers-v1.json` holds the test vectors for section 21 of the identity protocol: what the secret of an opener gives, lists of openers, the requests for them, and what a device that signs in accepts and refuses from a hub that may lie. `tests/opener_vectors.rs` keeps the stored shares in the same way.
+
 `identity-phrase-v1.json` holds the test vectors for the recovery phrase of section 6.1 of the identity protocol. Section 17 there explains it. It is written by hand from published BIP-39 vectors, and the unit tests of `ws-ffi` check it.
 
 `posts-v1.json` holds the test vectors for version 1 of the posts protocol: posts, the hub's publication records, and texts for the two text rules. Section 19 of [docs/protocol/posts.md](../../../../docs/protocol/posts.md) explains it.
@@ -28,8 +30,8 @@
 
 `messaging-backup-contents-v1.json` holds the test vectors for sections 11.3 and 11.4 of the messaging protocol: the signed and the sealed index of a backup, and its parts. The test `tests/backup_vectors.rs` checks it. Its seals hold randomness, and the generator keeps those it finds.
 
-The files other than `identity-export-v1.json`, `identity-key-sharing-v1.json`, `messaging-backup-contents-v1.json` and `identity-phrase-v1.json` are generated from fixed key seeds with deterministic ML-DSA signing, so generating them again gives the same bytes. The tests `tests/vectors.rs`, `tests/identity_vectors.rs`, `tests/post_vectors.rs`, `tests/comment_vectors.rs`, `tests/terms_vectors.rs`, `tests/story_vectors.rs`, `tests/http_vectors.rs`, `tests/directory_vectors.rs`, `tests/messaging_vectors.rs`, `tests/backup_key_vectors.rs` and `tests/backup_vectors.rs` fail when a committed file differs from what its generator produces. After a deliberate format change, regenerate them with:
+The files other than `identity-export-v1.json`, `identity-key-sharing-v1.json`, `identity-openers-v1.json`, `messaging-backup-contents-v1.json` and `identity-phrase-v1.json` are generated from fixed key seeds with deterministic ML-DSA signing, so generating them again gives the same bytes. The tests `tests/vectors.rs`, `tests/identity_vectors.rs`, `tests/post_vectors.rs`, `tests/comment_vectors.rs`, `tests/terms_vectors.rs`, `tests/story_vectors.rs`, `tests/http_vectors.rs`, `tests/directory_vectors.rs`, `tests/messaging_vectors.rs`, `tests/backup_key_vectors.rs` and `tests/backup_vectors.rs` fail when a committed file differs from what its generator produces. After a deliberate format change, regenerate them with:
 
 ```sh
-WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test vectors --test identity_vectors --test identity_export_vectors --test key_sharing_vectors --test post_vectors --test comment_vectors --test terms_vectors --test story_vectors --test http_vectors --test directory_vectors --test messaging_vectors --test backup_key_vectors --test backup_vectors
+WS_PROTOCOL_WRITE_VECTORS=1 cargo test -p ws-protocol --test vectors --test identity_vectors --test identity_export_vectors --test key_sharing_vectors --test opener_vectors --test post_vectors --test comment_vectors --test terms_vectors --test story_vectors --test http_vectors --test directory_vectors --test messaging_vectors --test backup_key_vectors --test backup_vectors
 ```

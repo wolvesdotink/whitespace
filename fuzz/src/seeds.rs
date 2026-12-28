@@ -83,7 +83,7 @@ fn main() {
         let file = crates.join(format!("ws-protocol/tests/vectors/{name}-v1.json"));
         serde_json::from_slice(&fs::read(file).expect("read a file")).expect("JSON")
     };
-    let mut identity = of(&[16, 17, 18, 19, 21, 23, 24]);
+    let mut identity = of(&[16, 17, 18, 19, 21, 23, 24, 27, 30]);
     // The target gives a change the layout of a replacement.
     let changes = of(&[24]).into_iter();
     identity.extend(changes.map(|input| after(20, &input[1..])));
@@ -95,6 +95,13 @@ fn main() {
     let shares = vectors("identity-key-sharing");
     let shares = strings(&shares, "shares", "share");
     identity.extend(shares.map(|share| after(2, &unhex(share))));
+    let openers = vectors("identity-openers");
+    let shares = openers["shares"].as_object().expect("shares").values();
+    let shares = shares.filter_map(Value::as_str);
+    identity.extend(shares.map(|share| after(3, &unhex(share))));
+    let lists = strings(&openers, "sign_ins", "openers");
+    let lists = lists.filter_map(|list| payload(&unhex(list)));
+    identity.extend(lists.map(|list| after(4, &list[1..])));
     write("identity", identity);
     let mut directory = of(&[48, 49, 50, 51]);
     // The answers once more, as a device stores one that names a revocation.
