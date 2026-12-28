@@ -1,0 +1,18 @@
+# Finds a person by the handle and opens their page.
+appId: ink.wolves.whitespace
+---
+- tapOn:
+    id: tab-explore
+- tapOn:
+    id: search-field
+- inputText: ${HANDLE}
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      id: search-results
+    timeout: 30000
+- tapOn: ${NAME}
+- extendedWaitUntil:
+    visible:
+      id: account-header
+    timeout: 30000

@@ -1,0 +1,11 @@
+# At the end the time says so, and the button offers to play again.
+appId: ink.wolves.whitespace
+---
+- scrollUntilVisible:
+    element: ${recording_play}
+    centerElement: true
+- tapOn: ${recording_play}
+- extendedWaitUntil:
+    visible: ${END}
+    timeout: 60000
+- assertVisible: ${recording_play}
