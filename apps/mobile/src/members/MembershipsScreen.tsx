@@ -62,9 +62,11 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
   roles,
   standing,
   about = OWN,
+  invitedFor = null,
   back = "/account",
   hrefOf,
   leaving,
+  onLeft,
   more,
   createHref,
   children,
@@ -86,10 +88,14 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
   /** The line under an entry's name: the role in it, and what else matters. */
   standing: (entry: E) => string;
   about?: Subject;
+  /** Whom an invitation is for and who can answer it, unless that is the person alone. */
+  invitedFor?: string | null;
   back?: Href & string;
   /** The page of an entry, unless the person has none to open. */
   hrefOf?: (id: string) => Href;
   leaving?: Leaving<E>;
+  /** Takes an entry that was left off `list`, and off every other list that holds it. */
+  onLeft?: (entry: E) => void;
   /** What else stands with an entry. */
   more?: (entry: E) => React.ReactNode;
   createHref?: Href;
@@ -133,7 +139,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
     announcer.say(about[said], { name: isolate(invitation.name) });
   };
   const left = (entry: E, words: Leaving<E>) => {
-    list.filter((item) => item.id !== entry.id);
+    onLeft?.(entry);
     focus(start.current);
     announcer.say(words.left, { name: isolate(entry.name) });
   };
@@ -173,6 +179,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
                     words={roles}
                     joining={words.joining}
                     about={about}
+                    invitedFor={invitedFor}
                     change={change}
                     accept={() =>
                       void change.run(
@@ -285,6 +292,7 @@ function InvitationPanel<R extends string>({
   words,
   joining,
   about,
+  invitedFor,
   change: { busy, failed },
   accept,
   decline,
@@ -293,6 +301,7 @@ function InvitationPanel<R extends string>({
   words: RoleWords<R>;
   joining: MessageId | undefined;
   about: Subject;
+  invitedFor: string | null;
   change: Change;
   accept: () => void;
   decline: () => void;
@@ -310,6 +319,7 @@ function InvitationPanel<R extends string>({
       <Text>
         {intl.formatMessage({ id: "organisations.invitedAs" }, { role: words.name(role, intl) })}
       </Text>
+      {invitedFor !== null && <Text>{invitedFor}</Text>}
       {joining !== undefined && <Text>{intl.formatMessage({ id: joining })}</Text>}
       {publicAt && (
         <Text>

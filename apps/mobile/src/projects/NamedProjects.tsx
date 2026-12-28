@@ -12,12 +12,9 @@ import { useLinkTo } from "../navigation/useLinkTo";
 import { BylineView } from "../page/Timeline";
 import type { AccountApi } from "../session/controller";
 import { storesFor, useSnapshot } from "../state/accountStores";
-import { PagedList } from "../state/pagedList";
-import type { NamedProject } from "./api";
+import type { ActingEntry } from "../state/projectLists";
 import { ROLE_WORDS } from "./roles";
 import { projectHref } from "./routes";
-
-type Shown = NamedProject & { readonly of: string };
 
 const WORDS = {
   loading: "projects.loading",
@@ -28,7 +25,7 @@ const WORDS = {
   loadingMore: "projects.loadingMore",
 } as const;
 
-const STOPPING: Leaving<Shown> = {
+const STOPPING: Leaving<ActingEntry> = {
   question: () => "projects.acting.stopConfirm",
   stays: "projects.acting.stopConfirm",
   left: "projects.acting.stopped",
@@ -39,38 +36,20 @@ const STOPPING: Leaving<Shown> = {
 export function NamedProjects({ api }: { api: AccountApi }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const { announcer } = storesFor(api);
-  const [list] = useState(
-    () =>
-      new PagedList<Shown>(async (cursor) => {
-        const answer = await api.projects.listNamed(cursor);
-        if (!answer.ok) return answer;
-        const { items, nextCursor } = answer.value;
-        const ids = [...new Set(items.map(({ organisation }) => organisation))];
-        const pages = await Promise.all(ids.map((id) => api.organisations.read(id)));
-        const names = new Map(
-          pages.flatMap((page) => (page.ok ? [[page.value.id, page.value.name]] : [])),
-        );
-        const unnamed = intl.formatMessage({ id: "projects.acting.unnamed" });
-        const shown = items.map((item) => ({
-          ...item,
-          of: isolate(names.get(item.organisation) ?? unnamed),
-        }));
-        return { ok: true, value: { items: shown, nextCursor } };
-      }),
-  );
-  useEffect(() => void list.load(), [list]);
+  const { announcer, projects } = storesFor(api);
+  const list = projects.named;
+  useEffect(() => void list.refresh(), [list]);
   const change = useChange(useCallback(() => void list.refresh(), [list]));
   const { first, items } = useSnapshot(list);
   const start = useRef<FocusTarget>(null);
   const [stopped, setStopped] = useState(false);
   if (first.kind !== "error" && items.length === 0 && !stopped) return null;
-  const stop = (entry: Shown) =>
+  const stop = (entry: ActingEntry) =>
     void change.run(
-      () => api.projectsOf(entry.organisation).setNamed(entry.id, api.account, false),
+      () => api.projectsOf(entry.organisation).setNamed(entry.project, api.account, false),
       () => {
         setStopped(true);
-        list.filter((item) => item !== entry);
+        projects.stopped(entry.project, entry.organisation);
         focus(start.current);
         announcer.say(STOPPING.left, { name: isolate(entry.name) });
       },
@@ -82,7 +61,12 @@ export function NamedProjects({ api }: { api: AccountApi }) {
         {(entry) => {
           const line = intl.formatMessage(
             { id: entry.archived ? "projects.acting.roleArchived" : "projects.acting.role" },
-            { organisation: entry.of, role: ROLE_WORDS.name(entry.role, intl) },
+            {
+              organisation: isolate(
+                entry.of ?? intl.formatMessage({ id: "projects.acting.unnamed" }),
+              ),
+              role: ROLE_WORDS.name(entry.role, intl),
+            },
           );
           return (
             <Panel testID="acting-project">
@@ -96,7 +80,7 @@ export function NamedProjects({ api }: { api: AccountApi }) {
                       { id: "projects.open" },
                       { name: isolate(entry.name), role: line },
                     ),
-                    ...linkTo(projectHref(entry.id, entry.organisation)),
+                    ...linkTo(projectHref(entry.project, entry.organisation)),
                   },
                 }}
               />

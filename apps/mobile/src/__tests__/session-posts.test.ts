@@ -820,23 +820,24 @@ describe("a post by an organisation", () => {
     expect(await read()).toEqual({ ok: false, problem: { kind: "voice", why: "posts" } });
   });
 
-  it("has its projects read, joined, declined and left for the organisation, as role and page allow", async () => {
+  it("has its projects made, published, joined and left for the organisation, as role and page allow", async () => {
     const { hub, api } = await signedIn();
     const projects = api.projectsOf(AUTHOR);
     const refused = (code: string) => ({ ok: false, problem: { kind: "project", code } });
     const empty = { items: [], nextCursor: null };
     const page = { projects: [], invitations: [], next_cursor: null };
     const members = { members: [], next_cursor: null };
+    const moss = { id: B, name: "Moss", description: "", role: "owner" };
+    const owned = expect.objectContaining({ id: B, role: "owner" });
+    const words = { name: "Moss", description: "", creationKey: C };
     for (const [route, act, status, body, value] of [
       ["GET /projects", () => projects.list(null), 200, page, empty],
       ["GET /projects/invitations", () => projects.readReceivedInvitations(null), 200, page, empty],
-      [
-        "GET /projects/{account}",
-        () => projects.read(B),
-        200,
-        { id: B, name: "Moss", description: "", role: "owner" },
-        expect.objectContaining({ id: B, role: "owner" }),
-      ],
+      ["GET /projects/{account}", () => projects.read(B), 200, moss, owned],
+      ["POST /projects", () => projects.create(words), 201, moss, owned],
+      ["PUT /projects/{account}/publication", () => projects.announce(B), 200, moss, owned],
+      ["DELETE /projects/{account}/publication", () => projects.callOff(B), 200, moss, owned],
+      ["POST /projects/{account}/archive", () => projects.archive(B), 204, null, null],
       [
         "GET /projects/{account}/members",
         () => projects.readMembers(B, null),

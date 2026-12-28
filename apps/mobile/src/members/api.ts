@@ -75,6 +75,14 @@ export interface PagesApi<R extends string, E, P> {
   removeMember(id: string, account: string): Promise<Outcome<null>>;
 }
 
+/** The lists that hold a page as an entry. Their one owner hears here of each change. */
+export interface EntryLists<R extends string, E> {
+  /** What the hub answered to `account`, or to whoever acts for that organisation: its role, and what is the same for every member. */
+  saw(account: string, now: E): void;
+  /** The role that `account` has now, or null once it is no member. */
+  member(id: string, account: string, role: R | null): void;
+}
+
 /** What a list of memberships asks and changes, of the account or of an organisation it acts for. */
 export type MembershipsApi<R extends string, E> = Pick<
   PagesApi<R, E, unknown>,

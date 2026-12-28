@@ -84,11 +84,12 @@ export const readersOfProject = ({
 }: Pick<Project, "isPrivate" | "pageDown">): PlacePage["readers"] =>
   pageDown ? "nobody" : isPrivate ? "members" : "everyone";
 
-/** Reads one page as its member, or as everyone does once the account left it. */
+/** Reads one page as its member, a project also as `organisation`, for which the account acts there, or as everyone does once the account left it. */
 export async function readPlacePage(
   api: AccountApi,
   kind: PageKind,
   id: string,
+  organisation: string | null = null,
 ): Promise<Outcome<PlacePage>> {
   const found = (
     name: string | null,
@@ -98,7 +99,8 @@ export async function readPlacePage(
   ) => ({ ok: true, value: { id, name, readers, publicAt, takesPosts } }) as const;
   let problem: Parameters<typeof pageRefusal>[0];
   if (kind === "project") {
-    const answer = await api.projects.read(id);
+    const projects = organisation === null ? api.projects : api.projectsOf(organisation);
+    const answer = await projects.read(id);
     if (answer.ok) {
       const { name, archived, publicAt, publicWithPart } = answer.value;
       const readers = readersOfProject(answer.value);

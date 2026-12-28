@@ -518,7 +518,8 @@ export type Problem =
   | { readonly kind: "not_published"; readonly why: "no_member" | "not_public" | "now_public" }
   /**
    * The account may not post as the organisation, this device holds no key
-   * for it that works, or its page is not public.
+   * for it that works, or its page is not public. Or the project chosen for its
+   * post went public, which then stands on its page too (`now_public`).
    */
   | {
       readonly kind: "voice";
@@ -526,6 +527,7 @@ export type Problem =
         | "role"
         | "key"
         | "not_public"
+        | "now_public"
         | "delete"
         | "comments"
         | "topic"

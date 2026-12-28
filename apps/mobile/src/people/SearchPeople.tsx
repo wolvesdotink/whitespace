@@ -25,7 +25,7 @@ import type { AccountApi, PublicProfile } from "../session/controller";
 import { messageOf, refusesText } from "../session/problems";
 import { storesFor, useLeaveOut, useSnapshot } from "../state/accountStores";
 import { PagedList, type PageReader } from "../state/pagedList";
-import type { SearchText } from "../state/useFoundList";
+import { type SearchText, searchFor } from "../state/useFoundList";
 import { bylineOf } from "./PeopleList";
 import { pageHref } from "./routes";
 
@@ -134,10 +134,7 @@ export function SearchPeople({
   };
 
   const submit = () => {
-    const query = value.trim().replace(/^@/, "").trim().normalize("NFC");
-    const length = [...query].length;
-    const wrong =
-      length < 2 ? "search.error.tooShort" : length > 100 ? "search.error.malformed" : null;
+    const { query, wrong = null } = searchFor(value);
     setFieldError(wrong);
     if (wrong === null) {
       // The results stand where the keyboard is, and it would come back with this tab.

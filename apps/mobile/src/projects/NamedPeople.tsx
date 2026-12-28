@@ -41,7 +41,7 @@ export function NamedPeople({
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const { announcer } = storesFor(api);
+  const { announcer, projects } = storesFor(api);
   const [requests] = useState(() => api.projectsOf(id));
   const [named, again] = useRead(
     useCallback(() => requests.readNamed(project), [requests, project]),
@@ -65,6 +65,7 @@ export function NamedPeople({
     void change.run(
       () => requests.setNamed(project, account, acts),
       () => {
+        if (!acts && account === api.account) projects.stopped(project, id);
         // On its own: "Try again" after a failed read must not name somebody
         // anew who stopped meanwhile.
         void again().then((read) => {

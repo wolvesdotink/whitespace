@@ -391,7 +391,7 @@ describe("a new post", () => {
     await press("Night Shift");
     expect(await screen.findByText(en["places.error.member"])).toBeOnTheScreen();
     expect(post()).toBeDisabled();
-    await act(async () => storesFor(world.memory.api).projects.refresh());
+    await act(async () => storesFor(world.memory.api).projects.own.refresh());
     await press(en["places.changeProject"]);
     expect(screen.queryByRole("button", { name: "Night Shift" })).toBeNull();
     await press(en["places.none"]);

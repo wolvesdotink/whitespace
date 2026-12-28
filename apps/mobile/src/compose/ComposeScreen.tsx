@@ -25,6 +25,7 @@ import { PUBLISH_SHORT_SIDE } from "../photos/plan";
 import type { PickedPhoto } from "../photos/prepare";
 import { PageChoice } from "../places/PageChoice";
 import { hidesElsewhere, PAGE_KINDS } from "../places/pages";
+import { membersPostsHref } from "../projects/routes";
 import { MAX_SECONDS, type PickedRecording, type RecordingUse } from "../recordings/prepare";
 import type { AccountApi } from "../session/controller";
 import { messageOf, postTextMessage } from "../session/problems";
@@ -338,6 +339,12 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
   // Which picks of a page are open.
   const [pickingPage, setPickingPage] = useState({ organisation: false, project: false });
   const hidden = hidesElsewhere(pages.project);
+  // A post by an organisation can be in a project beside its page. While it
+  // is not read who the post is by, nothing says whose projects to offer.
+  const kinds =
+    part !== undefined || state.partnership !== null || unreadVoice !== null
+      ? []
+      : PAGE_KINDS.filter((kind) => voice === null || kind === "project");
   const editable = publishing.kind === "open" || publishing.kind === "published";
   const making = photos.some((photo) => photo.copy.kind === "making");
   const copying = recording?.copy.kind === "making";
@@ -474,7 +481,12 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
       ? intl.formatMessage({ id: "compose.left" }, { left: room.left })
       : undefined;
 
-  const shown = voice === null ? "/profile" : organisationPageHref(voice.id);
+  const shown =
+    voice === null
+      ? "/profile"
+      : hidden && pages.project !== null
+        ? membersPostsHref(pages.project.id, voice.id)
+        : organisationPageHref(voice.id);
   const show = part?.leave ?? (() => router.navigate(shown));
   const send = async (sending: Promise<boolean>) => {
     const sent = await sending;
@@ -739,14 +751,17 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
             api={api}
             voice={voice}
             unread={unreadVoice}
-            means="compose.voiceMeans"
+            means={hidden ? "compose.voiceMeansMembers" : "compose.voiceMeans"}
             photos={photos}
             editable={editable}
-            onPick={(id) => draft.pickVoice(id)}
+            onPick={(id) => {
+              draft.pickVoice(id);
+              // The picks of a page leave with their blocks.
+              setPickingPage({ organisation: false, project: false });
+            }}
             onChoose={(chosen) => {
               draft.setVoice(chosen);
-              // The picks of a page leave with their blocks.
-              if (chosen !== null) setPickingPage({ organisation: false, project: false });
+              setPickingPage({ organisation: false, project: false });
             }}
             blockRef={focusRef("voice")}
           />
@@ -823,23 +838,22 @@ export function ComposeScreen({ api, part }: { api: AccountApi; part?: PartToWri
           onChange={(paid) => draft.setPaidPartnership(paid)}
           blockRef={focusRef("advertising")}
         />
-        {(voice === null && part === undefined && state.partnership === null ? PAGE_KINDS : []).map(
-          (kind) => (
-            <PageChoice
-              key={kind}
-              api={api}
-              kind={kind}
-              page={pages[kind]}
-              unread={unread[kind]}
-              hidden={hidden && kind === "organisation"}
-              editable={editable}
-              onOpen={(on) => setPickingPage((now) => ({ ...now, [kind]: on }))}
-              onChoose={(page) => draft.setPage(kind, page)}
-              blockRef={focusRef(kind)}
-            />
-          ),
-        )}
-        {!hidden && (pages.organisation !== null || pages.project !== null) && (
+        {kinds.map((kind) => (
+          <PageChoice
+            key={`${kind}-${voice?.id}`}
+            api={api}
+            kind={kind}
+            voice={voice}
+            page={pages[kind]}
+            unread={unread[kind]}
+            hidden={hidden && kind === "organisation"}
+            editable={editable}
+            onOpen={(on) => setPickingPage((now) => ({ ...now, [kind]: on }))}
+            onChoose={(page) => draft.setPage(kind, page)}
+            blockRef={focusRef(kind)}
+          />
+        ))}
+        {!hidden && voice === null && (pages.organisation !== null || pages.project !== null) && (
           <Text variant="caption" tone="muted">
             {intl.formatMessage({ id: "compose.alsoProfile" })}
           </Text>

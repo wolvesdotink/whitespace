@@ -13,8 +13,8 @@ import type { Problem } from "../session/problems";
 import { storesFor } from "../state/accountStores";
 import { type Kept, NO_WORDS, storedWords } from "../state/keptWords";
 import { inSentence } from "../testing/fixtures";
-import { imagePost, memoryApi, OWN, photo, textPost } from "../testing/memoryApi";
-import type { StoredOrganisation } from "../testing/memoryPages";
+import { imagePost, memoryApi, OWN, photo, refused, textPost } from "../testing/memoryApi";
+import type { StoredOrganisation, StoredProject } from "../testing/memoryPages";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { memoryStorage } from "../testing/memoryStorage";
 import { renderScreens } from "../testing/screens";
@@ -28,6 +28,45 @@ jest.mock("expo-localization", () => ({
 const en = MESSAGES.en;
 const NORTH = "a1".repeat(16);
 const NAME = inSentence("Studio North");
+const HARBOUR = "b2".repeat(16);
+const [SHIFT, ATLAS] = ["1".repeat(32), "2".repeat(32)] as const;
+const [OWN_ONE, QUAY] = ["3".repeat(32), "4".repeat(32)] as const;
+/**
+ * Two projects the organisation is in, an editor named for the first alone,
+ * one the person is in, and one where another organisation named them.
+ */
+const PROJECTS = new Map<string, StoredProject>([
+  [
+    SHIFT,
+    {
+      ...{ name: "Night Shift", description: "", invitations: [] },
+      members: [{ account: NORTH, role: "contributor" }],
+      named: { [NORTH]: [OWN] },
+    },
+  ],
+  [
+    ATLAS,
+    {
+      ...{ name: "Atlas", description: "", invitations: [], isPublic: true },
+      members: [{ account: NORTH, role: "owner" }],
+    },
+  ],
+  [
+    OWN_ONE,
+    {
+      ...{ name: "Own work", description: "", invitations: [] },
+      members: [{ account: OWN, role: "owner" }],
+    },
+  ],
+  [
+    QUAY,
+    {
+      ...{ name: "Quay", description: "", invitations: [] },
+      members: [{ account: HARBOUR, role: "owner" }],
+      named: { [HARBOUR]: [OWN] },
+    },
+  ],
+]);
 const POST_AS = en["compose.postAs"].replace("{name}", NAME);
 
 /** The composer of an editor of a verified organisation whose device holds the voice key. */
@@ -35,10 +74,12 @@ async function open({
   role = "editor",
   kept,
   problem = null,
+  projects = new Map(),
 }: {
   role?: Role;
   kept?: AccountValue<Kept>;
   problem?: Problem | null;
+  projects?: Map<string, StoredProject>;
 } = {}) {
   const photos = memoryPhotos();
   const newest = { ...textPost("1".repeat(64), NORTH, "Dusk", 1), language: "fr" };
@@ -52,7 +93,7 @@ async function open({
     verifiedAt: 1,
   };
   const memory = memoryApi(
-    { posts: new Map([[NORTH, [newest]]]), organisations: new Map([[NORTH, studio]]) },
+    { posts: new Map([[NORTH, [newest]]]), organisations: new Map([[NORTH, studio]]), projects },
     { photos: photos.kit, ...(kept && { kept }) },
   );
   const held: readonly KeyKind[] = ["voice"];
@@ -62,13 +103,17 @@ async function open({
     world.problem === null
       ? ({ ok: true, value: { ...rest, held: world.held } } as const)
       : ({ ok: false, problem: world.problem } as const);
+  const prepared = jest.spyOn(memory.api, "preparePost");
   const api = { ...memory.api, voice: { ...memory.api.voice, read } };
   await renderScreens(api, {
     index: () => <ComposeScreen api={api} />,
     "organisation-page/[organisation]": () => <Text>page of the organisation</Text>,
+    "members-posts/[project]": () => <Text>posts for the members</Text>,
   });
   await act(async () => {});
-  return { api, memory, photos, world, draft: storesFor(api).draft };
+  /** Where each post was to show, as the session was asked. */
+  const asked = () => prepared.mock.calls.map(([post]) => post.places);
+  return { api, memory, photos, world, asked, draft: storesFor(api).draft };
 }
 
 const press = async (name: string) => fireEvent.press(await screen.findByRole("button", { name }));
@@ -124,9 +169,129 @@ it("takes the place of the pages chosen for a post of one's own", async () => {
   await screen.findByTestId("meaning-organisation");
   await choose("Studio North");
   await screen.findByTestId("meaning-voice");
+  expect(draft.getSnapshot().pages.organisation).toBeNull();
   await choose(en["compose.voiceYou"]);
   expect(draft.getSnapshot().pages.organisation).toBeNull();
   expect(screen.queryByTestId("meaning-voice")).toBeNull();
+});
+
+it("goes into a project the organisation is in, for its members alone, and says so before", async () => {
+  const opened = await open({ role: "admin", projects: PROJECTS });
+  await write();
+  await choose("Studio North");
+  await press(en["places.changeProject"]);
+  expect(await screen.findByRole("button", { name: "Atlas" })).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: "Own work" })).toBeNull();
+  await press("Night Shift");
+  const meaning = await screen.findByTestId("meaning-project");
+  expect(meaning).toHaveTextContent(
+    `Only the members of ${inSentence("Night Shift")} see the post, as one of ${NAME}`,
+    { exact: false },
+  );
+  expect(screen.getByTestId("meaning-voice")).toHaveTextContent(/Whoever sees the post/);
+  await press(POST_AS);
+  expect(await screen.findByText("posts for the members")).toBeOnTheScreen();
+  expect(screen).toHaveSearchParams({ project: SHIFT, organisation: NORTH });
+  expect(opened.asked()).toEqual([
+    { organisation: null, project: SHIFT, onTimeline: false, membersOnly: true },
+  ]);
+});
+
+it("stands on the organisation's page too when its project is public", async () => {
+  const opened = await open({ role: "owner", projects: PROJECTS });
+  await write();
+  await choose("Studio North");
+  await press(en["places.changeProject"]);
+  await press("Atlas");
+  expect(await screen.findByTestId("meaning-project")).toHaveTextContent(/Everyone also sees/);
+  expect(screen.queryByText(en["compose.alsoProfile"])).toBeNull();
+  await press(POST_AS);
+  expect(await screen.findByText("page of the organisation")).toBeOnTheScreen();
+  expect(opened.asked()).toEqual([{ organisation: null, project: ATLAS, onTimeline: true }]);
+});
+
+it("offers an editor the projects for which the organisation named them", async () => {
+  await open({ projects: PROJECTS });
+  await choose("Studio North");
+  await press(en["places.changeProject"]);
+  expect(await screen.findByRole("button", { name: "Night Shift" })).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: "Atlas" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Quay" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Own work" })).toBeNull();
+});
+
+it("says that everyone would see it on the organisation's page once its project went public", async () => {
+  const { memory } = await open({ role: "admin", projects: PROJECTS });
+  await write();
+  await choose("Studio North");
+  await press(en["places.changeProject"]);
+  await press("Night Shift");
+  await screen.findByTestId("meaning-project");
+  memory.publishSteps({ kind: "refused", code: "project_public" });
+  await press(POST_AS);
+  expect(await screen.findByText(en["compose.error.voice.now_public"])).toBeOnTheScreen();
+  expect(screen.getByTestId("meaning-project")).toHaveTextContent(/Everyone also sees/);
+});
+
+it("waits for the organisation alone after a project of the person's own could not be read", async () => {
+  const { api, draft, world } = await open({ role: "admin", projects: PROJECTS });
+  await write();
+  jest.spyOn(api.projects, "read").mockResolvedValue(refused({ kind: "unreachable" }));
+  await press(en["places.changeProject"]);
+  await press("Own work");
+  expect(await screen.findByText(en["compose.blocked.pages"])).toBeOnTheScreen();
+  world.problem = { kind: "unreachable" };
+  await choose("Studio North");
+  expect(await screen.findByText(en["compose.blocked.voice"])).toBeOnTheScreen();
+  // Such a post stands on the organisation's own page, and on that of no other.
+  const page = { id: HARBOUR, name: "Harbour", readers: "everyone", takesPosts: true } as const;
+  await act(async () => draft.setPage("organisation", { ...page, publicAt: null }));
+  expect(draft.getSnapshot().pages.organisation).toBeNull();
+});
+
+it("leaves no project of the organisation to a post of the person's own", async () => {
+  const { draft } = await open({ role: "admin", projects: PROJECTS });
+  await choose("Studio North");
+  await press(en["places.changeProject"]);
+  await press("Night Shift");
+  await screen.findByTestId("meaning-project");
+  await choose(en["compose.voiceYou"]);
+  expect(draft.getSnapshot().pages.project).toBeNull();
+  await press(en["places.changeProject"]);
+  expect(await screen.findByRole("button", { name: "Own work" })).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: "Night Shift" })).toBeNull();
+});
+
+it("takes no project of the person's own whose answer comes once the post is by the organisation", async () => {
+  const { api, draft } = await open({ role: "admin", projects: PROJECTS });
+  const read = api.projects.read;
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  jest.spyOn(api.projects, "read").mockImplementation(async (id) => {
+    await held;
+    return read(id);
+  });
+  await press(en["places.changeProject"]);
+  await press("Own work");
+  await choose("Studio North");
+  await screen.findByTestId("meaning-voice");
+  await act(async () => answer());
+  expect(draft.getSnapshot().pages.project).toBeNull();
+  expect(screen.queryByTestId("meaning-project")).toBeNull();
+});
+
+it("comes back after the phone ended the app for the same project, read as the organisation", async () => {
+  const kept = storedWords(memoryStorage()).of(OWN);
+  const pages = { organisation: null, project: SHIFT };
+  kept.write({ post: { ...NO_WORDS, text: "Dusk", language: "de", voice: NORTH, pages } });
+  const { memory, asked } = await open({ role: "admin", kept, projects: PROJECTS });
+  expect(await screen.findByTestId("meaning-project")).toHaveTextContent(/as one of/);
+  expect(memory.requests).not.toContain(`GET /projects/${SHIFT}`);
+  await press(POST_AS);
+  expect(await screen.findByText("posts for the members")).toBeOnTheScreen();
+  expect(asked()).toMatchObject([{ project: SHIFT, membersOnly: true }]);
 });
 
 it("is not offered to somebody who may not publish for any organisation", async () => {

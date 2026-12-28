@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
 import { isolate } from "../i18n/isolate";
-import { managesPage } from "../members/api";
+import { type EntryLists, managesPage } from "../members/api";
 import { MemberScreen } from "../members/MemberScreen";
 import { VOICES_OFFERED } from "../members/offered";
 import { MESSAGES_OFFERED } from "../messages/offered";
@@ -25,13 +26,23 @@ const WORDS = {
  */
 export function OrganisationScreen({ api, id }: { api: AccountApi; id: string }) {
   const { organisations, announcer } = storesFor(api);
+  const [lists] = useState(
+    (): EntryLists<Role, OrganisationEntry> => ({
+      saw: (_, now) => organisations.update(now.id, () => now),
+      member: (page, account, role) => {
+        if (account !== api.account) return;
+        if (role === null) organisations.filter((entry) => entry.id !== page);
+        else organisations.update(page, (entry) => ({ ...entry, role }));
+      },
+    }),
+  );
   return (
     <MemberScreen<Role, OrganisationEntry, Organisation>
       api={api}
       id={id}
       kind="organisation"
       requests={api.organisations}
-      entries={organisations}
+      lists={lists}
       words={WORDS}
       roles={ROLE_WORDS}
       invites={invites}

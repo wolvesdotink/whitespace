@@ -153,7 +153,7 @@ it("takes a video that it uploaded back from Whitespace as the person removes it
   expect(back()).toEqual(["DELETE /media/scans/16/copy", "DELETE /media/scans/16/copy"]);
 });
 
-const NORTH = { id: "a".repeat(32), name: "North", language: null };
+const NORTH = { id: "a".repeat(32), name: "North", language: null, manages: true };
 it.each([
   [
     "the connected computer",
