@@ -108,6 +108,12 @@ pub enum Code {
     /// `project_opens_later`: the post is a part with a price, and its project
     /// has to stay private for some days yet.
     ProjectOpensLater,
+    /// `partnership_not_running`: no paid month runs in the partnership that the
+    /// request names, or its author does not deliver in it.
+    PartnershipNotRunning,
+    /// `missing_partnership_label`: a post for a partnership lacks the
+    /// paid-partnership label.
+    MissingPartnershipLabel,
     /// `too_many_highlights`: the author has as many highlights as a profile
     /// shows, [`MAX_HIGHLIGHTS`](crate::MAX_HIGHLIGHTS).
     TooManyHighlights,
@@ -153,7 +159,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 49] = [
+    pub const ALL: [Self; 51] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -187,6 +193,8 @@ impl Code {
         Self::PageNotPublic,
         Self::DraftNotApproved,
         Self::ProjectOpensLater,
+        Self::PartnershipNotRunning,
+        Self::MissingPartnershipLabel,
         Self::TooManyHighlights,
         Self::PageNotFound,
         Self::PostNotFound,
@@ -241,6 +249,8 @@ impl Code {
             Self::PageNotPublic => "page_not_public",
             Self::DraftNotApproved => "draft_not_approved",
             Self::ProjectOpensLater => "project_opens_later",
+            Self::PartnershipNotRunning => "partnership_not_running",
+            Self::MissingPartnershipLabel => "missing_partnership_label",
             Self::TooManyHighlights => "too_many_highlights",
             Self::PageNotFound => "page_not_found",
             Self::PostNotFound => "post_not_found",
@@ -306,6 +316,7 @@ impl Code {
             | Self::MediaRefused
             | Self::DurationMismatch
             | Self::UnsupportedRatio
+            | Self::MissingPartnershipLabel
             | Self::PosterMissing
             | Self::PostUnfit
             | Self::SameAccount
@@ -315,6 +326,7 @@ impl Code {
             | Self::PageNotPublic
             | Self::DraftNotApproved
             | Self::ProjectOpensLater
+            | Self::PartnershipNotRunning
             | Self::TooManyHighlights
             | Self::TopicRemoved
             | Self::AreaRemoved

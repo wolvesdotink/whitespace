@@ -882,6 +882,8 @@ const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.free
   too_long: "not_published",
   unused_media: "not_published",
   too_many_highlights: "not_published",
+  missing_partnership_label: "not_published",
+  partnership_not_running: "not_published",
   aspect_mismatch: "not_published",
   media_not_scanned: "not_published",
   media_refused: "not_published",

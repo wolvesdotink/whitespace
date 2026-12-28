@@ -214,7 +214,9 @@ export function postIdText(envelope: Uint8Array): string /*throws*/ {
  *
  * # Errors
  *
- * The parse errors of section 5.
+ * The parse errors of section 5, and `unknown_critical_extension` for a
+ * partnership, whose fee [`CollaborationTerms`] cannot show yet: an app would
+ * show it as work without a price.
  */
 export function readTerms(terms: Uint8Array): CollaborationTerms /*throws*/ {
     const __rb: Uint8Array = uniffiCaller.rustCallWithError(
@@ -7678,7 +7680,7 @@ function uniffiEnsureInitialized() {
     if (nativeModule().uniffi_ws_ffi_checksum_func_post_id_text() !== 27817) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_post_id_text");
     }
-    if (nativeModule().uniffi_ws_ffi_checksum_func_read_terms() !== 42590) {
+    if (nativeModule().uniffi_ws_ffi_checksum_func_read_terms() !== 16477) {
         throw new UniffiInternalError.ApiChecksumMismatch("uniffi_ws_ffi_checksum_func_read_terms");
     }
     if (nativeModule().uniffi_ws_ffi_checksum_func_sha256_text() !== 48539) {

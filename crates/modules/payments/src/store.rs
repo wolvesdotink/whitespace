@@ -285,9 +285,16 @@ pub(crate) async fn enter(
     }
     save(&mut tx, id, &book, entered, now).await?;
     if is_off && book.charge_id.is_some() {
-        // The part can be paid again, for what the terms say now.
-        let end = "UPDATE payments.parts SET ended = true WHERE payment = $1";
-        sqlx::query(end).bind(id).execute(&mut *tx).await?;
+        // The part can be paid again, for what the terms say now. No month
+        // follows the first one of a partnership. Two statements, so the rows are
+        // locked in the order of a deletion.
+        let page = "UPDATE payments.parts SET ended = true WHERE payment = $1";
+        sqlx::query(page).bind(id).execute(&mut *tx).await?;
+        let end = "UPDATE payments.monthly \
+                   SET ended_at = $2, end_reason = 'not_renewed', next_try = 0 \
+                   WHERE id = $1 AND ended_at IS NULL";
+        let end = sqlx::query(end).bind(id).bind(now);
+        end.execute(&mut *tx).await?;
     }
     let is_part = book.part.is_some();
     if book.is_charged() && !was_charged && !book.give_back {
@@ -662,7 +669,7 @@ pub(crate) async fn book(conn: &mut PgConnection, id: Uuid) -> Result<Book, sqlx
                      SELECT giver FROM payments.support WHERE payment = p.id \
                      UNION ALL SELECT giver FROM payments.parts WHERE payment = p.id) s \
                  JOIN payments.payees y ON y.payee = s.giver), \
-             'stopped_at', (SELECT m.ended_at FROM payments.support s \
+             'stopped_at', (SELECT m.ended_at FROM payments.months s \
                  JOIN payments.monthly m ON m.id = s.monthly WHERE s.payment = p.id), \
              'payee_left', y.deleted_at, 'suspended', CASE WHEN p.project IS NULL \
                  THEN y.suspended ELSE h.project IS NOT NULL END) \

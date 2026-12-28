@@ -14,7 +14,7 @@ use ws_core::{
     AppState, LimitClass, PathId, Problem, SignedRequest, hex, limited, organisation_query, path_id,
 };
 use ws_protocol::AccountId;
-use ws_protocol::terms::{Part, PartKind, Payment, Side, SignedTerms, TermsFields};
+use ws_protocol::terms::{Monthly, Part, PartKind, Payment, Side, SignedTerms, TermsFields};
 
 use crate::error::{Code, Failure, unverified};
 use crate::routes::ORGANISATION;
@@ -97,7 +97,8 @@ pub struct CollaborationPartInput {
     pub by: CollaborationSide,
     /// The last day on which it goes live, in days since 1970-01-01, in UTC. It
     /// has not passed and is at most 366 days ahead, unless the version that
-    /// holds has the same part.
+    /// holds has the same part. 0 in a partnership, which owes the part in each
+    /// month.
     pub last_day: u32,
     /// What it shows, 1 to 500 grapheme clusters.
     pub shows: String,
@@ -107,6 +108,18 @@ pub struct CollaborationPartInput {
     pub price: Option<u32>,
 }
 
+/// What makes the terms a partnership.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CollaborationMonthlyInput {
+    /// What the side in `payer` pays for each month in advance, in euro cents,
+    /// 1000 to 200000.
+    pub fee: u32,
+    /// The last day on which a month begins, in days since 1970-01-01, in UTC.
+    /// It has not passed and is at most 366 days ahead, unless the version that
+    /// holds has the same day. Absent for a partnership without an end.
+    pub last_start: Option<u32>,
+}
+
 /// The body of `POST /collaborations/requests/{id}/terms`.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CollaborationTermsInput {
@@ -114,11 +127,13 @@ pub struct CollaborationTermsInput {
     /// caller read.
     pub number: u32,
     /// The side that will own the project. Once the project is there, the side
-    /// that the version that holds names.
+    /// that the version that holds names. A partnership has no project, and
+    /// names the side in `payer`.
     pub owner: CollaborationSide,
-    /// In how many days the other side answers a draft, 3 to 14.
+    /// In how many days the other side answers a draft, 3 to 14. 0 in a
+    /// partnership, which has no drafts.
     pub answer_days: u8,
-    /// How often it may ask for changes, 0 to 5.
+    /// How often it may ask for changes, 0 to 5. 0 in a partnership.
     pub change_rounds: u8,
     /// How many days a post stays public at least, 0 to 365.
     pub public_days: u16,
@@ -133,8 +148,13 @@ pub struct CollaborationTermsInput {
     /// The side that pays for the parts with a price, an organisation, which
     /// delivers none of them. Absent if no part has a price. The hub writes the
     /// commission beside the prices: that of the version that holds if it has
-    /// prices, otherwise its rate of now.
+    /// prices, otherwise its rate of now. In a partnership it pays the fee, and
+    /// a person delivers every part.
     pub payer: Option<CollaborationSide>,
+    /// There if the terms are a partnership: `parts` is what the other side
+    /// delivers in each month, and none has a price of its own. Later versions
+    /// are partnerships too, and those of other terms never are.
+    pub monthly: Option<CollaborationMonthlyInput>,
     /// What the writer says about this version, up to 500 grapheme clusters.
     /// May be empty. Both sides read it, and neither signs it.
     pub note: String,
@@ -255,6 +275,20 @@ fn text(input: &str, max: usize) -> Result<String, Failure> {
 /// the sides and the commission.
 fn fields(input: CollaborationTermsInput, request: [u8; 16]) -> Result<TermsFields, Failure> {
     let title = parse_name(&input.title);
+    let payer = input.payer.map(Side::from);
+    let monthly = match (input.monthly, payer) {
+        (None, _) => None,
+        (Some(monthly), Some(payer)) => Some(Monthly {
+            payer,
+            commission_rate: 0,
+            fee: monthly.fee,
+            last_start: monthly.last_start,
+        }),
+        (Some(_), None) => {
+            let detail = "A partnership names the side that pays.";
+            return Err(Failure::refuse(Code::InvalidTerms, detail));
+        }
+    };
     let part = |part: CollaborationPartInput| {
         Ok(Part {
             kind: match part.kind {
@@ -283,10 +317,11 @@ fn fields(input: CollaborationTermsInput, request: [u8; 16]) -> Result<TermsFiel
             .into_iter()
             .map(part)
             .collect::<Result<_, Failure>>()?,
-        payment: input.payer.map(|payer| Payment {
-            payer: payer.into(),
+        payment: payer.filter(|_| monthly.is_none()).map(|payer| Payment {
+            payer,
             commission_rate: 0,
         }),
+        monthly,
         extensions: Vec::new(),
     })
 }
@@ -343,7 +378,7 @@ async fn read_collaboration_terms(
         (status = 200, description = "The version was written before.", body = CollaborationTerms),
         (status = 400, description = "`malformed`, `invalid_title`, `invalid_terms`, `invalid_note`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "`paid_work_closed`: the hub takes no prices.", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "`paid_work_closed`: the hub takes neither prices nor partnerships.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`request_not_found`, `organisation_not_found`.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "`terms_changed`, `version_limit_reached`, `request_removed`, `page_not_public`, `price_fixed`: a part that is paid or has a draft has another price, or one that somebody paid or drafted before comes back with a price.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
@@ -378,7 +413,7 @@ async fn write_collaboration_terms(
 /// version keeps the other side from signing this one. The version holds once
 /// both sides signed it. The first one that holds creates the project, private
 /// and with its title as the name: the side that the terms name owns it, and the
-/// other is an admin. The money of a paid part that the version leaves out goes
+/// other is an admin. A partnership creates none. The money of a paid part that the version leaves out goes
 /// back to whoever paid.
 #[utoipa::path(
     post,

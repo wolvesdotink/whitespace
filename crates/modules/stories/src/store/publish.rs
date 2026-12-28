@@ -2,10 +2,10 @@
 
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
-    ActingRole, AppState, Caller, ContentCases, GoesLive, HubDirectory, HubRecordSigner,
-    KeyDirectory, ManifestReceipt, ManifestRecords, ManifestUse, ObjectHints, PageStanding,
-    PlaceToPublish, Recording, ShowsImage, SignedRequest, Standing, lock_projects_to_publish,
-    may_act, plays_as_signed, read_as_member,
+    ActingRole, AppState, Caller, ContentCases, ForPartnership, GoesLive, HubDirectory,
+    HubRecordSigner, KeyDirectory, ManifestReceipt, ManifestRecords, ManifestUse, ObjectHints,
+    PageStanding, PlaceToPublish, Recording, ShowsImage, SignedRequest, Standing,
+    lock_projects_to_publish, may_act, plays_as_signed, read_as_member,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::limits::STORY_LIFETIME_SECS;
@@ -13,6 +13,7 @@ use ws_protocol::post::{
     AspectRatio, DirectoryAnswers, KeyStatus, Publication, Receipts, VideoBlock,
 };
 use ws_protocol::story::{MentionOpening, SignedStory, StoryContent};
+use ws_protocol::terms::PartKind;
 use ws_protocol::{AccountId, ContentId, KeyId, Manifest, ObjectRole, UnixTime};
 
 use super::{
@@ -63,6 +64,8 @@ pub(crate) struct Beside<'a> {
     pub(crate) mention: Option<&'a MentionOpening>,
     /// The approved draft of a collaboration that it shows.
     pub(crate) draft: Option<&'a ContentId>,
+    /// The request of the partnership that it counts for.
+    pub(crate) partnership: Option<&'a [u8; 16]>,
 }
 
 /// Publishes a story for the account of the signed request `asked`, or for
@@ -161,6 +164,7 @@ async fn decide(
         project,
         mention,
         draft,
+        partnership,
     }: Beside<'_>,
 ) -> Result<Outcome, Failure> {
     let story_id = signed.content_id();
@@ -349,6 +353,13 @@ async fn decide(
         }
     }
 
+    if partnership.is_some() && !story.contents().paid_partnership() {
+        return Err(Failure::refuse(
+            Code::MissingPartnershipLabel,
+            "A story for a partnership carries the paid-partnership label.",
+        ));
+    }
+
     let Some(media_key) = hub.media_key else {
         return Ok(Outcome::Draft(now));
     };
@@ -364,7 +375,7 @@ async fn decide(
         }
         None => GoesLive::Live { paid_by: None },
     };
-    let GoesLive::Live { paid_by } = live else {
+    let GoesLive::Live { mut paid_by } = live else {
         return Err(draft_not_approved());
     };
     // A paid part may have taken the project public.
@@ -372,6 +383,23 @@ async fn decide(
         (Some(project), Some(_)) if for_members => is_private(conn, state, project).await?,
         _ => for_members,
     };
+    if let Some(request) = partnership {
+        let drafts = drafts.ok_or(Failure::Internal("the app has no collaborations"))?;
+        let counts = ForPartnership {
+            request,
+            author: &account,
+            content: &story_id,
+            kind: PartKind::Story,
+            at: now,
+        };
+        paid_by = drafts.counts_for_partnership(state, conn, counts).await?;
+        if paid_by.is_none() {
+            return Err(Failure::refuse(
+                Code::PartnershipNotRunning,
+                "No paid month of this partnership runs, or the account does not deliver in it.",
+            ));
+        }
+    }
     sqlx::query(
         "INSERT INTO stories.stories
              (story_id, account, published_at, envelope, signer_key_id, record, manifest_id,

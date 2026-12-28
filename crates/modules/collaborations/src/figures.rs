@@ -426,7 +426,7 @@ async fn look_at(state: &AppState, clock: &dyn KeyDirectory, draft: &[u8]) -> Re
     let live: Option<Live> = sqlx::query_as(
         "SELECT r.id, r.sender, r.recipient, d.side, d.part, d.nth, d.live_at
          FROM collaborations.requests r JOIN collaborations.drafts d ON d.request = r.id
-         WHERE d.content_id = $1 AND d.live_at IS NOT NULL FOR UPDATE OF r",
+         WHERE d.content_id = $1 AND d.live_at IS NOT NULL FOR NO KEY UPDATE OF r",
     )
     .bind(draft)
     .fetch_optional(&mut *tx)

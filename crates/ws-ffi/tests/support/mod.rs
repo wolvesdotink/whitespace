@@ -657,6 +657,7 @@ impl Fixture {
                 payer: Side::Second,
                 commission_rate: 500,
             }),
+            monthly: None,
             extensions: Vec::new(),
         })
         .unwrap();

@@ -242,7 +242,7 @@ pub(crate) async fn say(
     };
     let (mut tx, account, _) = begun;
     // Of two names at once the second counts the first.
-    sqlx::query("SELECT 1 FROM collaborations.requests WHERE id = $1 FOR UPDATE")
+    sqlx::query("SELECT 1 FROM collaborations.requests WHERE id = $1 FOR NO KEY UPDATE")
         .bind(&request[..])
         .execute(&mut *tx)
         .await?;

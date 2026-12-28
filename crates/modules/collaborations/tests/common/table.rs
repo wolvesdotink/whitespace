@@ -27,6 +27,8 @@ pub const TODAY: u32 = 20_833;
 pub const DAY: u64 = 86_400;
 /// The seed of an organisation, of which the account of seed 3 is an admin.
 pub const ORGANISATION: u8 = 8;
+/// The seed of another organisation, for which nobody acts.
+pub const STUDIO: u8 = 9;
 
 /// The device key of the account of `seed`.
 pub fn device(seed: u8) -> SigningKey {
@@ -129,7 +131,7 @@ impl HubDirectory for NoHubKeys {
     }
 }
 
-/// [`TestStanding`], with [`ORGANISATION`] as an organisation.
+/// [`TestStanding`], with [`ORGANISATION`] and [`STUDIO`] as organisations.
 pub struct WithOrganisation;
 
 impl AccountStanding for WithOrganisation {
@@ -141,8 +143,8 @@ impl AccountStanding for WithOrganisation {
         Box::pin(async move {
             let standings = TestStanding.lock_standing(conn, accounts).await?;
             let standing = |(account_id, standing): (&AccountId, Standing)| {
-                let is_page = *account_id == account(ORGANISATION) && standing == Standing::Active;
-                if is_page {
+                let is_page = [ORGANISATION, STUDIO].map(account).contains(account_id);
+                if is_page && standing == Standing::Active {
                     Standing::Organisation
                 } else {
                     standing

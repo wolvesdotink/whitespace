@@ -76,6 +76,11 @@ const PART_RETURNED: &str = "part_returned";
 const PART_OBJECTED: &str = "part_objected";
 const OBJECTION_DECIDED: &str = "objection_decided";
 
+/// The kinds of a partnership. One request makes one of each.
+const MONTH_OVER: &str = "month_over";
+const MONTH_NOT_CHARGED: &str = "month_not_charged";
+const PARTNERSHIP_ENDED: &str = "partnership_ended";
+
 /// The kinds that owners of an organisation read while they own it. None may
 /// go unread, since its money depends on it, and each organisation makes one of
 /// each.
@@ -88,7 +93,7 @@ const COLLECTED: &str = "post_collected";
 
 /// The kinds under the bound for decisions that a list leaves out once what
 /// they say has ended.
-const ENDING: [&str; 17] = [
+const ENDING: [&str; 20] = [
     ANNOUNCED,
     PART_EXPECTED,
     KEY_SHARED,
@@ -103,6 +108,9 @@ const ENDING: [&str; 17] = [
     PART_RETURNED,
     PART_OBJECTED,
     OBJECTION_DECIDED,
+    MONTH_OVER,
+    MONTH_NOT_CHARGED,
+    PARTNERSHIP_ENDED,
     PAYOUT_FAILED,
     LOGIN_OPEN,
     COLLECTED,
@@ -240,6 +248,14 @@ pub(crate) enum Subject {
     PartObjected([u8; 16]),
     /// Staff decided about an objection for the request with this id.
     ObjectionDecided([u8; 16]),
+    /// A month of the partnership of the request with this id is over, and the
+    /// account pays for it.
+    MonthOver([u8; 16]),
+    /// The account could not be charged for the next month of the partnership of
+    /// the request with this id.
+    MonthNotCharged([u8; 16]),
+    /// No month follows in the partnership of the request with this id.
+    PartnershipEnded([u8; 16]),
     /// An organisation added the account, who hides being its member, to the
     /// message thread of the request with this id.
     ThreadOffered([u8; 16]),
@@ -304,6 +320,9 @@ impl Subject {
             Self::PartReturned(_) => PART_RETURNED,
             Self::PartObjected(_) => PART_OBJECTED,
             Self::ObjectionDecided(_) => OBJECTION_DECIDED,
+            Self::MonthOver(_) => MONTH_OVER,
+            Self::MonthNotCharged(_) => MONTH_NOT_CHARGED,
+            Self::PartnershipEnded(_) => PARTNERSHIP_ENDED,
             Self::ThreadOffered(_) => "thread_offered",
             Self::WebsiteUnproven(_) => "website_unproven",
             Self::VerificationEnded(_) => "verification_ended",
@@ -358,6 +377,9 @@ impl Subject {
             | Self::PartReturned(id)
             | Self::PartObjected(id)
             | Self::ObjectionDecided(id)
+            | Self::MonthOver(id)
+            | Self::MonthNotCharged(id)
+            | Self::PartnershipEnded(id)
             | Self::ThreadOffered(id)
             | Self::WebsiteUnproven(id)
             | Self::VerificationEnded(id) => id,
@@ -424,6 +446,9 @@ impl Subject {
             PART_RETURNED => Self::PartReturned,
             PART_OBJECTED => Self::PartObjected,
             OBJECTION_DECIDED => Self::ObjectionDecided,
+            MONTH_OVER => Self::MonthOver,
+            MONTH_NOT_CHARGED => Self::MonthNotCharged,
+            PARTNERSHIP_ENDED => Self::PartnershipEnded,
             "thread_offered" => Self::ThreadOffered,
             "website_unproven" => Self::WebsiteUnproven,
             "verification_ended" => Self::VerificationEnded,
@@ -554,6 +579,7 @@ async fn add_on(
                           'draft_changes_asked', 'draft_answer_due', 'thread_offered',
                           'part_paid', 'part_returned', 'part_objected',
                           'objection_decided',
+                          'month_over', 'month_not_charged', 'partnership_ended',
                           'website_unproven', 'verification_ended')
              AND n.made_at < $5",
     )

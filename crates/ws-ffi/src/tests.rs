@@ -542,8 +542,14 @@ fn terms_read_and_sign_as_the_vectors_say() {
         // before the count of extensions.
         let terms = &signed_part(&theirs)[42 + 30..];
         let terms = &terms[..terms.len() - 1];
-        let read = crate::read_terms(terms).unwrap();
         let fields = &contents["terms"];
+        let read = crate::read_terms(terms);
+        if !fields["monthly"].is_null() {
+            // No app can show one yet.
+            assert_eq!(code(read), ErrorCode::UnknownCriticalExtension, "{name}");
+            continue;
+        }
+        let read = read.unwrap();
         let parts: Vec<Value> = read
             .parts
             .iter()
@@ -569,6 +575,7 @@ fn terms_read_and_sign_as_the_vectors_say() {
             "payment": read.payer.zip(read.commission_rate).map(|(payer, rate)| {
                 serde_json::json!({ "payer": payer, "commission_rate": rate })
             }),
+            "monthly": null,
             "extensions": fields["extensions"],
         });
         assert_eq!(&shown, fields, "{name}");

@@ -369,7 +369,8 @@ impl Event for PayoutFailed {
 /// the other side. The exceptions are [`CollaborationChange::ThreadOffered`],
 /// which comes from the own side of `account`,
 /// [`CollaborationChange::ObjectionDecided`], which staff did, and the two of the
-/// money of a part, which the payments module publishes once its ledger has it.
+/// money of a part, which the payments module publishes once its ledger has it, and what the payments module
+/// publishes of the months of a partnership.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CollaborationChanged {
     /// The request's id, as 32 lowercase hex digits.
@@ -415,6 +416,14 @@ pub enum CollaborationChange {
     PartObjected,
     /// Staff decided about an objection. Both sides hear of it.
     ObjectionDecided,
+    /// A month of the partnership that `account` pays for is over. It can
+    /// object now, and silence confirms the month.
+    MonthOver,
+    /// The payment service could not charge `account` for the next month.
+    MonthNotCharged,
+    /// The other side ended the partnership, or the hub asks for no further
+    /// month. Then both sides hear of it.
+    PartnershipEnded,
 }
 
 impl Event for CollaborationChanged {

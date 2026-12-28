@@ -119,6 +119,12 @@ pub enum Code {
     /// `objection_waits`: staff decide once the other side has written, or its
     /// days are over.
     ObjectionWaits,
+    /// `partnership_not_found`: the terms that hold are no partnership.
+    PartnershipNotFound,
+    /// `month_not_found`: the caller paid for no such month of a partnership.
+    MonthNotFound,
+    /// `month_open`: a month of a partnership is not over, so nobody confirms it.
+    MonthOpen,
     /// The code of section 8 of `docs/protocol/collaborations.md` for a
     /// signature that does not verify.
     Unverified(Error),
@@ -175,6 +181,9 @@ impl RefusalCode for Code {
             Self::ObjectionNotFound => "objection_not_found",
             Self::ObjectionClosed => "objection_closed",
             Self::ObjectionWaits => "objection_waits",
+            Self::PartnershipNotFound => "partnership_not_found",
+            Self::MonthNotFound => "month_not_found",
+            Self::MonthOpen => "month_open",
             Self::Unverified(error) => error.code(),
         }
     }
@@ -211,11 +220,14 @@ impl RefusalCode for Code {
             | Self::CannotObject
             | Self::ObjectionClosed
             | Self::ObjectionWaits
+            | Self::MonthOpen
             | Self::PageNotPublic => StatusCode::CONFLICT,
             Self::RequestNotFound
             | Self::PartNotFound
             | Self::DraftNotFound
             | Self::ObjectionNotFound
+            | Self::PartnershipNotFound
+            | Self::MonthNotFound
             | Self::PostNotFound => StatusCode::NOT_FOUND,
             Self::PaidWorkClosed => StatusCode::FORBIDDEN,
             Self::AccountDeleted => StatusCode::GONE,
