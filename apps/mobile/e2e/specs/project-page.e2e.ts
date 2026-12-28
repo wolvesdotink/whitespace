@@ -156,3 +156,95 @@ test("an owner announces that a project goes public, reads until when, and calls
   await page.getByRole("link", { name: text("organisation.seePublicPage"), exact: true }).click();
   await expect(page.getByTestId("project-owner")).toBeVisible();
 });
+
+test("an owner names a colleague to act for the organisation in a project, who finds it and stops", async ({
+  page,
+  newContext,
+  shoot,
+}) => {
+  test.slow();
+  const inspect = async (on: Page, name: string) => {
+    await expectNoHorizontalOverflow(on, name);
+    await shoot(on, name);
+    await walkScreen(on, name);
+    await expectAccessible(on, name);
+  };
+  const north = isolated("Studio North");
+  const ada = isolated("Ada Author");
+  await signedInAccount(page, newProfile("Vera Viewer"));
+  const colleague = await secondAccount(newContext, newProfile("Ada Author"));
+  const { project } = await newProject(page);
+  await openApp(page, "/new-organisation");
+  await page.getByTestId("organisation-name").fill("Studio North");
+  await button(page, text("newOrganisation.create")).click();
+  await expect(page.getByTestId("member")).toBeVisible();
+  const organisation = new URL(page.url()).pathname.split("/").at(-1) ?? "";
+  await button(page, text("organisation.invite")).click();
+  await page.getByTestId("invite-handle").fill(`@${colleague.profile.handle}`);
+  await button(page, text("organisation.sendInvitation")).click();
+  await expect(page.getByTestId("sent-invitation")).toBeVisible();
+  await openApp(colleague.page, "/your-organisations");
+  await button(colleague.page, text("organisations.acceptName", { name: north })).click();
+  await expect(colleague.page.getByTestId("invitation")).toHaveCount(0);
+
+  // Only an organisation whose website the hub checked joins a project, so
+  // what the hub says of this one there is the spec's own.
+  let named: string[] = [];
+  const member = { account: organisation, kind: "organisation", role: "admin", joined_at: 1 };
+  const entry = { id: project.id, name: NAME, organisation, role: "admin", archived_at: null };
+  for (const on of [page, colleague.page]) {
+    await on.route(
+      (url) => url.pathname.includes("/projects/") && !url.pathname.includes("/posts/"),
+      (route) => {
+        const url = new URL(route.request().url());
+        const method = route.request().method();
+        const [, rest = ""] = url.pathname.split("/projects/");
+        const [id, part, person] = rest.split("/");
+        if (method === "OPTIONS") return route.continue();
+        if (id === "named")
+          return route.fulfill({
+            json: { projects: named.length > 0 ? [entry] : [], next_cursor: null },
+          });
+        if (id !== project.id || url.searchParams.get("organisation") !== organisation)
+          return route.continue();
+        if (part === "named" && person !== undefined) {
+          named = method === "PUT" ? [person] : [];
+          return route.fulfill({ status: 204 });
+        }
+        const answers: Record<string, unknown> = {
+          named: { people: named },
+          members: { members: [member], next_cursor: null },
+          invitations: { invitations: [], next_cursor: null },
+        };
+        return route.fulfill({
+          json: part === undefined ? { ...project, role: "admin" } : answers[part],
+        });
+      },
+    );
+  }
+  const address = `/project/${project.id}?organisation=${organisation}`;
+  await openApp(page, address);
+  await expect(page.getByTestId("colleague")).toHaveCount(2);
+  await inspect(page, "project in the name of an organisation");
+  await button(page, text("projects.named.addName", { name: ada })).click();
+  await expectAnnounced(
+    page,
+    "announcements",
+    text("projects.named.added", { name: ada, of: north }),
+  );
+  await expect(button(page, text("projects.named.takeBackName", { name: ada }))).toBeVisible();
+
+  await openApp(colleague.page, "/your-projects");
+  await expect(colleague.page.getByTestId("acting-project")).toContainText("Studio North");
+  await inspect(colleague.page, "projects of whoever was named");
+  await colleague.page.getByTestId("acting-project").getByRole("link").click();
+  await expect(colleague.page.getByTestId("member")).toBeVisible();
+  await expect(colleague.page.getByTestId("colleague")).toHaveCount(0);
+  await openApp(colleague.page, "/your-projects");
+  const own = { name: isolated(NAME) };
+  await button(colleague.page, text("projects.acting.stopName", own)).click();
+  await expect(colleague.page.getByTestId("confirm-question")).toBeFocused();
+  await button(colleague.page, text("projects.acting.stop")).click();
+  await expectAnnounced(colleague.page, "announcements", text("projects.acting.stopped", own));
+  await expect(colleague.page.getByTestId("acting-projects-empty")).toBeVisible();
+});

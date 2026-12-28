@@ -164,8 +164,8 @@ export function pageFrom<R extends string, P>(
 /**
  * The requests of one module. A role this version does not know makes the
  * whole answer `unexpected`, also in a list: which rights it holds is
- * unknown, so the app could offer nothing right for it. The requests of
- * `MembershipsApi` name the organisation in `acting`, if any.
+ * unknown, so the app could offer nothing right for it. Each request names
+ * the organisation in `acting`, if any.
  */
 export function pagesApi<R extends string, E, P>(
   hub: ApiClient,
@@ -198,11 +198,19 @@ export function pagesApi<R extends string, E, P>(
   };
   return {
     create: async ({ name, description, creationKey }) =>
-      one(await hub.post(root, { body: { name, description, creation_key: creationKey } })),
+      one(
+        await hub.post(root, {
+          query: acting,
+          body: { name, description, creation_key: creationKey },
+        }),
+      ),
     read: async (id) => {
       const gone = { ok: false, problem: { kind, code: "not_found" } } as const;
       if (!isPageId(id)) return gone;
-      const answer: Answer<SentPage> = await hub.get(`${root}/{id}`, { path: { id } });
+      const answer: Answer<SentPage> = await hub.get(`${root}/{id}`, {
+        path: { id },
+        query: acting,
+      });
       // The members' page: the public one of an organisation has a read of its own.
       return answer.ok && answer.data.role === undefined ? gone : one(answer);
     },
@@ -210,6 +218,7 @@ export function pagesApi<R extends string, E, P>(
       one(
         await hub.put(`${root}/{id}`, {
           path: { id },
+          query: acting,
           body: { ...wordsOf(words), replaces: wordsOf(replaced) },
         }),
       ),
@@ -251,21 +260,37 @@ export function pagesApi<R extends string, E, P>(
       ),
     readMembers: async (id, cursor) =>
       many(
-        await hub.get(`${root}/{id}/members`, { path: { id }, query: query(cursor) }),
+        await hub.get(`${root}/{id}/members`, {
+          path: { id },
+          query: { ...acting, ...query(cursor) },
+        }),
         (data): readonly SentMember[] => data.members,
         ({ account, hidden = false }, role) => ({ account, role, hidden }),
       ),
     readSentInvitations: async (id, cursor) =>
       many(
-        await hub.get(`${root}/{id}/invitations`, { path: { id }, query: query(cursor) }),
+        await hub.get(`${root}/{id}/invitations`, {
+          path: { id },
+          query: { ...acting, ...query(cursor) },
+        }),
         (data) => data.invitations,
         ({ id, account }, role) => ({ id, account, role }),
       ),
     invite: async (id, account, role) =>
-      done(await hub.post(`${root}/{id}/invitations`, { path: { id }, body: { account, role } })),
+      done(
+        await hub.post(`${root}/{id}/invitations`, {
+          path: { id },
+          query: acting,
+          body: { account, role },
+        }),
+      ),
     setMemberRole: async (id, account, role) => {
       const answer = done(
-        await hub.put(`${root}/{id}/members/{account}`, { path: { id, account }, body: { role } }),
+        await hub.put(`${root}/{id}/members/{account}`, {
+          path: { id, account },
+          query: acting,
+          body: { role },
+        }),
       );
       // The hub answers the same for a member who is gone and for a page
       // that is. The screen reads the page next, which tells the second.
@@ -274,6 +299,11 @@ export function pagesApi<R extends string, E, P>(
         : answer;
     },
     removeMember: async (id, account) =>
-      done(await hub.delete(`${root}/{id}/members/{account}`, { path: { id, account } })),
+      done(
+        await hub.delete(`${root}/{id}/members/{account}`, {
+          path: { id, account },
+          query: acting,
+        }),
+      ),
   };
 }

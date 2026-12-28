@@ -23,12 +23,16 @@ Every route but the search is signed, and every answer carries `Cache-Control: n
 | `GET /projects/invitations` | The caller's own open invitations, newest first, in pages. Leaves out those with a block between the caller and the inviter before it chooses the page, so neither a short page nor a cursor tells of one | 200, 400, 401, 404, 410, 413 |
 | `PUT /projects/{id}/members/{account}` | The owner or an admin sets a member's role, or a member lowers their own. The owner hands the project over by setting another member's role to `owner`, and becomes an admin. Setting the role a member already has returns the membership unchanged | 200, 400, 401, 403, 404, 409, 410, 413, 422 |
 | `DELETE /projects/{id}/members/{account}` | The owner or an admin removes a member. A caller who is not a member always gets 204, a contributor 403 | 204, 400, 401, 403, 404, 409, 410, 413 |
+| `GET /projects/{id}/named` | The members of the organisation in `organisation` whom it named to act for it in this project, for its owners and admins, see "Whom an organisation names" | 200, 400, 401, 404, 410, 413 |
+| `PUT /projects/{id}/named/{account}` | An owner or admin of that organisation names a member of it. A repeat changes nothing | 204, 400, 401, 404, 409, 410, 413, 422 |
+| `DELETE /projects/{id}/named/{account}` | An owner or admin takes that back, or the person does, also while suspended. A repeat changes nothing | 204, 400, 401, 404, 410, 413 |
+| `GET /projects/named` | The projects in which an organisation named the caller, newest first, in pages. It takes no `organisation` | 200, 400, 401, 410, 413 |
 | `POST /projects/{id}/leave` | The caller ends their own membership. A caller who is not a member gets 204 | 204, 400, 401, 403, 404, 409, 410, 413 |
 | `POST /projects/{id}/archive` | The owner archives the project for good. A repeat gets 204 | 204, 400, 401, 403, 404, 409, 410, 413 |
 | `PUT /projects/{id}/publication` | The owner announces that the project goes public in 7 days. A repeat changes nothing, and once the project is archived it is 409 `project_archived` | 200, 400, 401, 403, 404, 409, 410, 413 |
 | `DELETE /projects/{id}/publication` | The owner calls that off. A repeat changes nothing, and once the project is public or a paid part of it is live it is 409 `project_public` | 200, 400, 401, 403, 404, 409, 410, 413 |
 
-Rate limit classes of `ws-api`: `POST /projects` is `project_write` (a write to the caller's own records, 10 per account per 10 minutes, a class of its own so creating projects does not stop the person from creating organisations or editing their profile), and so are `PUT /projects/{id}`, `POST /projects/{id}/archive` and both routes of `/projects/{id}/publication`. Inviting, accepting, declining or withdrawing, setting a role, removing a member and leaving are `invitation_write` (60 per account per 10 minutes). The search is `profile_search`, one budget with the searches for people and organisations, since the app asks all of them at once. The other reads are `account_read` (cheap reads of one's own records). See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
+Rate limit classes of `ws-api`: `POST /projects` is `project_write` (a write to the caller's own records, 10 per account per 10 minutes, a class of its own so creating projects does not stop the person from creating organisations or editing their profile), and so are `PUT /projects/{id}`, `POST /projects/{id}/archive` and both routes of `/projects/{id}/publication`. Inviting, accepting, declining or withdrawing, setting a role, removing a member, leaving, and naming somebody or taking that back are `invitation_write` (60 per account per 10 minutes). The search is `profile_search`, one budget with the searches for people and organisations, since the app asks all of them at once. The other reads are `account_read` (cheap reads of one's own records). See "Rate limits" in the [root README](../../../README.md#rate-limits) for the numbers and the reasons.
 
 Bodies:
 
@@ -42,13 +46,15 @@ Bodies:
 - `POST /projects/{id}/invitations/{invitation_id}/accept`: no body. Answers `{"project", "name", "role", "joined_at"}`.
 - `GET /projects/{id}/members`: `{"members": [{"account", "kind", "role", "joined_at"}], "next_cursor": "..."|null}`.
 - `PUT /projects/{id}/members/{account}`: `{"role": "contributor"|"admin"|"owner"}`. Answers `{"account", "kind", "role", "joined_at"}`.
-- `DELETE /projects/{id}/members/{account}`, `POST /projects/{id}/leave` and `POST /projects/{id}/archive`: no body in either direction.
+- `GET /projects/{id}/named`: `{"people": ["<32 hex digits>"]}`, in the order of their ids.
+- `GET /projects/named`: `{"projects": [{"id", "name", "organisation", "role", "archived_at"|null}], "next_cursor": "..."|null}`, where `role` is what the person may do there: the role of the organisation, and `admin` where it is the owner.
+- `PUT` and `DELETE /projects/{id}/named/{account}`, `DELETE /projects/{id}/members/{account}`, `POST /projects/{id}/leave` and `POST /projects/{id}/archive`: no body in either direction.
 
 Every list takes a `cursor` and a `limit` of 1 to 100, 50 by default.
 
 A `GET` with a body is refused (413). A deleted account gets 410 `account_deleted` on every signed route.
 
-The codes of these routes: `forbidden` (403, the caller's role does not allow this), `device_too_new` and `projects_closed` (403, see "Going public"), `invitation_not_found` and `organisation_not_found` (404), `already_a_member`, `invitation_limit_reached`, `last_owner`, `project_archived`, `part_open`, `project_public` and `page_not_public` (409), `invalid_role` and `cannot_invite_account` (422). `src/error.rs` lists every code.
+The codes of these routes: `forbidden` (403, the caller's role does not allow this), `device_too_new` and `projects_closed` (403, see "Going public"), `invitation_not_found` and `organisation_not_found` (404), `already_a_member`, `invitation_limit_reached`, `named_limit_reached`, `last_owner`, `project_archived`, `part_open`, `project_public` and `page_not_public` (409), `invalid_role`, `cannot_invite_account` and `not_a_member` (422). `src/error.rs` lists every code.
 
 ## Who sees what
 
@@ -62,13 +68,24 @@ Stored as an integer: 0 = contributor, 1 = admin, 2 = owner. Each includes the r
 
 ## Organisations
 
-An organisation owns and joins projects as a person does. It has no key that signs requests, so a person acts for it: a request of an owner or admin of the organisation names it in the parameter `organisation`, which every signed route takes. The hub asks for that role in the transaction of the act, under the lock of the organisation's row. To everyone else, its editors and members included, the parameter answers 404 `organisation_not_found`. A suspended person acts for no organisation.
+An organisation owns and joins projects as a person does. It has no key that signs requests, so a person acts for it: a request of an owner or admin of the organisation names it in the parameter `organisation`, which every signed route takes. So does a request of a member whom the organisation named for that one project, see below. The hub asks for either in the transaction of the act, under the lock of the organisation's row and of the project's. To everyone else, its other editors and members included, the parameter answers 404 `organisation_not_found`. A suspended person acts for no organisation.
 
-- It creates and joins a project, and gets one handed over, while its page is public (409 `page_not_public`, and 422 `cannot_invite_account` for who invites it). One whose page goes down later stays, and keeps its role.
+- It creates and joins a project, and gets one handed over, while its page is public (409 `page_not_public`, and 422 `cannot_invite_account` for who invites it). One whose page goes down later stays, and keeps its role. While its page is down it invites nobody, whose invitation would show its name (409 `page_not_public`).
 - A block between the organisation and the other account counts, and not one of the person who acts.
 - What asks for a device that is not new asks it of the person who acts.
-- It reads its project through the same parameter. Without it, its owners and admins are no members of the project, except that they [read its posts and answer them in their own name](../posts/README.md#where-a-post-shows).
+- It reads its project through the same parameter. Without it, its owners and admins and whom it named are no members of the project, except that they [read its posts and answer them in their own name](../posts/README.md#where-a-post-shows).
 - The hub does not record who acted. `invited_by` names the organisation.
+
+### Whom an organisation names
+
+An owner or admin of an organisation names other members of it, at most 20 for a project, to act for it there. The hub tells the person (`projects.named`), who agrees to nothing beforehand and can stop at any time.
+
+- They read the project, who is in it and its posts, private or not, as its members do.
+- They do what the role of the organisation allows there, and at most what an admin of the project does: change the name, the description, the links and the picture, invite, set roles, remove members, take posts and stories off.
+- They do not decide what binds or ends the organisation there. Accepting an invitation, leaving, changing the organisation's own role (403 `forbidden`), handing over, publishing, archiving and naming others stay with its owners and admins, and so do the terms, the drafts and the money of a collaboration.
+- To publish in the voice of the organisation they need the role of an editor as before. An editor whom it named also places its posts and stories in this project, and takes them out.
+
+A name ends when an owner, an admin or the person takes it back, when the person leaves the organisation, when the organisation leaves the project, and with the account or the project. Whoever comes back is not named again. An archived project takes no new name. Whoever became an owner or admin needs no name, and has theirs again when the role is lowered.
 
 ## Going public
 
@@ -83,7 +100,7 @@ Whoever was a member before there was a price was promised 7 days, and gets them
 - Whoever joins or posts once there is a price has read what comes, and has no days of their own.
 - When a later version has no price any more, `part_from` goes. If a price comes back, whoever is a member then and no side has 7 new days, since it may be somebody who read nothing of a price.
 
-A moderator's decision can remove the page of a public project. Until every such decision is reversed, only members read the page and the list of members, nobody new follows the project, and to everyone else it answers as an unknown id. As `ws_core::PublishedPages`, `PlaceRecords` withholds and restores the page for the moderation module, and names its owner. Who followed it still does once it is back. A member reads the case ids in `removed_by_cases` meanwhile, and `is_private` is true. The owner and admins can still invite, and the invitation shows the name a moderator removed; the owner of the platform decides that before the operator opens projects (step 16 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md)).
+A moderator's decision can remove the page of a public project. Until every such decision is reversed, only members read the page and the list of members, nobody new follows the project, and to everyone else it answers as an unknown id. As `ws_core::PublishedPages`, `PlaceRecords` withholds and restores the page for the moderation module, and names its owner. Who followed it still does once it is back. A member reads the case ids in `removed_by_cases` meanwhile, and `is_private` is true. The owner and admins can still invite, and the invitation shows the name a moderator removed: this is about the page of the project, and an organisation whose own page is down invites nobody.
 
 A hub publishes projects once its operator sets `WS_OPEN_PROJECTS=on`: without it, and so without `ws_core::ProjectsOpen` in the state, the `PUT` refuses everybody with 403 `projects_closed`.
 
@@ -103,13 +120,13 @@ No text is refused. The first 8 words of the first 100 characters count, and a t
 
 ## Storage
 
-Four tables in the `projects` schema: `projects` with the id, name, description, links, creation time, when it goes or went public, whether that is final, before when no paid part takes it public and when it was archived (the times nullable), the words of the name for the search, and the cases whose decisions remove its page; `creation_keys` with the account, the client key and the project it made, keyed by `(account, client_key)`; `members` with the project, `member_kind` (0 person, 1 organisation), `member` (the id), role and join time, keyed by `(project, member_kind, member)`; and `invitations` with the id, project, invited account and its kind, role, inviter (nullable) and creation time, unique on `(project, account)`. A partial unique index on `members (project) WHERE role = 2` enforces one owner per project.
+Five tables in the `projects` schema: `projects` with the id, name, description, links, creation time, when it goes or went public, whether that is final, before when no paid part takes it public and when it was archived (the times nullable), the words of the name for the search, and the cases whose decisions remove its page; `creation_keys` with the account, the client key and the project it made, keyed by `(account, client_key)`; `members` with the project, `member_kind` (0 person, 1 organisation), `member` (the id), role and join time, keyed by `(project, member_kind, member)`; `invitations` with the id, project, invited account and its kind, role, inviter (nullable) and creation time, unique on `(project, account)`; and `named` with the project, the organisation, the person and when it named them. A row of `named` goes with the membership of the organisation, by a foreign key. The handler of `organisations.member_changed` deletes those of a person who left the organisation, and until it ran they count for nothing, because each request asks for the membership too. A partial unique index on `members (project) WHERE role = 2` enforces one owner per project.
 
-Locks are taken in this order: account standings (shared), the row of the organisation that acts (shared), project rows (`FOR UPDATE` to set the name, the description and the links, to invite, to change or end a membership, to announce, to call off, to archive and to erase, `FOR SHARE` to accept, and for a caller of `may_post` or `lock_public`, `FOR NO KEY UPDATE` for the publication of a part with a price and for whoever writes or signs terms, submits a draft or answers one, while the project is not public), invitation rows. That publication can need two projects, that one and the one where the post shows. `ws_core::lock_projects_to_publish` locks them in ascending id order, as an erasure does, and before the row of the collaboration, since archiving and leaving take the project first. A write reads the caller's role after it holds the project's lock, but for a withdrawal of an invitation, which takes no project lock: one that crosses with the caller's demotion counts as made before it. An erasure takes project rows in ascending id order, so two never deadlock.
+Locks are taken in this order: account standings (shared), the row of the organisation that acts (shared), project rows (`FOR UPDATE` to set the name, the description and the links, to invite, to change or end a membership, to name somebody or take that back, to announce, to call off, to archive and to erase, `FOR SHARE` to accept, and for a caller of `may_post`, `keep_names` or `lock_public`, `FOR NO KEY UPDATE` for the publication of a part with a price and for whoever writes or signs terms, submits a draft or answers one, while the project is not public), invitation rows. That publication can need two projects, that one and the one where the post shows, and so can a move of a post from one to another. `ws_core::lock_projects_to_publish` locks them in ascending id order, as an erasure does, and before the row of the collaboration, since archiving and leaving take the project first. A write reads the caller's role after it holds the project's lock, but for a withdrawal of an invitation, which takes no project lock: one that crosses with the caller's demotion counts as made before it. An erasure takes project rows in ascending id order, so two never deadlock.
 
 ## Deleted accounts
 
-When an account is deleted, or an organisation closes, its memberships go. When the owner goes and others remain, the longest-serving admin becomes the owner in the same transaction, even above the 25 projects an account may own to create another; a person whose account a moderator closed and an organisation whose page is not public follow only when no other admin is there. With no admin the project is archived. In a project that is archived already nobody follows the owner. A project with no member left goes.
+When an account is deleted, or an organisation closes, its memberships go, and the names it gave or got. When the owner goes and others remain, the longest-serving admin becomes the owner in the same transaction, even above the 25 projects an account may own to create another; a person whose account a moderator closed and an organisation whose page is not public follow only when no other admin is there. With no admin the project is archived. In a project that is archived already nobody follows the owner. A project with no member left goes.
 
 Then the invitations the account received go, and `invited_by` becomes null on those it sent: they belong to the project and stand. An invitation answers `invited_by: null` from the moment the hub deletes the inviter's account.
 
@@ -119,7 +136,7 @@ An owner whose account a moderator closed stays the owner, and can act for the p
 
 ## Export
 
-The `projects` section of the account export lists the account's memberships: the project's id, name and the role; and the open invitations it received: the invitation's id, the project's id and name, the role, who invited or null, and when. It leaves out the invitations that the account's own list leaves out: beside that list they would tell of a block.
+The `projects` section of the account export lists the account's memberships: the project's id, name and the role; and the open invitations it received: the invitation's id, the project's id and name, the role, who invited or null, and when. It lists the projects in which an organisation named the person, and in the file of an organisation whom it named, each with the time. It leaves out the invitations that the account's own list leaves out: beside that list they would tell of a block.
 
 ## Decisions
 
@@ -137,7 +154,11 @@ The `projects` section of the account export lists the account's memberships: th
 - **A paid part waits for its project or goes elsewhere.** Rejected: showing it to the members until the day comes, while the days in which the payer can object run out unseen; and starting those days later, which makes the payments module ask when a project opens.
 - **Only the owner calls it off, and from any device.** A device is new for longer than the notice runs, so an owner who lost their phone could not stop what its thief announced. Whoever calls off without right costs the project a new announcement. Rejected: asking for a device that is not new, as an announcement does; any admin, who could hold up the owner for ever; and any member, which is asking each to agree.
 - **A member's kind is stored with the membership and the invitation.** It never changes, and the app needs it to show a name. No query looks for a member by it, because no two accounts share an id. Rejected: asking the organisations module at each read.
-- **Owners and admins of an organisation act for it in a project,** as the plan says, also where the project's owner decides. Rejected: only the organisation's owners, who would then invite and detach themselves; and its editors, who publish and manage nothing.
+- **Owners and admins of an organisation act for it in a project,** as the plan says, also where the project's owner decides, and members whom they name for one project do with them. Rejected: only the organisation's owners, who would then invite and detach themselves; and its editors, who publish and manage nothing.
+- **Whom an organisation names does there what an admin of the project may, for the owner of the platform to confirm.** The plan says that they act for it in the project. What binds or ends the organisation stays with its owners and admins, who answer for it. Rejected: everything its owners and admins do, with which a member without a role in the organisation archives its project or signs for its money; and reading alone, which lets nobody run a project for it.
+- **Only owners and admins of the organisation name somebody, and nobody has to agree.** The person is a member already, reads more than before and appears nowhere by it. They are told, and can stop. Rejected: whoever was named naming others, with which nobody answers for who reads a private project; and an offer to accept, a state between that the app would have to explain.
+- **The other members of the project do not see whom an organisation named.** They see the organisation, as with its owners and admins. Rejected: listing them, which would tell of a membership that the person may hide.
+- **An organisation whose page is not public invites nobody, for the owner of the platform to confirm** (question 11 of [decision 0007](../../../docs/decisions/0007-organisation-voice.md)). An invitation shows its name to people who did not ask for it. Rejected: letting it, with which a name that moderators took down goes on reaching strangers.
 - **A request names the organisation it acts for.** Rejected: letting an owner or admin act wherever their organisation is a member, with which somebody who belongs to a project twice does not know in which name they act.
 - **An organisation whose page is not public neither creates, joins nor gets a project.** The plan asks for the verification. One that loses it later keeps its place, since the website may be back tomorrow. Rejected: taking it out, which would hand its projects over for an outage.
 - **The owner hands the project over through the role route.** One statement of the caller's intent, one transaction: the new owner's role and the old owner's go together, so the project has one owner before and after. The repeat after a lost answer comes from an admin and finds the role set. Rejected: a route of its own, a second way to write a role.
@@ -170,4 +191,4 @@ The `projects` section of the account export lists the account's memberships: th
 
 ## Not here yet
 
-Bringing an archived project back; naming other members of an organisation to act for it in a project; a notification of a removal. Support to a project and how its money is divided are in the [payments module](../payments/README.md).
+Bringing an archived project back; a notification of a removal. Support to a project and how its money is divided are in the [payments module](../payments/README.md).

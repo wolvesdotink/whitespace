@@ -87,7 +87,7 @@ import {
 } from "../images/read";
 import { MINIMUM_AGE } from "../legal/routes";
 import type { LegalText } from "../legal/useLegalText";
-import { isPageId, type MembershipsApi } from "../members/api";
+import { isPageId } from "../members/api";
 import { PLACES_OFFERED, VOICES_OFFERED } from "../members/offered";
 import { type MoneyApi, moneyApi } from "../money/api";
 import type { SeenStorage } from "../notifications/seen";
@@ -105,11 +105,10 @@ import {
 } from "../photos/prepare";
 import type { PostRecording } from "../player/read";
 import {
-  type ProjectEntry,
+  type OrganisationProjectsApi,
   type ProjectsApi,
   projectsApi,
   projectsOf,
-  type Role,
 } from "../projects/api";
 import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { RecordingCopy, RecordingKit } from "../recordings/prepare";
@@ -717,8 +716,8 @@ export interface AccountApi extends BlocksApi {
   /** Posting as one of them. */
   readonly voice: VoiceApi;
   readonly projects: ProjectsApi;
-  /** The projects of `organisation`, of which this account is an admin or owner. */
-  projectsOf(organisation: string): MembershipsApi<Role, ProjectEntry>;
+  /** The projects of `organisation`, for which this account acts in all of them or in those it was named for. */
+  projectsOf(organisation: string): OrganisationProjectsApi;
   readonly collaborations: OwnCollaborationsApi;
   readonly money: MoneyApi;
   /** The account id, 32 lowercase hex digits. */

@@ -30,9 +30,21 @@ import { PROJECTS_PATH, projectPageHref } from "./routes";
  * is. The timeline reports no view: the hub counts none of a post that not
  * everybody reads.
  */
-export function MembersPostsScreen({ api, id }: { api: AccountApi; id: string }) {
+export function MembersPostsScreen({
+  api,
+  id,
+  organisation = null,
+}: {
+  api: AccountApi;
+  id: string;
+  /** For which organisation the account reads them, if it is no member itself. */
+  organisation?: string | null;
+}) {
   const leave = useLeave(PROJECTS_PATH);
-  const read = useCallback(() => api.projects.read(id), [api, id]);
+  const read = useCallback(
+    () => (organisation === null ? api.projects : api.projectsOf(organisation)).read(id),
+    [api, id, organisation],
+  );
   return (
     <Opening testID="members-posts" back={leave} read={read}>
       {({ name, isPrivate, pageRemoved }) =>

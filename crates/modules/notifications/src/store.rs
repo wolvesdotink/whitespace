@@ -52,6 +52,10 @@ const ANNOUNCED: &str = "project_announced";
 /// [`ANNOUNCED`], for who has a week to leave from now on.
 const PART_EXPECTED: &str = "project_part_expected";
 
+/// The kind of a project in which an organisation named the account to act for
+/// it. One project makes one, of a member who joined the organisation.
+const PROJECT_NAMED: &str = "project_named";
+
 /// The kind of a key of an organisation that went to a new device. None may go
 /// unread, since the device can be a thief's, and one organisation makes one.
 const KEY_SHARED: &str = "key_shared";
@@ -94,9 +98,10 @@ const COLLECTED: &str = "post_collected";
 
 /// The kinds under the bound for decisions that a list leaves out once what
 /// they say has ended.
-const ENDING: [&str; 21] = [
+const ENDING: [&str; 22] = [
     ANNOUNCED,
     PART_EXPECTED,
+    PROJECT_NAMED,
     KEY_SHARED,
     ACCEPTED,
     WRITTEN,
@@ -190,6 +195,9 @@ pub(crate) enum Subject {
     ProjectInvited([u8; 16]),
     /// The account became the owner of the project with this id.
     ProjectOwned([u8; 16]),
+    /// An organisation named the account to act for it in the project with this
+    /// id.
+    ProjectNamed([u8; 16]),
     /// The project with this id, of which the account is a member, goes
     /// public.
     ProjectAnnounced([u8; 16]),
@@ -300,6 +308,7 @@ impl Subject {
             Self::OrganisationInvited(_) => "organisation_invited",
             Self::ProjectInvited(_) => "project_invited",
             Self::ProjectOwned(_) => "project_owned",
+            Self::ProjectNamed(_) => PROJECT_NAMED,
             Self::ProjectAnnounced(_) => ANNOUNCED,
             Self::ProjectPartExpected(_) => PART_EXPECTED,
             Self::SupportReceived(_) => "support_received",
@@ -358,6 +367,7 @@ impl Subject {
             | Self::OrganisationInvited(id)
             | Self::ProjectInvited(id)
             | Self::ProjectOwned(id)
+            | Self::ProjectNamed(id)
             | Self::ProjectAnnounced(id)
             | Self::ProjectPartExpected(id)
             | Self::SupportReceived(id)
@@ -428,6 +438,7 @@ impl Subject {
             "organisation_invited" => Self::OrganisationInvited,
             "project_invited" => Self::ProjectInvited,
             "project_owned" => Self::ProjectOwned,
+            PROJECT_NAMED => Self::ProjectNamed,
             ANNOUNCED => Self::ProjectAnnounced,
             PART_EXPECTED => Self::ProjectPartExpected,
             "support_received" => Self::SupportReceived,
@@ -579,7 +590,7 @@ async fn add_on(
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (account, kind, subject) DO UPDATE SET seq = $2, made_at = $5
          WHERE n.kind IN ('post_commented', 'post_collected', 'comment_decided', 'project_announced',
-                          'project_part_expected',
+                          'project_part_expected', 'project_named',
                           'monthly_charge_failed', 'monthly_terms_changed',
                           'monthly_commission_changed', 'key_shared', 'organisation_payout_failed',
                           'organisation_login_open', 'terms_written',

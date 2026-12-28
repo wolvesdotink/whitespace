@@ -9,10 +9,10 @@ use ws_core::{
 };
 use ws_protocol::AccountId;
 
-use crate::{invitations, store};
+use crate::{invitations, named, store};
 
-/// Writes the account's memberships and the open invitations it received,
-/// those that its own list shows.
+/// Writes the account's memberships, whom it named or who named it to act in a
+/// project, and the open invitations it received, those that its own list shows.
 pub(crate) struct ProjectsExport;
 
 async fn write(
@@ -36,6 +36,23 @@ async fn write(
             });
             sink.record("membership", &data).await?;
         }
+    }
+    let mut after = None;
+    loop {
+        let rows = named::export_page(conn, account, after.as_ref()).await?;
+        for (project, organisation, person, at) in &rows {
+            let data = json!({
+                "project": hex(project),
+                "organisation": hex(organisation),
+                "person": hex(person),
+                "named_at": at.unix_timestamp(),
+            });
+            sink.record("named", &data).await?;
+        }
+        let Some(last) = rows.into_iter().last() else {
+            break;
+        };
+        after = Some(last);
     }
     let mut after = None;
     loop {
@@ -75,8 +92,8 @@ impl AccountExport for ProjectsExport {
     }
 }
 
-/// The handler of `identity.account_deleted`: [`store::erase`], then
-/// [`invitations::erase`].
+/// The handler of `identity.account_deleted`: [`store::erase`],
+/// [`invitations::erase`], then [`named::erase`].
 pub(crate) fn erase_on_deletion() -> Subscription {
     Subscription::new(
         "erase_project_memberships",
@@ -89,6 +106,9 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                 .await
                 .map_err(Failure::into_handler_error)?;
             invitations::erase(state.pool(), &account)
+                .await
+                .map_err(Failure::into_handler_error)?;
+            named::erase(state.pool(), &account)
                 .await
                 .map_err(Failure::into_handler_error)
         },

@@ -1,7 +1,7 @@
 import type { MessageId } from "@whitespace/i18n";
 import { Panel, PillButton, Text, useTheme } from "@whitespace/ui";
 import type { Href } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
@@ -66,6 +66,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
   hrefOf,
   leaving,
   createHref,
+  children,
 }: {
   api: AccountApi;
   requests: MembershipsApi<R, E>;
@@ -89,6 +90,8 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
   hrefOf?: (id: string) => Href;
   leaving?: Leaving<E>;
   createHref?: Href;
+  /** What stands below the list. */
+  children?: ReactNode;
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
@@ -227,6 +230,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
               }}
             </PagedEntries>
           </Section>
+          {children}
         </>
       )}
     </ActionScreen>
@@ -234,7 +238,7 @@ export function MembershipsScreen<R extends string, E extends Entry<R>>({
 }
 
 /** The way out of one entry, after a question, or why there is none. */
-function LeavePart<E extends Entry<string>>({
+export function LeavePart<E extends Entry<string>>({
   entry,
   leaving,
   change: { busy, failed },

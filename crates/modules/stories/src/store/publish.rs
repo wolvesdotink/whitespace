@@ -4,8 +4,8 @@ use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
     ActingRole, AppState, Caller, ContentCases, ForPartnership, GoesLive, HubDirectory,
     HubRecordSigner, KeyDirectory, ManifestReceipt, ManifestRecords, ManifestUse, ObjectHints,
-    PageStanding, PlaceToPublish, Recording, ShowsImage, SignedRequest, Standing,
-    lock_projects_to_publish, may_act, plays_as_signed, read_as_member,
+    PageStanding, PlaceToPublish, Recording, ShowsImage, SignedRequest, Standing, acts_in,
+    lock_projects_to_publish, may_act, plays_as_signed,
 };
 use ws_crypto::VerifyingKey;
 use ws_protocol::limits::STORY_LIFETIME_SECS;
@@ -236,7 +236,7 @@ async fn decide(
             lock_project(conn, state, &caller.account(), voice, project, draft).await?
         }
         (None, None) => {
-            lock_projects_to_publish(state, conn, &account, None, draft).await?;
+            lock_projects_to_publish(state, conn, &account, None, None, draft).await?;
             false
         }
         (Some(_), _) => false,
@@ -330,10 +330,11 @@ async fn decide(
         Some(opening) if story.contents().mentioned(&opening.to_bytes()).is_some() => {
             let mentioned = opening.account();
             let reads = match project.filter(|_| for_members) {
+                // One of the project's list of members, which its members read.
+                // Who acts there for an organisation is not theirs to know.
                 Some(project) => {
-                    !read_as_member(&state.pages(), conn, Some(&mentioned), &[project])
-                        .await?
-                        .is_empty()
+                    let (pages, _) = projects(state)?;
+                    pages.has_member(conn, &project, &mentioned).await?
                 }
                 None => true,
             };
@@ -506,7 +507,7 @@ async fn voice_of(
 }
 
 /// Locks `project`, so that a story of `person`, or of the organisation `voice`
-/// that they are at least an admin of, may stand in it until the transaction
+/// that they act for there ([`acts_in`]), may stand in it until the transaction
 /// ends. Returns whether only its members read the project now.
 ///
 /// # Errors
@@ -530,14 +531,11 @@ async fn lock_project(
     if of_person.contains(&Standing::Deleted) {
         return Err(account_deleted());
     }
-    let admin = ActingRole::Admin;
-    if let Some(organisation) = &voice
-        && !may_act(state, conn, person, organisation, admin, &[]).await?
-    {
+    let author = voice.unwrap_or(*person);
+    if !acts_in(state, conn, person, &author, project.as_bytes()).await? {
         return Err(page_not_found());
     }
-    let author = voice.unwrap_or(*person);
-    match lock_projects_to_publish(state, conn, &author, Some(&project), draft).await? {
+    match lock_projects_to_publish(state, conn, &author, Some(&project), None, draft).await? {
         PlaceToPublish::Open => {}
         PlaceToPublish::Closed => return Err(page_not_found()),
         PlaceToPublish::OpensAt(at) => return Err(Failure::opens_later(at)),
@@ -547,6 +545,10 @@ async fn lock_project(
                 "A paid part shows in no other project than its own that only members read.",
             ));
         }
+    }
+    // Again under the project's lock, for whom the organisation named.
+    if !acts_in(state, conn, person, &author, project.as_bytes()).await? {
+        return Err(page_not_found());
     }
     is_private(conn, state, project).await
 }

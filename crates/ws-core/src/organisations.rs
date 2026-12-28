@@ -179,11 +179,51 @@ async fn acting(
     })?;
     match may_act(state, conn, &caller, &organisation, role, others).await {
         Ok(true) => Ok(organisation),
-        Ok(false) => Err(Problem::new(StatusCode::NOT_FOUND)
-            .with_code("organisation_not_found")
-            .with_detail("The caller acts for no organisation with this id.")),
+        Ok(false) => Err(acts_for_none()),
         Err(err) => Err(failed(&err)),
     }
+}
+
+/// The 404 `organisation_not_found` for a caller who does not act for the
+/// organisation they name, whatever the reason.
+pub fn acts_for_none() -> Problem {
+    Problem::new(StatusCode::NOT_FOUND)
+        .with_code("organisation_not_found")
+        .with_detail("The caller acts for no organisation with this id.")
+}
+
+/// Whether `person` acts for `account` in `project`: they are that account, an
+/// owner or admin of that organisation, or a member that it named for this
+/// project. Takes no lock: with the organisation locked by an act for it and the
+/// project by [`ProjectPlaces`](crate::ProjectPlaces), the answer holds until the
+/// caller's transaction ends.
+///
+/// # Errors
+///
+/// [`LookupError`] when the database fails or the app has no organisations.
+pub async fn acts_in(
+    state: &AppState,
+    conn: &mut PgConnection,
+    person: &AccountId,
+    account: &AccountId,
+    project: &[u8; 16],
+) -> Result<bool, LookupError> {
+    if person == account {
+        return Ok(true);
+    }
+    let missing = LookupError::Internal("the app does not know who acts for an organisation");
+    let roles = state.acts_for().ok_or(missing)?;
+    let holds = roles.holds_role(conn, person, account, ActingRole::Admin);
+    if holds.await? {
+        return Ok(true);
+    }
+    let Some(places) = state.project_places() else {
+        return Ok(false);
+    };
+    Ok(places.named(conn, project, account, person).await?
+        && roles
+            .holds_role(conn, person, account, ActingRole::Member)
+            .await?)
 }
 
 /// As [`acting_account`], for a route that reads alone: with the parameter on

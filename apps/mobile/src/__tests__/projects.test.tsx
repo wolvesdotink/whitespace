@@ -365,6 +365,124 @@ describe("for an organisation", () => {
   });
 });
 
+describe("acting for an organisation in a project", () => {
+  const NORTH = "9".repeat(32);
+  const asked = (verb: string, path = "") => `${verb} /projects/${ID}${path}?organisation=${NORTH}`;
+  /** The organisation is an owner of the project and the own account has `role` in it. */
+  function actingAs(role: "owner" | "member", named: readonly string[]) {
+    const hub = hubWith("contributor");
+    const { memory, project } = hub;
+    project.members = [
+      { account: MIRA, role: "contributor" },
+      { account: NORTH, role: "owner" },
+    ];
+    project.named = { [NORTH]: named };
+    memory.world.organisations.set(NORTH, {
+      name: "North",
+      description: "",
+      members: [
+        { account: NOA, role: "member" },
+        { account: OWN, role },
+      ],
+      invitations: [],
+    });
+    return hub;
+  }
+  const openFor = async ({ memory }: ReturnType<typeof hubWith>) => {
+    await renderScreens(memory.api, {
+      index: () => <ProjectScreen api={memory.api} id={ID} organisation={NORTH} />,
+    });
+    await screen.findByText("Mira");
+  };
+  const north = inSentence("North");
+  const noa = inSentence("Noa");
+
+  it("lets an owner name a member, and take that back", async () => {
+    const hub = actingAs("owner", []);
+    await openFor(hub);
+    expect(screen.getByText(`You act for ${north} here. Role: Owner`)).toBeOnTheScreen();
+    const own = (await screen.findAllByTestId("colleague")).filter((row) =>
+      within(row).queryByText("Quill"),
+    );
+    expect(own).toHaveLength(1);
+    for (const row of own) expect(row).toHaveTextContent(/owner or admin/);
+    await press(`Name ${noa} for this project`);
+    expect(await screen.findByText(en["projects.named.acts"])).toBeOnTheScreen();
+    expect(hub.project.named).toEqual({ [NORTH]: [NOA] });
+    await press(`Take back that ${noa} acts in this project`);
+    expect(
+      await screen.findByRole("button", { name: `Name ${noa} for this project` }),
+    ).toBeEnabled();
+    expect(hub.memory.count(asked("DELETE", `/named/${NOA}`))).toBe(1);
+  });
+
+  it("does not name somebody again to read who acts", async () => {
+    const hub = actingAs("owner", []);
+    await openFor(hub);
+    await screen.findByRole("button", { name: `Name ${noa} for this project` });
+    hub.memory.queue("projects.readNamed", refused({ kind: "unreachable" }));
+    await press(`Name ${noa} for this project`);
+    await waitFor(() => expect(hub.project.named).toEqual({ [NORTH]: [NOA] }));
+    hub.project.named = { [NORTH]: [] };
+    await press(en["common.tryAgain"]);
+    expect(
+      await screen.findByRole("button", { name: `Name ${noa} for this project` }),
+    ).toBeEnabled();
+    expect(hub.memory.count(asked("PUT", `/named/${NOA}`))).toBe(1);
+  });
+
+  it("takes a name back from who became an admin, also in an archived project", async () => {
+    const hub = actingAs("owner", [OWN]);
+    hub.project.archived = true;
+    await openFor(hub);
+    await press(`Take back that ${inSentence("Quill")} acts in this project`);
+    await waitFor(() => expect(hub.project.named).toEqual({ [NORTH]: [] }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /acts in this project/ })).toBeNull(),
+    );
+  });
+
+  it("offers what an admin does, in the name of the organisation, and nothing to its own membership", async () => {
+    const hub = actingAs("owner", []);
+    await openFor(hub);
+    await press(menuOf("Mira"));
+    expect(offered()).toEqual([admin]);
+    await press(admin);
+    await confirm(en["organisation.changeRole"]);
+    await waitFor(() => expect(hub.memory.count(asked("PUT", `/members/${MIRA} admin`))).toBe(1));
+    expect(button(menuOf("North"))).toBeNull();
+    for (const label of ["project.leave", "project.archive", "project.announce"] as const)
+      expect(button(en[label])).toBeNull();
+  });
+
+  it("does not offer a named member to name others", async () => {
+    await openFor(actingAs("member", [OWN]));
+    expect(button(en["organisation.invite"])).toBeOnTheScreen();
+    expect(screen.queryByTestId("colleague")).toBeNull();
+  });
+
+  it("stands under the own projects of whoever was named, who can stop there", async () => {
+    const hub = actingAs("member", [OWN]);
+    const { memory } = hub;
+    await renderScreens(memory.api, { index: () => <ProjectsScreen api={memory.api} /> });
+    const line = `You act for ${north} here. Role: Admin`;
+    const open = `${inSentence("Night Shift")}, ${line}, open the project`;
+    expect(await screen.findByRole("link", { name: open })).toBeOnTheScreen();
+    await press(`Stop acting for the organisation in ${inSentence("Night Shift")}`);
+    expect(hub.project.named).toEqual({ [NORTH]: [OWN] });
+    await confirm(en["projects.acting.stop"]);
+    expect(await screen.findByText(en["projects.acting.none"])).toBeOnTheScreen();
+    expect(hub.project.named).toEqual({ [NORTH]: [] });
+  });
+
+  it("says nothing of it to whom nobody named", async () => {
+    const { memory } = hubWith("contributor");
+    await renderScreens(memory.api, { index: () => <ProjectsScreen api={memory.api} /> });
+    await screen.findByText("Your role: Contributor");
+    expect(screen.queryByText(en["projects.acting.title"])).toBeNull();
+  });
+});
+
 describe("a refusal", () => {
   it("to an owner who lost the role meanwhile takes away what only the owner may do", async () => {
     const hub = hubWith("owner");

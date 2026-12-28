@@ -54,7 +54,7 @@ fn no_query(signed: &SignedRequest) -> Result<(), Failure> {
 ///
 /// The page is the caller's own, by their account id, or that of an
 /// organisation or a project the caller is an owner or an admin of, a project
-/// also through an organisation they are one of. The body is the picture
+/// also through an organisation that they act for there. The body is the picture
 /// itself: a baseline JPEG, square, 64 to 384 pixels on a side, at most
 /// 128 KiB, without metadata that names a place, a person or a device. The app
 /// crops it. The hub checks it as an image of a post and keeps it for no

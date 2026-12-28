@@ -7,6 +7,7 @@ import type { AccountApi } from "../session/controller";
 import { PagedList } from "../state/pagedList";
 import type { ProjectEntry } from "./api";
 import { ROLE_WORDS } from "./roles";
+import { projectHref } from "./routes";
 
 const WORDS = {
   title: "projects.voice.title",
@@ -15,6 +16,7 @@ const WORDS = {
   rule: "organisations.rule",
   more: "projects.more",
   loadingMore: "projects.loadingMore",
+  open: "projects.open",
 } as const;
 
 const ABOUT: Subject = {
@@ -39,8 +41,7 @@ const LEAVING: Leaving<ProjectEntry> = {
 
 /**
  * The projects `organisation` is a member of, and the invitations to others,
- * for its owners and admins. They open none: a project is private to its
- * members, and who acts for one of them reads it only in its name.
+ * for its owners and admins, who open each in its name.
  */
 export function OrganisationProjects({
   api,
@@ -68,6 +69,7 @@ export function OrganisationProjects({
         )
       }
       back={ORGANISATIONS_PATH}
+      hrefOf={(id) => projectHref(id, organisation)}
       leaving={LEAVING}
     />
   );

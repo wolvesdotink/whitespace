@@ -2,6 +2,7 @@
 //! publishes them.
 
 use std::any::Any;
+use std::collections::BTreeSet;
 
 use sqlx::{PgConnection, Postgres, Transaction};
 use ws_protocol::post::SignedPost;
@@ -234,7 +235,9 @@ pub enum PlaceToPublish {
 /// Locks the projects that a publication needs until the caller's transaction
 /// ends: `place`, in which it is to show, and with `draft`, the draft that it
 /// publishes or that its author moves, the project that a paid part takes public.
-/// Answers whether `author` may show it in `place` now.
+/// So with `leaves`, the project it shows in and no more: whoever takes a name
+/// back there waits for it, or was before. Answers whether `author` may show it
+/// in `place` now.
 ///
 /// Call it after the locks of accounts and organisations. It locks in ascending
 /// order of the ids, so that two publications never wait for each other.
@@ -247,26 +250,34 @@ pub async fn lock_projects_to_publish(
     conn: &mut PgConnection,
     author: &AccountId,
     place: Option<&AccountId>,
+    leaves: Option<&AccountId>,
     draft: Option<&ContentId>,
 ) -> Result<PlaceToPublish, LookupError> {
     let opens = match (state.collaboration_drafts(), draft) {
         (Some(drafts), Some(draft)) => drafts.draft_project(state, conn, draft, author).await?,
         _ => None,
     };
-    let is_first = opens.is_some_and(|opens| place.is_none_or(|place| opens <= *place.as_bytes()));
+    let (to, from) = (
+        place.map(AccountId::as_bytes),
+        leaves.map(AccountId::as_bytes),
+    );
+    let needed: BTreeSet<[u8; 16]> = [opens, to.copied(), from.copied()]
+        .into_iter()
+        .flatten()
+        .collect();
     let mut opens_at = None;
-    if is_first {
-        opens_at = lock_to_go_public(state, conn, opens).await?;
-    }
-    if let Some(place) = place {
+    for project in &needed {
         let places = state.project_places();
         let places = places.ok_or(LookupError::Internal("the app has no project places"))?;
-        if !places.may_post(conn, author, place.as_bytes()).await? {
+        if opens.as_ref() == Some(project) {
+            opens_at = lock_to_go_public(state, conn, opens).await?;
+        }
+        if from == Some(project) {
+            places.keep_names(conn, project).await?;
+        }
+        if to == Some(project) && !places.may_post(conn, author, project).await? {
             return Ok(PlaceToPublish::Closed);
         }
-    }
-    if !is_first {
-        opens_at = lock_to_go_public(state, conn, opens).await?;
     }
     let (Some(place), Some(own)) = (place, opens) else {
         return Ok(PlaceToPublish::Open);

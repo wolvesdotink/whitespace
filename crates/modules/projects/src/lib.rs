@@ -17,8 +17,8 @@
 //!
 //! Every route but the search is signed, and every answer carries `Cache-Control: no-store`.
 //! The account that acts is the one that signed, or the organisation that the
-//! parameter `organisation` names and that the signer is an owner or admin of.
-//! "The caller" is that account.
+//! parameter `organisation` names and that the signer is an owner or admin of,
+//! or was named by for that one project. "The caller" is that account.
 //!
 //! | Route | What it does |
 //! |---|---|
@@ -39,6 +39,10 @@
 //! | `DELETE /projects/{id}/invitations/{invitation_id}` | The invited person declines, or the owner or an admin withdraws |
 //! | `POST /projects/{id}/invitations/{invitation_id}/accept` | The invited person becomes a member |
 //! | `GET /projects/invitations` | The caller's own open invitations, in pages |
+//! | `GET /projects/{id}/named` | Whom the organisation named to act for it there, for its owners and admins |
+//! | `PUT /projects/{id}/named/{account}` | An owner or admin of the organisation names a member of it |
+//! | `DELETE /projects/{id}/named/{account}` | They take that back, or whoever was named does |
+//! | `GET /projects/named` | The projects in which organisations named the person who signed, in pages |
 //!
 //! # Who sees what
 //!
@@ -54,7 +58,12 @@
 //!
 //! An organisation owns and joins projects through the people who act for it.
 //! It creates and joins one, and gets one handed over, while its page is
-//! public. The hub does not record which person acted.
+//! public, and invites others while it is. The hub does not record which person
+//! acted. Its owners and admins act for it, and in one project also those of its
+//! members whom they name: these read the project and do what an admin of it
+//! may, as far as the role of the organisation goes. What the owner of a project
+//! alone decides, joining, leaving and naming others stays with the owners and
+//! admins of the organisation.
 //!
 //! # Going public
 //!
@@ -123,6 +132,7 @@ mod export;
 mod invitations;
 mod members;
 mod money;
+mod named;
 mod pages;
 mod routes;
 mod search;
@@ -139,10 +149,10 @@ pub use invitations::PlaceRecords;
 pub use money::MemberRecords;
 pub use pages::ProjectPages;
 pub use routes::{
-    CreateProjectInput, FoundProject, FoundProjectPage, ProjectAcceptView, ProjectEntry,
-    ProjectInvitation, ProjectInvitationPage, ProjectInviteInput, ProjectMemberEntry,
-    ProjectMemberPage, ProjectOwner, ProjectPage, ProjectReplacedWords, ProjectSetRoleInput,
-    ProjectViewResponse, ProjectWordsInput,
+    CreateProjectInput, FoundProject, FoundProjectPage, NamedPeople, NamedProject,
+    NamedProjectPage, ProjectAcceptView, ProjectEntry, ProjectInvitation, ProjectInvitationPage,
+    ProjectInviteInput, ProjectMemberEntry, ProjectMemberPage, ProjectOwner, ProjectPage,
+    ProjectReplacedWords, ProjectSetRoleInput, ProjectViewResponse, ProjectWordsInput,
 };
 
 /// The projects module.
@@ -213,6 +223,11 @@ impl Module for Projects {
                 "the first paid part",
                 include_str!("../migrations/0010_paid_part.sql"),
             ),
+            Migration::new(
+                11,
+                "whom an organisation names for a project",
+                include_str!("../migrations/0011_named.sql"),
+            ),
         ]
     }
 
@@ -221,7 +236,7 @@ impl Module for Projects {
     }
 
     fn subscriptions(&self) -> Vec<Subscription> {
-        vec![export::erase_on_deletion()]
+        vec![export::erase_on_deletion(), named::forget_former_members()]
     }
 
     fn account_export(&self) -> Option<Arc<dyn AccountExport>> {

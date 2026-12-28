@@ -82,6 +82,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   id,
   kind,
   requests,
+  acting,
   entries,
   words,
   roles,
@@ -100,6 +101,8 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
   id: string;
   kind: PageKind;
   requests: PagesApi<R, E, P>;
+  /** The organisation that is the member, if the person acts for one. Its own row then has no menu. */
+  acting?: { readonly account: string; readonly name: string } | undefined;
   /** The account's list, which `storesFor` owns: it follows what the page learns. */
   entries: PagedList<E>;
   /** `left` takes the name. */
@@ -277,8 +280,11 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
         name={shown.name}
         avatar={picture}
         identifier={intl.formatMessage(
-          { id: "organisations.ownRole" },
-          { role: roles.name(shown.role, intl) },
+          { id: acting === undefined ? "organisations.ownRole" : "projects.acting.role" },
+          {
+            role: roles.name(shown.role, intl),
+            organisation: isolate(acting?.name ?? ""),
+          },
         )}
         description={shown.description}
         links={shown.links}
@@ -332,7 +338,7 @@ export function MemberScreen<R extends string, E extends Entry<R>, P extends E &
       <Section title={intl.formatMessage({ id: "organisation.members" })} start={membersStart}>
         <PagedEntries list={members} words={MEMBER_WORDS} testID="members">
           {(member) => {
-            const self = member.account === api.account;
+            const self = member.account === (acting?.account ?? api.account);
             return (
               <MemberPanel
                 key={member.id}

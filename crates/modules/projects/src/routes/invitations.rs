@@ -13,7 +13,7 @@ use ws_protocol::AccountId;
 use super::bodies::{
     ProjectAcceptView, ProjectInvitation, ProjectInvitationPage, ProjectInviteInput,
 };
-use super::{ORGANISATION, kind, malformed, project_id};
+use super::{ORGANISATION, ORGANISATION_IN, kind, malformed, project_id};
 use crate::acting::Acting;
 use crate::error::{Code, Failure};
 use crate::{invitations, store};
@@ -54,7 +54,7 @@ async fn views(
     tag = "projects",
     params(
         ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
-        ("organisation" = Option<String>, Query, description = ORGANISATION),
+        ("organisation" = Option<String>, Query, description = ORGANISATION_IN),
     ),
     request_body = ProjectInviteInput,
     security(("whitespace_signature" = [])),
@@ -65,8 +65,8 @@ async fn views(
         (status = 400, description = "`malformed`: the id or the body does not parse, or the query has another parameter than `organisation`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller is a contributor.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`already_a_member`, `invitation_limit_reached`: the project has 100 open invitations, or `project_archived`.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller does not act for this organisation there. `not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`already_a_member`, `invitation_limit_reached`: the project has 100 open invitations, or `project_archived`. `page_not_public`: the organisation that invites has no public page.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`invalid_role`: the role is not `contributor` or `admin`. `cannot_invite_account`: this account cannot be invited.", body = Problem, content_type = "application/problem+json"),
@@ -151,7 +151,7 @@ pub(super) async fn accept_project_invitation(
     params(
         ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
         ("invitation_id" = String, Path, description = "The invitation, 32 lowercase hex digits."),
-        ("organisation" = Option<String>, Query, description = ORGANISATION),
+        ("organisation" = Option<String>, Query, description = ORGANISATION_IN),
     ),
     security(("whitespace_signature" = [])),
     responses(
@@ -159,7 +159,7 @@ pub(super) async fn accept_project_invitation(
         (status = 400, description = "`malformed`: an id does not parse, or the query has another parameter than `organisation`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller is a contributor.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller does not act for this organisation there.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
     ),
@@ -221,7 +221,7 @@ pub(super) async fn list_my_project_invitations(
         ("id" = String, Path, description = "The project, 32 lowercase hex digits."),
         ("cursor" = Option<String>, Query, description = "The `next_cursor` of the page before. Without it, the first page."),
         ("limit" = Option<u32>, Query, description = "How many entries a page holds at most, by default 50.", minimum = 1, maximum = 100),
-        ("organisation" = Option<String>, Query, description = ORGANISATION),
+        ("organisation" = Option<String>, Query, description = ORGANISATION_IN),
     ),
     security(("whitespace_signature" = [])),
     responses(
@@ -229,7 +229,7 @@ pub(super) async fn list_my_project_invitations(
         (status = 400, description = "`invalid_cursor`, `invalid_limit`, or `malformed`: an id or another parameter is wrong.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`forbidden`: the caller is a contributor.", body = Problem, content_type = "application/problem+json"),
-        (status = 404, description = "`organisation_not_found`: the caller is no owner or admin of an organisation with this id. `not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "`organisation_not_found`: the caller does not act for this organisation there. `not_found`: the project does not exist, or the caller is not a member.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`: the hub deleted this account.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The request has a body.", body = Problem, content_type = "application/problem+json"),
     ),

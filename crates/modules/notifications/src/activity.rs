@@ -2,7 +2,7 @@
 //! place in a project or a request to work together still stands, and what more
 //! there is to say of it, from the modules that own them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sqlx::PgConnection;
 use ws_core::{
@@ -92,6 +92,7 @@ async fn ended(
             Subject::OrganisationInvited(id) => inviting.push(id),
             Subject::ProjectInvited(id)
             | Subject::ProjectOwned(id)
+            | Subject::ProjectNamed(id)
             | Subject::ProjectAnnounced(id)
             | Subject::ProjectPartExpected(id) => projects.push(id),
             Subject::OrganisationPayoutFailed(_) | Subject::OrganisationLoginOpen(_) => {
@@ -215,10 +216,25 @@ async fn ended(
     }
     if all && !projects.is_empty() {
         let places = state.project_places().ok_or(UNWIRED)?;
-        let places = places.project_places(conn, account, &projects).await?;
+        let mut places = places.project_places(conn, account, &projects).await?;
+        // The worker takes the names of whoever left an organisation later.
+        let named = places.iter().filter_map(|(_, place)| match place {
+            ProjectPlace::Named(organisation) => Some(*organisation),
+            _ => None,
+        });
+        let mut left = Vec::new();
+        for organisation in named.collect::<HashSet<_>>() {
+            let roles = state.acts_for().ok_or(UNWIRED)?;
+            let member = roles.holds_role(conn, account, &organisation, ActingRole::Member);
+            if !member.await? {
+                left.push(ProjectPlace::Named(organisation));
+            }
+        }
+        places.retain(|(_, place)| !left.contains(place));
         stands.extend(places.into_iter().map(|(id, place)| match place {
             ProjectPlace::Owner => (Subject::ProjectOwned(id), None),
             ProjectPlace::Invited(by) => (Subject::ProjectInvited(id), by),
+            ProjectPlace::Named(_) => (Subject::ProjectNamed(id), None),
             ProjectPlace::Announced(at) => {
                 known.public_at.push((id, at));
                 (Subject::ProjectAnnounced(id), None)

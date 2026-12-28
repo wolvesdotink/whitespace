@@ -814,6 +814,8 @@ export const projectProblemCodes = [
   "words_changed",
   "project_public",
   "page_not_public",
+  "not_a_member",
+  "named_limit_reached",
   "projects_closed",
 ] as const;
 

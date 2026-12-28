@@ -18,6 +18,7 @@ import type {
 } from "../organisations/api";
 import type {
   FoundProject,
+  OrganisationProjectsApi,
   Project,
   Role as ProjectRole,
   ProjectsApi,
@@ -52,9 +53,11 @@ export type StoredProject = StoredPage<ProjectRole> & {
   /** Whether the day in `publicAt` came, and no moderator removed the page. */
   isPublic?: boolean;
   pageRemoved?: boolean;
+  /** Whom an organisation named to act for it there, by the organisation. */
+  named?: Record<string, readonly string[]>;
 };
 
-type Method = keyof ProjectsApi;
+type Method = keyof ProjectsApi | keyof OrganisationProjectsApi;
 /** The requests about organisations a test queues answers for under a longer name. */
 const ORGANISATION_METHODS: Partial<Record<Method, PagesMethod>> = {
   create: "createOrganisation",
@@ -231,7 +234,7 @@ export function memoryOrganisations(
 export function memoryProjects(
   pages: Map<string, StoredProject>,
   hub: Hub<PagesMethod>,
-): ProjectsApi {
+): ProjectsApi & OrganisationProjectsApi {
   const queued = <T>(method: Method) => hub.queued<T>(`projects.${method}`);
   const gone = { ok: false, problem: { kind: "project", code: "not_found" } } as const;
   const viewOf = (entry: Entry<ProjectRole>): Project => {
@@ -266,6 +269,40 @@ export function memoryProjects(
   };
   return {
     ...memoryPages("project", "owner", pages, { ...hub, queued }, viewOf, "admin"),
+    listNamed: async (cursor) => {
+      hub.requests.push("GET /projects/named");
+      const entries = [...pages].flatMap(([id, { name, archived = false, members, named = {} }]) =>
+        Object.entries(named).flatMap(([organisation, people]) => {
+          const role = members.find(({ account }) => account === organisation)?.role;
+          return role !== undefined && people.includes(hub.own)
+            ? [
+                {
+                  id,
+                  name,
+                  archived,
+                  organisation,
+                  role: role === "owner" ? "admin" : role,
+                } as const,
+              ]
+            : [];
+        }),
+      );
+      return { ok: true, value: hub.page(entries, cursor) };
+    },
+    readNamed: async (id) => {
+      hub.requests.push(`GET /projects/${id}/named`);
+      const answer = await queued<readonly string[]>("readNamed");
+      return answer ?? { ok: true, value: pages.get(id)?.named?.[hub.own] ?? [] };
+    },
+    setNamed: async (id, person, acts) => {
+      hub.requests.push(`${acts ? "PUT" : "DELETE"} /projects/${id}/named/${person}`);
+      const answer = await queued<null>("setNamed");
+      const stored = pages.get(id);
+      if (answer !== undefined || stored === undefined) return answer ?? gone;
+      const others = (stored.named?.[hub.own] ?? []).filter((one) => one !== person);
+      stored.named = { ...stored.named, [hub.own]: acts ? [...others, person] : others };
+      return { ok: true, value: null };
+    },
     announce: (id) => publish("announce", "PUT", id, 1_800_000_000),
     callOff: (id) => publish("callOff", "DELETE", id),
     readPublicPage: async (id) => {
