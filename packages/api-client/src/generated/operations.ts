@@ -1435,6 +1435,14 @@ export const operationTable = {
       }
     }
   },
+  "/payments/books/{month}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/payments/cases": {
     "get": {
       "signed": true,

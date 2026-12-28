@@ -36,7 +36,9 @@ test.use({
 test("anyone reads what came in, what waits and how the rate follows", async ({ page, shoot }) => {
   await openApp(page, "/platform-costs");
   const rate = page.getByTestId("cost-commission");
-  await expect(rate.getByRole("heading", { level: 2, name: "Commission: 3.81%" })).toBeVisible();
+  await expect(
+    rate.getByRole("heading", { level: 2, name: "Commission: 3.81%, any VAT included" }),
+  ).toBeVisible();
   await expect(rate.getByText("€15,245.75")).toBeVisible();
   await expect(rate.getByText(/^It has applied since 1 November 2025\./)).toBeVisible();
 

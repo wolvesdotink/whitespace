@@ -34,6 +34,7 @@
 )]
 
 mod book;
+mod books;
 mod cases;
 mod closing;
 mod error;

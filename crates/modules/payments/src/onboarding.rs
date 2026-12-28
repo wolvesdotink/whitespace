@@ -25,8 +25,8 @@ use crate::recipients::{self, owners_if_open};
 use crate::store::clock;
 use crate::transfers::ask;
 use crate::{
-    PaymentService, SupportKind, cases, goals, lists, log_word, monthly, parts, split, support,
-    supporters, terms, years,
+    PaymentService, SupportKind, books, cases, goals, lists, log_word, monthly, parts, split,
+    support, supporters, terms, years,
 };
 
 /// The version of the words a person states now, for themself or for an
@@ -49,6 +49,7 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
         .merge(terms::routes())
         .merge(lists::routes())
         .merge(cases::routes())
+        .merge(books::routes())
         .merge(split::routes())
         .merge(monthly::routes())
         .merge(goals::routes())

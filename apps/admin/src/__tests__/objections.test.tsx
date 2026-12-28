@@ -20,7 +20,9 @@ const { renderToStaticMarkup } = jest.requireActual("react-dom/server") as {
 jest.mock("react-native-svg", () => ({}));
 jest.mock("expo-font", () => ({ useFonts: () => [true], isLoaded: () => true }));
 jest.mock("expo-router", () => ({ router: {}, usePathname: () => "/payments" }));
-jest.mock("../device/DeviceProvider", () => ({ useDevice: () => ({ announce: () => {} }) }));
+jest.mock("../device/DeviceProvider", () => ({
+  useDevice: () => ({ announce: () => {}, step: { kind: "loading" } }),
+}));
 const mockLists = jest.fn();
 jest.mock("../payments/cases", () => ({ useCases: () => mockLists() }));
 

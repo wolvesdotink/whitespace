@@ -324,7 +324,7 @@ it("says what is kept of a price before it sends it", async () => {
   const memory = hub([version()], PAYS, 500);
   await open(memory);
   expect(screen.getByTestId("terms-commission")).toHaveTextContent(
-    /^Your side pays.* keeps 5% of it as its commission\..* the project becomes public\..*7 days first\.$/,
+    /^Your side pays.* keeps 5% of it as its commission, any VAT included\..* the project becomes public\..*7 days first\.$/,
   );
   await enter("part-price", "5");
   expect(screen.getByText(/Write an amount from €10\.00 to €2,000\.00/)).toBeOnTheScreen();

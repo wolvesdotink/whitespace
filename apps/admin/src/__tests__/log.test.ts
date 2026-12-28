@@ -92,6 +92,7 @@ test.each([
   ["transfers_suspend", A, `Member ${A} held back all transfers to the recipient of payment ${R}.`],
   ["transfers_resume", A, `Member ${A} let the transfers to the recipient of payment ${R} go on.`],
   ["payment_close", A, `Member ${A} closed the case of payment ${R}.`],
+  ["books_read", A, `Member ${A} read the accounts of the month ${R}.`],
   ["objection_read", A, `Member ${A} read objection ${R} to a part or a month of a collaboration.`],
   ["objection_decide", A, `Member ${A} decided about the money in objection ${R}.`],
   ["transparency_publish", A, `Member ${A} published the transparency numbers of ${R}.`],

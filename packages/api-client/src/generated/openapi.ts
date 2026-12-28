@@ -4108,6 +4108,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/books/{month}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The accounts of a month, for an accountant. Requires `enter_costs`.
+         * @description An entry counts in the month in which the hub entered it, in UTC. Each read
+         *     writes `books_read` with the month to the staff log, since a country with
+         *     one recipient shows what they got.
+         */
+        get: operations["read_month_books"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/cases": {
         parameters: {
             query?: never;
@@ -7108,6 +7130,24 @@ export interface components {
              */
             root_key: string;
         };
+        /**
+         * @description An account of the ledger in a month. What the hub owes recipients is one
+         *     account here, and so are the funds of all projects.
+         */
+        AccountMonth: {
+            account: components["schemas"]["LedgerAccount"];
+            /**
+             * Format: int64
+             * @description `opening` and the debits of the month less its credits.
+             */
+            closing: number;
+            moved: components["schemas"]["KindMoved"][];
+            /**
+             * Format: int64
+             * @description The debits before the month less the credits.
+             */
+            opening: number;
+        };
         /** @description One page of a list of accounts. */
         AccountPage: {
             /** @description The accounts of this page, newest first. */
@@ -9124,6 +9164,24 @@ export interface components {
             /** @description Illegal or against the guideline. */
             ground: components["schemas"]["Ground"];
         };
+        /** @description The commission on payments to recipients in a country. */
+        CountryCommission: {
+            /**
+             * @description The ISO 3166-1 code that the recipient stated. `null` stands for all
+             *     payments to projects, whose members can be in several countries.
+             */
+            country?: string | null;
+            /**
+             * Format: int64
+             * @description What it gave back when a payment went back, also one of an earlier month.
+             */
+            given_back: number;
+            /**
+             * Format: int64
+             * @description What the platform kept.
+             */
+            kept: number;
+        };
         /** @description The caller's own counts. Nobody else can read them. */
         CountsView: {
             /**
@@ -10021,6 +10079,14 @@ export interface components {
              */
             answers: string[];
         };
+        /** @description What the entries of a kind moved on an account. */
+        KindMoved: {
+            /** Format: int64 */
+            credit: number;
+            /** Format: int64 */
+            debit: number;
+            kind: components["schemas"]["LedgerEntryKind"];
+        };
         /** @description A picture that a list knows, as the list says it. */
         KnownImageView: {
             /** @description What the list calls this kind of picture, in its own words. */
@@ -10047,6 +10113,17 @@ export interface components {
              */
             proposals: string[];
         };
+        /**
+         * @description The accounts of the ledger without the ids, as an accountant reads them.
+         * @enum {string}
+         */
+        LedgerAccount: "provider_balance" | "payable" | "fund" | "split" | "refunds_owed" | "commission_earned" | "support_platform" | "fees_platform" | "losses" | "platform_bank";
+        /**
+         * @description What an entry is about. Section 2 of the decision says which object
+         *     names each kind.
+         * @enum {string}
+         */
+        LedgerEntryKind: "charge" | "fee" | "commission" | "split" | "split_reversal" | "transfer" | "transfer_reversal" | "reversal_failed" | "refund" | "refund_failed" | "refund_settled" | "fee_retained" | "commission_reversal" | "dispute" | "dispute_fee" | "dispute_excess" | "dispute_won" | "undo" | "platform_payout" | "platform_payout_failed" | "provider_fee" | "negative_balance" | "top_up";
         /** @description A part of a text. All of it is plain text and none of it markup. */
         LegalBlock: {
             /** @enum {string} */
@@ -10394,6 +10471,13 @@ export interface components {
             account: string;
             /** @description The id of the device key, 64 hex digits. */
             device_key_id: string;
+        };
+        /** @description A month of the ledger, in euro cents. It never changes. */
+        MonthBooks: {
+            /** @description Every account with an entry before the end of the month. */
+            accounts: components["schemas"]["AccountMonth"][];
+            /** @description Together what moved on `commission_earned`. */
+            commission: components["schemas"]["CountryCommission"][];
         };
         MonthlyList: {
             /** @description The cursor of the next page, or `null` on the last one. */
@@ -13713,7 +13797,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "legal_notice_remove" | "picture_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "objection_read" | "objection_decide" | "order_enter" | "order_answer" | "transparency_publish" | "match_tell" | "match_view" | "collection_open" | "collection_edit" | "collection_order" | "collection_close" | "collection_add" | "collection_take";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "legal_notice_remove" | "picture_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "books_read" | "objection_read" | "objection_decide" | "order_enter" | "order_answer" | "transparency_publish" | "match_tell" | "match_view" | "collection_open" | "collection_edit" | "collection_order" | "collection_close" | "collection_add" | "collection_take";
         /**
          * @description What started a case.
          * @enum {string}
@@ -25602,6 +25686,59 @@ export interface operations {
             };
             /** @description `website_check_busy`: the hub checks too many websites. */
             503: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_month_books: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The month, `YYYY-MM`. */
+                month: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The month. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["MonthBooks"];
+                };
+            };
+            /** @description `malformed`: the month is not written as `YYYY-MM`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see
+             *     docs/protocol/staff.md.
+             */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `enter_costs`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `month_not_over`: a month can be read from the second day after it, in UTC. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };

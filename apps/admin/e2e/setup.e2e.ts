@@ -1780,6 +1780,24 @@ test("a finance member finds nothing to do, then refunds a payment once, also wh
   const staff = await signInMember(page, admin, ["finance"]);
   await link(page, en["payments.title"]).click();
   await expect(page.getByTestId("payments-empty")).toBeVisible();
+
+  // The accounts of a month that is over are saved, with an entry in the staff log.
+  const month = page.getByRole("textbox", { name: en["payments.books.month"] });
+  const saveBooks = page.getByRole("button", { name: en["payments.books.save.accounts"] });
+  await month.fill("2999-01");
+  await saveBooks.click();
+  await expect(page.getByText(en["payments.books.not_over"])).toBeVisible();
+  await month.fill("2025-03");
+  const saving = page.waitForEvent("download");
+  await saveBooks.click();
+  expect((await saving).suggestedFilename()).toBe("whitespace-2025-03-accounts.csv");
+  await expectAnnounced(page, "announcement", en["payments.books.saved"]);
+  const booksLog = await admin.owner.log();
+  if (!booksLog.ok) throw new Error(booksLog.error.message);
+  const booksRead = booksLog.data.entries.filter(({ action }) => action === "books_read");
+  expect(booksRead.map(({ resource }) => resource)).toEqual(["202503"]);
+  await checkStep(page, "payments books", shoot);
+
   const id = page.getByRole("textbox", { name: en["payments.id"] });
   await id.fill("tr_123");
   await page.getByRole("button", { name: en["payments.find_open"] }).click();

@@ -106,7 +106,7 @@ struct PaymentActionInput {
 /// What each route can refuse.
 #[derive(IntoResponses)]
 #[expect(dead_code, reason = "it only describes the answers")]
-enum StaffRefusals {
+pub(crate) enum StaffRefusals {
     /// `not_staff`, `not_yet_valid`, `expired`, `replayed`: see
     /// docs/protocol/staff.md.
     #[response(status = 401, content_type = "application/problem+json")]

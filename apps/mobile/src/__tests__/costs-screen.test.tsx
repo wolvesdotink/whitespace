@@ -326,7 +326,7 @@ describe("the payments on the cost page", () => {
     await renderCosts(serve(paying(381, CALCULATION)), "de");
     const panel = await screen.findByTestId("cost-commission");
     const shown = texts(panel);
-    expect(shown[0]).toBe("Provision: 3,81 %");
+    expect(shown[0]).toBe("Provision: 3,81 %, einschließlich etwaiger Umsatzsteuer");
     expect(shown[2]).toMatch(/seit dem 1\. Februar 2027\. .* Oktober 2026 bis Dezember 2026,/);
     expect(shown.slice(3, 16)).toEqual([
       de["costs.rateCosts"],
