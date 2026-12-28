@@ -249,4 +249,3 @@ The likes an account's posts received are in its export. The author can read the
 - Keeping the blocker's posts from the blocked account. They are public and served without a signature, so a block cannot do that.
 - Blocking by a moderator.
 - Muting.
-- View counts and notifications of likes.

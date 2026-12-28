@@ -241,7 +241,5 @@ These are the choices of the first version. The project owner may change any of 
 ## Not here yet
 
 - Publishing the manifest and the story in one request: the app sends `PUT /media/manifests/{id}` first. The hub verifies the manifest against the signed request and runs the publish gate, then accepts the story.
-- The app's camera, photo picker, composer and viewer for image stories (`apps/mobile/README.md`). `publishImageStory` of `packages/crypto` uploads the image, registers its manifest and publishes the story.
+- The app's camera.
 - Video stories on the phones: the web app writes and plays them, and the phones count one as a story they cannot show.
-- The seen state on the phone and the ring of the app's story row (`apps/mobile/README.md`); the likes of a story in the app, the archive, highlights and collaboration records.
-- Stories of projects and of an organisation in the app. The app writes, shows and deletes text stories (`apps/mobile/README.md`).

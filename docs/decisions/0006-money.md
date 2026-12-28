@@ -405,10 +405,10 @@ Rejected: an in-app purchase. The stores keep 15 to 30 percent (docs/PLAN.md, "S
 | 22 | Support to organisations and projects, and that staff can hold back the money of a project (built: support to both, once or each month, and the hold, with the screens for both) | Steps 16, 21 | Nothing. `WS_PAYMENTS_ALSO` keeps both closed until it names them. To open it for organisations: step 17's answer on a former owner's login |
 | 22a | Support to the platform itself, once (built, with its screen in the web app alone, see section 11). `WS_PAYMENTS_ALSO` keeps it closed until it names `platform` | Steps 8, 16 | Tax Q6; Lawyer Q14; owner, question 18 |
 | 22b | The public list of supporters (built, see section 9). `WS_PAYMENTS_ALSO` keeps it closed until it names `supporters` | Step 14 | Lawyer Q15; owner, question 19 |
-| 23 | Collaborations | Step 16 | Lawyer Q2 |
-| 24 | Partnerships | Step 23 | Lawyer Q3 |
+| 23 | Collaborations (built, [decision 0011](0011-collaborations.md); closed without `PaidWorkOpen`, which no hub sets) | Step 16 | Lawyer Q2 |
+| 24 | Partnerships (built, closed by the same switch) | Step 23 | Lawyer Q3 |
 | 25 | Tax data per recipient, yearly download (built) | Step 16 | Tax adviser Q2, Q3, Q4 |
-| 26 | The creator directory with audience bands (needs a trait of the social module for follow counts) | Step 5 | Nothing |
+| 26 | The creator directory with audience bands (built, behind the app's switch for working together) | Step 5 | Nothing |
 
 **What step 17 must show**, because Stripe's pages leave it open: whether the platform can end the login of somebody who set up a connected account, or make the provider ask them again, before anybody opens support to organisations (section 7); that a reversal can take a connected account below zero when the platform answers for negative balances (one page says a reversal needs enough balance or connected reserves); how a transfer behaves with `source_transaction` after the charge settled; which fees reach the platform's balance outside a charge; whether the total `fee` is enough on interchange-plus pricing; whether a reversed transfer frees its charge for a new one, which a late win needs; whether Stripe refuses a transfer while a dispute is open; whether a charge with a lost dispute below it takes a transfer of the rest; and whether the list of balance transactions fits into the 30 seconds that one call may take with all its pages. After a long gap it may not, and then the reconciliation never catches up. For step 16a: the least amount of a payout in each currency; how long money of a transfer is pending on the connected account; that the account's bank gets another id once its owner corrected it, and that the onboarding link lets them do so on an account that is enabled; how late a payout that was reported paid can fail; and that a payout of money that stands beside a reversal under way is refused, not paid.
 
@@ -477,7 +477,6 @@ Changes to `docs/PLAN.md` go in a separate pull request:
 - "The app shows the support page and links out": on the phone, the person chooses the amount in the app and then opens the provider's page. Alternative: the amount is chosen on the web page, which then needs a session handoff.
 - "A payment is final, except after fraud or a technical error": also refunded when the recipient's account is deleted before the transfer. Alternative: question 10.
 - Costs the plan does not name: the fee Stripe keeps on a refund, dispute fees and losses, and the fees of question 14.
-- The architecture table's `collabs` and `support` crates become part of `payments`.
 
 ## Revisit when
 

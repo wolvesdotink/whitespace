@@ -111,7 +111,11 @@ cargo run -p ws-api -- --print-openapi > api/openapi.json
 
 Whitespace is licensed under AGPL-3.0-only. By sending a contribution you agree that it is published under the same licence.
 
-We plan a contributor agreement that allows us to distribute the app through the app stores. Its text is not written yet.
+The terms of the app stores conflict with that licence for code we do not own. So we also ask you to agree to the [contributor agreement](CONTRIBUTOR_AGREEMENT.md), which lets us ship your code through the stores. It is a draft until a lawyer has read it.
+
+## Conduct
+
+The [code of conduct](CODE_OF_CONDUCT.md) holds wherever we work on this project.
 
 ## Reporting security problems
 

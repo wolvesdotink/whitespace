@@ -173,5 +173,4 @@ The tests here use a stand-in for the identity module's records and clock, in `t
 
 - Key transparency.
 - Signing stored records again. This version does not sign stored publication records again under a current media key, which section 6.4 of the directory protocol allows in place of renewing a retired media key's certificate. Until then a retry or read of a record whose media key is revoked or no longer usable answers 503 `hub_key_unusable`.
-- The hosted storage provider and its registration as a provider.
 - Loading renewed certificates without a restart.

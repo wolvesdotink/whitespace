@@ -25,16 +25,22 @@ One monorepo with a Cargo workspace for Rust and a pnpm workspace for the app.
 ```
 crates/
   ws-core         Module trait, migrations, outbox, problem details, signed request interface, staff permission interface
-  ws-app          the list of modules and the process setup both binaries share
+  ws-app          the list of modules
+  ws-process      the process setup every binary shares
   ws-crypto       ML-KEM, ML-DSA, AEAD, hashing behind one interface
   ws-protocol     storage, identity and posts protocols: manifests, grants, device certificates, signed requests, posts
-  ws-mls          spike: MLS with the pure post-quantum suite
+  ws-mls          MLS with the pure post-quantum suite
   ws-imaging      image inspection, display hints, previews, fingerprints and smaller versions (the package ws-media is the media module)
-  ws-storage      StorageBackend trait, filesystem and S3 backends
-  ws-ffi          UniFFI bindings for the app
+  ws-video        MP4 and QuickTime: inspection, clean copies, pieces for streaming
+  ws-storage      StorageBackend trait and the filesystem backend
+  ws-s3           the backend for S3-compatible object storage
+  ws-ffi          the client core behind one interface: WebAssembly for the web
+  ws-native       the same core as a library for iOS and Android, through UniFFI
+  ws-fetch        the guarded fetcher for addresses that strangers name
+  ...             one crate for each service outside: reviewer, transcoder, hosting provider, payment provider, push, list of known pictures
   modules/
-    identity  profiles  media  posts  stories  feed  social  comments
-    notifications  messaging  organisations  projects  collabs  support
+    identity  directory  profiles  media  posts  stories  social  comments
+    notifications  messaging  organisations  projects  collaborations
     payments  moderation  costs  staff
 bins/
   ws-api          hosted hub
@@ -43,6 +49,8 @@ bins/
   ws-conformance  tests any storage provider against the protocol
   ws-ops          holds the hosting provider's token, serves the admin app's infrastructure views
   ws-transcode    converts one video for the hub, without a network
+  ws-rootkey      makes and uses the root key, away from the hub
+  ws-load         fills a hub and measures it
 apps/
   mobile          Expo app for iOS, Android and web
   admin           web app for staff: moderation, infrastructure, costs, by role
@@ -50,6 +58,7 @@ packages/
   ui              design system, tokens, icons
   api-client      generated from the OpenAPI spec
   crypto          JS binding to ws-ffi
+  i18n            the translation layer and the messages in English and German
 docs/
 infra/            the servers, declared with OpenTofu
 deploy/           the release and the setup of the servers
@@ -61,8 +70,8 @@ deploy/           the release and the setup of the servers
 | Jobs and events | Postgres outbox and queue. No Redis or Kafka until load demands it |
 | App | Expo with dev builds, expo-router, typed client generated from the OpenAPI spec |
 | Crypto | One Rust crate used by the server and, through UniFFI, by the app |
-| Media | Pure Rust image decoders behind `ws-imaging`, see [decision 0003](decisions/0003-image-library.md). ffmpeg for video. Smaller versions of photos in JPEG, all made anew once a better format is ready; HLS for video |
-| Search | Postgres full-text first, behind a trait |
+| Media | Pure Rust image decoders behind `ws-imaging`, see [decision 0003](decisions/0003-image-library.md). Smaller versions of photos in JPEG, all made anew once a better format is ready. HLS for video and audio: a parser of our own in Rust, `ws-video`, cuts the upload into pieces without decoding it, and a server of its own makes the smaller versions with ffmpeg, see [decision 0004](decisions/0004-video-and-audio.md) and [decision 0008](decisions/0008-transcoding-service.md) |
+| Search | Postgres full-text first. A trait comes with the second engine |
 | Payments | Stripe Connect behind a trait |
 
 ### Pluggability
@@ -78,7 +87,16 @@ pub trait Module: Send + Sync + 'static {
     fn routes(&self) -> OpenApiRouter<AppState> {
         OpenApiRouter::default()
     }
+    fn fixed_routes(&self) -> OpenApiRouter<AppState> {
+        OpenApiRouter::default()
+    }
     fn subscriptions(&self) -> Vec<Subscription> {
+        Vec::new()
+    }
+    fn account_export(&self) -> Option<Arc<dyn AccountExport>> {
+        None
+    }
+    fn tasks(&self) -> Vec<Task> {
         Vec::new()
     }
 }
@@ -86,9 +104,9 @@ pub trait Module: Send + Sync + 'static {
 
 Modules publish and consume events through the outbox. A module never reads another module's tables. An architecture test fails the build when one module crate depends on another directly.
 
-External services sit behind traits: `StorageBackend`, `MediaProcessor`, `SearchIndex`, `PaymentProvider`, `PushProvider`, `ModerationScanner`, `CommentReviewer`, `CostSource`.
+External services sit behind traits: `StorageBackend`, `MediaProcessor`, `PaymentProvider`, `PushProvider`, `CommentReviewer`, `CostSource` and `ModerationScanner`, which asks a list of known pictures, see [decision 0010](decisions/0010-known-images.md).
 
-On the client, a post is a list of typed blocks. A registry maps each block type to a composer and a renderer. The first block types are image, video and text. Audio follows with video, see "Audio". An unknown block type renders a neutral fallback card, so old app versions survive new content types. Stories reuse the same blocks with a full-screen renderer.
+On the client, a post is a list of typed blocks. A registry maps each block type to a composer and a renderer. The block types are text, image, video and audio. An unknown block type renders a neutral fallback card, so old app versions survive new content types. Stories reuse the same blocks with a full-screen renderer.
 
 We do not build runtime plugin loading now. Compile-time modules cover what we need, and a public API with webhooks can come later.
 
@@ -109,13 +127,13 @@ How this plays out:
 - Each account has a root signing key. Each device has its own signing key, certified by the root. On iOS 26 and later the device key lives in the Secure Enclave. On Android it lives in Keystore where the device supports ML-DSA, and in software wrapped by a Keystore key elsewhere.
 - The app signs every API request with the device key. The server does not trust a request because it arrived over TLS.
 - Creators sign their posts and media manifests, so neither the hub nor a storage node can alter them unnoticed.
-- Servers run rustls with ML-KEM key exchange preferred.
+- TLS prefers ML-KEM key exchange: Caddy in front of the hub, and rustls in our own programs.
 
 What stays classical, because we do not control it: public TLS certificates, Stripe, Apple and Google push services, app store signing. Push messages carry a wake-up signal and no content. Code served to a browser, the web build and the admin app included, is only as trustworthy as the TLS that serves it, so a signing key in a browser depends on TLS. See "Staff and roles".
 
 What strict post-quantum rules out: passkeys, Sign in with Apple, Sign in with Google. Login is email plus a device key. Recovery uses a recovery phrase, which is the only copy of the account's root key: a signed-in device holds its own key and cannot add or block another device without the phrase. If somebody else learned the phrase, a device that signed in at least 14 days ago, or created the account, replaces it with a new one, and the old one opens nothing any more.
 
-Library choice is open. aws-lc-rs and libcrux are the candidates. A spike in phase 1 picks one based on clean cross-compilation to iOS, Android and wasm, and on passing the NIST known-answer vectors on each target.
+The library is libcrux, behind `ws-crypto`: of the three we compared, it alone met every criterion without changes, see [decision 0001](decisions/0001-crypto-library.md).
 
 ## Storage providers
 
@@ -179,13 +197,13 @@ Stories follow every principle above. That shapes them in five ways:
 - **It stops.** Stories advance on their own within one account. When that account's stories end, the viewer goes back to the row. The app does not roll on into the next account.
 - **No ads in between.** A sponsored story is a creator's own story with the paid-partnership label. Nothing gets inserted between stories.
 
-**Replies and likes.** A viewer can like a story, and only the creator sees the likes. A reply to a story is a direct message, so replies arrive with messaging in phase 6 and are end-to-end encrypted like any other message. The comment review does not run on them, because the server cannot read them. Reporting works as it does for any message.
+**Replies and likes.** A viewer can like a story, and only the creator sees the likes. A reply to a story is a direct message, end-to-end encrypted like any other. The comment review does not run on them, because the server cannot read them. Reporting works as it does for any message.
 
 **After 24 hours.** The story's reference expires. The hub stops listing it, refuses access to it and deletes the preview and renditions it held for it. The storage provider deletes each object once no live reference to it remains.
 
 Three things can keep a reference alive, each with its own access rule:
 
-- The creator's private archive, off by default and readable only by the creator.
+- The creator's private archive, off by default and readable only by the creator. The app keeps it on the device.
 - A highlight. Pinning a story to the profile makes it ordinary public media.
 - A collaboration record, readable only by the members of that collaboration's project. See below.
 
@@ -193,13 +211,13 @@ Three things can keep a reference alive, each with its own access rule:
 
 **Moderation.** Story media is scanned at publish time like any other media, and the hub can delist it by hash.
 
-**Organisations and projects.** Both can post stories. An organisation's editors, admins and owners post them in its voice, and a project's members post them in the project's name. They appear in the story row of each page's followers, under the same rules as any story. Who signs a project's story, whether readers see which member posted it, and which members see its view count are settled in phase 4's design.
+**Organisations and projects.** Both can post stories. An organisation's editors, admins and owners post them in its voice, and a project's members post them in the project's name. They appear in the story row of each page's followers, under the same rules as any story. Whoever posts a project's story signs it, a member or an organisation, so readers see which. Its view count belongs to who signed it, like the counts of a post.
 
 **Collaborations.** A story can be a deliverable, and the collaboration flow treats it like a post: the other side approves a draft, and the story goes live with the mandatory paid-partnership label. Approval names a version: the draft that side approved. A story is signed when it runs, so at publication the platform compares what the two show: the photo or video by its content hash, the text, the words, the language, the label and the mentioned account. A story that shows something else does not count as the deliverable. The approved draft stays in the record for 191 days after the story ran, so both sides can see what ran. Counts follow the rule for all counts. The other side sees none unless the creator shares a signed report. The server does not count views of a story from the moment it expires. The count is final once the views from before that moment are written, about half a minute later, and the server issues the signed report only after that.
 
 ## Audio
 
-An audio post is an uploaded audio file with a title, an optional cover image and a waveform player. It can be music, a podcast or a voice recording, and it has no length limit. Its size counts in the account's footprint like any media, and the limit the hub's storage sets on what one account may keep applies to it. Audio uses the same processing pipeline as video and is built with it.
+An audio post is an uploaded audio file with a title, an optional cover image and a waveform player. It can be music, a podcast or a voice recording, and it has no length limit. Its size counts in the account's footprint like any media, and the limit the hub's storage sets on what one account may keep applies to it. Audio uses the same parser and the same pieces as video. It needs no smaller versions.
 
 The uploader confirms that they hold the rights to what they upload. How we handle music licensing is an open question, see the end.
 
@@ -249,9 +267,9 @@ Creators also get their own controls: hide a comment, block an account, limit co
 
 A `costs` module with two parts.
 
-**Metering.** Storage backends, the media pipeline and the delivery layer emit usage events: bytes stored, bytes served, transcode seconds. The module aggregates them per account and per day. It stores totals only, never who viewed what. Metering starts in phase 2, because backfilling it later is not possible.
+**Metering.** Storage backends, the media pipeline and the delivery layer emit usage events: bytes stored, bytes served, transcode seconds. The module aggregates them per account and per day. It stores totals only, never who viewed what.
 
-**Ledger.** Real costs enter through `CostSource` adapters: cloud invoices such as the hosting provider's bill, Stripe fees, app store fees, plus manual entries for everything else. Salaries are included as their own category. Revenue comes from the payments module: the commission, and support given to the platform itself.
+**Ledger.** Real costs enter through a `CostSource`. The only one so far is what staff enter by hand, such as the hosting provider's bill, which its interface does not give. The fees of payments come from the payments module. Salaries are included as their own category. Revenue comes from the payments module: the commission, and support given to the platform itself.
 
 What users see:
 
@@ -276,7 +294,7 @@ The numbers: the ceiling is 10 percent, the rate starts at the ceiling, and the 
 Direct and group messages, end-to-end encrypted from the first release.
 
 - Protocol: MLS, RFC 9420, with the pure post-quantum suite `MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87` from the IETF draft. MLS covers one-to-one chats, groups and multiple devices with one design. We do not write our own ratchet.
-- Implementation: OpenMLS with our `ws-crypto` as its crypto provider, running in the app through `ws-ffi`. A phase 1 spike confirms OpenMLS can run that suite. The fallback is to add the suite ourselves through its provider interface.
+- Implementation: OpenMLS with its libcrux provider, running in the app through `ws-ffi`. Keys of `ws-crypto` sign. The fallback is a provider of our own, see [decision 0002](decisions/0002-mls.md).
 - The server stores and forwards ciphertext. It knows who belongs to a conversation, and not what they say.
 - Attachments are encrypted on the device and stored as ordinary blobs in the hub's storage, also for a person who has a node: whoever opens the conversation would show that person's computer their address.
 - Backups are encrypted with a key derived from the recovery phrase.
@@ -296,7 +314,7 @@ An organisation is any company, studio, label, association or other group, wheth
 
 - **Members and roles.** A person becomes a member when the organisation invites them and they accept. Each member has one role. A member belongs to the organisation and can attach their own posts to it. An editor publishes in the organisation's voice. An admin manages members, requests and the page. An owner can do everything, including handling money and closing the organisation. Each role includes the rights of the roles below it. A member can show a title, such as "Photographer".
 - **Who sees a membership.** It shows on the organisation's page and on the person's profile. The person can hide it from both. The organisation's owners and admins always see every member. A member who hides their membership can still attach posts. An attached post shows under their name, and the app says so before they attach it.
-- **Voice.** An editor, admin or owner can publish posts and stories as the organisation. Readers can verify that the organisation published such a post, and cannot tell which member did. Phase 4's design settles how the organisation holds its signing key. The hub records which member published each one, and the organisation's owners and admins can see that.
+- **Voice.** An editor, admin or owner can publish posts and stories as the organisation. Readers can verify that the organisation published such a post, and cannot tell which member did. The organisation has an account and a signing key of its own, which the devices of its editors, admins and owners pass to each other encrypted, so the hub never holds it, see [decision 0007](decisions/0007-organisation-voice.md). The hub records which member published each one, and the organisation's owners and admins can see that.
 - **Timeline.** An organisation's timeline holds what it publishes in its voice and the posts its members attach to it, each attached post under its member's name. Both reach the organisation's followers. Belonging to a project does not bring the project's posts onto the organisation's timeline. A project post shows there only when the organisation published it or a member attached it.
 - **Verification.** An organisation's page is private until it is verified. The organisation proves that it controls its website, with a code on the site or in its DNS, and adds a legal notice with its name, address and contact. Then the page goes public with a "website verified" mark. Before an organisation can pay or receive money, the payment provider checks the legal entity.
 - **Before verification.** The owner can set up the page, invite members and draft posts. All of it is visible only to the organisation's members. An unverified organisation cannot be followed, cannot own or join a project, and cannot send requests. Its members cannot attach posts to it, and it posts no stories, until it is verified. Its members' profiles do not show the membership until then.
@@ -341,7 +359,7 @@ A partnership is a standing paid agreement between a creator and an organisation
 - The creator marks every post that is part of the partnership or names the partner. A marked post carries the paid-partnership label, names the partner and counts as that month's work. Anyone can report a missing label.
 - The creator and the organisation each choose whether their own page shows the partnership while it runs. The fee is never shown.
 
-Payments for collaborations, partnerships and support run on Stripe Connect with separate charges and transfers. Stripe handles identity checks and payouts. The aim is that we never become a payment institution. The lawyer confirms that this setup meets that aim before phase 7, including partnership fees that wait for the month's confirmation. We also confirm how long Stripe lets a platform keep funds before it transfers them. The commission rate comes from the cost ledger, see "Commission at cost".
+Payments for collaborations, partnerships and support run on Stripe Connect with separate charges and transfers. Stripe handles identity checks and payouts. The aim is that we never become a payment institution. The lawyer confirms that this setup meets that aim before the first live payment, including partnership fees that wait for the month's confirmation. We also confirm how long Stripe lets a platform keep funds before it transfers them. The commission rate comes from the cost ledger, see "Commission at cost".
 
 Job listings and applications are left out for now.
 
@@ -350,7 +368,7 @@ Job listings and applications are left out for now.
 People can give money to a creator, an organisation, a project or the platform itself. Support is a gift. The supporter gets nothing in return: no supporter-only posts, no perks, no downloads.
 
 - **Kinds.** One-off, monthly, and towards a goal. A goal states an amount and what it is for, and shows a bar. Every payment goes to the recipient when it is made, whether or not the goal is reached. A goal has no deadline and no countdown, for the same reason the app has no streaks.
-- **Paying.** Support is paid on the website. The app shows the support page and links out. As far as we know, paying inside the app would mean the stores' purchase systems, which keep 15 to 30 percent, or giving up the commission. We check the stores' current rules before we build this.
+- **Paying.** Support is paid on the website. The app shows the support page and links out. As far as we know, paying inside the app would mean the stores' purchase systems, which keep 15 to 30 percent, or giving up the commission. We check the stores' current rules before support opens.
 - **Commission.** The at-cost rate applies to support for people, organisations and projects, as it does to collaborations and partnerships. Payment processing fees pass through at cost. Support given to the platform carries no commission. It appears as its own line on the cost page and lowers what the commission has to cover.
 - **Cancelling.** A supporter can stop monthly support at any time for the future. A payment is final, except after fraud or a technical error. A chargeback by the supporter's bank is outside our control.
 - **What others see.** The recipient chooses whether the total raised and the goal bar are public. They are public unless the recipient hides them. No list anywhere orders by money raised.
@@ -399,15 +417,15 @@ The whole codebase is public from the first commit.
 - One licence for everything: AGPL-3.0. Anyone can use, change and self-host Whitespace. Whoever runs a changed version as a service must publish the changes, so nobody can add ads and close the code.
 - One exception: the JPEG decoder of `ws-imaging` follows libjpeg-turbo and carries the IJG licence's conditions, see `crates/ws-imaging/licenses/libjpeg-turbo`. So does a part of `jpeg-encoder`, which it uses. Its fingerprints follow PDQ's C++ under the BSD licence, see `crates/ws-imaging/licenses/pdq`. The word list of the recovery phrase is an unaltered MIT file, see `crates/ws-ffi/third_party/bip39`.
 - The storage protocol is also written up as a plain specification in `docs/`. Someone who wants a storage provider under another licence can implement it from the spec without touching our crates.
-- Apple's store terms conflict with the AGPL for code we do not own. Contributors sign a short agreement that lets us ship their code through the app stores.
+- Apple's store terms conflict with the AGPL for code we do not own. Contributors sign a short [agreement](../CONTRIBUTOR_AGREEMENT.md) that lets us ship their code through the app stores.
 - `cargo deny` checks every dependency's licence in CI.
 - No secrets in the repo, ever. CI runs a secret scanner on each push.
-- `SECURITY.md` with a private reporting address, `CONTRIBUTING.md`, and a code of conduct that matches the comment guideline.
+- `SECURITY.md` with a private way to report, `CONTRIBUTING.md`, and a [code of conduct](../CODE_OF_CONDUCT.md) that matches the comment guideline.
 - The sorting rules, the comment guideline and the reviewer prompt are part of the repo, so anyone can read how the platform decides things.
 
 ## Germany as base, global reach
 
-The operating company is a German UG and the platform is open to the world. None of this replaces a lawyer and a tax adviser, and both should review before phase 7. The legal notice and the website verification of organisations get a short legal check before phase 4.
+The operating company is a German UG and the platform is open to the world. None of this replaces a lawyer and a tax adviser, and both should review before the first live payment. The legal notice and the website verification of organisations get a short legal check before organisations open.
 
 **Legal form.** The UG runs the platform for now. Becoming non-profit later is worth pursuing, because it turns "costs only" from a promise into a legal duty. Two things to raise with the tax adviser early. First, a UG can apply for non-profit status itself by changing its articles, without first becoming a GmbH. Second, whether a social platform funded by commissions counts as a non-profit purpose is the tax office's call, and the answer shapes how the commission and the reserve are set up. Until then we keep the books as if the status already applied: the cost ledger is complete, and no money leaves except as recorded costs.
 
@@ -437,14 +455,14 @@ The people who run the platform work in a second app, `apps/admin`: a web app fo
 
 Staff are not user accounts. An owner enrols a staff member, and the staff member signs every request with a device key, by the same signed-request scheme the app uses (see "Cryptography"). Staff access depends on no password, and the hub does not trust a request because it arrived over TLS. The key does depend on the browser: the admin app keeps the key in its origin's storage, in software unless the browser offers a store for ML-DSA keys that does not give the key out, and the code that uses it is served over TLS. The admin app therefore runs on its own origin with a strict content security policy and no scripts of others, and an owner can revoke a staff device key at once. Rejected: passwords with a second factor, because a password can be phished and reused, and passkeys, which are not post-quantum. This sign-in is a proposal, see open question 9.
 
-A role is a named set of permissions. The `staff` module holds enrolment, device keys, roles and the staff log. The `moderation` module holds reports, cases, decisions and complaints. A module asks whether a staff member holds a permission through one `ws-core` interface, on every request, and its staff actions reach the log as events through the outbox. `ws-ops` runs apart from the hub. As built, it checks each staff request itself against the hub's database (see `bins/ws-ops/README.md`). The alternative, a short-lived grant of a staff member's roles that the hub signs, would keep the service off the hub's database. Open question 9 holds the choice. The first roles:
+A role is a named set of permissions. The `staff` module holds enrolment, device keys, roles and the staff log. The `moderation` module holds reports, cases, decisions and complaints. A module asks whether a staff member holds a permission through one `ws-core` interface, on every request, and each staff action writes its entry to the log in the transaction of the change, so neither exists without the other. `ws-ops` runs apart from the hub. As built, it checks each staff request itself against the hub's database (see `bins/ws-ops/README.md`). The alternative, a short-lived grant of a staff member's roles that the hub signs, would keep the service off the hub's database. Open question 9 holds the choice. The first roles:
 
 | Role | May | May not |
 |---|---|---|
 | Owner | Enrol staff, give and take roles, answer an authority's order for information about a user, everything the other roles may | Act without a record in the admin app: every action there is logged like anyone's. Their shell and database access sits outside the staff log, see below |
 | Moderator | Work the moderation queue: reports, appeals, complaints, orders to act against content; decide and write the statement of reasons; answer the users' contact point | See or change infrastructure, costs or staff; browse accounts or content that no case names |
 | Operator | See and act on infrastructure, deployments and the reviewer's model server | Open a moderation case or see what it holds |
-| Finance | Enter and correct costs; later, payouts and the tax reports | Moderation and infrastructure |
+| Finance | Enter and correct costs; refund payments and hold back transfers; later, the tax reports | Moderation and infrastructure |
 | Auditor | Read the staff log and the transparency numbers | Change anything |
 | Curator | Choose the posts of the collections in Explore, their order and their words | See cases, payments, costs, infrastructure, staff or any count; act on the posts themselves |
 
@@ -458,7 +476,7 @@ Every staff action writes an entry to the staff log: who, what, when, on which c
 
 "Platform law" names the EU Digital Services Act, Regulation (EU) 2022/2065, as the baseline. This is how the platform meets it, article by article. The reading of the law is a proposal that no lawyer has checked yet. A lawyer confirms it before the public launch, see open question 10.
 
-- **Reports (article 16).** Anyone, with or without an account, can report a post, a comment or a profile, and later a story. A report gives the exact content, a category, whether the reporter holds it to be illegal or against the guideline, and an explanation. A report of illegal content also asks for the reporter's name and email address (not for child sexual abuse material) and a statement that the reporter believes it accurate and complete in good faith. The reporter gets a confirmation, and later the decision with how to contest it, without an account by a code on a page and not by email. The reported person does not learn who reported, unless the law requires it.
+- **Reports (article 16).** Anyone, with or without an account, can report a post, a comment, a story, a profile, or the page of an organisation or a project. A report gives the exact content, a category, whether the reporter holds it to be illegal or against the guideline, and an explanation. A report of illegal content also asks for the reporter's name and email address (not for child sexual abuse material) and a statement that the reporter believes it accurate and complete in good faith. The reporter gets a confirmation, and later the decision with how to contest it, without an account by a code on a page and not by email. The reported person does not learn who reported, unless the law requires it.
 - **Cases.** Every report, every appeal against the comment reviewer, every complaint, every hit of the media scan and every order of an authority (articles 9 and 10) is a case in one queue. A moderator sees the content, its author and the case's history, and nothing else about anyone.
 - **Decisions and the statement of reasons (article 17).** A moderator decides: no action, the content is no longer shown, the account is suspended, or the account is closed for good. Repeated, manifestly illegal content leads to a suspension for a reasonable time after a prior warning, repeated breaches of the guidelines do after two, and a person who often sends manifestly unfounded reports has their reports set aside for a time (article 23, which we follow although article 19 exempts a company of our size). Closing an account for good rests on the terms: it follows an earlier suspension, or comes at once for content so grave that no warning is due, and hides everything the account published without deleting it. The person affected gets a statement of reasons: what was decided, how far it reaches and for how long; the facts it rests on, including whether a report or the platform's own check started it; whether automated means were used; the guideline rule or the law it rests on, and why the content breaks it; and how to contest it. The comment reviewer's hold and rephrase are such decisions, made by automated means. Each carries a full statement, built from its reason in the closed set and the guideline rule behind it.
 - **Complaints and appeals (article 20).** The person affected, and the reporter, can contest a decision for six months, free of charge. A person decides it, never a model, and once there is a second moderator, not the one who made the first decision. The comment appeal, step 5 of "Comments", is this path. Article 19 exempts micro and small enterprises from article 20. We build it anyway, because the plan promises an appeal.
@@ -477,7 +495,7 @@ Operators manage the servers from the admin app. The three steps below are a pro
 1. **The servers are declared in the repository.** `infra/` declares them with OpenTofu and its provider for Hetzner Cloud, as far as that provider reaches. What it does not reach is written down beside it, and so is whether the provider's API gives the bill. The open source promise then covers how the platform runs, and anyone can run their own.
 2. **A service of its own holds the provider's API token.** That service is `ws-ops`. The hub never holds the token, and no browser ever sees it. The admin app reaches `ws-ops` with the same staff sign-in and roles, and only operators and owners get through.
 3. **What the admin app does,** in the order we build it:
-   - It shows servers and storage, their state and load, which version runs where, and the provider's bill, which it proposes to finance as cost entries for the ledger.
+   - It shows servers and storage, their state and load, and which version runs where. The provider's interface gives prices but no bill (see `infra/README.md`), so finance enters its invoices in the ledger.
    - It takes safe actions: restart a service, reboot a server, grow or shrink a pool within the declared limits, take a snapshot. Restoring one is a reviewed change, like deleting. It logs each action. Once there are two operators, a second one confirms each action that interrupts service, and a newly enrolled staff member cannot confirm for a set time.
    - It does not change what is declared. New servers, new networks and deleting anything stay a reviewed change to the repository that a pipeline applies. The admin app shows the plan of that change and its result.
 
@@ -499,9 +517,11 @@ Rejected: an admin app that creates and deletes any resource directly. It bypass
 
 ## Phases
 
+The code of phases 1 to 7 is written, apart from what "What nobody has built yet" lists. Much of it is closed, see "Built, and closed until the owner opens it".
+
 1. **Foundations.** Public repo and licences, workspaces, CI, `Module` trait and outbox, crypto spike, MLS spike, translation layer, design tokens, icon pipeline, logo, Android and iOS development builds in CI.
 2. **Core social.** Accounts and device keys, profiles, photo and text posts, following feed, hosted storage, usage metering, data export and deletion.
-3. **Video, audio, stories and interaction.** Video and audio pipeline, stories with camera capture, expiry and its tests on hosted storage, likes, reviewed comments with appeals, notifications, Explore, search, public cost page. Reporting, staff and roles, the admin app with the moderation queue, decisions with a statement of reasons, complaints and the staff log. The servers declared in `infra/`, `ws-ops`, and the admin app's view of infrastructure and the provider's bill.
+3. **Video, audio, stories and interaction.** Video and audio pipeline, stories with camera capture, expiry and its tests on hosted storage, likes, reviewed comments with appeals, notifications, Explore, search, public cost page. Reporting, staff and roles, the admin app with the moderation queue, decisions with a statement of reasons, complaints and the staff log. The servers declared in `infra/`, `ws-ops`, and the admin app's view of infrastructure.
 4. **Organisations and projects.** Organisation pages with members, roles, website verification and legal notice. Project pages with members and roles. Posts and stories in an organisation's voice and in projects. Following organisations and projects. No money yet.
 5. **Storage nodes.** Protocol hardening, `ws-node`, conformance suite including story expiry on self-hosted nodes, connect flow, footprint screen.
 6. **Messaging.** MLS, direct and group chats, encrypted attachments, backups, story replies.
@@ -509,6 +529,38 @@ Rejected: an admin app that creates and deletes any resource directly. It bypass
 8. **Hardening.** Load tests, external crypto review, legal review, moderation on-call, store submission. The admin app's safe infrastructure actions, the first transparency report.
 
 The public launch needs reports, decisions with a statement of reasons, the on-call path and the published contact points, whichever phase it falls in.
+
+## Built, and closed until the owner opens it
+
+A part of the platform is open to people only once its switch is on. None of these is on by default.
+
+| Part | What opens it |
+|---|---|
+| Private messages, one to one and in groups | `EXPO_PUBLIC_MESSAGES` in the build of the app |
+| Videos and sound in posts | `EXPO_PUBLIC_RECORDINGS` in the build. As stories also `EXPO_PUBLIC_VIDEO_STORIES`, and `WS_API_VIDEO_STORIES` at the hub |
+| Requests, terms, work without a price and the directory of creators | `EXPO_PUBLIC_COLLABORATIONS` in the build |
+| Following organisations and posting as one, public projects, paid work and partnerships | `EXPO_PUBLIC_VOICES` and `EXPO_PUBLIC_PROJECTS` in the build, and a change of the code: no program installs `VoicesOpen`, `ProjectsOpen` or `PaidWorkOpen`, and no setting does |
+| Support | `WS_STRIPE_KEY` opens one-off gifts to people, `WS_PAYMENTS_ALSO` each other kind. Nothing has been sent to Stripe yet |
+| Photos on a person's own storage node | `EXPO_PUBLIC_OWN_COMPUTER` in the build, and a change of the code: the hub does not call `Nodes::with_uploads`. `WS_API_MEDIA_RELAY` brings such photos to viewers through Whitespace |
+| The review of comments | `WS_REVIEWER_URL`. No model is chosen yet, and without one every comment waits |
+| The list of known pictures of child abuse | `WS_SHIELD_USER` |
+| Smaller versions of videos | `WS_TRANSCODER_URLS`, once a server for it is rented |
+| Pushes to phones | The owner's accounts at Apple and Google |
+| An account without an invitation | `WS_API_SIGN_UP` |
+| The reboot in the admin app | `WS_OPS_ACTIONS` |
+
+## What nobody has built yet
+
+This plan describes these as if they were there. No code does them.
+
+- **In the app:** the camera, for posts and for stories; playing and posting videos and sound on phones; a report without an account of a story or of the page of an organisation or a project, which the hub takes.
+- **Keys:** the device key in the phone's own chip. It is a software key that the phone's key store seals. The email address in the login: an account has none, the device key and the recovery phrase are all.
+- **Storage nodes:** the small preview for readers while a node is slow, which only moderators get; videos and sound on a node.
+- **Organisations and projects:** a new main key for an organisation that lost its own; naming other members to act for an organisation in a project; what a project's fund is for and what it was spent on.
+- **Money:** invoices with VAT, the check of VAT IDs, and the report to the tax office.
+- **Orders of authorities:** keeping silent about one, naming it in the statement the person reads, and orders for information about a person.
+- **Servers:** in the admin app their load, restarting a service, changing a pool, snapshots, the second operator and the plan of a change; the pipeline that applies one. No server has been rented.
+- **Tests:** flows on an emulator and a simulator, and a walk through the app on real phones, with their own recordings.
 
 ## Decided
 
@@ -548,15 +600,15 @@ The public launch needs reports, decisions with a statement of reasons, the on-c
 
 ## Open questions
 
-1. Non-profit status for the company. Not needed to start building. Take it to the tax adviser before phase 7, when money starts to flow.
+1. Non-profit status for the company. Not needed to start building. Take it to the tax adviser before the first live payment.
 2. Stories: the "Stories" section describes what gets built. One of its choices is a proposal the owner has not yet confirmed, and it can change without touching the rest: unopened previews come first, from state kept on the phone. Two others are not proposals. The missing viewer list follows from principle 3. Playback that stops at the end of one account's stories follows from the rule against pull-back mechanics, which bans autoplay into the next account. Changing either choice means first changing the principle or rule it follows from.
-3. Signed iOS builds for devices and the stores need an Apple developer account. Decide between Expo's build service and macOS runners on GitHub before the first TestFlight build. The development build for the simulator already runs on GitHub's macOS runners and needs no account (see `CONTRIBUTING.md`).
-4. Support and the app stores. As far as we know, the stores allow a gift from one person to another outside their purchase system only when all of it reaches the receiver, which our commission rules out. That is why support is paid on the website. Confirm the stores' current rules, and whether the app may link out in every country, before phase 7.
-5. Support and the law. Take to the lawyer and the tax adviser before phase 7: whether a gift through the platform can be final, how support is taxed for the person who receives it, and what the platform must report.
+3. Signed iOS builds for devices and the stores need an Apple developer account, which only the owner can open. A script on a Mac then makes them, see [the phone apps in the stores](app-stores.md).
+4. Support and the app stores. As far as we know, the stores allow a gift from one person to another outside their purchase system only when all of it reaches the receiver, which our commission rules out. That is why support is paid on the website. Confirm the stores' current rules, and whether the app may link out in every country, before support opens.
+5. Support and the law. Take to the lawyer and the tax adviser before the first live payment: whether a gift through the platform can be final, how support is taxed for the person who receives it, and what the platform must report.
 6. Music licensing for audio posts. Settle before audio opens to the public.
 7. Four choices are proposals the owner has not yet confirmed: until a member accepts their share of a project's money, that share goes to the project's fund; giving and receiving money needs an adult; the record of a project's fund is a plain list of entries; support to the platform beyond costs and the reserve is carried into the next quarter.
-8. The older word "brand" remains in the protocol texts and in two lists of reserved names, and the storage protocol still gives the older access rule for a collaboration record, "the creator and that brand". A separate change brings both in line with this plan.
+8. The older word "brand" remains in the protocol texts and in one list of reserved names, and the storage protocol still gives the older access rule for a collaboration record, "the creator and that brand". A separate change brings both in line with this plan.
 9. Five choices in "Administration and moderation" are proposals the owner has not yet confirmed: the admin app is a web app for desks, outside principle 9; the names and cut of the staff roles; staff sign-in by an enrolled device key; whether `ws-ops` checks staff requests against the hub's database or accepts a grant of roles the hub signs; and how far the admin app changes infrastructure without a reviewed change to the repository (it shows, takes safe actions within declared limits, and leaves everything declared to review).
 10. The moderation part of "Administration and moderation" is our reading of the Digital Services Act and the regulation on terrorist content, not a lawyer's. A lawyer confirms it before the public launch.
-11. The hub records which version of the terms a person accepted when they created the account, and deletes that record with the account. Two things are open before the public launch: how a person who has an account accepts new terms, and whether the record is enough, which is for the lawyer with the other questions in [What the operator must write](legal-texts.md#questions-for-the-lawyer).
+11. The hub records which version of the terms a person accepted when they created the account, and deletes that record with the account. When the terms change, the app shows a notice to people who have an account and asks for no new consent. Whether the notice and the record are enough is for the lawyer before the public launch, with the other questions in [What the operator must write](legal-texts.md#questions-for-the-lawyer).
 12. The words of the advertising label. The app shows "Advertisement" or "Anzeige" by the app's language, not by country, and asks an author to set it when somebody paid them or gave them something. The owner and a lawyer confirm the words, that sentence, and whether going by language is enough, before the public launch.

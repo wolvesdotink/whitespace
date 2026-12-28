@@ -1,6 +1,6 @@
 # 0014: VAT on the commission
 
-Status: proposed, 2026-12-24. Nothing of it is built. The owner answers section 9 and the tax adviser section 10. Each answer picks a branch that stands here already.
+Status: proposed, 2026-12-24. Built so far: step 2 of section 8, the accounts of a month and the commission by country, in the hub and in the admin app. The owner answers section 9 and the tax adviser section 10. Each answer picks a branch that stands here already.
 
 It answers "Tax" in the [plan](../PLAN.md) and questions 1 and 2 for the tax adviser in [0006](0006-money.md). Money given to the platform itself (0006, question 6) and the report on what creators earn (0006, question 3) are not part of it.
 
