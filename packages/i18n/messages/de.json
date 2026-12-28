@@ -2268,7 +2268,7 @@
   "organisations.role.owner": "Owner",
   "organisations.roleMeans.member": "Mit der Rolle Mitglied sieht man die Organisation und alle anderen Mitglieder, die es nicht verbergen.",
   "organisations.roleMeans.editor": "In dieser Version kann man mit der Rolle Redaktion dasselbe wie mit der Rolle Mitglied.",
-  "organisations.roleMeans.admin": "Mit der Rolle Admin kann man einladen, Rollen ändern und Mitglieder entfernen, nur nicht die mit der Rolle Owner.",
+  "organisations.roleMeans.admin": "Mit der Rolle Admin kann man Bild, Name, Beschreibung und Links der Seite ändern. Man kann auch einladen, Rollen ändern und Mitglieder entfernen, nur nicht die mit der Rolle Owner.",
   "organisations.roleMeans.owner": "Mit der Rolle Owner kann man alles, auch andere mit der Rolle Owner ändern und entfernen.",
   "organisations.invitations": "Offene Einladungen",
   "organisations.noInvitations": "Keine Einladung ist offen.",

@@ -18522,7 +18522,7 @@
           "organisations"
         ],
         "summary": "Change the name, the description and the links.",
-        "description": "An owner replaces them. Without `links` in the body, the links stay as they\nare. A verified organisation stays verified, and its page shows the new\nwords at once. If neither the words named in `replaces` nor the new ones\nstand, nothing changes.",
+        "description": "An admin or owner replaces them. Without `links` in the body, the links stay as they\nare. A verified organisation stays verified, and its page shows the new\nwords at once. If neither the words named in `replaces` nor the new ones\nstand, nothing changes.",
         "operationId": "set_words",
         "parameters": [
           {
