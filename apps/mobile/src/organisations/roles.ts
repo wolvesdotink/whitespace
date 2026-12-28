@@ -2,12 +2,18 @@
 // crates/modules/organisations/README.md). It decides only what the app
 // offers: the hub checks each request again and has the last word.
 
+import { COLLABORATIONS_OFFERED } from "../collaborations/offered";
+import { VOICES_OFFERED } from "../members/offered";
 import type { Offers, RoleWords } from "../members/roles";
 import { type OrganisationEntry, ROLES, type Role } from "./api";
 
 export const ROLE_WORDS: RoleWords<Role> = {
   name: (role, intl) => intl.formatMessage({ id: `organisations.role.${role}` }),
-  means: (role, intl) => intl.formatMessage({ id: `organisations.roleMeans.${role}` }),
+  // `roleDoes` speaks of publishing, and for an admin of requests to work together.
+  means: (role, intl) => {
+    const does = VOICES_OFFERED && (role !== "admin" || COLLABORATIONS_OFFERED);
+    return intl.formatMessage({ id: `organisations.${does ? "roleDoes" : "roleMeans"}.${role}` });
+  },
 };
 
 /** The roles up to and including `role`, lowest first. */
