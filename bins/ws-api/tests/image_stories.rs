@@ -214,6 +214,7 @@ async fn an_image_story_is_published_and_served_with_its_manifest(pool: PgPool) 
     assert_eq!(hub.row_head(&reader).await, id(&story));
 
     // The story holds its manifest until it ends.
+    assert_eq!(storage::delete_unposted(setup).await, 0);
     let refused = hub.delete_manifest(&quill, &content).await;
     assert_eq!(
         refused.assert_problem(StatusCode::CONFLICT)["code"],

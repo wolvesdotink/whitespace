@@ -794,3 +794,23 @@ async fn a_new_device_deletes_no_backup_but_its_own(pool: PgPool) {
     let gone = setup.call(&owner, "GET", &backup(&new)).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }
+
+/// Without its answer the hub would delete a photo that the module still shows.
+#[sqlx::test(migrations = false)]
+async fn every_module_that_keeps_a_manifest_id_says_who_needs_it(pool: PgPool) {
+    let registry = ws_app::registry().unwrap_or_else(|err| panic!("{err}"));
+    common::template::migrate(&registry, &pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let kept: Vec<String> = sqlx::query_scalar(
+        "SELECT table_schema || '.' || table_name FROM information_schema.columns
+         WHERE column_name LIKE '%manifest%' AND table_schema <> 'media' ORDER BY 1",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    // Each has its answer in `ManifestUsers::manifest_use`, and a test here that
+    // calls `delete_unposted`.
+    let answered = ["collaborations.drafts", "posts.posts", "stories.stories"];
+    assert_eq!(kept, answered);
+}

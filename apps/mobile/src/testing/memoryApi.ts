@@ -227,6 +227,8 @@ type Queued = Outcome<unknown> | Promise<Outcome<unknown>>;
 export type PublishStep =
   | { readonly kind: "published" }
   | { readonly kind: "stored_then_lost" }
+  /** The hub deleted the manifest meanwhile. */
+  | { readonly kind: "abandoned" }
   | { readonly kind: "retry"; readonly reason: RetryReason; readonly after: number | null }
   | {
       readonly kind: "refused";
@@ -1708,6 +1710,10 @@ export function memoryApi(
       if (pending.abandoned) return { kind: "abandoned", pending };
       if (!(await next({}))) return { kind: "superseded" };
       const step = await publishSteps.shift();
+      if (step?.kind === "abandoned") {
+        await next({ abandoned: true });
+        return { kind: "abandoned" };
+      }
       const aborted = (): PublishResult => ({ kind: "aborted", pending });
       const refusal = (code: Refusal["code"], objects: readonly string[], block: number | null) =>
         ({ kind: "refused", pending, refusal: { code, objects, block } }) as const;

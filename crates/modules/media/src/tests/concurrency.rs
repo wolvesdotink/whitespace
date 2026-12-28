@@ -319,6 +319,54 @@ async fn a_renewal_that_waits_for_a_deletion_signs_no_lease(pool: PgPool) {
     assert_eq!(site.storage.leases_for(ContentId::of(&envelope)).len(), 1);
 }
 
+/// The hub found that nobody uses a manifest, and somebody publishes with it
+/// before the deletion has its lock: the deletion asks again and leaves it.
+#[sqlx::test(migrations = false)]
+async fn a_publication_wins_over_the_deletion_of_an_unused_manifest(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let (quill, envelope, id) = one_manifest(&site).await;
+    site.register(&quill, &envelope)
+        .await
+        .assert_status(StatusCode::CREATED);
+    site.set_clock(START + store::unposted::UNPOSTED_SECS).await;
+
+    let gate = gates.arm(Point::DeleteLocked);
+    let (state, env) = (site.state.clone(), site_env(&gates));
+    let asked =
+        tokio::spawn(async move { store::unposted::delete_unposted(&state, 10, &env).await });
+    gate.reached().await;
+    let manifest = ContentId::of(&envelope);
+    site.name_manifest(&manifest, true).await;
+    gate.release();
+
+    assert!(matches!(join(asked).await, Ok(0)));
+    site.read(&manifest.to_text())
+        .await
+        .assert_status(StatusCode::OK);
+    assert!(site.storage.retain_until(id).is_some());
+}
+
+/// After an upgrade all manifests are due at once, and the leases of the next
+/// round must not wait until the hub asked about each.
+#[sqlx::test(migrations = false)]
+async fn a_round_asks_about_so_many_manifests_and_the_next_goes_on(pool: PgPool) {
+    let (site, gates) = gated_site(pool).await;
+    let quill = site.creator(account(1), 1).await;
+    for seed in 1..=3 {
+        let bytes = object(seed, 100);
+        site.storage.put(&bytes);
+        site.register(&quill, &quill.manifest(&[&bytes]))
+            .await
+            .assert_status(StatusCode::CREATED);
+    }
+    site.set_clock(START + store::unposted::UNPOSTED_SECS).await;
+    let env = site_env(&gates);
+    for gone in [2, 1, 0] {
+        let round = store::unposted::delete_unposted(&site.state, 2, &env).await;
+        assert!(matches!(round, Ok(deleted) if deleted == gone));
+    }
+}
+
 /// The ending of the account's holds, after a removal, holds their lock. The
 /// renewal after a reversal waits for it, so the ending cannot take back what
 /// the renewal gave.
