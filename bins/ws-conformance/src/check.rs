@@ -1,5 +1,6 @@
 //! The checks and their runner.
 
+use hyper::Method;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
 use ws_fetch::{Trial, lease_result};
 use ws_protocol::http::{LeaseBatch, LeaseResult, ProviderDescription};
@@ -50,6 +51,8 @@ const ACCOUNT: AccountId = AccountId::from_bytes([1; 16]);
 fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
+
+const UPLOADS: &str = "/v1/uploads";
 
 fn object_path(id: ContentId) -> String {
     format!("/v1/objects/{}", id.to_text())
@@ -320,6 +323,18 @@ pub(crate) async fn run_all(suite: &Suite<'_>) -> Vec<CheckResult> {
         let allowed = ["Whitespace-Grant", "Content-Type"];
         expect::tokens(&r, "access-control-allow-headers", &allowed)
     });
+    // A provider may take uploads in parts, and its preflight says so.
+    let with_offset = "Whitespace-Grant, Content-Type, Whitespace-Upload-Offset";
+    let takes_parts = c
+        .preflight("/v1/uploads", "POST", with_offset)
+        .await
+        .is_ok_and(|r| {
+            let allowed = ["Whitespace-Upload-Offset"];
+            expect::tokens(&r, "access-control-allow-headers", &allowed).is_ok()
+        });
+    if takes_parts {
+        check!("upload in parts", "5.8", { suite.in_parts().await });
+    }
     check!("CORS preflight on object", "3.4", {
         let r = c.preflight(&absent, "GET", "Range").await?;
         expect::status(&r, 204)?;
@@ -487,6 +502,46 @@ impl Suite<'_> {
         let r = self.send(grant, bytes).await?;
         expect::status(&r, 204)?;
         expect::upload_cors(&r)
+    }
+
+    /// An upload in two parts, with a part between them at the wrong place,
+    /// and one that is given up.
+    async fn in_parts(&self) -> Checked {
+        let (first, last) = ([1; 2000].as_slice(), [2; 1000].as_slice());
+        let bytes = [first, last].concat();
+        let grant = self.trial().grant(&bytes).map_err(text)?;
+        let send = async |method: Method, part: Option<(&str, &[u8])>| {
+            let mut headers = vec![("Whitespace-Grant", grant.as_str())];
+            let mut body = None;
+            if let Some((offset, bytes)) = part {
+                headers.push(("Whitespace-Upload-Offset", offset));
+                headers.push(("Content-Type", "application/octet-stream"));
+                body = Some(bytes.to_vec());
+            }
+            self.client.request(method, UPLOADS, body, &headers).await
+        };
+        let reached = |r: &Response, offset: &str| {
+            let name = "Whitespace-Upload-Offset";
+            expect::header(r, "access-control-allow-origin", "*")?;
+            expect::tokens(r, "access-control-expose-headers", &[name])?;
+            expect::header(r, name, offset)
+        };
+        let r = send(Method::POST, Some(("0", first))).await?;
+        expect::status(&r, 202)?;
+        reached(&r, "2000")?;
+        let r = send(Method::POST, Some(("1999", last))).await?;
+        expect::problem(&r, 409, "offset_mismatch")?;
+        reached(&r, "2000")?;
+        let r = send(Method::DELETE, None).await?;
+        expect::status(&r, 204)?;
+        let r = send(Method::HEAD, None).await?;
+        expect::status(&r, 204)?;
+        reached(&r, "0")?;
+        let r = send(Method::POST, Some(("0", first))).await?;
+        expect::status(&r, 202)?;
+        let r = send(Method::POST, Some(("2000", last))).await?;
+        expect::status(&r, 204)?;
+        self.served(&bytes).await
     }
 
     async fn served(&self, bytes: &[u8]) -> Checked {

@@ -63,6 +63,7 @@ export type CryptoCore = Pick<
   | "revisePost"
   | "publishPost"
   | "abandonPost"
+  | "dropUpload"
   | "readPostComments"
   | "readHiddenComments"
   | "readAccountStories"

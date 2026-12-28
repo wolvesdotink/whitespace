@@ -9,11 +9,12 @@ import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { AdvertisingChoice } from "../compose/AdvertisingChoice";
-import { recordingUpload, refusalText, WaitingStatus } from "../compose/ComposeScreen";
+import { refusalText, WaitingStatus } from "../compose/ComposeScreen";
 import { ComputerNotice } from "../compose/ComputerNotice";
 import { LanguageChoice } from "../compose/LanguageChoice";
 import { RecordingDraft } from "../compose/RecordingDraft";
 import { altRoomOf, deviceLanguages, roomOf, wordsRoomOf } from "../compose/rules";
+import { UploadBar } from "../compose/UploadBar";
 import { VoiceChoice } from "../compose/VoiceChoice";
 import { languagesOf, type Speaker } from "../compose/voices";
 import { isolate } from "../i18n/isolate";
@@ -214,7 +215,8 @@ export function StoryWriter({
     if (file !== null) void storyDraft.addVideo(file);
   };
 
-  const progress = status.kind === "sending" ? status.progress : null;
+  const { progress, upload } =
+    status.kind === "sending" ? status : { progress: null, upload: null };
   const problem = status.kind === "open" ? status.problem : null;
   const textProblem = problem?.kind === "story_text" ? problem : null;
   const wordsProblem = problem?.kind === "story_words" ? problem : null;
@@ -318,11 +320,12 @@ export function StoryWriter({
           style={{ flexGrow: 1, gap: theme.space.sm, outlineOffset: theme.space.xs }}
         >
           {status.kind === "waiting" && <WaitingStatus {...status} />}
-          {draft.kind === "video" && progress?.stage === "uploading" && (
+          {upload !== null && (
             // Not live, as in the composer.
-            <Text testID="story-progress" tone="muted">
-              {recordingUpload(intl, progress)}
-            </Text>
+            <View testID="story-progress" style={{ gap: theme.space.sm }}>
+              <UploadBar upload={upload} />
+              <Text tone="muted">{intl.formatMessage({ id: "compose.progress.recording" })}</Text>
+            </View>
           )}
           {status.kind === "sending" &&
             status.checking &&

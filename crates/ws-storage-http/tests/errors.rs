@@ -14,7 +14,7 @@ use axum::http::{Request, StatusCode, header};
 use common::*;
 use sqlx::PgPool;
 use ws_crypto::{SignatureAlgorithm, SigningKey};
-use ws_protocol::http::{GRANT_HEADER, LeaseBatchAnswer};
+use ws_protocol::http::{GRANT_HEADER, LeaseBatchAnswer, UPLOAD_OFFSET_HEADER};
 use ws_protocol::{AccountId, ContentId, ProviderId};
 use ws_storage::UploadPolicy;
 
@@ -36,6 +36,7 @@ const CODES: &[&str] = &[
     "not_found",
     "grant_in_use",
     "reservation_lost",
+    "offset_mismatch",
     "range_not_satisfiable",
     "size_mismatch",
     "hash_mismatch",
@@ -152,6 +153,9 @@ async fn every_code_of_section_9(pool: PgPool) {
         400,
         "wrong_structure_type",
     );
+    let mut rest = upload_request(&f.grant(&bytes), bytes.clone());
+    rest.headers_mut().insert(UPLOAD_OFFSET_HEADER, 5.into());
+    check(call(&router, rest).await, 409, "offset_mismatch");
     let forged = GrantSpec::new(&f, &bytes);
     let forged = ws_protocol::UploadGrant::new(forged.fields)
         .unwrap()

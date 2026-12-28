@@ -250,7 +250,7 @@ const OWNER_ONLY: readonly { file: string; name: string; reason: string }[] = [
     reason: "The views of a post that its author attached to a request, for its two sides.",
   },
   {
-    file: "apps/mobile/src/compose/ComposeScreen.tsx",
+    file: "apps/mobile/src/state/uploadReport.ts",
     name: "totalBytes",
     reason: "The size of the upload the person sends from this device, said only to them.",
   },

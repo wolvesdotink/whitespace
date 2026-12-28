@@ -99,6 +99,7 @@ async fn post_attachment(
         provider_id: text::hex(issued.provider.as_bytes()),
         location_id: text::hex(issued.provider.as_bytes()),
         own_node: false,
+        parts: true,
         base_url: hosted.base_url().to_owned(),
         expires_at: issued.expires_at.as_secs(),
     }))

@@ -13,17 +13,19 @@ use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
-use ws_protocol::ContentId;
-use ws_protocol::http::{GRANT_HEADER, LeaseBatch, LeaseBatchAnswer, LeaseResult, ProblemCode};
-use ws_protocol::limits::{MAX_GRANT_HEADER_LEN, MAX_LEASE_BATCH_LEN};
+use ws_protocol::http::{
+    GRANT_HEADER, LeaseBatch, LeaseBatchAnswer, LeaseResult, ProblemCode, UPLOAD_OFFSET_HEADER,
+};
+use ws_protocol::limits::{MAX_CLOCK_SKEW_SECS, MAX_GRANT_HEADER_LEN, MAX_LEASE_BATCH_LEN};
+use ws_protocol::{ContentId, UploadGrantFields};
 use ws_storage::{
-    Download, KeySource, ProviderError, Refusal, StateStore, StorageBackend, SystemClock,
+    Download, KeySource, ProviderError, Refusal, StateStore, StorageBackend, SystemClock, Upload,
 };
 
-use crate::Shared;
 use crate::conditional::{self, Precondition};
 use crate::problem::{code_of, problem};
 use crate::serve::{ConnectionAbort, DownloadTicket};
+use crate::{Limits, Shared, parts};
 
 /// Media types of section 1 of the binding.
 pub(crate) const OCTET_STREAM: &str = "application/octet-stream";
@@ -79,7 +81,7 @@ impl<'a> Route<'a> {
     fn allow(&self) -> &'static str {
         match self {
             Self::Description => "GET, HEAD",
-            Self::Uploads => "POST, OPTIONS",
+            Self::Uploads => "POST, HEAD, DELETE, OPTIONS",
             Self::Leases => "POST",
             Self::Object(_) => "GET, HEAD, OPTIONS",
             Self::UnknownVersion | Self::NotFound => "",
@@ -108,10 +110,16 @@ where
     let mut response = match (&route, &method) {
         (Route::NotFound, _) => shared.problem(&method, "not_found"),
         (Route::UnknownVersion, _) => shared.problem(&method, "unknown_protocol_version"),
-        (Route::Uploads, &Method::POST) => upload(&shared, request).await,
-        (Route::Uploads, &Method::OPTIONS) if preflight => {
-            preflight_answer("POST", "Whitespace-Grant, Content-Type")
+        (Route::Uploads, &Method::POST) if request.headers().contains_key(UPLOAD_OFFSET_HEADER) => {
+            parts::part(&shared, request).await
         }
+        (Route::Uploads, &Method::POST) => upload(&shared, request).await,
+        (Route::Uploads, &Method::HEAD) => parts::reached(&shared, request.headers()).await,
+        (Route::Uploads, &Method::DELETE) => parts::give_up(&shared, request.headers()).await,
+        (Route::Uploads, &Method::OPTIONS) if preflight => preflight_answer(
+            "POST, HEAD, DELETE",
+            "Whitespace-Grant, Content-Type, Whitespace-Upload-Offset",
+        ),
         (Route::Leases, &Method::POST) => leases(&shared, request).await,
         (Route::Object(id), &Method::GET | &Method::HEAD) => object(&shared, request, id).await,
         (Route::Object(id), &Method::OPTIONS) if preflight => {
@@ -141,7 +149,7 @@ where
 /// text and data mining that the hub's API sends too (see the root README).
 fn cors(route: &Route<'_>, headers: &mut HeaderMap) {
     let expose = match route {
-        Route::Uploads => Some("Retry-After"),
+        Route::Uploads => Some("Retry-After, Whitespace-Upload-Offset"),
         Route::Object(_) => Some("Content-Range, Accept-Ranges, ETag, Retry-After"),
         Route::Description => None,
         _ => return,
@@ -150,6 +158,10 @@ fn cors(route: &Route<'_>, headers: &mut HeaderMap) {
         header::ACCESS_CONTROL_ALLOW_ORIGIN,
         HeaderValue::from_static("*"),
     );
+    // `HEAD` tells how far an upload in parts is, which the next part changes.
+    if matches!(route, Route::Uploads) {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
     if let Some(expose) = expose {
         headers.insert(
             header::ACCESS_CONTROL_EXPOSE_HEADERS,
@@ -225,7 +237,153 @@ fn content_length(headers: &HeaderMap) -> Result<Option<u64>, ()> {
     }
 }
 
-/// An upload, section 5.3 of the binding, in its order of steps.
+/// A refusal of the upload endpoint. It closes the connection: the body
+/// may be unread, and HTTP lets a server close instead of reading it.
+pub(crate) fn refusal<B, S, K, C>(
+    shared: &Shared<B, S, K, C>,
+    method: &Method,
+    code: &str,
+) -> Response
+where
+    B: StorageBackend,
+    S: StateStore,
+    K: KeySource,
+    C: SystemClock,
+{
+    let mut response = shared.problem(method, code);
+    response
+        .headers_mut()
+        .insert(header::CONNECTION, HeaderValue::from_static("close"));
+    response
+}
+
+/// The grant envelope of a request to the upload endpoint, steps 1 and 2
+/// of section 5.3. `Err` holds the problem code, as in the functions below.
+pub(crate) fn grant_envelope(headers: &HeaderMap) -> Result<Vec<u8>, &'static str> {
+    let mut grants = headers.get_all(GRANT_HEADER).iter();
+    let grant = grants.next().ok_or("missing_grant")?;
+    if grants.next().is_some() {
+        return Err("malformed");
+    }
+    // The length goes first, before the value is read as text.
+    if grant.len() > MAX_GRANT_HEADER_LEN {
+        return Err("over_limit");
+    }
+    grant
+        .to_str()
+        .map_err(|_| ws_protocol::Error::Malformed)
+        .and_then(ws_protocol::http::decode_grant_header)
+        .map_err(|error| error.code())
+}
+
+/// The length of the body of an upload request, step 3 of section 5.3,
+/// with the check of its media type.
+pub(crate) fn body_len(headers: &HeaderMap, limits: &Limits) -> Result<u64, &'static str> {
+    let declared = content_length(headers)
+        .map_err(|()| "malformed")?
+        .ok_or("length_required")?;
+    if declared > limits.max_object_size {
+        return Err("too_large");
+    }
+    if !content_type_is(headers, OCTET_STREAM) {
+        return Err("unsupported_media_type");
+    }
+    Ok(declared)
+}
+
+/// Why an upload took no more of a request's body.
+pub(crate) struct Stop {
+    /// The problem code.
+    pub(crate) code: &'static str,
+    /// Whether the upload cannot go on, whatever comes next.
+    pub(crate) lost: bool,
+}
+
+impl Stop {
+    /// A stop that leaves the upload as it was after its last write.
+    pub(crate) fn keeping(code: &'static str) -> Self {
+        Self { code, lost: false }
+    }
+
+    pub(crate) fn losing(code: &'static str) -> Self {
+        Self { code, lost: true }
+    }
+}
+
+/// How long an upload under `grant` may still take, or `None` once its
+/// completion deadline passed (storage section 10.3).
+pub(crate) fn until_deadline<B, S, K, C>(
+    shared: &Shared<B, S, K, C>,
+    grant: &UploadGrantFields,
+) -> Option<Duration>
+where
+    B: StorageBackend,
+    S: StateStore,
+    K: KeySource,
+    C: SystemClock,
+{
+    let deadline = grant.expires_at.saturating_add(MAX_CLOCK_SKEW_SECS);
+    let now = shared.provider.system_clock().now();
+    let left = deadline.as_secs().checked_sub(now.as_secs())?;
+    (left > 0).then_some(Duration::from_secs(left))
+}
+
+/// Writes `declared` bytes of `body` to `upload`, step 5 of section 5.3.
+/// It ends between two writes, never in one, and writes nothing once
+/// `superseded` ended.
+pub(crate) async fn receive<B, S, K, C>(
+    shared: &Shared<B, S, K, C>,
+    upload: &mut Upload<B, S, K, C>,
+    declared: u64,
+    mut body: Body,
+    superseded: impl Future<Output = ()>,
+) -> Result<(), Stop>
+where
+    B: StorageBackend,
+    S: StateStore,
+    K: KeySource,
+    C: SystemClock,
+{
+    let idle = shared.limits.upload_idle_timeout;
+    let mut missing = declared;
+    let mut superseded = std::pin::pin!(superseded);
+    loop {
+        // No upload completes after its deadline, so receiving stops there.
+        let Some(left) = until_deadline(shared, upload.grant()) else {
+            return Err(Stop::losing("expired"));
+        };
+        let frame = tokio::select! {
+            biased;
+            () = &mut superseded => return Err(Stop::keeping("grant_in_use")),
+            frame = tokio::time::timeout(idle, body.frame()) => frame,
+            () = tokio::time::sleep(left) => continue,
+        };
+        match frame {
+            // Section 5.6: no byte for too long. The transfer ended early.
+            Err(_) => return Err(Stop::keeping("request_timeout")),
+            Ok(None) if missing == 0 => return Ok(()),
+            // The body ended before `Content-Length` bytes came: the
+            // transfer ended early. The client is usually gone and gets no
+            // answer.
+            Ok(None | Some(Err(_))) => return Err(Stop::keeping("size_mismatch")),
+            Ok(Some(Ok(frame))) => {
+                let Ok(data) = frame.into_data() else {
+                    continue;
+                };
+                missing = u64::try_from(data.len())
+                    .ok()
+                    .and_then(|len| missing.checked_sub(len))
+                    .ok_or(Stop::keeping("size_mismatch"))?;
+                if let Err(error) = upload.write(&data).await {
+                    return Err(Stop::losing(code_of(&error)));
+                }
+            }
+        }
+    }
+}
+
+/// An upload in one request, section 5.3 of the binding, in its order of
+/// steps.
 async fn upload<B, S, K, C>(shared: &Shared<B, S, K, C>, request: Request) -> Response
 where
     B: StorageBackend,
@@ -233,52 +391,20 @@ where
     K: KeySource,
     C: SystemClock,
 {
-    let method = Method::POST;
-    // Every refusal of an upload closes the connection: the body may be
-    // unread, and HTTP lets a server close instead of reading it.
-    let refuse = |code: &str| {
-        let mut response = shared.problem(&method, code);
-        response
-            .headers_mut()
-            .insert(header::CONNECTION, HeaderValue::from_static("close"));
-        response
-    };
+    let refuse = |code: &str| refusal(shared, &Method::POST, code);
     if !shared.provider.recovered() {
         return refuse("unavailable");
     }
     let headers = request.headers();
-    // Step 1.
-    let mut grants = headers.get_all(GRANT_HEADER).iter();
-    let Some(grant) = grants.next() else {
-        return refuse("missing_grant");
-    };
-    if grants.next().is_some() {
-        return refuse("malformed");
-    }
-    // Step 2. The length goes first, before the value is read as text.
-    if grant.len() > MAX_GRANT_HEADER_LEN {
-        return refuse("over_limit");
-    }
-    let envelope = match grant
-        .to_str()
-        .map_err(|_| ws_protocol::Error::Malformed)
-        .and_then(ws_protocol::http::decode_grant_header)
-    {
+    // Steps 1 to 3.
+    let envelope = match grant_envelope(headers) {
         Ok(envelope) => envelope,
-        Err(error) => return refuse(error.code()),
+        Err(code) => return refuse(code),
     };
-    // Step 3.
-    let declared = match content_length(headers) {
-        Ok(Some(len)) => len,
-        Ok(None) => return refuse("length_required"),
-        Err(()) => return refuse("malformed"),
+    let declared = match body_len(headers, &shared.limits) {
+        Ok(declared) => declared,
+        Err(code) => return refuse(code),
     };
-    if declared > shared.limits.max_object_size {
-        return refuse("too_large");
-    }
-    if !content_type_is(headers, OCTET_STREAM) {
-        return refuse("unsupported_media_type");
-    }
     // An overload refuses before the grant id is reserved, so the grant
     // stays as it was.
     let Ok(_permit) = shared.uploads.clone().try_acquire_owned() else {
@@ -295,50 +421,10 @@ where
     };
     // Step 5: only now is the body read. Hyper sends `100 Continue` when
     // the body is first polled, if the client asked for it.
-    let deadline = upload
-        .grant()
-        .expires_at
-        .saturating_add(ws_protocol::limits::MAX_CLOCK_SKEW_SECS);
-    let clock = shared.provider.system_clock();
-    let idle = shared.limits.upload_idle_timeout;
-    let mut body = request.into_body();
-    loop {
-        // Storage section 10.3: an upload completes only before its
-        // completion deadline, so receiving stops there.
-        let now = clock.now();
-        let until_deadline = match deadline.as_secs().checked_sub(now.as_secs()) {
-            None | Some(0) => {
-                upload.abort().await;
-                return refuse("expired");
-            }
-            Some(left) => Duration::from_secs(left),
-        };
-        let frame = tokio::select! {
-            frame = tokio::time::timeout(idle, body.frame()) => frame,
-            () = tokio::time::sleep(until_deadline) => continue,
-        };
-        match frame {
-            // Section 5.6: no byte for too long. The transfer ended early.
-            Err(_) => {
-                upload.abort().await;
-                return refuse("request_timeout");
-            }
-            Ok(None) => break,
-            // The body ended before `Content-Length` bytes came: the
-            // transfer ended early, and the bytes have another size. The
-            // client is usually gone and gets no answer.
-            Ok(Some(Err(_))) => {
-                upload.abort().await;
-                return refuse("size_mismatch");
-            }
-            Ok(Some(Ok(frame))) => {
-                if let Ok(data) = frame.into_data()
-                    && let Err(error) = upload.write(&data).await
-                {
-                    return refuse(code_of(&error));
-                }
-            }
-        }
+    let alone = std::future::pending();
+    if let Err(stop) = receive(shared, &mut upload, declared, request.into_body(), alone).await {
+        upload.abort().await;
+        return refuse(stop.code);
     }
     // Steps 6 and 7.
     match upload.finish().await {

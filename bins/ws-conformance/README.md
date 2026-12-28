@@ -57,7 +57,7 @@ Never point it at the database of a node in use: its clock jumps 15 hours ahead 
 
 ## What a run leaves behind
 
-One object of 5,000 bytes under the six-hour upload hold, a lease of one hour on it and on an absent content id, and a record of each grant for about 20 minutes. The provider's sweep removes them.
+One object of 5,000 bytes and, with parts, one of 3,000 under the six-hour upload hold, a lease of one hour on it and on an absent content id, and a record of each grant for about 20 minutes. The provider's sweep removes them.
 
 ## Exit codes
 
@@ -94,6 +94,7 @@ One object of 5,000 bytes under the six-hour upload hold, a lease of one hour on
 | lease batch for uploaded object | 6, 6.3 |
 | lease batch for absent object | 6, 6.3 |
 | CORS preflight on upload | 3.4 |
+| upload in parts, if the upload preflight allows `Whitespace-Upload-Offset` | 5.8 |
 | CORS preflight on object | 3.4 |
 | CORS headers on answers | 3.4 |
 | unknown path | 9 |
@@ -117,7 +118,7 @@ upload refused: wrong signer (5.3, 9): FAILED -- expected 403, got 204 No Conten
 
 ## Not checked
 
-Whether the bytes of an ended object are gone: a provider answers the same before and after its sweep. Delisting needs control over the provider's delist list. The abuse limits of section 10 need many connections, and the size limit needs an object of 4 GiB.
+Whether the bytes of an ended object are gone: a provider answers the same before and after its sweep. How long an upload in parts waits, and that a new request ends one that still sends. Delisting needs control over the provider's delist list. The abuse limits of section 10 need many connections, and the size limit needs an object of 4 GiB.
 
 ## Decisions
 

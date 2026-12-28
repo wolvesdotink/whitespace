@@ -1702,8 +1702,9 @@ export function memoryApi(
         return refusal(step.code, step.objects ?? [], step.block ?? null);
       }
       // Uploads: every original the provider does not hold yet. Progress
-      // comes as the client core reports it: once at the start, then before
-      // and after each upload, counting the originals the provider holds.
+      // comes as the client core reports it: once at the start if one is
+      // missing, then before and after each upload, counting the originals
+      // the provider holds.
       const images = pending.blocks.flatMap(filesOf);
       const progress = (stage: "uploading" | "registering" | "publishing") => {
         const held = images.filter((image) => pending.uploads[image.contentId]?.step === "held");
@@ -1715,7 +1716,9 @@ export function memoryApi(
           totalBytes: images.reduce((sum, image) => sum + image.size, 0),
         });
       };
-      progress("uploading");
+      const isHeld = ({ contentId }: { contentId: string }) =>
+        pending.uploads[contentId]?.step === "held";
+      if (!images.every(isHeld)) progress("uploading");
       for (const image of images) {
         if (pending.uploads[image.contentId]?.step !== "held") {
           progress("uploading");
@@ -1802,7 +1805,7 @@ export function memoryApi(
       }
       return { kind: "published", pending, postId: post.id, publication: new Uint8Array(0) };
     },
-    takeBackRecording: (contentId, isSound, organisation) => {
+    takeBackRecording: (contentId, isSound, { organisation }) => {
       const of = ofOrganisation(organisation ?? undefined);
       requests.push(`DELETE /media/scans/${isSound ? 20 : 16}/${contentId}${of}`);
     },

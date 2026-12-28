@@ -5,7 +5,7 @@
 import { png } from "@whitespace/crypto/test-png";
 import { MESSAGES } from "@whitespace/i18n";
 import { router, Stack } from "expo-router";
-import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { ComposeScreen } from "../compose/ComposeScreen";
 import { placeOf } from "../compose/refusals";
 import type {
@@ -22,7 +22,7 @@ import { MAX_PHOTOS, unfinished } from "../state/draft";
 import type { StoryDraftStore } from "../state/storyDraft";
 import { StoryWriter } from "../stories/StoryWriter";
 import { flush } from "../testing/manualClock";
-import { memoryApi, OWN, OWN_NODE } from "../testing/memoryApi";
+import { deferred, type ImageStoryStep, memoryApi, OWN, OWN_NODE } from "../testing/memoryApi";
 import { memoryPhotos } from "../testing/memoryPhotos";
 import { renderScreens } from "../testing/screens";
 
@@ -502,7 +502,8 @@ it("says of a story's video what is wrong with its description, and that the hub
   expect(screen.queryByTestId("story-checking")).toBeNull();
 
   // Stop goes once the hub may hold the story.
-  memory.imageStorySteps(new Promise(() => {}));
+  const run = deferred<ImageStoryStep | undefined>();
+  memory.imageStorySteps(run.promise);
   await act(() => {
     void storyDraft.publish("en", { set: jest.fn() });
     return flush();
@@ -511,11 +512,70 @@ it("says of a story's video what is wrong with its description, and that the hub
   const tell = (stage: "uploading" | "publishing") =>
     act(() => memory.videoStoryRuns.at(-1)?.onProgress({ stage, ...told }));
   await tell("uploading");
-  expect(screen.getByTestId("story-progress")).toHaveTextContent(/^Uploading 2\.5\sMB\./);
+  const state = "500.0\u00a0KB of 3.0\u00a0MB uploaded";
+  const bar = screen.getByRole("progressbar", { name: MESSAGES.en["compose.upload.bar"] });
+  expect(bar).toHaveAccessibilityValue({ min: 0, max: 100, now: 16, text: state });
+  expect(screen.getByText(state)).toBeOnTheScreen();
   expect(stop()).toBeOnTheScreen();
   await tell("publishing");
   expect(screen.queryByTestId("story-progress")).toBeNull();
   expect(stop()).toBeNull();
+  await tell("uploading");
+  run.resolve({ kind: "retry", reason: "network", after: null, signed: false });
+  await act(flush);
+  const waiting = within(screen.getByTestId("compose-waiting"));
+  expect(waiting.getByText(MESSAGES.en["compose.upload.gone"])).toBeOnTheScreen();
+  expect(waiting.getByText(state)).toBeOnTheScreen();
+  endStores(api);
+});
+
+it("shows how much of a post's video is there while the line is gone, and says that it went", async () => {
+  const { api, draft, memory, finish } = setup();
+  void draft.addRecording(PICKED);
+  await finish();
+  draft.setWords("A walk.");
+  draft.setRights(true);
+  const run = memory.api.publishPost;
+  memory.api.publishPost = (options) => {
+    for (const heldBytes of [0, 40]) {
+      options.onProgress?.({ stage: "uploading", held: 0, total: 1, heldBytes, totalBytes: 100 });
+    }
+    return run({ ...options, onProgress: () => {} });
+  };
+  memory.publishSteps({ kind: "retry", reason: "network", after: null });
+  await renderScreens(api, { index: () => <ComposeScreen api={api} /> }, "/");
+  await act(() => draft.publish("en"));
+  const waiting = within(screen.getByTestId("compose-waiting"));
+  expect(waiting.getByText("40 bytes of 100 bytes uploaded")).toBeOnTheScreen();
+  expect(waiting.getByText(MESSAGES.en["compose.upload.gone"])).toBeOnTheScreen();
+  expect(storesFor(api).announcer.getSnapshot()?.message).toBe("compose.upload.gone");
+  endStores(api);
+});
+
+it("neither shows an upload nor says a word more while the hub checks a post's video", async () => {
+  // Whoever renders a screen leaves fake ones behind.
+  jest.useRealTimers();
+  const { api, draft, memory, finish } = setup();
+  void draft.addRecording(PICKED);
+  await finish();
+  draft.setWords("A walk.");
+  draft.setRights(true);
+  const said: (string | undefined)[] = [];
+  const { announcer } = storesFor(api);
+  announcer.subscribe(() => said.push(announcer.getSnapshot()?.message));
+  const shown: string[] = [];
+  draft.subscribe(() => {
+    const { publishing } = draft.getSnapshot();
+    if (publishing.kind === "sending" && publishing.checking && publishing.upload !== null) {
+      shown.push("an upload");
+    }
+  });
+  const checks = { kind: "retry", reason: "scan_pending", after: 0 } as const;
+  memory.publishSteps(checks, checks, checks);
+  expect(await draft.publish("en")).toBe(true);
+  expect(memory.calls().runs).toBe(4);
+  expect(said).toEqual(["compose.upload.begins", "compose.wait.scan", "compose.published"]);
+  expect(shown).toEqual([]);
   endStores(api);
 });
 

@@ -61,7 +61,7 @@ async fn an_upload_then_a_download(pool: PgPool) {
     );
     assert_eq!(
         answer.header(header::ACCESS_CONTROL_EXPOSE_HEADERS),
-        Some("Retry-After")
+        Some("Retry-After, Whitespace-Upload-Offset")
     );
 
     let id = ContentId::of(&bytes);
@@ -358,11 +358,11 @@ async fn preflights_and_methods(pool: PgPool) {
     assert_eq!(answer.status, StatusCode::NO_CONTENT);
     assert_eq!(
         answer.header(header::ACCESS_CONTROL_ALLOW_METHODS),
-        Some("POST")
+        Some("POST, HEAD, DELETE")
     );
     assert_eq!(
         answer.header(header::ACCESS_CONTROL_ALLOW_HEADERS),
-        Some("Whitespace-Grant, Content-Type")
+        Some("Whitespace-Grant, Content-Type, Whitespace-Upload-Offset")
     );
     assert_eq!(
         answer.header(header::ACCESS_CONTROL_ALLOW_ORIGIN),
@@ -381,13 +381,21 @@ async fn preflights_and_methods(pool: PgPool) {
         .expect(400, "malformed");
 
     for (method, path, allow) in [
-        (Method::GET, "/v1/uploads".to_owned(), "POST, OPTIONS"),
+        (
+            Method::GET,
+            "/v1/uploads".to_owned(),
+            "POST, HEAD, DELETE, OPTIONS",
+        ),
         (Method::GET, "/v1/leases".to_owned(), "POST"),
         (Method::OPTIONS, "/v1/leases".to_owned(), "POST"),
         (Method::POST, object_path(id), "GET, HEAD, OPTIONS"),
         (Method::DELETE, "/provider".to_owned(), "GET, HEAD"),
         // A plain OPTIONS without a preflight header.
-        (Method::OPTIONS, "/v1/uploads".to_owned(), "POST, OPTIONS"),
+        (
+            Method::OPTIONS,
+            "/v1/uploads".to_owned(),
+            "POST, HEAD, DELETE, OPTIONS",
+        ),
     ] {
         let answer = call(&router, request(method.clone(), &path)).await;
         answer.expect(405, "method_not_allowed");

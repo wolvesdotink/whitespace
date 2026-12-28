@@ -32,7 +32,9 @@ mod lease_batch;
 
 pub use code::ProblemCode;
 pub use description::{DESCRIPTION_VERSION, ProviderDescription};
-pub use grant_header::{GRANT_HEADER, decode_grant_header, encode_grant_header};
+pub use grant_header::{
+    GRANT_HEADER, UPLOAD_OFFSET_HEADER, decode_grant_header, encode_grant_header,
+};
 pub use lease_batch::{
     LEASE_BATCH_ANSWER_VERSION, LEASE_BATCH_VERSION, LeaseBatch, LeaseBatchAnswer, LeaseResult,
 };

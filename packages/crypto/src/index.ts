@@ -201,6 +201,7 @@ export {
   type Abandoned,
   type AbandonOptions,
   abandonPost,
+  dropUpload,
   type GrantProvider,
   type Halt,
   type LocalCode,

@@ -3276,10 +3276,9 @@ async fn a_photo_goes_to_the_node_of_its_account(pool: PgPool) {
         let reply = grant(creator, 1).await;
         assert_eq!(reply.text("provider_id"), Some(provider));
         assert_eq!(reply.text("base_url").as_deref(), Some(url));
-        assert_eq!(
-            reply.assert_status(StatusCode::OK)["own_node"],
-            url == NODE_URL
-        );
+        let view = reply.assert_status(StatusCode::OK);
+        assert_eq!(view["own_node"], url == NODE_URL);
+        assert_eq!(view["parts"], url != NODE_URL);
     }
 
     let envelope = world.photo_on_node(&quill, 1, None);

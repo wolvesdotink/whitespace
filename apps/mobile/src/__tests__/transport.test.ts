@@ -8,10 +8,12 @@ import { Platform } from "react-native";
 import { messageOf, problemOf } from "../session/problems";
 import {
   EXPORT_TIMEOUT_MS,
+  PART_TIMEOUT_MS,
   PUBLISH_TIMEOUT_MS,
   platformFetch,
   REQUEST_TIMEOUT_MS,
   timedFetch,
+  timeoutOf,
   uploadTimeout,
 } from "../session/transport";
 
@@ -61,6 +63,12 @@ describe("timedFetch", () => {
     await jest.advanceTimersByTimeAsync(1);
     expect(signals[0]?.aborted).toBe(true);
     expect(await outcome).toMatchObject({ name: "TimeoutError" });
+  });
+
+  it("gives up on a part of an upload after two minutes, whatever its size", () => {
+    const headers = { "Whitespace-Upload-Offset": "0" };
+    const init = { method: "POST", headers, body: new Uint8Array(4 << 20) };
+    expect(timeoutOf("https://provider.example/v1/uploads", init)).toBe(PART_TIMEOUT_MS);
   });
 
   it("gives an upload 30 seconds and one more second for each 8 KiB of its body", async () => {

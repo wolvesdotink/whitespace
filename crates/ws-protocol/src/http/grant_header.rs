@@ -1,4 +1,5 @@
-//! The grant envelope in the `Whitespace-Grant` header of an upload.
+//! The headers of an upload: the grant envelope in `Whitespace-Grant`, and
+//! the offset of an upload in parts.
 
 use crate::{
     Error, base64,
@@ -7,6 +8,12 @@ use crate::{
 
 /// The name of the header that carries the grant envelope of an upload.
 pub const GRANT_HEADER: &str = "Whitespace-Grant";
+
+/// The name of the header that carries the offset of an upload in parts:
+/// in a request the place of its first byte in the object, in an answer how
+/// many bytes the provider has, section 5.8 of
+/// `docs/protocol/storage-http.md`.
+pub const UPLOAD_OFFSET_HEADER: &str = "Whitespace-Upload-Offset";
 
 /// The header value for a grant envelope: its base64url encoding without
 /// padding.

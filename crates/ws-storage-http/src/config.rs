@@ -121,6 +121,21 @@ pub struct Limits {
     /// The most uploads the adapter runs at once. One more is refused with
     /// `unavailable`, as an overload.
     pub max_concurrent_uploads: usize,
+    /// How long an upload in parts waits after its last byte before the
+    /// adapter lets go of it, section 5.8. It never waits past the completion
+    /// deadline of its grant.
+    pub upload_wait: Duration,
+    /// How long an upload may be between two parts before it counts as a
+    /// waiting one, below [`upload_wait`](Self::upload_wait). Without it, an
+    /// account that sends three videos at once could lose one that is only
+    /// about to go on.
+    pub upload_gap: Duration,
+    /// The most uploads in parts that wait at once. One more makes the
+    /// longest waiting one go. Each keeps what the storage backend holds
+    /// for an open upload: a file, or for a bucket up to 5 MiB of memory.
+    pub max_waiting_uploads: usize,
+    /// The same for the uploads of one account.
+    pub max_waiting_uploads_per_account: usize,
     /// The most downloads the adapter serves at once. One more is refused
     /// with `unavailable`, never with a 404 (section 10).
     pub max_concurrent_downloads: usize,
@@ -141,6 +156,10 @@ impl Default for Limits {
             lease_body_timeout: Duration::from_secs(60),
             download_write_timeout: Duration::from_secs(60),
             max_concurrent_uploads: 256,
+            upload_wait: Duration::from_secs(600),
+            upload_gap: Duration::from_secs(15),
+            max_waiting_uploads: 32,
+            max_waiting_uploads_per_account: 2,
             max_concurrent_downloads: 4096,
             retry_after: Duration::from_secs(5),
         }
@@ -161,13 +180,19 @@ impl Limits {
             return Err(ConfigError("the max lease batch is not 1 to 16"));
         }
         if self.upload_idle_timeout.is_zero()
+            || self.upload_wait.is_zero()
             || self.header_read_timeout.is_zero()
             || self.lease_body_timeout.is_zero()
             || self.download_write_timeout.is_zero()
         {
             return Err(ConfigError("a timeout is zero"));
         }
+        if self.upload_gap >= self.upload_wait {
+            return Err(ConfigError("the upload gap is not below the upload wait"));
+        }
         if self.max_concurrent_uploads == 0
+            || self.max_waiting_uploads == 0
+            || self.max_waiting_uploads_per_account == 0
             || self.max_concurrent_downloads == 0
             || self.max_connections == 0
             || self.max_concurrent_lease_batches == 0
