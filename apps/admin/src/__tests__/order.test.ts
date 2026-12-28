@@ -3,9 +3,12 @@ import {
   bodyOf,
   type Draft,
   EMPTY_DRAFT,
+  letterSentOf,
   linesOf,
   namedBy,
   sentOf,
+  silenceOf,
+  silenceOpen,
   timeIn,
   wrongIn,
 } from "../moderation/order";
@@ -77,6 +80,12 @@ test("the body holds the order as the hub takes it, and leaves out what its kind
     order: { ...order, kind: "content", category: "hate", deadline_at: timeIn(other.deadline) },
     content,
   });
+  const silentUntil = "2026-02-01 00:00";
+  expect(bodyOf({ ...draft, silentUntil }, content)).toEqual({
+    order,
+    content,
+    silent_until: timeIn(silentUntil),
+  });
 });
 
 test("the form names each field that stops the question, in its order", () => {
@@ -89,7 +98,28 @@ test("the form names each field that stops the question, in its order", () => {
     "deadline",
     "category",
   ]);
+  expect(wrongIn({ ...draft, silentUntil: "later" })).toEqual(["silentUntil"]);
   expect(wrongIn({ ...draft, links: `${draft.links}${app}/inbox` })).toEqual(["links"]);
+});
+
+test("a letter changes the silence while it runs, or while nothing was told", () => {
+  const undecided = [{ named: { project_id: page }, effect: "undecided" }] as const;
+  const removed = [...undecided, { named: { account: page }, effect: "removed" }] as const;
+  const open = (view: Partial<Parameters<typeof silenceOpen>[0]>) =>
+    silenceOpen({ content: [...removed], ...view }, 100);
+  expect(open({ silent_until: 101 })).toBe(true);
+  expect(open({ silent_until: 100 })).toBe(false);
+  expect(open({ silent_until: 101, not_an_order: true })).toBe(false);
+  expect(open({})).toBe(false);
+  expect(open({ content: [...undecided] })).toBe(true);
+  expect(open({ content: [...undecided], ended: "withdrawn" })).toBe(false);
+  expect(open({ silent_until: 101, ended: "withdrawn" })).toBe(true);
+
+  expect(silenceOf({ until: "soon", reference: " " })).toEqual(["until", "reference"]);
+  expect(silenceOf({ until: draft.received, reference: " AO-1b " })).toEqual({
+    silent_until: timeIn(draft.received),
+    reference: "AO-1b",
+  });
 });
 
 test("the hub's answer goes to the field it names, or says what happened", () => {
@@ -106,6 +136,14 @@ test("the hub's answer goes to the field it names, or says what happened", () =>
     kind: "refused",
     refusal: "orders.entered_before",
     certain: true,
+  });
+  expect(sentOf(problem("invalid_order", 422, "/silent_until"))).toEqual({
+    kind: "field",
+    field: "silentUntil",
+  });
+  expect(letterSentOf(problem("invalid_order", 422, "/silent_until"))).toEqual({
+    kind: "field",
+    field: "until",
   });
   expect(sentOf(new ApiNetworkError(false))).toEqual({ kind: "lost" });
 });

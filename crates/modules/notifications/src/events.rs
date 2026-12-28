@@ -16,7 +16,7 @@ use ws_core::{
     KeyShared, MarkedAsAd, MessagesWarned, MonthlyChange, MonthlySupportChanged,
     OrganisationRemoved, PayoutFailed, PictureRemoved, PostAreaRemoved, PostCollected, PostRemoved,
     PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectNamed, ProjectPartExpected,
-    ProjectPlaceOffered, ProjectRemoved, ReportDecided, RequestRemoved, StoryEnded,
+    ProjectPlaceOffered, ProjectRemoved, RemovalFell, ReportDecided, RequestRemoved, StoryEnded,
     StoryMentionChanged, StoryRemoved, Subscription, SupportReceived, SupportWentBack,
     SuspensionEnded, WebsiteUnproven, parse_hex,
 };
@@ -307,6 +307,13 @@ impl Notice for SuspensionEnded {
     fn notice(&self) -> Option<(AccountId, Subject)> {
         let account = self.accounts().into_iter().next()?;
         Some((account, Subject::SuspensionEnded(self.case()?)))
+    }
+}
+
+impl Notice for RemovalFell {
+    fn notice(&self) -> Option<(AccountId, Subject)> {
+        let account = self.accounts().into_iter().next()?;
+        Some((account, Subject::RemovalFell(self.case()?)))
     }
 }
 

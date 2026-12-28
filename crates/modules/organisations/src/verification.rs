@@ -459,7 +459,7 @@ pub(crate) async fn check(
     if held {
         return Err(Failure::refuse(
             Code::WebsiteHeld,
-            "A moderator removed the page of an organisation that was verified with this website.",
+            "The hub verifies no organisation with this website now.",
         ));
     }
     let verified = read(&mut tx, caller, org).await?.ok_or_else(not_a_member)?;

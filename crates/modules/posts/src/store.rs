@@ -896,7 +896,7 @@ pub(crate) async fn publish(
     // Under the counter, so that two highlights at once are counted one after
     // the other.
     if wanted.is_some_and(|wanted| wanted.highlight) {
-        room_for_highlight(&mut tx, &account).await?;
+        room_for_highlight(state, &mut tx, &account).await?;
     }
     let now = directory.hub_clock_at_least(&mut tx, received_at).await?;
     let manifest_received = match &media {
@@ -1050,15 +1050,29 @@ pub(crate) async fn publish(
 
 /// Refuses a further highlight of `account` with `too_many_highlights` once it
 /// has [`MAX_HIGHLIGHTS`]. One that a moderator removed counts until its author
-/// deletes it, so that a reversal never leads beyond.
-async fn room_for_highlight(conn: &mut PgConnection, account: &AccountId) -> Result<(), Failure> {
-    let highlights: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM posts.posts WHERE account = $1 AND highlight AND NOT delete_on_lift",
+/// deletes it, so that a reversal leads beyond only for one whose author does
+/// not know of its case: a refusal at 49 would tell them.
+async fn room_for_highlight(
+    state: &AppState,
+    conn: &mut PgConnection,
+    account: &AccountId,
+) -> Result<(), Failure> {
+    let cases: Vec<Option<Vec<u8>>> = sqlx::query_scalar(
+        "SELECT withheld_by FROM posts.posts
+         WHERE account = $1 AND highlight AND NOT delete_on_lift",
     )
     .bind(&account.as_bytes()[..])
-    .fetch_one(conn)
+    .fetch_all(&mut *conn)
     .await?;
-    if highlights >= i64::from(MAX_HIGHLIGHTS) {
+    let mut highlights = 0_u32;
+    for case in cases {
+        let counts = match case {
+            Some(case) => told(state, conn, &case).await?,
+            None => true,
+        };
+        highlights = highlights.saturating_add(u32::from(counts));
+    }
+    if highlights >= MAX_HIGHLIGHTS {
         return Err(Failure::refuse(
             Code::TooManyHighlights,
             "The caller has as many highlights as a profile shows.",
@@ -1261,12 +1275,12 @@ fn account_deleted() -> Failure {
 /// it for another account. The two answers are the same, so a deletion
 /// tells nobody whether another account's post exists.
 ///
-/// A post withheld for a moderation decision answers as a deleted one,
-/// `false`, and keeps its row, marked `delete_on_lift`: a [`lift`] of the
-/// withholding deletes it. One that a case of `cases` needs is `kept`: it is
-/// withheld for that case, answers as deleted on every route and in its
-/// author's export, and publishes its deletion now. [`release`] deletes both
-/// once no case needs them.
+/// A post withheld for a moderation decision, and one that a case of `cases`
+/// needs, keeps its row, marked `delete_on_lift`, and publishes its deletion
+/// now. In its author's export it is deleted. The first can still be read as
+/// withheld, and a [`lift`] of the withholding deletes it. The second is `kept`:
+/// it is withheld for that case and answers as deleted on every route.
+/// [`release`] deletes both once no case needs them.
 /// `account_deleted` if the hub deleted the account.
 pub(crate) async fn delete(
     state: &AppState,
@@ -1287,7 +1301,8 @@ pub(crate) async fn delete(
     }
     hook!(env, DeleteLocked);
     let row: Option<(Vec<u8>, bool, bool)> = sqlx::query_as(
-        "SELECT account, deleted, withheld_by IS NOT NULL FROM posts.posts WHERE post_id = $1",
+        "SELECT account, deleted OR delete_on_lift, withheld_by IS NOT NULL
+         FROM posts.posts WHERE post_id = $1",
     )
     .bind(&post_id.to_bytes()[..])
     .fetch_optional(&mut *tx)
@@ -1301,35 +1316,39 @@ pub(crate) async fn delete(
             ));
         }
     };
-    views::forget(&mut tx, post_id).await?;
-    collections::forget(&mut tx, post_id).await?;
-    if withheld {
-        // The post stays for the decision and a complaint against it; a
-        // lifting of the withholding deletes it.
-        sqlx::query("UPDATE posts.posts SET delete_on_lift = true WHERE post_id = $1")
-            .bind(&post_id.to_bytes()[..])
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        return Ok(false);
-    }
     if deleted {
         return Ok(false);
     }
-    match cases.needed(&mut tx, &[*post_id], true).await?.first() {
-        Some((_, case_id)) => {
-            sqlx::query(
-                "UPDATE posts.posts SET withheld_by = $2, delete_on_lift = true, kept = true
-                 WHERE post_id = $1",
-            )
-            .bind(&post_id.to_bytes()[..])
-            .bind(&case_id[..])
-            .execute(&mut *tx)
-            .await?;
-            let manifest = post_manifest(&mut tx, post_id).await?;
-            publish_deletion(&mut tx, post_id, account, manifest).await?;
-        }
-        None => delete_row(&mut tx, post_id, account).await?,
+    views::forget(&mut tx, post_id).await?;
+    collections::forget(&mut tx, post_id).await?;
+    let event = PostDeleted {
+        post_id: post_id.to_text(),
+        account: text::hex(account.as_bytes()),
+    };
+    publish_event(&mut tx, &event)
+        .await
+        .map_err(|_| Failure::Internal("publishing an event failed"))?;
+    // A withheld post stays for the decision and a complaint against it.
+    let needed = if withheld {
+        Vec::new()
+    } else {
+        cases.needed(&mut tx, &[*post_id], true).await?
+    };
+    let case_id = needed.first().map(|(_, case_id)| &case_id[..]);
+    if withheld || case_id.is_some() {
+        sqlx::query(
+            "UPDATE posts.posts SET withheld_by = coalesce(withheld_by, $2),
+                 delete_on_lift = true, kept = $2 IS NOT NULL
+             WHERE post_id = $1",
+        )
+        .bind(&post_id.to_bytes()[..])
+        .bind(case_id)
+        .execute(&mut *tx)
+        .await?;
+        let manifest = post_manifest(&mut tx, post_id).await?;
+        release_manifest(&mut tx, account, manifest).await?;
+    } else {
+        delete_row(&mut tx, post_id, account).await?;
     }
     tx.commit().await?;
     Ok(true)
@@ -1371,8 +1390,9 @@ pub(crate) async fn release(pool: &PgPool, cases: &dyn ContentCases) -> Result<(
 }
 
 /// Deletes the row of `post_id` of `account` as its author's deletion
-/// does, with the cases [`lift`] recorded for it, and publishes that, on the
-/// caller's transaction. The caller holds the post id lock.
+/// does, with the cases [`lift`] recorded for it, and releases its manifest, on
+/// the caller's transaction. The caller holds the post id lock. [`delete`]
+/// published [`PostDeleted`], also of a post that kept its row until now.
 pub(crate) async fn delete_row(
     tx: &mut Transaction<'_, Postgres>,
     post_id: &ContentId,
@@ -1402,24 +1422,6 @@ pub(crate) async fn delete_row(
             .execute(&mut **tx)
             .await?;
     }
-    publish_deletion(tx, post_id, account, manifest).await
-}
-
-/// Publishes [`PostDeleted`], and [`ManifestReleased`] for the `manifest` the
-/// post named.
-async fn publish_deletion(
-    tx: &mut Transaction<'_, Postgres>,
-    post_id: &ContentId,
-    account: &AccountId,
-    manifest: Option<ContentId>,
-) -> Result<(), Failure> {
-    let event = PostDeleted {
-        post_id: post_id.to_text(),
-        account: text::hex(account.as_bytes()),
-    };
-    publish_event(tx, &event)
-        .await
-        .map_err(|_| Failure::Internal("publishing an event failed"))?;
     release_manifest(tx, account, manifest).await
 }
 
@@ -2062,7 +2064,7 @@ async fn page(
     let mut below = before.unwrap_or(TOP);
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut batch = i64::from(limit) + 1;
-    let mut rows: Vec<Row> = Vec::with_capacity(take + 1);
+    let mut rows: Vec<Row> = Vec::new();
     loop {
         let query = match sources.about {
             Some(About::Topic(topic)) => sqlx::query(TOPIC_SQL).bind(topic.as_str()),
@@ -2740,33 +2742,33 @@ pub(crate) struct ExportRow {
 macro_rules! select_export {
     () => {
         "SELECT post_id, seq, received_at, published_at,
-                CASE WHEN NOT kept THEN envelope END AS envelope,
-                CASE WHEN NOT kept THEN signer_key_id END AS signer_key_id,
-                CASE WHEN NOT kept THEN record END AS record,
-                CASE WHEN NOT kept THEN media_key_id END AS media_key_id,
-                CASE WHEN NOT deleted AND NOT kept THEN published_by END AS published_by,
+                CASE WHEN NOT delete_on_lift THEN envelope END AS envelope,
+                CASE WHEN NOT delete_on_lift THEN signer_key_id END AS signer_key_id,
+                CASE WHEN NOT delete_on_lift THEN record END AS record,
+                CASE WHEN NOT delete_on_lift THEN media_key_id END AS media_key_id,
+                CASE WHEN NOT deleted AND NOT delete_on_lift THEN published_by END AS published_by,
                 CASE WHEN published_by IS NULL THEN request_key_id END AS request_key_id,
                 request_signature, request_method, request_path, request_query,
-                request_body_hash, CASE WHEN NOT kept THEN request_body END AS request_body,
-                CASE WHEN NOT kept AND NOT deleted AND (placed_with IS NOT NULL
+                request_body_hash, CASE WHEN NOT delete_on_lift THEN request_body END AS request_body,
+                CASE WHEN NOT delete_on_lift AND NOT deleted AND (placed_with IS NOT NULL
                     OR organisation IS NOT NULL OR project IS NOT NULL OR NOT on_timeline) THEN json_build_object(
                     'organisation', encode(organisation, 'hex'), 'project', encode(project, 'hex'),
                     'on_timeline', on_timeline, 'highlight', highlight, 'author_left', author_left AND project IS NOT NULL,
                     'request', placed_with::json)::text END AS places,
-                CASE WHEN NOT kept THEN topic END AS topic,
-                CASE WHEN NOT kept THEN area END AS area,
-                marked_as_ad AND NOT kept AS marked_as_ad,
-                not_in_collections AND NOT kept AS kept_out,
-                CASE WHEN NOT kept THEN paid_by END AS paid_by
+                CASE WHEN NOT delete_on_lift THEN topic END AS topic,
+                CASE WHEN NOT delete_on_lift THEN area END AS area,
+                marked_as_ad AND NOT delete_on_lift AS marked_as_ad,
+                not_in_collections AND NOT delete_on_lift AS kept_out,
+                CASE WHEN NOT delete_on_lift THEN paid_by END AS paid_by
          FROM posts.posts LEFT JOIN posts.paid USING (post_id)"
     };
 }
 
 /// One page of the account's rows for the export, oldest first by
 /// sequence number, after the number `after`: the posts that are not
-/// deleted, or with `deleted` the deleted ones, among them each `kept` for a
-/// case, with nothing that tells it from the others. Each kind reads through
-/// its own index.
+/// deleted, or with `deleted` the deleted ones, among them each whose row stays
+/// for a case, with nothing that tells it from the others. Each kind reads
+/// through its own index.
 pub(crate) async fn export_page(
     conn: &mut PgConnection,
     account: &AccountId,
@@ -2776,12 +2778,12 @@ pub(crate) async fn export_page(
     let sql = if deleted {
         concat!(
             select_export!(),
-            " WHERE account = $1 AND (deleted OR kept) AND seq > $2 ORDER BY seq LIMIT $3"
+            " WHERE account = $1 AND (deleted OR delete_on_lift) AND seq > $2 ORDER BY seq LIMIT $3"
         )
     } else {
         concat!(
             select_export!(),
-            " WHERE account = $1 AND NOT deleted AND NOT kept AND seq > $2 ORDER BY seq LIMIT $3"
+            " WHERE account = $1 AND NOT deleted AND NOT delete_on_lift AND seq > $2 ORDER BY seq LIMIT $3"
         )
     };
     let rows = sqlx::query(sql)
@@ -2906,7 +2908,7 @@ pub(crate) async fn publisher(
 ) -> Result<Option<Option<AccountId>>, Failure> {
     let found: Option<Option<Vec<u8>>> = sqlx::query_scalar(
         "SELECT published_by FROM posts.posts
-         WHERE post_id = $1 AND account = $2 AND NOT deleted AND NOT kept",
+         WHERE post_id = $1 AND account = $2 AND NOT deleted AND NOT delete_on_lift",
     )
     .bind(&post_id.to_bytes()[..])
     .bind(&organisation.as_bytes()[..])

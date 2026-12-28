@@ -508,6 +508,8 @@ pub(crate) struct Project {
     pub(crate) part_from: Option<OffsetDateTime>,
     /// The moderation cases that removed its page.
     pub(crate) removed_by: Vec<Vec<u8>>,
+    /// Whether it would be public without them.
+    pub(crate) is_down: bool,
     pub(crate) archived_at: Option<OffsetDateTime>,
     /// The caller's role, if they are a member.
     pub(crate) role: Option<i16>,
@@ -598,6 +600,7 @@ pub(crate) async fn create(
         is_final: false,
         part_from: None,
         removed_by: Vec::new(),
+        is_down: false,
         archived_at: None,
         role: Some(ROLE_OWNER),
         owner: Some((*caller, kind)),
@@ -760,6 +763,7 @@ type Row = (
     bool,
     Option<OffsetDateTime>,
     Vec<Vec<u8>>,
+    bool,
     Option<OffsetDateTime>,
     Option<i16>,
     Option<[u8; 16]>,
@@ -779,7 +783,8 @@ pub(crate) async fn read(
                 p.public_at, p.is_final,
                 CASE WHEN p.part_from > now() AND coalesce(p.public_at > now(), TRUE)
                      THEN least(p.public_at, p.part_from) END,
-                p.removed_by, p.archived_at, m.role, o.member, o.member_kind
+                p.removed_by, coalesce(p.public_at <= now(), FALSE) AND p.removed_by <> '{}',
+                p.archived_at, m.role, o.member, o.member_kind
          FROM projects.projects p
          LEFT JOIN projects.members m
              ON m.project = p.id AND m.member = $2
@@ -794,7 +799,7 @@ pub(crate) async fn read(
     .await?;
     Ok(row.map(|row| {
         let (name, description, links, created_at, is_private, public_at, is_final, ..) = row;
-        let (.., part_from, removed_by, archived_at, role, owner, owner_kind) = row;
+        let (.., part_from, removed_by, is_down, archived_at, role, owner, owner_kind) = row;
         Project {
             id: *project,
             name,
@@ -806,6 +811,7 @@ pub(crate) async fn read(
             is_final,
             part_from,
             removed_by,
+            is_down,
             archived_at,
             role,
             owner: owner.map(AccountId::from_bytes).zip(owner_kind),

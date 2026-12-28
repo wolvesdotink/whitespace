@@ -94,4 +94,23 @@ async fn a_person_has_at_most_so_many_highlights_and_a_removed_one_counts(pool: 
     let gone = site.delete(fern.account, &ids[1]).await;
     gone.assert_status(StatusCode::NO_CONTENT);
     assert_eq!(highlights(&site, &fern).await.post_ids().len(), 49);
+
+    // One that was removed without a word leaves room as a deleted one does.
+    // If it comes back, the row shows one more than anybody can publish.
+    let withheld = async |case: Option<[u8; 16]>| {
+        sqlx::query("UPDATE posts.posts SET withheld_by = $1 WHERE seq = 3")
+            .bind(case.map(|case| case.to_vec()))
+            .execute(&site.pool)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    };
+    withheld(Some(UNTOLD)).await;
+    for text in ["At dawn.", "At dusk."] {
+        let (_, fits) = highlight(&site, &fern, text).await;
+        fits.assert_status(StatusCode::CREATED);
+    }
+    let (_, full) = highlight(&site, &fern, "At noon.").await;
+    full.assert_refused(StatusCode::CONFLICT, "too_many_highlights");
+    withheld(None).await;
+    assert_eq!(highlights(&site, &fern).await.post_ids().len(), 51);
 }

@@ -422,12 +422,17 @@ describe("making the page public", () => {
       expect(screen.queryByRole("button", { name: en[owners] })).toBeNull();
   });
 
-  it.each<Role>(["owner", "member"])(
-    "tells a member with the role %s that a moderator removed the page, and never that it is public",
-    async (role) => {
-      const page = { legalNotice: NOTICE, website: SITE, verifiedAt: 1, pageRemoved: true };
+  it.each<[Role, "pageRemoved" | "pageDown"]>([
+    ["owner", "pageRemoved"],
+    ["member", "pageRemoved"],
+    ["owner", "pageDown"],
+    ["member", "pageDown"],
+  ])(
+    "tells a member with the role %s what the hub says of a page with %s, and never that it is public",
+    async (role, state) => {
+      const page = { legalNotice: NOTICE, website: SITE, verifiedAt: 1, [state]: true };
       await openOrganisation(hubWith(role, "owner", page));
-      expect(screen.getByText(en["organisation.pageRemoved"])).toBeOnTheScreen();
+      expect(screen.getByText(en[`organisation.${state}`])).toBeOnTheScreen();
       expect(screen.getByTestId("organisation-note")).toHaveTextContent(
         en["organisation.private"],
         {

@@ -105,7 +105,8 @@ async fn refuse_removed(
 }
 
 /// Makes `bytes` the picture of `page`, in place of an earlier one, after a
-/// scan. Setting the picture the page has changes nothing.
+/// scan. Setting the picture the page has changes nothing. One that a decision
+/// removed which its owner may not know of yet is set again and stays removed.
 pub(crate) async fn set(
     state: &AppState,
     signed: &SignedRequest,
@@ -165,8 +166,10 @@ pub(crate) async fn set(
     if now_shown.as_deref() != Some(&picture.to_bytes()[..]) {
         end(&mut tx, page).await?;
         sqlx::query(
-            "INSERT INTO media.pictures (page, content_id, size, set_by, set_at)
-             VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO media.pictures (page, content_id, size, set_by, set_at, removed_by)
+             VALUES ($1, $2, $3, $4, $5,
+                     ARRAY(SELECT DISTINCT unnest(removed_by) FROM media.pictures
+                           WHERE page = $1 AND content_id = $2))",
         )
         .bind(&page.as_bytes()[..])
         .bind(&picture.to_bytes()[..])
@@ -451,10 +454,10 @@ pub(crate) async fn drop_unneeded(pool: &PgPool, cases: &dyn ContentCases) -> Re
 }
 
 /// A picture as the export names it: the page, the content id, when it was
-/// set, whether it ended and whether a decision removed it. Of one that a list
+/// set, whether it ended and the cases that removed it. Of one that a list
 /// of known pictures knows it does not say so: the statement of the decision
 /// does, once there is one to read.
-pub(crate) type ExportedPicture = (Vec<u8>, Vec<u8>, i64, bool, bool);
+pub(crate) type ExportedPicture = (Vec<u8>, Vec<u8>, i64, bool, Vec<Vec<u8>>);
 
 /// The pictures of the page of `account` and those they set for others.
 pub(crate) async fn export(
@@ -463,9 +466,9 @@ pub(crate) async fn export(
 ) -> Result<Vec<ExportedPicture>, Failure> {
     Ok(sqlx::query_as(
         "SELECT page, content_id, set_at, ended,
-                removed_by <> '{}' AND NOT EXISTS (SELECT FROM media.known_images k
-                                                   WHERE k.content_id = p.content_id
-                                                     AND k.state = 'match')
+                CASE WHEN EXISTS (SELECT FROM media.known_images k
+                                  WHERE k.content_id = p.content_id AND k.state = 'match')
+                     THEN '{}' ELSE removed_by END
          FROM media.pictures p WHERE page = $1 OR set_by = $1 ORDER BY seq",
     )
     .bind(&account.as_bytes()[..])

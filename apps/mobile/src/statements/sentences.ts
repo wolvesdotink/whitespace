@@ -237,6 +237,7 @@ const STATEMENT_MEMBERS: ReadonlySet<string> = new Set([
   "messages",
   "complaint",
   "reversed_at",
+  "orders",
   "review",
 ]);
 
@@ -392,9 +393,11 @@ export function statementText(statement: Statement): StatementText {
   const warned = outcome === "warned" && statement.content.kind === "messages";
   const at = warned ? "messages" : removedContent(statement);
   known.push(at !== null);
-  known.push(startedBy === "report" || startedBy === "scan");
+  known.push(["report", "scan", "order"].includes(startedBy));
   if (startedBy === "report") facts.push({ id: "statements.startedByReport" });
   if (startedBy === "scan") facts.push({ id: "statements.startedByScan" });
+  if (startedBy === "order") facts.push(startedByOrder(statement));
+  known.push((statement.orders ?? []).every(knownOrder));
   // Every other sentence of the decision speaks of the content at fault, so none
   // of them stands for a content without words or another outcome.
   if (at !== null) {
@@ -543,6 +546,40 @@ export function statementText(statement: Statement): StatementText {
   };
 }
 
+type StatementOrder = NonNullable<Statement["orders"]>[number];
+
+/** Whether every value of an order has words in this version. */
+const knownOrder = ({ order, ended }: StatementOrder) =>
+  ["terrorist", "content"].includes(order.kind) &&
+  [undefined, null, "withdrawn", "violation_found"].includes(ended);
+
+/**
+ * The sentences of an order of an authority that names the content: which it is
+ * and what it rests on, for one of another country against terrorist content
+ * that our own authority can examine it, and that it no longer holds.
+ */
+export function orderLines({ order, ended, ended_at }: StatementOrder): readonly Line[] {
+  return [
+    {
+      id: "statements.order",
+      values: {
+        kind: order.kind,
+        date: dateOf(order.received_at),
+        authority: isolate(order.authority),
+        country: order.country,
+        reference: isolate(order.reference),
+        law: isolate(order.legal_basis),
+      },
+    },
+    ...(order.cross_border && order.kind === "terrorist" && ended == null
+      ? [{ id: "statements.orderExamination" } as const]
+      : []),
+    ...(ended != null && ended_at != null
+      ? [{ id: "statements.orderEnded", values: { ended, date: dateOf(ended_at) } } as const]
+      : []),
+  ];
+}
+
 /**
  * The sentences of a statement about a topic taken off a post, `whole` unless
  * it has members without words: that the post stays, and what the author can
@@ -573,6 +610,15 @@ function markText(statement: Statement, whole: boolean): StatementText {
   });
 }
 
+/**
+ * What started a case that an order opened. The statement names none when the
+ * letter was forged, or the order was over before the decision.
+ */
+const startedByOrder = ({ orders }: Statement): Line =>
+  (orders ?? []).length > 0
+    ? { id: "statements.startedByOrder" }
+    : { id: "statements.startedByLetter" };
+
 /** The sentences of a statement about `content` of a post or a story that stays, `whole` unless a part has no words. */
 function stayingText(
   statement: Statement,
@@ -584,7 +630,9 @@ function stayingText(
   const rule = statement.rule ?? null;
   const complaint = complaintText(statement.complaint, reversedAt);
   const known = [whole, complaint !== null, rule !== null];
-  known.push(statement.started_by === "report", statement.reach === "platform");
+  // Read as a string: a newer hub can say another word.
+  const startedBy: string = statement.started_by;
+  known.push(["report", "order"].includes(startedBy), statement.reach === "platform");
   return {
     decision: [
       ...(reversedAt === null
@@ -598,7 +646,7 @@ function stayingText(
     ],
     explanation: statement.explanation,
     facts: [
-      { id: "statements.startedByReport" },
+      startedBy === "order" ? startedByOrder(statement) : { id: "statements.startedByReport" },
       {
         id: statement.automated ? "statements.automated" : "statements.byPerson",
         values: { content },

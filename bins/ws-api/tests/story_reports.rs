@@ -407,6 +407,37 @@ async fn an_ended_story_stays_for_its_case_alone_while_someone_can_complain(pool
     }
 }
 
+#[sqlx::test(migrations = false)]
+async fn a_story_removed_in_silence_ends_for_its_author_as_any_other(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let stories = [
+        site.publish("Good night.").await,
+        site.publish("A poem.").await,
+    ];
+    let case_id = site.case_of(&stories[1]).await;
+    let order = json!({"kind": "content", "authority": "Office of the Interior", "country": "DE",
+        "cross_border": false, "reference": "AO-1", "legal_basis": "Section 95a",
+        "received_at": site.start, "category": "hate", "territory": "Germany",
+        "redress": "An action within a month"});
+    let entered = json!({"order": order, "content": [{"story_id": id(&stories[1])}],
+        "silent_until": site.start + 9 * DAY});
+    site.staff("POST", "/moderation/orders", Some(entered))
+        .await;
+    let path = format!("/moderation/cases/{case_id}/decision");
+    let removal = json!({"outcome": "removed", "ground": "illegal", "law": "Section 95a",
+        "explanation": "It calls for violence."});
+    let decided = site.staff("POST", &path, Some(removal)).await;
+    assert_eq!(decided["silent"], true, "{decided}");
+
+    site.clock.set(site.start + DAY);
+    site.remove_ended().await;
+    for story in &stories {
+        let again = put(&site.setup, &site.author, story).await;
+        assert!(again.status.is_client_error(), "{:?}", again.body);
+        assert_eq!(site.delete(story).await.status, StatusCode::NOT_FOUND);
+    }
+}
+
 /// To everybody but moderators, its author too, a reported story its author
 /// deletes is the same as one that nobody reported, before and after its end.
 #[sqlx::test(migrations = false)]

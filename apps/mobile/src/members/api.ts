@@ -112,6 +112,8 @@ export type SentPage = Omit<SentEntry, "role"> & {
   readonly role?: string;
   /** The cases whose decisions removed the page, while one does. */
   readonly removed_by_cases?: readonly string[];
+  /** Whether the page was public and is not now. The hub does not always say why. */
+  readonly page_down?: boolean;
   /** Of a project: when it goes or went public, and whether only its members read it now. */
   readonly public_at?: number | null;
   readonly public_with_part?: boolean;
@@ -123,6 +125,10 @@ export type SentPage = Omit<SentEntry, "role"> & {
 /** The hub tells members alone of a removal, by the cases that decided it. */
 export const isRemoved = ({ removed_by_cases }: Pick<SentPage, "removed_by_cases">) =>
   (removed_by_cases ?? []).length > 0;
+
+/** Whether the page was public and only members see it now, also where the hub names no case. */
+export const isDown = (sent: Pick<SentPage, "page_down" | "removed_by_cases">) =>
+  sent.page_down === true || isRemoved(sent);
 
 /** Owners and admins, in both modules. Every other role, and no role, is refused. */
 export const managesPage = ({ role }: Pick<SentPage, "role">) =>

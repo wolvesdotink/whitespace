@@ -64,7 +64,7 @@
 /// The condition on a row its author learns of: any but that of an ended
 /// story that only a case keeps, which would tell them of a report. One they
 /// deleted answers as a deleted one until its end, and then as one whose row
-/// is gone.
+/// is gone. Of an ended one that a decision withholds ask [`ended_untold`] too.
 macro_rules! author_sees {
     () => {
         "(NOT kept OR withheld_by IS NOT NULL AND NOT author_deleted)"
@@ -94,6 +94,33 @@ pub(crate) use read::{Served, following, live, may_serve};
 
 /// The first key of every advisory lock of this module, "stry" in ASCII.
 const STORY_LOCK_CLASS: i32 = 0x7374_7279;
+
+/// The bytes of a column that can be empty.
+type Bytes = Option<Vec<u8>>;
+
+/// The case that keeps an ended story and withholds it, for [`ended_untold`].
+macro_rules! kept_by {
+    () => {
+        "CASE WHEN kept THEN withheld_by END"
+    };
+}
+
+/// Whether an ended story, which `kept_by!` says that a case keeps, is to its
+/// author as one whose row is gone, because they may not know of that case.
+async fn ended_untold(
+    conn: &mut PgConnection,
+    cases: &dyn ContentCases,
+    kept_by: Option<Vec<u8>>,
+) -> Result<bool, Failure> {
+    let Some(case_id) = kept_by else {
+        return Ok(false);
+    };
+    Ok(!cases.told(conn, case_from_db(&case_id)?).await?)
+}
+
+pub(crate) fn case_from_db(bytes: &[u8]) -> Result<[u8; 16], Failure> {
+    <[u8; 16]>::try_from(bytes).map_err(|_| Failure::Internal("a stored case id is not 16 bytes"))
+}
 
 /// How many rows one transaction of [`remove_ended`], [`erase`] or the
 /// export touches at most.
@@ -255,8 +282,10 @@ pub(crate) async fn delete(
 ) -> Result<(), Failure> {
     let mut tx = begin(state.pool()).await?;
     lock_story(&mut tx, story_id).await?;
-    let row: Option<(Vec<u8>, Option<Vec<u8>>)> = sqlx::query_as(concat!(
-        "SELECT account, manifest_id FROM stories.stories WHERE story_id = $1 AND ",
+    let row: Option<(Vec<u8>, Bytes, Bytes)> = sqlx::query_as(concat!(
+        "SELECT account, manifest_id, ",
+        kept_by!(),
+        " FROM stories.stories WHERE story_id = $1 AND ",
         author_sees!(),
         " FOR UPDATE"
     ))
@@ -269,12 +298,12 @@ pub(crate) async fn delete(
     if standings.contains(&Standing::Deleted) {
         return Err(account_deleted());
     }
-    let Some((owner, manifest)) = row.filter(|(owner, _)| owner == account.as_bytes()) else {
-        return Err(Failure::refuse(
-            Code::StoryNotFound,
-            "No story of this account has this id.",
-        ));
-    };
+    let gone = || Failure::refuse(Code::StoryNotFound, "No story of this account has this id.");
+    let row = row.filter(|(owner, ..)| owner == account.as_bytes());
+    let (owner, manifest, kept_by) = row.ok_or_else(gone)?;
+    if ended_untold(&mut tx, cases, kept_by).await? {
+        return Err(gone());
+    }
     views::forget(&mut tx, &[story_id.to_bytes().to_vec()]).await?;
     match cases.needed(&mut tx, &[*story_id], true).await?.first() {
         Some((_, case_id)) => {
@@ -687,21 +716,29 @@ pub(crate) async fn mention_page(
 /// deleted it, or learns of it only from a report.
 pub(crate) async fn publisher(
     pool: &PgPool,
+    cases: &dyn ContentCases,
     organisation: &AccountId,
     story_id: &ContentId,
 ) -> Result<Option<Option<AccountId>>, Failure> {
-    let found: Option<Option<Vec<u8>>> = sqlx::query_scalar(concat!(
-        "SELECT published_by FROM stories.stories
+    let mut conn = pool.acquire().await?;
+    let found: Option<(Bytes, Bytes)> = sqlx::query_as(concat!(
+        "SELECT published_by, ",
+        kept_by!(),
+        " FROM stories.stories
          WHERE story_id = $1 AND account = $2 AND NOT deleted AND NOT author_deleted AND ",
         author_sees!(),
     ))
     .bind(&story_id.to_bytes()[..])
     .bind(&organisation.as_bytes()[..])
-    .fetch_optional(pool)
+    .fetch_optional(&mut *conn)
     .await?;
-    found
-        .map(|person| person.map(|id| account_from_db(&id)).transpose())
-        .transpose()
+    let Some((person, kept_by)) = found else {
+        return Ok(None);
+    };
+    if ended_untold(&mut conn, cases, kept_by).await? {
+        return Ok(None);
+    }
+    person.map(|id| account_from_db(&id)).transpose().map(Some)
 }
 
 /// A story a member published for an organisation, as their export holds it:
@@ -734,7 +771,8 @@ pub(crate) async fn voice_page(
 /// story its author did not delete its envelope, its record and the member who
 /// published it for an organisation, until that member is erased, its project,
 /// whether it is for the members alone and whether it was taken off, and the
-/// opening of its mention. Last whether it has the hub's mark, and who paid.
+/// opening of its mention. Then whether it has the hub's mark, and who paid.
+/// Last, of an ended one, the case that keeps and withholds it.
 pub(crate) type ExportRow = (
     Vec<u8>,
     i64,
@@ -746,6 +784,7 @@ pub(crate) type ExportRow = (
     bool,
     Option<Vec<u8>>,
     bool,
+    Option<Vec<u8>>,
     Option<Vec<u8>>,
 );
 
@@ -762,8 +801,9 @@ pub(crate) async fn export_page(
                 CASE WHEN NOT author_deleted THEN published_by END,
                 project, for_members, taken_off,
                 CASE WHEN NOT author_deleted THEN mention END, marked_as_ad,
-                CASE WHEN NOT author_deleted THEN paid_by END
-         FROM stories.stories LEFT JOIN stories.paid USING (story_id)
+                CASE WHEN NOT author_deleted THEN paid_by END, ",
+        kept_by!(),
+        " FROM stories.stories LEFT JOIN stories.paid USING (story_id)
          WHERE account = $1 AND (published_at, story_id) > ($2, $3) AND ",
         author_sees!(),
         " ORDER BY published_at, story_id LIMIT $4",

@@ -497,6 +497,38 @@ impl Event for SuspensionEnded {
     }
 }
 
+/// `moderation.removal_fell`: the removal that the decision of the case `case_id`
+/// made of content of `account`, or of its suspension, no longer holds, since no
+/// order of an authority does that it rested on. It withholds nothing any more.
+///
+/// The moderation module publishes one for each account that reads the statement
+/// of reasons, when the last order falls, or later, once they may know of the
+/// removal, in place of the event that would have told of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovalFell {
+    /// The case id, as 32 lowercase hex digits.
+    pub case_id: String,
+    /// The account told, as 32 lowercase hex digits.
+    pub account: String,
+}
+
+impl RemovalFell {
+    /// The case id, or `None` if the payload does not hold one.
+    pub fn case(&self) -> Option<[u8; 16]> {
+        crate::usage::parse_account(&self.case_id).map(|id| *id.as_bytes())
+    }
+}
+
+impl Event for RemovalFell {
+    const TOPIC: &'static str = "moderation.removal_fell";
+
+    fn accounts(&self) -> Vec<AccountId> {
+        crate::usage::parse_account(&self.account)
+            .into_iter()
+            .collect()
+    }
+}
+
 /// `moderation.report_decided`: a moderator decided the case of the report
 /// `report_id` of `reporter`.
 ///

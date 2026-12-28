@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use sqlx::postgres::PgRow;
+use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool, Row};
 use ws_core::{
     AccountStanding, PublishedComments, PublishedPosts, PublishedStories, ReviewDecision,
@@ -13,13 +14,16 @@ use ws_protocol::{AccountId, ContentId};
 use super::cases::COMPLAINT_SECS;
 use super::complaints::{ComplaintDecided, Lodged, complaint_decided};
 use super::decisions::{Decided, decided};
+use super::orders::order_json;
 use super::unfounded::unfounded;
 use super::{
     CaseMessage, Content, Named, PAGE, PageSources, Person, Received, begin, content,
     content_columns, exported_pages_of, id16, messages, pages_of, received,
 };
 use crate::error::Failure;
-use crate::{Category, Complaint, Ground, Outcome, Party, StartedBy, Unfounded, hex};
+use crate::{
+    Category, Complaint, Ground, Outcome, Party, StartedBy, StatementOrder, Unfounded, hex,
+};
 
 /// A decision that restricts content of its author, with what it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,8 +36,10 @@ pub(crate) struct Statement {
     pub(crate) messages: Vec<CaseMessage>,
     pub(crate) decided: Decided,
     pub(crate) complaint: Complaint,
-    /// When a moderator reversed the decision on a complaint, if one did.
+    /// Since when the decision no longer holds, if it does not: see [`reversals`].
     pub(crate) reversed_at: Option<i64>,
+    /// The orders of authorities that name the content.
+    pub(crate) orders: Vec<StatementOrder>,
     /// The first end of what the hub keeps of terrorist content, until then.
     pub(crate) kept_until: Option<i64>,
     /// For the decision of an appeal, what the review had decided.
@@ -159,7 +165,7 @@ async fn listed(
                 d.staff, d.decided_at, d.delist_media, d.withheld, d.suspended_until, d.closed,
                 d.counted_removals, d.fields, d.messages, d.withheld_fields, d.suspension_ended_at,
                 d.suspension_end_reasons, d.suspension_end_staff, d.terrorist, d.not_followed,
-                d.matched, d.untold, d.topic, d.area,
+                d.fell_at, d.matched, NULL::bigint AS untold_until, false AS silent_now, d.topic, d.area,
                 (SELECT coalesce(d.told_at, d.decided_at) + $7 FROM moderation.preserved p
                  WHERE p.case_id = d.case_id
                    AND coalesce(d.told_at, d.decided_at) + $7 > extract(epoch FROM now()))
@@ -190,6 +196,7 @@ async fn listed(
     let reversed = reversals(conn, &case_ids).await?;
     let lodged = lodged(conn, Party::Author, &Person::Account(*author), &case_ids).await?;
     let mut warned = messages::warned(conn, &case_ids).await?;
+    let mut orders = stated_orders(conn, &case_ids).await?;
     let statements = rows
         .iter()
         .zip(&case_ids)
@@ -212,6 +219,7 @@ async fn listed(
                 decided,
                 complaint,
                 reversed_at: reversed.get(case_id).copied(),
+                orders: orders.remove(case_id).unwrap_or_default(),
                 kept_until: row.try_get("kept_until")?,
                 review: None,
             })
@@ -419,8 +427,9 @@ pub(crate) struct OwnReport {
 }
 
 /// Up to [`PAGE`] reports `reporter` sent, after `after`, newest first,
-/// each with the decision of its own case. Reads no other report, and
-/// writes nothing.
+/// each with the decision of its own case. One that an authority forbids to tell
+/// of reads as a case that is not decided. Reads no other report, and writes
+/// nothing.
 pub(crate) async fn own_reports(
     pool: &PgPool,
     reporter: &Person,
@@ -436,7 +445,7 @@ pub(crate) async fn own_reports(
                 r.unfounded, r.set_aside_until, r.unfounded_lifted_at,
                 d.outcome, d.ground, d.automated, d.decided_at
          FROM moderation.reports r JOIN moderation.cases c USING (case_id)
-              LEFT JOIN moderation.decisions d USING (case_id)
+              LEFT JOIN moderation.decisions d ON d.case_id = r.case_id AND NOT d.silenced
          WHERE (r.reporter = $1 OR r.code_digest = $5)
            AND ($2::bigint IS NULL OR (r.received_at, r.report_id) < ($2, $3))
          ORDER BY r.received_at DESC, r.report_id DESC
@@ -513,6 +522,32 @@ async fn replacements(
         .collect()
 }
 
+/// The orders of authorities that name the content of the removals `case_ids`, by
+/// case id, the one entered first first: without one that was none, one that was
+/// over before the decision, and one that the hub may not tell of yet.
+async fn stated_orders(
+    conn: &mut PgConnection,
+    case_ids: &[Vec<u8>],
+) -> Result<HashMap<Vec<u8>, Vec<StatementOrder>>, Failure> {
+    let rows: Vec<(Vec<u8>, Json<Vec<StatementOrder>>)> = sqlx::query_as(concat!(
+        "SELECT n.case_id,
+                jsonb_agg(jsonb_build_object('order', ",
+        order_json!(),
+        ", 'ended', o.ended, 'ended_at', o.ended_at) ORDER BY o.seq)
+         FROM moderation.ordered n JOIN moderation.orders o USING (order_id)
+         WHERE n.case_id = ANY($1) AND NOT o.not_an_order AND n.rests IS NOT NULL
+           AND (o.silent_until IS NULL OR o.silent_until <= extract(epoch FROM now()))
+         GROUP BY n.case_id",
+    ))
+    .bind(case_ids)
+    .fetch_all(conn)
+    .await?;
+    let rows = rows.into_iter();
+    Ok(rows
+        .map(|(case_id, Json(orders))| (case_id, orders))
+        .collect())
+}
+
 /// Where the reader's complaint about a decision stands: decided once a
 /// moderator decided it, lodged before, possible if they lodged none. The
 /// hub takes a complaint against a decision at any time.
@@ -569,16 +604,16 @@ async fn lodged(
         .collect()
 }
 
-/// When a moderator reversed the decision of each of `case_ids` on a
-/// complaint, by case id; a decision that stands is left out. Says
-/// nothing of who complained.
+/// Since when the decision of each of `case_ids` no longer holds, by case id: a
+/// moderator reversed it on a complaint, or it lost the order it rested on. A
+/// decision that stands is left out. Says nothing of who complained.
 async fn reversals(
     conn: &mut PgConnection,
     case_ids: &[Vec<u8>],
 ) -> Result<HashMap<Vec<u8>, i64>, Failure> {
     let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
-        "SELECT case_id, min(decided_at) FROM moderation.complaints
-         WHERE outcome = 'reversed' AND case_id = ANY($1) GROUP BY case_id",
+        "SELECT case_id, min(reversed_at) FROM moderation.reversals
+         WHERE case_id = ANY($1) GROUP BY case_id",
     )
     .bind(case_ids)
     .fetch_all(conn)

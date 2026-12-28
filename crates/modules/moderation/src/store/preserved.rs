@@ -220,12 +220,11 @@ pub(super) async fn release_unordered(
     let unordered: bool = sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT FROM moderation.preserved p JOIN moderation.decisions d USING (case_id)
-             WHERE case_id = $1 AND NOT d.terrorist AND p.until = d.decided_at + $2
+             WHERE case_id = $1 AND NOT d.terrorist AND p.until IN (d.decided_at + $2, d.told_at + $2)
                AND NOT EXISTS (SELECT FROM moderation.known_images k WHERE k.case_id = $1)
                AND NOT EXISTS (SELECT FROM moderation.ordered n
                                JOIN moderation.orders o USING (order_id)
-                               WHERE n.case_id = $1 AND o.kind = 'terrorist'
-                                 AND NOT o.not_an_order))",
+                               WHERE n.case_id = $1 AND o.kind = 'terrorist' AND o.holds))",
     )
     .bind(&case_id[..])
     .bind(COMPLAINT_SECS)
@@ -238,7 +237,8 @@ pub(super) async fn release_unordered(
 }
 
 /// Ends what every case kept whose time is over, each with its media in one
-/// transaction.
+/// transaction. Of a removal that its author may not read yet the time begins once
+/// they can.
 pub(crate) async fn clear_preserved(
     pool: &PgPool,
     delisting: &dyn MediaDelisting,
@@ -247,7 +247,10 @@ pub(crate) async fn clear_preserved(
         let mut tx = begin(pool).await?;
         let due: Option<Vec<u8>> = sqlx::query_scalar(
             "SELECT case_id FROM moderation.preserved
-             WHERE until <= extract(epoch FROM now()) ORDER BY until LIMIT 1 FOR UPDATE",
+             WHERE until <= extract(epoch FROM now())
+               AND NOT EXISTS (SELECT FROM moderation.decisions d
+                               WHERE d.case_id = preserved.case_id AND d.untold)
+             ORDER BY until LIMIT 1 FOR UPDATE",
         )
         .fetch_optional(&mut *tx)
         .await?;

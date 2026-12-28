@@ -64,7 +64,13 @@ pub const DEFAULT_PAGE_LIMIT: u32 = 20;
 pub const MAX_PAGE_LIMIT: u32 = 50;
 
 /// How many highlights a person has at most, so that one answer holds them all.
+/// One that was removed without a word to its author does not count, and is a
+/// further one if it comes back.
 pub const MAX_HIGHLIGHTS: u32 = 50;
+
+/// How many highlights an answer holds: more than anybody has, as each beyond
+/// [`MAX_HIGHLIGHTS`] is one that came back.
+const HIGHLIGHTS_SHOWN: u32 = 1000;
 
 /// What every handler needs besides the app state.
 #[derive(Clone)]
@@ -989,7 +995,8 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
                            `partnership_not_running`: no paid month runs in `partnership`, or \
                            the author does not deliver in it. \
                            `too_many_highlights`: the caller has 50 highlights. One that a \
-                           moderator removed counts until they delete it. \
+                           moderator removed counts until they delete it, once they were \
+                           told of the removal. \
                            `manifest_mismatch`: the hub holds no manifest of the id the post \
                            names: it never accepted one, or its account deleted it. \
                            `media_not_scanned`: the hub has not finished with a file of the \
@@ -1819,7 +1826,7 @@ async fn list_account_posts(
     params(("account" = String, Path, description = "The account, 32 lowercase hex digits.")),
     security((), ("whitespace_reading_pass" = [])),
     responses(
-        (status = 200, description = "The account's highlights, at most 50, newest first.", body = PostPage),
+        (status = 200, description = "All highlights of the account, newest first: 50, and more only if a removed one came back that its author had not been told of.", body = PostPage),
         (status = 400, description = "`malformed`: the account id is not 32 lowercase hex digits, or the request has a query.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = ws_core::SIGN_IN_REQUIRED, body = Problem, content_type = "application/problem+json"),
         (status = 500, description = "Internal error, as for `GET /posts/{post_id}`.", body = Problem, content_type = "application/problem+json"),
@@ -1835,7 +1842,7 @@ async fn list_highlights(
     let account = path_account(account)?;
     pick(unsigned_query(&query)?.pairs(), [])?;
     let audience = audience(&state, reader)?;
-    let place = (Listed::Page(&account), None, MAX_HIGHLIGHTS);
+    let place = (Listed::Page(&account), None, HIGHLIGHTS_SHOWN);
     let page = list_posts(&state, &audience, None, place).await?;
     Ok(Json(page))
 }

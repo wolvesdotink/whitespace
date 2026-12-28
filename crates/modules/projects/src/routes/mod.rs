@@ -21,7 +21,7 @@ use utoipa_axum::routes;
 use ws_core::{
     AppState, LimitClass, PageKind, PathId, Problem, ProjectsOpen, SignedRequest, created, hex,
     limited, open_to_closed, open_to_suspended, organisation_page_query, organisation_query,
-    parse_hex, path_id, shown_pictures,
+    parse_hex, path_id, shown_pictures, told_among,
 };
 use ws_protocol::AccountId;
 
@@ -162,6 +162,7 @@ async fn view(state: &AppState, project: store::Project) -> Result<ProjectViewRe
     let page = AccountId::from_bytes(project.id);
     let mut conn = state.pool().acquire().await?;
     let mut pictures = shown_pictures(state, &mut conn, &[page]).await?;
+    let told = told_among(state.content_cases(), &mut conn, project.removed_by).await?;
     let with_part = store::public_with_part(state, &mut conn, &[project.id]).await?;
     Ok(ProjectViewResponse {
         picture: pictures.remove(&page),
@@ -177,7 +178,8 @@ async fn view(state: &AppState, project: store::Project) -> Result<ProjectViewRe
         part_from: (project.part_from)
             .filter(|_| !with_part.is_empty())
             .map(OffsetDateTime::unix_timestamp),
-        removed_by_cases: project.removed_by.iter().map(|case| hex(case)).collect(),
+        removed_by_cases: told.iter().map(|case| hex(case)).collect(),
+        page_down: project.is_down,
         archived_at: project.archived_at.map(OffsetDateTime::unix_timestamp),
         role: project.role.map(|role| store::role_name(role).to_owned()),
         owner: project.owner.map(|(account, owner_kind)| ProjectOwner {

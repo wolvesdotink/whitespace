@@ -28,7 +28,7 @@ type PartProps = {
 
 /**
  * What a member sees of the public page: the way to it once there is one,
- * that a moderator removed it, and for an owner what makes it public, with
+ * that a moderator removed it or only that it is not there now, and for an owner what makes it public, with
  * what is still missing.
  */
 export function PublicPart(props: PartProps) {
@@ -36,12 +36,16 @@ export function PublicPart(props: PartProps) {
   const intl = useIntl();
   const start = useRef<FocusTarget>(null);
   const owner = page.role === "owner";
-  if (!isPublic(page) && !owner && !page.pageRemoved) return null;
+  if (!isPublic(page) && !owner && !page.pageDown) return null;
   return (
     <Section title={intl.formatMessage({ id: "organisation.publicPage" })} start={start}>
       {page.pageRemoved ? (
         <Text testID="organisation-removed">
           {intl.formatMessage({ id: "organisation.pageRemoved" })}
+        </Text>
+      ) : page.pageDown ? (
+        <Text testID="organisation-down">
+          {intl.formatMessage({ id: "organisation.pageDown" })}
         </Text>
       ) : isPublic(page) ? (
         <>
@@ -191,7 +195,7 @@ function WebsitePanel({
   const name = (wanted: string) =>
     change.run(
       async (): Promise<
-        Outcome<Pick<Organisation, "verifiedAt" | "pageRemoved"> & WebsiteCode>
+        Outcome<Pick<Organisation, "verifiedAt" | "pageRemoved" | "pageDown"> & WebsiteCode>
       > => {
         // Naming a website ends the verification of another one. So it may
         // go only over what the person saw, not over what another owner did
@@ -215,6 +219,7 @@ function WebsitePanel({
                 ...named.value,
                 verifiedAt: same ? now.verifiedAt : null,
                 pageRemoved: now.pageRemoved,
+                pageDown: now.pageRemoved || (same && now.pageDown),
               },
             }
           : named;
@@ -226,6 +231,7 @@ function WebsitePanel({
           website: named.website,
           verifiedAt: named.verifiedAt,
           pageRemoved: named.pageRemoved,
+          pageDown: named.pageDown,
         }));
         if (named.website === website) cancel();
       },

@@ -5,24 +5,17 @@
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use ws_core::{
     KnownImage, ManifestRecords, MatchedImage, PagePictures, PostStanding, ProfileField,
-    ProfileRemoved, PublishedPosts, PublishedStories, ShowsImage, StaffAction, StaffCaller,
-    StaffLog, StaffLogEntry, StaffResource, StoryStanding, publish,
+    PublishedPosts, PublishedStories, ShowsImage, StaffAction, StaffCaller, StaffLog,
+    StaffLogEntry, StaffResource, StoryStanding,
 };
 use ws_protocol::{AccountId, ContentId};
 
-use super::cases::COMPLAINT_SECS;
-use super::decisions::{
-    Basis, Decision, Restrictions, Ruling, decision_of, publish_picture_removed, publish_removed,
-};
+use super::decisions::{Basis, Decision, Restrictions, Ruling};
 use super::own::published_by;
 use super::preserved::{preserve, release};
-use super::{
-    Content, Named, PAGE, PageOf, begin, case_content, db_now, id16, lock_author, open_case,
-    random_id,
-};
+use super::{Content, Named, PAGE, PageOf, begin, db_now, id16, lock_author, open_case, random_id};
+use crate::StartedBy;
 use crate::error::{Code, Failure};
-use crate::hex;
-use crate::{NOTICE_WAITS_SECS, StartedBy};
 
 /// For [`ws_core::ContentCases::hold`]. Keeps a copy of the content and its
 /// media from here on, as a removal as terrorist content does, so that neither
@@ -269,104 +262,6 @@ pub(super) fn refuse_match(
     Err(Failure::invalid_decision("/matched", detail))
 }
 
-/// Lets the author of the removal of the case `case_id` read it, which said
-/// that its pictures are those that a list knows: for the owner `by`, whom the
-/// staff log names, or since the time is over. What the case keeps stays from
-/// now on for as long as they can contest it. Changes nothing if they read it
-/// already. Refuses a case without such a removal.
-pub(crate) async fn tell(
-    pool: &PgPool,
-    with: &Restrictions<'_>,
-    by: Option<(&dyn StaffLog, StaffCaller)>,
-    case_id: [u8; 16],
-) -> Result<(), Failure> {
-    let mut tx = begin(pool).await?;
-    // An account deletion took the author off first, or waits for the event.
-    sqlx::query("SELECT 1 FROM moderation.cases WHERE case_id = $1 FOR UPDATE")
-        .bind(&case_id[..])
-        .execute(&mut *tx)
-        .await?;
-    let (content, _) = case_content(&mut tx, case_id).await?;
-    let told: Option<(bool, bool, i64)> = sqlx::query_as(
-        "UPDATE moderation.decisions
-         SET told_at = greatest(decided_at, floor(extract(epoch FROM now()))::bigint)
-         WHERE case_id = $1 AND untold RETURNING withheld, delist_media, told_at",
-    )
-    .bind(&case_id[..])
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some((withheld, delists, told_at)) = told else {
-        let decided = decision_of(&mut tx, case_id).await?;
-        return match decided.and_then(|decided| decided.decision.matched) {
-            Some(true) => Ok(()),
-            Some(false) | None => Err(Failure::refuse(
-                Code::CaseNotFound,
-                "No removal of a known picture has this case id.",
-            )),
-        };
-    };
-    sqlx::query("UPDATE moderation.preserved SET until = greatest(until, $2) WHERE case_id = $1")
-        .bind(&case_id[..])
-        .bind(told_at.saturating_add(COMPLAINT_SECS))
-        .execute(&mut *tx)
-        .await?;
-    let account = content.author.map(|author| hex(author.as_bytes()));
-    if withheld {
-        match (&content.named, account) {
-            (Named::Page { of, id, .. }, _) => {
-                let told = with.whom_to_tell(&mut tx, *of, id).await?;
-                publish_picture_removed(&mut tx, case_id, &told).await
-            }
-            (Named::Profile(_), Some(account)) => {
-                let case_id = hex(&case_id);
-                let event = ProfileRemoved { case_id, account };
-                publish(&mut tx, &event).await.map(drop)
-            }
-            (Named::Post(id), Some(account)) => {
-                publish_removed(&mut tx, case_id, Some(id), Some(account), delists).await
-            }
-            (_, Some(account)) => {
-                publish_removed(&mut tx, case_id, None, Some(account), delists).await
-            }
-            (_, None) => Ok(()),
-        }
-        .map_err(|_| Failure::Internal("publishing an event failed"))?;
-    }
-    if let Some((log, caller)) = by {
-        let entry = StaffLogEntry {
-            action: StaffAction::MatchTell,
-            resource: StaffResource::Case(case_id),
-        };
-        log.append(&mut tx, caller, entry).await?;
-    }
-    Ok(tx.commit().await?)
-}
-
-/// [`tell`] for each removal that waited for [`NOTICE_WAITS_SECS`].
-pub(crate) async fn tell_due(pool: &PgPool, with: &Restrictions<'_>) -> Result<(), Failure> {
-    let due: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT case_id FROM moderation.decisions
-         WHERE untold AND decided_at <= floor(extract(epoch FROM now()))::bigint - $1",
-    )
-    .bind(NOTICE_WAITS_SECS)
-    .fetch_all(pool)
-    .await?;
-    for case_id in due {
-        tell(pool, with, None, id16(case_id)?).await?;
-    }
-    Ok(())
-}
-
-/// For [`ws_core::ContentCases::told`].
-pub(crate) async fn told(conn: &mut PgConnection, case_id: [u8; 16]) -> Result<bool, sqlx::Error> {
-    let sql = "SELECT NOT EXISTS (SELECT FROM moderation.cases
-                                  WHERE case_id = $1 AND state = 'open')
-                      AND NOT EXISTS (SELECT FROM moderation.decisions
-                                      WHERE case_id = $1 AND untold)";
-    let told = sqlx::query_scalar(sql).bind(&case_id[..]);
-    told.fetch_one(conn).await
-}
-
 /// Whether a case names a story, the content id and the picture of what it names,
 /// and since when that waits.
 type HeldRow = (bool, Vec<u8>, Option<Vec<u8>>, i64);
@@ -394,7 +289,7 @@ pub(crate) async fn held(
          FROM moderation.cases c JOIN moderation.known_images k USING (case_id)
          WHERE (c.author = $1 OR c.organisation = $1)
            AND (c.state = 'open' OR EXISTS (SELECT FROM moderation.decisions d
-                                            WHERE d.case_id = c.case_id AND d.untold))
+                                            WHERE d.case_id = c.case_id AND d.untold AND d.matched))
            AND ($2::bytea[] IS NULL OR c.content_id = ANY($2))
          GROUP BY c.case_id ORDER BY held_at DESC, c.case_id LIMIT $3",
     )

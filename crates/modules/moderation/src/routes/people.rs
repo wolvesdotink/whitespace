@@ -244,6 +244,7 @@ pub(crate) fn statement_view(statement: store::Statement) -> Statement {
         kept_until: statement.kept_until,
         complaint: statement.complaint,
         reversed_at: statement.reversed_at,
+        orders: statement.orders,
         review: statement.review.map(|review| outcome_view(&review)),
     }
 }

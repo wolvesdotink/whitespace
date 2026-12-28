@@ -367,7 +367,7 @@ The answer carries `Cache-Control: private, max-age=300` and the content id as `
 - The platform pays for the bytes, at most 128 KiB a page. Rejected: the account of the page. A project has none, and somebody whose storage is full could set no picture.
 - One size. Rejected for now: a second, smaller one for lists. It saves few bytes of a file this small and doubles what a removal has to follow.
 - A browser keeps a picture for five minutes. Rejected: no caching, which costs a read of the database for every face at every scroll; and `public`, which would let a shared cache keep a removed one.
-- After a removal the page does not take the same bytes again. It does while a list of known pictures knows them and the removal is not told yet, since a refusal would tell; the picture stays withheld. The same picture encoded anew is another file, which the hub does not notice: that needs a report.
+- After a removal the page does not take the same bytes again. It does while nobody may tell of the removal yet, because a list of known pictures knows them or an authority forbids it, since a refusal would tell; the picture stays withheld. The same picture encoded anew is another file, which the hub does not notice: that needs a report.
 - A decision that delists media does not name a picture. It is removed from its page, and another page can still set the same file.
 
 ## Account deletion
@@ -442,7 +442,7 @@ The module adds the section `media` to the account export of the identity module
 | Kind | Data |
 |---|---|
 | `node` | `provider_id` and `base_url` (null while no node is connected), `last_connected_at` (null if none ever was), `attempts` and `attempts_since` of the daily limit |
-| `picture` | `page`, `content_id`, `set_at`, `ended` (whether the page has another one now, or none) and `removed` (whether a decision removed it), for the pictures of its page and those it set for others, while the hub has them |
+| `picture` | `page`, `content_id`, `set_at`, `ended` (whether the page has another one now, or none) and `removed` (whether a decision removed it), for the pictures of its page and those it set for others, while the hub has them. One that ended is there only if they may know that it was removed: otherwise it would tell of a case |
 | `manifest` | `manifest_id`, `signer_key_id`, `received_at`, `expires_at` (null for a manifest that does not expire), `envelope` (as received, base64url) |
 | `deleted_manifest` | `manifest_id`, `signer_key_id`, `received_at`, `expires_at`, `deleted_at` |
 | `attachment` | `content_id`, `group_id`, `size` (of the sealed bytes), `granted_at`, `kept_until` (the end of the last lease), `ended_at` (null while the hub renews it) |

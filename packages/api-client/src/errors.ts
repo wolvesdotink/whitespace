@@ -758,6 +758,7 @@ export const moderationProblemCodes = [
   "order_entered",
   "order_not_found",
   "order_undecided",
+  "order_silent",
   "case_changed",
   "known_image",
   "conversation_not_found",

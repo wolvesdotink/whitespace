@@ -73,7 +73,12 @@ async fn write(
     let pictures = pictures::export(conn, account)
         .await
         .map_err(export_error)?;
-    for (page, picture, set_at, ended, removed) in pictures {
+    for (page, picture, set_at, ended, removed_by) in pictures {
+        let removed = !sink.told_among(conn, removed_by).await?.is_empty();
+        // It stays only for a case that they do not know of, or for a moment.
+        if ended && !removed {
+            continue;
+        }
         let data = json!({
             "page": text::hex(&page),
             "content_id": text::hex(&picture),

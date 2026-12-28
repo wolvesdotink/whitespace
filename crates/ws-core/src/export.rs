@@ -48,7 +48,7 @@ use tokio::sync::mpsc;
 use ws_protocol::AccountId;
 use ws_protocol::identity::{ExportHeader, SignedExportHeader};
 
-use crate::records::{AccountStanding, BlockCheck};
+use crate::records::{AccountStanding, BlockCheck, ContentCases, LookupError};
 
 /// The future [`AccountExport::export`] returns.
 pub type ExportFuture<'a> = Pin<Box<dyn Future<Output = Result<(), ExportError>> + Send + 'a>>;
@@ -130,13 +130,22 @@ pub struct ExportChunk {
 
 /// Where a section writes its records: one JSON line each, gathered into
 /// chunks of a bounded length and sent into a bounded channel.
-#[derive(Debug)]
 pub struct ExportSink {
+    cases: Option<Arc<dyn ContentCases>>,
     chunks: mpsc::Sender<ExportChunk>,
     chunk_len: usize,
     buffer: Vec<u8>,
     section: &'static str,
     records: u64,
+}
+
+impl std::fmt::Debug for ExportSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExportSink")
+            .field("section", &self.section)
+            .field("records", &self.records)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ExportSink {
@@ -146,6 +155,7 @@ impl ExportSink {
         let (chunks, receiver) = mpsc::channel(capacity.max(1));
         (
             Self {
+                cases: None,
                 chunks,
                 chunk_len: chunk_len.max(1),
                 buffer: Vec::new(),
@@ -154,6 +164,44 @@ impl ExportSink {
             },
             receiver,
         )
+    }
+
+    /// The sink with who answers [`told`](Self::told).
+    #[must_use]
+    pub fn with_cases(mut self, cases: Option<Arc<dyn ContentCases>>) -> Self {
+        self.cases = cases;
+        self
+    }
+
+    /// Whether the bundle may name the case `case_id`, which withholds content of
+    /// its account ([`ContentCases::told`]). Not in an app without cases. A
+    /// section asks before it writes that a decision removed something.
+    ///
+    /// # Errors
+    ///
+    /// Why the lookup failed.
+    pub async fn told(
+        &self,
+        conn: &mut PgConnection,
+        case_id: [u8; 16],
+    ) -> Result<bool, LookupError> {
+        match &self.cases {
+            Some(cases) => cases.told(conn, case_id).await,
+            None => Ok(false),
+        }
+    }
+
+    /// Those of `cases` that the bundle may name, see [`told`](Self::told).
+    ///
+    /// # Errors
+    ///
+    /// As [`told`](Self::told), and for an id that is not 16 bytes.
+    pub async fn told_among(
+        &self,
+        conn: &mut PgConnection,
+        cases: Vec<Vec<u8>>,
+    ) -> Result<Vec<Vec<u8>>, LookupError> {
+        crate::records::told_among(self.cases.as_deref(), conn, cases).await
     }
 
     /// A future that completes once the receiving end is gone, for a

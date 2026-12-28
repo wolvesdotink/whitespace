@@ -1311,7 +1311,8 @@ impl Site {
             hub: String::new(),
             exported_at: 0,
         };
-        let (mut sink, mut chunks) = ws_core::ExportSink::channel(16_384, 65_536);
+        let (sink, mut chunks) = ws_core::ExportSink::channel(16_384, 65_536);
+        let mut sink = sink.with_cases(Some(std::sync::Arc::new(NoCases)));
         ws_core::write_bundle(
             &mut tx,
             &TestStanding,

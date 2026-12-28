@@ -347,6 +347,44 @@ async fn a_forged_order_keeps_nothing_once_somebody_else_says_so(pool: PgPool) {
     }
 }
 
+/// The hub tells of a silent removal between the entry of the order that starts
+/// the keeping and the word that it was forged.
+#[sqlx::test(migrations = false)]
+async fn a_forged_order_keeps_nothing_of_a_removal_that_was_silent(pool: PgPool) {
+    let site = Site::start(pool.clone()).await;
+    let post = publish(&site.setup, &site.owner, "Moss.").await;
+    let named = json!({"post_id": post});
+    let order = json!({"kind": "content", "authority": "Office of the Interior", "country": "DE",
+        "cross_border": false, "reference": "AO-1", "legal_basis": "Section 95a",
+        "received_at": site.setup.now().as_secs(), "category": "hate", "territory": "Germany",
+        "redress": "An action within a month"});
+    let entered = json!({"order": order, "content": [named],
+        "silent_until": site.setup.now().as_secs() + 86_400});
+    site.staff("POST", "/moderation/orders", Some(entered))
+        .await;
+    let queue = site.staff("GET", "/moderation/cases", None).await;
+    let case = text(&queue["cases"][0]["case_id"]);
+    let removal = json!({"outcome": "removed", "ground": "illegal", "law": "Section 95a",
+        "explanation": "It calls for violence."});
+    site.decide(&case, removal).await;
+    let set = async |sql: &'static str| {
+        let set = sqlx::query(sql).execute(&pool).await;
+        set.unwrap_or_else(|err| panic!("{err}"));
+    };
+    set("UPDATE moderation.decisions SET decided_at = decided_at - 60").await;
+    let forged = site.enter("AO-2", named).await;
+    assert!(site.keeps(&case).await);
+
+    set("UPDATE moderation.orders SET silent_until = 1 WHERE silent_until IS NOT NULL").await;
+    let round = ws_moderation::clear_contacts_now(&site.setup.state).await;
+    round.unwrap_or_else(|err| panic!("{err}"));
+    set("UPDATE moderation.orders SET staff = substr(sha256('another'), 1, 16)").await;
+    let path = format!("/moderation/orders/{}/answer", text(&forged["order_id"]));
+    site.staff("POST", &path, Some(json!({"not_an_order": true})))
+        .await;
+    assert!(!site.keeps(&case).await);
+}
+
 #[sqlx::test(migrations = false)]
 async fn every_kind_of_content_is_kept_and_longer_when_a_court_asks(pool: PgPool) {
     let site = Site::start(pool.clone()).await;
@@ -475,5 +513,31 @@ async fn every_kind_of_content_is_kept_and_longer_when_a_court_asks(pool: PgPool
     for (_, case) in &cases {
         let kept = handed_out(&site, None, case).await;
         assert_eq!(kept.err().as_deref(), (case != first).then_some(NOTHING));
+    }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_post_is_back_once_its_order_ends_and_its_copy_goes_unless_a_moderator_keeps_it(
+    pool: PgPool,
+) {
+    let site = Site::start(pool).await;
+    for (reference, keep) in [("AO-1", false), ("AO-2", true)] {
+        let post = publish(&site.setup, &site.owner, reference).await;
+        let entered = site.enter(reference, json!({"post_id": post})).await;
+        let case = text(&entered["content"][0]["case_id"]);
+        site.decide(&case, terrorist()).await;
+        let read = async || {
+            site.setup
+                .send(common::get(&format!("/posts/{post}")))
+                .await
+        };
+        assert_eq!(read().await.status, StatusCode::NOT_FOUND);
+        assert!(site.keeps(&case).await);
+        let path = text(&entered["order_id"]);
+        let path = format!("/moderation/orders/{path}/end");
+        let ends = json!({"ended": "violation_found", "keep": keep});
+        site.staff("POST", &path, Some(ends)).await;
+        assert_eq!(read().await.status, StatusCode::OK);
+        assert_eq!(site.keeps(&case).await, keep);
     }
 }

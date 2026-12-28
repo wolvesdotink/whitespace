@@ -433,6 +433,11 @@ impl Module for Posts {
                 "the places moderators took off",
                 include_str!("../migrations/0028_areas_removed.sql"),
             ),
+            Migration::new(
+                29,
+                "every deleted post in the export",
+                include_str!("../migrations/0029_deleted_index.sql"),
+            ),
         ]
     }
 

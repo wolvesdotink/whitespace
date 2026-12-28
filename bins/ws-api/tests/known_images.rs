@@ -236,6 +236,14 @@ async fn what_stood_before_the_match_is_withheld_and_its_author_reads_only_that_
 }
 
 /// A removal of illegal content that says whether the pictures are known.
+/// An order of an authority that came at `at`.
+fn order(at: u64) -> Value {
+    json!({"kind": "content", "authority": "Office of the Interior", "country": "DE",
+        "cross_border": false, "reference": "AO-1", "legal_basis": "Section 95a",
+        "received_at": at, "category": "hate", "territory": "Germany",
+        "redress": "An action within a month"})
+}
+
 fn illegal(matched: bool) -> Value {
     json!({"outcome": "removed", "ground": "illegal", "law": "Section 184b of the Criminal Code",
            "explanation": "It shows abuse.", "matched": matched})
@@ -302,6 +310,16 @@ async fn who_published_a_known_picture_reads_nothing_of_its_removal_until_an_own
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
         assert_eq!(refused["pointer"], pointer, "{refused}");
     }
+    // Nor does an order that ended before the decision keep it silent.
+    let at = site.setup.now().as_secs();
+    let entered = json!({"order": order(at), "content": [{"post_id": post}],
+        "silent_until": at + 40 * DAY});
+    let entered = site
+        .staff("POST", "/moderation/orders", Some(entered))
+        .await;
+    let end = format!("/moderation/orders/{}/end", text(&entered["order_id"]));
+    site.staff("POST", &end, Some(json!({"ended": "withdrawn"})))
+        .await;
     let mut removal = about(&photo, illegal(true));
     removal["close_account"] = json!("grave");
     let decided = site.decide(&case, removal).await;
@@ -399,6 +417,27 @@ async fn a_picture_that_is_none_the_list_knows_can_be_removed_for_another_reason
     let path = format!("/moderation/transparency/{}", &day[..4]);
     let numbers = site.staff("GET", &path, None).await["exact"]["known_images"].clone();
     assert_eq!(numbers["kinds"], json!({"refuted": 1}), "{numbers}");
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_picture_that_is_none_the_list_knows_waits_no_more_after_a_silent_removal(pool: PgPool) {
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    let photo = png(SQUARE, 1);
+    know(&pool, &photo).await;
+    let post = photo_post(&site.setup, &site.owner, &photo).await;
+    let case = text(&queue(&site).await[0]["case_id"]);
+    let at = site.setup.now().as_secs();
+    let entered = json!({"order": order(at), "content": [{"post_id": post}],
+        "silent_until": at + 9 * DAY});
+    site.staff("POST", "/moderation/orders", Some(entered))
+        .await;
+    assert_eq!(waiting(&site).await, [post]);
+    let decided = site.decide(&case, about(&photo, illegal(false))).await;
+    assert_eq!(
+        (&decided["silent"], &decided["matched"]),
+        (&json!(true), &json!(false))
+    );
+    assert_eq!(waiting(&site).await, Vec::<String>::new());
 }
 
 #[sqlx::test(migrations = false)]

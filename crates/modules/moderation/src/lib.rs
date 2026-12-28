@@ -74,6 +74,7 @@
 //! | `POST /moderation/complaints/{complaint_id}/decision` | Decides a complaint |
 //! | `POST /moderation/orders` | Enters an order of an authority against content |
 //! | `GET /moderation/orders` | The orders, the one entered last first |
+//! | `POST /moderation/orders/{order_id}/end` | Says that an order no longer holds |
 //! | `GET /moderation/transparency` | The numbers of the years the operator published, for everybody |
 //! | `GET /moderation/transparency/{year}` | The numbers of any year, for staff who read the staff log |
 //! | `POST /moderation/transparency/{year}` | Publishes the numbers of a finished year |
@@ -129,13 +130,13 @@ pub use routes::{
     ComplaintList, ComplaintReceived, ComplaintSummary, ComplaintView, Contact, ContentRef,
     CountedRemoval, DecisionView, EXPLANATION_MAX_CHARS, HeldEntry, HeldList, KnownImageView,
     NamedContent, NewAppeal, NewComplaint, NewComplaintDecision, NewDecision, NewOpenComplaint,
-    NewOrder, NewRemoval, NewReport, NewSuspensionEnd, Order, OrderAnswer, OrderList, OrderView,
-    OrderedContent, OtherRead, OwnMessagesReport, OwnOrganisationReport, OwnProfileReport,
-    OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList, OwnRequestReport,
-    OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReportedMessage,
-    ReporterRecord, ReviewStatement, Statement, StatementList, StatementMessage,
-    StatementOrganisation, StatementProject, StatementReview, SuspensionEnd, TransparencyDraft,
-    TransparencyYear, TransparencyYears, Unfounded,
+    NewOrder, NewOrderEnd, NewRemoval, NewReport, NewSilence, NewSuspensionEnd, Order, OrderAnswer,
+    OrderList, OrderView, OrderedContent, OtherRead, OwnMessagesReport, OwnOrganisationReport,
+    OwnProfileReport, OwnProjectReport, OwnReport, OwnReportDecision, OwnReportList,
+    OwnRequestReport, OwnStoryReport, ReplacingRemoval, ReportCode, ReportReceived, ReportView,
+    ReportedMessage, ReporterRecord, ReviewStatement, Statement, StatementList, StatementMessage,
+    StatementOrder, StatementOrganisation, StatementProject, StatementReview, SuspensionEnd,
+    TransparencyDraft, TransparencyYear, TransparencyYears, Unfounded,
 };
 pub use transparency::{SMALLEST_SHOWN, Tally, TransparencyNumbers};
 
@@ -311,14 +312,27 @@ closed_set! {
         /// We removed it once the order was here, also on a reporter's complaint
         /// against a decision not to.
         Removed = "removed",
-        /// Our own removal withheld it before the order was entered.
+        /// Our own removal withholds it, from before the order was entered or after
+        /// it ended.
         RemovedBefore = "removed_before",
         /// It was gone before we decided to remove it.
         Gone = "gone",
-        /// We removed it, and show it again since a complaint was right.
+        /// We removed it, and show it again: a complaint was right, or no order
+        /// that it was removed for holds any more.
         ShownAgain = "shown_again",
         /// We did not follow the order.
         NotFollowed = "not_followed",
+    }
+}
+
+closed_set! {
+    /// Why an order of an authority no longer holds.
+    OrderEnded {
+        /// The authority or a court withdrew it.
+        Withdrawn = "withdrawn",
+        /// The authority of our own country, or a court, found that it breaks
+        /// the law.
+        ViolationFound = "violation_found",
     }
 }
 
@@ -927,6 +941,16 @@ impl Module for Moderation {
                 48,
                 "the place a decision takes off a post",
                 include_str!("../migrations/0048_area_removed.sql"),
+            ),
+            Migration::new(
+                50,
+                "silence about an order of an authority",
+                include_str!("../migrations/0050_silence.sql"),
+            ),
+            Migration::new(
+                51,
+                "orders of authorities that no longer hold",
+                include_str!("../migrations/0051_ended_orders.sql"),
             ),
         ]
     }

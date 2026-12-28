@@ -5,6 +5,7 @@ use ws_core::StaffCaller;
 
 use super::decisions::{Decision, Made, Restrictions, Withheld, field_names, record_decision};
 use super::known::matched;
+use super::notice::silence;
 use super::orders::unanswered;
 use super::{Content, Named, id16, lock_author, messages, open_case, random_id};
 use crate::StartedBy;
@@ -42,7 +43,7 @@ pub(super) enum Removed {
 /// The first reversal of a decision of no action names the removal, and
 /// a later one does not: the content is removed already. Refuses with
 /// `reversal_not_built` while another case's removal of the content
-/// stands, and once the removal a complaint made on this decision was
+/// stands, while an authority forbids to tell of one, and once the removal a complaint made on this decision was
 /// reversed.
 pub(super) async fn remove_on_reversal(
     tx: &mut Transaction<'static, Postgres>,
@@ -116,8 +117,8 @@ pub(super) async fn remove_on_reversal(
     // and whether the author's complaint reversed it.
     let earlier: Option<(Vec<u8>, Vec<u8>, bool)> = sqlx::query_as(
         "SELECT r.case_id, r.complaint_id,
-                EXISTS (SELECT FROM moderation.complaints a
-                        WHERE a.case_id = r.case_id AND a.outcome = 'reversed')
+                EXISTS (SELECT FROM moderation.reversals a
+                        WHERE a.case_id = r.case_id)
          FROM moderation.cases r JOIN moderation.complaints k ON k.complaint_id = r.complaint_id
          WHERE k.case_id = $1",
     )
@@ -166,8 +167,8 @@ pub(super) async fn remove_on_reversal(
              SELECT FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
              WHERE c.kind = $1 AND c.content_id = $2 AND (d.withheld OR d.outcome = 'warned')
                AND (d.withheld_fields = '{}' OR d.withheld_fields && $3)
-               AND NOT EXISTS (SELECT FROM moderation.complaints k
-                               WHERE k.case_id = d.case_id AND k.outcome = 'reversed'))",
+               AND NOT EXISTS (SELECT FROM moderation.reversals k
+                               WHERE k.case_id = d.case_id))",
     )
     .bind(kind)
     .bind(content_id)
@@ -245,6 +246,14 @@ pub(super) async fn remove_on_reversal(
             Code::ReversalNotBuilt,
             "The content waits for a decision about a known picture: decide its open case first, \
              and then this complaint.",
+        ));
+    }
+    // Whoever complained reads what became of it.
+    if silence(tx, case_id).await?.is_some() || silence(tx, reversal.case_id).await?.is_some() {
+        return Err(Failure::refuse(
+            Code::ReversalNotBuilt,
+            "An authority forbids to tell of a removal of this content: decide its open case \
+             first, or this complaint once the silence is over.",
         ));
     }
     // An order may have joined the open case.

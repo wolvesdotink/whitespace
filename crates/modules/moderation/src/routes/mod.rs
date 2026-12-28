@@ -37,11 +37,12 @@ pub use bodies::{
     OtherRead, OwnMessagesReport, OwnOrganisationReport, OwnProfileReport, OwnProjectReport,
     OwnReport, OwnReportDecision, OwnReportList, OwnRequestReport, OwnStoryReport,
     ReplacingRemoval, ReportCode, ReportReceived, ReportView, ReportedMessage, ReporterRecord,
-    ReviewStatement, Statement, StatementList, StatementMessage, StatementOrganisation,
-    StatementProject, StatementReview, SuspensionEnd, Unfounded,
+    ReviewStatement, Statement, StatementList, StatementMessage, StatementOrder,
+    StatementOrganisation, StatementProject, StatementReview, SuspensionEnd, Unfounded,
 };
 pub use orders::{
-    NamedContent, NewOrder, Order, OrderAnswer, OrderList, OrderView, OrderedContent,
+    NamedContent, NewOrder, NewOrderEnd, NewSilence, Order, OrderAnswer, OrderList, OrderView,
+    OrderedContent,
 };
 pub use parse::EXPLANATION_MAX_CHARS;
 pub(crate) use people::{review_view, statement_view};
@@ -127,6 +128,8 @@ pub(crate) fn router() -> OpenApiRouter<AppState> {
             routes!(orders::list_orders, orders::enter_order),
         ))
         .routes(limited(LimitClass::Staff, routes!(orders::answer_order)))
+        .routes(limited(LimitClass::Staff, routes!(orders::set_silence)))
+        .routes(limited(LimitClass::Staff, routes!(orders::end_order)))
         .routes(limited(LimitClass::Staff, routes!(staff::list_complaints)))
         .routes(limited(LimitClass::Staff, routes!(staff::decide_complaint)))
         .routes(limited(

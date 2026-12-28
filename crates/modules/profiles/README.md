@@ -61,6 +61,8 @@ The moderation module withholds the handle, the display name, the bio, the goal,
 
 The public answers do not say that something was removed. The owner still reads the values at `GET /profiles/me`, where `removed_fields` names each with its case, and can save another at once. A removed goal is named there too, but its words are read and replaced at `/payments/goal`. A `PUT` that names a removed value again answers 409 with the pointer of the field, `handle_removed` for a handle and `value_removed` for the others, also after the owner replaced the value or deleted the profile. A member the `PUT` leaves out keeps its value, removed or not, so a removed bio does not stop its owner from saving a name.
 
+While [an authority forbids to tell of it](../moderation/README.md#orders-of-authorities) (`ContentCases::told`), the owner reads no value that was removed, neither at `GET /profiles/me` nor in `removed_fields` or the export, and a profile without its handle is not found. A save of the same value gets the ordinary answer, and the value stays withheld from everybody else.
+
 When a moderator reverses the removal, each value shows again if the profile still has it and no other case removed it too. A removed handle the profile no longer has becomes a hold of its owner for 30 days.
 
 The account of a signed route is the one that signed it. No body or path names it, and a body with members other than `handle`, `display_name`, `bio`, `links`, `title` and `legal_notice` is refused.

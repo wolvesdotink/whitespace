@@ -174,6 +174,7 @@ pub async fn export(
         tx.commit().await.map_err(database)?;
         let state = AppState::new(pool.clone())
             .with_block_check(ws_social::SocialBlockCheck::new())
+            .with_content_cases(ws_moderation::Cases)
             .with_account_exports(sections);
         let mut chunks = identity::export_unsealed(state, audience, subject.account)
             .await

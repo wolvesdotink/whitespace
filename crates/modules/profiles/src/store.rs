@@ -95,7 +95,10 @@
 //! [`read_clock`].
 
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
-use ws_core::{AccountStanding, AppState, ProfileField, ProfileWords, Reader, Standing, publish};
+use ws_core::{
+    AccountStanding, AppState, ContentCases, ProfileField, ProfileWords, Reader, Standing, publish,
+    told_among,
+};
 use ws_protocol::AccountId;
 
 use crate::env::Env;
@@ -189,7 +192,7 @@ pub(crate) struct OwnProfile {
     pub(crate) next_handle_change_at: Option<u64>,
     /// The handles held for the account, by the end of their hold.
     pub(crate) held: Vec<Held>,
-    /// What a decision withholds, see [`removed_fields`].
+    /// What a decision withholds and the account may know of, see [`Removed`].
     pub(crate) removed: Vec<(ProfileField, Vec<u8>)>,
 }
 
@@ -207,6 +210,19 @@ pub(crate) struct NewProfile {
 }
 
 impl NewProfile {
+    /// Whether this names what the profile says in `field`.
+    fn sets(&self, field: ProfileField) -> bool {
+        match field {
+            ProfileField::Handle => self.handle.is_some(),
+            ProfileField::DisplayName => self.display_name.is_some(),
+            ProfileField::Bio => self.bio.is_some(),
+            ProfileField::Links => self.links.is_some(),
+            ProfileField::Title => self.title.is_some(),
+            ProfileField::LegalNotice => self.legal_notice.is_some(),
+            ProfileField::Goal | ProfileField::Picture => false,
+        }
+    }
+
     /// What the profile says once this is saved over `current`, or `None`
     /// when a first profile lacks its handle or display name.
     fn over(&self, current: Option<&Profile>) -> Option<ProfileWords> {
@@ -519,15 +535,14 @@ async fn load_profile(
 }
 
 /// Those fields of `words` that a decision removed from `account`, in
-/// order, each with the case. When the decisions of several cases removed
-/// one value, the case with the smallest id stands for them.
-async fn removed_fields(
+/// order, each with every case that did, by its id.
+async fn removals(
     conn: &mut PgConnection,
     account: &AccountId,
     words: &ProfileWords,
 ) -> Result<Vec<(ProfileField, Vec<u8>)>, Failure> {
     let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
-        "SELECT DISTINCT ON (field) field, removed_by FROM profiles.removed_values
+        "SELECT field, removed_by FROM profiles.removed_values
          WHERE account = $1
            AND value = CASE field WHEN 'handle' THEN $2 WHEN 'display_name' THEN $3
                                   WHEN 'bio' THEN $4 WHEN 'goal' THEN $5
@@ -550,6 +565,57 @@ async fn removed_fields(
         .collect::<Option<Vec<_>>>()
         .ok_or(Failure::Internal("a removed value of an unknown field"))?;
     removed.sort_unstable();
+    Ok(removed)
+}
+
+/// The [`removals`] of `words` as others meet them, each field once.
+async fn removed_fields(
+    conn: &mut PgConnection,
+    account: &AccountId,
+    words: &ProfileWords,
+) -> Result<Vec<(ProfileField, Vec<u8>)>, Failure> {
+    let mut removed = removals(conn, account, words).await?;
+    removed.dedup_by_key(|(field, _)| *field);
+    Ok(removed)
+}
+
+/// What decisions removed from a profile, as its account may know of it.
+#[derive(Debug, Clone, Default)]
+struct Removed {
+    /// The fields whose removal it may know of, each once, with the case. When
+    /// several cases removed one value, that with the smallest id stands for them.
+    told: Vec<(ProfileField, Vec<u8>)>,
+    /// Those whose removal it may not know of yet
+    /// ([`ContentCases::told`]). To the account they are as to everybody.
+    silent: Vec<ProfileField>,
+}
+
+/// What decisions removed of `words` from `account`. Without `cases` the account
+/// may know of each.
+async fn removed_from(
+    conn: &mut PgConnection,
+    cases: Option<&dyn ContentCases>,
+    account: &AccountId,
+    words: &ProfileWords,
+) -> Result<Removed, Failure> {
+    let mut removed = Removed::default();
+    for (field, case) in removals(conn, account, words).await? {
+        let case_id = <[u8; 16]>::try_from(&case[..])
+            .map_err(|_| Failure::Internal("a case id is not 16 bytes"))?;
+        let told = match cases {
+            Some(cases) => cases.told(conn, case_id).await.map_err(lookup_failure)?,
+            None => true,
+        };
+        if told {
+            removed.told.push((field, case));
+        } else {
+            removed.silent.push(field);
+        }
+    }
+    removed.told.dedup_by_key(|(field, _)| *field);
+    removed.silent.dedup();
+    let Removed { told, silent } = &mut removed;
+    silent.retain(|field| !told.iter().any(|(named, _)| named == field));
     Ok(removed)
 }
 
@@ -674,10 +740,13 @@ pub async fn holder(
     }))
 }
 
-/// The profile of `account` with what only the account sees, or `None`.
+/// The profile of `account` with what only the account sees, or `None`. What a
+/// decision removed that it may not know of yet is as everybody reads it: a
+/// profile without its handle is not found, and any other field is empty.
 pub(crate) async fn own(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    cases: Option<&dyn ContentCases>,
     account: &AccountId,
     env: &Env,
 ) -> Result<Option<OwnProfile>, Failure> {
@@ -686,19 +755,43 @@ pub(crate) async fn own(
         return Ok(None);
     }
     let now = read_clock(&mut tx, env).await?;
-    let own = load_own(&mut tx, account, now).await?;
+    let own = load_own(&mut tx, cases, account, now).await?;
     tx.commit().await?;
-    Ok(own)
+    Ok(own
+        .filter(|(_, silent)| !silent.contains(&ProfileField::Handle))
+        .map(|(mut own, silent)| {
+            own.profile.leave_out(&silent);
+            own
+        }))
+}
+
+impl Profile {
+    /// Takes `fields` out as everybody reads the profile, all but the handle.
+    fn leave_out(&mut self, fields: &[ProfileField]) {
+        for field in fields {
+            match field {
+                ProfileField::DisplayName => self.display_name.clone_from(&self.handle),
+                ProfileField::Bio => self.bio = None,
+                ProfileField::Links => self.links = None,
+                ProfileField::Title => self.title = None,
+                ProfileField::LegalNotice => self.legal_notice = None,
+                // The last two are not among what this module answers of a profile.
+                ProfileField::Handle | ProfileField::Goal | ProfileField::Picture => {}
+            }
+        }
+    }
 }
 
 /// [`own`] inside a transaction that already runs, with the clock reading
-/// `now`. A write passes the reading it decided with, so its answer shows
+/// `now`, as the account wrote it, and the fields whose removal it may not know
+/// of yet. A write passes the reading it decided with, so its answer shows
 /// the state its decision saw, never one from a later reading.
 async fn load_own(
     conn: &mut PgConnection,
+    cases: Option<&dyn ContentCases>,
     account: &AccountId,
     now: u64,
-) -> Result<Option<OwnProfile>, Failure> {
+) -> Result<Option<(OwnProfile, Vec<ProfileField>)>, Failure> {
     let Some(profile) = load_profile(conn, account).await? else {
         return Ok(None);
     };
@@ -707,12 +800,12 @@ async fn load_own(
             .bind(&account.as_bytes()[..])
             .fetch_one(&mut *conn)
             .await?;
-    let removed = removed_fields(conn, account, &profile.words()).await?;
+    let removed = removed_from(conn, cases, account, &profile.words()).await?;
     let next_handle_change_at = changed_at
         .map(from_db)
         .transpose()?
         .map(|at| at.saturating_add(HANDLE_CHANGE_INTERVAL_SECS))
-        .filter(|&next| next > now && !withholds_handle(&removed));
+        .filter(|&next| next > now && !withholds_handle(&removed.told));
     let rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT handle, held_until FROM profiles.handles
          WHERE account = $1 AND held_until > $2
@@ -731,12 +824,13 @@ async fn load_own(
             })
         })
         .collect::<Result<_, Failure>>()?;
-    Ok(Some(OwnProfile {
+    let own = OwnProfile {
         profile,
         next_handle_change_at,
         held,
-        removed,
-    }))
+        removed: removed.told,
+    };
+    Ok(Some((own, removed.silent)))
 }
 
 /// Locks the account's row, inserting it first if it is missing. Returns
@@ -807,19 +901,19 @@ async fn lock_handle(conn: &mut PgConnection, handle: &str) -> Result<(), Failur
         .ok_or(Failure::Internal("the profile's handle has no row"))
 }
 
-/// Whether a decision removed `handle` from the account `owner`.
-async fn is_removed_handle(
+/// The cases that removed `handle` from the account `owner`.
+async fn removals_of_handle(
     conn: &mut PgConnection,
     owner: &[u8],
     handle: &str,
-) -> Result<bool, Failure> {
+) -> Result<Vec<Vec<u8>>, Failure> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM profiles.removed_values
-                        WHERE account = $1 AND field = 'handle' AND value = $2)",
+        "SELECT removed_by FROM profiles.removed_values
+         WHERE account = $1 AND field = 'handle' AND value = $2",
     )
     .bind(owner)
     .bind(handle)
-    .fetch_one(&mut *conn)
+    .fetch_all(&mut *conn)
     .await?)
 }
 
@@ -1016,7 +1110,9 @@ fn removed_refusal(field: ProfileField) -> Failure {
 /// A value that a decision removed is refused to its owner, also while the
 /// profile still has it. A field that `new` leaves out is never refused, so
 /// a removed value does not stop the owner from saving another field. The
-/// owner replaces a removed handle however recent the last change is.
+/// owner replaces a removed handle however recent the last change is. Of a
+/// removal that the owner may not know of yet nothing here tells: the same call
+/// gets the answer it got before, and what they save stays withheld.
 ///
 /// Publishes `profiles.profile_created` or `profiles.profile_updated` in
 /// the same transaction. A refusal rolls everything back, so it leaves
@@ -1024,6 +1120,7 @@ fn removed_refusal(field: ProfileField) -> Failure {
 pub(crate) async fn put(
     pool: &PgPool,
     standing: &dyn AccountStanding,
+    cases: Option<&dyn ContentCases>,
     account: &AccountId,
     new: &NewProfile,
     env: &Env,
@@ -1041,8 +1138,8 @@ pub(crate) async fn put(
             "A first profile needs a handle and a display name.",
         )
     })?;
-    let removed = removed_fields(&mut tx, account, &words).await?;
-    if let Some((field, _)) = removed.iter().find(|(field, _)| new.names(*field)) {
+    let removed = removed_from(&mut tx, cases, account, &words).await?;
+    if let Some((field, _)) = removed.told.iter().find(|(field, _)| new.names(*field)) {
         return Err(removed_refusal(*field));
     }
     let target = words.handle.as_str();
@@ -1066,7 +1163,16 @@ pub(crate) async fn put(
     rows.sort_unstable();
     let mut claim = None;
     let withheld = match current_handle {
-        Some(handle) => is_removed_handle(&mut tx, &account.as_bytes()[..], handle).await?,
+        Some(handle) => {
+            let by = removals_of_handle(&mut tx, &account.as_bytes()[..], handle).await?;
+            match cases {
+                Some(_) => {
+                    let told = told_among(cases, &mut tx, by).await;
+                    !told.map_err(lookup_failure)?.is_empty()
+                }
+                None => !by.is_empty(),
+            }
+        }
         None => false,
     };
     for &handle in &rows {
@@ -1101,7 +1207,7 @@ pub(crate) async fn put(
             }
         } else {
             let removed = match owner {
-                Some(owner) => is_removed_handle(&mut tx, owner, target).await?,
+                Some(owner) => !removals_of_handle(&mut tx, owner, target).await?.is_empty(),
                 None => false,
             };
             match held_until {
@@ -1237,7 +1343,9 @@ pub(crate) async fn put(
                     &ProfileUpdated {
                         account: text::hex(account.as_bytes()),
                         // Named only if the public routes show it.
-                        handle: (!withholds_handle(&removed)).then(|| target.to_owned()),
+                        handle: (!withholds_handle(&removed.told)
+                            && !removed.silent.contains(&ProfileField::Handle))
+                        .then(|| target.to_owned()),
                         changed,
                     },
                 )
@@ -1247,9 +1355,12 @@ pub(crate) async fn put(
             }
         }
     };
-    let own = load_own(&mut tx, account, now)
+    let (mut own, mut silent) = load_own(&mut tx, cases, account, now)
         .await?
         .ok_or(Failure::Internal("a saved profile is missing"))?;
+    // The words they sent are theirs to read again, the others as a read shows them.
+    silent.retain(|field| !new.sets(*field));
+    own.profile.leave_out(&silent);
     if saved != Saved::Unchanged {
         hook!(env, ChangeRecorded);
     }
