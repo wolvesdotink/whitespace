@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deviceStore } from "../src/deviceStore.ts";
+import { PieceServer } from "../src/generated/native/index";
 import { CryptoError, loadCrypto } from "../src/index.ts";
 import { getRandomValues } from "../src/nativeModule.ts";
 import { hexOf, loadFixture } from "./helpers.ts";
@@ -233,4 +234,17 @@ test("random values fill the view they are given and nothing beside it", () => {
   // Two pieces and the rest of a third, each its own draw.
   const pieces = [4, 36, 68].map((at) => hexOf(all.subarray(at, at + 8)));
   expect(new Set([...pieces, "0".repeat(16)]).size).toBe(4);
+});
+
+test("the app hears what the player asks the piece server for, and brings it", async () => {
+  const server = PieceServer.open();
+  const piece = new Uint8Array([1, 2, 3]);
+  const id = hexOf((await loadCrypto()).contentId(piece));
+  const player = fetch(`${server.address()}${id}`);
+  while (server.wanted()?.[0] !== id) await new Promise((resolve) => setImmediate(resolve));
+  expect(() => server.put(id, new Uint8Array([1, 2]))).toThrow();
+  server.put(id, piece);
+  expect(new Uint8Array(await (await player).arrayBuffer())).toEqual(piece);
+  server.close();
+  expect(server.wanted()).toBeUndefined();
 });
