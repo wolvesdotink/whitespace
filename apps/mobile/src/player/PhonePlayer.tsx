@@ -1,0 +1,379 @@
+// The player of the phone builds: a video or a recording in the page, played
+// by the system, with our controls below it. The app gives the words, the
+// picture and what feeds it, as to the web's `Player` of packages/ui.
+
+import type { Size } from "@whitespace/crypto/phone-feed";
+import { SurfaceProvider, useTheme } from "@whitespace/ui";
+import type { PlayerProps } from "@whitespace/ui/player";
+import {
+  PlayerControls,
+  type PlayerFailure,
+  type PlayerNow,
+  timeOf,
+} from "@whitespace/ui/player-controls";
+import { createVideoPlayer, type VideoPlayer, type VideoSource, VideoView } from "expo-video";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { AppState, Modal, PixelRatio, Pressable, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Slider } from "./Slider";
+
+/** What a feed gives a recording to. */
+export type Seat = {
+  /**
+   * Plays `source` from where the last one was. `gaveUp` hears the position
+   * in seconds each time the system's player ends with an error, and whether
+   * the person jumped since the last time.
+   */
+  readonly start: (source: VideoSource, gaveUp: (at: number, jumped: boolean) => void) => void;
+  /** The pixels a video can use. */
+  readonly box: () => Size;
+};
+
+export type PhonePlayerProps = Omit<PlayerProps, "attach" | "drive" | "over" | "muted"> & {
+  /** As for the web's player, with the seat in place of the element. */
+  attach: (
+    seat: Seat,
+    from: () => number,
+    begins: (at: number) => void,
+    failed: (failure: PlayerFailure | null) => void,
+  ) => () => void;
+};
+
+/** The one of the app that plays. Another that starts pauses it. */
+let playing: { readonly pause: () => void } | null = null;
+
+/** How often the time moves on, in seconds. */
+const OFTEN = 0.25;
+
+/**
+ * A video or a recording. Until a person presses play, it is a picture, its
+ * words and its length. Another one that starts pauses it, and so does the
+ * app as it leaves the screen. Once it is no longer `near`, it neither plays
+ * nor loads, and goes on from there at the next press.
+ *
+ * On the whole screen it stays in this app, with the same controls: on
+ * Android the system's own full screen halts JavaScript, which brings the
+ * pieces.
+ */
+export function PhonePlayer({
+  video,
+  name,
+  title,
+  description = "",
+  ratio,
+  maxHeight,
+  seconds,
+  peaks = null,
+  words,
+  picture,
+  attach,
+  instead,
+  near,
+  removed = false,
+  moment,
+  testID,
+}: PhonePlayerProps) {
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const detach = useRef<(() => void) | null>(null);
+  /** What plays now. The state is for what shows it, and gives it back. */
+  const media = useRef<VideoPlayer | null>(null);
+  const [player, setPlayer] = useState<VideoPlayer | null>(null);
+  /** Whether it is meant to play, also while it waits for bytes. */
+  const plays = useRef(false);
+  const muted = useRef(false);
+  const ended = useRef(false);
+  /** Whether `media` knows its position. Before, `resume` holds it. */
+  const ready = useRef(false);
+  /** Where playing begins on the timeline of `media`. */
+  const begin = useRef(0);
+  const resume = useRef(0);
+  /** Whether the person jumped since the player last gave up. */
+  const jumped = useRef(false);
+  const width = useRef(0);
+  const [now, setNow] = useState<PlayerNow | null>(null);
+  /** Whether the video has a picture to show, in place of the poster. */
+  const [drawn, setDrawn] = useState(false);
+  const [full, setFull] = useState(false);
+  const [failure, setFailure] = useState<PlayerFailure | null>(removed ? "removed" : null);
+
+  const read = () => {
+    if (detach.current === null) return;
+    const one = ready.current ? media.current : null;
+    if (one !== null) resume.current = Math.max(0, one.currentTime - begin.current);
+    setNow({
+      paused: !plays.current,
+      waiting: plays.current && media.current?.playing !== true,
+      muted: muted.current,
+      at: resume.current,
+      length: one !== null && one.duration > 0 ? one.duration - begin.current : seconds,
+    });
+  };
+  const pause = () => {
+    plays.current = false;
+    media.current?.pause();
+    read();
+  };
+  const self = useRef({ pause });
+  /** Says that this one plays, and pauses the other one. */
+  const claim = () => {
+    if (playing !== self.current) playing?.pause();
+    playing = self.current;
+    plays.current = true;
+  };
+  /** Takes the recording away, which then neither plays nor loads, and keeps the place. */
+  const stop = () => {
+    if (detach.current === null) return;
+    read();
+    if (ended.current) resume.current = 0;
+    detach.current();
+    detach.current = null;
+    media.current = null;
+    plays.current = false;
+    ended.current = false;
+    ready.current = false;
+    setPlayer(null);
+    setNow(null);
+    setDrawn(false);
+    setFull(false);
+  };
+  const seat: Seat = {
+    start: (source, gaveUp) => {
+      const go = (one: VideoPlayer) => {
+        if (media.current !== one) return;
+        // The system goes there once it knows the recording.
+        one.currentTime = begin.current + resume.current;
+        if (plays.current) one.play();
+        read();
+      };
+      ready.current = false;
+      const before = media.current;
+      if (before !== null) {
+        before.replaceAsync(source).then(
+          () => go(before),
+          () => undefined,
+        );
+        return;
+      }
+      // With its source at once: an empty one clears itself a moment later.
+      const one = createVideoPlayer(source);
+      const mine = (heard: () => void) => () => {
+        if (media.current === one) heard();
+      };
+      one.muted = muted.current;
+      one.timeUpdateEventInterval = OFTEN;
+      // Another device cannot reach the address of this phone.
+      one.allowsExternalPlayback = false;
+      one.addListener(
+        "sourceLoad",
+        mine(() => {
+          ready.current = true;
+          read();
+        }),
+      );
+      one.addListener("timeUpdate", mine(read));
+      one.addListener(
+        "playingChange",
+        mine(() => {
+          if (one.playing) claim();
+          // Not while it waits for bytes: a call or a headset that was pulled out.
+          else if (one.status === "readyToPlay") plays.current = false;
+          read();
+        }),
+      );
+      one.addListener(
+        "statusChange",
+        mine(() => {
+          if (one.status === "error") {
+            ready.current = false;
+            gaveUp(resume.current, jumped.current);
+            jumped.current = false;
+          }
+          read();
+        }),
+      );
+      one.addListener(
+        "playToEnd",
+        mine(() => {
+          ended.current = true;
+          plays.current = false;
+          read();
+        }),
+      );
+      media.current = one;
+      setPlayer(one);
+      go(one);
+    },
+    box: () => {
+      const wide = Math.min(width.current, maxHeight * ratio);
+      // More than two pixels for each point, nobody sees.
+      const pixels = Math.min(PixelRatio.get(), 2);
+      return { width: wide * pixels, height: (wide / ratio) * pixels };
+    },
+  };
+  const seek = (to: number) => {
+    ended.current = false;
+    jumped.current = true;
+    resume.current = to;
+    if (media.current !== null) media.current.currentTime = begin.current + to;
+    read();
+  };
+  const play = () => {
+    claim();
+    detach.current ??= attach(
+      seat,
+      () => resume.current,
+      (at) => {
+        begin.current = at;
+      },
+      (reason) => {
+        stop();
+        setFailure(reason);
+      },
+    );
+    if (ended.current) seek(0);
+    media.current?.play();
+    read();
+  };
+  const toggle = () => (plays.current ? pause() : play());
+  const left = useEffectEvent(stop);
+  // Runs as the post stops being near, and as it goes from the page.
+  useEffect(() => (near ? () => left() : undefined), [near]);
+  const halt = useEffectEvent(pause);
+  // `expo-video` halts only what a view shows, so a sound would play on, with nothing to stop it.
+  useEffect(() => {
+    const heard = AppState.addEventListener("change", (state) => {
+      if (state === "background") halt();
+    });
+    return () => heard.remove();
+  }, []);
+  // After the view that showed it is gone.
+  useEffect(() => () => player?.release(), [player]);
+
+  const shown = instead === undefined ? failure : "instead";
+  const screen = (
+    <SurfaceProvider surface={full ? "frame" : "panel"}>
+      <View
+        onLayout={({ nativeEvent }) => {
+          if (!full) width.current = nativeEvent.layout.width;
+        }}
+        style={[
+          // Without a picture, sound shows its title and no empty box.
+          (failure === "removed" || (!video && picture === null)) && { display: "none" },
+          full && { flex: 1, justifyContent: "center" },
+        ]}
+      >
+        {video && player !== null && (
+          <Pressable
+            // The button below does the same.
+            accessible={false}
+            focusable={false}
+            onPress={toggle}
+            style={
+              drawn
+                ? {
+                    alignSelf: "center",
+                    width: "100%",
+                    overflow: "hidden",
+                    backgroundColor: theme.colors.frame,
+                    ...(full
+                      ? { flex: 1 }
+                      : {
+                          aspectRatio: ratio,
+                          maxWidth: maxHeight * ratio,
+                          borderRadius: theme.radius.card,
+                        }),
+                  }
+                : StyleSheet.absoluteFill
+            }
+          >
+            <VideoView
+              player={player}
+              nativeControls={false}
+              contentFit="contain"
+              // The other kind ignores corners and lies above what scrolls.
+              surfaceType="textureView"
+              onFirstFrameRender={() => setDrawn(true)}
+              // The poster has the name until then.
+              accessible={drawn}
+              accessibilityLabel={name}
+              accessibilityRole="image"
+              style={{ flex: 1 }}
+            />
+          </Pressable>
+        )}
+        {!drawn && picture?.(shown === null && now === null ? play : undefined)}
+      </View>
+      <PlayerControls
+        {...{ words, video, full, now, seconds, description, failure, peaks }}
+        {...(title !== undefined && { title })}
+        {...(instead !== undefined && {
+          instead: instead(() => {
+            setFailure(null);
+            play();
+          }),
+        })}
+        onToggle={toggle}
+        onRetry={() => {
+          setFailure(null);
+          play();
+        }}
+        onMute={() => {
+          muted.current = !muted.current;
+          if (media.current !== null) media.current.muted = muted.current;
+          read();
+        }}
+        onFull={() => setFull(!full)}
+        slider={
+          now !== null && (
+            <Slider
+              label={words.position}
+              text={timeOf(words, now)}
+              at={now.at}
+              length={now.length}
+              bare={peaks !== null}
+              onSeek={seek}
+            />
+          )
+        }
+        {...(moment !== undefined && {
+          moment: {
+            label: moment.label,
+            onPress: (at) => {
+              moment.onPress(at);
+              // The picture shows again.
+              stop();
+            },
+          },
+        })}
+      />
+    </SurfaceProvider>
+  );
+  return (
+    <View testID={testID} style={{ gap: theme.space.sm }}>
+      {full ? (
+        <Modal
+          aria-label={name}
+          onRequestClose={() => setFull(false)}
+          statusBarTranslucent
+          navigationBarTranslucent
+        >
+          <View
+            style={{
+              flex: 1,
+              gap: theme.space.sm,
+              backgroundColor: theme.colors.frame,
+              paddingTop: insets.top + theme.layout.gutter,
+              paddingBottom: insets.bottom + theme.layout.gutter,
+              paddingHorizontal: theme.layout.gutter,
+            }}
+          >
+            {screen}
+          </View>
+        </Modal>
+      ) : (
+        screen
+      )}
+    </View>
+  );
+}

@@ -58,7 +58,7 @@ The tests run in Chromium, on emulators and on simulators. Nobody has tried thes
 33. **Screen readers:** VoiceOver and TalkBack through sign-up, feed, post, comment and report.
 34. **Words:** somebody whose first language is German reads the app, the admin app and the texts for the stores.
 35. **Leaving:** export the data, then delete the account on the device that made it.
-36. **Before each closed part opens:** walk through it on the same devices. For videos and sound also with [recordings of real phones](../crates/ws-video/README.md#not-here-yet), for storage nodes with a computer behind a home line.
+36. **Before each closed part opens:** walk through it on the same devices. For videos and sound also with [recordings of real phones](../crates/ws-video/README.md#not-here-yet): look at the colours on a real iPhone, since the simulator shows false ones, and play while a call comes, while a headset is pulled out, after a minute in another app, and on a slow line. For storage nodes with a computer behind a home line.
 
 ## 7. Open, in this order
 

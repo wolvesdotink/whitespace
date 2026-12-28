@@ -42,8 +42,15 @@ export type RecordingRead =
 /** What to play, asked for once it is to play, or the address of a file of this device. */
 export type OpenRecording = ((signal: AbortSignal) => Promise<RecordingRead>) | string;
 
+type FailedDownload = Extract<DownloadResult, { ok: false }>;
+
+/** Whether providers answered, and none with the bytes. Another version may still play. */
+export const isMissing = ({ attempts }: FailedDownload) =>
+  attempts.length > 0 &&
+  attempts.every((attempt) => refusal(attempt) || /_mismatch$/.test(attempt.outcome));
+
 /** What a failed download of a playlist or a segment says to a person. */
-function downloadFailure(result: Extract<DownloadResult, { ok: false }>): RecordingFailure {
+export function downloadFailure(result: FailedDownload): RecordingFailure {
   if (result.reason === "unsupported_platform") return "platform";
   const outcomes = result.attempts.map(({ outcome, status }) =>
     status === 404 ? "missing" : outcome,
@@ -121,7 +128,7 @@ function next(target: EventTarget, events: readonly string[], signal: AbortSigna
 
 class Failed extends Error {
   readonly failure: RecordingFailure;
-  /** Whether providers answered, and none with the bytes. Another version may still play. */
+  /** As `isMissing` says. */
   readonly missing: boolean;
   constructor(failure: RecordingFailure, missing = false) {
     super(failure);
@@ -271,10 +278,7 @@ function attachSource(
     const load = async (object: DerivedObject, signal: AbortSignal) => {
       const result = await read.load(object, signal);
       if (result.ok || signal.aborted) return result.ok ? result.bytes : null;
-      const missing = result.attempts.every(
-        (attempt) => refusal(attempt) || /_mismatch$/.test(attempt.outcome),
-      );
-      throw new Failed(downloadFailure(result), result.attempts.length > 0 && missing);
+      throw new Failed(downloadFailure(result), isMissing(result));
     };
     /** Hands `loaded` over once there is room. Answers `false` if `signal` aborted before. */
     const append = async (loaded: Uint8Array, signal: AbortSignal) => {

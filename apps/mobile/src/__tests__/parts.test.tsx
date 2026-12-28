@@ -21,9 +21,10 @@ import { memoryApi, OWN, photo, profileOf, refused, videoOf } from "../testing/m
 import { renderScreens } from "../testing/screens";
 
 jest.mock("../members/offered", () => ({ PLACES_OFFERED: true, VOICES_OFFERED: true }));
-jest.mock("../player/RecordingPlayer", () => ({ PLAYS: true, RecordingPlayer: () => null }));
-/** The player of the web; a phone build has none, and says so in `PLAYS`. */
-const player = jest.requireMock<{ PLAYS: boolean }>("../player/RecordingPlayer");
+jest.mock("../player/RecordingPlayer", () => ({ RecordingPlayer: () => null }));
+jest.mock("../player/media", () => ({ PLAYS: true, PLAYS_STORIES: true }));
+/** What a build plays: a phone build may have no player, and says so in `PLAYS`. */
+const player = jest.requireMock<{ PLAYS: boolean }>("../player/media");
 
 const en = MESSAGES.en;
 const MIRA = "b".repeat(32);
@@ -558,12 +559,13 @@ it("offers no approval of what it cannot show, and no more rounds than agreed", 
   for (const name of ["approve", "askChanges"] as const)
     expect(screen.queryByRole("button", { name: en[`collaborations.draft.${name}`] })).toBeNull();
   await unmount();
-  // A phone build has no player.
+  // A phone build plays none before `EXPO_PUBLIC_RECORDINGS` is on.
   player.PLAYS = false;
   await openDraft(
     hub([[hers, [waiting]]], { drafts: [{ ...shows, parts: [{ kind: "recording", recording }] }] }),
   );
-  expect(await screen.findByText(en["collaborations.draft.notWhole"])).toBeOnTheScreen();
+  expect(await screen.findByText(en["collaborations.draft.notPlayedYet"])).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: en["collaborations.draft.approve"] })).toBeNull();
   player.PLAYS = true;
 });
 

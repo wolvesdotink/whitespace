@@ -24,6 +24,8 @@ export interface Playback {
   readonly codecs: string;
   /** Where playing begins on the timeline: what lies before is not part of the recording. */
   readonly start: number;
+  /** The playlist it was read from, for a player that reads one itself. */
+  readonly playlist: DerivedObject;
   /** The initialisation segment, which goes before every other one. */
   readonly init: DerivedObject;
   readonly segments: readonly [PlaybackSegment, ...PlaybackSegment[]];
@@ -64,9 +66,7 @@ function linesOf(bytes: Uint8Array): string[] {
 }
 
 /** What a multivariant playlist says of a version. */
-interface Variant extends Pick<Playback, "codecs" | "bandwidth" | "width" | "height"> {
-  readonly playlist: DerivedObject;
-}
+type Variant = Pick<Playback, "codecs" | "bandwidth" | "width" | "height" | "playlist">;
 
 /** The versions a multivariant playlist names, in its order. */
 function variantsOf(
@@ -92,7 +92,7 @@ function variantsOf(
 
 function playbackOf(
   lines: readonly string[],
-  { playlist: _, ...stated }: Variant,
+  variant: Variant,
   segment: (uri: string) => DerivedObject,
 ): Playback {
   let start = 0;
@@ -114,7 +114,7 @@ function playbackOf(
   const [first, ...rest] = segments;
   const whole = lines.at(-1) === "#EXT-X-ENDLIST" && start < end;
   if (init === undefined || first === undefined || !whole) throw new Rejected();
-  return Object.freeze({ ...stated, start, init, segments: [first, ...rest] as const });
+  return Object.freeze({ ...variant, start, init, segments: [first, ...rest] as const });
 }
 
 /** What `read` makes of a playlist, or `null` if that breaks a rule. */
