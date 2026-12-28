@@ -182,7 +182,7 @@ That is what the hub shows. Whoever may open the platform's account at the provi
 | A refund or a dispute of any month, unless the dispute was won | `money_back` | What the refund or the dispute did |
 | The provider gave up on a charge that failed | `charge_failed` | It stays given |
 | The giver did not agree to the terms the hub serves | `terms_changed` | It stays given |
-| The hub did not ask for the month in time, the provider ended it, or the giver's account is closed or deleted | `not_renewed` | It stays given |
+| The hub did not ask for the month in time, the provider ended it, or the giver's account is closed or deleted, which ends it at once | `not_renewed` | It stays given |
 
 A block made in the last five minutes before a charge comes too late for that month, and so does anything else that ends a support. The month then follows the rules of a single payment: if nobody can be given it, it goes back. While a failed month is tried again, the provider picks the time and the worker looks once an hour, so a block, changed terms or another commission can come up to an hour late, and changed terms are told and end the support in the same step.
 
@@ -562,7 +562,8 @@ While a moderator's decision closes an account, nobody can support it: a request
 
 A reversal needs no step here: the next request finds the account open. A session that ended stays ended, and the giver starts a new payment.
 
-- **Only what the account would receive ends.** A session its owner opened to support someone else runs out by itself, 35 minutes after it began. Rejected: ending it too, which takes from another person.
+- **What the account gives each month ends** with the same event, also a first session that is still open, because nobody can stop a support from a closed account. The giver is told, a charge that comes later goes back, and a reversal does not begin it again. Rejected: waiting for the last days before the charge, within which the closing can come too late. Rejected: letting a closed account stop it, a right of its own for what the closing can do.
+- **Of single payments only what the account would receive ends.** A session its owner opened to support someone else once runs out by itself, 35 minutes after it began. Rejected: ending it too, which takes from another person.
 - **A charge that lands late stays.** Rejected: giving it back, as after a deletion, which a reversal could not undo.
 
 ## Decisions

@@ -28,10 +28,11 @@ type Props = {
 };
 
 /** Why nobody writes a draft of the part at `at` now, in the words of the hub, or `null`. */
-function refusalOf({ shown, parts }: PartsShown, at: number): Problem | null {
+function refusalOf({ shown, parts, isUnproven }: PartsShown, at: number): Problem | null {
   const part = parts[at];
   if (shown.removed) return { kind: "collaboration", code: "request_removed" };
   if (part === undefined || !part.isOwn) return { kind: "collaboration", code: "part_not_found" };
+  if (isUnproven) return { kind: "collaboration", code: "terms_unproven" };
   if (part.money === "not_paid") return { kind: "collaboration", code: "part_not_paid" };
   if (part.money === "disputed") return { kind: "collaboration", code: "part_disputed" };
   if (part.money === "objected") return { kind: "collaboration", code: "part_objected" };

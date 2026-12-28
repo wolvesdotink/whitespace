@@ -71,12 +71,18 @@ function hub(
     isOpen = true,
     lastStart = null,
     partners = {},
+    hasPage = true,
+    signed = ["verified", "verified"],
   }: {
     /** The role of the reader in the organisation that pays, or `null` for who publishes. */
     role?: Role | null;
     isOpen?: boolean;
     lastStart?: number | null;
     partners?: Record<string, readonly string[]>;
+    /** Whether the organisation that pays is still there. */
+    hasPage?: boolean;
+    /** How the signatures of the side that pays and of the other stand. */
+    signed?: readonly ["verified" | "gone", "verified" | "gone"];
   } = {},
 ) {
   const second = role === null ? OWN : MIRA;
@@ -95,11 +101,12 @@ function hub(
         ...{ number, writtenBy: "first", writtenAt: START, note: "" },
         terms: termsOf(number, fee),
         bytes: new Uint8Array(),
-        signatures: { first: "verified", second: "verified" },
+        signatures: { first: signed[0], second: signed[1] },
         signers: { first: OWN, second },
       },
     ],
-    ...{ holds: number, project: null, removed: false },
+    ...{ holds: signed[role === null ? 1 : 0] === "verified" ? number : null },
+    ...{ project: null, removed: false },
     organisations: { first: true, second: false },
   });
   const stand = (holds: number, more: Partial<Partnership>): Partnership => ({
@@ -114,16 +121,16 @@ function hub(
       [OWN, profileOf(OWN, "quill", "Quill")],
       [MIRA, profileOf(MIRA, "mira", "Mira")],
     ]),
-    organisations: new Map([
-      [
-        NORTH,
+    organisations: new Map(
+      (hasPage ? [NORTH] : []).map((id) => [
+        id,
         {
           ...{ name: "Studio North", description: "", invitations: [], verifiedAt: 1 },
           ...{ legalNotice: NOTICE, website: "https://north.example" },
           members: [{ account: role === null ? MIRA : OWN, role: role ?? "owner" }],
         },
-      ],
-    ]),
+      ]),
+    ),
     ...{ terms, parts, partnerships },
     collaborations: { received: [], sent: [], partners },
   });
@@ -347,6 +354,30 @@ it("lets an admin of the payer confirm a month that is over, after a question", 
   expect(await screen.findByText(/The money for this month goes to .*Mira/)).toBeOnTheScreen();
   expect(memory.requests).toContain(`POST ${PATH}/confirm ${KEY} for ${NORTH}`);
   expect(screen.queryByRole("button", { name: CONFIRM })).toBeNull();
+});
+
+it("offers no payment to a deleted account, also if the hub still shows its profile", async () => {
+  await open(hub({ payable: true }, { signed: ["verified", "gone"] }));
+  const state = await screen.findByTestId("partnership-state");
+  expect(state).toHaveTextContent(en["collaborations.partnership.nobodyThere"], { exact: false });
+  expect(screen.queryByRole("button", { name: PAY })).toBeNull();
+});
+
+it("tells who publishes that nobody is there to pay, not that Whitespace takes no paid work", async () => {
+  await open(hub({}, { role: null, hasPage: false }));
+  const state = await screen.findByTestId("partnership-state");
+  expect(state).toHaveTextContent(en["collaborations.partnership.nobodyThere"], { exact: false });
+  expect(state).not.toHaveTextContent(en["collaborations.error.paidWorkClosed"], { exact: false });
+});
+
+it("lets nobody pay or confirm for an organisation whose signature only the hub knows, but object", async () => {
+  onDay(33);
+  await open(hub({ payable: true, months: [over()] }, { signed: ["gone", "verified"] }));
+  const again = await screen.findByText(/Until both sides sign the same terms again/);
+  expect(again).toHaveTextContent(/nobody can pay, confirm a month .*end the partnership\.$/);
+  expect(screen.getByRole("checkbox", { name: /^Show this partnership/ })).toBeDisabled();
+  for (const name of [PAY, CONFIRM]) expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(screen.getByTestId("part-objection")).toHaveTextContent(/you can object until/);
 });
 
 it("does not wait for posts to a month whose money went back before its last day", async () => {

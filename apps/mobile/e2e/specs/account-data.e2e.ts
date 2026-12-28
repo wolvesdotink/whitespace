@@ -180,6 +180,7 @@ test("the deletion asks for the handle, then signs out every tab and keeps the r
   await expect(deletion.locator("h1")).toHaveText([text("deleteAccount.title")]);
   await expect(deletion.locator("h2")).toHaveText([
     text("deleteAccount.goesTitle"),
+    text("deleteAccount.moneyTitle"),
     text("deleteAccount.staysTitle"),
   ]);
   // Each list is a list for a screen reader, one fact per item, in order,
@@ -190,7 +191,14 @@ test("the deletion asks for the handle, then signs out every tab and keeps the r
     text("deleteAccount.goesData"),
     text("deleteAccount.goesMedia"),
   ]);
+  await expect(page.getByTestId("delete-money").getByRole("listitem")).toContainText([
+    text("deleteAccount.moneyBack"),
+    text("deleteAccount.moneyOut"),
+    text("deleteAccount.moneyMonthly"),
+  ]);
   await expect(page.getByTestId("delete-stays").getByRole("listitem")).toContainText([
+    text("deleteAccount.staysTerms"),
+    text("deleteAccount.staysMessages"),
     text("deleteAccount.staysAccount"),
     text("deleteAccount.staysKeys"),
     text("deleteAccount.staysHandle"),

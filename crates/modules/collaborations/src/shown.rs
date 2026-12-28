@@ -1,7 +1,7 @@
 //! Whether everybody can still read what a paid draft became, while its money can
 //! go either way.
 
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{AppState, CollaborationChange, PageStanding, PartStage, begin_write, hex};
 use ws_protocol::ContentId;
 use ws_protocol::terms::PartKind;
@@ -118,8 +118,7 @@ async fn look_at(state: &AppState, draft: &[u8]) -> Result<(), Failure> {
         }
     }
     let now = stamp(now)?;
-    let has_ended = is_story && now.saturating_sub(live_at) >= DAY.cast_signed();
-    if is_public != gone.is_none() && !has_ended {
+    if is_public != gone.is_none() && !has_ended(kind, live_at, now) {
         // The time of the publication says that nobody could read it from the start.
         let gone_at = now.max(live_at.saturating_add(1));
         sqlx::query("UPDATE collaborations.drafts SET gone_at = $2 WHERE content_id = $1")
@@ -133,6 +132,41 @@ async fn look_at(state: &AppState, draft: &[u8]) -> Result<(), Failure> {
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// A draft of a deleted account: its request, the part and its kind, and when it
+/// went live if [`look_at`] would still look at it and did not find it gone.
+pub(crate) type Erased = ([u8; 16], [u8; 32], i16, i16, Option<i64>);
+
+/// Tells the sides that paid for `drafts` that what was public is gone. With the
+/// drafts goes what [`look_at`] would have told them by, but not their time to
+/// object.
+pub(crate) async fn tell_of_erased(
+    state: &AppState,
+    tx: &mut Transaction<'_, Postgres>,
+    drafts: Vec<Erased>,
+) -> Result<(), Failure> {
+    for (request, words, nth, kind, live_at) in drafts {
+        let Some(live_at) = live_at else { continue };
+        let key = PartKey { words, nth }.of_money();
+        let paid = prices::paid(state, tx, &request).await?.remove(&key);
+        let paid = paid.filter(|paid| paid.stage == PartStage::Live);
+        let Some(payer) = paid.and_then(|paid| paid.payer) else {
+            continue;
+        };
+        let directory = state
+            .key_directory()
+            .ok_or(Failure::Internal("the app has no key directory"))?;
+        if !has_ended(kind, live_at, stamp(directory.peek_hub_clock(tx).await?)?) {
+            tell(tx, &request, &payer, CollaborationChange::PartGone).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether what went live at `live_at` is a story whose day is over at `now`.
+fn has_ended(kind: i16, live_at: i64, now: i64) -> bool {
+    kind == i16::from(PartKind::Story.code()) && now.saturating_sub(live_at) >= DAY.cast_signed()
 }
 
 /// Whether everybody can read the post or the story `id`: it is there, a moderator

@@ -210,14 +210,76 @@ test("a signature counts whose root key was replaced after the browser kept its 
 
 const STANDINGS = `/directory/accounts/${FIRST}/key-standings`;
 
-test("the signature of a deleted account is neither true nor false", async () => {
-  const deleted = { [STANDINGS]: () => problem(404, "unknown_account") };
-  const { versions, holds } = await shown([version({ signatures: both })], deleted, {
-    forItself: true,
-  });
-  expect(versions[0]?.signatures).toEqual({ first: "gone", second: "verified" });
-  expect(holds).toBeNull();
-});
+const [ours, theirs] = both;
+const byMember = (side: "first" | "second") => signature(side, MEMBER, STAND_IN);
+const forSecond = { organisations: ["second"] };
+const acting = { organisation: FIRST };
+
+// The first side reads. The hub answers that each account in `deleted` is.
+test.each([
+  ["the other side is deleted", both, [SECOND], {}, "verified", "gone", 2],
+  [
+    "so is who signed for that organisation",
+    [ours, byMember("second")],
+    [MEMBER],
+    forSecond,
+    "verified",
+    "gone",
+    2,
+  ],
+  ["the reader never signed", [theirs], [SECOND], {}, "missing", "gone", null],
+  ["the hub calls the reader deleted", both, [FIRST], {}, "failed", "verified", null],
+  [
+    "it makes up who signed for the reader",
+    [byMember("first"), theirs],
+    [MEMBER],
+    {},
+    "failed",
+    "verified",
+    null,
+  ],
+  [
+    "it makes up who signed for the other person",
+    [ours, byMember("second")],
+    [MEMBER],
+    {},
+    "verified",
+    "failed",
+    null,
+  ],
+  [
+    "it lets an organisation sign for itself",
+    both,
+    [SECOND],
+    forSecond,
+    "verified",
+    "failed",
+    null,
+  ],
+  [
+    "who signed for the reader's organisation is deleted",
+    [byMember("first"), theirs],
+    [MEMBER],
+    acting,
+    "gone",
+    "verified",
+    null,
+  ],
+] as const)(
+  "the word of the hub that an account is deleted makes terms hold only beside the reader's own signature: %s",
+  async (_, signatures, deleted, sides, first, second, expected) => {
+    const gone = Object.fromEntries(
+      deleted.map((account) => [
+        `/directory/accounts/${account}/key-standings`,
+        () => problem(404, "unknown_account"),
+      ]),
+    );
+    const given = [[version({ signatures })], gone, { forItself: true }, false, sides] as const;
+    const { versions, holds } = await shown(...given);
+    expect(versions[0]?.signatures).toEqual({ first, second });
+    expect(holds).toBe(expected);
+  },
+);
 
 test.each([
   ["the keys of who signed", STANDINGS],

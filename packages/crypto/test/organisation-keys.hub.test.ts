@@ -1,5 +1,5 @@
-// How the keys of an organisation come about and go from device to device,
-// against the real hub.
+// How the keys of an organisation come about and go from device to device, and
+// what holds that was signed for it, against the real hub.
 
 import { randomBytes } from "node:crypto";
 import type { FetchFunction } from "@whitespace/api-client";
@@ -11,7 +11,10 @@ import {
   OrganisationKeys,
   preparePost,
   publishPost,
+  type RootKey,
+  readTermsOf,
   type SecretStore,
+  signTermsOf,
   systemClock,
   type ViewerInUse,
   type WhitespaceCrypto,
@@ -40,10 +43,11 @@ interface Person {
   /** The keys as a start of the app finds them, on the first device or the second. */
   readonly keys: (fetch?: FetchFunction, device?: Account, store?: SecretStore) => OrganisationKeys;
   readonly second: Account;
+  readonly root: RootKey;
 }
 
 async function person(): Promise<Person> {
-  const { first, second, viewer } = await withSecondDevice(crypto, hub);
+  const { first, second, viewer, root } = await withSecondDevice(crypto, hub);
   const { account, accountText } = first.session;
   const rootKey = viewer.pinnedRootKey(account);
   if (rootKey === null) throw new Error("no root key");
@@ -68,6 +72,7 @@ async function person(): Promise<Person> {
         },
       }),
     second,
+    root,
   };
 }
 
@@ -739,3 +744,62 @@ test("a device forgets the root key once the person neither follows nor belongs 
   await editor.keys().forget(org, "follow");
   expect(await code()).toBe(known);
 }, 60_000);
+
+test("terms hold for whoever stays after an account that signed them is deleted", async () => {
+  const [signer, stays, author] = [await person(), await person(), await person()];
+  const org = await organisation(signer, stays, "owner");
+  await nameWebsite(org, signer);
+  expect(await signer.keys().setUp(org)).toBe("done");
+  const query = { organisation: org };
+  const everyone = { requests_from: "everyone" } as const;
+  done(await signer.client.put("/collaborations/requests-from", { query, body: everyone }));
+  const creation_key = randomBytes(16).toString("hex");
+  const asked = { account: org, title: "A walk", brief: "Ten photos.", creation_key };
+  const { id } = done(await author.client.post("/collaborations/requests", { body: asked }));
+  done(await signer.client.post("/collaborations/requests/{id}/accept", { path: { id }, query }));
+  const last_day = Math.floor(systemClock() / 86_400) + 14;
+  const part = { kind: "post", by: "first", shows: "The pier.", last_day } as const;
+  const terms = {
+    ...({ number: 1, owner: "first", title: "A walk", agreed: "", note: "" } as const),
+    ...{ answer_days: 7, change_rounds: 1, public_days: 90, shares_figures: false, parts: [part] },
+  };
+  done(
+    await author.client.post("/collaborations/requests/{id}/terms", { path: { id }, body: terms }),
+  );
+  const read = async ({ account, client }: Person, organisation?: string) => {
+    const viewer = crypto.createViewerState(hub.rootKey);
+    const of = organisation === undefined ? { account } : { account, organisation };
+    const answer = await readTermsOf({ client, crypto, viewer, request: id, ...of });
+    if (!answer.ok) throw answer.error;
+    return answer.read;
+  };
+  for (const [who, organisation] of [[author], [signer, org]] as const) {
+    const { side, versions } = await read(who, organisation);
+    const [version] = versions;
+    if (version === undefined) throw new Error("no version");
+    const { client, session } = who;
+    const as = { client, session, request: id, side, version, signedAt: systemClock() };
+    expect(await signTermsOf(organisation === undefined ? as : { ...as, organisation })).toEqual({
+      ok: true,
+    });
+  }
+  const remove = async ({ account, client, session, root }: Person) =>
+    done(
+      await client.post("/identity/accounts/{account}/deletion", {
+        path: { account },
+        body: root.deleteAccount(session.account, hub.rootKey, systemClock()).body,
+      }),
+    );
+
+  await remove(signer);
+  const signatures = { first: "verified", second: "gone" };
+  expect(await read(author)).toMatchObject({ holds: 1, versions: [{ signatures }] });
+  // The organisation itself has nobody left whose signature a device can check.
+  expect(await read(stays, org)).toMatchObject({ holds: null, versions: [{ signatures }] });
+  // Then only the hub would say that anybody signed.
+  await remove(author);
+  expect(await read(stays, org)).toMatchObject({
+    holds: null,
+    versions: [{ signatures: { first: "gone", second: "gone" } }],
+  });
+});
