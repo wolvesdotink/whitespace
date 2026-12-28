@@ -658,7 +658,7 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
     "a share that waits",
     "share_offered",
     { project: CASE },
-    /waits until an owner/,
+    /counts once an owner/,
     [`/project-shares/${CASE}?organisation=${NORTH}`],
   ],
   [
