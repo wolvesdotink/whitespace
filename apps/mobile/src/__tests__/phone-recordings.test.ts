@@ -6,7 +6,7 @@ import type { WhitespaceCrypto } from "@whitespace/crypto";
 import * as files from "expo-file-system";
 import * as picker from "expo-image-picker";
 import { Platform } from "react-native";
-import { filmed, systemCamera } from "../photos/nativePhotos";
+import { photoCamera, systemCamera } from "../photos/nativePhotos";
 import { nativeRecordings } from "../recordings/nativeRecordings";
 import type { PickedRecording } from "../recordings/prepare";
 import { flush } from "../testing/manualClock";
@@ -20,6 +20,7 @@ jest.mock("expo", () => ({
 }));
 /** The files in the folder of the pickers. */
 let mockLeft: { uri: string; size: number }[] = [];
+const mockDeleted: string[] = [];
 jest.mock("expo-file-system", () => {
   class Entry {
     exists = true;
@@ -34,6 +35,7 @@ jest.mock("expo-file-system", () => {
     toString() {
       return this.uri;
     }
+    delete = () => void mockDeleted.push(this.uri);
     list = () => mockLeft.map((left) => Object.assign(new Entry(left.uri), left));
     static pickFileAsync = jest.fn();
   }
@@ -61,14 +63,8 @@ const [closePicked, copySound, copyVideo, removePickerCopy, removeLeftovers] = [
 const copies = { closePicked, copySound, copyVideo, removePickerCopy, removeLeftovers };
 const phone = jest.mocked(picker);
 const space = files.Paths as { availableDiskSpace: number };
-const kitOf = (account: string, values = memoryStorage()) =>
-  nativeRecordings(
-    { copies: async () => copies, player: jest.fn() },
-    {} as WhitespaceCrypto,
-    systemCamera(values, "filming", filmed),
-    account,
-  );
-const kit = kitOf("mira");
+const load = { copies: async () => copies, player: jest.fn() };
+const kit = nativeRecordings(load, {} as WhitespaceCrypto, systemCamera(memoryStorage()), "mira");
 /** What the system's choice of files answers. */
 const pickedFile = (uri: string) => ({ canceled: false, result: new files.File(uri) }) as never;
 const copy = (picked: PickedRecording | null) => {
@@ -78,6 +74,7 @@ const copy = (picked: PickedRecording | null) => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  mockDeleted.length = 0;
   space.availableDiskSpace = 1e12;
 });
 
@@ -124,30 +121,55 @@ describe("on Android", () => {
   });
 });
 
-it.each([
-  ["gives", "mira", 1, 0],
-  ["deletes, and never gives another account,", "jo", 0, 1],
-])("%s the video of a run that the system ended", async (_, account, given, deleted) => {
-  removePickerCopy.mockClear();
-  const values = memoryStorage();
-  phone.launchCameraAsync.mockReturnValueOnce(new Promise(() => undefined));
-  void kitOf("mira", values).film?.open("post");
-  await flush();
-  jest.replaceProperty(Platform, "OS", "android");
+describe.each([
+  ["photo", photoCamera],
+  [
+    "video",
+    (camera: ReturnType<typeof systemCamera>, account: string) =>
+      nativeRecordings(load, {} as WhitespaceCrypto, camera, account).film,
+  ],
+])("the %s of a run that the system ended", (_, cameraOf) => {
   const folder = "file:///app/Caches/ImagePicker";
-  mockLeft = [
-    { uri: `${folder}/7.jpeg`, size: 9 },
-    { uri: `${folder}/8.mp4`, size: 0 },
-    { uri: `${folder}/9.mp4`, size: 9 },
-  ];
-  const { film } = kitOf(account, values);
-  const left = [await film?.left("story"), await film?.left("post"), await film?.left("post")];
-  await flush();
-  const source = "/app/Caches/ImagePicker/9.mp4";
-  expect(left.flatMap((one) => (one ? [one.blob] : []))).toEqual(
-    given === 1 ? [expect.objectContaining({ source })] : [],
-  );
-  expect(removePickerCopy.mock.calls.map(([path]) => path)).toEqual(deleted === 1 ? [source] : []);
+
+  /** The camera of `account` in the run after Mira's, once she picked one file more. */
+  async function next(account: string, size = 9) {
+    const values = memoryStorage();
+    mockLeft = [{ uri: `${folder}/picked`, size: 9 }];
+    phone.launchCameraAsync.mockReturnValueOnce(new Promise(() => undefined));
+    void cameraOf(systemCamera(values), "mira")?.open("post");
+    await flush();
+    mockLeft = [...mockLeft, { uri: `${folder}/taken`, size }];
+    const system = systemCamera(values);
+    expect(system.mayHold).toBe(true);
+    mockLeft = [{ uri: `${folder}/picked later`, size: 9 }, ...mockLeft];
+    return { camera: cameraOf(system, account), values };
+  }
+
+  it("goes once to the writer that asked for it", async () => {
+    removePickerCopy.mockClear();
+    const { camera, values } = await next("mira");
+    expect(await camera?.left("story")).toBeNull();
+    const taken = await camera?.left("post");
+    expect(mockDeleted).toEqual([]);
+    taken?.blob.release?.();
+    await flush();
+    expect([...mockDeleted, ...removePickerCopy.mock.calls.map(([path]) => path)]).toEqual([
+      expect.stringMatching(/\/ImagePicker\/taken$/),
+    ]);
+    expect(await camera?.left("post")).toBeNull();
+    expect(systemCamera(values).mayHold).toBe(false);
+  });
+
+  it("is nothing if the camera took none", async () => {
+    const { camera } = await next("mira", 0);
+    expect(await camera?.left("post")).toBeNull();
+  });
+
+  it("is deleted, and never given, once another account is there", async () => {
+    const { camera } = await next("jo");
+    expect(mockDeleted).toEqual([`${folder}/taken`]);
+    expect(await camera?.left("post")).toBeNull();
+  });
 });
 
 describe("on an iPhone", () => {
