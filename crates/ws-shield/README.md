@@ -6,7 +6,7 @@ Asks Shield whether it knows a picture. Shield is the list of known pictures of 
 
 ## What goes out
 
-One request for each fingerprint, and a picture has one or two: `POST https://shield.projectarachnid.com/v1/pdq/` with the operator's access as HTTP Basic and the body `{"hashes": ["<the 32 bytes in base64>"]}`. No picture, no content id, no account and no address. Shield sees the hub's own address and when it asks.
+One request for each fingerprint, and a picture has one to four, a second one if it has [plain edges](../ws-imaging/README.md#fingerprints) and twice as many if parts of it are transparent: `POST https://shield.projectarachnid.com/v1/pdq/` with the operator's access as HTTP Basic and the body `{"hashes": ["<the 32 bytes in base64>"]}`. No picture, no content id, no account and no address. Shield sees the hub's own address and when it asks.
 
 ## What an answer means
 

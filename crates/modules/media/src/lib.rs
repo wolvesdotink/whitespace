@@ -409,6 +409,11 @@ impl Module for Media {
                 "when to ask who needs a manifest",
                 include_str!("../migrations/0027_unposted.sql"),
             ),
+            Migration::new(
+                28,
+                "known pictures inside plain edges",
+                include_str!("../migrations/0028_known_pictures_in_edges.sql"),
+            ),
         ]
     }
 

@@ -6,7 +6,7 @@ The plan says that the hub scans media at publish time ("Illegal content") and t
 
 ## What it does
 
-1. The hub decodes every picture already before it accepts it. From the decoded picture it computes a fingerprint, PDQ: 256 bits that stay nearly the same when a picture is resized or saved again. The method is open, and there is a Rust version.
+1. The hub decodes every picture already before it accepts it. From the decoded picture it computes a fingerprint, PDQ: 256 bits that stay nearly the same when a picture is resized or saved again. A photo inside plain edges, such as black bars, gets a second one without them: they change the first as much as another photo would. The method is open, and there is a Rust version.
 2. It asks a list whether the fingerprint is close to one of a known picture. Only the fingerprint leaves the hub: no picture, no account, no address.
 3. Without a match the hub notes for the picture's content id that it was checked and when, and nothing about who sent it.
 4. With a match the post, the story or the picture of a page is stored and withheld from the first moment, by a case that says `scan` started it. The page itself stays. Nobody sees the content while the case is open, and nobody can be sent its media. That holds before the publication too, such as for a draft that somebody else reads, and for a video beside its poster, unless another live manifest lists the video without a known picture. Rejected: withholding it whoever else lists it. Then anybody could name somebody else's photo beside a known picture and take it from everybody.
@@ -14,7 +14,7 @@ The plan says that the hub scans media at publish time ("Illegal content") and t
 
 The interface is `ModerationScanner` in `ws-core`, which the plan names: fingerprints go in; for each, nothing or a match comes out, with the list, its category, and whether it is exact or near. A list of another provider, or one on our own server, is another implementation.
 
-**What it does not find.** New pictures, since a list holds known ones. Videos: the hub looks at the poster alone, and frames would come from the server that converts videos, a later step. Messages: they are encrypted, and nothing here touches them. A picture that joins the list after we asked: the hub asks once, and asking again would mean to keep every fingerprint.
+**What it does not find.** New pictures, since a list holds known ones. Known ones that are mirrored, turned, drawn over, or inside edges with a pattern, a blur or a text. One inside plain edges that was published before the hub looked inside them: the hub does not go back to it by itself. It asks again only about a picture of a page that is set once more, and about a photo from somebody's own computer that is published once more after the hub dropped its preview. Rejected: scanning every stored picture anew. Videos: the hub looks at the poster alone. How it would look inside is under [Pictures inside videos](#pictures-inside-videos). Messages: they are encrypted, and nothing here touches them. A picture that joins the list after we asked: the hub asks once, and asking again would mean to keep every fingerprint.
 
 ## Who sees what, and what is kept
 
@@ -32,6 +32,88 @@ One answer covers all known pictures of a case. If one match is right and anothe
 The hub waits ten seconds. Then it accepts the post and asks again every five minutes until it has an answer; a match then withholds the post at once. After an hour the operator is told, once.
 
 Rejected: no post with a picture while the list is away. Someone else's outage would then stop everybody here, and no law asks for the check: article 8 of the Digital Services Act forbids a general duty to monitor, and article 7 lets us look of our own accord.
+
+## Pictures inside videos
+
+Status: the design stands, 28 December 2026. We build it once Shield has answered the questions about videos under "What only the owner can do", except step 1. How many questions the list takes decides steps 3, 4 and 6, and no hub can switch any of it on before the owner has the access. Rejected: building it now against our test list, 3,050 lines on a guess.
+
+**[M]** measured for this page on a busy desktop with clips made from still photos, **[?]** not known.
+
+The server that converts videos (the converter, [decision 0008](0008-transcoding-service.md)) also looks at every picture of a video and returns fingerprints. The hub asks the list about them. A match counts for the whole video, under its content id, and does all that a match does above.
+
+### Which pictures
+
+**All that the file holds, up to 60 a second.** One becomes a question if its fingerprint differs by more than 16 of the 256 bits from the last one that did.
+
+- **A short scene between two samples:** there is no between, one picture is enough. Rejected: one picture a second, or those at cuts. An attacker can shape a video around either.
+- **Why 16:** saving a video again at 400 kbit/s moved a fingerprint by 8 bits at most [M], and PDQ calls 31 a match. Rejected: 24, which leaves too little for that.
+- **Bars:** a photo with black bars in a wide video differs from itself by 114 to 132 bits, as much as a stranger's [M]. So a picture with plain edges is asked about with and without them. Rejected: only one of the two.
+- **Not found,** as with photos today: a known picture that is small in a scene, mirrored, turned or drawn over.
+
+### Who computes, and what the hub believes
+
+**The converter sends fingerprints alone,** made with our own code: the number of the picture and 32 bytes. The hub takes the time from the file's own table, and refuses more fingerprints than the file can give.
+
+It believes no more than "ask the list about this". A converter that was taken over can stay silent, which leaves us where we are today, or hide a video with the fingerprint of a known picture until a person has seen the original. It decides nothing. New is that it sees videos before they are published.
+
+Rejected: small pictures, from which the hub computes. The hub could not tell false ones either, and copies of what may be child abuse would travel.
+
+### When
+
+A job of its own starts once the scan accepted the upload, in a place of its own beside the conversions.
+
+| Case | What happens |
+|---|---|
+| Usual | The registration waits for the look, **at most 30 seconds**. A match withholds the post from the first moment |
+| It takes longer | The post goes out. After a match nobody gets the video any more, and the post is withheld within five minutes, as with a list that answers late |
+| No converter answers | Nobody waits. Videos are looked at later, newest first. After an hour the operator is told |
+| Three jobs fail on the file itself | The video stays, and the operator is told |
+
+- Rejected: waiting as long as it takes. One server that is away would stop every video, which we refused for the list.
+- Rejected: looking during the conversion. It saves decoding twice, but comes minutes later and leaves out drafts and small videos.
+- **The weak point is the last row:** a file that plays in browsers and breaks our ffmpeg is not looked at. Rejected: withholding it, which accuses people for a defect of ours.
+
+### Which videos
+
+- **On somebody's own computer:** the hub's copy is looked at, normally seconds after the upload. If the six hours pass first, the version kept for moderators. Rejected: a longer copy, which breaks what the app promises. The hub cannot stop that computer from serving a match.
+- **Drafts of a collaboration:** from the upload on, so the other side is not sent a match. Rejected: only what is published.
+- **Stories:** the same. With 60 seconds at most they are usually done in time.
+- **From before:** after all new ones. Rejected: leaving them, as we do with old photos. The queue finds them without more code.
+
+### What a moderator sees
+
+The case names the video with up to 20 moments: "Test list, near, at 1:23". The first press shows the moment in the player, paused, grey and blurred, the second shows it clearly. Only then does Play work. The picture comes from the original, or from the version the hub kept. The case opens after all questions, so a harmless match cannot hide a second one. Rejected: a still from the converter, one more copy of such a picture from the machine we trust least.
+
+**Expect more false matches:** a video asks some hundred times what a photo asks once, and each match calls the people on call. Look at this again after the first ten.
+
+### Cost
+
+- **Converter:** a minute of 1080p at 30 pictures a second takes 22 CPU seconds [M]: 10 to decode, 4 to scale, 8 for the fingerprints. On a rented core we plan 45, beside 200 for the conversion. At 60 pictures it is about twice that. No new server at the start.
+- **List:** 220 to 1,100 questions a minute, for photos under a slow to fast moving camera [M]. A camera that stands still should ask fewer [?]. Our client sends one a request, and Shield's form takes a list: with 100 at a time that is 3 to 11 requests. How many it allows is unknown [?]. It could then tell which fingerprints belong together.
+- **If Shield allows less:** first the pictures right after a cut, then the others evenly. Rejected as the first choice, since a slow fade gets past it.
+
+### Off until an operator has a list
+
+Without a list the hub sends no such job, writes no row and waits for nothing. With a list and no converter it looks at posters alone, as today, and says so at its start. An old converter refuses the new job, so it is updated first.
+
+### Steps
+
+| Step | What | Lines |
+|---|---|---|
+| 1 | **Done:** `ws-imaging`: the fingerprint with and without plain edges, for every picture the hub asks about today. Open: taking the plain pictures of step 3 | 200 |
+| 2 | `ws-transcode-http`: the job, the answer, its limits. `ws-video`: when each picture shows | 400 |
+| 3 | `ws-transcode`, `deploy/ffmpeg.sh`: plain pictures from ffmpeg, and what differs | 400 |
+| 4 | `ws-core`, `ws-shield`: many fingerprints in one question, and which one matched | 250 |
+| 5 | `ws-media`, `ws-api`: the queue, its tries, old videos last | 450 |
+| 6 | `ws-media`: the questions, the match with its moments, the 30 seconds | 400 |
+| 7 | `ws-media`: the late look at a video on somebody's own computer | 200 |
+| 8 | `ws-moderation`, protocol, API: the moments | 250 |
+| 9 | `apps/admin`: the player at the moment, in two presses | 350 |
+| 10 | `deploy/`: a third place on the server, `watch.sh`, the proof, the guides | 350 |
+
+Step 6 withholds videos, so an operator with a list gets 6, 8 and 9 in one release.
+
+**For the owner, when Shield has answered:** a video post waits up to 30 seconds more, and videos already published are looked at too. Recommendation: yes to both.
 
 ## The lists
 
@@ -60,7 +142,7 @@ Rejected: sending the pictures themselves, which finds a little more and hands e
 
 **What only the owner can do**
 
-1. Sign up at Shield as the operator, and ask in writing: whether fingerprints alone are welcome, what they keep of a request, and under which contract data goes to Canada. And for the program: whether a fingerprint without a match gets `null` or `no-known-match`, how many requests a minute they take, and which quality a fingerprint needs: the hub sends those of 50 and more, as PDQ advises.
+1. Sign up at Shield as the operator, and ask in writing: whether fingerprints alone are welcome, what they keep of a request, and under which contract data goes to Canada. And for the program: whether a fingerprint without a match gets `null` or `no-known-match`, how many requests a minute they take, and which quality a fingerprint needs: the hub sends those of 50 and more, as PDQ advises. And for videos: how many fingerprints they take in one request and in a minute, whether the answer says which of them matched, and whether they want near matches of pictures from videos at all.
 2. Ask the lawyer: whether a moderator may open such a picture as part of their work (section 184b, paragraph 5, of the German Criminal Code excepts professional duties); the two questions about the notice below; whether a data protection impact assessment is due, which we expect.
 3. Say yes or no to three points: a match hides the post before a person looked; a post appears when the list does not answer within ten seconds; no list for terrorist content at the start.
 

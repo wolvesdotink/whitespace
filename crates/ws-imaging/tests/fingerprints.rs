@@ -91,10 +91,7 @@ fn a_photo_is_compared_as_shown() {
         .flat_map(|x| (0..200).map(move |y| (299 - x, y)))
         .flat_map(|(x, y)| upright[y * 300 + x])
         .collect();
-    let mut jpeg = Vec::new();
-    jpeg_encoder::Encoder::new(&mut jpeg, 90)
-        .encode(&stored, 200, 300, jpeg_encoder::ColorType::Rgb)
-        .unwrap();
+    let jpeg = jpeg(200, 300, stored.as_chunks().0, 90);
     let turned = jpeg_with_exif(&jpeg, &exif_orientation(6));
     assert!(distance(&of(&turned, ImageType::Jpeg), AT_300_BY_200) <= 10);
 }
@@ -112,6 +109,129 @@ fn a_picture_in_the_transparency_alone_is_found() {
         let pixels: Vec<u8> = alpha.iter().flat_map(|&a| [colour, a]).collect();
         let png = png_encode(300, 200, png::ColorType::GrayscaleAlpha, &pixels);
         assert_eq!(of(&png, ImageType::Png), expected, "drawn in {colour}");
+    }
+}
+
+/// `picture` of 300 by 200 pixels in a frame of this size and colour, `left` and
+/// `top` pixels from its corner.
+fn framed(
+    picture: &[[u8; 3]],
+    (width, height): (usize, usize),
+    (left, top): (usize, usize),
+    colour: [u8; 3],
+) -> Vec<[u8; 3]> {
+    let mut frame = vec![colour; width * height];
+    for (y, row) in picture.chunks(300).enumerate() {
+        let from = (top + y) * width + left;
+        frame[from..from + 300].copy_from_slice(row);
+    }
+    frame
+}
+
+fn jpeg(width: u16, height: u16, pixels: &[[u8; 3]], quality: u8) -> Vec<u8> {
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, quality)
+        .encode(
+            pixels.as_flattened(),
+            width,
+            height,
+            jpeg_encoder::ColorType::Rgb,
+        )
+        .unwrap();
+    jpeg
+}
+
+/// The picture with a black floor.
+fn shore() -> Vec<[u8; 3]> {
+    let mut picture = drawn(300, 200);
+    picture[300 * 160..].fill([0; 3]);
+    picture
+}
+
+/// A list knows the photo without the bars, which change the fingerprint as
+/// much as another photo would. The colour of the bar alone is cut: `shore`
+/// keeps its floor beside a white one.
+#[test]
+fn a_picture_inside_plain_edges_is_found_too() {
+    let shore = shore();
+    let shore_alone = of_rgb(300, 200, &shore);
+    let photo = drawn(300, 200);
+    let alone = [AT_300_BY_200.to_owned()];
+    for (what, picture, alone, size, at, colour) in [
+        (
+            "black at the sides",
+            &photo,
+            &alone[..],
+            (500, 200),
+            (100, 0),
+            [0; 3],
+        ),
+        ("below alone", &photo, &alone, (300, 300), (0, 0), [255; 3]),
+        (
+            "all round",
+            &photo,
+            &alone,
+            (420, 400),
+            (20, 150),
+            [90, 120, 40],
+        ),
+        (
+            "a dark floor",
+            &shore,
+            &shore_alone,
+            (400, 200),
+            (100, 0),
+            [255; 3],
+        ),
+    ] {
+        let pixels = framed(picture, size, at, colour);
+        let (width, height) = (size.0 as u16, size.1 as u16);
+        let found = of_rgb(width.into(), height.into(), &pixels);
+        assert_eq!(found[1..], alone[..1], "{what}");
+        assert!(distance(&found[..1], &alone[0]) > 31, "{what}");
+        // A block of the JPEG that holds both lets the picture bleed.
+        let found = of(&jpeg(width, height, &pixels, 50), ImageType::Jpeg);
+        assert!(distance(&found[1..], &alone[0]) <= 31, "{what}, as a JPEG");
+    }
+}
+
+/// Nobody sees the colours of a transparent edge, so they do not hide its
+/// picture. Its own white sky and black floor are no part of the edge.
+#[test]
+fn a_picture_inside_a_transparent_edge_is_found_too() {
+    let mut picture = shore();
+    picture[..300 * 20].fill([255; 3]);
+    let hidden = drawn(500, 200);
+    let mut pixels: Vec<_> = hidden.iter().map(|&[r, g, b]| [r, g, b, 0]).collect();
+    // Hardly transparent looks the same.
+    pixels.iter_mut().step_by(7).for_each(|pixel| pixel[3] = 2);
+    for (row, inside) in pixels.chunks_mut(500).zip(picture.chunks(300)) {
+        for (pixel, &[r, g, b]) in row[100..400].iter_mut().zip(inside) {
+            *pixel = [r, g, b, 255];
+        }
+    }
+    let png = png_encode(500, 200, png::ColorType::Rgba, pixels.as_flattened());
+    // After the whole over white and over black.
+    assert_eq!(
+        of(&png, ImageType::Png)[2..],
+        of_rgb(300, 200, &picture)[..1]
+    );
+}
+
+/// What is left inside the edges is compared only if it is a picture: a few
+/// words on a page are not, and nothing flat is.
+#[test]
+fn little_on_a_plain_page_is_not_compared_alone() {
+    let faded: Vec<_> = drawn(300, 200).iter().map(|p| p.map(|v| v / 3)).collect();
+    for (picture, size, questions) in [
+        // An eighth of the page, and less.
+        (drawn(300, 200), (800, 600), 2),
+        (drawn(300, 200), (800, 601), 1),
+        (faded, (500, 200), 1),
+    ] {
+        let pixels = framed(&picture, size, (50, 0), [255; 3]);
+        let found = of_rgb(size.0 as u32, size.1 as u32, &pixels);
+        assert_eq!(found.len(), questions, "{size:?}");
     }
 }
 
