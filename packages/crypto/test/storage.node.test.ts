@@ -11,14 +11,19 @@ import { createInterface } from "node:readline";
 import { headerSize } from "../src/imageHeader.ts";
 import {
   createAccount,
+  type DerivedObject,
+  type DownloadResult,
   directoryAddresses,
   downloadImage,
   fromBase64,
+  fromHex,
   imagesOf,
   loadCrypto,
   loadRootKey,
   MemorySecretStore,
+  type ProviderAddresses,
   type RootKey,
+  readPlayback,
   StaffClient,
   systemClock,
   toHex,
@@ -206,11 +211,11 @@ async function publishSound(by: Person, name: string): Promise<Uint8Array> {
   return sound.bytes;
 }
 
-/** What `reader` sees of the photo of a post: its bytes, `placeholder`, or `gone` with the post. */
-async function read(reader: Person, author: Person, postId: string) {
+/** A post as `reader` gets and verifies it, or `null` once it is gone. */
+async function opened(reader: Person, author: Person, postId: string) {
   const answer = await reader.client.get("/posts/{post_id}", { path: { post_id: postId } });
   if (!answer.ok) {
-    if (answer.error.kind === "problem" && answer.error.is("post_not_found")) return "gone";
+    if (answer.error.kind === "problem" && answer.error.is("post_not_found")) return null;
     throw new Error(answer.error.message);
   }
   const { directory, ...post } = answer.data;
@@ -223,21 +228,56 @@ async function read(reader: Person, author: Person, postId: string) {
   });
   if (!rootKey.ok) throw new Error(rootKey.error.message);
   viewer.pinRootKey(author.session.account, fromBase64(rootKey.data.statement), []);
-  const verified = viewer.verifyPost({
+  const signed = {
     record: fromBase64(post.publication),
     post: fromBase64(post.post),
     manifest: fromBase64(post.manifest ?? ""),
     standings: directory.key_standings.map((standing) => fromBase64(standing)),
-  });
-  const [image] = imagesOf(verified, post.display_hints);
+    requestedPost: fromHex(postId),
+  };
+  const addresses = directoryAddresses(reader.client, viewer);
+  return { post, viewer, signed, verified: viewer.verifyPost(signed), addresses };
+}
+
+/** What `reader` sees of the photo of a post: its bytes, `placeholder`, or `gone` with the post. */
+async function read(reader: Person, author: Person, postId: string) {
+  const shown = await opened(reader, author, postId);
+  if (shown === null) return "gone";
+  const [image] = imagesOf(shown.verified, shown.post.display_hints);
   if (image === undefined) throw new Error("the post has no photo");
-  const got = await downloadImage({
-    crypto,
-    image,
-    addresses: directoryAddresses(reader.client, viewer),
-  });
+  const got = await downloadImage({ crypto, image, addresses: shown.addresses });
   return got.ok ? Buffer.from(got.bytes) : "placeholder";
 }
+
+/** What a player may load of the video of a post, and how it does. */
+async function watched(reader: Person, author: Person, postId: string) {
+  const shown = await opened(reader, author, postId);
+  const [derived] = shown?.post.derivations ?? [];
+  const original = shown?.verified.blocks.find((block) => block.recordingOriginal !== null);
+  if (shown === null || derived === undefined) throw new Error("the post has no video");
+  const { viewer, signed, addresses } = shown;
+  const source = original?.recordingOriginal ?? "";
+  const objects = viewer.verifyDerivation(signed, source, fromBase64(derived.derivation));
+  const locations = derived.locations.map((location) => location.provider_id);
+  const from =
+    (at: ProviderAddresses) =>
+    ({ contentId, size }: DerivedObject) => {
+      const image = { original: contentId, size, mediaType: null, locations };
+      return downloadImage({ crypto, image, addresses: at });
+    };
+  const relay = `${hub.url}/media/relay/${postId}`;
+  return { source, objects, direct: from(addresses), relayed: from(async () => [relay]) };
+}
+
+/** The pieces of the smallest version of a video, and how many versions `load` finds. */
+async function playable({ objects }: Watched, load: Watched["direct"]) {
+  const read = await readPlayback(objects, load);
+  if (read.kind !== "ready") throw new Error(`it does not play: ${JSON.stringify(read)}`);
+  const [{ init, segments }] = read.versions;
+  return { versions: read.versions.length, pieces: [init, ...segments.map((one) => one.object)] };
+}
+
+type Watched = Awaited<ReturnType<typeof watched>>;
 
 /** The hub's record of the computer, once it says that it refuses `owner`, or no longer does. */
 async function told(owner: Person, refuses: boolean) {
@@ -248,22 +288,32 @@ async function told(owner: Person, refuses: boolean) {
   }
 }
 
-/** Has `reporter` report a post, and a moderator see the preview of its photo and close the case. */
-async function moderated(reporter: Person, postId: string, image: Uint8Array): Promise<void> {
+/** Has `reporter` report a post, and answers the case. */
+async function reported(reporter: Person, postId: string): Promise<string> {
   const report = await reporter.client.post("/moderation/reports", {
     body: { post_id: postId, category: "other", ground: "guideline", explanation: "Look at it." },
   });
   if (!report.ok) throw new Error(report.error.message);
   const queue = await moderator.cases();
   if (!queue.ok) throw new Error(queue.error.message);
-  const caseId = queue.data.cases[0]?.case_id ?? "";
+  return queue.data.cases[0]?.case_id ?? "";
+}
+
+/** Has a moderator close a case without a measure. */
+async function closed(caseId: string): Promise<void> {
+  const decision = { outcome: "no_action", explanation: "Nothing here breaks a rule." } as const;
+  const decided = await moderator.decide(caseId, decision);
+  if (!decided.ok) throw new Error(decided.error.message);
+}
+
+/** Has `reporter` report a post, and a moderator see the preview of its photo and close the case. */
+async function moderated(reporter: Person, postId: string, image: Uint8Array): Promise<void> {
+  const caseId = await reported(reporter, postId);
   const id = crypto.contentIdText(image);
   expect((await moderator.caseImage(caseId, id)).status).toBe(404);
   const preview = await moderator.casePreview(caseId, id);
   expect(preview && headerSize(preview, "image/webp")).toEqual({ width: 16, height: 16 });
-  const decision = { outcome: "no_action", explanation: "Nothing here breaks a rule." } as const;
-  const decided = await moderator.decide(caseId, decision);
-  if (!decided.ok) throw new Error(decided.error.message);
+  await closed(caseId);
 }
 
 /** Whether the computer serves the file to whoever knows its content id. */
@@ -343,6 +393,62 @@ test("a computer that stops serving a person refuses new photos and keeps the ol
   await told(author, false);
   await publish(author, refused);
   expect(await held(refused)).toBe(true);
+});
+
+test("a video plays from the computer, through the hub and for moderators, and goes with its post", async () => {
+  const [author, reader] = await Promise.all([person(), person()]);
+  await connect(author, Promise.resolve());
+  await connect(reader, Promise.resolve());
+  const other = png(16, 16, 7);
+  await publish(reader, other);
+  const fixture = (name: string) =>
+    new Uint8Array(readFileSync(`../../crates/modules/media/tests/fixtures/${name}`));
+  const [file, poster] = [fixture("posted.mp4"), fixture("posted.jpg")];
+  const published = await author.publish("Look.", [], { file, poster, altText: "Teal." });
+  if (published.kind !== "published") throw new Error(`not published: ${published.kind}`);
+  const { postId } = published;
+
+  // It plays at once, and in four sizes once the hub had the smaller ones made.
+  let video = await watched(reader, author, postId);
+  while ((await playable(video, video.direct)).versions < 4) {
+    video = await watched(reader, author, postId);
+  }
+  const { objects, source, direct, relayed } = video;
+  for (const load of [direct, relayed]) {
+    const loaded = await Promise.all(objects.map(load));
+    expect(loaded.filter(({ ok }) => !ok)).toEqual([]);
+  }
+  const upload = await fetch(`${ADDRESS}/v1/objects/${source}`);
+  const clean = new Uint8Array(await upload.arrayBuffer());
+  const whole = { contentId: source, size: clean.length, playlist: false, locations: [] };
+  expect(await relayed(whole)).toMatchObject({ ok: false, attempts: [{ status: 404 }] });
+
+  // The hub keeps the smallest version, for moderators alone.
+  const caseId = await reported(reader, postId);
+  const inCase = async ({ contentId }: DerivedObject): Promise<DownloadResult> => {
+    const answer = await moderator.caseImage(caseId, contentId);
+    if (!answer.ok) return { ok: false, reason: "not_served", attempts: [] };
+    return { ok: true, bytes: new Uint8Array(await answer.arrayBuffer()), mediaType: null };
+  };
+  const { pieces } = await playable(video, direct);
+  const kept = async () => (await Promise.all(objects.map(inCase))).filter(({ ok }) => ok).length;
+  // Beside the pieces its own playlist and the list of all versions.
+  while ((await kept()) > pieces.length + 2);
+  expect(await playable(video, inCase)).toEqual({ versions: 1, pieces });
+  for (const piece of pieces) expect(await inCase(piece)).toMatchObject({ ok: true });
+  for (const { contentId } of objects) {
+    const stored = await fetch(`${hub.url}/hosted-storage/v1/objects/${contentId}`);
+    expect(stored.status).toBe(404);
+  }
+
+  await closed(caseId);
+  const deleted = await author.client.delete("/posts/{post_id}", { path: { post_id: postId } });
+  if (!deleted.ok) throw new Error(deleted.error.message);
+  await computer.forgotten(clean, other);
+  expect(await opened(reader, author, postId)).toBeNull();
+  const left = await Promise.all(objects.map(relayed));
+  expect(left.filter(({ ok }) => ok)).toEqual([]);
+  while ((await kept()) > 0);
 });
 
 test("a sound goes to the computer with its pieces, and a full computer says so", async () => {

@@ -7,7 +7,6 @@ use ws_core::DerivationSigner;
 use ws_protocol::Derivation;
 
 use super::previews::HUB_ACCOUNT;
-use super::publish::FIRST_LEASE_SECS;
 use super::*;
 use crate::nodes::{Nodes, holder};
 
@@ -19,6 +18,10 @@ pub(crate) struct Hub<'a> {
     pub(crate) hosted: &'a HostedMedia,
     pub(crate) nodes: Option<&'a Nodes>,
 }
+
+/// How long the hub's own hold keeps what moderators can play: longer than a
+/// transaction, and short, since the provider serves it meanwhile.
+const COPY_LEASE_SECS: u64 = 60;
 
 /// When [`Hub::attach`] records a derivation of an original of a manifest.
 pub(crate) enum Attach<'a> {
@@ -170,7 +173,7 @@ impl Hub<'_> {
             // Takes up again what only another manifest's rows still keep.
             Some(_) => (
                 for_moderators(&objects),
-                now.saturating_add(FIRST_LEASE_SECS),
+                now.saturating_add(COPY_LEASE_SECS),
                 Apply::Always,
             ),
         };
@@ -233,7 +236,7 @@ impl Hub<'_> {
 
     /// Ends the hub's own hold on what moderators can play, once the rows that
     /// keep it are there: the provider serves it to nobody then. A call that was
-    /// cut off leaves the hold for [`FIRST_LEASE_SECS`].
+    /// cut off leaves the hold for [`COPY_LEASE_SECS`].
     async fn end_copies(&self, copies: Vec<ContentId>) -> Result<(), Failure> {
         for copy in copies {
             end_hold(self.pool, HUB_ACCOUNT, copy).await?;

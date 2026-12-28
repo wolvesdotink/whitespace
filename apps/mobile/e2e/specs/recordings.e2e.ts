@@ -110,6 +110,41 @@ test("nothing loads from somebody's own computer before a yes, which counts for 
   await expectOnly(guard, RESET);
 });
 
+test("through the hub's relay they play without a question, and the computer is asked only after a yes", async ({
+  page,
+  stack,
+  shoot,
+}) => {
+  const { answers, fetched, relayed } = await openRecordings(page, stack, false, "brings");
+  const [video, , long] = playersOf(page);
+  await button(video, "recording.play").click();
+  await expect.poll(async () => (await media(video)).ended).toBe(true);
+  await button(long, "recording.play").click();
+  await expect.poll(() => at(long)).toBeGreaterThan(0);
+  expect(relayed).toEqual(expect.arrayContaining([0, 1, 2, 3, 4, segmentAt(0)]));
+
+  answers.relay = "fails";
+  await long.getByRole("slider").fill("45");
+  const why = long.getByText(text("recording.failed.notRelayed", { medium: "video" }));
+  await expect(why).toBeVisible();
+  await expect(long.getByText(text("node.askRelay"))).toBeVisible();
+  await shoot(page, "recording-not-relayed");
+  await expectNoHorizontalOverflow(page, "the question after a failed relay");
+  await expectAccessible(page, "the question after a failed relay");
+  await button(long, "node.notNow").click();
+  await expect(button(long, "recording.play")).toBeFocused();
+  answers.relay = "brings";
+  await button(long, "recording.play").click();
+  await expect.poll(() => at(long)).toBeGreaterThan(45);
+  expect(fetched).toEqual([]);
+
+  answers.relay = "fails";
+  await long.getByRole("slider").fill("20");
+  await button(long, "node.yes").click();
+  await expect.poll(() => at(long)).toBeGreaterThan(20);
+  expect(fetched).toContain(segmentAt(20));
+});
+
 test("they play to the end by keyboard, one at a time @desktop", async ({ page, stack, shoot }) => {
   const { fetched } = await openRecordings(page, stack);
   const [video, sound, long] = playersOf(page);

@@ -171,6 +171,7 @@ Before you open it:
 - Videos there need the smaller versions of the next section. Without that service the hub takes photos and sound for such a computer, and the app says so. You pay for the conversion and for what the hub sends to the computers.
 - `systemctl is-active ws-fetch.socket` on the hub says `active`. The hub reaches people's computers through it.
 - Decide about `WS_API_MEDIA_RELAY`. With `on`, viewers get these photos, videos and sounds through your server and you pay for the traffic. With `off`, the app asks each viewer before it loads from somebody's computer, which then sees their network address.
+- With the relay on, leave the hub 750 MiB of memory for it, half for photos and half for videos and sounds. In one measurement 63 slow viewers, each with a piece of 3.8 MiB of a video at 5.3 Mbit/s, filled the half for videos, and the hub took up to 369 MiB more than after its start. The 64th was told to try again shortly. Once all were done, the hub still held 138 MiB. 64 viewers of the same piece took 83 MiB. The hub was a debug build that fetched in its own process. A piece of a smaller version takes less, so more people can watch at once.
 - Your terms and your privacy text say that people can do this, and what whoever runs such a computer has to do. That is question 2 of the decision, for your lawyer.
 
 Open it in this order:

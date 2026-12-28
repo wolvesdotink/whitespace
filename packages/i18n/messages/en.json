@@ -779,6 +779,8 @@
   "image.failed.unreachable": "This image could not be loaded.",
   "image.failed.away": "The computer that keeps this picture does not answer right now. Whitespace tries again in a few minutes.",
   "image.failed.notRelayed": "Whitespace could not fetch this picture from the computer that keeps it.",
+  "image.failed.missing": "This image is no longer kept where it was published.",
+  "image.failed.signedInOnly": "Only people who are signed in can see this image.",
   "image.failed.altered": "This image is not shown: the copy that arrived is not the one its creator published.",
   "image.failed.unlisted": "This image is not shown: Whitespace could not confirm where it is kept.",
   "image.failed.format": "This image is in a format Whitespace does not show.",
