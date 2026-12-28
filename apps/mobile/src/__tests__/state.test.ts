@@ -509,11 +509,11 @@ it("shows nothing of an older story row once a refresh replaced it while more na
   let hold: Promise<void> | undefined;
   const store = new StoryRowStore(
     async () => ({ ok: true, value: answer }),
-    async () => {
+    async (entries) => {
       const wait = hold;
       hold = undefined;
       await wait;
-      return new Map();
+      return entries.map(({ account }) => ({ id: account, byline: { kind: "none" } }));
     },
     () => new Set(),
   );

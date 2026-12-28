@@ -967,6 +967,23 @@ describe("a post by an organisation", () => {
     });
   });
 
+  it("goes into a project with what its author read, and says why the hub does not take it", async () => {
+    const { hub, api } = await signedIn();
+    const signed = await api.signStory("Dusk", null, false, null, null);
+    if (!signed.ok) throw new Error(signed.problem.kind);
+    const send = (membersOnly: boolean) =>
+      api.publishStory(signed.value, null, new AbortController().signal, null, null, {
+        ...{ id: B, membersOnly },
+      });
+    const route = "PUT /stories/{post_id}";
+    hub.queue(route, problem(409, "project_public"), problem(404, "page_not_found"));
+    const refusal = (why: string) => ({ ok: false, problem: { kind: "story_not_placed", why } });
+    expect(await send(true)).toEqual(refusal("now_public"));
+    expect(JSON.parse(hub.bodies.at(-1) ?? "")).toMatchObject({ project: B, members_only: true });
+    expect(await send(false)).toEqual(refusal("no_member"));
+    expect(JSON.parse(hub.bodies.at(-1) ?? "")).not.toHaveProperty("members_only");
+  });
+
   it("loses the name of the account that takes it out, by a signed request", async () => {
     const { hub, api } = await signedIn();
     const route = "DELETE /stories/{post_id}/mention";

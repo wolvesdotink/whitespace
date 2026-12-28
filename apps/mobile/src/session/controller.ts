@@ -528,6 +528,8 @@ export type Story = {
   /** As for a post: the hub's mark beside it. */
   readonly markedAsAd?: true;
   readonly paidBy?: Payer;
+  /** Whether it was taken off its project. Its author alone then reads it. */
+  readonly takenOff?: true;
   /** The account it mentions, or `null`, also once the name was taken out. */
   readonly mentioned: string | null;
   /** When the hub published it, from its signed record, in seconds since the Unix epoch. */
@@ -637,6 +639,15 @@ export type PublishRun = Pick<
 /** What `abandonPost` needs beyond what the session holds. */
 export type AbandonRun = Pick<AbandonOptions, "pending" | "save" | "signal">;
 
+/**
+ * The project in which a story is to show. `membersOnly` says what the person
+ * read, as for `AskedPlaces`.
+ */
+export type AskedProject = { readonly id: string; readonly membersOnly: boolean };
+
+const inProject = (asked: AskedProject | null) =>
+  asked === null ? {} : { project: asked.id, membersOnly: asked.membersOnly };
+
 /** What a run of a story needs beyond its photo or video and what the session holds. */
 type MediaStoryRun = {
   /** What lies over the picture, as the person typed it, or nothing if that is empty after construction. */
@@ -651,6 +662,8 @@ type MediaStoryRun = {
   readonly part: PartOfTerms | null;
   /** The request whose partnership it counts for, or `null`. */
   readonly partnership: string | null;
+  /** The project it shows in instead of on its account's page, or `null`. */
+  readonly project: AskedProject | null;
   /** What the run before of the same story returned, or null for a new story. */
   readonly resumable: MediaStoryResumable | null;
   readonly signal: AbortSignal;
@@ -703,8 +716,13 @@ export type Outcome<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly problem: Problem };
 
-/** An account of the story row, with the id of its newest live story. */
-export type StoryRowAccount = { readonly account: string; readonly newestStoryId: string };
+/** An account of the story row, or a project, with the id of its newest live story. */
+export type StoryRowAccount = {
+  readonly account: string;
+  readonly newestStoryId: string;
+  /** Whether `account` is a project's id. */
+  readonly isProject?: true;
+};
 
 /** The computer an account connected for its photos, as the hub knows it. */
 export type OwnNode = components["schemas"]["NodeView"];
@@ -1036,7 +1054,27 @@ export interface AccountApi extends BlocksApi {
    */
   readStories(account: string, signal: AbortSignal): Promise<Outcome<AccountStories>>;
   /**
-   * The accounts this account follows that have a live story, newest story
+   * The live stories in a project, of several accounts, each checked against
+   * its own author. A `member` also reads those for the members alone, in a
+   * signed request.
+   */
+  readProjectStories(
+    project: string,
+    member: boolean,
+    signal: AbortSignal,
+  ): Promise<Outcome<AccountStories>>;
+  /**
+   * Takes a story off a project, of which this account, or the `organisation`
+   * it acts for there, is the owner or an admin. Its author still has it.
+   * Doing it twice changes nothing.
+   */
+  takeStoryOff(
+    storyId: string,
+    project: string,
+    organisation: string | null,
+  ): Promise<Outcome<null>>;
+  /**
+   * The accounts and projects this account follows that have a live story, newest story
    * first, in the hub's order, each with the id of its newest story.
    * Signed. A hint: an account's stories show only after `readStories`
    * verified them.
@@ -1069,7 +1107,8 @@ export interface AccountApi extends BlocksApi {
    * the hub refused as `story_stale` is never published: sign anew. So is
    * one of `organisation` whose key it refused. With `part` it goes to the
    * other side of a collaboration as a draft, and nobody publishes it. With
-   * `partnership` it counts for the one of that request.
+   * `partnership` it counts for the one of that request. With `project` it
+   * shows there and not on its account's page.
    */
   publishStory(
     story: SignedStory,
@@ -1077,6 +1116,7 @@ export interface AccountApi extends BlocksApi {
     signal: AbortSignal,
     part?: PartOfTerms | null,
     partnership?: string | null,
+    project?: AskedProject | null,
   ): Promise<Outcome<null>>;
   /**
    * Advances a photo story with this device's key (`publishImageStory` of
@@ -2877,7 +2917,7 @@ export class SessionController {
         | null,
     ): Promise<MediaStoryOutcome> => {
       const { language, paidPartnership, organisation, resumable, signal, onProgress } = run;
-      const { mention, part, partnership } = run;
+      const { mention, part, partnership, project } = run;
       const words = { ...run.words, text: constructText(run.words.text) };
       const session = this.#session;
       if (!live() || session === undefined || session.accountText !== account) {
@@ -2903,6 +2943,7 @@ export class SessionController {
           organisation,
           part,
           partnership,
+          ...inProject(project),
           ...(language !== null && { language }),
           paidPartnership,
           ...(words.text !== "" && { words }),
@@ -3581,11 +3622,27 @@ export class SessionController {
           gateOf,
           payersOf,
         ),
+      readProjectStories: (project, member, signal) =>
+        this.#readStories(
+          env,
+          crypto,
+          hub,
+          { account, story: project, member, signal },
+          live,
+          stored,
+          lookupOf,
+          gateOf,
+          payersOf,
+        ),
       readStoryRow: async () => {
         const answer = await env.core.readFollowedStories({ client: hub });
         if (!answer.ok) return { ok: false, problem: problemOf(answer.error, "signed") };
         const accounts = answer.accounts.map(
-          ({ account, newestStoryId }): StoryRowAccount => ({ account, newestStoryId }),
+          ({ account, newestStoryId, isProject }): StoryRowAccount => ({
+            account,
+            newestStoryId,
+            ...(isProject && { isProject }),
+          }),
         );
         // A story id is a content id, as a post id is (stories protocol section 5).
         return accounts.every(
@@ -3635,9 +3692,17 @@ export class SessionController {
           spoken?.session.dispose();
         }
       },
-      publishStory: async (story, organisation, signal, part = null, partnership = null) => {
+      publishStory: async (
+        story,
+        organisation,
+        signal,
+        part = null,
+        partnership = null,
+        project = null,
+      ) => {
         const answer = await env.core.publishStory({
           ...{ client: hub, story, signal, part, organisation, partnership },
+          ...inProject(project),
         });
         if (answer.ok) return { ok: true, value: null };
         const { error } = answer;
@@ -3719,6 +3784,15 @@ export class SessionController {
           }),
           "story_not_found",
         ),
+      takeStoryOff: async (story_id, project, organisation) => {
+        const answer = await hub.delete("/stories/{story_id}/pages/{project}", {
+          path: { story_id, project },
+          ...(organisation !== null && { query: { organisation } }),
+        });
+        return answer.ok
+          ? { ok: true, value: null }
+          : { ok: false, problem: problemOf(answer.error, "take_story_off") };
+      },
       endStoryMention: async (storyId) => {
         const answer = await env.core.endStoryMention({ client: hub, storyId });
         return answer.ok
@@ -4763,7 +4837,18 @@ export class SessionController {
     env: Available,
     crypto: WhitespaceCrypto,
     hub: ApiClient,
-    { account, story, signal }: { account: string; story: string; signal: AbortSignal },
+    {
+      account,
+      story,
+      member,
+      signal,
+    }: {
+      account: string;
+      /** Whose stories: an account, or with `member` a project. */
+      story: string;
+      member?: boolean;
+      signal: AbortSignal;
+    },
     live: () => boolean,
     stored: () => Promise<boolean>,
     lookupOf: (viewer: ViewerState) => ProviderAddresses,
@@ -4776,12 +4861,10 @@ export class SessionController {
       const viewer =
         this.#othersPins ?? (await this.#newOthersPins(env, crypto, account, live, stored));
       if (viewer === null) return unexpected;
-      const list = await env.core.readAccountStories({
-        client: hub,
-        viewer,
-        account: story,
-        signal,
-      });
+      const reading = { client: hub, viewer, signal };
+      const list = await (member === undefined
+        ? env.core.readAccountStories({ ...reading, account: story })
+        : env.core.readProjectStories({ ...reading, project: story, member }));
       if (!list.ok) return { ok: false, problem: problemOf(list.error) };
       const payers = await payersOf(list.stories.map(({ paidBy }) => paidBy));
       if (!live() || this.#othersPins !== viewer) return unexpected;
@@ -4790,7 +4873,10 @@ export class SessionController {
         .map((shown): Story => {
           const { content, words } = shown.story;
           // The list of an account names none that a project shows.
-          const kept = { addresses, shownBy: { id: shown.story.storyIdText, inProject: false } };
+          // Only a member's reads are signed as one: the hub serves the
+          // others to everybody, and need not learn who asks.
+          const inProject = member === true;
+          const kept = { addresses, shownBy: { id: shown.story.storyIdText, inProject } };
           const { displayHints: hints, playback } = shown;
           const paidBy = payers.get(shown.paidBy ?? "");
           let storyContent: StoryContent;
@@ -4830,6 +4916,7 @@ export class SessionController {
             language: shown.story.language,
             paidPartnership: shown.story.paidPartnership,
             ...(shown.markedAsAd && { markedAsAd: true }),
+            ...(shown.takenOff && { takenOff: true }),
             ...(shown.story.paidPartnership && paidBy && { paidBy }),
             mentioned: shown.story.mentioned,
             publishedAt: shown.story.publishedAt,

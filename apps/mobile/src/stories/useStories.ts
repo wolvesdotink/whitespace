@@ -1,7 +1,14 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { AppState } from "react-native";
-import { type AccountApi, type Story, storyStopsAt } from "../session/controller";
+import {
+  type AccountApi,
+  type AccountStories,
+  type Outcome,
+  type Story,
+  storyStopsAt,
+} from "../session/controller";
+import { storesFor } from "../state/accountStores";
 
 /** The longest time between two checks of which stories still show. */
 const LONGEST_WAIT_MS = 60_000;
@@ -57,27 +64,52 @@ export function useStoriesOfBoth(api: AccountApi, account: string): readonly Sto
 }
 
 /**
- * Whether `account` has a story that verified and still shows. A read
+ * The stories in `project` without those of the accounts that the reader
+ * blocks: the hub answers this list the same to everybody. While the blocks
+ * are not known it answers the problem instead.
+ */
+export async function readStoriesInProject(
+  api: AccountApi,
+  project: string,
+  member: boolean,
+  signal: AbortSignal,
+): Promise<Outcome<AccountStories>> {
+  const { blockStore } = storesFor(api);
+  const problem = await blockStore.known();
+  if (problem !== null) return { ok: false, problem };
+  const answer = await api.readProjectStories(project, member, signal);
+  if (!answer.ok) return answer;
+  const stories = answer.value.stories.filter(({ account }) => !blockStore.has(account));
+  return { ok: true, value: { ...answer.value, stories } };
+}
+
+/**
+ * Whether `read` finds a story that verified and still shows. A read
  * that fails shows nothing, as an account without stories does. Leaving
  * the screen stops the read.
  *
- * The signed-in account's own page reads each time it comes into view,
- * so a story published or deleted on a screen over it shows when the
- * person comes back. Any other account's page reads once, when it opens:
+ * A page where the account writes reads each time it comes into view, while
+ * `again` says so, so a story published or deleted on a screen over it shows when the
+ * person comes back. Any other page reads once, when it opens:
  * a second read on coming back from that account's stories or from a
  * post would tell the hub how long the person looked (principle 3).
  */
-export function useHasStories(api: AccountApi, account: string): boolean {
+export function useHasStories(
+  api: AccountApi,
+  /** The same function while the page is open. */
+  from: (signal: AbortSignal) => Promise<Outcome<AccountStories>>,
+  /** Whether the account may have changed them since. The same function while the page is open. */
+  again: () => boolean,
+): boolean {
   const [stories, setStories] = useState<readonly Story[]>([]);
-  const own = account === api.account;
   const read = useCallback(() => {
     const stop = new AbortController();
-    void api.readStories(account, stop.signal).then((answer) => {
+    void from(stop.signal).then((answer) => {
       if (answer.ok) setStories(answer.value.stories);
     });
     return () => stop.abort();
-  }, [api, account]);
-  useFocusEffect(useCallback(() => (own ? read() : undefined), [own, read]));
-  useEffect(() => (own ? undefined : read()), [own, read]);
+  }, [from]);
+  useFocusEffect(useCallback(() => (again() ? read() : undefined), [again, read]));
+  useEffect(() => (again() ? undefined : read()), [again, read]);
   return useShownStories(api, stories).length > 0;
 }

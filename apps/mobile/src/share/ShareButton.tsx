@@ -26,7 +26,7 @@ async function share(address: string): Promise<MessageId | null> {
 
 type Content =
   | { post: string }
-  | { story: string; account: string }
+  | { story: string; account: string; inProject?: boolean }
   | { handle: string }
   | { organisation: string }
   | { project: string };
@@ -35,7 +35,7 @@ const pageOf = (content: Content) =>
   "post" in content
     ? commentsHref(content.post)
     : "story" in content
-      ? sharedStoryHref(content.account, content.story)
+      ? sharedStoryHref(content.account, content.story, content.inProject)
       : "handle" in content
         ? pageHref(content.handle)
         : "organisation" in content

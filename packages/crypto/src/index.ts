@@ -257,6 +257,7 @@ export {
   publishVideoStory,
   readAccountStories,
   readFollowedStories,
+  readProjectStories,
   type ShownStory,
   type StoryList,
   type VideoStoryOptions,

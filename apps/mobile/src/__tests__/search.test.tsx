@@ -2,6 +2,7 @@ import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { ExploreScreen } from "../explore/ExploreScreen";
 import { isolate } from "../i18n/isolate";
+import { storesFor } from "../state/accountStores";
 import { deferred, memoryApi, profileOf, textPost, type World } from "../testing/memoryApi";
 import { type Look, renderScreens, showRows, turnApp } from "../testing/screens";
 
@@ -144,6 +145,7 @@ describe("organisations", () => {
         [D, { ...page, name: "Adagio Two" }],
       ]),
     });
+    const said = jest.spyOn(storesFor(memory.api).announcer, "say");
     await search("ada");
     const name = en["organisationSearch.open"]
       .replace("{name}", isolate("Adagio"))
@@ -151,8 +153,8 @@ describe("organisations", () => {
     expect(await screen.findByRole("link", { name })).toBeOnTheScreen();
     expect(screen.queryByText(/Adagio Two/)).toBeNull();
     expect(within(screen.getByTestId("search-results")).queryByText(/Adagio/)).toBeNull();
-    const heard = screen.getByTestId("announcements");
-    expect(heard).toHaveTextContent(en["organisationSearch.announce"]);
+    // Before or after the outcome for people: each arrives when the hub answers.
+    expect(said).toHaveBeenCalledWith("organisationSearch.announce");
     await fireEvent.press(screen.getByRole("button", { name: en["search.sortHandle"] }));
     await screen.findByTestId("search-results");
     expect(memory.count("GET /organisations/search")).toBe(1);

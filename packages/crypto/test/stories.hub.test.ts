@@ -25,6 +25,7 @@ import {
   readAccountStories,
   readFollowedStories,
   readPlayback,
+  readProjectStories,
   StaffClient,
   systemClock,
   toBase64Url,
@@ -175,6 +176,82 @@ test("a viewer reads whom a story mentions until that person takes their name ou
   const out = { client: mentioned.client, storyId: story.storyIdText };
   expect(await endStoryMention(out)).toEqual({ ok: true });
   expect(await read()).toEqual([[null, true]]);
+});
+
+test("the stories in a project are checked each against its own author, and the members alone read those for them", async () => {
+  // It opens the projects too: without them no story names one.
+  const hub = await startHub({ env: { WS_TEST_HUB_PAID_WORK: "yes" } });
+  // What happens to a list of the project on its way to a member.
+  let edit = (_: Listed) => {};
+  const through: FetchFunction = (input, init) =>
+    input.includes("/by-project/")
+      ? editing((list) => edit(list))(input, init)
+      : fetch(input, init);
+  const account = async () => {
+    const created = await createAccount(crypto, {
+      baseUrl: hub.url,
+      hubRootKey: hub.rootKey,
+      store: new MemorySecretStore(),
+      allowCleartextSigning: true,
+      fetch: through,
+    });
+    if (!created.ok) throw new Error(`${created.step}: ${created.error.message}`);
+    return created;
+  };
+  const answered = <T>(answer: { ok: true; data: T } | { ok: false; error: Error }): T => {
+    if (!answer.ok) throw answer.error;
+    return answer.data;
+  };
+  const [ada, ben] = [await account(), await account()];
+  const named = { name: "Night Atlas", creation_key: "01".repeat(16) };
+  const { id: project } = answered(await ada.client.post("/projects", { body: named }));
+  const { id: invitation_id } = answered(
+    await ada.client.post("/projects/{id}/invitations", {
+      path: { id: project },
+      body: { account: ben.session.accountText, role: "contributor" },
+    }),
+  );
+  const accept = "/projects/{id}/invitations/{invitation_id}/accept";
+  answered(await ben.client.post(accept, { path: { id: project, invitation_id } }));
+  const ids: string[] = [];
+  for (const [by, text] of [
+    [ada, "By the owner."],
+    [ben, "By a member."],
+  ] as const) {
+    const story = by.session.signStory(text, { language: "en", createdAt: systemClock() });
+    const place = { project, membersOnly: true };
+    expect(await publishStory({ client: by.client, story, ...place })).toEqual({ ok: true });
+    ids.push(story.storyIdText);
+  }
+
+  const read = async (client = ben.client, member = true) => {
+    const viewer = crypto.createViewerState(hub.rootKey);
+    const list = await readProjectStories({ client, viewer, project, member });
+    if (!list.ok) throw list.error;
+    const texts = list.stories.map(({ story: { accountText, content } }) => [
+      accountText,
+      content.kind === "text" && content.text,
+    ]);
+    const off = list.stories.filter(({ takenOff }) => takenOff).length;
+    return [new Map(texts.map(([by, text]) => [by, text])), list.failed, off];
+  };
+  const both = [
+    [ada.session.accountText, "By the owner."],
+    [ben.session.accountText, "By a member."],
+  ] as const;
+  expect(await read()).toEqual([new Map(both), 0, 0]);
+  expect(await read(createApiClient({ baseUrl: hub.url }), false)).toEqual([new Map(), 0, 0]);
+
+  // What the hub serves of one author cannot spoil or stand for another's.
+  edit = ({ stories }) => tamper({ stories: stories.filter((one) => one.story_id === ids[0]) });
+  expect(await read()).toEqual([new Map(both.slice(1)), 1, 0]);
+  edit = () => {};
+
+  const off = { path: { story_id: ids[1] ?? "", project } };
+  answered(await ada.client.delete("/stories/{story_id}/pages/{project}", off));
+  // Its author alone still reads it, marked.
+  expect(await read()).toEqual([new Map(both), 0, 1]);
+  expect(await read(ada.client)).toEqual([new Map(both.slice(0, 1)), 0, 0]);
 });
 
 /** A 9:16 image, a new account on `hub`, and a publication of it that counts its requests. */
@@ -384,6 +461,12 @@ test("the story row names a followed account with a live story, and not a follow
 
   expect(await readFollowedStories({ client: reader.client })).toEqual({
     ok: true,
-    accounts: [{ account: teller.session.accountText, newestStoryId: story.storyIdText }],
+    accounts: [
+      {
+        account: teller.session.accountText,
+        newestStoryId: story.storyIdText,
+        isProject: false,
+      },
+    ],
   });
 });

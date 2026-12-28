@@ -11,7 +11,7 @@ import recordings from "@whitespace/crypto/test-recordings-fixture";
 import type { ImageDecoder, PostImage } from "../images/read";
 import type { AccountApi } from "../session/controller";
 import type { ImageGate } from "../state/images";
-import { fakeHub } from "../testing/fakeHub";
+import { fakeHub, problem } from "../testing/fakeHub";
 import { environmentFor, newDevice, startedController } from "../testing/session";
 import {
   AUTHOR,
@@ -244,6 +244,7 @@ const pictureRun = (): Parameters<AccountApi["publishImageStory"]>[0] => ({
   organisation: null,
   part: null,
   partnership: null,
+  project: null,
   resumable: null,
   signal: new AbortController().signal,
   onProgress: () => {},
@@ -337,7 +338,8 @@ it("gives a story its signed label or the hub's mark, and says that another is o
     unsupported: ["s2"],
   };
   const readAccountStories = async () => list as unknown as core.StoryList;
-  const { api, hub } = await signedIn(OTHER, { readAccountStories });
+  const readProjectStories = readAccountStories;
+  const { api, hub } = await signedIn(OTHER, { readAccountStories, readProjectStories });
   const payer = { id: paidBy, name: "Studio North" };
   hub.queue("GET /organisations/{account}/page", {
     status: 200,
@@ -356,6 +358,18 @@ it("gives a story its signed label or the hub's mark, and says that another is o
       failed: false,
       unsupported: ["s2"],
     },
+  });
+
+  // Only a member's reads of the pictures are signed.
+  for (const member of [true, false]) {
+    const shown = await api.readProjectStories(paidBy, member, new AbortController().signal);
+    const image = { shownBy: { id: "s0", inProject: member } };
+    expect(shown).toMatchObject({ value: { stories: [{ content: { image } }, {}] } });
+  }
+  hub.queue("DELETE /stories/s0/pages/{account}", problem(404, "page_not_found"));
+  expect(await api.takeStoryOff("s0", paidBy, null)).toEqual({
+    ok: false,
+    problem: { kind: "story_not_taken_off" },
   });
 });
 

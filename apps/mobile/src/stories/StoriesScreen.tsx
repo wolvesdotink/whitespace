@@ -29,9 +29,9 @@ import { nameOf } from "../people/PeopleList";
 import { publishedByHref, reportStoryHref, storyLikersHref } from "../people/routes";
 import { useLeave } from "../people/useLeave";
 import { type AccountApi, isAccountId, type Story } from "../session/controller";
-import type { Problem } from "../session/problems";
+import { type Problem, pageRefusal } from "../session/problems";
 import { ShareButton } from "../share/ShareButton";
-import { readByline, storesFor, useSnapshot } from "../state/accountStores";
+import { type Byline, bylinesOf, readByline, storesFor, useSnapshot } from "../state/accountStores";
 import { highlightOf } from "../state/highlights";
 import { OwnViews } from "../views/OwnViews";
 import { useSeen } from "../views/useSeen";
@@ -40,7 +40,7 @@ import { type AdvanceStory, IMAGE_STORY_MS, readingTimeMs, useAdvance } from "./
 import { StoryAnswer } from "./StoryAnswer";
 import { StoryFrame } from "./StoryFrame";
 import { StoryMention } from "./StoryMention";
-import { useShownStories } from "./useStories";
+import { readStoriesInProject, useShownStories } from "./useStories";
 
 type Read =
   | { readonly kind: "loading" }
@@ -49,15 +49,77 @@ type Read =
   | { readonly kind: "missing" }
   | {
       readonly kind: "ready";
+      /** Of the account, or of the project. */
       readonly name: string;
-      /** Whether that is a person, who can be answered, and not an organisation. */
-      readonly person: boolean;
+      /** The project they are in, or `null` for the stories of an account. */
+      readonly project: ShownProject | null;
+      /** What names each author. */
+      readonly authors: ReadonlyMap<string, Byline>;
       /** Oldest first, as they verified when the screen read them. */
       readonly stories: readonly Story[];
       readonly failed: boolean;
       /** The ids of those this version cannot show. */
       readonly unsupported: readonly string[];
     };
+
+/** What the viewer has to know of a project. */
+type ShownProject = {
+  /** Whether the reader is its owner or an admin, who take a story off it. */
+  readonly manages: boolean;
+  /** The reader's role in the organisation for which they act there, as the hub says it, or `null`. */
+  readonly acts: Role | null;
+  /**
+   * Since when everybody reads what is sent there, in seconds since the Unix
+   * epoch, or `null` while they do not. What was sent before stays with the
+   * members, also once the project is public.
+   */
+  readonly openSince: number | null;
+};
+
+/**
+ * The stories in the project `id`, as a member reads them, as whoever acts
+ * there for `organisation` does, or as everybody does.
+ */
+async function readProject(
+  api: AccountApi,
+  id: string,
+  organisation: string | null,
+  signal: AbortSignal,
+): Promise<Read> {
+  const projects = organisation === null ? api.projects : api.projectsOf(organisation);
+  const own = await projects.read(id);
+  if (!own.ok && pageRefusal(own.problem) !== "not_found") {
+    return { kind: "error", problem: own.problem };
+  }
+  const page = own.ok ? own : await api.projects.readPublicPage(id);
+  if (!page.ok) {
+    return pageRefusal(page.problem) === "not_found"
+      ? { kind: "missing" }
+      : { kind: "error", problem: page.problem };
+  }
+  // An address can claim any role, so what the organisation's stories offer asks the hub.
+  const voice = own.ok && organisation !== null ? await api.organisations.read(organisation) : null;
+  if (voice?.ok === false && pageRefusal(voice.problem) !== "not_found") {
+    return { kind: "error", problem: voice.problem };
+  }
+  const answer = await readStoriesInProject(api, id, own.ok, signal);
+  if (!answer.ok) return { kind: "error", problem: answer.problem };
+  const authors = answer.value.stories.map(({ account }) => account);
+  const { isPrivate, pageDown, publicAt, role } = own.ok
+    ? own.value
+    : { isPrivate: false, pageDown: false, publicAt: 0, role: "contributor" };
+  return {
+    kind: "ready",
+    name: page.value.name,
+    project: {
+      manages: role !== "contributor",
+      acts: voice?.ok ? voice.value.role : null,
+      openSince: isPrivate || pageDown ? null : publicAt,
+    },
+    authors: await bylinesOf(api, authors),
+    ...answer.value,
+  };
+}
 
 const NONE: readonly Story[] = [];
 const web = Platform.OS === "web";
@@ -78,7 +140,7 @@ const web = Platform.OS === "web";
  * Nothing is sent when it moves on.
  *
  * On the account's own stories, and on those of an organisation where its
- * `role` is editor or more, "Delete story" deletes the one on screen
+ * `role` is editor or more, in a project too, "Delete story" deletes the one on screen
  * after a question. The next story shows then, or the one before it, with
  * focus on the heading; after the last one the screen closes to the own
  * profile. The announcements say that the story is deleted, and the
@@ -97,6 +159,13 @@ const web = Platform.OS === "web";
  * Where the story would get too low to see, the screen scrolls above the bar,
  * and the story stands before what belongs to it.
  *
+ * With `inProject` they are the stories in the project `account`, of several
+ * authors, and a sentence under each says whose it is. What the screen offers
+ * goes by who wrote the story on screen, who also reads there that one was
+ * taken off the project. The project's owner and admins take
+ * one of somebody else off the project, which deletes nothing. A story that
+ * only the members read cannot be shared, and has no views.
+ *
  * The heart in the bar likes the story on screen, if it is not the person's
  * own; under an own one a button leads to who likes it, and one keeps it on
  * the profile as a highlight.
@@ -105,11 +174,17 @@ export function StoriesScreen({
   api,
   account,
   role = null,
+  inProject = false,
+  organisation = null,
   first,
 }: {
   api: AccountApi;
+  /** An account's id, or with `inProject` a project's. */
   account: string;
   role?: Role | null;
+  inProject?: boolean;
+  /** For which organisation the account acts in that project, if it is no member itself. */
+  organisation?: string | null;
   /** The story to begin with, by id, instead of the oldest. */
   first?: string;
 }) {
@@ -117,19 +192,13 @@ export function StoriesScreen({
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const linkTo = useLinkTo();
-  const own = account === api.account;
-  const leave = useLeave(own ? "/profile" : "/");
+  const leave = useLeave(account === api.account ? "/profile" : "/");
   const focused = useIsFocused();
   const inView = useLatest(focused);
   const router = useRouter();
   const { announcer, opened, images, storyLikes, archive, highlights, keeper } = storesFor(api);
   const kept = useSnapshot(archive);
   const row = useSnapshot(highlights);
-  useEffect(() => {
-    if (!own) return;
-    void archive.read();
-    void highlights.load();
-  }, [own, archive, highlights]);
   const [read, setRead] = useState<Read>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   // The story the person went to; `null` shows the first.
@@ -154,6 +223,12 @@ export function StoriesScreen({
       return;
     }
     const stop = new AbortController();
+    if (inProject) {
+      void readProject(api, account, organisation, stop.signal).then((now) => {
+        if (!stop.signal.aborted) setRead(now);
+      });
+      return () => stop.abort();
+    }
     void Promise.all([readByline(api, account), api.readStories(account, stop.signal)]).then(
       ([author, stories]) => {
         if (!author.ok) setRead({ kind: "error", problem: author.problem });
@@ -161,13 +236,13 @@ export function StoriesScreen({
         else if (author.value.kind === "none") setRead({ kind: "missing" });
         else {
           const name = nameOf(author.value, intl);
-          const person = author.value.kind === "profile";
-          setRead({ kind: "ready", name, person, ...stories.value });
+          const authors = new Map([[account, author.value]]);
+          setRead({ kind: "ready", name, project: null, authors, ...stories.value });
         }
       },
     );
     return () => stop.abort();
-  }, [api, account, attempt]);
+  }, [api, account, inProject, organisation, attempt]);
 
   const all = read.kind === "ready" ? read.stories : NONE;
   const shown = useShownStories(api, all);
@@ -180,6 +255,7 @@ export function StoriesScreen({
       ? shown[0]
       : shown.find((candidate) => candidate.id === chosen || all.indexOf(candidate) > at);
   const index = story === undefined ? -1 : shown.indexOf(story);
+  const project = read.kind === "ready" ? read.project : null;
   // The account's name once the last story stopped on screen.
   const endedFor =
     read.kind === "ready" && story === undefined && chosen !== null ? read.name : null;
@@ -188,6 +264,28 @@ export function StoriesScreen({
   const answering = answer.confirming;
   // The person still answers a story that is no longer on screen.
   const over = answering && story?.id !== chosen;
+  // Whose story it is: the one on screen, or the one that the person still answers.
+  const author = (inProject ? (over ? all[at] : story)?.account : undefined) ?? account;
+  const own = author === api.account;
+  // Whether it is by the organisation in which the account may do that.
+  const acts = project === null ? role : project.acts;
+  const speaks = edits(acts) && author === (inProject ? organisation : account);
+  const byline = read.kind === "ready" ? read.authors.get(author) : undefined;
+  const authorNameOf = (by: string) =>
+    nameOf((read.kind === "ready" ? read.authors.get(by) : undefined) ?? { kind: "unknown" }, intl);
+  const authorName = authorNameOf(author);
+  // Not one for the members of the project alone, or taken off: the hub counts
+  // no view of it, and shows it to nobody else.
+  const forEveryone =
+    project === null ||
+    (!story?.takenOff &&
+      project.openSince !== null &&
+      (story?.publishedAt ?? 0) > project.openSince);
+  useEffect(() => {
+    if (!own) return;
+    void archive.read();
+    void highlights.load();
+  }, [own, archive, highlights]);
 
   // The first story becomes the chosen one, so its end is noticed too. A
   // story that stopped on screen gives way to the next, and says so.
@@ -206,9 +304,15 @@ export function StoriesScreen({
     if (!focused || over || shownId === undefined || shownId === chosen) return;
     setChosen(shownId);
     if (chosen === null) return;
-    if (advertising !== null) announcer.say("stories.endedNextAdvertising", { label: advertising });
-    else announcer.say("stories.endedNext");
-  }, [focused, over, shownId, chosen, announcer, advertising]);
+    if (inProject) {
+      const name = isolate(authorName);
+      if (advertising !== null) {
+        announcer.say("stories.project.endedNextAdvertising", { name, label: advertising });
+      } else announcer.say("stories.project.endedNext", { name });
+    } else if (advertising !== null) {
+      announcer.say("stories.endedNextAdvertising", { label: advertising });
+    } else announcer.say("stories.endedNext");
+  }, [focused, over, shownId, chosen, announcer, advertising, inProject, authorName]);
   // Focus on a video's own controls goes with it when the next story comes.
   const before = useRef(shownId);
   useEffect(() => {
@@ -238,7 +342,12 @@ export function StoriesScreen({
     if (button && index + step === 0) focus(next.current);
     const ago = agoOf(api, target, intl);
     const label = advertisingOf(target, intl);
-    if (label !== null) {
+    if (target.takenOff) announcer.say("stories.project.shownOff", { ago });
+    else if (inProject) {
+      const name = isolate(authorNameOf(target.account));
+      if (label !== null) announcer.say("stories.project.shownAdvertising", { name, ago, label });
+      else announcer.say("stories.project.shown", { name, ago });
+    } else if (label !== null) {
       announcer.say("stories.shownAdvertising", { ago, label });
     } else announcer.say("stories.shown", { ago });
   };
@@ -271,21 +380,30 @@ export function StoriesScreen({
           ready,
         };
   useAdvance(advanceStory, paused || answering || !focused, () => go(1));
-  useSeen(api, "stories", ready && !over && account !== api.account ? shownId : undefined);
+  useSeen(api, "stories", ready && !over && !own && forEveryone ? shownId : undefined);
 
   const deleteStory = async (id: string) => {
-    const answer = await api.deleteStory(id, own ? undefined : account);
+    const answer = await api.deleteStory(id, own ? undefined : author);
     if (!answer.ok) return answer;
     // Tried again, the hub answers as before.
     const dropped = own ? await archive.remove(id) : answer;
     if (!dropped.ok) return dropped;
     announcer.say("stories.deleted");
+    leaveOut(id);
+    return answer;
+  };
+  const takeOff = async (id: string) => {
+    const answer = await api.takeStoryOff(id, account, organisation);
+    if (!answer.ok) return answer;
+    announcer.say("stories.project.tookOff");
+    leaveOut(id);
+    return answer;
+  };
+  /** Goes on without the story `id`, or leaves after the last one. */
+  const leaveOut = (id: string) => {
     const after = shown[index + 1] ?? shown[index - 1];
     // Closed or covered by another page meanwhile, the viewer leaves nothing.
-    if (after === undefined && inView.current && start.current !== null) {
-      leave();
-      return answer;
-    }
+    if (after === undefined && inView.current && start.current !== null) return leave();
     setRead((current) =>
       current.kind === "ready"
         ? { ...current, stories: current.stories.filter((candidate) => candidate.id !== id) }
@@ -294,7 +412,6 @@ export function StoriesScreen({
     setChosen(after?.id ?? null);
     // The control left with its story.
     focus(start.current);
-    return answer;
   };
   const endMention = async (id: string) => {
     const answer = await api.endStoryMention(id);
@@ -329,8 +446,8 @@ export function StoriesScreen({
     !read.unsupported.includes(first) &&
     all.every(({ id }) => id !== first);
 
-  const share = story !== undefined && (
-    <ShareButton story={story.id} account={account} onAsk={() => setPlaying(false)} />
+  const share = story !== undefined && forEveryone && (
+    <ShareButton story={story.id} {...{ account, inProject }} onAsk={() => setPlaying(false)} />
   );
 
   const name = read.kind === "ready" ? read.name : null;
@@ -358,7 +475,11 @@ export function StoriesScreen({
       );
       break;
     case "missing":
-      body = <Text aria-live="polite">{intl.formatMessage({ id: "stories.missing" })}</Text>;
+      body = (
+        <Text aria-live="polite">
+          {intl.formatMessage({ id: inProject ? "projectPage.missing" : "stories.missing" })}
+        </Text>
+      );
       break;
     case "ready":
       // The sentence for no story would be false beside a story that this
@@ -393,7 +514,7 @@ export function StoriesScreen({
               { id: "stories.published" },
               { ago: agoOf(api, story, intl) },
             )}
-            label={intl.formatMessage({ id: "stories.story" }, { name: isolate(read.name) })}
+            label={intl.formatMessage({ id: "stories.story" }, { name: isolate(authorName) })}
             onClose={leave}
             scrolled={scrolled}
           />
@@ -451,15 +572,23 @@ export function StoriesScreen({
           <Notice
             testID="stories-sent-gone"
             size="caption"
-            text={intl.formatMessage({ id: "stories.sentGone" }, { name: isolate(read.name) })}
+            text={intl.formatMessage({ id: "stories.sentGone" })}
           />
         )}
         {body}
+        {project !== null && name !== null && story !== undefined && !over && (
+          <Text tone="muted" testID="story-author">
+            {intl.formatMessage(
+              { id: story.takenOff ? "stories.project.off" : "stories.project.by" },
+              { name: isolate(authorName), project: isolate(name) },
+            )}
+          </Text>
+        )}
         {answering && chosen !== null && name !== null && (
           <StoryAnswer
             api={api}
-            account={account}
-            name={isolate(name)}
+            account={author}
+            name={isolate(authorName)}
             story={chosen}
             ended={over}
             onClose={answer.cancel}
@@ -474,9 +603,11 @@ export function StoriesScreen({
             onEnd={() => endMention(story.id)}
           />
         )}
-        {(own || edits(role)) && !answering && story !== undefined && (
+        {(own || speaks) && !answering && story !== undefined && (
           <View style={{ gap: theme.space.sm }}>
-            {own && <OwnViews key={`views-${story.id}`} api={api} kind="stories" id={story.id} />}
+            {own && forEveryone && (
+              <OwnViews key={`views-${story.id}`} api={api} kind="stories" id={story.id} />
+            )}
             {own && (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
                 <PillButton
@@ -511,36 +642,53 @@ export function StoriesScreen({
             />
           </View>
         )}
-        {!own && edits(role) && !answering && story !== undefined && (
+        {!own && speaks && !answering && story !== undefined && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
             <PillButton
-              {...linkTo(storyLikersHref(story.id, account))}
+              {...linkTo(storyLikersHref(story.id, author))}
               label={intl.formatMessage({ id: "storyLikers.voiceTitle" })}
             />
-            {(role === "admin" || role === "owner") && (
+            {(acts === "admin" || acts === "owner") && (
               <PillButton
-                {...linkTo(publishedByHref("story", story.id, account))}
+                {...linkTo(publishedByHref("story", story.id, author))}
                 label={intl.formatMessage({ id: "publishedBy.title" })}
               />
             )}
           </View>
         )}
+        {!own &&
+          author !== organisation &&
+          project?.manages &&
+          !answering &&
+          name !== null &&
+          story !== undefined && (
+            <AskedStep
+              key={`off-${story.id}`}
+              label={intl.formatMessage({ id: "stories.project.takeOff" })}
+              question={intl.formatMessage(
+                { id: "stories.project.takeOffConfirm" },
+                { name: isolate(authorName), project: isolate(name) },
+              )}
+              onAsk={() => setPlaying(false)}
+              onGo={() => takeOff(story.id)}
+            />
+          )}
         {!own && !answering && read.kind === "ready" && story !== undefined && (
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: theme.space.sm }}>
-            {MESSAGES_OFFERED && read.person && (
+            {MESSAGES_OFFERED && byline?.kind === "profile" && (
               <PillButton
                 ref={answer.trigger}
                 label={intl.formatMessage({ id: NAMED_LABELS.answerStory.label })}
                 name={intl.formatMessage(
                   { id: NAMED_LABELS.answerStory.name },
-                  { name: isolate(read.name) },
+                  { name: isolate(authorName) },
                 )}
                 onPress={answer.ask}
               />
             )}
             <ReportStory
               id={story.id}
-              author={read.name}
+              author={authorName}
               mention={story.mentioned === api.account}
               onAsk={() => setPlaying(false)}
             />

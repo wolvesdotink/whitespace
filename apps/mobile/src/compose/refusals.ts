@@ -147,6 +147,8 @@ export function problemOfMediaStory(
   if (code === "story_deleted") return { kind: "story_over" };
   if (code === "page_not_public") return { kind: "voice", why: "not_public" };
   if (code === "mention_refused") return { kind: "mention_refused" };
+  if (code === "page_not_found") return { kind: "story_not_placed", why: "no_member" };
+  if (code === "project_public") return { kind: "story_not_placed", why: "now_public" };
   const video = medium === "video";
   if (code === "storage_full") {
     return { kind: video ? "story_video" : "story_photo", fault: "no_room" };
