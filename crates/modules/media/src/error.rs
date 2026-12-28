@@ -154,6 +154,8 @@ pub enum Code {
     /// `node_conflict`: another node is connected, or the account's node
     /// changed while the hub checked this one.
     NodeConflict,
+    /// `nodes_closed`: this hub connects no nodes, or no more.
+    NodesClosed,
     /// `node_photos_only`: the account uploads to its own node, and a video or
     /// a file of sound does not go there yet.
     NodePhotosOnly,
@@ -202,7 +204,7 @@ pub enum Code {
 
 impl Code {
     /// Every code, for tests and documentation.
-    pub const ALL: [Self; 60] = [
+    pub const ALL: [Self; 61] = [
         Self::Malformed,
         Self::OverLimit,
         Self::UnknownVersion,
@@ -247,6 +249,7 @@ impl Code {
         Self::NodeRefused,
         Self::NodeCheckFailed,
         Self::NodeConflict,
+        Self::NodesClosed,
         Self::NodePhotosOnly,
         Self::ScanNotFound,
         Self::ScanPending,
@@ -343,6 +346,7 @@ impl Code {
             Self::NodeRefused => "node_refused",
             Self::NodeCheckFailed => "node_check_failed",
             Self::NodeConflict => "node_conflict",
+            Self::NodesClosed => "nodes_closed",
             Self::NodePhotosOnly => "node_photos_only",
             Self::ScanNotFound => "scan_not_found",
             Self::ScanPending => "scan_pending",
@@ -392,6 +396,7 @@ impl Code {
             | Self::WrongAudience
             | Self::WrongAccount
             | Self::Delisted
+            | Self::NodesClosed
             | Self::NotAMember => StatusCode::FORBIDDEN,
             Self::NotYetValid
             | Self::Expired

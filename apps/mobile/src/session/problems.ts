@@ -220,6 +220,7 @@ const NODE_MESSAGES = {
   node_refused: "computer.error.refused",
   node_check_failed: "computer.error.check",
   node_conflict: "computer.error.conflict",
+  nodes_closed: "computer.error.closed",
   hosted_storage_off: "computer.error.off",
   unavailable: "computer.error.later",
   // Of an organisation's computer; the identity module's, which this one passes on.

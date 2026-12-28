@@ -429,3 +429,39 @@ describe("a photo through the hub's relay", () => {
     expect((await relayed(() => refusal(404, "relay_off"), true)).read).toBeNull();
   });
 });
+
+describe("the hub's preview of a photo on somebody's own computer", () => {
+  /** Whether it was shown, and what was asked, at a hub that answers each path with its status. */
+  async function preview(statuses: { open: number; members: number }, inProject: boolean) {
+    const sent: { path: string; signed: boolean }[] = [];
+    const { api } = await signedIn(OTHER, {}, (hub) => async (input, init) => {
+      const { pathname } = new URL(input);
+      if (!pathname.startsWith("/media/previews")) return hub.fetch(input, init);
+      const signed = new Headers(init.headers).has("Whitespace-Signature");
+      sent.push({ path: pathname, signed });
+      const status = signed ? statuses.members : statuses.open;
+      if (status === 200) return new Response(JPEG);
+      const problem = { type: "about:blank", title: "no", status, code: "not_found" };
+      const headers = { "content-type": "application/problem+json" };
+      return new Response(JSON.stringify(problem), { status, headers });
+    });
+    const image = firstImage(await api.readPostsOf(AUTHOR, null));
+    const shownBy = { id: IMAGE_POST_ID, inProject };
+    const read = await api.readPreview({ ...image, shownBy }, new AbortController().signal);
+    return { shown: read !== null, sent, original: image.original };
+  }
+
+  it("is asked without saying who asks, and with a signature only for what a project alone shows", async () => {
+    const everyone = await preview({ open: 200, members: 404 }, true);
+    const open = {
+      path: `/media/previews/${IMAGE_POST_ID}/${everyone.original}`,
+      signed: false,
+    };
+    expect(everyone).toMatchObject({ shown: true, sent: [open] });
+    const member = await preview({ open: 404, members: 200 }, true);
+    const path = `/media/previews-for-members/${IMAGE_POST_ID}/${member.original}`;
+    expect(member).toMatchObject({ shown: true, sent: [open, { path, signed: true }] });
+    const gone = await preview({ open: 404, members: 200 }, false);
+    expect(gone).toMatchObject({ shown: false, sent: [open] });
+  });
+});

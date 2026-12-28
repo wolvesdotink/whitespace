@@ -23,6 +23,12 @@ pub fn path(content: &str, photo: &[u8]) -> String {
     format!("/media/relay/{content}/v1/objects/{photo}")
 }
 
+/// The path of the hub's preview of `photo` in the post or the story `content`.
+pub fn preview_path(content: &str, photo: &[u8]) -> String {
+    let photo = ContentId::of(photo).to_text();
+    format!("/media/previews/{content}/{photo}")
+}
+
 /// What the node answers for one photo.
 #[derive(Clone)]
 pub enum Answer {
@@ -115,6 +121,21 @@ pub fn relay_from(setup: &mut Setup, hosted: &Hosted, node: Arc<PhotoNode>) {
     let app = ws_api::app(&registry, setup.state.clone(), limits);
     let app = app.unwrap_or_else(|err| panic!("{err}"));
     setup.app = ws_api::mount_storage(app, hosted.router.clone());
+}
+
+/// Gives `photo` a preview: `small`, which the provider holds.
+pub async fn give_preview(pool: &PgPool, photo: &[u8], small: &[u8]) {
+    let [original, id] = [photo, small].map(|bytes| ContentId::of(bytes).to_bytes().to_vec());
+    let given = sqlx::query(
+        "INSERT INTO media.previews (original, content_id, size, waits_until)
+         VALUES ($1, $2, $3, 0)",
+    );
+    let given = given.bind(original).bind(id);
+    let given = given.bind(i64::try_from(small.len()).unwrap());
+    given
+        .execute(pool)
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
 }
 
 /// Records every photo registered so far as one at the node.

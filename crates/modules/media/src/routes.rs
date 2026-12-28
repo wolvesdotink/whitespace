@@ -38,6 +38,7 @@ mod attachments;
 mod backups;
 mod nodes;
 mod pictures;
+mod previews;
 mod relay;
 
 pub use attachments::AttachmentBody;
@@ -75,6 +76,7 @@ pub(crate) fn router(env: Env) -> OpenApiRouter<AppState> {
         .routes(limited(LimitClass::AccountRead, routes!(get_manifest)))
         .merge(nodes::router())
         .merge(pictures::router())
+        .merge(previews::router())
         .merge(relay::router())
         .merge(attachments::router())
         .routes(limited(LimitClass::MediaManifest, routes!(put_scan)))

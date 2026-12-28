@@ -161,6 +161,27 @@ A key opens one gift at a time to a person, and nothing else. Support to organis
 
 A live key works only with `WS_STRIPE_LIVE=on` in the site file. The limits have defaults, see `WS_PAYMENTS_` in the table of settings in the README.
 
+### Photos on people's own computers
+
+A person can keep the photos they publish on a computer of their own, which runs `ws-node` ([decision 0005](decisions/0005-connect-a-node.md)). Two switches open this: `WS_API_STORAGE_NODES` for the hub, and `EXPO_PUBLIC_OWN_COMPUTER` for the build of an app, which shows the way to connect one. Both are off.
+
+Before you open it:
+
+- Hosted storage runs, as after the steps above. The hub keeps the previews there, and photos of everybody else.
+- `systemctl is-active ws-fetch.socket` on the hub says `active`. The hub reaches people's computers through it.
+- Decide about `WS_API_MEDIA_RELAY`. With `on`, viewers get these photos through your server and you pay for the traffic. With `off`, the app asks each viewer before it loads from somebody's computer, which then sees their network address.
+- Your terms and your privacy text say that people can do this, and what whoever runs such a computer has to do. That is question 2 of the decision, for your lawyer.
+
+Open it in this order:
+
+1. **The hub.** Write `WS_API_STORAGE_NODES=on` into the site file, and run `pack` and the commands after it as for a renewal, without `certify`.
+2. **The web app.** Run `export EXPO_PUBLIC_OWN_COMPUTER=open` before `deploy/release.sh`, then update as usual.
+3. **The phone apps.** Set the same before `apps/mobile/scripts/release.sh`.
+
+The other order loses no photo either: a hub that is off refuses every new computer, the app says so, and photos go to your storage as before.
+
+To close it, take the line out of the site file and leave the apps as they are. New photos then go to your storage. The photos on computers stay, the hub goes on renewing their leases, and viewers go on seeing them. Do not build an app without the switch while anybody has a computer connected: that screen is where people give the computer a new address, and a computer the hub no longer finds loses its photos within seven days. Tell the people with a computer before you close it, since their app goes on saying that new photos go there.
+
 ### Smaller versions of videos
 
 A video plays as it was uploaded, and on a slow line it stops again and again. A server of its own makes smaller versions ([decision 0008](decisions/0008-transcoding-service.md)). `infra/` declares it and rents none: rent one when that is worth its price to you.

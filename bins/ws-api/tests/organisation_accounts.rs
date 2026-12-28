@@ -2569,6 +2569,8 @@ const LEFT_BEHIND: &str = "WITH posts AS (UPDATE posts.posts SET author_left = t
 /// in the test below.
 const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     // A photo on a node: `a_photo_on_a_node_is_for_who_reads_what_shows_it`.
+    "GET /media/previews-for-members/{post_or_story_id}/{object_id}",
+    "GET /media/previews/{post_or_story_id}/{object_id}",
     "GET /media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}",
     "GET /media/relay/{post_or_story_id}/v1/objects/{object_id}",
     // For its author, or the members of the organisation that is.
@@ -2936,8 +2938,8 @@ async fn only_its_members_find_a_post_in_a_private_project(pool: PgPool) {
     assert_eq!(list["posts"], json!([]));
 }
 
-/// The photos of a post and of a story in a private project come to its members
-/// alone, who sign for them. Everyone gets that of the post once the project is
+/// The photos of a post and of a story in a private project, and the hub's
+/// previews of them, come to its members alone, who sign for them. Everyone gets that of the post once the project is
 /// public.
 #[sqlx::test(migrations = false)]
 async fn a_photo_on_a_node_is_for_who_reads_what_shows_it(pool: PgPool) {
@@ -2970,21 +2972,35 @@ async fn a_photo_on_a_node_is_for_who_reads_what_shows_it(pool: PgPool) {
     assert_eq!(sent.status, StatusCode::CREATED, "{:?}", sent.body);
     relay::move_photos(&pool).await;
 
-    for (content, photo) in [(&post, &photo), (&story, &tall)] {
+    // Each stands in for the preview of the other.
+    relay::give_preview(&pool, &photo, &tall).await;
+    relay::give_preview(&pool, &tall, &photo).await;
+
+    for (content, photo, small) in [(&post, &photo, &tall), (&story, &tall, &photo)] {
         node.hold(photo);
-        for sql in [PRIVATE, PUBLIC] {
+        let (relayed, preview) = (
+            relay::path(content, photo),
+            relay::preview_path(content, photo),
+        );
+        for (sql, public, bytes) in [
+            (PRIVATE, &relayed, photo),
+            (PRIVATE, &preview, small),
+            (PUBLIC, &relayed, photo),
+            (PUBLIC, &preview, small),
+        ] {
             run(&pool, sql).await;
-            let public = relay::path(content, photo);
-            let signed = public.replace("/relay/", "/relay-for-members/");
+            let signed = public
+                .replace("/relay/", "/relay-for-members/")
+                .replace("/previews/", "/previews-for-members/");
             // What was sent while the project was private stays with its members.
             let everyone = sql == PUBLIC && content == &post;
             for (request, reads) in [
-                (get(&public), everyone),
+                (get(public), everyone),
                 (setup.signed(stranger, "GET", &signed, ""), everyone),
                 (setup.signed(&member, "GET", &signed, ""), true),
             ] {
                 let reply = setup.send(request).await;
-                let found = reply.status == StatusCode::OK && reply.body == *photo;
+                let found = reply.status == StatusCode::OK && reply.body == *bytes;
                 assert_eq!(found, reads, "{sql} {}: {public}", reply.status);
                 // A shared copy would reach people outside the project.
                 assert_eq!(reply.header("cache-control"), "no-store");
@@ -4457,6 +4473,8 @@ async fn what_was_commented_in_a_private_project_stays_with_its_members(pool: Pg
 /// [`NO_READ_OF_ANOTHERS_POST`].
 const NO_READ_OF_ANOTHERS_STORY: &[&str] = &[
     // A photo on a node: `a_photo_on_a_node_is_for_who_reads_what_shows_it`.
+    "GET /media/previews-for-members/{post_or_story_id}/{object_id}",
+    "GET /media/previews/{post_or_story_id}/{object_id}",
     "GET /media/relay-for-members/{post_or_story_id}/v1/objects/{object_id}",
     "GET /media/relay/{post_or_story_id}/v1/objects/{object_id}",
     // For its author, the members of the organisation that is, or the owner and

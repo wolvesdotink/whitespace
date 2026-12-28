@@ -74,7 +74,7 @@ Each part below can open before or after step 40, on its own:
 41. **Working together without a price,** then **public projects** and **organisations,** after the legal check of step 2. For the last two, [the guide](deploy.md#open-the-closed-parts) says what has to be true and which line opens them.
 42. **Private messages,** after the review of step 6.
 43. **Videos and sound,** after the answer on the patents and the music rights. Rent [the server for smaller versions](deploy.md#smaller-versions-of-videos) the same day. Video stories come last, once the apps people use can show them.
-44. **Photos on people's own computers.**
+44. **Photos on people's own computers,** after question 2 of [the decision](decisions/0005-connect-a-node.md#open-questions-for-the-owner) has its answer: [what has to be true and which line comes first](deploy.md#photos-on-peoples-own-computers).
 45. **Money,** each kind after its answer of steps 2 and 4: first [everything against a test account](../crates/ws-stripe/README.md#against-a-test-account), then one-off support to people, then the other kinds of support, then paid work with partnerships, [which one line opens](deploy.md#open-the-closed-parts). The rules of the stores on paying outside the app come before the first.
 
 ## 8. What comes back

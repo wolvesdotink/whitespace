@@ -112,7 +112,7 @@ import {
 } from "../projects/api";
 import { NO_PUSH, type PushPlatform } from "../push/push";
 import type { RecordingCopy, RecordingKit } from "../recordings/prepare";
-import type { ImageGate, ReadImage, RelayImage } from "../state/images";
+import type { ImageGate, ReadImage, ReadPreview, RelayImage } from "../state/images";
 import type { Kept } from "../state/keptWords";
 import type { PagePicture } from "../state/pictures";
 import { eraseStoryArchive } from "../state/storyArchive";
@@ -1303,6 +1303,11 @@ export interface AccountApi extends BlocksApi {
   removePicture(page: string): Promise<Outcome<null>>;
   /** Downloads an image as `readImage` does, through the hub's relay. The image store is its one caller. */
   relayImage: RelayImage;
+  /**
+   * Reads the hub's small preview of an image on somebody's own computer, or
+   * `null` where the hub or the decoder gives none. The image store alone calls it.
+   */
+  readPreview: ReadPreview;
 }
 
 /**
@@ -1321,6 +1326,7 @@ export type VisitorApi = Pick<
   | "readComments"
   | "readImage"
   | "relayImage"
+  | "readPreview"
   | "readPicture"
 > & { readonly account: null; readonly money: Pick<MoneyApi, "readRaised" | "readSupporters"> };
 
@@ -2931,6 +2937,15 @@ export class SessionController {
         return post.kind === "text" && post.paidPartnership && paidBy ? { ...post, paidBy } : post;
       });
     };
+    /** A picture that the hub sent, decoded, or `null` where this platform or a broken answer gives none. */
+    const drawn = async (sent: Pick<Response, "arrayBuffer">, type: string) => {
+      try {
+        const bytes = new Uint8Array(await sent.arrayBuffer());
+        return (await env.decodeImage?.(bytes, type)) ?? null;
+      } catch {
+        return null;
+      }
+    };
     const readThrough = (
       image: PostImage,
       signal: AbortSignal,
@@ -4458,22 +4473,27 @@ export class SessionController {
           ? { kind: "failed", failure: "not_relayed" }
           : read;
       },
+      readPreview: async ({ original, shownBy }, signal) => {
+        if (!live() || env.decodeImage === undefined) return null;
+        const request = { path: { post_or_story_id: shownBy.id, object_id: original }, signal };
+        const open = await hub.get("/media/previews/{post_or_story_id}/{object_id}", request);
+        if (open.ok) return drawn(open.data, "image/webp");
+        const { error } = open;
+        if (!shownBy.inProject || error.kind !== "problem" || !error.is("not_found")) return null;
+        // As with the relay: this request alone says who asks.
+        const forMembers = await hub.get(
+          "/media/previews-for-members/{post_or_story_id}/{object_id}",
+          request,
+        );
+        return forMembers.ok ? drawn(forMembers.data, "image/webp") : null;
+      },
       readPicture: async ({ page, id, member }, signal) => {
         if (!live() || env.decodeImage === undefined) return null;
         const input = { path: { page, content_id: id }, signal };
         const answer = await (member === true
           ? hub.get("/media/member-pictures/{page}/{content_id}", input)
           : hub.get("/media/pictures/{page}/{content_id}", input));
-        if (!answer.ok) return null;
-        try {
-          return await env.decodeImage(
-            new Uint8Array(await answer.data.arrayBuffer()),
-            PUBLISH_TYPE,
-          );
-        } catch {
-          // The answer broke off.
-          return null;
-        }
+        return answer.ok ? drawn(answer.data, PUBLISH_TYPE) : null;
       },
       setPicture: async (page, copy) => {
         const body = new Uint8Array(await copy.blob.arrayBuffer());

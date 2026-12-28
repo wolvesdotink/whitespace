@@ -57,6 +57,18 @@ export type RelayImage = (
 ) => Promise<ImageRead | null>;
 
 /**
+ * Reads the hub's small preview of an image that a storage node keeps, or
+ * `null` where the hub gives none.
+ */
+export type ReadPreview = (
+  image: PostImage & { readonly shownBy: NonNullable<PostImage["shownBy"]> },
+  signal: AbortSignal,
+) => Promise<DecodedImage | null>;
+
+/** How long a storage node has for an image before the store asks the hub for its preview. */
+export const PREVIEW_AFTER_MS = 1000;
+
+/**
  * How many downloads one provider serves at once. Most images of a feed lie
  * at the hub's own storage, so one at a time would make each wait for the
  * one before it; two keep that line moving while one provider that is slow,
@@ -117,6 +129,8 @@ type Entry = {
   decoded: DecodedImage | undefined;
   /** The storage node its last download met, if any, and whether it could ask that node itself. */
   node: { readonly provider: string; readonly direct: boolean } | undefined;
+  /** The hub's preview while the image itself is not there, and the end of the wait or the request for it. */
+  preview: { decoded?: DecodedImage; readonly stop: AbortController } | undefined;
   /** When it last left the screen, by the store's own counter. */
   left: number;
 };
@@ -139,11 +153,15 @@ const AWAY: ImageState = Object.freeze({ kind: "failed", failure: "away", retry:
  * answer where the hub has none and for the photo of a private message. It
  * leaves a node that fails alone for a while (`NODE_PAUSE_MS`). Then the
  * images on screen load again by themselves.
+ *
+ * While a node is slow, silent or not asked, the hub's preview stands in for
+ * its image (`previewOf`). A photo of a private message has none.
  */
 export class ImageStore {
   readonly #read: ReadImage;
   /** Gone once the hub said that it has no relay, until a reload. */
   #relay: RelayImage | undefined;
+  readonly #preview: ReadPreview | undefined;
   readonly #budget: number;
   readonly #slots: ProviderSlots;
   /** The nodes' own slots: slow ones, however many, leave the hub's storage its `perProvider`. */
@@ -166,16 +184,19 @@ export class ImageStore {
       atOnce = DOWNLOADS_AT_ONCE,
       nodes = new NodeChoices(),
       relay,
+      preview,
     }: {
       budget?: number;
       perProvider?: number;
       atOnce?: number;
       nodes?: NodeChoices;
       relay?: RelayImage;
+      preview?: ReadPreview;
     } = {},
   ) {
     this.#read = read;
     this.#relay = relay;
+    this.#preview = preview;
     this.#budget = budget;
     this.#slots = new ProviderSlots(perProvider, atOnce);
     this.#nodeSlots = new ProviderSlots(perProvider, atOnce - perProvider);
@@ -201,6 +222,10 @@ export class ImageStore {
 
   /** The state of `image`. The same object until it changes. */
   stateOf = (image: PostImage): ImageState => this.#entries.get(keyOf(image))?.state ?? WAITING;
+
+  /** The address of the hub's preview of `image`, while a screen shows it and the image itself is not there. */
+  previewOf = (image: PostImage): string | null =>
+    this.#entries.get(keyOf(image))?.preview?.decoded?.uri ?? null;
 
   /** The storage node that keeps `image`, once a download met it, or `null`. */
   nodeOf = (image: PostImage): string | null =>
@@ -241,6 +266,7 @@ export class ImageStore {
         stop: undefined,
         decoded: undefined,
         node: undefined,
+        preview: undefined,
         left: 0,
       };
       this.#entries.set(key, entry);
@@ -248,6 +274,7 @@ export class ImageStore {
     const wanted = entry;
     wanted.watchers += 1;
     if (wanted.state.kind === "waiting") void this.#load(wanted);
+    else void this.#wantPreview(wanted);
     let done = false;
     return () => {
       if (done) return;
@@ -278,6 +305,7 @@ export class ImageStore {
     for (const entry of this.#entries.values()) {
       entry.stop?.abort();
       entry.decoded?.release();
+      dropPreview(entry);
     }
     this.#entries.clear();
     for (const cancel of this.#away.values()) cancel();
@@ -372,6 +400,9 @@ export class ImageStore {
     // The download stops at once, and gives its provider's slot back; its
     // answer sets the state back to waiting.
     entry.stop?.abort();
+    const drawn = entry.preview?.decoded !== undefined;
+    dropPreview(entry);
+    if (drawn) this.#notify();
     this.#clock += 1;
     entry.left = this.#clock;
     this.#trim();
@@ -388,8 +419,13 @@ export class ImageStore {
       refused = state;
     });
     const gate: ImageGate = async (provider, node, signal) => {
+      const met = () => {
+        if (node) entry.node = { provider, direct: this.nodes.allows(image.account, provider) };
+      };
+      met();
+      void this.#wantPreview(entry);
       const leave = await asked(provider, node, signal);
-      if (node) entry.node = { provider, direct: this.nodes.allows(image.account, provider) };
+      met();
       return leave;
     };
     try {
@@ -437,6 +473,31 @@ export class ImageStore {
   }
 
   /**
+   * Asks the hub once for the preview of what a node keeps, after
+   * `PREVIEW_AFTER_MS`, unless the image is there first or leaves the screen.
+   */
+  async #wantPreview(entry: Entry): Promise<void> {
+    const image = entry.image.whole ?? entry.image;
+    const { shownBy } = image;
+    if (this.#preview === undefined || shownBy === null) return;
+    if (entry.node === undefined || entry.preview !== undefined || entry.watchers === 0) return;
+    if (entry.state.kind === "shown") return;
+    const wanted: NonNullable<Entry["preview"]> = { stop: new AbortController() };
+    entry.preview = wanted;
+    const { signal } = wanted.stop;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, PREVIEW_AFTER_MS);
+      signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+    });
+    const decoded = await this.#preview({ ...image, shownBy }, signal).catch(() => null);
+    if (signal.aborted) decoded?.release();
+    else if (decoded !== null) {
+      wanted.decoded = decoded;
+      this.#notify();
+    }
+  }
+
+  /**
    * Drops the images that left the screen longest ago, until what the store
    * holds fits the budget. An image on screen is never dropped.
    */
@@ -457,12 +518,20 @@ export class ImageStore {
 
   #set(entry: Entry, state: ImageState): void {
     entry.state = state;
+    if (state.kind === "shown") dropPreview(entry);
     this.#notify();
   }
 
   #notify(): void {
     for (const listener of this.#listeners) listener();
   }
+}
+
+/** Stops the wait or the request for a preview, and releases what came. */
+function dropPreview(entry: Entry): void {
+  entry.preview?.stop.abort();
+  entry.preview?.decoded?.release();
+  entry.preview = undefined;
 }
 
 type Waiter = { readonly provider: string; readonly grant: () => void };

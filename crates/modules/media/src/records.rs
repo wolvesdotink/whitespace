@@ -88,7 +88,7 @@ impl ManifestRecords for MediaRecords {
             let Some(hosted) = state.extension::<HostedMedia>() else {
                 return Ok(None);
             };
-            previews::preview_for_case(state.pool(), hosted, &manifest_id, &original)
+            previews::of_manifest(state.pool(), hosted, &manifest_id, &original)
                 .await
                 .map_err(lookup)
         })

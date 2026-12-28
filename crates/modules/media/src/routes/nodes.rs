@@ -68,7 +68,8 @@ fn view(node: ConnectedNode) -> NodeView {
 ///    and this hub, that it is at most an hour old, and that the hub took
 ///    no newer one of this node. The code the account is connected by gets
 ///    the first answer again, without another check, while it is that young.
-/// 2. That no other node is connected.
+/// 2. That no other node is connected, and that the hub connects nodes, or
+///    that this one is connected already.
 /// 3. The address: HTTPS, a public DNS name, port 443.
 /// 4. The limits: one connect an hour after hosted storage, one attempt at
 ///    a time, and 3 failed attempts a day.
@@ -77,8 +78,8 @@ fn view(node: ConnectedNode) -> NodeView {
 ///    lease and returns it. This takes at most 20 seconds.
 ///
 /// A newer code of the connected node changes its address, for every
-/// account on it. Uploads still go to hosted storage: `POST /media/grants`
-/// names where.
+/// account on it. New photos then go to the node: `POST /media/grants` names
+/// where each one goes.
 #[utoipa::path(
     post,
     path = "/nodes",
@@ -111,7 +112,8 @@ fn view(node: ConnectedNode) -> NodeView {
             description = "`wrong_account`: the code is for another account. `wrong_audience`: \
                            it is for another hub. `wrong_signer`, `bad_signature`: the node's \
                            signature does not verify. `device_too_new`: an owner of an \
-                           organisation signed in on this device less than 14 days ago.",
+                           organisation signed in on this device less than 14 days ago. \
+                           `nodes_closed`: this hub connects no new nodes now.",
             body = Problem,
             content_type = "application/problem+json",
         ),

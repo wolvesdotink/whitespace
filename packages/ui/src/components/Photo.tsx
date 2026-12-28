@@ -39,10 +39,15 @@ export type PhotoProps = {
   size?: { readonly width: number; readonly height: number };
   /**
    * What fills the frame until the image is there, and behind it: a blur of
-   * the photo and its main colour. Leave it out when nobody vouches for it;
-   * the frame then takes a calm tone of its surface.
+   * the photo and its main colour, or in place of the blur `preview`, the
+   * address of a small copy, ready to draw. Leave it out when nobody vouches
+   * for it; the frame then takes a calm tone of its surface.
    */
-  placeholder?: { readonly blurhash?: string; readonly color?: string };
+  placeholder?: {
+    readonly blurhash?: string;
+    readonly color?: string;
+    readonly preview?: string;
+  };
   /**
    * How an image whose ratio differs from the frame's fills it: `cover`
    * crops the edge, `contain` shows all of it on the placeholder.
@@ -116,6 +121,7 @@ export function Photo({
         : decodeBlurhash(blurhash, long * safeRatio, long);
     return decoded === null ? null : bmpDataUri(decoded);
   }, [blurhash, safeRatio]);
+  const stand = placeholder?.preview ?? blur;
   const color = placeholder?.color;
   const fill = color !== undefined && HEX.test(color) ? color : surface.hairline;
   const showMessage = message !== undefined;
@@ -192,10 +198,11 @@ export function Photo({
           },
         ]}
       >
-        {showPlaceholder && blur !== null && !smaller && (
+        {showPlaceholder && stand !== null && !smaller && (
           <Image
             {...partID(testID, "placeholder")}
-            source={{ uri: blur }}
+            source={{ uri: stand }}
+            cachePolicy="memory"
             accessible={false}
             // The frame carries the name; on the web the drawn pictures
             // inside it are decoration, with an empty alt.

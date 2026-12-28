@@ -541,7 +541,7 @@ A part of the platform is open to people only once its switch is on. None of the
 | Requests, terms, work without a price and the directory of creators | `EXPO_PUBLIC_COLLABORATIONS` in the build |
 | Following organisations and posting as one, public projects, paid work and partnerships | `WS_OPEN_PROJECTS`, `WS_OPEN_VOICES` and `WS_OPEN_PAID_WORK`, in this order ([what has to be true before each](deploy.md#open-the-closed-parts)). After each, `EXPO_PUBLIC_PROJECTS`, `EXPO_PUBLIC_VOICES` and, for paid work, `EXPO_PUBLIC_COLLABORATIONS` in the build |
 | Support | `WS_STRIPE_KEY` opens one-off gifts to people, `WS_PAYMENTS_ALSO` each other kind. Nothing has been sent to Stripe yet |
-| Photos on a person's own storage node | `EXPO_PUBLIC_OWN_COMPUTER` in the build, and a change of the code: the hub does not call `Nodes::with_uploads`. `WS_API_MEDIA_RELAY` brings such photos to viewers through Whitespace |
+| Photos on a person's own storage node | `WS_API_STORAGE_NODES` at the hub, then `EXPO_PUBLIC_OWN_COMPUTER` in the build. `WS_API_MEDIA_RELAY` brings such photos to viewers through Whitespace |
 | The review of comments | `WS_REVIEWER_URL`. No model is chosen yet, and without one every comment waits |
 | The list of known pictures of child abuse | `WS_SHIELD_USER` |
 | Smaller versions of videos | `WS_TRANSCODER_URLS`, once a server for it is rented |
@@ -555,7 +555,7 @@ This plan describes these as if they were there. No code does them.
 
 - **In the app:** the camera, for posts and for stories; playing and posting videos and sound on phones.
 - **Keys:** the device key in the phone's own chip. It is a software key that the phone's key store seals. The email address in the login: an account has none, the device key and the recovery phrase are all.
-- **Storage nodes:** the small preview for readers while a node is slow, which only moderators get; videos and sound on a node.
+- **Storage nodes:** videos and sound on a node.
 - **Organisations and projects:** a new main key for an organisation that lost its own; naming other members to act for an organisation in a project; what a project's fund is for and what it was spent on.
 - **Money:** invoices with VAT, the check of VAT IDs, and the report to the tax office.
 - **Orders of authorities:** keeping silent about one, naming it in the statement the person reads, and orders for information about a person.
