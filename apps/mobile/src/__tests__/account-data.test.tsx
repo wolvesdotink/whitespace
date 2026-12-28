@@ -5,6 +5,7 @@
 
 import { createApiClient } from "@whitespace/api-client";
 import { loadCrypto, readAccountRecord, type WhitespaceCrypto } from "@whitespace/crypto";
+import type { OpenedPasskey } from "@whitespace/crypto/passkey";
 import { MESSAGES } from "@whitespace/i18n";
 import { act, fireEvent, renderRouter, screen, waitFor, within } from "expo-router/testing-library";
 import { type ReactNode, useState } from "react";
@@ -14,7 +15,7 @@ import { ExportScreen } from "../account/ExportScreen";
 import { isolate } from "../i18n/isolate";
 import { organisationsApi } from "../organisations/api";
 import type { ExportFile } from "../session/accountExport";
-import type { SessionState } from "../session/controller";
+import type { Outcome, SessionState } from "../session/controller";
 import { SessionEnvironmentContext } from "../session/SessionProvider";
 import { StoryArchive } from "../state/storyArchive";
 import { type FakeHub, fakeHub, problem } from "../testing/fakeHub";
@@ -382,7 +383,14 @@ it("deletes the account with a passkey, whose sheet the last button opens", asyn
   await fireEvent.press(await button(en["deleteAccount.confirmPasskey"]));
   expect(await screen.findByText(en["passkey.error.dismissed"])).toBeOnTheScreen();
   expect(onDelete).not.toHaveBeenCalled();
+  const used = deferred<Outcome<OpenedPasskey>>();
+  memory.queue("usePasskey", used.promise);
   await fireEvent.press(await button(en["deleteAccount.confirmPasskey"]));
+  // A second press would open a second sheet.
+  expect(await button(en["passkey.busy"])).toBeDisabled();
+  const id = passkey.credentialId;
+  const value = { ok: true, id, account: null, secret: new Uint8Array(32) } as const;
+  await act(async () => used.resolve({ ok: true, value }));
   await waitFor(() =>
     expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: passkey.credentialId })),
   );

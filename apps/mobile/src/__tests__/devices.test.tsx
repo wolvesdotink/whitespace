@@ -1,8 +1,9 @@
 // The notices about the account's keys: what each is about, that it stays
 // until the person dismisses it on this device, and the block of a device.
 
+import type { OpenedPasskey } from "@whitespace/crypto/passkey";
 import { MESSAGES } from "@whitespace/i18n";
-import { useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { AppState, Linking, Text } from "react-native";
 import { AccountNotices } from "../devices/AccountNotices";
@@ -14,7 +15,7 @@ import { NO_PUSH, type PushMessage } from "../push/push";
 import type { AccountApi, Outcome } from "../session/controller";
 import { storesFor } from "../state/accountStores";
 import { type Page, PagedList } from "../state/pagedList";
-import { memoryApi, refused } from "../testing/memoryApi";
+import { deferred, memoryApi, refused } from "../testing/memoryApi";
 import { memoryStorage } from "../testing/memoryStorage";
 import { renderScreens } from "../testing/screens";
 
@@ -32,6 +33,14 @@ const device = (id: string, signedInAt: number, more: Partial<Device> = {}): Dev
   ...more,
 });
 const own = device("own", AT, { own: true });
+
+const passkey = {
+  id: "p",
+  credentialId: new Uint8Array([7]),
+  name: "iPhone",
+  madeAt: AT,
+  opened: true,
+};
 
 const onStopped = jest.fn();
 
@@ -189,13 +198,6 @@ it("someone else's device is blocked with the words, and the app says so until n
 });
 
 it("a device is blocked with a passkey, or with the words by who asks for them", async () => {
-  const passkey = {
-    id: "p",
-    credentialId: new Uint8Array([7]),
-    name: "iPhone",
-    madeAt: AT,
-    opened: true,
-  };
   const memory = memoryApi({ devices: [own, device("a", AT + 1)], passkeys: [passkey] });
   const { api } = memory;
   const use = jest.spyOn(api.passkeys, "use");
@@ -217,6 +219,34 @@ it("a device is blocked with a passkey, or with the words by who asks for them",
   expect(await screen.findByText(/^Blocked, and signed out for good from/)).toBeOnTheScreen();
   expect(use).toHaveBeenLastCalledWith([passkey]);
   expect(memory.requests).toContain("block a with a passkey");
+});
+
+it.each([
+  ["the words are asked for", en["passkey.words"]],
+  ["the page is left", null],
+])("a passkey that comes after %s blocks nothing", async (_, words) => {
+  const memory = memoryApi({ devices: [own, device("a", AT + 1)], passkeys: [passkey] });
+  const { api } = memory;
+  const late = deferred<Outcome<OpenedPasskey>>();
+  memory.queue("usePasskey", late.promise);
+  await renderScreens(api, { index: () => <DevicesScreen api={api} />, account: () => null });
+  await fireEvent.press(await screen.findByRole("button", { name: en["devices.block"] }));
+  await fireEvent.press(screen.getByRole("button", { name: en["devices.blockPasskey"] }));
+  expect(screen.getByRole("button", { name: en["passkey.busy"] })).toBeDisabled();
+  if (words === null) await act(() => router.replace("/account"));
+  else await fireEvent.press(screen.getByRole("button", { name: words }));
+  const used = {
+    ok: true,
+    id: new Uint8Array(),
+    account: null,
+    secret: new Uint8Array(32),
+  } as const;
+  await act(async () => late.resolve({ ok: true, value: used }));
+  if (words !== null) {
+    expect(screen.getByTestId("phrase")).toBeEnabled();
+    expect(screen.queryByText(en["passkey.error.dismissed"])).toBeNull();
+  }
+  expect(memory.requests.filter((sent) => sent.startsWith("block"))).toEqual([]);
 });
 
 it.each([

@@ -3,6 +3,7 @@ import {
   nativePasskeys,
   type PasskeyModule,
   passkeyHost,
+  passkeyQuestion,
 } from "../src/passkey.ts";
 
 test("passkeys belong to the host of the web app, without its port, and to this machine without one", () => {
@@ -33,6 +34,7 @@ test("a phone's passkey gives the same secret as in a browser: it is asked for t
         asked.push(input);
         return { id, account, secret };
       },
+      close: () => {},
     },
     "app.example",
   );
@@ -50,7 +52,7 @@ test("a phone's passkey gives the same secret as in a browser: it is asked for t
 
 test("a phone says why there is no secret, and a provider's half answer counts as none", async () => {
   const phone = (open: () => ReturnType<PasskeyModule["open"]>) =>
-    nativePasskeys({ create: open, open }, "app.example").open();
+    nativePasskeys({ create: open, open, close: () => {} }, "app.example").open();
   expect(await phone(async () => ({ reason: "dismissed" }))).toEqual({
     ok: false,
     reason: "dismissed",
@@ -63,4 +65,41 @@ test("a phone says why there is no secret, and a provider's half answer counts a
     ok: false,
     reason: "failed",
   });
+});
+
+function later<T>() {
+  let resolve = (_: T) => {};
+  const promise = new Promise<T>((give) => {
+    resolve = give;
+  });
+  return { promise, resolve };
+}
+
+test("a question that the app closes is over at once, and its late answer opens nothing", async () => {
+  let ended = 0;
+  const { question, asking } = passkeyQuestion(() => ended++);
+  const heard: boolean[] = [];
+  question.subscribe(() => heard.push(question.isOpen()));
+  question.close();
+  expect([ended, heard]).toEqual([0, []]);
+
+  type Used = { readonly secret: Uint8Array };
+  const late = later<Used>();
+  const first = asking(late.promise);
+  expect(question.isOpen()).toBe(true);
+  question.close();
+  expect(await first).toEqual({ ok: false, reason: "dismissed" });
+  expect([ended, heard]).toEqual([1, [true, false]]);
+
+  // The next question stays open while the answer to the first one comes in.
+  const next = later<Used>();
+  const second = asking(next.promise);
+  const dropped = { secret: secret.slice() };
+  late.resolve(dropped);
+  await late.promise;
+  expect(dropped.secret).toEqual(new Uint8Array(32));
+  expect(question.isOpen()).toBe(true);
+  next.resolve({ secret });
+  expect(await second).toEqual({ secret });
+  expect([ended, heard]).toEqual([1, [true, false, true, false]]);
 });

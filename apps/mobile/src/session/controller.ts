@@ -72,6 +72,7 @@ import {
   recordingRead,
 } from "@whitespace/crypto/feed";
 import { ratioOf } from "@whitespace/crypto/image-ratio";
+import type { PasskeyQuestion } from "@whitespace/crypto/passkey";
 import type { Area, Areas } from "../areas/areas";
 import {
   collaborationsApi,
@@ -1878,9 +1879,14 @@ export class SessionController {
     return problem;
   }
 
+  /** The system's question for a passkey, or `undefined` where this device cannot use one. */
+  passkeyQuestion(): PasskeyQuestion | undefined {
+    return this.#ready?.passkeys?.question;
+  }
+
   /** Whether this device can use a passkey at all. */
   hasPasskeys(): boolean {
-    return this.#ready?.passkeys !== undefined;
+    return this.passkeyQuestion() !== undefined;
   }
 
   /**
@@ -1923,8 +1929,13 @@ export class SessionController {
     });
   }
 
-  /** The person left the page of the passkey, which says nothing of this try when they come back. */
+  /**
+   * The person left the page of the passkey, for the words or for the way
+   * back. That ends a question that is still open, and the page says nothing
+   * of this try when they come back.
+   */
   leavePasskey(): void {
+    this.passkeyQuestion()?.close();
     if (this.#state.status !== "none") return;
     const { passkey, ...rest } = this.#state;
     if (passkey !== undefined) this.#set(rest);
@@ -4615,6 +4626,7 @@ export class SessionController {
       },
       passkeys: {
         offered: env.passkeys !== undefined,
+        question: env.passkeys?.question,
         read: async () => {
           try {
             const read = await env.core.readOpeners(crypto, this.#options(env));

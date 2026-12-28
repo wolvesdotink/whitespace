@@ -3,7 +3,7 @@ import { Icon, Panel, PillButton, Text, TextField, TextLink } from "@whitespace/
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { COSTS_PATH } from "../costs/routes";
@@ -146,14 +146,23 @@ export function Welcome({
    */
   onCreate: (terms?: LegalText, invitation?: string) => void;
   /**
-   * Opens the system's sheet for a passkey. The page behind it opens by itself.
-   * Without it, the button leads to the 24 words.
+   * Signs in with a passkey. Without it, the button leads to the 24 words. A
+   * browser opens its sheet only in the press itself. On a phone the page of
+   * the sign-in opens first and then asks: Android draws no other page while
+   * its question is open, and this one has nothing for who has no passkey.
    */
   onSignIn?: () => void;
 }) {
   const intl = useIntl();
   const linkTo = useLinkTo();
-  const signIn = linkTo(onSignIn === undefined ? "/sign-in-with-phrase" : "/sign-in");
+  const inPress = Platform.OS === "web";
+  const signIn = linkTo(
+    onSignIn === undefined
+      ? "/sign-in-with-phrase"
+      : inPress
+        ? "/sign-in"
+        : { pathname: "/sign-in", params: { pressed: "1" } },
+  );
   const pageNeedsAccount = useContext(PageNeedsAccount);
   const { state: terms, retry } = useLegalText("terms");
   const read = useSignUp(terms.kind !== "error");
@@ -183,7 +192,7 @@ export function Welcome({
             label={intl.formatMessage({ id: "welcome.signIn" })}
             {...signIn}
             onPress={() => {
-              onSignIn?.();
+              if (inPress) onSignIn?.();
               signIn.onPress();
             }}
             disabled={busy}

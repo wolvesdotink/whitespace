@@ -12,7 +12,7 @@
 
 import type { ApiError } from "@whitespace/api-client";
 import type { NewOpeners, OpenerInfo, WhitespaceCrypto } from "@whitespace/crypto";
-import type { OpenedPasskey, Passkeys } from "@whitespace/crypto/passkey";
+import type { OpenedPasskey, PasskeyQuestion, Passkeys } from "@whitespace/crypto/passkey";
 import type { Outcome } from "./controller";
 import { deviceName } from "./deviceName";
 import type { CryptoCore, OneTab } from "./environment-types";
@@ -82,6 +82,11 @@ export class PasskeySetup {
     this.#parts = parts;
   }
 
+  /** The system's question that a press opens. */
+  get question(): PasskeyQuestion {
+    return this.#parts.passkeys.question;
+  }
+
   /**
    * Reads where the person stands as the page opens, or `null` while the
    * account has no handle to name a passkey by. Until `leave`, no other tab can.
@@ -91,8 +96,9 @@ export class PasskeySetup {
     return read ?? { ok: false, problem: { kind: "passkey", why: "other_tab" } };
   }
 
-  /** The page closed. What runs still ends before another tab can begin. */
+  /** The page closed, and with it the question that is open. What runs still ends before another tab can begin. */
   leave(): void {
+    this.question.close();
     this.#isOpen = false;
     this.#free();
   }
@@ -130,7 +136,12 @@ export class PasskeySetup {
     if (!read.holdsRootKey) return done("kept");
     if (handle.value === null) return { ok: true, value: null };
     this.#handle = handle.value;
-    return done(this.#openers.length === 0 ? "save" : "check");
+    return done(this.#start());
+  }
+
+  /** What somebody can do who holds no new passkey: the hub knows one, or it does not. */
+  #start(): "save" | "check" {
+    return this.#openers.length === 0 ? "save" : "check";
   }
 
   /** Does what `step` says. After `read` the system's sheet opens before anything is asked of the hub. */
@@ -166,7 +177,7 @@ export class PasskeySetup {
       : this.#at(step, problemOfCheck(result));
   }
 
-  /** Reads the hub's list, which is never an older one than this device saw. */
+  /** Reads the hub's list, which is never an older one than this page saw since it was loaded. */
   async #readList() {
     const { core, crypto, settings } = this.#parts;
     const read = await core.readOpeners(crypto, { ...settings, newest: this.#before });
@@ -182,7 +193,7 @@ export class PasskeySetup {
   /**
    * Where the person stands if the hub's list is not the one that this setup
    * goes by, otherwise `null`. Another tab can have changed it before this one
-   * kept the others away.
+   * kept the others away, and somebody with another passkey at any time.
    */
   async #moved(step: SetupStep): Promise<SetupState | null> {
     if (this.#isRead) return null;
@@ -192,7 +203,16 @@ export class PasskeySetup {
     if (!read.holdsRootKey) return this.#at("kept");
     if (read.list === before) return null;
     this.#made = null;
-    return this.#at(read.openers.length === 0 ? "save" : "check");
+    return this.#at(this.#start());
+  }
+
+  /**
+   * Where the person stands after a sheet that gave no passkey. The list can
+   * have another one by now, and asking for the old one again finds nothing.
+   */
+  async #unopened(step: "use" | "check", problem: Problem): Promise<SetupState> {
+    this.#isRead = false;
+    return (await this.#moved(step)) ?? this.#at(step, problem);
   }
 
   #tell(): void {
@@ -202,7 +222,7 @@ export class PasskeySetup {
 
   async #save(): Promise<SetupState> {
     const { core, account, passkeys } = this.#parts;
-    const step = this.#openers.length === 0 ? "save" : "check";
+    const step = this.#start();
     if (this.#stored) return this.#at(step);
     const moved = await this.#moved(step);
     if (moved !== null) return moved;
@@ -214,23 +234,23 @@ export class PasskeySetup {
         .flatMap(({ credentialId }) => credentialId ?? []),
     });
     if (!made.ok) {
-      return this.#at(made.reason === "already_there" ? "check" : "save", problemOfPasskey(made));
+      const before = made.reason === "already_there" ? "check" : this.#made === null ? step : "use";
+      return this.#at(before, problemOfPasskey(made));
     }
     this.#made = made.id;
     return made.secret === null ? this.#use() : this.#sign(made.id, made.secret, null);
   }
 
   async #use(): Promise<SetupState> {
-    if (this.#made === null) return this.#at("save");
+    if (this.#made === null) return this.#at(this.#start());
     const used = await this.#parts.passkeys.open([this.#made]);
     if (used.ok) return this.#sign(used.id, used.secret.slice(), used);
     if (used.reason !== "no_secret" && used.reason !== "unsupported") {
-      // Another tab can have put its passkey in the place of this one.
-      return (await this.#moved("use")) ?? this.#at("use", problemOfPasskey(used));
+      return this.#unopened("use", problemOfPasskey(used));
     }
     // No other press gets a secret out of this one.
     this.#made = null;
-    return this.#at("save", problemOfPasskey(used));
+    return this.#at(this.#start(), problemOfPasskey(used));
   }
 
   /** Puts the new passkey on the list. `used` is the passkey if its secret came from its use. */
@@ -254,7 +274,7 @@ export class PasskeySetup {
   }
 
   async #send(used: OpenedPasskey | null): Promise<SetupState> {
-    if (this.#signed === null) return this.#at("save");
+    if (this.#signed === null) return this.#at(this.#start());
     const { core, crypto, settings } = this.#parts;
     const { list, openers } = this.#signed;
     const sent = await core.sendOpeners(crypto, { ...settings, list });
@@ -276,14 +296,14 @@ export class PasskeySetup {
   async #again(): Promise<SetupState> {
     this.#signed = null;
     const read = await this.#read();
-    if (!read.ok) return this.#at("save", read.problem);
-    return read.value ?? this.#at("save");
+    if (!read.ok) return this.#at(this.#start(), read.problem);
+    return read.value ?? this.#at(this.#start());
   }
 
   async #check(): Promise<SetupState> {
     const ids = this.#openers.flatMap(({ credentialId }) => credentialId ?? []);
     const used = await this.#parts.passkeys.open(ids);
-    return used.ok ? this.#prove(used) : this.#at("check", problemOfPasskey(used));
+    return used.ok ? this.#prove(used) : this.#unopened("check", problemOfPasskey(used));
   }
 
   async #prove(used: OpenedPasskey): Promise<SetupState> {

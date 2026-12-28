@@ -165,6 +165,7 @@ const phone = nativePasskeys(
   {
     create: async () => ({ id, account: null, secret: third }),
     open: async () => ({ id, account: f.account, secret: third }),
+    close: () => {},
   },
   "app.example",
 );

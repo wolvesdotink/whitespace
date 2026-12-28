@@ -780,10 +780,11 @@ const used = await passkeys.open([made.id]);
 
 - `used.account` is the account id that the passkey was made with, or `null`. It says whose passkey it is when the hub knows no copy for it, and proves nothing.
 - Each call shows the system's sheet once. An app calls it from a press, or a browser may refuse.
+- `passkeys.question` says whether the system asks right now, and `close()` ends that. The caller hears `dismissed` at once, and what the system still answers is wiped. Android shows somebody without a passkey a small bar that stays until it is closed, and a browser can keep its sheet behind the page, so offer the other ways while the question is open, and close it when the person takes one or leaves the page.
 - A failure is a value with a `reason`. `dismissed` covers a closed sheet and a person without a passkey, because a browser and an iPhone do not tell them apart.
 - Passkeys belong to the host for good. Another host reaches none of them. Without `EXPO_PUBLIC_WEB_APP_URL` it is `localhost`, which only the development server allows: every other build of the app fails without the setting, and `deploy/setup.sh` refuses a release that was built for another host than its own. A browser takes no address in numbers, so a page on `127.0.0.1` has no passkeys.
 - In the phone apps `nativePasskeys(module, host)` gives the same `Passkeys`, from the module [passkey](../../apps/mobile/modules/passkey/README.md), which says what is different there. It asks for the same PRF input, so a passkey that syncs from a phone to a computer should give the same secret in both. Nobody has seen that yet.
-- `memoryPasskeys()` of `@whitespace/crypto/test-passkeys` is a password manager in memory for tests. It can refuse, keep the secret back at creation, have no PRF and lose everything. No source that ships may import it, which `apps/mobile/src/__tests__/no-test-code.test.ts` checks.
+- `memoryPasskeys()` of `@whitespace/crypto/test-passkeys` is a password manager in memory for tests. It can refuse, leave the question open, keep the secret back at creation, have no PRF and lose everything. No source that ships may import it, which `apps/mobile/src/__tests__/no-test-code.test.ts` checks.
 - The challenge is random and thrown away. Rejected: checking the signature, which protects nothing here, as the decision says.
 
 ## Openers

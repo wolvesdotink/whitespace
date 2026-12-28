@@ -270,6 +270,56 @@ describe("a passkey that does not open the account", () => {
     expect((await opened(next)).at?.step).toBe("check");
   });
 
+  it("still says that the hub knows a passkey when no other could be made for it", async () => {
+    const { place, controller, setup } = await later();
+    await press(controller, setup, "check");
+    const failed = (step: string, why: string) => ({
+      ...fresh(step),
+      ...{ problem: { kind: "passkey", why }, another: true },
+    });
+    place.passkeys.refuses = "dismissed";
+    expect(await press(controller, setup, "save")).toEqual(failed("check", "dismissed"));
+    // One that was made and not used yet waits for its use, also after a third that was not made.
+    place.passkeys.refuses = null;
+    place.passkeys.secretAtCreation = false;
+    place.sheets[1]?.mockResolvedValueOnce({ ok: false, reason: "dismissed" });
+    expect(await press(controller, setup, "save")).toEqual(failed("use", "dismissed"));
+    place.passkeys.refuses = "dismissed";
+    expect(await press(controller, setup, "save")).toEqual(failed("use", "dismissed"));
+    // One without a secret is none, so the page asks for the one at the hub again.
+    place.sheets[1]?.mockResolvedValueOnce({ ok: false, reason: "no_secret" });
+    expect(await press(controller, setup, "use")).toEqual(failed("check", "no_secret"));
+  });
+
+  it("asks for the one that another device put in its place, once the old one was not found", async () => {
+    const one = await later();
+    const { place, controller, setup } = one;
+    const options = settings(place);
+    const id = new Uint8Array(20).fill(7);
+    place.sheets[1]?.mockImplementationOnce(async () => {
+      const read = await core.readOpeners(crypto, options);
+      if (!read.ok) throw new Error(read.step);
+      const secret = new Uint8Array(32).fill(1);
+      const signed = await core.signPasskey(crypto, {
+        ...options,
+        passkey: { id, account: core.fromHex(one.account), secret },
+        name: "phone",
+        before: read.list,
+        replaces: read.openers.map((opener) => core.toHex(opener.id)),
+      });
+      if (!signed.ok) throw new Error(signed.step);
+      expect(await core.sendOpeners(crypto, { ...options, list: signed.list })).toMatchObject({
+        ok: true,
+      });
+      return { ok: false, reason: "dismissed" };
+    });
+    expect(await press(controller, setup, "check")).toEqual(fresh("check"));
+    place.proof = null;
+    place.sheets[1]?.mockResolvedValueOnce({ ok: false, reason: "dismissed" });
+    await press(controller, setup, "check");
+    expect(place.passkeys.open).toHaveBeenLastCalledWith([id]);
+  });
+
   it("makes no second one while the first may still work", async () => {
     const { place, controller, setup } = await later();
     expect(await press(controller, setup, "save")).toEqual({

@@ -85,9 +85,9 @@ export function DeleteScreen({
   const asks: MessageId[] = ["deleteAccount.confirm"];
   if (holdsKept) asks.push("account.confirmKept");
   if (further !== null) asks.push(further);
-  const busy = state.busy !== null;
   const problem = unopened ?? (sent ? state.problem : null);
-  const key = useOwnKey(api, { problem, busy });
+  const key = useOwnKey(api, { problem, busy: state.busy !== null });
+  const busy = state.busy !== null || key.isAsked;
   const reset = () => {
     setTyped("");
     setSent(false);

@@ -15,7 +15,12 @@ export type ConfirmProps = {
   onConfirm: () => void;
   onCancel: () => void;
   /** A second way to say yes, which goes further than the first. */
-  further?: { readonly label: string; readonly onPress: () => void };
+  further?: {
+    readonly label: string;
+    readonly onPress: () => void;
+    /** Whether it can be pressed while the first one runs. */
+    readonly whileBusy?: boolean;
+  };
   busy?: boolean;
   /** Why the last answer did not do it, above the question that stays open. */
   refused?: ReactNode;
@@ -96,7 +101,13 @@ export function Confirm({
           onPress={onConfirm}
           disabled={busy || gate?.ready === false}
         />
-        {further && <PillButton label={further.label} onPress={further.onPress} disabled={busy} />}
+        {further && (
+          <PillButton
+            label={further.label}
+            onPress={further.onPress}
+            disabled={busy && further.whileBusy !== true}
+          />
+        )}
       </View>
     </View>
   );

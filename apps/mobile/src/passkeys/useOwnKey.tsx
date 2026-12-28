@@ -8,12 +8,14 @@ import { PhraseField } from "../onboarding/PhraseField";
 import type { AccountApi, Outcome } from "../session/controller";
 import { messageOf, type Problem } from "../session/problems";
 import { storesFor, useSnapshot } from "../state/accountStores";
+import { useQuestion } from "./useQuestion";
 
 /**
  * What opens the key to the account for one act: a passkey, whose sheet the
  * button of the act opens, or the 24 words, where the account has no passkey,
- * this device cannot use one or the person asks for them. The sheet does not
- * say what it is for, so the button names the act.
+ * this device cannot use one or the person asks for them, also while the
+ * sheet is open. The sheet does not say what it is for, so the button names
+ * the act.
  */
 export function useOwnKey(
   api: AccountApi,
@@ -25,7 +27,8 @@ export function useOwnKey(
   const [asked, setAsked] = useState(false);
   const [typed, setTyped] = useState("");
   const field = useRef<ComponentRef<typeof TextInput>>(null);
-  const { offered } = api.passkeys;
+  const { offered, question } = api.passkeys;
+  const { ask, isAsked, close } = useQuestion(question);
   useEffect(() => {
     if (offered) void passkeys.load();
   }, [offered, passkeys]);
@@ -41,13 +44,15 @@ export function useOwnKey(
 
   /** What was typed, or the passkey: the sheet opens at once, so call it straight from a press. */
   const take = async (): Promise<Outcome<KeyFrom>> =>
-    byWords ? { ok: true, value: typed } : api.passkeys.use(items);
-  /** Forgets the words, once they did it or the person goes. */
+    byWords ? { ok: true, value: typed } : ask(() => api.passkeys.use(items));
+  /** Forgets the words, once they did it or the person goes, and ends a question that is still open. */
   const drop = () => {
+    close();
     setTyped("");
     setAsked(false);
   };
-  const confirm: Pick<ConfirmProps, "gate" | "further"> = byWords
+  const confirm: Pick<ConfirmProps, "gate" | "further"> &
+    Partial<Pick<ConfirmProps, "confirmLabel">> = byWords
     ? {
         gate: {
           ready: typed.trim() !== "",
@@ -65,10 +70,25 @@ export function useOwnKey(
         },
       }
     : {
+        // Nothing is done yet, whatever the button says of a running act.
+        ...(isAsked && { confirmLabel: intl.formatMessage({ id: "passkey.busy" }) }),
         further: {
           label: intl.formatMessage({ id: "passkey.words" }),
-          onPress: () => setAsked(true),
+          whileBusy: isAsked,
+          onPress: () => {
+            close();
+            setAsked(true);
+          },
         },
       };
-  return { byWords, take, drop, confirm, /** Whether the field says it. */ told: wrong !== null };
+  // Who asked for the words needs no answer from the passkey any more.
+  const told = wrong !== null || (asked && problem?.kind === "passkey");
+  return {
+    byWords,
+    isAsked,
+    take,
+    drop,
+    confirm,
+    /** Whether nothing is left to say of `problem`. */ told,
+  };
 }

@@ -29,8 +29,12 @@ import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.security.SecureRandom
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -40,6 +44,9 @@ import org.json.JSONObject
  * reason means. Android takes and gives the JSON of WebAuthn.
  */
 class PasskeyModule : Module() {
+  /** The request whose sheet is open. */
+  @Volatile private var open: Job? = null
+
   override fun definition() = ModuleDefinition {
     Name("WhitespacePasskey")
 
@@ -61,10 +68,10 @@ class PasskeyModule : Module() {
         .put("excludeCredentials", described(existing))
         .put("extensions", prf(input))
       try {
-        val made = withContext(Dispatchers.Main) {
+        val made = shown {
           manager().createCredential(
             appContext.throwingActivity, CreatePublicKeyCredentialRequest(options.toString()))
-        }
+        } ?: return@Coroutine reason("dismissed")
         answer((made as CreatePublicKeyCredentialResponse).registrationResponseJson)
       } catch (error: CreateCredentialException) {
         reason(reasonOf(error))
@@ -80,15 +87,36 @@ class PasskeyModule : Module() {
         .put("allowCredentials", described(ids))
         .put("extensions", prf(input))
       try {
-        val used = withContext(Dispatchers.Main) {
+        val used = shown {
           manager().getCredential(
             appContext.throwingActivity,
             GetCredentialRequest(listOf(GetPublicKeyCredentialOption(options.toString()))))
-        }
+        } ?: return@Coroutine reason("dismissed")
         answer((used.credential as PublicKeyCredential).authenticationResponseJson)
       } catch (error: GetCredentialException) {
         reason(reasonOf(error))
       }
+    }
+
+    Function("close") { open?.cancel() }
+  }
+
+  /**
+   * What the person answers on the system's sheet, or `null` once `close` was
+   * called. Android then takes the sheet away, also the bar that it shows at
+   * the bottom of the screen to somebody without a passkey.
+   */
+  private suspend fun <T : Any> shown(ask: suspend () -> T): T? = coroutineScope {
+    val sheet = async(Dispatchers.Main) { ask() }
+    open = sheet
+    try {
+      sheet.await()
+    } catch (closed: CancellationException) {
+      // The module itself can end too, and then nobody waits.
+      ensureActive()
+      null
+    } finally {
+      if (open === sheet) open = null
     }
   }
 

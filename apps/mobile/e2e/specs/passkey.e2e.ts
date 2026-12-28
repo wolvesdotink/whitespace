@@ -58,7 +58,10 @@ async function open(page: Page, { hasPrf = true, host = "localhost" } = {}) {
   /** Whether the person proves who they are at the next sheet. */
   const verified = (isUserVerified: boolean) =>
     devtools.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified });
-  return { verified };
+  /** Whether the person answers a sheet at all. */
+  const touches = (enabled: boolean) =>
+    devtools.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId, enabled });
+  return { verified, touches };
 }
 
 /** An authenticator for `page`, whose person proves who they are unless told otherwise. axe ends it. */
@@ -137,6 +140,23 @@ test("a person who does not prove who they are gets no secret", async ({ page })
   if (typeof first === "string") throw new Error(first);
   await verified(false);
   expect(await use(page, [first.id])).toBe("dismissed");
+});
+
+test("a page ends its question while the browser still asks, and can ask again", async ({
+  page,
+}) => {
+  const { touches } = await open(page);
+  const made = await create(page, 1);
+  if (typeof made === "string") throw new Error(made);
+  await touches(false);
+  const waiting = page.evaluate(async () => {
+    const open = window.passkeys.open();
+    window.passkeys.question.close();
+    return open;
+  });
+  expect(await waiting).toEqual({ ok: false, reason: "dismissed" });
+  await touches(true);
+  expect(await use(page, [made.id])).toMatchObject({ id: made.id });
 });
 
 test("a provider without the PRF is told apart", async ({ page }) => {

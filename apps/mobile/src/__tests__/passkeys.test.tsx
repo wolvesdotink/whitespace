@@ -102,14 +102,39 @@ describe("when the sheet gave no passkey", () => {
 
   it("offers the words, and the way back from them", async () => {
     const back = systemBack();
-    await refused();
+    const place = await refused();
     await press("button", en["passkey.words"]);
     expect(await heading(en["recovery.title"])).toBeOnTheScreen();
+    place.passkeys.refuses = null;
     await back.button();
-    expect(await heading(en["passkey.save.title"])).toBeOnTheScreen();
+    // The way back is no press on the passkey, so it makes none.
+    expect(await screen.findByText(en["passkey.save.until"])).toBeOnTheScreen();
+    expect(place.passkeys.create).toHaveBeenCalledTimes(1);
     await press("button", en["passkey.words"]);
     await typePhrase(en);
     await press("button", en["recovery.finish"]);
+    expect(await screen.findByText(en["explore.empty"])).toBeOnTheScreen();
+  });
+
+  it.each([
+    ["the words", "passkey.words", "recovery.title"],
+    ["neither", "recovery.later", "passkey.save.title"],
+  ] as const)("goes on with %s while the system still asks", async (_, way, title) => {
+    const place = newPlace();
+    place.passkeys.waits = true;
+    await open(place, "/explore");
+    await createAccount(en);
+    await name("quill");
+    expect(await screen.findByRole("button", { name: en["passkey.busy"] })).toBeDisabled();
+    expect(await heading(en["passkey.save.title"])).toBeOnTheScreen();
+    await press("button", en[way]);
+    expect(await heading(en[title])).toBeOnTheScreen();
+    expect(place.passkeys.question.isOpen()).toBe(false);
+    if (way === "recovery.later") await press("button", en["passkey.confirmGoOn"]);
+    else {
+      await typePhrase(en);
+      await press("button", en["recovery.finish"]);
+    }
     expect(await screen.findByText(en["explore.empty"])).toBeOnTheScreen();
   });
 
@@ -246,6 +271,21 @@ describe("signing in", () => {
     expect(passkeys.open).toHaveBeenCalledTimes(2);
     await press("link", en["passkey.signIn.words"]);
     expect(await screen.findByTestId("phrase")).toBeOnTheScreen();
+  });
+
+  it("leads to the words while the system still asks, and then nobody waits for the passkey", async () => {
+    const place = newPlace();
+    place.passkeys.waits = true;
+    await open(place);
+    await press("link", en["welcome.signIn"]);
+    expect(await screen.findByRole("button", { name: en["passkey.busy"] })).toBeDisabled();
+    expect(screen).toHavePathname("/sign-in");
+    await press("link", en["passkey.signIn.words"]);
+    expect(await screen.findByTestId("phrase")).toBeEnabled();
+    expect(place.passkeys.question.isOpen()).toBe(false);
+    await press("button", en["common.back"]);
+    expect(await screen.findByRole("button", { name: en["passkey.signIn.use"] })).toBeEnabled();
+    expect(screen.queryByText(en["passkey.error.dismissed"])).toBeNull();
   });
 
   it("waits for a press where a visitor's page led there, and says nothing of an earlier try", async () => {

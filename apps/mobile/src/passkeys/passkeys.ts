@@ -1,7 +1,7 @@
 // The passkeys that open the account, as the hub lists them and this device
 // verified them (identity protocol section 21).
 
-import type { OpenedPasskey } from "@whitespace/crypto/passkey";
+import type { OpenedPasskey, PasskeyQuestion } from "@whitespace/crypto/passkey";
 import type { Outcome } from "../session/controller";
 import { PagedList } from "../state/pagedList";
 
@@ -21,6 +21,8 @@ export type Passkey = {
 export type PasskeyApi = {
   /** Whether this device can use one. */
   readonly offered: boolean;
+  /** The system's question that `use` opens. Missing where `offered` is false. */
+  readonly question: PasskeyQuestion | undefined;
   read(): Promise<Outcome<readonly Passkey[]>>;
   /**
    * Opens the system's sheet in the same moment, so call it straight from a

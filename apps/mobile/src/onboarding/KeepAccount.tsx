@@ -7,6 +7,7 @@ import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, refocus } from "../components/focus";
 import { ProblemNotice } from "../components/ProblemNotice";
 import { useSystemBack } from "../components/systemBack";
+import { useIsAsked } from "../passkeys/useQuestion";
 import type { SessionController } from "../session/controller";
 import type { PasskeySetup, SetupState } from "../session/passkeySetup";
 import type { Problem } from "../session/problems";
@@ -45,12 +46,18 @@ export function KeepAccount(props: KeepAccountProps) {
   const [setup] = useState(() => actions.passkeySetup());
   // `alone` where no passkey can be made, so nothing leads to its page.
   const [words, setWords] = useState<"alone" | "chosen" | null>(setup === null ? "alone" : null);
+  // One press opens one sheet, and none after the way back from the words.
+  const [pressed, setPressed] = useState(props.pressed ?? false);
   if (setup !== null && words === null) {
     return (
       <KeepPasskey
         {...props}
         setup={setup}
-        onWords={() => setWords("chosen")}
+        pressed={pressed}
+        onWords={() => {
+          setPressed(false);
+          setWords("chosen");
+        }}
         onNameless={() => setWords("alone")}
       />
     );
@@ -86,6 +93,9 @@ function KeepPasskey({
   const [at, setAt] = useState<(SetupState & { step: Step }) | null>(null);
   const [unread, setUnread] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(true);
+  // The other ways stay open while the system asks, and taking one ends the question.
+  const isAsked = useIsAsked(setup.question);
+  const isOff = busy && !isAsked;
   const running = useRef(false);
   const { confirming, ask, cancel, trigger } = useConfirmation(at?.step);
   const heading = useRef<FocusTarget>(null);
@@ -132,7 +142,10 @@ function KeepPasskey({
       onNameless();
       return null;
     }
-    return press && found.value.step === "save" ? setup.press("save") : found.value;
+    if (!press || found.value.step !== "save") return found.value;
+    // Behind the sheet the page already says what it is about.
+    setAt({ ...found.value, step: "save" });
+    return setup.press("save");
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: the first read, once.
   useEffect(() => {
@@ -140,9 +153,13 @@ function KeepPasskey({
     return () => setup.leave();
   }, []);
 
-  const later = askLater && at?.step !== "check" ? ask : onLater;
+  const later = () => {
+    setup.question.close();
+    if (askLater && at?.step !== "check") ask();
+    else onLater();
+  };
   const leave = useSystemBack(() => {
-    if (busy) return;
+    if (isOff) return;
     if (confirming) cancel();
     else later();
   }, askLater);
@@ -165,9 +182,8 @@ function KeepPasskey({
               ref={trigger}
               label={say("recovery.later")}
               onPress={later}
-              disabled={busy}
+              disabled={isOff}
             />
-            <PillButton label={say("passkey.words")} onPress={onWords} disabled={busy} />
             {at?.another && (
               <PillButton
                 label={say("passkey.another")}
@@ -199,6 +215,10 @@ function KeepPasskey({
         {unread !== null && <ProblemNotice problem={unread} />}
         {at !== null && at.problem !== null && !busy && <ProblemNotice problem={at.problem} />}
         {text !== null && <Text>{say(text.body)}</Text>}
+        {/* Here, since Android's bar for somebody without a passkey covers the actions. */}
+        {!confirming && (
+          <PillButton label={say("passkey.words")} onPress={onWords} disabled={isOff} />
+        )}
         {at?.step === "save" && <Text>{say("passkey.save.until")}</Text>}
         {at === null && unread === null && (
           <Text tone="muted" aria-live="polite">

@@ -22,7 +22,7 @@ import {
   type TermsRead,
   unixSecondsFromMillis,
 } from "@whitespace/crypto";
-import type { OpenedPasskey } from "@whitespace/crypto/passkey";
+import { type OpenedPasskey, passkeyQuestion } from "@whitespace/crypto/passkey";
 import type { Area, Areas } from "../areas/areas";
 import type {
   DraftRead,
@@ -635,6 +635,8 @@ export function memoryApi(
     const next = queue[method]?.shift();
     return next === undefined ? undefined : (Promise.resolve(next) as Promise<Outcome<T>>);
   };
+
+  const sheet = passkeyQuestion(() => {});
 
   /** What a member of `organisation` reads of `likers`: how many, and not who. */
   const totalFor = (organisation: string, likers: readonly string[]) => {
@@ -1964,18 +1966,18 @@ export function memoryApi(
     // It pauses the device for a day, as a new device does.
     passkeys: {
       offered: world.passkeys !== undefined && world.passkeys !== null,
+      question: sheet.question,
       read: async () =>
         queued<readonly Passkey[]>("readPasskeys") ?? { ok: true, value: state.passkeys ?? [] },
-      use: async ([first]) =>
-        queued<OpenedPasskey>("usePasskey") ?? {
-          ok: true,
-          value: {
-            ok: true,
-            id: first?.credentialId ?? new Uint8Array(),
-            account: null,
-            secret: new Uint8Array(32),
-          },
-        },
+      use: async ([first]) => {
+        const id = first?.credentialId ?? new Uint8Array();
+        const used = { ok: true, id, account: null, secret: new Uint8Array(32) } as const;
+        const answer = await sheet.asking(
+          queued<OpenedPasskey>("usePasskey") ??
+            Promise.resolve<Outcome<OpenedPasskey>>({ ok: true, value: used }),
+        );
+        return "reason" in answer ? refused({ kind: "passkey", why: answer.reason }) : answer;
+      },
     },
     blockDevice: async (id, from) => {
       requests.push(`block ${id} with ${typeof from === "string" ? from : "a passkey"}`);

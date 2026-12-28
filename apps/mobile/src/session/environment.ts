@@ -97,7 +97,7 @@ export async function askToPersist(
  */
 function pagePasskeys(): { passkeys?: Passkeys; oneTab?: OneTab } {
   if (typeof PublicKeyCredential === "undefined" || typeof location === "undefined") return {};
-  if (!("locks" in navigator)) return {};
+  if (typeof navigator === "undefined" || typeof navigator.locks?.request !== "function") return {};
   const host = passkeyHost(buildWebUrl());
   const here = location.hostname;
   return here === host || here.endsWith(`.${host}`)

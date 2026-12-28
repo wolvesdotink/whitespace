@@ -18,6 +18,8 @@ What `create` and `open` take, give and refuse stands in ["Passkeys" of the pack
 
 - **The secret may come late.** `create` can give `secret: null`. Then call `open` with the new id, which shows a second sheet.
 - **One sheet at a time.** A second call while one is open answers `failed` on an iPhone.
+- **Android can ask in a bar.** Somebody without a passkey for the app sees a small bar at the bottom of the screen, not a sheet. It stays until it is closed and lies over what is there, so a page keeps its other ways above it.
+- **`close` ends the open question.** On an iPhone it is `ASAuthorizationController.cancel()`, on Android 14 and later the cancelled call takes the sheet or bar away. Below Android 14 Google's part may leave its sheet open. `nativePasskeys` answers at once in each case and drops what comes later.
 - **`dismissed` has more than one cause.** An iPhone says on its sheet that no passkey fits, and tells the app only that the person closed it.
 - **`unsupported`** is an iPhone before iOS 18, an Android before 9, or a phone without any password manager that takes passkeys.
 
