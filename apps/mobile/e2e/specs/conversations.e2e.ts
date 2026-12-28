@@ -149,7 +149,9 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   await expectAnnounced(other.page, "announcements", text("messages.heardFrom", { name: from }));
   await checkScreen(other.page, "conversations");
   await shoot(other.page, "conversations");
-  await chat.getByRole("link").click();
+  // All of the row opens the chat, and only its name is a link.
+  await expect(chat.getByRole("link")).toHaveCount(1);
+  await chat.getByText(/^Last message/).click();
   await expect(message(other.page, first)).toBeVisible();
   await other.page.getByTestId("message-text").fill("And then");
   await other.page.getByRole("button", { name: text("common.back"), exact: true }).click();
@@ -215,7 +217,7 @@ test("two people write to each other, in two tabs too, until one ends it, and a 
   await expect(tab.getByTestId("chat")).toBeVisible();
   await checkScreen(tab, "conversations after a restore");
   await shoot(tab, "conversations after a restore");
-  await tab.getByTestId("chat").getByRole("link").click();
+  await tab.getByTestId("chat").getByRole("link").press("Enter");
   await expect(message(tab, first)).toBeVisible();
   await expect(message(tab, "Once more.")).toBeVisible();
 });
