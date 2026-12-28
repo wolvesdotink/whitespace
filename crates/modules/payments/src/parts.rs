@@ -573,8 +573,9 @@ impl PartPaymentView {
 
 /// Moves the money of the part `part` of a request to where the part is now.
 /// Answers `false` if it cannot go there, and then nothing changed: `Live`
-/// needs money that is paid and that nobody asks back, `Done` comes after
-/// `Live`, and what is `Done` does not go `Back`. A repeat answers the same.
+/// needs money that is paid and that nobody asks back, `Objected` comes within
+/// seven days after `Live`, `Done` comes after one of the two, and what is `Done`
+/// does not go `Back`. A repeat answers the same.
 ///
 /// The caller has locked what stands before the payment in the README's order
 /// of locks, in a transaction at `READ COMMITTED`. `now` is the database's time.
@@ -610,17 +611,20 @@ impl PartMoney for PartPayments {
         request: &'a [u8; 16],
     ) -> LookupFuture<'a, Vec<PaidPart>> {
         Box::pin(async move {
-            let paid = "SELECT part, payment FROM payments.parts \
-                        JOIN payments.payments ON id = payment \
+            let paid = "SELECT part, payment, account FROM payments.parts \
+                        JOIN payments.payments p ON p.id = payment \
+                        JOIN payments.payees y ON y.payee = giver \
                         WHERE request = $1 AND charge_id IS NOT NULL AND NOT ended";
             let paid = sqlx::query_as(paid).bind(&request[..]);
-            let paid: Vec<([u8; 32], Uuid)> = paid.fetch_all(&mut *conn).await?;
+            let paid: Vec<([u8; 32], Uuid, Option<[u8; 16]>)> = paid.fetch_all(&mut *conn).await?;
             let mut parts = Vec::new();
-            for (key, payment) in paid {
-                let stage = store::book(&mut *conn, payment).await?.part_stage();
-                parts.extend(stage.map(|(stage, is_disputed)| PaidPart {
+            for (key, payment, payer) in paid {
+                let book = store::book(&mut *conn, payment).await?;
+                parts.extend(book.part_stage().map(|(stage, is_disputed)| PaidPart {
                     key,
+                    payer: payer.map(AccountId::from_bytes),
                     stage,
+                    until: book.part_until(),
                     is_disputed,
                 }));
             }
@@ -647,7 +651,8 @@ impl PartMoney for PartPayments {
 }
 
 /// Looks at the money of the part that has waited longest. Lets it go seven days
-/// after the part went live, and gives it back if nothing let it go in time.
+/// after the part went live without an objection, and gives it back if nothing
+/// let it go in time.
 /// Answers `false` if none waits. `now` is the database's time when the step
 /// begins.
 pub async fn part_step(pool: &PgPool, now: UnixTime) -> Result<bool, Error> {

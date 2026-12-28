@@ -231,7 +231,7 @@ pub(crate) fn erase_on_deletion() -> Subscription {
                      undone AS (UPDATE payments.transfer_intents SET next_try = 0 \
                          WHERE state = 'held' AND payment_id IN ( \
                              SELECT id FROM payments.payments JOIN gone USING (payee) \
-                             JOIN payments.parts ON payment = id AND stage = 'waits')), \
+                             JOIN payments.parts ON payment = id AND live_at IS NULL)), \
                      months AS (UPDATE payments.monthly SET next_try = 0 \
                          WHERE ended_at IS NULL AND id IN ( \
                              SELECT monthly FROM payments.support JOIN gone ON giver = payee \

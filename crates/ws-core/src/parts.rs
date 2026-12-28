@@ -98,11 +98,14 @@ pub enum PartStage {
     /// Nothing is public yet. The money goes back if the recipient's account is
     /// deleted, and 62 days after the charge.
     Waits,
-    /// It is public, and a side can object. Seven days later it is [`Done`], also
-    /// if nobody says so.
+    /// It is public, and the side that pays can object. Seven days later it is
+    /// [`Done`], also if nobody says so.
     ///
     /// [`Done`]: PartStage::Done
     Live,
+    /// The side that pays objected, and the money waits for the decision of
+    /// staff. Without one it goes back 83 days after the charge.
+    Objected,
     /// The money goes to the recipient, also if their account was deleted.
     Done,
     /// The money goes back, also if it is paid only after this.
@@ -114,12 +117,19 @@ pub enum PartStage {
 pub struct PaidPart {
     /// Its [`key`](PartToPay::key).
     pub key: [u8; 32],
+    /// Who paid, or `None` once their account is deleted.
+    pub payer: Option<AccountId>,
     /// Where it is: [`Back`](PartStage::Back) once its money went back or is
     /// about to, whatever took it.
     pub stage: PartStage,
-    /// Whether the bank of whoever paid asks for the money, of a part that waits
-    /// or is live. Until the bank has decided, the money goes to nobody, except
-    /// back to whoever paid if the bank only inquires and has taken nothing yet.
+    /// Until when the side that pays can object to a [`Live`](PartStage::Live)
+    /// part, or staff can decide about an [`Objected`](PartStage::Objected) one,
+    /// in seconds since the Unix epoch.
+    pub until: Option<i64>,
+    /// Whether the bank of whoever paid asks for the money, of a part that is
+    /// neither done nor back. Until the bank has decided, the money goes to
+    /// nobody, except back to whoever paid if the bank only inquires and has taken
+    /// nothing yet.
     pub is_disputed: bool,
 }
 
@@ -139,11 +149,13 @@ pub trait PartMoney: Send + Sync + 'static {
 
     /// Moves the money of the part to where the part is now, and answers
     /// `false` if it cannot go there. Then nothing changed: [`Live`] needs money
-    /// that is there, [`Done`] comes after [`Live`], and what is [`Done`] does
-    /// not go [`Back`]. A repeat answers the same. A part that nobody paid goes
+    /// that is there, [`Objected`] too, and of a [`Live`] part only for seven
+    /// days, [`Done`] comes after one of the two, and what is [`Done`] does not
+    /// go [`Back`]. A repeat answers the same. A part that nobody paid goes
     /// [`Back`] too: nobody can pay it any more in a page that is open.
     ///
     /// [`Live`]: PartStage::Live
+    /// [`Objected`]: PartStage::Objected
     /// [`Done`]: PartStage::Done
     /// [`Back`]: PartStage::Back
     fn move_to<'a>(

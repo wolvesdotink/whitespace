@@ -36,6 +36,8 @@ mod error;
 mod export;
 mod figures;
 mod moderation;
+mod objections;
+mod objections_routes;
 mod parts;
 mod prices;
 mod routes;
@@ -63,6 +65,11 @@ pub use drafts_routes::{
 pub use error::Code;
 pub use figures::{PostFigures, RequestFigures, RequestFiguresInput};
 pub use moderation::RequestRecords;
+pub use objections_routes::{
+    CollaborationDecision, CollaborationDecisionInput, CollaborationObjection,
+    CollaborationObjectionCase, CollaborationObjectionDraft, CollaborationObjectionInput,
+    CollaborationObjectionList, CollaborationObjectionSummary, CollaborationOutcome,
+};
 pub use prices::SignedParts;
 pub use routes::{
     CollaborationReach, CollaborationRequest, CollaborationRequestInput, CollaborationRequestPage,
@@ -182,6 +189,11 @@ impl Module for Collaborations {
                 17,
                 "the figures of a story",
                 include_str!("../migrations/0017_story_figures.sql"),
+            ),
+            Migration::new(
+                18,
+                "objections",
+                include_str!("../migrations/0018_objections.sql"),
             ),
         ]
     }

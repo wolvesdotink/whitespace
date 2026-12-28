@@ -54,8 +54,9 @@ const PART_LIVE_BY: i64 = 62 * 24 * 60 * 60 - TRANSFER_DELAY;
 const OBJECT_FOR: i64 = 7 * 24 * 60 * 60;
 
 /// How many seconds after its transfer was due the money of a part goes back
-/// that is done and that the recipient still cannot receive: 83 days after the
-/// charge. That leaves the refund a week of the 90 days.
+/// that is done and that the recipient still cannot receive, or to which the
+/// payer objected and about which nobody decided: 83 days after the charge. That
+/// leaves the refund a week of the 90 days.
 pub(crate) const PART_GIVE_UP: i64 = 83 * 24 * 60 * 60 - TRANSFER_DELAY;
 
 /// For how many seconds the hub asks again for a reversal the provider
@@ -537,17 +538,22 @@ impl Book {
     }
 
     /// Moves a part of signed terms to `to`. Answers `false` if it cannot go
-    /// there: live needs money that is there and that nobody asks back, done
-    /// comes after live, and what is done does not go back.
+    /// there: live needs money that is there and that nobody asks back, an
+    /// objection comes in time and needs money that is not over, done comes after
+    /// one of the two, and what is done does not go back.
     pub(crate) fn move_part(&mut self, to: PartStage, now: i64) -> bool {
-        use PartStage::{Back, Done, Live, Waits};
+        use PartStage::{Back, Done, Live, Objected, Waits};
         let has_money = self.is_charged() && !self.is_undecided() && !self.has_gone_back();
+        let is_over = self.part_stage().is_none_or(|(stage, _)| stage == Back);
+        let is_late = self.part_until().is_some_and(|until| now >= until);
+        let can_decide = self.is_charged() && !is_over && !is_late;
         let Some(part) = &mut self.part else {
             return false;
         };
         let can = match (part.stage, to) {
             (Waits | Live, Live) => has_money,
-            (Live | Done, Done) | (Waits | Live | Back, Back) => true,
+            (Waits | Live | Objected, Objected) | (Objected, Done) => can_decide,
+            (Live | Done, Done) | (Waits | Live | Objected | Back, Back) => true,
             _ => false,
         };
         if can {
@@ -565,14 +571,32 @@ impl Book {
         can
     }
 
-    /// Lets the money of a part go once its days to object are over, or gives it
-    /// back by the rules of [`return_part`](Self::return_part).
+    /// Until when the payer can object to a live part, or staff can decide about
+    /// one to which they did.
+    pub(crate) fn part_until(&self) -> Option<i64> {
+        let part = self.part.as_ref()?;
+        match part.stage {
+            PartStage::Live => part.live_at.map(|at| at.saturating_add(OBJECT_FOR)),
+            PartStage::Objected => {
+                let first = self.intents.first()?;
+                Some(first.due_at.saturating_add(PART_GIVE_UP))
+            }
+            PartStage::Waits | PartStage::Done | PartStage::Back => None,
+        }
+    }
+
+    /// Lets the money of a part go once its days to object are over. Gives it back
+    /// if nobody decided about an objection in time, or by the rules of
+    /// [`return_part`](Self::return_part).
     pub(crate) fn look_at_part(&mut self, now: i64) {
-        let live = self.part.as_ref();
-        let live = live.filter(|part| part.stage == PartStage::Live);
-        let since = live.and_then(|part| part.live_at);
-        if since.is_some_and(|at| now.saturating_sub(at) >= OBJECT_FOR) {
-            self.move_part(PartStage::Done, now);
+        if self.part_until().is_some_and(|until| now >= until) {
+            let is_live = (self.part.as_ref()).is_some_and(|part| part.stage == PartStage::Live);
+            let to = if is_live {
+                PartStage::Done
+            } else {
+                PartStage::Back
+            };
+            self.move_part(to, now);
         }
         self.return_part(now);
     }
@@ -587,7 +611,7 @@ impl Book {
             stage != PartStage::Waits && self.lost_part().is_some() && self.entitled() > 0;
         let is_over = self.give_back || self.has_gone_back() && !has_rest;
         let stage = if is_over { PartStage::Back } else { stage };
-        let waits = matches!(stage, PartStage::Waits | PartStage::Live);
+        let waits = !matches!(stage, PartStage::Done | PartStage::Back);
         let is_disputed = waits && self.supporter_state() == SupportState::Disputed;
         Some((stage, is_disputed))
     }
@@ -603,14 +627,17 @@ impl Book {
         let has_left = self.payee_left.is_some();
         let mut intents = self.intents.iter();
         let is_refused = intents.any(|i| i.state == State::Failed);
+        let is_public = part.live_at.is_some();
         let why = match part.stage {
             PartStage::Back => BackReason::Operator,
-            PartStage::Waits if has_left => BackReason::AccountDeleted,
+            PartStage::Waits | PartStage::Objected if has_left && !is_public => {
+                BackReason::AccountDeleted
+            }
             PartStage::Waits if waited >= PART_LIVE_BY => BackReason::NotReceived,
             PartStage::Done if is_refused && (has_left || waited >= PART_GIVE_UP) => {
                 BackReason::NotReceived
             }
-            PartStage::Waits | PartStage::Live | PartStage::Done => return,
+            PartStage::Waits | PartStage::Live | PartStage::Objected | PartStage::Done => return,
         };
         let mut intents = self.intents.iter();
         let is_here = intents.all(|i| i.state != State::Sent && self.has(i) == 0);

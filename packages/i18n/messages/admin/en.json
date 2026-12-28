@@ -764,6 +764,8 @@
   "log.action.transfers_suspend": "{actor, select, none {The hub} other {Member {actor}}} held back all transfers to the recipient of payment {resource}.",
   "log.action.transfers_resume": "{actor, select, none {The hub} other {Member {actor}}} let the transfers to the recipient of payment {resource} go on.",
   "log.action.payment_close": "{actor, select, none {The hub} other {Member {actor}}} closed the case of payment {resource}.",
+  "log.action.objection_read": "{actor, select, none {The hub} other {Member {actor}}} read objection {resource} to a part of a collaboration.",
+  "log.action.objection_decide": "{actor, select, none {The hub} other {Member {actor}}} decided about the money in objection {resource}.",
   "log.action.order_enter": "{actor, select, none {The hub} other {Member {actor}}} entered order {resource} of an authority.",
   "log.action.order_answer": "{actor, select, none {The hub} other {Member {actor}}} closed order {resource}: the authority has the answer, or no authority ordered it. The page \"Orders of authorities\" says which.",
   "log.action.transparency_publish": "{actor, select, none {The hub} other {Member {actor}}} published the transparency numbers of {resource}.",

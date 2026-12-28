@@ -313,6 +313,18 @@ known "DELETE FROM media.known_images"
 seen database 'over: a picture waits for the list of known pictures for more than an hour' 1
 on database sed -i /^WS_SHIELD_USER=/d /etc/whitespace/site.env
 say "a picture that waits too long for the list of known pictures does too, where a list is asked"
+# The two rows alone, without the payment and the request they belong to.
+known "SET session_replication_role = replica;
+  INSERT INTO collaborations.objections (id, request, part, side, text, objected_at)
+    VALUES (decode(repeat('00', 16), 'hex'), decode(repeat('00', 16), 'hex'), decode(repeat('00', 32), 'hex'),
+      2, 'It names no studio.', extract(epoch FROM now()) - 11 * 86400);
+  INSERT INTO payments.parts (payment, giver, request, part, commission_rate, expires_at, stage)
+    SELECT gen_random_uuid(), gen_random_uuid(), request, part, 0, 0, 'objected' FROM collaborations.objections"
+seen database 'an objection to a paid part waits for a decision for more than ten days' 1
+known "UPDATE payments.parts SET stage = 'back'"
+seen database 'over: an objection to a paid part waits for a decision for more than ten days' 1
+known "SET session_replication_role = replica; DELETE FROM payments.parts; DELETE FROM collaborations.objections"
+say "an objection that nobody decides reaches the operator"
 node browser.mjs
 say "both web apps work under their security headers, and the app posts a photo"
 # The client offers a key for the classical group only and names ML-KEM second.

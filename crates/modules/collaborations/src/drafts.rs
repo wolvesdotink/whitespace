@@ -21,6 +21,7 @@ use crate::answers::Answer;
 use crate::error::{Code, Failure, unverified};
 use crate::figures::{self, Figures};
 use crate::moderation::lookup;
+use crate::objections::{self, Objection};
 use crate::parts;
 use crate::prices;
 use crate::store::{Others, id, published, reading};
@@ -170,6 +171,9 @@ pub(crate) async fn submit(
     if agreed.price.is_some() {
         let stages = prices::stages(state, &mut party.tx, request, &terms).await?;
         let paid = stages.get(&key.of_money());
+        if paid.is_some_and(|paid| paid.stage == PartStage::Objected) {
+            return Err(prices::objected());
+        }
         let paid = paid.filter(|paid| paid.stage == PartStage::Waits);
         let paid = paid.ok_or(Failure::refuse(
             Code::PartNotPaid,
@@ -341,8 +345,13 @@ pub(crate) struct Parts {
 pub(crate) struct PartNow {
     /// The newest first.
     pub(crate) drafts: Vec<Draft>,
-    /// Where its money is, if it has a price: `Some(None)` before somebody paid.
-    pub(crate) money: Option<Option<PaidPart>>,
+    /// The key and where the money is of a part with a price: `None` before
+    /// somebody paid.
+    pub(crate) money: Option<([u8; 32], Option<PaidPart>)>,
+    /// Until when the reader can object to it, if it is live.
+    pub(crate) object_until: Option<i64>,
+    /// What one side has against it.
+    pub(crate) objection: Option<Objection>,
 }
 
 /// The parts of `request` for the side that `signed` acts for. Of a request that
@@ -374,10 +383,25 @@ pub(crate) async fn read(
         };
         figures::fill(state, &mut tx, terms, &mut drafts).await?;
         let stages = prices::stages(state, &mut tx, request, terms).await?;
+        let mut objections = objections::of(&mut tx, request).await?;
+        let hides = versions.removed || versions.other_gone;
         for (key, part) in keys(terms).into_iter().zip(&terms.fields().parts) {
+            let name = part.price.map(|_| key.of_money());
+            let paid = name.and_then(|name| stages.get(&name).copied());
+            let objection = name.and_then(|name| objections.remove(&name));
+            let live = paid.filter(|paid| paid.stage == PartStage::Live);
+            let own = live.filter(|paid| paid.payer == Some(account));
             parts.push(PartNow {
                 drafts: drafts.remove(&key).unwrap_or_default(),
-                money: part.price.map(|_| stages.get(&key.of_money()).copied()),
+                money: name.map(|name| (name, paid)),
+                object_until: own.and_then(|paid| paid.until),
+                objection: objection.map(|objection| {
+                    if hides {
+                        objection.without_other(versions.side)
+                    } else {
+                        objection
+                    }
+                }),
             });
         }
     }
@@ -405,7 +429,7 @@ type Row = (
 
 /// The drafts of `request` by their part, the newest first. With `only`, those
 /// of one side, whose other side is gone with its notes.
-async fn drafts_of(
+pub(crate) async fn drafts_of(
     conn: &mut PgConnection,
     request: &[u8; 16],
     only: Option<Side>,

@@ -764,6 +764,8 @@
   "log.action.transfers_suspend": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat alle Überweisungen an die Person angehalten, die Zahlung {resource} erhält.",
   "log.action.transfers_resume": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat die Überweisungen an die Person wieder freigegeben, die Zahlung {resource} erhält.",
   "log.action.payment_close": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat den Fall zur Zahlung {resource} geschlossen.",
+  "log.action.objection_read": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat den Widerspruch {resource} gegen einen Teil einer Zusammenarbeit gelesen.",
+  "log.action.objection_decide": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat über das Geld im Widerspruch {resource} entschieden.",
   "log.action.order_enter": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat die Anordnung {resource} einer Behörde eingetragen.",
   "log.action.order_answer": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat die Anordnung {resource} abgeschlossen: Die Behörde hat die Antwort, oder keine Behörde hat das angeordnet. Was davon gilt, steht auf der Seite „Anordnungen von Behörden“.",
   "log.action.transparency_publish": "{actor, select, none {Der Hub} other {Mitglied {actor}}} hat die Transparenzzahlen von {resource} veröffentlicht.",

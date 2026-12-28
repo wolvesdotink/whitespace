@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 use sqlx::types::Json;
-use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
+use sqlx::{Connection, PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use tracing::warn;
 use uuid::Uuid;
 use ws_core::{
@@ -422,7 +422,8 @@ pub(crate) async fn change<T>(
 }
 
 /// Does what [`change`] does in the caller's transaction, which has to be at
-/// `READ COMMITTED`.
+/// `READ COMMITTED`. Tells both sides of a part if it ends one of whose money a
+/// dispute took some before: no refund follows that would tell them.
 pub(crate) async fn change_in<T>(
     conn: &mut PgConnection,
     payment: Uuid,
@@ -434,8 +435,14 @@ pub(crate) async fn change_in<T>(
         .await?
         .ok_or(Error::Internal("an intent has no payment"))?;
     let entered = book.entries.len();
+    let had_gone = book.is_returned();
     let answer = with(&mut book, now);
     save(conn, id, &book, entered, now).await?;
+    if book.part.is_some() && book.is_returned() && !had_gone {
+        let mut tx = conn.begin().await?;
+        tell_of_part(&mut tx, id, CollaborationChange::PartReturned).await?;
+        tx.commit().await?;
+    }
     Ok(answer)
 }
 

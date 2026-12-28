@@ -15,6 +15,8 @@ use crate::directory::{self, DirectoryWords};
 use crate::drafts;
 use crate::drafts_routes::{CollaborationDraft, draft_view};
 use crate::figures::Figures;
+use crate::objections;
+use crate::objections_routes::{CollaborationObjection, objection_view};
 use crate::routes::{RequestsFromSetting, view};
 use crate::store::{self, List, RequestState};
 use crate::terms;
@@ -26,8 +28,9 @@ const EXPORT_BATCH: i64 = 100;
 
 /// Writes the setting, if the account chose one, its entry in the directory,
 /// every request it sent, and of those it received the ones its own list
-/// shows, each followed by the versions of its terms and by the drafts, and the
-/// names of members for a thread: the account's own, and those that it gave.
+/// shows, each followed by the versions of its terms, the drafts and the
+/// objections, and the names of members for a thread: the account's own, and
+/// those that it gave.
 pub(crate) struct CollaborationsExport;
 
 /// The entry in the directory in the export.
@@ -83,6 +86,19 @@ struct DraftRecord {
     mention: Option<String>,
 }
 
+/// One objection to a part in the export.
+#[derive(Serialize)]
+struct ObjectionRecord {
+    /// The request.
+    request: String,
+    /// The key of the part, as `GET /payments/parts` has it.
+    part: String,
+    /// The side that objected.
+    by: CollaborationSide,
+    #[serde(flatten)]
+    objection: CollaborationObjection,
+}
+
 async fn write(
     conn: &mut PgConnection,
     standing: &dyn AccountStanding,
@@ -123,6 +139,7 @@ async fn write(
                     continue;
                 }
                 let terms = terms::versions(conn, standing, account, &id, true).await?;
+                let (side, hides) = (terms.side, terms.removed || terms.other_gone);
                 for version in terms.versions {
                     let version = version_view(version);
                     let request = hex(&id);
@@ -140,6 +157,20 @@ async fn write(
                         mention: draft.mention.map(|bytes| URL_SAFE_NO_PAD.encode(bytes)),
                     };
                     sink.record("draft", &draft).await?;
+                }
+                for objection in objections::of(conn, &id).await?.into_values() {
+                    let objection = if hides {
+                        objection.without_other(side)
+                    } else {
+                        objection
+                    };
+                    let objection = ObjectionRecord {
+                        request: hex(&id),
+                        part: hex(&objection.part),
+                        by: objection.by.into(),
+                        objection: objection_view(objection, None),
+                    };
+                    sink.record("objection", &objection).await?;
                 }
             }
             after = next;

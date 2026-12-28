@@ -106,6 +106,20 @@ pub enum Code {
     PartDisputed,
     /// `part_open`: the part can still come, so its money stays.
     PartOpen,
+    /// `part_objected`: the side that pays objected to the part, and staff
+    /// decide.
+    PartObjected,
+    /// `cannot_object`: the caller did not pay for the part, or can object to it
+    /// not yet or no more.
+    CannotObject,
+    /// `objection_not_found`: there is no such objection for the caller.
+    ObjectionNotFound,
+    /// `objection_closed`: the objection is answered or decided, or its time is
+    /// over.
+    ObjectionClosed,
+    /// `objection_waits`: staff decide once the other side has written, or its
+    /// days are over.
+    ObjectionWaits,
     /// The code of section 8 of `docs/protocol/collaborations.md` for a
     /// signature that does not verify.
     Unverified(Error),
@@ -157,6 +171,11 @@ impl RefusalCode for Code {
             Self::PartNotPaid => "part_not_paid",
             Self::PartDisputed => "part_disputed",
             Self::PartOpen => "part_open",
+            Self::PartObjected => "part_objected",
+            Self::CannotObject => "cannot_object",
+            Self::ObjectionNotFound => "objection_not_found",
+            Self::ObjectionClosed => "objection_closed",
+            Self::ObjectionWaits => "objection_waits",
             Self::Unverified(error) => error.code(),
         }
     }
@@ -189,10 +208,15 @@ impl RefusalCode for Code {
             | Self::PartDisputed
             | Self::PartOpen
             | Self::FiguresAgreed
+            | Self::PartObjected
+            | Self::CannotObject
+            | Self::ObjectionClosed
+            | Self::ObjectionWaits
             | Self::PageNotPublic => StatusCode::CONFLICT,
             Self::RequestNotFound
             | Self::PartNotFound
             | Self::DraftNotFound
+            | Self::ObjectionNotFound
             | Self::PostNotFound => StatusCode::NOT_FOUND,
             Self::PaidWorkClosed => StatusCode::FORBIDDEN,
             Self::AccountDeleted => StatusCode::GONE,
