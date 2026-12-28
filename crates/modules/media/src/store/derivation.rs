@@ -132,7 +132,7 @@ impl Hub<'_> {
         }
         if let Attach::Shown(users) = when {
             let needed = users.manifest_use(&mut tx, manifest_id).await?;
-            if matches!(needed, ManifestUse::Withheld | ManifestUse::Kept) {
+            if needed.is_withheld() {
                 return Err(not_served());
             }
         }

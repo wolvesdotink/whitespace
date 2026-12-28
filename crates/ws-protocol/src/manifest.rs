@@ -325,6 +325,17 @@ impl Signed<Manifest> {
             verified: Verified::new(self.clone(), manifest),
         })
     }
+
+    /// The manifest, read from an envelope without checking its signature. Only
+    /// for a hub that verified these exact bytes when it accepted the manifest
+    /// and reads them back from its own storage.
+    ///
+    /// # Errors
+    ///
+    /// The payload errors of [`verify`](Self::verify).
+    pub fn read_stored(&self) -> Result<Manifest, Error> {
+        envelope::read_unverified(self)
+    }
 }
 
 /// A manifest whose signature has been verified without the expiry check:

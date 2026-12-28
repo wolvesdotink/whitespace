@@ -1421,6 +1421,35 @@ export const operationTable = {
       }
     }
   },
+  "/organisations/{id}/drafts": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/organisations/{id}/drafts/{draft}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json",
+        "201": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/organisations/{id}/invitations": {
     "get": {
       "signed": true,

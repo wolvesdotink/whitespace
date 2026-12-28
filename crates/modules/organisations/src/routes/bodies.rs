@@ -2,7 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use ws_core::LegalNotice;
+use ws_core::{LegalNotice, LocationView};
+
+use crate::drafts::DraftContent;
 
 /// The body of `POST /organisations`.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -381,4 +383,83 @@ pub struct RootKeyRecorded {
     /// When the hub first recorded it, by the hub clock, in seconds since the
     /// Unix epoch.
     pub recorded_at: u64,
+}
+
+/// The body of `PUT /organisations/{id}/drafts/{draft}`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DraftInput {
+    /// The version that the caller read and that this one replaces. Absent for a
+    /// new draft.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub replaces: Option<u32>,
+    /// What the draft holds from now on.
+    pub content: DraftContent,
+}
+
+/// The file of a photo of a draft.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DraftFile {
+    /// The content id, 66 lowercase hex digits. Check the bytes against it.
+    pub original: String,
+    /// Its size in bytes.
+    pub size: u64,
+    /// Its MIME type.
+    pub media_type: String,
+    /// Where to fetch it. Empty while no provider has it.
+    pub locations: Vec<LocationView>,
+    /// Whether a decision took the photo off the platform. A post with it is
+    /// refused.
+    pub removed: bool,
+}
+
+/// A draft that the members of an organisation share.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SharedDraftView {
+    /// The id, 32 lowercase hex digits.
+    pub id: String,
+    /// The version, which goes up with each save.
+    pub version: u32,
+    /// What it holds.
+    pub content: DraftContent,
+    /// The files of its photos. One is absent that the hub does not serve.
+    pub files: Vec<DraftFile>,
+    /// Who saved this version, 32 lowercase hex digits. Null for somebody who is no
+    /// member any more or hides their membership from the caller. The answer does
+    /// not say which.
+    pub saved_by: Option<String>,
+    /// Seconds since the Unix epoch when somebody saved this version.
+    pub saved_at: i64,
+    /// Seconds since the Unix epoch when the draft ends by itself, unless somebody
+    /// saves it again.
+    pub ends_at: i64,
+}
+
+/// A draft in the list.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SharedDraftEntry {
+    /// The id, 32 lowercase hex digits.
+    pub id: String,
+    /// The version.
+    pub version: u32,
+    /// The first 300 characters of the text.
+    pub text: String,
+    /// Whether the post would carry the label for paid partnerships.
+    pub paid_partnership: bool,
+    /// How many photos it has.
+    pub photos: u32,
+    /// Who saved it last, as in [`SharedDraftView`].
+    pub saved_by: Option<String>,
+    /// Seconds since the Unix epoch when somebody saved it last.
+    pub saved_at: i64,
+    /// Seconds since the Unix epoch when it ends by itself.
+    pub ends_at: i64,
+}
+
+/// The drafts of an organisation.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct SharedDraftList {
+    /// All of them, at most 50, the newest save first.
+    pub drafts: Vec<SharedDraftEntry>,
 }

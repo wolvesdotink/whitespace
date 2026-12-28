@@ -18894,6 +18894,497 @@
         "x-whitespace-limit-class": "organisation_write"
       }
     },
+    "/organisations/{id}/drafts": {
+      "get": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "The drafts that the members of an organisation share.",
+        "description": "Any member reads all of them, the newest save first. An organisation has at\nmost 50, so the list has no pages. A draft ends once a post is published from\nit, once somebody deletes it, and 184 days after its last save.",
+        "operationId": "list_drafts",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The drafts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedDraftList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      }
+    },
+    "/organisations/{id}/drafts/{draft}": {
+      "get": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Read a shared draft.",
+        "description": "Any member reads it, with where its photos are. The draft is unsigned: it is\nwhat the hub holds, and a member who publishes it signs what they see.",
+        "operationId": "get_draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "draft",
+            "in": "path",
+            "description": "The draft, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The draft.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedDraftView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`. `draft_not_found`: somebody published or deleted it, or it ended.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `account_read`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "account_read"
+      },
+      "put": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Save a shared draft.",
+        "description": "An editor, admin or owner writes the whole draft, also before the website is\nverified and while a moderator's decision removes the page: only a publication\nneeds a public page. The app draws the id of a new draft. A save names the\nversion it replaces. If another one stands, nothing changes, and the caller\nreads it with `GET`. A repeat of a save that the hub took answers 200.\n\nThe photos lie in an upload list that an editor, admin or owner registered for\nthe organisation. It stays for as long as the draft names it.",
+        "operationId": "save_draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "draft",
+            "in": "path",
+            "description": "The draft, 32 hex digits that the client drew at random.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The draft has a new version, or stood like this already.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedDraftView"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The draft is new.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The path."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedDraftView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`malformed`. `invalid_draft`: it is empty, or no post could show it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller is a member below editor. `voices_closed`: organisations have no voice on this hub yet.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`. `draft_not_found`: the draft it replaces was published or deleted, or it ended.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`draft_changed`: another version stands. `draft_limit_reached`: the organisation has 50 drafts. `draft_photos_missing`: the hub holds no such upload list of the organisation. Register it again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "post_write"
+      },
+      "delete": {
+        "tags": [
+          "organisations"
+        ],
+        "summary": "Delete a shared draft.",
+        "description": "An editor, admin or owner deletes any draft of the organisation, whoever saved\nit, in the version they read. Succeeds for one that is gone.",
+        "operationId": "delete_draft",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The organisation, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "draft",
+            "in": "path",
+            "description": "The draft, 32 hex digits.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "The version that the caller read.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The organisation has no such draft now."
+          },
+          "400": {
+            "description": "`malformed`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The signature is missing or was refused.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the caller is a member below editor. `account_suspended`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`draft_changed`: another version stands.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`account_deleted`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request has a body.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the client sent too many requests of the rate limit class `post_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "whitespace_signature": []
+          }
+        ],
+        "x-whitespace-limit-class": "post_write"
+      }
+    },
     "/organisations/{id}/invitations": {
       "get": {
         "tags": [
@@ -27438,7 +27929,7 @@
             }
           },
           "409": {
-            "description": "`post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `project_public`: `pages` says `members_only`, and the project is public or goes public with this paid part. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `project_opens_later`: the post is a part with a price, and its project is public only from the time in `until` on. `partnership_not_running`: no paid month runs in `partnership`, or the author does not deliver in it. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it, once they were told of the removal. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
+            "description": "`post_deleted`: the post id was deleted and is never published again. `page_not_public`: the website of the organisation the post names, or of the one in `pages`, is not verified, a moderator removed its page, or none of its owners has an open account. `project_public`: `pages` says `members_only`, and the project is public or goes public with this paid part. `draft_not_approved`: the post is a draft that the other side of a collaboration did not approve, or a newer draft or newer terms took its place. `project_opens_later`: the post is a part with a price, and its project is public only from the time in `until` on. `partnership_not_running`: no paid month runs in `partnership`, or the author does not deliver in it. `shared_draft_changed`: somebody saved another version of `shared_draft`. `shared_draft_gone`: somebody published or deleted it, or it ended. `too_many_highlights`: the caller has 50 highlights. One that a moderator removed counts until they delete it, once they were told of the removal. `manifest_mismatch`: the hub holds no manifest of the id the post names: it never accepted one, or its account deleted it. `media_not_scanned`: the hub has not finished with a file of the block in `block`: it holds no pixel size of an image, or no derivation of a video or a recording. Registering the manifest again does or says what is missing. A delisted image gets this code too, and stays so.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -42440,6 +42931,131 @@
           }
         }
       },
+      "DraftContent": {
+        "type": "object",
+        "description": "What a shared draft holds: what the post would show.",
+        "required": [
+          "text",
+          "paid_partnership",
+          "photos"
+        ],
+        "properties": {
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language of the text, as in a post, or null."
+          },
+          "manifest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The upload list of the organisation that holds the photos and no other\nfile, as its manifest id of 66 lowercase hex digits. Null without photos."
+          },
+          "paid_partnership": {
+            "type": "boolean",
+            "description": "Whether the post would carry the label for paid partnerships."
+          },
+          "photos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftPhoto"
+            },
+            "description": "The photos in their order, at most 32 with the text counted as one."
+          },
+          "text": {
+            "type": "string",
+            "description": "The text, by the rules and the limit of a post. It can be empty in a draft\nwith photos."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DraftFile": {
+        "type": "object",
+        "description": "The file of a photo of a draft.",
+        "required": [
+          "original",
+          "size",
+          "media_type",
+          "locations",
+          "removed"
+        ],
+        "properties": {
+          "locations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LocationView"
+            },
+            "description": "Where to fetch it. Empty while no provider has it."
+          },
+          "media_type": {
+            "type": "string",
+            "description": "Its MIME type."
+          },
+          "original": {
+            "type": "string",
+            "description": "The content id, 66 lowercase hex digits. Check the bytes against it."
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "Whether a decision took the photo off the platform. A post with it is\nrefused."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its size in bytes.",
+            "minimum": 0
+          }
+        }
+      },
+      "DraftInput": {
+        "type": "object",
+        "description": "The body of `PUT /organisations/{id}/drafts/{draft}`.",
+        "required": [
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/DraftContent",
+            "description": "What the draft holds from now on."
+          },
+          "replaces": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version that the caller read and that this one replaces. Absent for a\nnew draft.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "DraftPhoto": {
+        "type": "object",
+        "description": "A photo of a shared draft.",
+        "required": [
+          "original",
+          "aspect_ratio",
+          "alt_text"
+        ],
+        "properties": {
+          "alt_text": {
+            "type": "string",
+            "description": "The description for people who do not see it. Empty without one."
+          },
+          "aspect_ratio": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The code of the frame it is shown in, as in the image block of a post\n(section 8.4 of docs/protocol/posts.md).",
+            "minimum": 0
+          },
+          "original": {
+            "type": "string",
+            "description": "The content id of the photo, 66 lowercase hex digits. The upload list of\nthe draft names it as an original."
+          }
+        },
+        "additionalProperties": false
+      },
       "EndReason": {
         "type": "string",
         "description": "Why a monthly support ended, as its giver reads it.",
@@ -45481,6 +46097,17 @@
           "post": {
             "type": "string",
             "description": "The post envelope the creator's device key signed, structure type\n32 of docs/protocol/posts.md, in base64url without padding."
+          },
+          "shared_draft": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublishedDraft",
+                "description": "The draft of the organisation that the post was made from. It ends with the\npublication. The post may show something else than the draft."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "topic": {
             "oneOf": [
@@ -49202,6 +49829,27 @@
           }
         }
       },
+      "PublishedDraft": {
+        "type": "object",
+        "description": "A draft that the members of an organisation share, in the version that a member\npublishes.",
+        "required": [
+          "id",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The id of the draft, 32 lowercase hex digits."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version that the member read.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "PublishedKeyPackage": {
         "type": "object",
         "description": "One published key package in the response.",
@@ -50733,6 +51381,130 @@
           "share": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "SharedDraftEntry": {
+        "type": "object",
+        "description": "A draft in the list.",
+        "required": [
+          "id",
+          "version",
+          "text",
+          "paid_partnership",
+          "photos",
+          "saved_at",
+          "ends_at"
+        ],
+        "properties": {
+          "ends_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since the Unix epoch when it ends by itself."
+          },
+          "id": {
+            "type": "string",
+            "description": "The id, 32 lowercase hex digits."
+          },
+          "paid_partnership": {
+            "type": "boolean",
+            "description": "Whether the post would carry the label for paid partnerships."
+          },
+          "photos": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many photos it has.",
+            "minimum": 0
+          },
+          "saved_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since the Unix epoch when somebody saved it last."
+          },
+          "saved_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who saved it last, as in [`SharedDraftView`]."
+          },
+          "text": {
+            "type": "string",
+            "description": "The first 300 characters of the text."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version.",
+            "minimum": 0
+          }
+        }
+      },
+      "SharedDraftList": {
+        "type": "object",
+        "description": "The drafts of an organisation.",
+        "required": [
+          "drafts"
+        ],
+        "properties": {
+          "drafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SharedDraftEntry"
+            },
+            "description": "All of them, at most 50, the newest save first."
+          }
+        }
+      },
+      "SharedDraftView": {
+        "type": "object",
+        "description": "A draft that the members of an organisation share.",
+        "required": [
+          "id",
+          "version",
+          "content",
+          "files",
+          "saved_at",
+          "ends_at"
+        ],
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/DraftContent",
+            "description": "What it holds."
+          },
+          "ends_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since the Unix epoch when the draft ends by itself, unless somebody\nsaves it again."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftFile"
+            },
+            "description": "The files of its photos. One is absent that the hub does not serve."
+          },
+          "id": {
+            "type": "string",
+            "description": "The id, 32 lowercase hex digits."
+          },
+          "saved_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds since the Unix epoch when somebody saved this version."
+          },
+          "saved_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who saved this version, 32 lowercase hex digits. Null for somebody who is no\nmember any more or hides their membership from the caller. The answer does\nnot say which."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The version, which goes up with each save.",
+            "minimum": 0
           }
         }
       },

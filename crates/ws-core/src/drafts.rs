@@ -226,6 +226,51 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
     ) -> LookupFuture<'a, bool>;
 }
 
+/// A version of a draft that the members of an organisation share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SharedDraft<'a> {
+    /// The organisation.
+    pub organisation: &'a AccountId,
+    /// The id of the draft within the organisation.
+    pub id: &'a [u8; 16],
+    /// Which of its versions somebody read.
+    pub version: u32,
+}
+
+/// Whether somebody publishes a shared draft as it stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharedDraftStanding {
+    /// It has this version.
+    Current,
+    /// Somebody saved another version since.
+    Changed,
+    /// The organisation has no such draft: it was published or deleted.
+    Gone,
+}
+
+/// The unsigned drafts that the members of an organisation share, for the module
+/// that publishes one. The organisations module implements it, inside the
+/// caller's transaction, which holds the organisation as
+/// [`acting_account`](crate::acting_account) does.
+pub trait SharedDrafts: Any + Send + Sync + 'static {
+    /// How `draft` stands. A current one stays as it is until the caller's
+    /// transaction ends, so of two who publish it at once the second waits here.
+    /// Call it before the locks of device keys.
+    fn lock_shared<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        draft: SharedDraft<'a>,
+    ) -> LookupFuture<'a, SharedDraftStanding>;
+
+    /// Ends `draft`, which the caller locked, in the transaction that publishes
+    /// it.
+    fn end_shared<'a>(
+        &'a self,
+        tx: &'a mut Transaction<'static, Postgres>,
+        draft: SharedDraft<'a>,
+    ) -> LookupFuture<'a, ()>;
+}
+
 /// Whether a project takes a publication, from [`lock_projects_to_publish`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaceToPublish {

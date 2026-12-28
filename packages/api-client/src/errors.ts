@@ -523,6 +523,8 @@ export const postProblemCodes = [
   "draft_not_approved",
   "project_opens_later",
   "partnership_not_running",
+  "shared_draft_changed",
+  "shared_draft_gone",
   "missing_partnership_label",
   "too_many_highlights",
   "page_not_found",
@@ -943,6 +945,11 @@ export const organisationProblemCodes = [
   "website_file_too_large",
   "website_file_wrong",
   "website_check_busy",
+  "invalid_draft",
+  "draft_not_found",
+  "draft_changed",
+  "draft_limit_reached",
+  "draft_photos_missing",
   "voices_closed",
 ] as const;
 

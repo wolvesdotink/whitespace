@@ -226,7 +226,7 @@ pub use auth::{
 pub use dispatch::{Backoff, Delivery, Dispatcher, DispatcherConfig, HandlerError, Subscription};
 pub use drafts::{
     CollaborationDrafts, DraftStanding, ForPartnership, GoesLive, PlaceToPublish, PostDrafts,
-    StoryDrafts, lock_projects_to_publish,
+    SharedDraft, SharedDraftStanding, SharedDrafts, StoryDrafts, lock_projects_to_publish,
 };
 pub use erasure::{AccountDeleted, erase_account, erasure_pending};
 pub use error::{Error, loggable_database_error, loggable_error};
@@ -299,7 +299,7 @@ pub use records::{
     BlockCheck, CommentLimit, CommentOf, CommentStanding, ConnectedNodes, ContentCases,
     Conversations, DecidedComment, DerivationView, DeviceKeyRecord, FollowGraph, FollowerBand,
     GoalWordRecords, GoalWords, GoalWordsRefused, HUB_KEY_UNUSABLE, HeldComment, HeldContent,
-    HeldManifest, HeldPage, HeldPost, HeldProfile, HeldStory, HubDirectory, ImageHints,
+    HeldImage, HeldManifest, HeldPage, HeldPost, HeldProfile, HeldStory, HubDirectory, ImageHints,
     KeyDirectory, KeyRecords, LegalNotice, LiveStory, LocationView, LookupError, LookupFuture,
     ManifestReceipt, ManifestRecords, ManifestUse, ManifestUsers, MediaDelisting,
     MessageAttachments, NodeAddress, ObjectHints, PageStanding, PageWords, PostStanding,

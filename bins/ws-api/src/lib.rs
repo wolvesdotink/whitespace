@@ -439,6 +439,7 @@ pub fn state(
         .with_post_drafts(ws_posts::DraftChecks)
         .with_story_drafts(ws_stories::DraftChecks)
         .with_collaboration_drafts(ws_collaborations::DraftRecords)
+        .with_shared_drafts(ws_organisations::SharedDraftRecords)
         .with_extension(ws_app::agreements())
         .with_extension(ws_app::parts_money())
         .with_extension(ws_app::months_money())
@@ -450,10 +451,7 @@ pub fn state(
         .with_manifest_records(MediaRecords)
         .with_connected_nodes(MediaRecords)
         .with_page_pictures(MediaRecords)
-        .with_manifest_users(ws_stories::ChainedManifestUsers::new(
-            ws_collaborations::DraftManifests(ws_posts::PostsManifests, ws_moderation::Cases),
-            IdentityDirectory::new(),
-        ))
+        .with_manifest_users(ws_app::manifest_users(IdentityDirectory::new()))
         .with_published_posts(ws_app::published_posts())
         .with_published_comments(ws_comments::CommentRecords)
         .with_published_stories(ws_app::published_stories())
@@ -462,10 +460,7 @@ pub fn state(
             IdentityDirectory::new(),
         )))
         .with_content_cases(ws_moderation::Cases)
-        .with_media_delisting(Delister(ws_stories::ChainedManifestUsers::new(
-            ws_collaborations::DraftManifests(ws_posts::PostsManifests, ws_moderation::Cases),
-            IdentityDirectory::new(),
-        )))
+        .with_media_delisting(Delister(ws_app::manifest_users(IdentityDirectory::new())))
         .with_derivation_signer(media_key.clone())
         .with_figures_signer(media_key.clone())
         .with_record_signer(media_key)
