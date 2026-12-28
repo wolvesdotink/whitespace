@@ -2394,12 +2394,23 @@ test("an owner reads a year's numbers beside the public ones and publishes them 
   const later = tally(1, { no_action: 1 }, 60);
   const reviewer = { appeals: none, reviewer: none, reviewer_counted_from: "2027-01-01" };
   const rest = { ...reported, ...reviewer, not_counted: [] };
-  const numbers = { ...rest, complaints: tally(12), appeal_decisions: tally(null) };
+  const numbers = {
+    ...rest,
+    complaints: tally(12),
+    appeal_decisions: tally(null),
+    // An order shows a small total too, and none where the hub did not count yet.
+    order_countries: tally(2),
+    order_effects: tally(5, { removed: 5 }, 2400),
+    crime_reports: tally(null),
+  };
   const exact = {
     ...rest,
     decisions: later,
     complaints: tally(12, { author: 11, reporter: 1 }),
     appeal_decisions: tally(1, { reversed: 1 }, 9000),
+    order_countries: tally(2, { FR: 2 }),
+    order_effects: tally(5, { removed: 5 }, 2399),
+    crime_reports: tally(3),
   };
   let posts = 0;
   let refused = false;
@@ -2431,6 +2442,11 @@ test("an owner reads a year's numbers beside the public ones and publishes them 
     "By the reporter: 1. Everybody reads: left out.",
     "In all: 1. Everybody reads: fewer than 5.",
     "Half of them decided: within 3 hours. Everybody reads: left out.",
+    "In all: 2. Everybody reads: 2.",
+    "France: 2. Everybody reads: left out.",
+    "Half of what was removed or given, from the receipt of the order: within 40 minutes. Everybody reads: within 40 minutes.",
+    "Removed: 5. Everybody reads: 5.",
+    "In all: 3. Everybody reads: nothing.",
   ])
     await expect(page.getByRole("listitem").getByText(line, { exact: true })).toBeVisible();
   const publish = page.getByRole("button", { name: en["transparency.publish"] });

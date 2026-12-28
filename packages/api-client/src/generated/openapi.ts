@@ -15479,6 +15479,10 @@ export interface components {
             complaint_decisions: components["schemas"]["Tally"];
             /** @description Complaints received against decisions of moderators. */
             complaints: components["schemas"]["Tally"];
+            /** @description The removals that fell with such an order. It has no kinds. */
+            content_back?: components["schemas"]["Tally"];
+            /** @description The cases that moderators reported to the police. It has no kinds. */
+            crime_reports?: components["schemas"]["Tally"];
             /** @description Decisions of cases that reports opened, also those reversed later. */
             decisions: components["schemas"]["Tally"];
             /**
@@ -15500,6 +15504,27 @@ export interface components {
              *     content removed and the action taken on each notice are missing too.
              */
             not_counted: components["schemas"]["NotCounted"][];
+            /**
+             * @description The orders that got their answer, by what they are about, with the time
+             *     from their receipt.
+             */
+            order_answers?: components["schemas"]["Tally"];
+            /** @description The same orders by the country of the authority. */
+            order_countries?: components["schemas"]["Tally"];
+            /**
+             * @description What became of each piece of content that an order names, and of each
+             *     order for information. The time is that from the receipt of the order.
+             */
+            order_effects?: components["schemas"]["Tally"];
+            /**
+             * @description The orders that authorities sent, by what they are about. One that
+             *     forbade to tell of it counts in the year that ended. The total of this
+             *     tally and of the six after it is null in a year published before the hub
+             *     counted them, and never because it is small.
+             */
+            orders?: components["schemas"]["Tally"];
+            /** @description The orders that no longer hold, and why. */
+            orders_ended?: components["schemas"]["Tally"];
             /** @description Reports received, by ground and category. */
             reports: components["schemas"]["Tally"];
             /** @description The verdicts of the reviewer on comments, which no person made. */

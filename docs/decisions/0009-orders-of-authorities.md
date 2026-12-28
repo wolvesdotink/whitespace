@@ -1,6 +1,6 @@
 # 0009: Orders of authorities, and who is woken
 
-Status: proposed, 2026-12-23. The decision that "Orders and suspicion of crimes" and "Illegal content" in [the plan](../PLAN.md) ask for. Applies to `crates/modules/moderation`, `bins/ws-api`, `apps/admin`, `apps/mobile` and `deploy/`. It builds on the copies of removed terrorist content (moderation migration 0029). Steps 1 to 7 of section 10 are built. Step 8 is not.
+Status: proposed, 2026-12-23. The decision that "Orders and suspicion of crimes" and "Illegal content" in [the plan](../PLAN.md) ask for. Applies to `crates/modules/moderation`, `bins/ws-api`, `apps/admin`, `apps/mobile` and `deploy/`. It builds on the copies of removed terrorist content (moderation migration 0029). All steps of section 10 are built.
 
 Marks: **[R]** read in the linked source on 2026-12-23, **[code]** read in this repository at `7e8b5527`, **[?]** not checked. Everything else is a decision or follows from the marked facts. This is our reading of the law, not legal advice, and it assumes an operator in Germany. Section 11 is for a lawyer.
 
@@ -209,14 +209,19 @@ Rejected: a report to the police by the hub itself, which would send mistakes an
 
 | Tally | Kinds | Also |
 |---|---|---|
-| `orders` | `terrorist`, `content_` with the category, `information` | Countries |
-| `order_effects` | `removed`, `removed_before`, `not_removed_` with the reason, `given`, `nothing_to_give` | Median minutes from receipt to the effect, and to the answer |
-| `orders_ended` | `withdrawn`, `violation_found` | Content that came back |
-| `crime_reports` | none | A total. No law asks for it. People may know how often we go to the police by ourselves |
+| `orders` | `terrorist`, `content_` with the category, `information` | |
+| `order_countries` | The country of the authority | |
+| `order_effects` | `removed`, `removed_before`, `not_removed_` with the reason, `given`, `nothing_to_give` | Median minutes from receipt to the removal or to what was given |
+| `order_answers` | As in `orders` | Median minutes from receipt to the answer |
+| `orders_ended` | `withdrawn`, `violation_found` | |
+| `content_back` | none | A total: the removals that fell with an order |
+| `crime_reports` | none | A total, of cases. No law asks for it. People may know how often we go to the police by ourselves |
 
 **Zero is shown, and so are 1 to 4.** Our other numbers hide 1 to 4. The law asks for the number, and the Bundesnetzagentur wants a zero reported as well [R]. A bare count names nobody. The kinds, the countries and the medians stay hidden while a total is below 5. Staff read the exact ones.
 
 **No order, no count.** An order whose every case ended as `not_an_order` is not counted, nor one that a second moderator called so as a whole.
+
+**An order against content counts in the year a moderator entered it**, by the hub's own clock. By the day in the authority's mail, one that arrived on 31 December and was entered after the year was published would count nowhere.
 
 **An order under silence counts in the year its silence ends.** The report says this every year, also when there was none. Otherwise a "1" in February could tell an author what article 11 forbids us to tell. The lawyer confirms it. An `information` order counts in the year of the answer.
 
@@ -244,7 +249,7 @@ Each is one change with its tests. The sizes are estimates. Before the hub opens
 | 5 | **What the person reads. Done.** The order in the statement, in both languages; the order that falls | 2, 4 | Postgres; component tests | 450 |
 | 6 | **Information. Done.** `--order`, `--records`, `--for-the-person`, telling the person, the day on which the alert asks | 2 | The command against Postgres | 600 |
 | 7 | **The box and the note of section 7. Done.** | 2 | Postgres; component tests | 300 |
-| 8 | The numbers of section 8 | 2, 4 to 7 | As the present numbers | 400 |
+| 8 | **The numbers of section 8. Done.** | 2, 4 to 7 | As the present numbers | 400 |
 
 **Step 1 comes first.** It waits for nothing, and it closes the gap that cannot be closed by hand: with it, a moderator who is awake can already remove the content within the hour, as section 2 says. Only silence would still be missing.
 

@@ -61,7 +61,79 @@ pub(crate) async fn numbers(
              FROM moderation.decisions d JOIN moderation.cases c USING (case_id), span
              WHERE CASE WHEN d.silent THEN d.told_at ELSE d.decided_at END >= first
                AND CASE WHEN d.silent THEN d.told_at ELSE d.decided_at END < next
+         ), real AS (
+             -- An order that no authority wrote is none, also if each of its
+             -- cases was closed as such. One that forbids to tell of it counts
+             -- once that is over, with all that became of it. Here and below the
+             -- decision of the order's own case counts, not the removal that a
+             -- reporter's complaint against it brings later.
+             SELECT o.*, coalesce('content_' || category, kind) AS what,
+                    coalesce(silent_until, 0) AS silent
+             FROM moderation.orders o
+             WHERE NOT not_an_order
+               AND (SELECT bool_and(d.not_followed IS NOT DISTINCT FROM 'not_an_order')
+                    FROM moderation.ordered n LEFT JOIN moderation.decisions d USING (case_id)
+                    WHERE n.order_id = o.order_id AND n.case_id IS NOT NULL) IS NOT TRUE
+         ), asked AS (
+             SELECT i.*, EXISTS (SELECT FROM moderation.information_given g
+                                 WHERE g.order_id = i.order_id) AS given
+             FROM moderation.information_orders i WHERE answered_at IS NOT NULL AND NOT not_an_order
+         ), about_orders (tally, kind, took, at) AS (
+             SELECT 'orders', what, NULL::bigint, greatest(entered_at, silent) FROM real
+             UNION ALL
+             SELECT 'orders', 'information', NULL, answered_at FROM asked
+             UNION ALL
+             SELECT 'order_countries', country, NULL, greatest(entered_at, silent) FROM real
+             UNION ALL
+             SELECT 'order_countries', country, NULL, answered_at FROM asked
+             UNION ALL
+             SELECT 'order_effects', effect,
+                    CASE effect WHEN 'removed' THEN decided_at - received_at END,
+                    greatest(decided_at, entered_at, silent)
+             FROM (SELECT o.received_at, o.entered_at, o.silent, d.decided_at,
+                          CASE WHEN n.case_id IS NULL THEN 'not_removed_gone'
+                               WHEN d.outcome = 'no_action'
+                                   THEN concat_ws('_', 'not_removed', d.not_followed)
+                               WHEN NOT d.withheld THEN 'not_removed_gone'
+                               WHEN n.rests THEN 'removed'
+                               ELSE 'removed_before' END AS effect
+                   FROM real o JOIN moderation.ordered n USING (order_id)
+                   LEFT JOIN moderation.decisions d USING (case_id)
+                   -- Not what nobody decided yet, nor what somebody decided once the
+                   -- order was over.
+                   WHERE (n.case_id IS NULL OR d.case_id IS NOT NULL AND n.rests IS NOT NULL)
+                     AND d.not_followed IS DISTINCT FROM 'not_an_order') e
+             UNION ALL
+             SELECT 'order_effects', CASE WHEN given THEN 'given' ELSE 'nothing_to_give' END,
+                    CASE WHEN given THEN answered_at - received_at END, answered_at
+             FROM asked
+             UNION ALL
+             SELECT 'order_answers', what, answered_at - received_at, greatest(answered_at, silent)
+             FROM real WHERE answered_at IS NOT NULL
+             UNION ALL
+             SELECT 'order_answers', 'information', answered_at - received_at, answered_at
+             FROM asked
+             UNION ALL
+             SELECT 'orders_ended', ended, NULL, greatest(ended_at, silent)
+             FROM real WHERE ended IS NOT NULL
+             UNION ALL
+             SELECT 'content_back', NULL, NULL, greatest(d.fell_at, max(o.silent))
+             FROM moderation.decisions d JOIN moderation.ordered n USING (case_id)
+             JOIN real o USING (order_id)
+             WHERE d.fell_at IS NOT NULL AND d.withheld AND n.rests GROUP BY d.case_id
+             UNION ALL
+             -- The report of a case that a silent order opened waits with the order.
+             -- That of one which turns out to be none does too, so that the case
+             -- stays in one year.
+             SELECT 'crime_reports', NULL, NULL,
+                    greatest(noted, (SELECT max(o.silent_until)
+                                     FROM moderation.ordered n JOIN moderation.orders o USING (order_id)
+                                     WHERE n.case_id = r.case_id AND o.entered_at <= noted))
+             FROM (SELECT case_id, min(noted_at) AS noted
+                   FROM moderation.crime_reports GROUP BY case_id) r
          ), counted (tally, kind, took) AS (
+             SELECT tally, kind, took FROM about_orders, span WHERE at >= first AND at < next
+             UNION ALL
              SELECT 'reports', ground || '_' || category, NULL::bigint
              FROM moderation.reports, span WHERE received_at >= first AND received_at < next
              UNION ALL
@@ -134,8 +206,19 @@ pub(crate) async fn numbers(
             kinds: review.verdicts.into_iter().collect(),
             median_seconds: None,
         },
+        orders: take("orders"),
+        order_countries: take("order_countries"),
+        order_effects: take("order_effects"),
+        order_answers: take("order_answers"),
+        orders_ended: take("orders_ended"),
+        content_back: take("content_back"),
+        crime_reports: take("crime_reports"),
         reviewer_counted_from: review.counted_from,
-        not_counted: NotCounted::ALL.to_vec(),
+        not_counted: NotCounted::ALL
+            .iter()
+            .copied()
+            .filter(|what| *what != NotCounted::AuthorityOrders)
+            .collect(),
     })
 }
 

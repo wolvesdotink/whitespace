@@ -42,6 +42,13 @@ const NUMBERS: components["schemas"]["TransparencyNumbers"] = {
   appeals: tally(40, { comment: 40 }),
   appeal_decisions: tally(40, { stands: 30, reversed: 10 }, 176_400),
   reviewer: tally(0),
+  orders: tally(6, { content_hate: 5, information: 1 }),
+  order_countries: tally(6, { AT: 1, DE: 5 }),
+  order_effects: tally(5, { not_removed_gone: 1, removed: 4 }, 2_400),
+  order_answers: tally(2),
+  orders_ended: tally(0),
+  content_back: tally(0),
+  crime_reports: tally(1),
   reviewer_counted_from: "2028-01-01",
   not_counted: ["monthly_users"],
 };
@@ -51,6 +58,8 @@ const HIDDEN = {
   reports: tally(0),
   decisions: tally(51, {}, 10_800),
   appeal_decisions: tally(9),
+  // A year published before the hub counted orders.
+  orders: tally(null),
   reviewer_counted_from: "2027-03-01",
 };
 const EARLIER = { year: 2027, published_at: 1_831_104_000, numbers: HIDDEN };
@@ -115,7 +124,26 @@ it("tells the newest year in words, and another one a press away", async () => {
   expect(screen.getByText(/ to its end, in UTC\.$/)).toBeOnTheScreen();
   expect(screen.getByText("How many people use Whitespace each month")).toBeOnTheScreen();
 
+  const orders = await part("orders");
+  const listed = orders.getAllByTestId("cost-name").map((name) => name.props["children"]);
+  expect(listed).toEqual([
+    "Against content: Hate",
+    "For information about a person",
+    "Germany",
+    "Austria",
+    "Removed",
+    "Not removed: it was not there or not public",
+  ]);
+  for (const sentence of [
+    "5 things that orders asked for were decided. Half of what was removed or given was removed or given within 40 minutes of the arrival of the order.",
+    "2 orders were answered. How they divide up is left out, because there were fewer than 5.",
+    "No order was dropped later.",
+    "Whitespace reported 1 case to the police by itself.",
+  ])
+    expect(orders.getByText(sentence)).toBeOnTheScreen();
+
   await fireEvent.press(screen.getByRole("button", { name: "2027" }));
+  expect(screen.queryByTestId("transparency-orders")).toBeNull();
   expect(screen.getByRole("heading", { name: "The year 2027" })).toBeOnTheScreen();
   expect(screen.getByText("No reports came in.")).toBeOnTheScreen();
   expect(screen.getByText(/ UTC, except .* that counts from March 1, 2027\.$/)).toBeOnTheScreen();
@@ -132,6 +160,14 @@ it("says fewer than 5 of a hidden total only, and of hidden kinds that they are 
   expect(decisions.getAllByText(/ewer than 5/)).toHaveLength(1);
   const reviewer = await part("reviewer");
   expect(reviewer.getByText(/ How often they overturned the reviewer is left/)).toBeOnTheScreen();
+});
+
+it("says nothing of countries where they are left out", async () => {
+  const [orders, order_countries] = [tally(2), tally(2)];
+  await open([{ ...LATER, numbers: { ...NUMBERS, orders, order_countries } }]);
+  const shown = await part("orders");
+  expect(shown.getByText(/^2 orders came\. How they divide up/)).toBeOnTheScreen();
+  expect(shown.queryByText(MESSAGES.en["transparency.said.order_countries"])).toBeNull();
 });
 
 it("says that no year is published yet, once the read worked", async () => {
