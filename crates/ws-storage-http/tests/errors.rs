@@ -345,7 +345,7 @@ async fn every_code_of_section_9(pool: PgPool) {
     // next upload finds none.
     let other_bytes = object(7, 1000);
     let other_grant = f.grant_with(GrantSpec::new(&f, &other_bytes).account([5; 16]));
-    let (other_sender, other_body) = channel_body();
+    let (other_sender, first_poll, other_body) = watched_body();
     other_sender
         .send(Ok(other_bytes[..10].to_vec().into()))
         .unwrap();
@@ -354,7 +354,9 @@ async fn every_code_of_section_9(pool: PgPool) {
         let request = upload_with_body(&other_grant, 1000, other_body);
         async move { call(&router, request).await }
     });
-    wait_for_record(&f, &other_grant, Some("reserved")).await;
+    // The record comes before the upload is set up. Once the body is read,
+    // the upload holds its slot and can lose its reservation.
+    first_poll.await.unwrap();
     let third = object(8, 1000);
     let third_grant = f.grant_with(GrantSpec::new(&f, &third).account([6; 16]));
     check(
