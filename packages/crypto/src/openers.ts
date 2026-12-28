@@ -15,6 +15,7 @@ import {
   enrol,
   forgetRootKey,
   loadRootKey,
+  loadRootPublicKey,
   type OpenRootKeyResult,
   openRootKey,
   sameBytes,
@@ -175,6 +176,14 @@ export async function listOpeners(
  * Verifies `list` against `newest`, which the store held, and stores it in
  * its place: the account id, then the envelope. `null` if the store holds
  * another one by now.
+ *
+ * A tab that read its account before a root key change goes on with the old
+ * root key. Its list must not take the place of a newer one, or this device
+ * would then take an older list of the new root key, with openers that the
+ * person removed. A list of the new root key is only ever stored after the
+ * account record has that key, and the caller read `newest` before this reads
+ * the record. So either the record says that the key is gone, or a later list
+ * lets the write below fail.
  */
 async function keepNewest(
   crypto: WhitespaceCrypto,
@@ -184,6 +193,10 @@ async function keepNewest(
   newest: Uint8Array | null,
 ): Promise<OpenerList | NotVerified | null> {
   const { account } = own.session;
+  const current = await loadRootPublicKey(crypto, options.store);
+  if (current === null || !sameBytes(current, own.rootPublic)) {
+    return notVerified("root_key_changed");
+  }
   const seen =
     newest !== null && sameBytes(newest.subarray(0, account.length), account)
       ? newest.slice(account.length)
@@ -352,7 +365,7 @@ export async function sendOpeners(
       const newest = await options.store.get("openers");
       kept = await keepNewest(crypto, options, own, openers, newest);
     }
-    // If it is not verified, another tab has seen a newer one.
+    // If it is not verified, another tab has seen a newer one, or changed the root key.
     if (!("ok" in kept)) kept.dispose();
     return { ok: true };
   });

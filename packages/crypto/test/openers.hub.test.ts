@@ -524,6 +524,29 @@ test("an answer that another tab overtook is asked for again, and not taken for 
   expect(asked).toBe(2);
 });
 
+test("a tab that still has the old root key does not put its list in the place of a newer one", async () => {
+  const made = await withPasskey();
+  const { store, passkeys } = made;
+  const read = await readOpeners(crypto, settings(store));
+  if (!read.ok) throw new Error(read.step);
+  const [first] = read.openers.map(({ id }) => toHex(id));
+  const list = await signed({ ...made, passkeys: memoryPasskeys() });
+  let newer: Uint8Array | null = null;
+  // Another tab makes a new root key right after the hub took the list of this one.
+  const overtaken: FetchFunction = async (url, init) => {
+    const answer = await fetch(url, init);
+    const from = await used(passkeys);
+    const change = { from, newPhrase: null, keep: [], keepOpeners: [first ?? ""] };
+    expect(await replaceRootKey(crypto, { ...settings(store), ...change })).toMatchObject(done);
+    expect(await readOpeners(crypto, settings(store))).toMatchObject(done);
+    newer = await store.get("openers");
+    return answer;
+  };
+  expect(await sendOpeners(crypto, { ...settings(store, overtaken), list })).toEqual(done);
+  expect(newer).not.toBeNull();
+  expect(await store.get("openers")).toEqual(newer);
+});
+
 test("a device that forgot the account takes the list as it is, also of another account", async () => {
   const one = await withPasskey();
   const other = await withPasskey();
