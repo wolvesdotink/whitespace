@@ -60,6 +60,8 @@ pub(crate) struct Hub<'a> {
 pub(crate) struct Beside<'a> {
     /// The project to show it in.
     pub(crate) project: Option<AccountId>,
+    /// Whether the author was told that only its members read the story.
+    pub(crate) members_only: bool,
     /// The opening of whom it mentions.
     pub(crate) mention: Option<&'a MentionOpening>,
     /// The approved draft of a collaboration that it shows.
@@ -162,6 +164,7 @@ async fn decide(
     signed: &SignedStory,
     Beside {
         project,
+        members_only,
         mention,
         draft,
         partnership,
@@ -233,10 +236,11 @@ async fn decide(
     let account = voice.unwrap_or(caller.account());
     let for_members = match (&earlier, project) {
         (None, Some(project)) => {
+            let project = (project, members_only);
             lock_project(conn, state, &caller.account(), voice, project, draft).await?
         }
         (None, None) => {
-            lock_projects_to_publish(state, conn, &account, None, None, draft).await?;
+            lock_projects_to_publish(state, conn, &account, None, None, None, draft).await?;
             false
         }
         (Some(_), _) => false,
@@ -508,20 +512,21 @@ async fn voice_of(
 
 /// Locks `project`, so that a story of `person`, or of the organisation `voice`
 /// that they act for there ([`acts_in`]), may stand in it until the transaction
-/// ends. Returns whether only its members read the project now.
+/// ends. `members_only` is what [`Beside::members_only`] says. Returns whether only its members read the project now.
 ///
 /// # Errors
 ///
 /// `page_not_found` for a project that whoever the story names is not in, or
 /// that is archived. `project_opens_later` for a paid part whose project has to
 /// stay private for some days yet, and `page_not_public` for one in another
-/// project that not everybody reads.
+/// project that not everybody reads. `project_public` for a public one with
+/// `members_only`.
 async fn lock_project(
     conn: &mut PgConnection,
     state: &AppState,
     person: &AccountId,
     voice: Option<AccountId>,
-    project: AccountId,
+    (project, members_only): (AccountId, bool),
     draft: Option<&ContentId>,
 ) -> Result<bool, Failure> {
     projects(state)?;
@@ -535,8 +540,17 @@ async fn lock_project(
     if !acts_in(state, conn, person, &author, project.as_bytes()).await? {
         return Err(page_not_found());
     }
-    match lock_projects_to_publish(state, conn, &author, Some(&project), None, draft).await? {
+    let to = Some(&project);
+    let private = to.filter(|_| members_only);
+    match lock_projects_to_publish(state, conn, &author, to, private, None, draft).await? {
         PlaceToPublish::Open => {}
+        PlaceToPublish::Public => {
+            return Err(Failure::refuse(
+                Code::ProjectPublic,
+                "The project is public now, and the author was told that only its members read \
+                 the story.",
+            ));
+        }
         PlaceToPublish::Closed => return Err(page_not_found()),
         PlaceToPublish::OpensAt(at) => return Err(Failure::opens_later(at)),
         PlaceToPublish::Hidden => {

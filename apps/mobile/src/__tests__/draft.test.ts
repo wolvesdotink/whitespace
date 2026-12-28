@@ -201,6 +201,42 @@ describe("the schedule after a retry", () => {
     expect(await draft.tryNow()).toBe(true);
   });
 
+  it("asks the person again when the project of a waiting post went public, and sends nothing to everyone before", async () => {
+    const { memory, draft, time } = setup();
+    const project = {
+      id: "b1".repeat(16),
+      name: "Night Shift",
+      readers: "members",
+      publicAt: 1_800_000_000,
+      publicWithPart: true,
+      takesPosts: true,
+    } as const;
+    memory.publishSteps(
+      { kind: "retry", reason: "network", after: null },
+      { kind: "refused", code: "project_public" },
+    );
+    draft.setText("For us");
+    draft.setPage("project", project);
+    await draft.publish(null);
+    await time.advance(5_000);
+    expect(draft.getSnapshot()).toMatchObject({
+      publishing: {
+        kind: "open",
+        problem: { at: "screen", problem: { kind: "not_published", why: "now_public" } },
+      },
+      pages: { project: { readers: "everyone", publicAt: null, publicWithPart: false } },
+    });
+    const asked = () =>
+      memory.requests
+        .filter((request) => request.startsWith("PUT"))
+        .map((request) => JSON.parse(request.slice(request.indexOf("{"))));
+    const there = { organisation: null, project: project.id };
+    const forMembers = { ...there, on_timeline: false, members_only: true };
+    expect(asked()).toEqual([forMembers]);
+    await draft.publish(null);
+    expect(asked().at(-1)).toEqual({ ...there, on_timeline: true });
+  });
+
   it("waits as long as the hub asks, and no longer", async () => {
     const { memory, draft, time } = setup();
     memory.publishSteps({ kind: "retry", reason: "rate_limited", after: 90 });

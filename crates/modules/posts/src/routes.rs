@@ -49,8 +49,9 @@ mod collections;
 
 /// The largest body the module reads: the JSON of a publication with the
 /// largest envelope the protocol allows, in base64url, and room for the
-/// member names, the pages, the limit of the comments and the topic.
-pub const BODY_LIMIT_BYTES: usize = MAX_ENVELOPE_LEN.div_ceil(3) * 4 + 256;
+/// member names, the pages and who reads them, the limit of the comments, the topic
+/// and the partnership.
+pub const BODY_LIMIT_BYTES: usize = MAX_ENVELOPE_LEN.div_ceil(3) * 4 + 320;
 
 /// `Cache-Control` of every answer of the module. A deleted post must stop
 /// being served at once, so no cache may keep one.
@@ -167,6 +168,12 @@ pub struct PostPlaces {
     pub project: Option<String>,
     /// Whether the post is on its author's timeline.
     pub on_timeline: bool,
+    /// Whether the author was told that only the members of `project` read the
+    /// post there. Then a project that went public meanwhile refuses it with
+    /// `project_public`, also one that the post is in already, unless the request
+    /// shows the post nowhere new.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub members_only: bool,
 }
 
 impl PostPlaces {
@@ -175,12 +182,18 @@ impl PostPlaces {
             let id = id.map(|id| text::parse_account(&id).ok_or_else(no_places));
             id.transpose()
         };
+        if self.members_only && self.project.is_none() {
+            return Err(malformed(
+                "members_only is about a project, and the body names none.",
+            ));
+        }
         Ok(Places {
             organisation: page(self.organisation)?,
             project: page(self.project)?,
             on_timeline: self.on_timeline,
             highlight: false,
             author_left: false,
+            members_only: self.members_only,
         })
     }
 }
@@ -966,6 +979,8 @@ fn media_key(state: &AppState) -> Result<&dyn HubRecordSigner, Failure> {
                            `page_not_public`: the website of the organisation the post names, or \
                            of the one in `pages`, is not verified, a moderator removed its page, or none of its owners \
                            has an open account. \
+                           `project_public`: `pages` says `members_only`, and the project is \
+                           public or goes public with this paid part. \
                            `draft_not_approved`: the post is a draft that the other side of a \
                            collaboration did not approve, or a newer draft or newer terms \
                            took its place. \
@@ -2071,6 +2086,8 @@ async fn list_own_posts(
                            moderator removed its page, or none of its owners has an open account. \
                            Or the post is a part with a price, the side that paid can still \
                            object, and not everybody reads this project. \
+                           `project_public`: the body says `members_only`, the project is \
+                           public, and the request shows the post where it did not before. \
                            `project_opens_later`: the same for the project of the \
                            collaboration, which is public only from the time in `until` on.",
             body = Problem,
@@ -2757,6 +2774,7 @@ mod tests {
                 organisation: Some("0".repeat(32)),
                 project: Some("0".repeat(32)),
                 on_timeline: false,
+                members_only: true,
             }),
             highlight: false,
             comments: Some(CommentLimit::Followers),

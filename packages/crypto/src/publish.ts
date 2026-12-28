@@ -892,6 +892,8 @@ const postAnswers: Readonly<Record<PostProblemCode, PostStanding>> = Object.free
   too_long: "not_published",
   unused_media: "not_published",
   too_many_highlights: "not_published",
+  // Nor does a project that went public close again.
+  project_public: "not_published",
   missing_partnership_label: "not_published",
   partnership_not_running: "not_published",
   aspect_mismatch: "not_published",

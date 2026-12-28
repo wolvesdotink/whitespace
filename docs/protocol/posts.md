@@ -1001,6 +1001,7 @@ The hub refuses a post that verified with these codes, in the `code` member of a
 |---|---|
 | `page_not_found` | a request to show a post on a page or to take it off: no organisation or project with this id takes that from the caller |
 | `page_not_public` | the post names, or its author attaches it to, an organisation whose website is not verified, whose page a moderator removed, or none of whose owners has an open account. Or the post is a part with a price for another project than that of its collaboration, which not everybody reads |
+| `project_public` | the request says that the author was told that only the members of a project read the post there, the project is public or goes public with this post, and the request shows the post where it did not show before |
 | `draft_not_approved` | the post is a draft of a collaboration ([collaborations protocol](collaborations.md), section 10) that the other side did not approve, or a newer draft or newer terms took its place, or the money for its part is not there |
 | `project_opens_later` | the post is a part with a price for the project of its collaboration, which goes public only from the time in `until` on |
 | `partnership_not_running` | the request counts the post for a partnership ([collaborations protocol](collaborations.md), section 5.7) of which no paid month runs, or in which its author does not deliver |

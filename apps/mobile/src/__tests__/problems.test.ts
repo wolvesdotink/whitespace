@@ -76,6 +76,7 @@ it.each([
   ],
   ["a page of others", 404, "page_not_found", "take_off", "pagePost.notAllowed"],
   ["an organisation without a public page", 409, "page_not_public", "place", "places.error.public"],
+  ["a project that went public", 409, "project_public", "place", "places.error.nowPublic"],
   ["a hub that publishes no project", 403, "projects_closed", "project", "projects.error.closed"],
   ["a project that is public", 409, "project_public", "project", "projects.error.public"],
   ["a topic a moderator took off", 409, "topic_removed", "signed", "problem.topicRemoved"],

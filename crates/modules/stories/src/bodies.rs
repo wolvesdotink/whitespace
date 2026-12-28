@@ -15,6 +15,11 @@ pub struct NewStory {
     /// is on its account's page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// Whether the author was told that only the members of `project` read the
+    /// story. Then a project that went public meanwhile refuses it with
+    /// `project_public`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub members_only: bool,
     /// For a story signed with a mention, its opening (section 7.6 of
     /// docs/protocol/stories.md): the 16 bytes of the mentioned account's id
     /// and the 32 of the opening key, in base64url without padding.
