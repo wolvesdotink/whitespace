@@ -39,6 +39,7 @@
 //! | [`end_order`], and [`answer_order`] that says there was none | the order's row; for each piece of content whose removal rested on it 1 or 3, then 5, then of 8 the suspension alone and for a page 2 its owners, and for each other piece 5; 9 |
 //! | [`enter_information`], [`answer_information`], [`silence_information`], [`tell_information`] | the row of the order for information; for the last the rows of what was given out for it, by account; 9 |
 //! | [`crate::information::gave`] | 2 the account; the row of the order for information, then that of what was given out |
+//! | [`note_crime_report`] | 5; 9 |
 //! | [`hold`] | in the transaction of a publication, which has 1 for itself, or in one of its own: 1; 2 the author; 5 the open case, by opening or finding it |
 //! | [`appeal`] | 2 the writer; 3; 5 the appeal's case, by inserting it: an earlier one is read without a lock |
 //! | [`decide`] a report's case | for one that calls reports unfounded, among 6 their reporters' earlier ones of other cases that were; for no action on one with a known picture 1; for a removal 1, 2 the organisation that published it and its owners, or 2 and 3; 4 when it delists; 5; 6; 7 the author's open complaints, shared, and 8 when it suspends or closes; 9 |
@@ -103,6 +104,7 @@ mod accounts;
 mod appeals;
 mod cases;
 mod complaints;
+mod crime;
 mod decisions;
 mod earlier;
 mod fallen;
@@ -143,6 +145,7 @@ pub(crate) use complaints::{
     ComplaintDecided, ComplaintRuling, Contested, Lodged, complain, complain_with_code,
     decide_complaint, open_complaints,
 };
+pub(crate) use crime::note_crime_report;
 pub(crate) use decisions::{Basis, Decided, Decision, Restrictions, Ruling, Sanction, decide};
 pub(crate) use earlier::Earlier;
 pub(crate) use fallen::end_order;

@@ -227,6 +227,7 @@ pub(super) async fn get_case(
             .map(|staff| hex(staff.as_bytes()))
             .collect(),
         orders: case.orders,
+        crime_reports: case.crime_reports,
         known_images: case
             .known_images
             .into_iter()

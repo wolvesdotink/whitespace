@@ -993,6 +993,7 @@ test("a moderator removes a reported comment and a reported story, and gives eac
   await expect(page.getByTestId("post-text")).toHaveText("A post with a reply.");
   await expect(page.getByText(`Author's account: ${commented.author}`)).toBeVisible();
   await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+    en["danger.title"],
     en["case.reports"],
     en["case.comment"],
     en["case.comment_post"],
@@ -1359,6 +1360,20 @@ test("a moderator enters an order of an authority and removes a post by it, and 
   await page.getByTestId(`case-${caseId}`).click();
   await expect(page.getByTestId("post-text")).toHaveText("A post to order away.");
   await expect(page.getByText(/^To be met by .+ The time ran out /)).toBeVisible();
+  // The box about danger is folded where no report speaks of any, and takes the note of what the police were told.
+  await expect(page.getByText(en["danger.now"])).toHaveCount(0);
+  await page.getByRole("button", { name: en["danger.show"] }).click();
+  await expect(page.getByText(en["danger.now"])).toBeVisible();
+  await page.getByRole("button", { name: en["danger.note"] }).click();
+  await page.getByTestId("danger-authority").fill("Police of Example");
+  await page.getByTestId("danger-sent").fill("The link and the words of the post.");
+  await checkStep(page, "note for the police", shoot);
+  await page.getByRole("button", { name: en["danger.submit"] }).click();
+  await page.getByRole("button", { name: en["danger.confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["danger.noted"]);
+  await expect(page.getByTestId("danger-note")).toBeFocused();
+  await expect(page.getByTestId("danger-note")).toContainText("Police of Example");
+  await page.getByRole("button", { name: en["danger.hide"] }).click();
   await page.getByRole("button", { name: of("post", "decide.outcome_removed") }).click();
   await expect(page.getByText(en["decide.ordered_removal"])).toBeVisible();
   await expect(page.getByRole("button", { name: en["decide.ground_guideline"] })).toHaveCount(0);

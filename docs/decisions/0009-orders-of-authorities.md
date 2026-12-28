@@ -1,6 +1,6 @@
 # 0009: Orders of authorities, and who is woken
 
-Status: proposed, 2026-12-23. The decision that "Orders and suspicion of crimes" and "Illegal content" in [the plan](../PLAN.md) ask for. Applies to `crates/modules/moderation`, `bins/ws-api`, `apps/admin`, `apps/mobile` and `deploy/`. It builds on the copies of removed terrorist content (moderation migration 0029). Steps 1 to 6 of section 10 are built. Steps 7 and 8 are not.
+Status: proposed, 2026-12-23. The decision that "Orders and suspicion of crimes" and "Illegal content" in [the plan](../PLAN.md) ask for. Applies to `crates/modules/moderation`, `bins/ws-api`, `apps/admin`, `apps/mobile` and `deploy/`. It builds on the copies of removed terrorist content (moderation migration 0029). Steps 1 to 7 of section 10 are built. Step 8 is not.
 
 Marks: **[R]** read in the linked source on 2026-12-23, **[code]** read in this repository at `7e8b5527`, **[?]** not checked. Everything else is a decision or follows from the marked facts. This is our reading of the law, not legal advice, and it assumes an operator in Germany. Section 11 is for a lawyer.
 
@@ -243,7 +243,7 @@ Each is one change with its tests. The sizes are estimates. Before the hub opens
 | 4 | **Silence. Done.** One question, "may this be told", in every read that names a removal to its author or a reporter; the end by the worker. No event of its own: the present one goes out at the decision without an account, for the media module, and again with one at the end | 2 | One test that walks every such read, and fails for a new one that does not ask | 600 |
 | 5 | **What the person reads. Done.** The order in the statement, in both languages; the order that falls | 2, 4 | Postgres; component tests | 450 |
 | 6 | **Information. Done.** `--order`, `--records`, `--for-the-person`, telling the person, the day on which the alert asks | 2 | The command against Postgres | 600 |
-| 7 | The box and the note of section 7 | 2 | Postgres; component tests | 300 |
+| 7 | **The box and the note of section 7. Done.** | 2 | Postgres; component tests | 300 |
 | 8 | The numbers of section 8 | 2, 4 to 7 | As the present numbers | 400 |
 
 **Step 1 comes first.** It waits for nothing, and it closes the gap that cannot be closed by hand: with it, a moderator who is awake can already remove the content within the hour, as section 2 says. Only silence would still be missing.

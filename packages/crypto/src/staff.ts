@@ -326,6 +326,23 @@ export class StaffClient {
   }
 
   /**
+   * `POST /moderation/cases/{case_id}/crime-reports`: notes that a moderator
+   * reported the case to the police. The hub sends nothing. The same note again
+   * gets the first.
+   */
+  noteCrimeReport(
+    caseId: string,
+    body: components["schemas"]["CrimeReport"],
+    signal?: AbortSignal,
+  ): Answer<"post", "/moderation/cases/{case_id}/crime-reports"> {
+    return this.#client.post("/moderation/cases/{case_id}/crime-reports", {
+      path: { case_id: caseId },
+      body,
+      ...withSignal(signal),
+    });
+  }
+
+  /**
    * `GET /moderation/information-orders`: a page of the orders of authorities
    * for information about a person, the one entered last first. For owners.
    */

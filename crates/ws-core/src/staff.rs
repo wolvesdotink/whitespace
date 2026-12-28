@@ -318,6 +318,8 @@ pub enum StaffAction {
     OrderSilence,
     /// A moderator said that an order of an authority no longer holds.
     OrderEnd,
+    /// A moderator noted that they reported a case to the police.
+    CrimeReport,
     /// An owner entered an order of an authority for information about a person.
     InformationEnter,
     /// An owner said that the authority has the answer to one, or that no
@@ -396,6 +398,7 @@ impl StaffAction {
         StaffAction::OrderAnswer,
         StaffAction::OrderSilence,
         StaffAction::OrderEnd,
+        StaffAction::CrimeReport,
         StaffAction::InformationEnter,
         StaffAction::InformationAnswer,
         StaffAction::InformationSilence,
@@ -457,6 +460,7 @@ impl StaffAction {
             StaffAction::OrderAnswer => "order_answer",
             StaffAction::OrderSilence => "order_silence",
             StaffAction::OrderEnd => "order_end",
+            StaffAction::CrimeReport => "crime_report",
             StaffAction::InformationEnter => "information_enter",
             StaffAction::InformationAnswer => "information_answer",
             StaffAction::InformationSilence => "information_silence",
@@ -571,6 +575,7 @@ impl StaffAction {
             | StaffAction::OrderAnswer
             | StaffAction::OrderSilence
             | StaffAction::OrderEnd
+            | StaffAction::CrimeReport
             | StaffAction::CaseRead
             | StaffAction::MatchView
             | StaffAction::CaseDecide

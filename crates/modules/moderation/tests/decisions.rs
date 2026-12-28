@@ -5,7 +5,8 @@ use crate::common;
 use axum::http::StatusCode;
 use common::site::lock_waiters;
 use common::{
-    MODERATOR, Site, account, delisting, guideline, hex, illegal, of_comment, post, removal, unhex,
+    MODERATOR, Site, account, delisting, export, guideline, hex, illegal, of_comment, own_reports,
+    post, removal, statements, unhex,
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -529,4 +530,78 @@ async fn report_and_appeal_outcomes_are_refused_on_the_wrong_family_of_case(pool
             (StatusCode::UNPROCESSABLE_ENTITY, Some("invalid_decision"))
         );
     }
+}
+
+#[sqlx::test(migrations = false)]
+async fn a_moderator_notes_that_the_police_were_told_and_only_staff_read_it(pool: PgPool) {
+    let site = Site::start(pool).await;
+    let (writer, reporter) = (account(1), account(2));
+    site.publish(post("P"), writer).await;
+    site.report(reporter, &illegal(post("P"))).await;
+    let case_id = site.first_case().await;
+    let path = format!("/moderation/cases/{case_id}/crime-reports");
+    let note = async |signature: &str, body: &Value| {
+        let body = body.to_string().into_bytes();
+        site.send("POST", &path, signature, body).await
+    };
+    let body = json!({"authority": "Police of Example", "reference": null,
+        "reported_at": 1_767_225_600, "sent": "The link and the words of the post."});
+    let (status, first) = note("staff moderate", &body).await;
+    assert_eq!(
+        (status, &first["report"]),
+        (StatusCode::CREATED, &body),
+        "{first}"
+    );
+    let again = note("staff second", &body).await;
+    assert_eq!(again, (StatusCode::OK, first.clone()));
+    // The office gives its number later.
+    let mut numbered = body.clone();
+    numbered["reference"] = json!("Vg-17");
+    let (_, second) = note("staff second", &numbered).await;
+    let read = async || {
+        let path = format!("/moderation/cases/{case_id}");
+        site.staff_get(&path, "staff moderate").await.1
+    };
+    assert_eq!(read().await["crime_reports"], json!([first, second]));
+    let logged = site.logged().await;
+    let told: Vec<_> = logged
+        .iter()
+        .filter(|(_, action, _)| action == "crime_report")
+        .collect();
+    assert_eq!(told.len(), 2);
+    assert_eq!(
+        (&told[0].0[..], hex(&told[0].2)),
+        (&MODERATOR[..], case_id.clone())
+    );
+
+    for (pointer, value) in [
+        ("/authority", json!("")),
+        ("/reference", json!("two\nlines")),
+        ("/reported_at", json!(99_999_999_999_i64)),
+        ("/sent", json!("x".repeat(2001))),
+    ] {
+        let mut wrong = body.clone();
+        wrong[&pointer[1..]] = value;
+        let (status, refused) = note("staff moderate", &wrong).await;
+        assert_eq!(
+            (status, &refused["pointer"]),
+            (StatusCode::UNPROCESSABLE_ENTITY, &json!(pointer))
+        );
+    }
+
+    // Neither of the two people learns of it, also once the case is decided.
+    site.decide(&case_id, "staff moderate", &removal()).await;
+    assert_eq!(read().await["crime_reports"][0], first);
+    let told = json!([
+        statements(&site, writer).await,
+        export(&site, writer).await,
+        own_reports(&site, reporter).await,
+        export(&site, reporter).await,
+        site.events().await,
+    ]);
+    let told = told.to_string();
+    assert!(
+        told.contains(&case_id) && !told.contains("Police"),
+        "{told}"
+    );
 }
