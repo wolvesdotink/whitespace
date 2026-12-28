@@ -42,8 +42,8 @@ const provide = (ui: ReactNode, locale: Locale, scheme: Scheme) => (
 );
 const renderIn = (ui: ReactElement, locale: Locale = "en", scheme: Scheme = "light") =>
   render(provide(ui, locale, scheme));
-/** For a step that holds the phone's way back, which only a page can. */
-const renderPage = (ui: ReactElement, locale: Locale, scheme: Scheme) =>
+/** For what holds the phone's way back, which only a page can. */
+const renderPage = (ui: ReactElement, locale: Locale = "en", scheme: Scheme = "light") =>
   renderRouter({ index: () => provide(ui, locale, scheme) });
 
 const noop = () => {};
@@ -366,7 +366,7 @@ describe("the profile form", () => {
     props: { initial?: OwnProfile; withBio?: boolean; onSaved?: (p: OwnProfile) => void } = {},
     locale: Locale = "en",
   ) {
-    return renderIn(
+    return renderPage(
       <ProfileForm
         api={accountApi}
         withBio={props.withBio ?? true}

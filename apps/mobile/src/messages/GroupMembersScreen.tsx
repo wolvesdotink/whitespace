@@ -6,7 +6,7 @@ import { View } from "react-native";
 import { ActionScreen } from "../components/ActionScreen";
 import { type FocusTarget, focus } from "../components/focus";
 import { groupNameRoomOf } from "../compose/rules";
-import { useUnloadGuard } from "../compose/UnloadGuard";
+import { useFormGuard } from "../compose/UnloadGuard";
 import { isolate } from "../i18n/isolate";
 import { NAMED_LABELS } from "../i18n/namedLabels";
 import { useLinkTo } from "../navigation/useLinkTo";
@@ -316,7 +316,7 @@ function Rename({
   const [text, setText] = useState(name);
   const room = groupNameRoomOf(text);
   const next = constructText(text);
-  useUnloadGuard(next !== name);
+  useFormGuard(next !== name);
   return (
     <Panel gap="md">
       <TextField
