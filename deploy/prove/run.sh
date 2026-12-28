@@ -11,8 +11,8 @@
 #
 #   deploy/prove/run.sh <whitespace-version.tar.gz> <folder of keys.sh>
 #
-# The release must be built for https://hub.example.org and the folder's root
-# key. KEEP=1 leaves the containers running.
+# The release must be built for https://hub.example.org,
+# https://app.example.org and the folder's root key. KEEP=1 leaves the containers running.
 set -euo pipefail
 archive=$(realpath "$1") keys=$(realpath "$2") net=172.31.250
 cd "$(dirname "$0")"
@@ -426,6 +426,11 @@ back() { on hub "/opt/whitespace/releases/$first/deploy/setup.sh" hub worker >"$
 fails back
 grep -q '^setup.sh: ANDROID_CERTS in site.env is missing' "$work/hub.log"
 on hub sh -c "echo ANDROID_CERTS=$certs >>/etc/whitespace/site.env"
+# Passkeys belong to the host the app was built for.
+on hub sh -c 'cp /etc/whitespace/site.env /root/site.env; echo APP_HOST=elsewhere.example.org >>/etc/whitespace/site.env'
+fails back
+grep -q '^setup.sh: the web app in this release was not built for https://elsewhere' "$work/hub.log"
+on hub cp /root/site.env /etc/whitespace/site.env
 back
 diff - <(links) <<EOF
 {"applinks":{"details":[{"appIDs":["TEAM123456.org.example.app"],"components":[{"/":"/u/*"},{"/":"/post-comments/*"},{"/":"/organisation-page/*"},{"/":"/project-page/*"},{"/":"/account-stories/*"}]}]}}
@@ -436,7 +441,7 @@ EOF
 [ "$(on hub readlink /opt/whitespace/current)" = "/opt/whitespace/releases/$first" ]
 node client.mjs check anna ben
 web_push true
-say "an update with renewed certificates and a key for web push, the way back, and the files that open links"
+say "an update with renewed certificates and a key for web push, the way back, the files that open links, and a release for another app address is refused"
 
 on hub systemctl start whitespace-files-backup
 node client.mjs delete ben

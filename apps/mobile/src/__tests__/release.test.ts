@@ -35,6 +35,13 @@ it("opens the pages people send each other, the ones the web server names", () =
   expect(named).toEqual(opened);
 });
 
+it("builds no app for people that does not say which host its passkeys belong to", () => {
+  Object.assign(process.env, { NODE_ENV: "production" });
+  expect(() => appConfig({ config: {} })).toThrow("EXPO_PUBLIC_WEB_APP_URL");
+  Object.assign(process.env, { EXPO_PUBLIC_WEB_APP_URL: "http://localhost" });
+  expect(() => appConfig({ config: {} })).not.toThrow();
+});
+
 it("builds nothing from a wrong setting, and puts package.json back when it is stopped", () => {
   const folder = mkdtempSync(join(tmpdir(), "release-"));
   leftover = folder;
