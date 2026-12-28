@@ -779,6 +779,8 @@
   "image.failed.unreachable": "Dieses Bild ließ sich nicht laden.",
   "image.failed.away": "Der Computer, auf dem dieses Bild liegt, antwortet gerade nicht. Whitespace versucht es in ein paar Minuten noch einmal.",
   "image.failed.notRelayed": "Whitespace konnte dieses Bild nicht von dem Computer holen, auf dem es liegt.",
+  "image.failed.missing": "Dieses Bild liegt nicht mehr dort, wo es veröffentlicht wurde.",
+  "image.failed.signedInOnly": "Nur wer angemeldet ist, kann dieses Bild sehen.",
   "image.failed.altered": "Dieses Bild wird nicht gezeigt: Was ankam, ist nicht das Bild, das veröffentlicht wurde.",
   "image.failed.unlisted": "Dieses Bild wird nicht gezeigt: Whitespace konnte nicht bestätigen, wo es gespeichert ist.",
   "image.failed.format": "Dieses Bild hat ein Format, das Whitespace nicht zeigt.",

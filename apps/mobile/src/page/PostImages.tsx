@@ -48,6 +48,8 @@ const FAILURES: Record<ImageFailure, MessageId> = {
   unreachable: "image.failed.unreachable",
   away: "image.failed.away",
   not_relayed: "image.failed.notRelayed",
+  missing: "image.failed.missing",
+  signed_in_only: "image.failed.signedInOnly",
   altered: "image.failed.altered",
   unlisted: "image.failed.unlisted",
   format: "image.failed.format",

@@ -34,7 +34,7 @@ use super::*;
 use crate::nodes::silent;
 
 /// How long the first lease keeps the objects.
-pub(super) const FIRST_LEASE_SECS: u64 = 3600;
+const FIRST_LEASE_SECS: u64 = 3600;
 
 /// Step 1.
 pub(crate) async fn gather(

@@ -44,7 +44,11 @@
 //! `WS_TEST_HUB_NODES=yes` sends new uploads of an account that connected a
 //! storage node to that node, which `ws-api` does not do yet (decision 0005,
 //! step 11), and renews every lease at a node once a second, as if each were
-//! due. This process itself fetches from the nodes, by the rules of `ws-fetch`.
+//! due. This process itself fetches from the nodes, by the rules of `ws-fetch`,
+//! and relays what lies there to viewers. It also converts videos, with the
+//! service of `ws-transcode` in this process, without the walls its unit gives
+//! it: `test_hub/ffmpeg.sh` stands in for ffmpeg, and knows one video. Its
+//! storage removes once a second what nobody keeps, not every five minutes.
 //! Without it nobody can connect a node.
 //! `WS_TEST_HUB_PAYMENTS` holds the origin of the app, and gives the hub
 //! the payment provider of `test_hub/payments.rs`, which sends the browser
@@ -425,7 +429,7 @@ async fn serve(base: &str, database: &str, handlers: bool) -> Result<(), Error> 
         grant_key,
         retired_grant_key: None,
         limits: storage_limits()?,
-        sweep_interval: std::time::Duration::from_secs(300),
+        sweep_interval: std::time::Duration::from_secs(if has_nodes() { 1 } else { 300 }),
         meter_interval: std::time::Duration::from_secs(3600),
         meter_lock_timeout: ws_api::config::DEFAULT_METER_LOCK_TIMEOUT,
         meter_read_timeout: ws_storage::DEFAULT_METER_READ_TIMEOUT,
@@ -652,13 +656,18 @@ fn comment_reviewer() -> Result<Option<StandIn>, Error> {
     }
 }
 
+/// Whether `WS_TEST_HUB_NODES` is `yes`.
+fn has_nodes() -> bool {
+    std::env::var("WS_TEST_HUB_NODES").as_deref() == Ok("yes")
+}
+
 /// `state` with uploads to storage nodes and the renewal of their leases, if
-/// `WS_TEST_HUB_NODES` is `yes`.
+/// [`has_nodes`].
 fn with_nodes(
     state: ws_core::AppState,
     hub_root: &VerifyingKey,
 ) -> Result<ws_core::AppState, Error> {
-    if std::env::var("WS_TEST_HUB_NODES").as_deref() != Ok("yes") {
+    if !has_nodes() {
         return Ok(state);
     }
     let egress = ws_fetch::Egress::Own;
@@ -666,9 +675,52 @@ fn with_nodes(
     let nodes = ws_media::Nodes::new(hub_root, &egress)?
         .with_uploads()
         .with_patience(std::time::Duration::from_secs(20));
-    let state = state.with_extension(egress).with_extension(nodes);
+    let relay = ws_media::Relay::new(&egress)?;
+    let state = state
+        .with_extension(egress)
+        .with_extension(nodes)
+        .with_extension(relay)
+        .with_extension(converter()?);
     tokio::spawn(renew_node_leases(state.clone()));
+    tokio::spawn(convert_videos(state.clone()));
     Ok(state)
+}
+
+/// The service that makes smaller versions, on a port of this process.
+fn converter() -> Result<ws_media::Transcoders, Error> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let address = format!("http://{}", listener.local_addr()?);
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/test_hub/ffmpeg.sh");
+    std::thread::spawn(move || {
+        let service = ws_transcode::Service {
+            folder: std::env::temp_dir(),
+            ..ws_transcode::Service::new(script.into())
+        };
+        for connection in listener.incoming() {
+            let done = connection
+                .and_then(|connection| Ok(service.run(connection.try_clone()?, connection)));
+            if !matches!(done, Ok(Ok(()))) {
+                eprintln!("a video was not converted: {done:?}");
+            }
+        }
+    });
+    Ok(ws_media::Transcoders::new([address.as_str()])?)
+}
+
+/// Has the videos of posts converted, and looks for the next once a second, as
+/// if a video whose post came after its manifest were due at once.
+async fn convert_videos(state: ws_core::AppState) {
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+    loop {
+        interval.tick().await;
+        let due = "UPDATE media.renditions SET free_at = now() WHERE claim IS NULL";
+        if let Err(error) = sqlx::query(due).execute(state.pool()).await {
+            eprintln!("could not make the videos due: {error}");
+        }
+        if let Err(error) = ws_media::convert_next_video(&state).await {
+            eprintln!("could not have a video converted: {error}");
+        }
+    }
 }
 
 /// Writes the views that wait once a second.

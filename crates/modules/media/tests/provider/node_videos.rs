@@ -223,6 +223,38 @@ async fn moderators_can_play_the_smallest_version_of_a_video_on_a_node(pool: PgP
     assert_eq!(world.stored_files(), 0);
 }
 
+/// A hub that stops before it ends its own hold on that copy leaves it for a few
+/// minutes.
+#[sqlx::test(migrations = false)]
+async fn what_moderators_can_play_is_served_for_minutes_if_the_hub_stops_halfway(pool: PgPool) {
+    let (world, _service, quill) = connected(pool).await;
+    let song = clean_copy("sound.m4a");
+    world
+        .upload_for_node(&quill, &song, MediaType::AudioMp4)
+        .await;
+    let envelope = quill.manifest_with(&[there(&song, MediaType::AudioMp4)], START, None);
+    world.site.register(&quill, &envelope).await;
+    while world.scan().await {}
+    let stops = "CREATE FUNCTION stops() RETURNS trigger LANGUAGE plpgsql AS
+                 $$ BEGIN RAISE EXCEPTION 'the hub stops here'; END $$";
+    world.sql(stops).await;
+    let stops = "CREATE TRIGGER stops BEFORE DELETE ON storage.account_holds
+                 FOR EACH ROW EXECUTE FUNCTION stops()";
+    world.sql(stops).await;
+    let cut_off = world.site.register(&quill, &envelope).await;
+    assert_eq!(cut_off.status, StatusCode::SERVICE_UNAVAILABLE);
+    world
+        .sql("DROP TRIGGER stops ON storage.account_holds")
+        .await;
+    // The author's own hold on it goes with the upload.
+    let path = format!("/media/scans/20/{}", ContentId::of(&song).to_text());
+    let given_up = world.site.call("DELETE", &path, Some(quill.account)).await;
+    given_up.assert_status(StatusCode::NO_CONTENT);
+    assert!(world.derived_is_served().await);
+    world.set_clock(START + 600).await;
+    assert!(!world.derived_is_served().await);
+}
+
 /// A node that fails publishes nothing, wherever it does, and a later try sends
 /// only what the node lacks. A photo does not wait meanwhile.
 #[sqlx::test(migrations = false)]

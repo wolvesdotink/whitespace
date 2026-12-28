@@ -64,6 +64,10 @@ export type ImageFailure =
   | "away"
   /** The hub's relay did not bring it from the person's own computer that keeps it. */
   | "not_relayed"
+  /** The hub's relay has no such file for this reader: it was deleted or taken down, or the computer lost it. */
+  | "missing"
+  /** The hub's relay gives it only to people who are signed in. */
+  | "signed_in_only"
   /** Every provider that answered sent other bytes than the creator signed. */
   | "altered"
   /** No provider has an address the app may use: a directory entry that does not verify, one in clear text, or no provider named at all. */

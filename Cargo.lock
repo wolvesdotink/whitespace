@@ -4665,6 +4665,7 @@ dependencies = [
  "ws-storage",
  "ws-storage-http",
  "ws-stories",
+ "ws-transcode",
  "ws-web-push",
  "zeroize",
 ]
