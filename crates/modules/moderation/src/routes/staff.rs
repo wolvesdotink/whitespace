@@ -1014,7 +1014,9 @@ pub(super) async fn get_case_message_photo(
 /// project with `picture` in `fields` removes the picture and leaves the page. A removal of content its author or the account deletion
 /// removed before, of a story that ended, or of fields that say other words
 /// than the case is about still decides the case, and answers `withheld`
-/// false: nothing is withheld or delisted.
+/// false: nothing is withheld or delisted. A story that was a part of a
+/// collaboration withholds the photo or video of its draft too, also after its
+/// end: then `withheld` is true.
 ///
 /// `topic_removed` takes the `topic` off a post, by a rule of the guidelines, and
 /// leaves the post: it answers `withheld` false, warns nobody and does nothing

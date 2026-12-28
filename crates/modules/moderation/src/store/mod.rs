@@ -125,6 +125,7 @@ pub(crate) use cases::{
     AFTER_URGENT, COMPLAINT_DAYS, CasePictures, NO_DEADLINE, NO_ORDER, Position, needed,
     needed_pictures, queue, read_case, read_case_comment, read_case_media, read_case_messages,
     read_case_page, read_case_post, read_case_profile, read_case_request, read_case_story,
+    removed_for_good, story_removed,
 };
 pub(crate) use complaints::{
     ComplaintDecided, ComplaintRuling, Contested, Lodged, complain, complain_with_code,

@@ -6,12 +6,12 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Postgres, Row, Transaction};
 use ws_core::{
     AccountStanding, AccountSuspended, AccountSuspension, AppState, Area, AreaView, BlockCheck,
-    CollaborationRequests, CommentRemoved, ManifestRecords, MarkedAsAd, MediaDelisting,
-    MessageAttachments, MessagesWarned, OrganisationRemoved, PagePictures, PictureRemoved,
-    PostAreaRemoved, PostRemoved, PostTopicRemoved, ProfileField, ProfileRemoved, ProfileWords,
-    ProjectRemoved, PublishedComments, PublishedPosts, PublishedProfiles, PublishedStories,
-    ReportDecided, RequestRemoved, StaffAction, StaffCaller, StaffId, StaffLog, StaffLogEntry,
-    StaffResource, Standing, StoryRemoved,
+    CollaborationDrafts, CollaborationRequests, CommentRemoved, ManifestRecords, MarkedAsAd,
+    MediaDelisting, MessageAttachments, MessagesWarned, OrganisationRemoved, PagePictures,
+    PictureRemoved, PostAreaRemoved, PostRemoved, PostTopicRemoved, ProfileField, ProfileRemoved,
+    ProfileWords, ProjectRemoved, PublishedComments, PublishedPosts, PublishedProfiles,
+    PublishedStories, ReportDecided, RequestRemoved, StaffAction, StaffCaller, StaffId, StaffLog,
+    StaffLogEntry, StaffResource, Standing, StoryRemoved,
 };
 use ws_protocol::{AccountId, ContentId, UnixTime};
 
@@ -459,6 +459,8 @@ pub(crate) struct Restrictions<'a> {
     /// `None` in an app whose pages have no pictures.
     pub(crate) pictures: Option<&'a dyn PagePictures>,
     pub(crate) requests: &'a dyn CollaborationRequests,
+    /// `None` in an app without collaborations.
+    pub(crate) drafts: Option<&'a dyn CollaborationDrafts>,
     /// For what a removal as terrorist content keeps, and nothing else.
     pub(crate) manifests: Option<&'a dyn ManifestRecords>,
     pub(crate) delisting: &'a dyn MediaDelisting,
@@ -470,10 +472,23 @@ pub(crate) struct Restrictions<'a> {
 }
 
 impl Restrictions<'_> {
+    /// [`CollaborationDrafts::story_removal_changed`].
+    async fn story_removal_changed(
+        &self,
+        tx: &mut Transaction<'static, Postgres>,
+        story: &ContentId,
+    ) -> Result<bool, Failure> {
+        Ok(match self.drafts {
+            Some(drafts) => drafts.story_removal_changed(tx, story).await?,
+            None => false,
+        })
+    }
+
     /// Withholds `content`, or `fields` of a profile or a page, for the case
-    /// `case_id`. Returns what is withheld: nothing of content that is gone,
-    /// of a story that ended, and of a field that says other words or a picture
-    /// that is another one by now.
+    /// `case_id`, and the media of the draft that a story ran. Returns what is
+    /// withheld: nothing of content that is gone or of a story that ended, unless
+    /// its draft has media, and nothing of a field that says other words or a
+    /// picture that is another one by now.
     pub(super) async fn withhold(
         &self,
         conn: &mut Transaction<'static, Postgres>,
@@ -493,6 +508,7 @@ impl Restrictions<'_> {
                 .into(),
             Named::Story(id) => {
                 let any = self.stories.withhold(conn, id, case_id).await?;
+                let any = self.story_removal_changed(conn, id).await? || any;
                 self.published(conn, any, content.author).await?
             }
             Named::Profile(words) => match (&content.author, words) {
@@ -746,7 +762,10 @@ impl Restrictions<'_> {
             Named::Comment { comment_id, .. } => {
                 self.comments.lift(tx, comment_id, case_id).await?;
             }
-            Named::Story(id) => self.stories.lift(tx, id, case_id).await?,
+            Named::Story(id) => {
+                self.stories.lift(tx, id, case_id).await?;
+                self.story_removal_changed(tx, id).await?;
+            }
             Named::Profile(_) => {
                 if let Some(account) = &content.author {
                     self.profiles.lift(tx, account, case_id).await?;
@@ -780,9 +799,9 @@ impl Restrictions<'_> {
 /// transaction. A removal that suspends the author or closes their account
 /// does so on the same transaction, see [`sanction_author`], whether or not
 /// it withheld anything. A removal of
-/// content that is gone, of a story that ended or of fields of a profile that
-/// say other words by now stands as the case's decision and withholds and
-/// lists nothing. A warning that delists lists the photos of the messages it
+/// content that is gone, of a story that ended and whose draft has no media, or of
+/// fields of a profile that say other words by now stands as the case's decision
+/// and withholds and lists nothing. A warning that delists lists the photos of the messages it
 /// is about, and is refused when they have none. A comment, a profile, an
 /// organisation and a request have no media, so `delist_media` on their cases is refused: a picture is refused for its page
 /// alone, see [`ws_core::PagePictures::withhold`]. See [`refuse_fields`] for

@@ -81,6 +81,49 @@ async fn a_picture_on_the_list_is_accepted_and_withheld(pool: PgPool) {
     assert!(is_withheld(&site, &made).await);
 }
 
+/// A known picture takes what it stands beside with it, such as the video whose
+/// poster it is, but not from a manifest that does not show it. A refuted match
+/// takes nothing.
+#[sqlx::test(migrations = false)]
+async fn what_stands_beside_a_known_picture_is_withheld_with_it(pool: PgPool) {
+    let (list, storage) = (Arc::new(TestList::default()), Arc::new(FakeStorage::new()));
+    let site = hub(&pool, &storage, Some(&list)).await;
+    let quill = site.creator(account(1), 1).await;
+    let other = site.creator(account(2), 2).await;
+    let (poster, video, piece) = (object(1, 100), object(2, 100), object(3, 100));
+    list.add(fingerprint(&poster));
+    let derived = sqlx::query("INSERT INTO media.derived_objects VALUES ($1, $2)");
+    let derived = derived.bind(ContentId::of(&video).to_bytes().to_vec());
+    let derived = derived.bind(ContentId::of(&piece).to_bytes().to_vec());
+    derived.execute(&site.pool).await.unwrap();
+    let register = async |creator: &Creator, objects: &[&[u8]]| {
+        for bytes in objects {
+            site.storage.put(bytes);
+        }
+        let manifest = creator.manifest(objects);
+        let reply = site.register(creator, &manifest).await;
+        reply.assert_status(StatusCode::CREATED);
+        manifest_id(&manifest)
+    };
+    let withheld = async || {
+        let video = is_withheld(&site, &video).await;
+        assert_eq!(is_withheld(&site, &piece).await, video);
+        video
+    };
+    let known = register(&quill, &[&poster, &video]).await;
+    assert!(withheld().await);
+    let clean = register(&other, &[&video]).await;
+    assert!(!withheld().await);
+    for (creator, manifest) in [(&other, &clean), (&quill, &known)] {
+        let deleted = site.delete(creator.account, manifest).await;
+        deleted.assert_status(StatusCode::NO_CONTENT);
+        assert!(withheld().await);
+    }
+    let refuted = "UPDATE media.known_images SET state = 'refuted' WHERE state = 'match'";
+    sqlx::query(refuted).execute(&site.pool).await.unwrap();
+    assert!(!withheld().await);
+}
+
 /// While the list is away no picture waits for it, and once it answers the hub
 /// asks about each that waited and forgets its fingerprint.
 #[sqlx::test(migrations = false)]

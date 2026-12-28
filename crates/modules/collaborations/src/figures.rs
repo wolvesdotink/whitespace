@@ -310,13 +310,10 @@ pub(crate) async fn take_last(
     .fetch_all(&mut *conn)
     .await?;
     for (story, draft, request, first, second, side, words, nth) in parts {
-        sqlx::query(
-            "UPDATE collaborations.drafts SET story_id = NULL, figures_due = NULL
-             WHERE content_id = $1",
-        )
-        .bind(&draft)
-        .execute(&mut *conn)
-        .await?;
+        sqlx::query("UPDATE collaborations.drafts SET figures_due = NULL WHERE content_id = $1")
+            .bind(&draft)
+            .execute(&mut *conn)
+            .await?;
         let story = read_id(&story)?;
         let views = ended.iter().find(|(id, _)| *id == story);
         let Some(views) = views.and_then(|(_, views)| *views) else {

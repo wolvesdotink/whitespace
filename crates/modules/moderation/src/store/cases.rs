@@ -863,6 +863,41 @@ pub(crate) async fn needed(
         .ok_or(LookupError::Internal("a stored id does not parse"))
 }
 
+/// For [`ws_core::ContentCases::story_removed`].
+pub(crate) async fn story_removed(
+    conn: &mut PgConnection,
+    story: &ContentId,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT FROM moderation.decisions d JOIN moderation.cases c USING (case_id)
+             WHERE c.kind = 'story' AND c.content_id = $1
+               AND d.outcome = 'removed'
+               AND NOT EXISTS (SELECT FROM moderation.complaints k
+                               WHERE k.case_id = d.case_id AND k.outcome = 'reversed'))",
+    )
+    .bind(story.to_bytes())
+    .fetch_one(conn)
+    .await
+}
+
+/// For [`ws_core::ContentCases::removed_for_good`].
+pub(crate) async fn removed_for_good(
+    conn: &mut PgConnection,
+    content: &ContentId,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT FROM moderation.cases c JOIN moderation.decisions d USING (case_id)
+                  JOIN moderation.complaints k USING (case_id)
+             WHERE c.kind IN ('post', 'story') AND c.content_id = $1
+               AND d.outcome = 'removed' AND k.party = 'author' AND k.outcome = 'upheld')",
+    )
+    .bind(content.to_bytes())
+    .fetch_one(conn)
+    .await
+}
+
 /// The complaints against the decision of `case_id`, in the order
 /// received, each with its decision once a moderator made it.
 async fn complaints_of(

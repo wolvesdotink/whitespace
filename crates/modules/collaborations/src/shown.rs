@@ -48,7 +48,8 @@ pub(crate) async fn watch(state: &AppState) -> Result<(), Failure> {
 type ShownRow = ([u8; 16], [u8; 32], i16, i16, Option<Vec<u8>>, i64);
 
 /// Lets the seven days of a part begin once everybody can read what the hub
-/// withheld as it was published. Notes when what was public went, and tells the
+/// withheld as it was published, and gives its money back once nobody can bring
+/// it back. Notes when what was public went, and tells the
 /// side that paid. One withheld from the start is gone since then
 /// ([`go_live`](crate::parts::go_live)), so nobody hears of it. It asks how things
 /// are now, so it does not matter what happened in between.
@@ -65,8 +66,8 @@ async fn look_at(state: &AppState, draft: &[u8]) -> Result<(), Failure> {
         return Ok(());
     };
     let is_story = kind == i16::from(PartKind::Story.code());
-    // A post has the id of its draft. A story that ended has none any more, and
-    // none that everybody can read has the id of the draft.
+    // A post has the id of its draft. No story that everybody can read has it, and
+    // none that ended is read.
     let shown_as = read_id(story.as_deref().unwrap_or(draft))?;
     let is_public = is_public(state, &mut tx, is_story, &shown_as).await?;
     sqlx::query("SELECT 1 FROM collaborations.requests WHERE id = $1 FOR NO KEY UPDATE")
@@ -85,7 +86,8 @@ async fn look_at(state: &AppState, draft: &[u8]) -> Result<(), Failure> {
     let Some(gone) = gone else {
         return Ok(());
     };
-    let key = PartKey { words, nth }.of_money();
+    let part = PartKey { words, nth };
+    let key = part.of_money();
     let paid = prices::paid(state, &mut tx, &request).await?.remove(&key);
     let paid = paid.filter(|paid| !matches!(paid.stage, PartStage::Done | PartStage::Back));
     let Some(paid) = paid else {
@@ -102,6 +104,13 @@ async fn look_at(state: &AppState, draft: &[u8]) -> Result<(), Failure> {
         money
             .move_to(&mut tx, &request, &key, PartStage::Live)
             .await?;
+    }
+    if !is_public && gone == Some(live_at) {
+        let cases = state.content_cases();
+        let cases = cases.ok_or(Failure::Internal("the app has no cases"))?;
+        if cases.removed_for_good(&mut tx, &shown_as).await? {
+            prices::give_back(state, &mut tx, &request, &[part]).await?;
+        }
     }
     let directory = state
         .key_directory()

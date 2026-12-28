@@ -2,9 +2,10 @@
 
 use std::collections::HashMap;
 
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use ws_core::{
-    AppState, DraftStanding, GoesLive, ManifestReleased, PartStage, begin_write, hex, publish,
+    AppState, ContentCases, DraftStanding, GoesLive, LookupError, ManifestReleased, PartStage,
+    begin_write, hex, publish,
 };
 use ws_protocol::limits::STORY_LIFETIME_SECS;
 use ws_protocol::story::SignedStory;
@@ -14,6 +15,7 @@ use ws_protocol::{AccountId, ContentId, UnixTime};
 use crate::answers::Answer;
 use crate::drafts::{DAY, PartKey, keys, part_of, read_id, stamp};
 use crate::error::Failure;
+use crate::moderation::lookup;
 use crate::objections::WAITS_FOR;
 use crate::prices;
 use crate::store::{Others, id, published};
@@ -248,6 +250,44 @@ pub(crate) async fn has_open_part(
         let is_over = live || paid.is_some_and(|paid| paid.stage != PartStage::Waits);
         !is_over && (holds || prices::last_day(part, paid, now) >= today)
     }))
+}
+
+/// Whether a removal of `story`, the one that ran a draft, stands. Then nobody
+/// gets the media of the draft.
+pub(crate) async fn is_removed(
+    conn: &mut PgConnection,
+    cases: &dyn ContentCases,
+    story: Option<Vec<u8>>,
+) -> Result<bool, LookupError> {
+    let Some(story) = story else {
+        return Ok(false);
+    };
+    let story = read_id(&story).map_err(lookup)?;
+    cases.story_removed(conn, &story).await
+}
+
+/// [`ws_core::CollaborationDrafts::story_removal_changed`].
+pub(crate) async fn story_removal_changed(
+    tx: &mut Transaction<'static, Postgres>,
+    story: &ContentId,
+) -> Result<bool, Failure> {
+    let draft: Option<(Vec<u8>, [u8; 16])> = sqlx::query_as(
+        "SELECT d.manifest_id, CASE d.side WHEN 1 THEN r.sender ELSE r.recipient END
+         FROM collaborations.drafts d JOIN collaborations.requests r ON r.id = d.request
+         WHERE d.story_id = $1 AND d.manifest_id IS NOT NULL",
+    )
+    .bind(&story.to_bytes()[..])
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((manifest, account)) = draft else {
+        return Ok(false);
+    };
+    let event = ManifestReleased {
+        manifest_id: read_id(&manifest)?.to_text(),
+        account: hex(&account),
+    };
+    published(publish(tx, &event).await)?;
+    Ok(true)
 }
 
 /// The two sides of a request, the one whose draft it is, and its manifest.

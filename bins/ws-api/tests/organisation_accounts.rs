@@ -17,9 +17,7 @@ use common::comments::{comment, comment_id, review, send};
 use common::devices::{self, Device, Setup, hex, manual_registry};
 use common::reports::{Site, id, removal, removed, reversed, text};
 use common::staff::staff_call;
-use common::storage::{
-    PROVIDER, TempDir, grant_body, manifest, photo_post, set_picture, upload, upload_and_register,
-};
+use common::storage::{PROVIDER, TempDir, grant_body, manifest, photo_post, set_picture, upload};
 use common::{LEGAL_TEXTS, Reply, get, hub, lock_waiters, relay, run_outbox, stories};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -8004,7 +8002,38 @@ async fn a_story_runs_as_a_paid_part_while_its_money_is_there(pool: PgPool) {
     assert!(!site.export(person).await.contains(r#""paid_by""#));
 }
 
-/// It shows a photo that a list knows.
+/// A moderator removes whatever waits for a check because it shows the known
+/// `photo`, and the reporter contests each removal once they may read it. Returns
+/// the paths that decide the complaints.
+async fn contested(site: &Site, photo: &[u8]) -> Vec<String> {
+    let cases = site.staff("GET", "/moderation/cases", None).await;
+    let mut complaints = Vec::new();
+    for case in cases["cases"].as_array().unwrap() {
+        let case = text(&case["case_id"]);
+        let removal = json!({"outcome": "removed", "ground": "illegal", "matched": true,
+                             "law": "Section 184b of the Criminal Code",
+                             "explanation": "It shows abuse.",
+                             "known_images": [ContentId::of(photo).to_text()]});
+        site.decide(&case, removal).await;
+        let notice = format!("/moderation/cases/{case}/notice");
+        let told = site.try_staff("POST", &notice, None).await;
+        assert_eq!(told.0, StatusCode::NO_CONTENT);
+        complaints.push(
+            site.contest(&site.reporter, json!({ "case_id": case }))
+                .await,
+        );
+    }
+    complaints
+}
+
+/// The moderator lets the removal stand that the complaint is about.
+async fn uphold(site: &Site, complaint: &str) {
+    let upheld = json!({"outcome": "upheld", "reasons": "It does."});
+    site.staff("POST", complaint, Some(upheld)).await;
+}
+
+/// It shows a photo that a list knows. Once its removal is final, the money goes
+/// back.
 #[sqlx::test(migrations = false)]
 async fn the_author_of_a_paid_story_reads_that_the_hub_withholds_it(pool: PgPool) {
     let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
@@ -8038,35 +8067,94 @@ async fn the_author_of_a_paid_story_reads_that_the_hub_withholds_it(pool: PgPool
     let draft = &read["parts"][0]["drafts"][0];
     assert!(draft["live_at"].is_i64(), "{draft}");
     assert_eq!(draft["gone_at"], draft["live_at"]);
+
+    for complaint in contested(site, &photo).await {
+        uphold(site, &complaint).await;
+    }
+    work.part(&till, 0).await;
+    assert_eq!(work.money(&till).await, ["returned"]);
+}
+
+/// Work whose reporter published a post for each of the `parts`, which are paid.
+/// Each shows the `photo`, which a list knows, so the hub withholds it. Returns the
+/// paths of the posts too.
+async fn withheld(
+    site: Site,
+    pool: &PgPool,
+    photo: &[u8],
+    parts: &[&str],
+) -> (Till, Work, Vec<String>) {
+    let (grant, _) = common::storage::grant(&site.setup, &site.reporter, photo).await;
+    upload(&site.setup, &grant, photo).await;
+    let mut till = Till::on(site, pool.clone()).await;
+    let work = Work::start(&mut till).await;
+    for signature in work.version(&till, 2, parts).await {
+        worked(&till.site.setup.send(signature).await);
+    }
+    let (site, person) = (&till.site, &till.site.reporter);
+    let mut posts = Vec::new();
+    for (index, words) in (0u16..).zip(parts) {
+        work.pay(&till, 2, index).await;
+        let image = ImageBlock::new(ContentId::of(photo), AspectRatio::Square, words).unwrap();
+        let at = site.setup.now().saturating_add(index.into());
+        let manifest = common::storage::register(&site.setup, person, &[photo], at, None).await;
+        let blocks = vec![Block::Image(image)];
+        let post = Post::new(person.account, site.setup.now(), Some(manifest), blocks).unwrap();
+        let post = post.with_paid_partnership(true).sign(&person.key).unwrap();
+        let id = work.approve(&till, (2, index), post.as_bytes()).await;
+        let body = json!({"post": b64(post.as_bytes())}).to_string();
+        posts.push((format!("/posts/{id}"), body));
+    }
+    list_as_known(pool, photo).await;
+    for post in &posts {
+        let live = put(&site.setup, person, post).await;
+        assert_eq!(live.status, StatusCode::CREATED, "{:?}", live.body);
+        refused(&site.setup.send(get(&post.0)).await, 404, "post_not_found");
+    }
+    let posts = posts.into_iter().map(|(path, _)| path).collect();
+    (till, work, posts)
+}
+
+/// The side that paid objected to one of the two before. The author contests both
+/// removals once they read them.
+#[sqlx::test(migrations = false)]
+async fn the_money_of_a_part_that_is_removed_for_good_goes_back_at_once(pool: PgPool) {
+    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    let photo = common::images::png(12_440, 1);
+    let (till, work, _) = withheld(site, &pool, &photo, &["A", "B"]).await;
+    let (site, org) = (&till.site, &till.org);
+    let part = work.part(&till, 1).await;
+    let objection = json!({"part": part["key"], "text": "It shows a pond."});
+    let objections = as_org(&format!("{}/objections", work.path), org);
+    worked(&tell(&site.setup, &site.owner, "POST", &objections, &objection).await);
+
+    let complaints = contested(site, &photo).await;
+    work.part(&till, 0).await;
+    assert_eq!(work.money(&till).await, ["paid", "objected"]);
+
+    for complaint in &complaints {
+        uphold(site, complaint).await;
+    }
+    let part = work.part(&till, 0).await;
+    assert_eq!(part["drafts"][0]["gone_at"], Value::Null, "{part}");
+    assert_eq!(work.money(&till).await, ["returned", "returned"]);
+    till.work(ONE_DAY).await;
+    assert_eq!(till.given_back().await.len(), 2);
+    site.run_outbox().await;
+    let heard = told(site, &site.owner, &as_org(NOTIFICATIONS, org)).await;
+    let about = |kind: &str| json!({"kind": kind, "request": work.request}).to_string();
+    assert!(heard.contains(&about("part_returned")), "{heard:?}");
+    assert!(!heard.contains(&about("part_gone")), "{heard:?}");
 }
 
 /// Its author publishes a photo that a list knows. A moderator says that it is
-/// none of them, and then the author deletes the post.
+/// none of them, and later removes the post for good for another reason.
 #[sqlx::test(migrations = false)]
 async fn the_money_of_a_part_waits_until_everybody_can_read_it(pool: PgPool) {
     let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
-    let (author, photo) = (&site.reporter, common::images::png(12_440, 1));
-    let (grant, _) = common::storage::grant(&site.setup, author, &photo).await;
-    let manifest = upload_and_register(&site.setup, author, &grant, &photo).await;
-    let mut till = Till::on(site, pool.clone()).await;
-    let work = Work::start(&mut till).await;
-    for signature in work.version(&till, 2, &["A"]).await {
-        worked(&till.site.setup.send(signature).await);
-    }
-    work.pay(&till, 2, 0).await;
-    let (site, person) = (&till.site, &till.site.reporter);
-    let image = ImageBlock::new(ContentId::of(&photo), AspectRatio::Square, "A lake.").unwrap();
-    let manifest = ContentId::from_text(&manifest).ok();
-    let blocks = vec![Block::Image(image)];
-    let post = Post::new(person.account, site.setup.now(), manifest, blocks).unwrap();
-    let post = post.with_paid_partnership(true).sign(&person.key).unwrap();
-    let post_id = work.approve(&till, (2, 0), post.as_bytes()).await;
-    list_as_known(&pool, &photo).await;
-    let path = format!("/posts/{post_id}");
-    let body = json!({"post": b64(post.as_bytes())}).to_string();
-    let live = put(&site.setup, person, &(path.clone(), body)).await;
-    assert_eq!(live.status, StatusCode::CREATED, "{:?}", live.body);
-    refused(&site.setup.send(get(&path)).await, 404, "post_not_found");
+    let photo = common::images::png(12_440, 1);
+    let (till, work, posts) = withheld(site, &pool, &photo, &["A"]).await;
+    let (site, person, path) = (&till.site, &till.site.reporter, &posts[0]);
 
     till.work(8 * ONE_DAY).await;
     let waits = work.part(&till, 0).await;
@@ -8100,8 +8188,14 @@ async fn the_money_of_a_part_waits_until_everybody_can_read_it(pool: PgPool) {
     let part = work.part(&till, 0).await;
     assert_eq!(part["drafts"][0]["gone_at"], Value::Null);
 
-    let deleted = site.setup.call(person, "DELETE", &path).await;
-    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let post = json!({"post_id": path.trim_start_matches("/posts/")});
+    let reported = site.report_of(&site.owner, post).await;
+    assert_eq!(reported.status, StatusCode::CREATED, "{:?}", reported.body);
+    let cases = site.staff("GET", "/moderation/cases", None).await;
+    let case = text(&cases["cases"][0]["case_id"]);
+    site.decide(&case, removed()).await;
+    let complaint = site.contest(person, json!({ "case_id": case })).await;
+    uphold(site, &complaint).await;
     let part = work.part(&till, 0).await;
     assert!(part["drafts"][0]["gone_at"].is_i64(), "{part}");
     assert!(heard().await.contains(&gone));

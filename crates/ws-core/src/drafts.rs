@@ -3,7 +3,7 @@
 
 use std::any::Any;
 
-use sqlx::PgConnection;
+use sqlx::{PgConnection, Postgres, Transaction};
 use ws_protocol::post::SignedPost;
 use ws_protocol::story::{MentionOpening, SignedStory};
 use ws_protocol::terms::PartKind;
@@ -92,9 +92,10 @@ pub struct ForPartnership<'a> {
 /// publish it. The collaborations module implements it, on the caller's
 /// connection, inside the caller's transaction.
 pub trait CollaborationDrafts: Any + Send + Sync + 'static {
-    /// The account of the draft `content`, if `person` reads it now: as one of
-    /// its two sides, or as an owner or admin of an organisation that is one.
-    /// Locks nothing.
+    /// The account of the draft `content`, if the hub serves its media to
+    /// `person` now: as one of its two sides, or as an owner or admin of an
+    /// organisation that is one, and not while a removal of the story that ran it
+    /// stands. Locks nothing.
     fn draft_author<'a>(
         &'a self,
         state: &'a AppState,
@@ -177,6 +178,17 @@ pub trait CollaborationDrafts: Any + Send + Sync + 'static {
         ended: &'a [(ContentId, Option<u64>)],
         now: UnixTime,
     ) -> LookupFuture<'a, ()>;
+
+    /// Lets the media module look again at the media of the draft that `story` ran,
+    /// in the transaction in which a moderator removes the story or reverses that:
+    /// while the removal stands
+    /// ([`ContentCases::story_removed`](crate::ContentCases::story_removed)) the hub
+    /// serves them to nobody. Answers whether there are any. Locks nothing.
+    fn story_removal_changed<'a>(
+        &'a self,
+        tx: &'a mut Transaction<'static, Postgres>,
+        story: &'a ContentId,
+    ) -> LookupFuture<'a, bool>;
 
     /// Counts `post` for the month of its partnership, in the transaction that
     /// publishes it. Answers who pays for the month. `None` if the author does not
