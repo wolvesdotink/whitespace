@@ -518,6 +518,18 @@ async fn a_suspended_account_publishes_nothing_and_keeps_its_reads_and_its_right
         let reply = site.setup.call(&site.author, method, &path).await;
         assert_eq!(reply.status, status, "{method} {path}: {:?}", reply.body);
     }
+    // What takes back, and not what reaches others.
+    let out = |kept_out: bool| json!({"kept_out": kept_out});
+    let one = format!("/posts/{kept}/collections");
+    for (path, body, status) in [
+        (one.as_str(), out(true), 204),
+        (one.as_str(), out(false), 403),
+        ("/posts/collections/mine", out(true), 204),
+        ("/posts/collections/mine", out(false), 403),
+    ] {
+        let reply = site.send(&site.author, "PUT", path, &body).await;
+        assert_eq!(reply.status, status, "{path} {body}: {:?}", reply.body);
+    }
     let closed = json!({"readers": "signed_in"});
     let path = "/identity/readers";
     let set = site.send(&site.author, "PUT", path, &closed).await;

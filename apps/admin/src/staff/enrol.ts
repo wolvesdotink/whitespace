@@ -30,6 +30,7 @@ export const ROLES = [
   "operator",
   "finance",
   "auditor",
+  "curator",
 ] as const satisfies readonly StaffRole[];
 
 /**

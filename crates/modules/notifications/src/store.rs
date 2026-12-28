@@ -76,9 +76,13 @@ const PART_RETURNED: &str = "part_returned";
 const PAYOUT_FAILED: &str = "organisation_payout_failed";
 const LOGIN_OPEN: &str = "organisation_login_open";
 
+/// The kind of a post that staff chose for a collection. None may go unread, since
+/// its author can leave the collection, and no other account causes one.
+const COLLECTED: &str = "post_collected";
+
 /// The kinds under the bound for decisions that a list leaves out once what
 /// they say has ended.
-const ENDING: [&str; 13] = [
+const ENDING: [&str; 14] = [
     ANNOUNCED,
     KEY_SHARED,
     ACCEPTED,
@@ -92,6 +96,7 @@ const ENDING: [&str; 13] = [
     PART_RETURNED,
     PAYOUT_FAILED,
     LOGIN_OPEN,
+    COLLECTED,
 ];
 
 /// How many notifications one page of the route holds: more than
@@ -147,6 +152,8 @@ pub(crate) enum Subject {
     SuspensionEnded([u8; 16]),
     /// Another account commented under the account's post with this id.
     PostCommented([u8; 33]),
+    /// Staff chose the account's post with this id for a collection in Explore.
+    PostCollected([u8; 33]),
     /// The review did not publish the account's comment with this id, or a
     /// moderator decided the account's appeal: the comments module says which.
     CommentDecided([u8; 33]),
@@ -244,6 +251,7 @@ impl Subject {
             Self::AccountClosed(_) => "account_closed",
             Self::SuspensionEnded(_) => "suspension_ended",
             Self::PostCommented(_) => "post_commented",
+            Self::PostCollected(_) => COLLECTED,
             Self::CommentDecided(_) => "comment_decided",
             Self::StoryMentioned(_) => MENTIONED,
             Self::Followed(_) => "followed",
@@ -325,7 +333,10 @@ impl Subject {
             | Self::ThreadOffered(id)
             | Self::WebsiteUnproven(id)
             | Self::VerificationEnded(id) => id,
-            Self::PostCommented(id) | Self::CommentDecided(id) | Self::StoryMentioned(id) => id,
+            Self::PostCommented(id)
+            | Self::PostCollected(id)
+            | Self::CommentDecided(id)
+            | Self::StoryMentioned(id) => id,
         }
     }
 
@@ -384,9 +395,10 @@ impl Subject {
             "thread_offered" => Self::ThreadOffered,
             "website_unproven" => Self::WebsiteUnproven,
             "verification_ended" => Self::VerificationEnded,
-            "post_commented" | "comment_decided" | MENTIONED => {
+            "post_commented" | COLLECTED | "comment_decided" | MENTIONED => {
                 let make = match kind {
                     "post_commented" => Self::PostCommented,
+                    COLLECTED => Self::PostCollected,
                     MENTIONED => Self::StoryMentioned,
                     _ => Self::CommentDecided,
                 };
@@ -425,7 +437,7 @@ fn stored(rows: Vec<Row>) -> Result<Vec<Stored>, Failure> {
 }
 
 /// Adds the notification of `subject` for `account`, made at `made_at`, or
-/// moves the one of a post up for a later comment, the one of a comment for
+/// moves the one of a post up for a later comment or collection, the one of a comment for
 /// the decision of its appeal, the one of a project that is announced
 /// again after its owner called it off, the one of an organisation when
 /// another new device gets a key or its website lacks the code again, and those
@@ -501,7 +513,7 @@ async fn add_on(
         "INSERT INTO notifications.notifications AS n (account, seq, kind, subject, made_at)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (account, kind, subject) DO UPDATE SET seq = $2, made_at = $5
-         WHERE n.kind IN ('post_commented', 'comment_decided', 'project_announced',
+         WHERE n.kind IN ('post_commented', 'post_collected', 'comment_decided', 'project_announced',
                           'monthly_charge_failed', 'monthly_terms_changed',
                           'monthly_commission_changed', 'key_shared', 'organisation_payout_failed',
                           'organisation_login_open', 'terms_written',

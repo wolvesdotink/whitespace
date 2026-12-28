@@ -175,7 +175,9 @@ pub(crate) async fn search_page(
     let sql = match rule {
         Rule::NewestFirst => search_sql!("<", "DESC"),
         Rule::OldestFirst => search_sql!(">", "ASC"),
-        Rule::ExploreSample => return Err(Failure::Internal("no search is a sample")),
+        Rule::ExploreSample | Rule::ChosenByStaff => {
+            return Err(Failure::Internal("no search has this order"));
+        }
     };
     let mut after = match after {
         Some((at, seq)) => Some((text::time_to_db(at)?, text::seq_to_db(seq)?)),

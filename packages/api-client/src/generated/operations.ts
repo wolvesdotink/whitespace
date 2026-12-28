@@ -1599,6 +1599,38 @@ export const operationTable = {
       }
     }
   },
+  "/posts/collections": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/posts/collections/mine": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/posts/collections/{id}": {
+    "get": {
+      "signed": false,
+      "pass": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
   "/posts/explore": {
     "get": {
       "signed": false,
@@ -1642,6 +1674,36 @@ export const operationTable = {
       }
     }
   },
+  "/posts/staff/candidates/{post_id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/posts/staff/collections": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/posts/staff/collections/{id}": {
+    "put": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/posts/views": {
     "get": {
       "signed": true,
@@ -1680,6 +1742,20 @@ export const operationTable = {
       }
     },
     "delete": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
+  "/posts/{post_id}/collections": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    },
+    "put": {
       "signed": true,
       "success": {
         "204": "none"

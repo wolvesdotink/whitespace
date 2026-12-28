@@ -63,6 +63,9 @@
 //! leaves out one whose comment, follow, invitation, ownership or
 //! announcement no longer stands.
 //!
+//! [`About::PostCollected`] says that staff chose a post of the account for a
+//! collection in Explore, from [`ws_core::PostCollected`].
+//!
 //! [`About::StoryMentioned`] says that somebody mentioned the account in a story,
 //! from [`ws_core::StoryMentionChanged`], and goes with the mention.
 //!
@@ -123,10 +126,10 @@ use ws_core::{
     AccountExport, AccountInvited, AccountSuspended, AppState, CollaborationChanged,
     CommentDecided, CommentPublished, CommentRemoved, ComplaintDecided, Followed, FormerOwnerLogin,
     KeyShared, MarkedAsAd, MessagesWarned, Migration, Module, MonthlySupportChanged,
-    OrganisationRemoved, PayoutFailed, PictureRemoved, PostRemoved, PostTopicRemoved,
-    ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved, ReportDecided,
-    RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription, SupportReceived,
-    SupportWentBack, SuspensionEnded, Task, WebsiteUnproven,
+    OrganisationRemoved, PayoutFailed, PictureRemoved, PostCollected, PostRemoved,
+    PostTopicRemoved, ProfileRemoved, ProjectAnnounced, ProjectPlaceOffered, ProjectRemoved,
+    ReportDecided, RequestRemoved, StoryEnded, StoryMentionChanged, StoryRemoved, Subscription,
+    SupportReceived, SupportWentBack, SuspensionEnded, Task, WebsiteUnproven,
 };
 
 pub use messages::{MessageChoice, MessageTargets};
@@ -324,6 +327,11 @@ impl Module for Notifications {
                 "paid parts",
                 include_str!("../migrations/0037_paid_parts.sql"),
             ),
+            Migration::new(
+                38,
+                "posts in collections",
+                include_str!("../migrations/0038_post_collected.sql"),
+            ),
         ]
     }
 
@@ -349,6 +357,7 @@ impl Module for Notifications {
             events::notify::<AccountSuspended>("notify_account_suspended"),
             events::notify::<SuspensionEnded>("notify_suspension_ended"),
             events::notify::<CommentPublished>("notify_post_commented"),
+            events::notify::<PostCollected>("notify_post_collected"),
             events::notify::<CommentDecided>("notify_comment_decided"),
             events::notify::<Followed>("notify_followed"),
             events::notify::<AccountInvited>("notify_organisation_invited"),

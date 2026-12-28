@@ -29,7 +29,9 @@ fn export_error(failure: Failure) -> ExportError {
 }
 
 /// Writes every post of the account, then every deleted post id of it, then
-/// what the account published in the voice of an organisation, each oldest first. The format is in the crate README.
+/// what the account published in the voice of an organisation, each oldest first,
+/// and whether it keeps all its posts out of collections. The format is in the
+/// crate README.
 pub(crate) struct PostsExport;
 
 fn record(row: &ExportRow) -> serde_json::Result<(&'static str, serde_json::Value)> {
@@ -64,6 +66,9 @@ fn record(row: &ExportRow) -> serde_json::Result<(&'static str, serde_json::Valu
     if row.marked_as_ad {
         data["marked_as_ad"] = json!(true);
     }
+    if row.kept_out {
+        data["not_in_collections"] = json!(true);
+    }
     Ok(match &row.published {
         Some(published) => {
             data["envelope"] = json!(text::base64(&published.envelope));
@@ -91,11 +96,27 @@ async fn write(
             let views = store::views::of(conn, account, &ids)
                 .await
                 .map_err(export_error)?;
+            let collections = store::collections::of(conn, &ids)
+                .await
+                .map_err(export_error)?;
             for row in &page {
                 let (kind, mut data) = record(row)
                     .map_err(|_| ExportError::Internal("stored places that do not parse"))?;
                 if let Some((_, views)) = views.iter().find(|(id, _)| *id == row.post_id) {
                     data["views"] = json!(views);
+                }
+                let of_post = collections.iter().filter(|(post, _)| *post == row.post_id);
+                let of_post: Vec<_> = of_post
+                    .map(|(_, collection)| {
+                        json!({
+                            "title": collection.face.title,
+                            "started_at": collection.started_at,
+                            "ends_at": collection.face.ends_at,
+                        })
+                    })
+                    .collect();
+                if !of_post.is_empty() {
+                    data["collections"] = json!(of_post);
                 }
                 sink.record(kind, &data).await?;
             }
@@ -120,9 +141,15 @@ async fn write(
         }
         match page.last() {
             Some(last) if page.len() == store::export_page_len() => after = last.seq,
-            _ => return Ok(()),
+            _ => break,
         }
     }
+    let kept_out = store::collections::keeps_all_out(conn, account);
+    if kept_out.await.map_err(export_error)? {
+        let data = json!({"all_posts": true});
+        sink.record("not_in_collections", &data).await?;
+    }
+    Ok(())
 }
 
 impl AccountExport for PostsExport {
