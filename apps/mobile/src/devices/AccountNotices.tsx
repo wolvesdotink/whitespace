@@ -219,8 +219,11 @@ export function AccountNotices({
                   passkeys={news[how]}
                   dismiss={() => know(told(how))}
                   wasSomeoneElse={() => {
-                    know(told(how));
-                    if (someone !== null) dismiss([someone]);
+                    // As above: without the reminder the notice stays.
+                    if (someone !== null) {
+                      know(told(how));
+                      dismiss([someone]);
+                    }
                     router.navigate(REPLACE_PATH);
                   }}
                 />

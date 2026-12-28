@@ -156,7 +156,9 @@ type Snapshot = {
 
 /**
  * Owns what the app knows of the replacements of the words, so leaving the
- * page of one loses nothing. `changed` hears that the devices did.
+ * page of one loses nothing. `changed` reads again what a change leaves of the
+ * devices and passkeys, before `said` says anything: the person chose that, so
+ * it must not come as news once they read it.
  */
 export class ReplacementStore {
   #snapshot: Snapshot = { said: null, seen: null };
@@ -164,11 +166,11 @@ export class ReplacementStore {
   #turn: Promise<unknown> = Promise.resolve();
   readonly #listeners = new Set<() => void>();
   readonly #api: AccountApi;
-  readonly #changed: () => void;
+  readonly #changed: () => Promise<void>;
   /** The words of a change that left backups behind. */
   readonly #words = new HeldWords<BothWords>();
 
-  constructor(api: AccountApi, changed: () => void) {
+  constructor(api: AccountApi, changed: () => Promise<void>) {
     this.#api = api;
     this.#changed = changed;
   }
@@ -280,14 +282,13 @@ export class ReplacementStore {
   async #take<T extends Ready | NotSent>(answer: T | Settled): Promise<T | null> {
     if (!isSettled(answer)) return answer;
     if (answer.kind === "replaced" && answer.at !== null) this.#tellNoMore(answer.at);
-    await this.#read({ said: answer });
-    if (answer.kind === "replaced") this.#changed();
+    await this.#read({ said: answer }, answer.kind === "replaced" ? this.#changed() : undefined);
     return null;
   }
 
-  /** Reads the replacements and shows them with `change`. */
-  async #read(change: Partial<Snapshot>): Promise<void> {
-    const read = await this.#api.readReplacements().catch(() => null);
+  /** Reads the replacements and shows them with `change`, once `beside` is read too. */
+  async #read(change: Partial<Snapshot>, beside?: Promise<void>): Promise<void> {
+    const [read] = await Promise.all([this.#api.readReplacements().catch(() => null), beside]);
     // Without an answer the next look asks again.
     this.#set({ ...change, ...(read?.ok && { seen: read.value }) });
   }

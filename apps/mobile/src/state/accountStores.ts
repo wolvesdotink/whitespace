@@ -338,6 +338,7 @@ export function storesFor(api: AccountApi): AccountStores {
   const organisations = new PagedList((cursor) => api.organisations.list(cursor));
   const marks = new Map<string, NewNotifications>();
   const devices = devicesList(api);
+  const passkeys = passkeyList(api);
   const made: AccountStores = {
     feed,
     ownPosts,
@@ -389,8 +390,10 @@ export function storesFor(api: AccountApi): AccountStores {
       return mark;
     },
     devices,
-    passkeys: passkeyList(api),
-    replacement: new ReplacementStore(api, () => void devices.refresh()),
+    passkeys,
+    replacement: new ReplacementStore(api, async () => {
+      await Promise.all([devices.refresh(), passkeys.refresh()]);
+    }),
     push: new PushStore(api),
     conversations: new ConversationStore(api, (accounts, known) => bylinesOf(api, accounts, known)),
   };

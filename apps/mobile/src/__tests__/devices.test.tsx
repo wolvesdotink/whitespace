@@ -526,8 +526,10 @@ describe("the notices of the passkeys", () => {
   const key = { ...passkey, id: "k", name: "Security key", takenBy: "own" };
   const alerts = () => screen.queryAllByTestId("account-notice");
 
-  async function start(storage = memoryStorage()) {
+  /** `unread`: what every read of the replacements gives in place of them. */
+  async function start(storage = memoryStorage(), unread?: Outcome<never>) {
     const memory = memoryApi({ devices: [own], passkeys: [passkey] }, { storage });
+    if (unread !== undefined) memory.api.readReplacements = async () => unread;
     const page = () => <AccountNotices api={memory.api} onShown={() => {}} onStopped={onStopped} />;
     const routes = { index: page, "new-recovery-words": () => null, passkeys: () => null };
     const { unmount } = await renderScreens(memory.api, routes);
@@ -572,13 +574,36 @@ describe("the notices of the passkeys", () => {
     ]);
   });
 
-  it("say nothing of those that a new key of this device left out", async () => {
+  it("stay until the app knows whom to remind of, if somebody else added it", async () => {
+    const { memory } = await start(memoryStorage(), refused({ kind: "unreachable" }));
+    memory.world.passkeys = [passkey, key];
+    await toFront();
+    await fireEvent.press(await screen.findByRole("button", { name: en["devices.someoneElse"] }));
+    expect(screen).toHavePathname("/new-recovery-words");
+    expect(memory.api.knownPasskeys().read()).toEqual([{ id: "p", name: "iPhone" }]);
+  });
+
+  it.each([
+    [
+      "now",
+      async ({ api }: ReturnType<typeof memoryApi>) => {
+        const change = { from: "old", fresh: null, keep: [], keepPasskeys: [key] };
+        await act(() => storesFor(api).replacement.replace(change));
+      },
+    ],
+    [
+      "and that an earlier start had sent",
+      async ({ api }: ReturnType<typeof memoryApi>) => {
+        api.replacement.resume = async () => ({ kind: "replaced", at: AT, byPasskey: true });
+        await act(() => storesFor(api).replacement.look());
+        api.replacement.resume = async () => null;
+      },
+    ],
+  ])("say nothing of those that a new key left out which this device made %s", async (_, make) => {
     const { memory } = await start();
     memory.world.passkeys = [key];
-    memory.api.replacement.resume = async () => ({ kind: "replaced", at: AT, byPasskey: true });
-    await toFront();
+    await make(memory);
     await fireEvent.press(await screen.findByRole("button", { name: en["replace.done"] }));
-    memory.api.replacement.resume = async () => null;
     await toFront();
     expect(alerts()).toHaveLength(0);
   });
