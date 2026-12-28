@@ -5,6 +5,7 @@
 
 use crate::common;
 
+use crate::kept_removals::handed_out;
 use axum::http::StatusCode;
 use common::comments::publish;
 use common::images::{know, png};
@@ -272,7 +273,7 @@ async fn later(site: &Site, seconds: i64) {
 async fn who_published_a_known_picture_reads_nothing_of_its_removal_until_an_owner_says_so(
     pool: PgPool,
 ) {
-    let (site, _hosted, _dir) = Site::start_hosted(&pool).await;
+    let (site, _hosted, dir) = Site::start_hosted(&pool).await;
     let photo = png(SQUARE, 1);
     know(&pool, &photo).await;
     let post = photo_post(&site.setup, &site.owner, &photo).await;
@@ -313,6 +314,9 @@ async fn who_published_a_known_picture_reads_nothing_of_its_removal_until_an_own
     let decided = site.decide(&case, removal).await;
     let until = decided["decided_at"].as_i64().map(|at| at + 28 * 86_400);
     assert_eq!(decided["untold_until"].as_i64(), until);
+    // The police need not wait for that.
+    let (_, pictures) = handed_out(&site, Some(&dir), &case).await.unwrap();
+    assert_eq!(pictures, [&photo[..]]);
 
     // That the account is closed cannot stay hidden. Why does.
     assert_eq!(notified(&site).await, ["account_closed"]);

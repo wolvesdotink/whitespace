@@ -1366,6 +1366,10 @@ test("a moderator enters an order of an authority and removes a post by it, and 
   await expect(page.getByText(en["danger.now"])).toBeVisible();
   await page.getByRole("button", { name: en["danger.note"] }).click();
   await page.getByTestId("danger-authority").fill("Police of Example");
+  await page.getByRole("button", { name: en["danger.hide"] }).click();
+  await expect(page.getByTestId("danger-authority")).toBeHidden();
+  await page.getByRole("button", { name: en["danger.show"] }).click();
+  await expect(page.getByTestId("danger-authority")).toHaveValue("Police of Example");
   await page.getByTestId("danger-sent").fill("The link and the words of the post.");
   await checkStep(page, "note for the police", shoot);
   await page.getByRole("button", { name: en["danger.submit"] }).click();

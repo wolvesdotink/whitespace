@@ -100,6 +100,7 @@ export function signedPage({
       publication: b64(fixture[entry].record),
       manifest: withoutManifests ? null : manifestOf(entry),
       display_hints: [],
+      delisted: [],
     })),
     directory: {
       key_standings: standings ?? entries.map((entry) => b64(fixture[entry].standing)),

@@ -7,7 +7,7 @@
 import type { ApiError, components } from "@whitespace/api-client";
 import type { AdminMessageId } from "@whitespace/i18n/admin";
 import { type Format, type Rule, type Sent, sentWith } from "./decision";
-import type { OrderView } from "./words";
+import { type ContentRef, kindOf, type OrderView } from "./words";
 
 export type NewOrder = components["schemas"]["NewOrder"];
 export type NewSilence = components["schemas"]["NewSilence"];
@@ -130,8 +130,31 @@ export function namedBy(address: string): NamedContent | { readonly handle: stri
     case "report/organisation":
     case "organisation-page":
       return PAGE.test(id) ? { organisation_id: id } : null;
+    case "report/project":
     case "project":
+    case "project-page":
       return PAGE.test(id) ? { project_id: id } : null;
+    default:
+      return null;
+  }
+}
+
+/**
+ * The address of what a case names in the people's app, without the app's own
+ * part, or `null` for what has none and for a profile, whose handle the case shows.
+ */
+export function pathOf(content: ContentRef): string | null {
+  switch (kindOf(content)) {
+    case "post":
+      return `/post-comments/${content.post_id}`;
+    case "comment":
+      return `/post-comments/${content.post_id}?comment=${content.comment_id}`;
+    case "story":
+      return `/report/story/${content.story_id}`;
+    case "organisation":
+      return `/organisation-page/${content.organisation_id}`;
+    case "project":
+      return `/project-page/${content.project_id}`;
     default:
       return null;
   }
@@ -192,9 +215,12 @@ export function bodyOf(draft: Draft, content: NamedContent[]): NewOrder | null {
 }
 
 /** The question before the order is entered. */
-export function questionOf(t: Format, { order, content }: NewOrder): string {
+export function questionOf(t: Format, { order, content, silent_until }: NewOrder): string {
   const { kind, authority, reference } = order;
-  return t("orders.question", { kind, authority, reference, count: content.length });
+  return t("orders.question", {
+    ...{ kind, authority, reference, count: content.length },
+    ...{ silent: silent_until == null ? "no" : "yes", until: (silent_until ?? 0) * 1000 },
+  });
 }
 
 /** What the hub's answer to an entry means. */

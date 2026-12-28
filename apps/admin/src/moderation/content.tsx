@@ -45,6 +45,7 @@ import {
   commentSentence,
   commentShown,
   fieldValues,
+  heldOr,
   type MessagesShown,
   messagesShown,
   type PageKind,
@@ -247,6 +248,7 @@ export function ReportedPost({
   retry?: () => void;
 }) {
   const t = useText();
+  const intl = useIntl();
   const theme = useTheme();
   const notice = post === null ? null : postNotice(post, state);
   const { texts, recordings, unsupported } = postParts(
@@ -273,6 +275,9 @@ export function ReportedPost({
             {...(post?.kind === "failed" &&
               retry && { action: { label: t("moderation.retry"), onPress: retry } })}
           />
+        )}
+        {post?.kind === "verified" && (
+          <Text>{t("case.post_published", { published: when(intl, post.post.publishedAt) })}</Text>
         )}
         {post?.kind === "verified" && state !== null && !outdated && (
           <Text>{t("case.post_state", { state })}</Text>
@@ -607,7 +612,9 @@ export function ReportedStory({
                 ends: when(intl, shown.story.expiresAt),
               })}
             </Text>
-            {!story.outdated && <Text>{t(...storySentence(shown))}</Text>}
+            {!story.outdated && (
+              <Text>{t("case.story_state", { state: heldOr(view, shown.state) })}</Text>
+            )}
             <Text>
               {t("case.advertising", { kind: "story", marked: `${shown.story.paidPartnership}` })}
             </Text>

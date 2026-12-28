@@ -124,11 +124,13 @@ export const IMAGE_BUDGET_BYTES = 32 * 1024 * 1024;
  * own type, size or providers shares nothing with the post it copies,
  * neither a failure nor an image decoded under the other post's type. Two
  * posts of one author share nothing either: the hub's relay may give out
- * the image of the one and not of the other.
+ * the image of the one and not of the other. One that was taken down since it
+ * loaded is another entry, which says so.
  */
 function keyOf(image: PostImage): string {
-  const { account, original, mediaType, size, locations, shownBy } = image;
-  return JSON.stringify([account, original, mediaType, size, locations, shownBy?.id ?? null]);
+  const { account, original, mediaType, size, locations, shownBy, removed } = image;
+  const signed = [account, original, mediaType, size, locations];
+  return JSON.stringify([...signed, shownBy?.id ?? null, removed === true]);
 }
 
 type Entry = {

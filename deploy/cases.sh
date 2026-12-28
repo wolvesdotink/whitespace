@@ -1,11 +1,12 @@
 #!/bin/bash
-# Posts one line to ALERT_URL when a case or a complaint waits for a
-# moderator that the last alert did not count, when a waiting case gets its
-# first report as against the law, when an order of an authority has no answer
-# a day after its entry, and again a day after the last alert. The line holds
-# four numbers and that yes or no, nothing of a case or a person. The last
-# counts the orders for information after which an owner has to tell the person
-# or enter a new day of silence: the hub never tells by itself.
+# Posts one line to ALERT_URL when a case or a complaint waits for a moderator
+# that the last alert did not count, when a waiting case gets its first report
+# as against the law or as a danger, when an order of an authority has no
+# answer a day after its entry, and again a day after the last alert. The line
+# holds four numbers and a yes or no for each of these two, nothing of a case
+# or a person. The dangers are the categories that the queue puts first. The
+# last counts the orders for information after which an owner has to tell the
+# person or enter a new day of silence: the hub never tells by itself.
 # Rings the people on call, as calls.sh says, while an order is not decided:
 # whoever entered it moved its mail, and orders.sh is silent then. Rings them
 # also while a post or a story is withheld that shows a picture on a list of
@@ -25,6 +26,9 @@ SELECT pg_is_in_recovery() OR num_nulls(to_regclass('moderation.cases'), to_regc
 \quit
 \endif
 SELECT 'case ' || seq || CASE WHEN EXISTS (
+    SELECT FROM moderation.reports r WHERE r.case_id = c.case_id
+      AND r.category IN ('child_sexual_abuse', 'violence_or_threat', 'self_harm')
+  ) THEN ' danger' ELSE '' END || CASE WHEN EXISTS (
     SELECT FROM moderation.reports r WHERE r.case_id = c.case_id AND r.ground = 'illegal'
   ) THEN ' illegal' ELSE '' END
 FROM moderation.cases c WHERE state = 'open'
@@ -73,7 +77,9 @@ grep -Ev '^(undecided|matched) ' rows >now || exit "$failed"
 if grep -qvxFf told now || [ -n "$(find told -mmin +1439)" ] || [ told -nt now ]; then
   illegal=no
   ! grep -q ' illegal$' now || illegal=yes
-  curl -fsS --max-time 20 -o /dev/null --data-raw "$(hostname): waiting for a moderator: cases $(grep -c '^case ' now), complaints $(grep -c '^complaint ' now); reported as against the law: $illegal; orders without an answer for a day: $(grep -c '^unanswered ' now); orders after which a person is to be told: $(grep -c '^untold ' now)" "$ALERT_URL"
+  danger=no
+  ! grep -q ' danger' now || danger=yes
+  curl -fsS --max-time 20 -o /dev/null --data-raw "$(hostname): waiting for a moderator: cases $(grep -c '^case ' now), complaints $(grep -c '^complaint ' now); reported as a danger to a child, to life or to safety: $danger; reported as against the law: $illegal; orders without an answer for a day: $(grep -c '^unanswered ' now); orders after which a person is to be told: $(grep -c '^untold ' now)" "$ALERT_URL"
   # Only once it arrived: a failed alert is tried again at the next run.
   mv now told
 fi

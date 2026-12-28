@@ -349,7 +349,8 @@ function reviewedText({ outcome, reason, decided_at }: ReviewStatement["review"]
  * reversal or a moderator turns to the past, and another for what it rests on
  * while the decision stands: an earlier removal of illegal content, or
  * repeated breaches, with how many earlier removals counted. So has closing the account, with what it
- * rests on. Terrorist content says so, and until when the hub keeps a copy.
+ * rests on. Terrorist content says so. Until when the hub keeps a copy, and for
+ * whom, stands with that and with a known picture of child abuse.
  */
 export function statementText(statement: Statement): StatementText {
   // Read as strings: a newer hub may send what the generated types do not name.
@@ -531,8 +532,12 @@ export function statementText(statement: Statement): StatementText {
       }
     }
     const keptUntil = statement.kept_until ?? null;
-    if (keptUntil !== null)
-      facts.push({ id: "statements.kept", values: { date: dateOf(keptUntil) } });
+    if (keptUntil !== null) {
+      const ordered = (statement.orders ?? []).some(({ order }) => order.kind === "terrorist");
+      // Without either, a list of known pictures of child abuse knew what was removed.
+      const id = statement.terrorist || ordered ? "statements.kept" : "statements.keptMatch";
+      facts.push({ id, values: { date: dateOf(keptUntil) } });
+    }
   }
   const complaint = complaintText(statement.complaint, reversedAt);
   known.push(complaint !== null);

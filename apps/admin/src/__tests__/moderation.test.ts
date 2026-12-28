@@ -12,6 +12,7 @@ import {
   caseIdIn,
   caseRow,
   commentShown,
+  heldOr,
   otherReader,
   plain,
   postNotice,
@@ -125,6 +126,11 @@ test.each([
     "Story with a picture from a list of known pictures of child abuse. Opened Jan 1, 2026, 12:00 AM. 0 reports.",
   ],
   [
+    "a match in the picture of an organisation",
+    { ...summary(0, true, "organisation", "scan"), categories: [] },
+    "Organisation with a picture from a list of known pictures of child abuse. Opened Jan 1, 2026, 12:00 AM. 0 reports.",
+  ],
+  [
     "an appeal of a comment",
     summary(0, false, "comment", "appeal"),
     "Appeal: the comment's writer asks for a second look. Opened Jan 1, 2026, 12:00 AM.",
@@ -175,6 +181,15 @@ test("a case with something left to decide says who else opened it lately", () =
   expect(otherReader(view("open", null, null))).toBeNull();
 });
 
+test("a match holds a post back until somebody decides, and a removal withholds it", () => {
+  const view = (decision: object | null, known_images?: object[]) =>
+    ({ decision, known_images }) as unknown as CaseView;
+  expect(heldOr(view(null, [{}]), "withheld")).toBe("held");
+  expect(heldOr(view(null, [{}]), "deleted")).toBe("deleted");
+  expect(heldOr(view({}, [{}]), "withheld")).toBe("withheld");
+  expect(heldOr(view(null), "withheld")).toBe("withheld");
+});
+
 test("a case names its author by id and handle, and says so when the account was deleted", () => {
   const { content } = summary(1, false, "comment");
   const says = (id: AdminMessageId, author: string | null, author_handle: string | null = null) => {
@@ -204,6 +219,7 @@ test.each<[string, PostRead, string | null, string | null]>([
 test.each([
   ["published", /no removal withheld the post/],
   ["withheld", /a removal withheld the post: the hub serves it to its author alone/],
+  ["held", /the match with the list held the post back/],
   ["withheld_deleted", /its author had deleted it\. .+ reversing the removal deletes it/],
   ["deleted", /its author had deleted the post\. The hub keeps it for this case alone/],
   ["later", /a state of the post this version does not know/],

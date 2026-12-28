@@ -5788,6 +5788,7 @@ function partsOf(
         ratio: ratioOf(image.aspectRatio),
         altText: image.altText ?? "",
         hints: image.hub,
+        removed: delisted.includes(image.original),
         ...kept,
         versions: versionsOf(image.original),
       },
