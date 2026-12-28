@@ -198,7 +198,7 @@ on box rm /deaf
 # The alert, and how often it has arrived after another run. systemd refuses
 # a sixth start within ten seconds unless the count is reset.
 told() { on database sh -c 'systemctl reset-failed whitespace-cases; systemctl start whitespace-cases' && [ "$(on box grep -cx "database: waiting for a moderator: $1" /alerts)" = "$2" ]; }
-report='cases 1, complaints 0; reported as against the law: yes; orders without an answer for a day: 0'
+report='cases 1, complaints 0; reported as against the law: yes; orders without an answer for a day: 0; orders after which a person is to be told: 0'
 told "$report" 1
 told "$report" 1
 on database touch -d '25 hours ago' /var/lib/whitespace-cases/told
@@ -206,7 +206,7 @@ told "$report" 2
 on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"SET search_path = moderation; UPDATE cases SET state = 'closed';
 INSERT INTO decisions SELECT case_id, 'no_action', NULL, NULL, NULL, 'x', 'report', false, 'platform', NULL, case_id, 0, false, false FROM cases;
 INSERT INTO complaints (complaint_id, case_id, party, received_at, explanation, state) SELECT case_id, case_id, 'author', 0, 'x', 'open' FROM cases"
-report='cases 0, complaints 1; reported as against the law: no; orders without an answer for a day: 0'
+report='cases 0, complaints 1; reported as against the law: no; orders without an answer for a day: 0; orders after which a person is to be told: 0'
 told "$report" 1
 say "a case and a complaint reach the operator, once each, again after a day, and again after a failed alert"
 # What a login could do that may switch the log's triggers off.
@@ -305,7 +305,7 @@ calls 60 0 13 8
 moderation "UPDATE cases SET state = 'closed'"
 moderation "UPDATE orders SET ended = NULL, ended_at = NULL, ended_by = NULL"
 calls 1452 0 13 8
-told "${report%0}1" 1
+told "${report/a day: 0/a day: 1}" 1
 # No authority wrote it, so nobody waits for an answer.
 moderation "UPDATE decisions SET not_followed = 'not_an_order'"
 on database rm /var/lib/whitespace-cases/told
@@ -313,6 +313,14 @@ told "$report" 2
 moderation "UPDATE decisions SET not_followed = NULL; UPDATE orders SET ended = 'withdrawn', ended_at = $began, ended_by = order_id"
 on database rm /var/lib/whitespace-cases/told
 told "$report" 3
+# Data went out: an owner is asked every day from the end of the silence on.
+moderation "INSERT INTO information_orders (order_id, authority, country, reference, legal_basis, received_at, redress, staff, entered_at, silent_until, answered_at, answered_by)
+  SELECT order_id, 'x', 'DE', 'x', 'x', $began, 'x', staff, $began, $began + 90000, $began, staff FROM orders;
+INSERT INTO information_given SELECT order_id, order_id, '{identity}', $began FROM orders"
+on database rm /var/lib/whitespace-cases/told
+told "$report" 4
+calls 1512 0 13 8
+told "${report%0}1" 1
 on database sh -c 'systemctl unset-environment NOW; systemctl start whitespace-orders.timer whitespace-cases.timer'
 say "an order that nobody decides calls from its entry on, and one without an answer is told after a day, unless it no longer holds"
 waiting() { on database runuser -u postgres -- psql -qv ON_ERROR_STOP=1 whitespace <<<"UPDATE comments.comments SET position = NULL, published_at = NULL, received_at = received_at - 7200, $1"; }

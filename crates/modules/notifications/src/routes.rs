@@ -169,6 +169,13 @@ pub enum About {
         /// The case id, 32 lowercase hex digits.
         case_id: String,
     },
+    /// The hub gave an authority data of the caller, for the order with this
+    /// `order_id`. `GET /moderation/disclosures` says who asked, on what basis
+    /// and what was given.
+    DataGiven {
+        /// The order id, 32 lowercase hex digits.
+        order_id: String,
+    },
     /// Others commented under one of the caller's posts: one notification
     /// for the post, whose `id` and `made_at` are those of the newest
     /// comment. The comments are at `GET /comments/by-post/{post_id}`.
@@ -570,6 +577,9 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::RemovalFell(case) => About::RemovalFell {
             case_id: hex(&case),
         },
+        Subject::DataGiven(order) => About::DataGiven {
+            order_id: hex(&order),
+        },
         Subject::SuspensionEnded(case) => About::SuspensionEnded {
             case_id: hex(&case),
         },
@@ -781,7 +791,7 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `complaint_decided`, `story_removed`, `profile_removed`,
 /// `organisation_removed`, `project_removed`, `request_removed`,
 /// `picture_removed`, `topic_removed`, `area_removed`, `marked_as_ad`, `messages_warned`, `account_suspended`, `account_closed`,
-/// `suspension_ended`, `removal_fell`, `payout_failed`, `website_unproven`, `verification_ended`,
+/// `suspension_ended`, `removal_fell`, `data_given`, `payout_failed`, `website_unproven`, `verification_ended`,
 /// `comment_not_published`, `appeal_decided`,
 /// `post_commented`, `post_collected`, `story_mentioned`, `followed`, `organisation_invited`, `project_invited`,
 /// `project_owned`, `project_named`, `project_announced`, `project_part_expected`, `key_shared`,

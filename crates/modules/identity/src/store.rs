@@ -92,7 +92,7 @@
 //! | [`lock_recorded_root_key`], for the directory module | | `FOR SHARE`, before any lock of the caller but the configuration row | | the caller's, last | |
 //! | [`delete_account`] | | `FOR UPDATE` | `FOR UPDATE`, in key id order | yes | updates it, last |
 //! | [`organisations`], every one | first, an advisory lock on the organisation's id | `FOR UPDATE`, then the owner's `FOR SHARE` for an enrolment; for a change of the root key the caller has it before | every one `FOR NO KEY UPDATE`, in key id order, before the owner's rows; then the one that approved, or that asks for a change of the root key, `FOR SHARE` | yes, an end with [`lock_hub_clock`]; then its row of `voice_approvals` | inserts it for a reservation, an approval or an end, before the approval; an end also updates it, last |
-//! | [`lock_for_export`] | first, an advisory lock | `FOR KEY SHARE` | | | `FOR NO KEY UPDATE NOWAIT`, then the directory's configuration row shared, until the header is signed |
+//! | [`lock_for_export`] | first, an advisory lock | `FOR KEY SHARE` | | | `FOR NO KEY UPDATE NOWAIT`, then the directory's configuration row shared, until the header is signed. For an authority nothing but the advisory lock |
 //!
 //! Every transaction takes these locks in the order of the columns, so no
 //! two wait for each other in a cycle. Another module takes its own locks
@@ -3020,10 +3020,21 @@ pub(crate) async fn watch_client(
     Ok(())
 }
 
+/// Who reads an export, and so what it locks.
+#[derive(Clone, Copy)]
+pub(crate) enum ExportFor<'a> {
+    /// The person, through the route with the signer of its header, or through
+    /// the operator without one.
+    Person(Option<&'a dyn ExportHeaderSigner>),
+    /// An authority. It locks nothing of the account, so that no request of the
+    /// person waits for it or is refused because of it.
+    Authority,
+}
+
 /// The result of [`lock_for_export`].
 pub(crate) enum ExportLock {
-    /// The export holds a slot, the account's standing lock and the
-    /// account's export lock, and the directory's configuration row until
+    /// The export holds a slot and, unless it is for an authority, the
+    /// account's standing lock and the account's export lock, and the directory's configuration row until
     /// [`release_export_fence`]. After that the transaction is read-only.
     Held,
     /// No account row is visible: the account does not exist, or no
@@ -3051,12 +3062,14 @@ pub(crate) enum ExportLock {
 /// ends; then the account's export lock, `FOR NO KEY UPDATE NOWAIT` on its
 /// `account_ids` row, which only another export of the same account holds
 /// at the same time; then, inside the savepoint `export_fence`, the
-/// configuration check of `signer`, which takes the directory module's
+/// configuration check of the signer, which takes the directory module's
 /// configuration row shared, so a process whose hub key configuration is
 /// not the active one signs no export header. The route holds that row
 /// while it reads the clock and signs the header, and then releases it
 /// and makes the transaction read-only with [`release_export_fence`]. An
-/// export for the operator signs nothing and passes no `signer`.
+/// export for the operator signs nothing and has no signer. One for an authority
+/// takes none of the locks on the account's rows: the snapshot alone keeps it
+/// whole, and a deletion does not wait for it.
 ///
 /// The configuration row comes after the account rows here, while the
 /// other transactions take it before them. That makes no cycle: only the
@@ -3093,7 +3106,7 @@ pub(crate) enum ExportLock {
 /// The slot and the locks end with the session.
 pub(crate) async fn lock_for_export(
     conn: &mut PgConnection,
-    signer: Option<&dyn ExportHeaderSigner>,
+    by: ExportFor<'_>,
     account: &AccountId,
     env: &Env,
     deadline: tokio::time::Instant,
@@ -3182,9 +3195,10 @@ pub(crate) async fn lock_for_export(
     }
     hook!(env, ExportSnapshot);
     let bytes = &account.as_bytes()[..];
-    let found = sqlx::query_scalar::<_, i32>(
-        "SELECT 1 FROM identity.accounts WHERE account = $1 FOR KEY SHARE",
-    )
+    let found = sqlx::query_scalar::<_, i32>(match by {
+        ExportFor::Person(_) => "SELECT 1 FROM identity.accounts WHERE account = $1 FOR KEY SHARE",
+        ExportFor::Authority => "SELECT 1 FROM identity.accounts WHERE account = $1",
+    })
     .bind(bytes)
     .fetch_optional(&mut *conn)
     .await;
@@ -3195,9 +3209,12 @@ pub(crate) async fn lock_for_export(
         Err(err) if is_export_timeout(&err) => return Ok(ExportLock::Busy),
         Err(err) => return Err(err.into()),
     }
-    let own = sqlx::query_scalar::<_, i32>(
-        "SELECT 1 FROM identity.account_ids WHERE account = $1 FOR NO KEY UPDATE NOWAIT",
-    )
+    let own = sqlx::query_scalar::<_, i32>(match by {
+        ExportFor::Person(_) => {
+            "SELECT 1 FROM identity.account_ids WHERE account = $1 FOR NO KEY UPDATE NOWAIT"
+        }
+        ExportFor::Authority => "SELECT 1 FROM identity.account_ids WHERE account = $1",
+    })
     .bind(bytes)
     .fetch_optional(&mut *conn)
     .await;
@@ -3217,7 +3234,7 @@ pub(crate) async fn lock_for_export(
         Err(err) if is_export_timeout(&err) => return Ok(ExportLock::Busy),
         Err(err) => return Err(err.into()),
     }
-    let Some(signer) = signer else {
+    let ExportFor::Person(Some(signer)) = by else {
         return Ok(ExportLock::Held);
     };
     // The fence of every use of the directory key, inside the savepoint,

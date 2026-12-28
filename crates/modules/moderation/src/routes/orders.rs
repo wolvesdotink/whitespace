@@ -119,7 +119,7 @@ pub struct NewSilence {
     /// Until when the authority forbids to tell the person, in seconds since the
     /// Unix epoch: today or later. A time that is over ends the silence now. A
     /// later end than before lies for `terrorist` at most 42 days after that one,
-    /// once, and for `content` at most 184 days from now.
+    /// once, and for any other order at most 184 days from now.
     pub silent_until: i64,
     /// The authority's reference of the letter that says so: 1 to 200 characters
     /// on one line.
@@ -235,7 +235,6 @@ const DEADLINE_SECS: i64 = 366 * 86_400;
 fn check(order: &mut Order) -> Result<(), Failure> {
     let line = |text: &str| one_line(text, 200);
     let plain = |text: &str| bounded(text, 2000);
-    let country = matches!(order.country.as_bytes(), [b'A'..=b'Z', b'A'..=b'Z']);
     let hour = order.received_at.saturating_add(TERRORIST_SECS);
     let (deadline, category) = match order.kind {
         OrderKind::Terrorist => (
@@ -243,20 +242,13 @@ fn check(order: &mut Order) -> Result<(), Failure> {
             order.category.is_none(),
         ),
         OrderKind::Content => (
-            order.deadline_at.is_none_or(|at| {
-                let latest = order.received_at.saturating_add(DEADLINE_SECS);
-                at > order.received_at && at <= latest
-            }),
+            in_time(order.received_at, order.deadline_at),
             order.category.is_some(),
         ),
     };
     for (holds, pointer, detail) in [
         (line(&order.authority), "/order/authority", LINE),
-        (
-            country,
-            "/order/country",
-            "A country is two capital letters.",
-        ),
+        (country(&order.country), "/order/country", COUNTRY),
         (line(&order.reference), "/order/reference", LINE),
         (line(&order.legal_basis), "/order/legal_basis", LINE),
         (
@@ -287,8 +279,20 @@ fn check(order: &mut Order) -> Result<(), Failure> {
     Ok(())
 }
 
-const LINE: &str = "This is 1 to 200 characters on one line.";
-const TEXT: &str = "This is 1 to 2000 characters of plain text.";
+/// Whether `text` has the form of a country's two letters.
+pub(super) fn country(text: &str) -> bool {
+    matches!(text.as_bytes(), [b'A'..=b'Z', b'A'..=b'Z'])
+}
+
+/// Whether an order received at `received_at` can have the deadline `deadline_at`.
+pub(super) fn in_time(received_at: i64, deadline_at: Option<i64>) -> bool {
+    deadline_at.is_none_or(|at| at > received_at && at <= received_at.saturating_add(DEADLINE_SECS))
+}
+
+pub(super) const COUNTRY: &str = "A country is two capital letters.";
+pub(super) const DEADLINE: &str = "The deadline is at most 366 days after the receipt.";
+pub(super) const LINE: &str = "This is 1 to 200 characters on one line.";
+pub(super) const TEXT: &str = "This is 1 to 2000 characters of plain text.";
 
 /// Enter an order of an authority against content. Requires `moderate`.
 ///
@@ -489,7 +493,9 @@ pub(super) async fn end_order(
     Ok(Json(order))
 }
 
-fn order_id_of(order_id: Result<Path<String>, PathRejection>) -> Result<[u8; 16], Failure> {
+pub(super) fn order_id_of(
+    order_id: Result<Path<String>, PathRejection>,
+) -> Result<[u8; 16], Failure> {
     order_id
         .ok()
         .and_then(|Path(text)| parse_hex::<16>(text.as_bytes()))

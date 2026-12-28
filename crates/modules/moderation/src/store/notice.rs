@@ -26,7 +26,7 @@ const TERRORIST_SILENCE_SECS: i64 = 42 * 86_400;
 
 /// How far ahead the silence of any other order ends at most, so that somebody
 /// asks the authority again.
-const SILENCE_SECS: i64 = 184 * 86_400;
+pub(super) const SILENCE_SECS: i64 = 184 * 86_400;
 
 /// Until when an authority forbids to tell of the case `case_id`, if one does:
 /// the latest end of the orders that name its content. One that was over before

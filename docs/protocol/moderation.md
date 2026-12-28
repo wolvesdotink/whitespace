@@ -203,6 +203,41 @@ For a new letter of the authority staff with `moderate` send `POST /moderation/o
 | `order_undecided` | 409 | A case of the order is open, so it cannot be answered yet |
 | `invalid_order` | 422 | A member breaks a rule of the list above, who entered the order sends `not_an_order` true, or anybody does of one that ended, or the end is said of an order that no authority gave; `pointer` names it |
 
+### 2.2 Orders for information
+
+`POST /moderation/information-orders`, signed by staff with `manage_staff`, enters an order that asks for information about a person (article 10 of the Digital Services Act). A client MUST NOT ask about whom, and the hub shows nothing about any account:
+
+```json
+{"order": {"authority": "Public prosecutor of Example", "country": "DE", "reference": "StA-1",
+            "legal_basis": "Section 22 of the TDDDG", "received_at": 1767225600, "deadline_at": null,
+            "redress": "A complaint to the court of Example"},
+ "silent_until": 1769817600}
+```
+
+The members have the limits of section 2.1, and `silent_until` is at most 184 days ahead. The hub answers 201 with the order, and 200 with the first when it holds the same one. Another order with this country, reference and time of receipt is refused with `order_entered`. The staff log has `information_enter`. `GET /moderation/information-orders`, with the optional query `cursor`, lists them, the one entered last first, at most 50 a page:
+
+```json
+{"orders": [{"order_id": "4f1a...02", "seq": 3, "staff": "9a3e...0c", "entered_at": 1767226200,
+             "answered_at": 1767229800, "answered_by": "9a3e...0c", "silent_until": 1769817600,
+             "order": {}, "given": [{"account": "6a1d...0f", "sections": ["identity"], "given_at": 1767228000}]}],
+ "next_cursor": null}
+```
+
+`given` says what an owner wrote for the order with the command on the server: the account, or null once it is deleted, and the sections of its export. Each `POST` below answers 200 with the order. Said again, each but the letter changes nothing.
+
+- `POST /moderation/information-orders/{order_id}/answer` with `{"not_an_order": false}` says that the authority has the answer. The command then writes nothing more for the order. `true` says that no authority ordered this: another owner than who entered it can say so, and nobody once something was given. The staff log has `information_answer`.
+- `POST /moderation/information-orders/{order_id}/silence` with `{"silent_until": 1785369600, "reference": "StA-1/2"}` follows a letter of the authority, as often as it writes one: a later time, at most 184 days from now, or an earlier one, today included. The staff log has `information_silence`.
+- `POST /moderation/information-orders/{order_id}/tell`, without a body, tells each account in `given`. It is refused with 409 `order_silent` while `silent_until` is ahead, and with 409 `nobody_to_tell` while the order is not answered or when `given` names no account. The staff log has `information_tell`, and `told_at` and `told_by` say when and who. Nothing else tells the person.
+
+A person told gets the notification `data_given` and reads `GET /moderation/disclosures`, signed by the account, or with the query `organisation` for an organisation the signer is an owner or admin of. It lists the last 50, the one told last first:
+
+```json
+{"disclosures": [{"order_id": "4f1a...02", "order": {}, "sections": ["identity"],
+                  "given_at": 1767228000, "told_at": 1769818000}]}
+```
+
+`order` is the order as entered, and `sections` what the authority got at most: an owner takes out what the order does not name. The answer, the notifications and the account export MUST NOT say of data that an owner did not tell of yet, and the hub MUST NOT answer the person that there is some. A client SHOULD say that the authority got at most this.
+
 ## 3. One case
 
 `GET /moderation/cases/{case_id}`. The reports in the order received; `contact` is null but for an `illegal` report outside `child_sexual_abuse`, and null there too once the hub has cleared it, at the earliest 184 days after the last decision; `without_account` in a report or a complaint says whether it came without an account, by section 1.2 or with the code of such a report. No answer names a reporter's or a complainant's account.
@@ -438,7 +473,7 @@ The hub adds what it knows without being told: `withheld`, whether the decision 
 
 A decision with `suspend_until` suspends the author from the answer on. The hub refuses their signed requests that publish, comment, like, follow, upload or start a conversation, and those that change their profile, organisations or projects, with 403 `account_suspended`, whose member `until` is the end in seconds since the Unix epoch. They still read, delete what they published, choose who may read it, report, block, write in the conversations they are in, complain, manage their devices, export and delete the account. The same 403 refuses a commit that brings another account into a conversation, the fetch of another account's key packages, and, in an organisation or a project, the removal of another member and of an invitation that neither names them nor came from them, and every change for an organisation with the query `organisation`, apart from a complaint. What they published stays. The suspension ends by itself when the hub clock reaches `until`, or at once when their complaint reverses the decision (section 8.4) or a moderator ends it (section 4.2). On the ground `illegal` it rests on a warning: an earlier removal of the author's content on the ground `illegal` that withheld it, stands, and was decided at or before the opening of this case and before the author sent its content. Without that, and always on the ground `guideline`, it needs repeated breaches: at least two earlier removals that count. A removal of the author's content counts on either ground when it withheld it, stands, was decided at or before the opening of this case and within the last 184 days, and when its author sent the content after the decision of the removal that counted before it, so what was up before a warning counts with it. The content of the case itself must have been sent after the last removal that counts. For a profile the hub takes the last change by its owner, and a field whose words a case with an earlier removal or suspension, opened by a decision, already shows in the same field is older than that decision. A removal of a profile then needs one newer field among its `fields`. The hub compares whole seconds, and content of the same second is not newer. A removal with an open complaint stands. A decision suspends also when it withholds nothing because the author deleted the content first.
 
-A decision with `close_account` closes the author's account from the answer on. The hub refuses every signed request with 403 `account_closed`, which has no `until`, except these: `GET /profiles/me`, `GET /notifications/mine`, `GET /moderation/statements`, `GET /moderation/reports`, `GET /posts/withheld/{post_id}`, `GET /comments/withheld/{comment_id}`, `POST /moderation/complaints` and the account's export. What the account's keys sign for themselves goes on too: a new device's certificate, a sign-out, a revocation and the deletion. No read shows its profile, posts, comments and stories to anyone, as for a deleted account, and also the comments of others under its posts are not shown. Its handle stays taken, its keys stay readable, and the closing itself deletes nothing. The closing ends only when the author's complaint reverses the decision (section 8.4). Then the account shows again, except stories whose 24 hours are over and images the decision delisted, and unless another decision keeps it closed. With `after_suspension` it needs an earlier decision that suspended the author, stands, whose suspension no moderator ended early (section 4.2), and that was decided at or before the opening of this case and before the author sent its content, by the same rule as a suspension. `grave` asks nothing of the time.
+A decision with `close_account` closes the author's account from the answer on. The hub refuses every signed request with 403 `account_closed`, which has no `until`, except these: `GET /profiles/me`, `GET /notifications/mine`, `GET /moderation/statements`, `GET /moderation/held`, `GET /moderation/disclosures`, `GET /moderation/reports`, `GET /posts/withheld/{post_id}`, `GET /comments/withheld/{comment_id}`, `POST /moderation/complaints` and the account's export. What the account's keys sign for themselves goes on too: a new device's certificate, a sign-out, a revocation and the deletion. No read shows its profile, posts, comments and stories to anyone, as for a deleted account, and also the comments of others under its posts are not shown. Its handle stays taken, its keys stay readable, and the closing itself deletes nothing. The closing ends only when the author's complaint reverses the decision (section 8.4). Then the account shows again, except stories whose 24 hours are over and images the decision delisted, and unless another decision keeps it closed. With `after_suspension` it needs an earlier decision that suspended the author, stands, whose suspension no moderator ended early (section 4.2), and that was decided at or before the opening of this case and before the author sent its content, by the same rule as a suspension. `grave` asks nothing of the time.
 
 A warning withholds nothing, and its `withheld` is false. The messages stay with everybody who has them, and the conversation goes on. For everything above a warning counts as a removal that withheld something: as the warning before a suspension on the ground `illegal`, and among the repeated breaches. What it is about was sent when the latest of the messages it names was. `author_record` (section 3) goes by the latest reported one until then, so a warning that names an older one can be refused a suspension that `author_record` allows. A suspended account still writes in the conversations it is in; only a closed one does not.
 

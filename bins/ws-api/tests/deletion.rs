@@ -15,7 +15,7 @@ use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 
 use axum::http::StatusCode;
 use base64::Engine;
@@ -26,7 +26,7 @@ use common::hub::{TempDir, root};
 use common::scan::{every_column, places, scan};
 use common::staff::{enrolled_owner, staff_call};
 use common::storage::{grant, start_hosted, upload_and_register};
-use common::{Reply, database_url, get, run_outbox, stories};
+use common::{Reply, database_url, get, lock_waiters, run_outbox, stories};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use ws_api::config::STORAGE_PATH;
@@ -498,11 +498,16 @@ struct Operator {
 
 impl Operator {
     async fn of(setup: &Setup) -> Self {
+        let owner = SigningKey::generate(SignatureAlgorithm::MlDsa65);
+        Self::with(setup, &owner.unwrap_or_else(|e| panic!("{e}"))).await
+    }
+
+    /// With the staff key `owner`.
+    async fn with(setup: &Setup, owner: &SigningKey) -> Self {
         let key =
             || SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
-        let owner = key();
-        let staff = enrolled_owner(setup, &owner).await;
-        let by = (&owner, staff.as_str());
+        let staff = enrolled_owner(setup, owner).await;
+        let by = (owner, staff.as_str());
         let mut others = [String::new(), String::new()];
         for (other, role) in others.iter_mut().zip(["moderator", "owner"]) {
             let public = URL_SAFE_NO_PAD.encode(key().verifying_key().as_bytes());
@@ -525,15 +530,25 @@ impl Operator {
 
     /// Runs `ws-api` with `command` on the account `named`, without a
     /// terminal.
-    fn run(&self, [command, named]: [&str; 2], owner: &str, reason: &str, rest: &[&str]) -> Output {
+    fn run(&self, command: &[&str], owner: &str, reason: &str, rest: &[&str]) -> Output {
+        self.command(&[command, &["--by", owner, "--reason", reason], rest].concat())
+    }
+
+    fn command(&self, arguments: &[&str]) -> Output {
+        let output = self.start(arguments).wait_with_output();
+        output.unwrap_or_else(|err| panic!("cannot run ws-api: {err}"))
+    }
+
+    fn start(&self, arguments: &[&str]) -> Child {
         Command::new(env!("CARGO_BIN_EXE_ws-api"))
-            .args([command, named, "--by", owner, "--reason", reason])
-            .args(rest)
+            .args(arguments)
             .env_clear()
             .env("DATABASE_URL", &self.url)
             .env("WS_HUB_ROOT_KEY_FILE", self.dir.path().join("root.public"))
             .stdin(Stdio::null())
-            .output()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .unwrap_or_else(|err| panic!("cannot run ws-api: {err}"))
     }
 }
@@ -654,7 +669,7 @@ async fn delete_as_operator(setup: &Setup, gone: &Device) {
     let operator = Operator::of(setup).await;
     let staff = operator.staff.as_str();
     let delete = |owner: &str, reason: &str, confirm: &[&str]| {
-        operator.run(["--delete-account", HANDLE], owner, reason, confirm)
+        operator.run(&["--delete-account", HANDLE], owner, reason, confirm)
     };
     let [moderator, revoked] = &operator.others;
     let right = &["--confirm", HANDLE][..];
@@ -988,7 +1003,8 @@ async fn the_operators_export_is_the_persons_own(pool: PgPool) {
     let export = |named: &str, owner: &str, reason: &str, confirm: &[&str]| {
         let to = ["--to", file.to_str().unwrap_or_default()];
         let rest = [&to[..], confirm].concat();
-        operator.run(["--export-account", named], owner, reason, &rest)
+        let named = ["--export-account", named, "--for-the-person"];
+        operator.run(&named, owner, reason, &rest)
     };
     let right = &["--confirm", HANDLE][..];
     let staff = operator.staff.as_str();
@@ -1054,6 +1070,119 @@ async fn the_operators_export_is_the_persons_own(pool: PgPool) {
     assert!(stderr.contains("Retry later"), "{stderr}");
     assert!(!file.exists(), "{failed:?}");
     assert_eq!(operator_entries(&pool).await.len(), 2);
+}
+
+#[sqlx::test(migrations = false)]
+async fn an_export_for_an_authority_holds_what_its_order_asks_for_and_nobody_is_told(pool: PgPool) {
+    let setup = Setup::start(pool.clone()).await;
+    let filled = fill(&setup).await;
+    let key = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap_or_else(|e| panic!("{e}"));
+    let operator = Operator::with(&setup, &key).await;
+    let staff = operator.staff.as_str();
+    let by = (&key, staff);
+    let orders = "/moderation/information-orders";
+    let body = json!({"order": {
+        "authority": "Public prosecutor of Example", "country": "DE", "reference": "StA-1",
+        "legal_basis": "Section 22 of the TDDDG", "received_at": 1_767_225_600,
+        "redress": "A complaint to the court of Example"}});
+    let (status, entered) = staff_call(&setup, by, "POST", orders, Some(body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{entered}");
+    let order = entered["order_id"].as_str().unwrap_or_default();
+    let file = operator.dir.path().join("order.jsonl");
+    let to = file.to_str().unwrap_or_default();
+    let by_owner = ["--by", staff, "--to", to, "--confirm", HANDLE];
+    let export =
+        |of: &[&str]| operator.command(&[&["--export-account", HANDLE], of, &by_owner].concat());
+    let none = "0".repeat(32);
+    for of in [
+        &[][..],
+        &["--reason", "An order"],
+        &["--order", order, "--records", ""],
+        &["--order", order, "--records", "identity,everything"],
+        &["--order", &none, "--records", "identity"],
+    ] {
+        let refused = export(of);
+        assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+        assert!(!file.exists(), "{refused:?}");
+    }
+    assert!(operator_entries(&pool).await.is_empty());
+
+    let asked = ["--order", order, "--records", "profiles,identity"];
+    // While it reads the profile, the person's own export runs as always.
+    let hold = async |sql: &'static str| {
+        let mut tx = pool.begin().await.unwrap_or_else(|err| panic!("{err}"));
+        let held = sqlx::raw_sql(sql).execute(&mut *tx).await;
+        held.unwrap_or_else(|err| panic!("{err}"));
+        tx
+    };
+    let reading = hold("LOCK TABLE profiles.removed_values IN ACCESS EXCLUSIVE MODE").await;
+    let noting = hold("SELECT FROM moderation.information_orders FOR UPDATE").await;
+    let running = operator.start(&[&["--export-account", HANDLE], &asked[..], &by_owner].concat());
+    lock_waiters(&pool, 1).await;
+    let both_read = async {
+        lock_waiters(&pool, 2).await;
+        reading
+            .rollback()
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+    };
+    let ((own, _), ()) = tokio::join!(setup.export(&filled.gone), both_read);
+    assert_status(&own, StatusCode::OK);
+    // The file is not there before the order says that it went out.
+    lock_waiters(&pool, 1).await;
+    let read = |name: &str| std::fs::read_to_string(operator.dir.path().join(name));
+    let beside = read("order.jsonl.unfinished").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(read("order.jsonl").ok().as_deref(), Some(""));
+    noting
+        .rollback()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    let exported = running
+        .wait_with_output()
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(exported.status.success(), "{exported:?}");
+    let written = read("order.jsonl").unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(written, beside);
+    assert!(read("order.jsonl.unfinished").is_err());
+    let lines: Vec<Value> = written
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
+    assert_eq!(lines[0]["sections"], json!(["identity", "profiles"]));
+    let sections = lines.iter().filter(|line| line["type"] == "record");
+    let sections: BTreeSet<_> = sections
+        .filter_map(|line| line["section"].as_str())
+        .collect();
+    assert_eq!(sections, BTreeSet::from(["identity", "profiles"]));
+    let account = hex(filled.gone.account.as_bytes());
+    let log = [format!("account_export {staff} {account}: order {order}")];
+    assert_eq!(operator_entries(&pool).await, log);
+    let (_, list) = staff_call(&setup, by, "GET", orders, None).await;
+    let given = &list["orders"][0]["given"];
+    assert_eq!(given[0]["account"], json!(account));
+    assert_eq!(given[0]["sections"], json!(["identity", "profiles"]));
+
+    let path = "/moderation/disclosures";
+    let read = async || setup.call(&filled.gone, "GET", path).await.json();
+    assert_eq!(read().await, json!({"disclosures": []}));
+    let act = |act: &str| format!("{orders}/{order}/{act}");
+    let real = Some(json!({"not_an_order": false}));
+    staff_call(&setup, by, "POST", &act("answer"), real).await;
+    std::fs::remove_file(&file).unwrap_or_else(|err| panic!("{err}"));
+    let late = export(&asked);
+    assert!(!late.status.success() && !file.exists(), "{late:?}");
+    let (status, told) = staff_call(&setup, by, "POST", &act("tell"), None).await;
+    assert_eq!(status, StatusCode::OK, "{told}");
+    assert_eq!(read().await["disclosures"][0]["order_id"], json!(order));
+
+    // The deletion takes the account off the order.
+    assert_status(
+        &setup.send(setup.deletion(&filled.gone)).await,
+        StatusCode::ACCEPTED,
+    );
+    run_outbox(&pool).await;
+    let (_, list) = staff_call(&setup, by, "GET", orders, None).await;
+    assert_eq!(list["orders"][0]["given"][0]["account"], Value::Null);
 }
 
 /// The bundle of one account: a header naming every module, records of

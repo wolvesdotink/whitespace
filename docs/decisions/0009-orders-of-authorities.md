@@ -1,6 +1,6 @@
 # 0009: Orders of authorities, and who is woken
 
-Status: proposed, 2026-12-23. The decision that "Orders and suspicion of crimes" and "Illegal content" in [the plan](../PLAN.md) ask for. Applies to `crates/modules/moderation`, `bins/ws-api`, `apps/admin`, `apps/mobile` and `deploy/`. It builds on the copies of removed terrorist content (moderation migration 0029). Steps 1 to 5 of section 10 are built. Steps 6 to 8 are not: the hub has no kind for an order that asks for information about a person.
+Status: proposed, 2026-12-23. The decision that "Orders and suspicion of crimes" and "Illegal content" in [the plan](../PLAN.md) ask for. Applies to `crates/modules/moderation`, `bins/ws-api`, `apps/admin`, `apps/mobile` and `deploy/`. It builds on the copies of removed terrorist content (moderation migration 0029). Steps 1 to 6 of section 10 are built. Steps 7 and 8 are not.
 
 Marks: **[R]** read in the linked source on 2026-12-23, **[code]** read in this repository at `7e8b5527`, **[?]** not checked. Everything else is a decision or follows from the marked facts. This is our reading of the law, not legal advice, and it assumes an operator in Germany. Section 11 is for a lawyer.
 
@@ -183,6 +183,8 @@ The same calls come from `cases.sh` for an order that is entered and not decided
 
 **Telling the person.** If the law lets us, the owner presses "Tell the person", and the app shows who asked, on what basis, what was given, when, and how to contest it. If silence holds, the owner enters a day at most 184 days ahead. On that day the alert asks every day anew, until the owner either tells the person or enters the authority's written answer and a new day. The hub never tells by itself here: under German law that could be an offence. So this silence can last, but it cannot be forgotten. Rejected: telling on a fixed day, as in section 4, before the lawyer has answered question 1.
 
+**Once answered, an order is closed.** The command then writes nothing more for it, and nobody can call it a mistake once something went out. The person reads which parts of their export the authority got at most: what the owner cut out of the file the hub does not know. An organisation's owners and admins read the same about the organisation.
+
 **Nothing without an order.** Whoever has root can read the database anyway. The command prevents mistakes, and the log shows them. It is not a lock. Rejected: a route in the admin app, with which a stolen staff key could take every account.
 
 ## 7. When a life is in danger
@@ -240,7 +242,7 @@ Each is one change with its tests. The sizes are estimates. Before the hub opens
 | 3 | The page "Orders" in the admin app: the form, the time left, the texts for the authority | 2 | Component tests; one path in the browser suite | 600 |
 | 4 | **Silence. Done.** One question, "may this be told", in every read that names a removal to its author or a reporter; the end by the worker. No event of its own: the present one goes out at the decision without an account, for the media module, and again with one at the end | 2 | One test that walks every such read, and fails for a new one that does not ask | 600 |
 | 5 | **What the person reads. Done.** The order in the statement, in both languages; the order that falls | 2, 4 | Postgres; component tests | 450 |
-| 6 | **Information.** `--order`, `--records`, `--for-the-person`, telling the person, the day on which the alert asks | 2 | The command against Postgres | 600 |
+| 6 | **Information. Done.** `--order`, `--records`, `--for-the-person`, telling the person, the day on which the alert asks | 2 | The command against Postgres | 600 |
 | 7 | The box and the note of section 7 | 2 | Postgres; component tests | 300 |
 | 8 | The numbers of section 8 | 2, 4 to 7 | As the present numbers | 400 |
 

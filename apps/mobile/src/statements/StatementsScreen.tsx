@@ -20,6 +20,7 @@ import { PagedList } from "../state/pagedList";
 import { isTopic, TOPIC_NAMES } from "../topics/topics";
 import { Complaint } from "./Complaint";
 import { DecisionsPage, type DecisionsWords, say, UNKNOWN_LANGUAGE } from "./DecisionsPage";
+import { Disclosures } from "./Disclosures";
 import { OrdersNamed } from "./OrdersNamed";
 import {
   type ContentOfStatement,
@@ -73,7 +74,12 @@ export function StatementsScreen({
     <DecisionsPage
       list={list}
       words={organisation === undefined ? WORDS : VOICE_WORDS}
-      action={<Waiting api={api} organisation={organisation} />}
+      action={
+        <>
+          <Waiting api={api} organisation={organisation} />
+          <Disclosures api={api} organisation={organisation} list={list} />
+        </>
+      }
       testID="statements"
     >
       {(entry) =>

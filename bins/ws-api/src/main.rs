@@ -47,19 +47,24 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ws_api::config::Config;
-use ws_api::operator::{self, Order, Subject};
+use ws_api::operator::{self, ForAuthority, Order, Subject};
 use ws_app::config::{CommonConfig, Vars};
 
 const USAGE: &str = "\
 usage: ws-api [--print-openapi | --print-grant-key | --adopt-storage | --enter-costs FILE]
        ws-api --invite USES DAYS
-       ws-api --export-account ACCOUNT --by OWNER --reason TEXT --to FILE [--confirm HANDLE]
+       ws-api --export-account ACCOUNT --for-the-person --by OWNER --reason TEXT --to FILE [--confirm HANDLE]
+       ws-api --export-account ACCOUNT --order ORDER --records NAMES --by OWNER --to FILE [--confirm HANDLE]
        ws-api --delete-account ACCOUNT --by OWNER --reason TEXT [--confirm HANDLE]
        ws-api --export-kept CASE --by OWNER --reason TEXT --to DIRECTORY
        ws-api --extend-kept CASE --by OWNER --reason TEXT --until DAY
 
 USES     how many accounts the invitation is for, DAYS how long it stands: 1 to 65535
 ACCOUNT  an account id, or the handle the account has now
+ORDER    the id of an authority's order for information, as the admin app shows it
+         to owners once one of them entered it
+NAMES    what the order asks for and nothing else, with commas between, such as
+         identity,profiles: the sections of the account export
 CASE     the case id of a removal as terrorist content, DIRECTORY a new one for
          what the hub keeps of it, DAY the last on which it does, YYYY-MM-DD
 FILE     a new file, which only you can read: delete it once it is handed over
@@ -71,7 +76,8 @@ TEXT     why, in one line: the kind of request and the number of your own file o
 HANDLE   the account's handle, or its id if it has no profile: goes on without
          asking for it at the terminal
 
-Read \"When somebody who cannot sign in asks\" in docs/deploy.md first.";
+Read \"When somebody who cannot sign in asks\" or, for an order, \"When an authority
+asks for information about somebody\" in docs/deploy.md first.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -90,15 +96,52 @@ fn main() -> ExitCode {
             (Ok(uses), Ok(days)) => invite(uses, days),
             _ => usage_error(),
         },
+        [
+            "--export-account",
+            id,
+            "--for-the-person",
+            "--by",
+            owner,
+            "--reason",
+            why,
+            "--to",
+            file,
+            rest @ ..,
+        ] => match confirmed(rest) {
+            Some(confirm) => export_account([id, owner, why], None, confirm, file),
+            None => usage_error(),
+        },
+        [
+            "--export-account",
+            id,
+            "--order",
+            order,
+            "--records",
+            records,
+            "--by",
+            owner,
+            "--to",
+            file,
+            rest @ ..,
+        ] => match (confirmed(rest), ForAuthority::parse(order, records)) {
+            (Some(confirm), Ok(authority)) => {
+                let why = authority.reason();
+                export_account([id, owner, &why], Some(&authority), confirm, file)
+            }
+            (Some(_), Err(why)) => finish(Err(why)),
+            (None, _) => usage_error(),
+        },
+        ["--export-account", ..] => finish(Err(
+            "say for whom this export is: --for-the-person, or for an authority --order and \
+             --records. ws-api --help shows both"
+                .to_owned(),
+        )),
         [command, id, "--by", owner, "--reason", why, rest @ ..] => {
             let (rest, confirm) = match rest {
                 [rest @ .., "--confirm", handle] => (rest, Some(*handle)),
                 _ => (rest, None),
             };
             match (*command, rest) {
-                ("--export-account", ["--to", file]) => {
-                    export_account([id, owner, why], confirm, file)
-                }
                 ("--delete-account", []) => delete_account([id, owner, why], confirm),
                 ("--export-kept", ["--to", to]) if confirm.is_none() => {
                     let storage = std::env::var_os("WS_STORAGE_DIR").map(PathBuf::from);
@@ -379,15 +422,38 @@ fn on_case(
     }))
 }
 
-fn export_account(named: [&str; 3], confirm: Option<&str>, file: &str) -> ExitCode {
-    let warning = "The file will hold what this account can export, in the clear. Compare the \
-                   dates above with what you were told.";
-    on_account(named, confirm, warning, async |pool, subject, order| {
+/// The handle after `--confirm` in `rest`, if it says nothing else.
+fn confirmed<'a>(rest: &[&'a str]) -> Option<Option<&'a str>> {
+    match rest {
+        [] => Some(None),
+        ["--confirm", handle] => Some(Some(handle)),
+        _ => None,
+    }
+}
+
+fn export_account(
+    named: [&str; 3],
+    authority: Option<&ForAuthority>,
+    confirm: Option<&str>,
+    file: &str,
+) -> ExitCode {
+    let holds = match authority {
+        Some(authority) => format!("of what this account can export: {}", authority.records()),
+        None => "what this account can export".to_owned(),
+    };
+    let warning = format!(
+        "The file will hold {holds}, in the clear. Compare the dates above with what you were told."
+    );
+    on_account(named, confirm, &warning, async |pool, subject, order| {
         let audience = ws_api::config::hub_audience(&Vars::from_process())
             .map_err(|err| format!("invalid configuration: {err}"))?;
-        operator::export(pool, &audience, subject, order, file.as_ref()).await?;
+        operator::export(pool, &audience, subject, order, authority, file.as_ref()).await?;
+        let first = match authority {
+            Some(_) => "Take out what the order does not name, and send it encrypted. ",
+            None => "",
+        };
         Ok(format!(
-            "exported to {file}, which only you can read. Delete it once it is handed over"
+            "exported to {file}, which only you can read. {first}Delete it once it is handed over"
         ))
     })
 }

@@ -760,6 +760,7 @@ export const moderationProblemCodes = [
   "order_not_found",
   "order_undecided",
   "order_silent",
+  "nobody_to_tell",
   "case_changed",
   "known_image",
   "conversation_not_found",

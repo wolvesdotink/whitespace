@@ -91,6 +91,22 @@ test.each([
     A,
     `Member ${A} noted that order ${R} no longer holds. The page "Orders of authorities" says why. What was removed for it alone is shown again.`,
   ],
+  [
+    "information_enter",
+    A,
+    `Member ${A} entered order ${R} of an authority for information about a person.`,
+  ],
+  [
+    "information_answer",
+    A,
+    `Member ${A} closed order ${R} for information: the authority has the answer, or no authority ordered it. The page "Orders for information" says which.`,
+  ],
+  [
+    "information_silence",
+    A,
+    `Member ${A} changed until when an authority forbids telling the person of order ${R} for information. The page "Orders for information" has the reference of its letter.`,
+  ],
+  ["information_tell", A, `Member ${A} told the people whose data was given out for order ${R}.`],
   ["payment_refund", A, `Member ${A} asked for a refund of payment ${R}.`],
   [
     "refund_settle",

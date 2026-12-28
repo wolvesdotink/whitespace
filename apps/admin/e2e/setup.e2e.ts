@@ -1421,6 +1421,76 @@ test("a moderator enters an order of an authority and removes a post by it, and 
   expect(violations).toEqual([]);
 });
 
+test("an owner enters an order for information, reads the command for the server, and closes it", async ({
+  page,
+  admin,
+  shoot,
+}) => {
+  const { violations, unsigned } = await watch(page, admin);
+  const staffId = await signInMember(page, admin, ["owner"]);
+  await link(page, en["information.title"]).click();
+  await expect(heading(page, en["information.title"])).toBeVisible();
+  await expect(page.getByText(en["orders.none"])).toBeVisible();
+  // The browser's clock is UTC.
+  const typed = (days: number) =>
+    new Date((systemClock() + days * 86_400) * 1000).toISOString().slice(0, 16).replace("T", " ");
+  for (const [field, text] of [
+    ["authority", "Public prosecutor of Example"],
+    ["country", "de"],
+    ["reference", "StA-17"],
+    ["legalBasis", "Section 22 of the TDDDG"],
+    ["received", typed(-1)],
+    ["silentUntil", typed(30)],
+  ] as const) {
+    await page.getByTestId(`information-${field}`).fill(text);
+  }
+  const submit = page.getByRole("button", { name: en["orders.submit"] });
+  await submit.click();
+  await expect(page.getByText(en["orders.error.text"])).toBeVisible();
+  await page.getByTestId("information-redress").fill("A complaint to the court of Example");
+  await checkStep(page, "form of an order for information", shoot);
+  await submit.click();
+  await page.getByRole("button", { name: en["orders.confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["information.done"]);
+  const order = page.getByTestId("information-order");
+  await expect(order).toContainText(
+    new RegExp(`--order [0-9a-f]{32} --records NAMES --by ${staffId} `),
+  );
+  await expect(order).toContainText("Tell nobody of this order before ");
+  const written = page.getByTestId("information-answer");
+  await expect(written).toHaveCount(0);
+  await page.getByRole("button", { name: en["orders.answer_show"] }).click();
+  await expect(written).toBeFocused();
+  await expect(written).toContainText("We hold nothing that your order names.");
+  await checkStep(page, "order for information", shoot);
+  // The command runs on the server meanwhile, so the page takes no false answer for sent.
+  const list = /\/moderation\/information-orders$/;
+  await page.route(list, async (route) => {
+    const response = await route.fetch();
+    const { orders, ...more } = await response.json();
+    const given = [{ account: "0a".repeat(16), sections: ["identity"], given_at: systemClock() }];
+    const body = JSON.stringify({ ...more, orders: [{ ...orders[0], given }] });
+    await route.fulfill({ response, body });
+  });
+  const sent = page.getByRole("button", { name: en["orders.answer_sent"] });
+  await sent.click();
+  await expect(page.getByText(en["information.changed"])).toBeVisible();
+  await expect(written).toContainText("We send you what your order names");
+  await page.unroute(list);
+  await sent.click();
+  await expect(written).toContainText("We hold nothing that your order names.");
+  await sent.click();
+  await page.getByRole("button", { name: en["orders.answer_confirm"] }).click();
+  await expectAnnounced(page, "announcement", en["orders.answer_done"]);
+  // Nothing went out, so there is nobody to tell, and no day until which to keep it.
+  await expect(order).toContainText(`says staff id ${staffId}.`);
+  await expect(page.getByRole("button", { name: en["orders.silence_change"] })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: en["information.tell"] })).toHaveCount(0);
+
+  expect(unsigned()).toEqual([]);
+  expect(violations).toEqual([]);
+});
+
 test("a moderator removes the bio of a reported profile, which says other words meanwhile, and gives it back", async ({
   page,
   admin,

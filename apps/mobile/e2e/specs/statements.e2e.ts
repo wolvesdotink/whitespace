@@ -151,6 +151,7 @@ test("the author reads why a moderator removed their post, with the redress and 
     { method: "GET", path: "/moderation/statements", signed: true },
     { method: "GET", path: "/moderation/held", signed: true },
     { method: "GET", path: `/posts/withheld/${postId}`, signed: true },
+    { method: "GET", path: "/moderation/disclosures", signed: true },
   ]);
   await expectNoHorizontalOverflow(page, "statements");
   await shoot(page, "statements");
@@ -214,6 +215,7 @@ test("the author reads why a moderator removed their post, with the redress and 
     { method: "GET", path: "/moderation/statements", signed: true },
     { method: "GET", path: "/moderation/held", signed: true },
     { method: "GET", path: `/posts/withheld/${postId}`, signed: true },
+    { method: "GET", path: "/moderation/disclosures", signed: true },
     { method: "POST", path: "/moderation/complaints", signed: true },
   ]);
 
@@ -257,6 +259,7 @@ test("the author reads why a moderator removed their post, with the redress and 
   expect(afterReversal).toEqual([
     { method: "GET", path: "/moderation/statements", signed: true },
     { method: "GET", path: "/moderation/held", signed: true },
+    { method: "GET", path: "/moderation/disclosures", signed: true },
   ]);
   await expectAccessible(page, "reversed statement");
 
@@ -456,6 +459,7 @@ test("the writer of a removed comment reads the statement with the comment and c
     { method: "GET", path: "/moderation/statements", signed: true },
     { method: "GET", path: "/moderation/held", signed: true },
     { method: "GET", path: `/comments/withheld/${commentId}`, signed: true },
+    { method: "GET", path: "/moderation/disclosures", signed: true },
     { method: "POST", path: "/moderation/complaints", signed: true },
   ]);
   const read = await owner.readCase(caseId);

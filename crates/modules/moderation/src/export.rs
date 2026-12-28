@@ -22,7 +22,9 @@ use crate::store::{self, Named, PageOf, PageSources};
 /// hub keeps a copy of what it removed as terrorist content, by case id, then
 /// the removals whose decisions name it as an owner, by case id, then
 /// the statements of reasons the account reads, newest first, in each page
-/// those about the review of a comment last. The format is in the crate README.
+/// those about the review of a comment last, then what authorities got about the
+/// account, as far as an owner of the hub told it. The format is in the crate
+/// README.
 #[derive(Clone)]
 pub(crate) struct ReportsExport {
     pub(crate) organisations: Arc<dyn PublishedPages>,
@@ -288,7 +290,19 @@ impl AccountExport for ReportsExport {
         };
         Box::pin(async move {
             write(conn, account, sink).await?;
-            write_statements(conn, standing, sources, &*self.comments, account, sink).await
+            write_statements(conn, standing, sources, &*self.comments, account, sink).await?;
+            let mut written = 0;
+            loop {
+                let given = store::disclosures(conn, account, written).await;
+                let given = given.map_err(export_error)?;
+                if given.is_empty() {
+                    return Ok(());
+                }
+                for disclosure in given {
+                    sink.record("disclosure", &disclosure).await?;
+                    written = written.saturating_add(1);
+                }
+            }
         })
     }
 }

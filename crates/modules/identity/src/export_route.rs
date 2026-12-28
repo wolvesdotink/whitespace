@@ -15,8 +15,8 @@ use tokio::time::Instant;
 use tracing::{debug, warn};
 use utoipa::ToSchema;
 use ws_core::{
-    ActingRole, AppState, BundleHeader, ExportChunk, ExportError, ExportHeaderSigner, ExportSink,
-    Problem, UnspentSignedRequest, reading_account,
+    ActingRole, AppState, BundleHeader, ExportChunk, ExportError, ExportSink, Problem,
+    UnspentSignedRequest, reading_account,
 };
 use ws_crypto::EncapsulationKey;
 use ws_protocol::identity::{
@@ -30,7 +30,7 @@ use crate::env::Env;
 use crate::error::{Code, Failure, Place};
 use crate::hooks::hook;
 use crate::routes::{Shared, own_account};
-use crate::store::{self, ExportLock};
+use crate::store::{self, ExportFor, ExportLock};
 use crate::text;
 use crate::verifier::IdentityVerifier;
 
@@ -241,7 +241,8 @@ pub(crate) async fn export(
 
     // Pool acquisition, the locks and the clock reading count against the
     // deadline. A timeout drops the connection, which closes it.
-    let preparing = prepare(&state, Some(signer), &account, &shared.env, deadline);
+    let by = ExportFor::Person(Some(signer));
+    let preparing = prepare(&state, by, &account, &shared.env, deadline);
     let Prepared {
         mut conn,
         exported_at,
@@ -334,7 +335,8 @@ fn write(
 /// the account's own export, under the same slots, locks and deadline.
 /// `state` needs the export sections, the block check and the pool. A
 /// channel that closes without a chunk marked last holds an incomplete
-/// bundle.
+/// bundle. With `for_authority` it locks nothing of the account: the person
+/// would otherwise read that an export runs which they did not ask for.
 ///
 /// # Errors
 ///
@@ -343,10 +345,16 @@ pub async fn export_unsealed(
     state: AppState,
     audience: &Audience,
     account: AccountId,
+    for_authority: bool,
 ) -> Result<Receiver<ExportChunk>, Problem> {
     let env = Env::new(Arc::new(SystemClock));
     let deadline = Instant::now() + env.export.deadline;
-    let preparing = prepare(&state, None, &account, &env, deadline);
+    let by = if for_authority {
+        ExportFor::Authority
+    } else {
+        ExportFor::Person(None)
+    };
+    let preparing = prepare(&state, by, &account, &env, deadline);
     let mut prepared = in_time(deadline, preparing).await?;
     in_time(deadline, store::release_export_fence(&mut prepared.conn)).await?;
     Ok(write(state, &env, audience, account, prepared, deadline))
@@ -443,7 +451,7 @@ struct Prepared {
 /// time of the export. The export uses no other connection of the pool.
 async fn prepare(
     state: &AppState,
-    signer: Option<&dyn ExportHeaderSigner>,
+    by: ExportFor<'_>,
     account: &AccountId,
     env: &Env,
     deadline: Instant,
@@ -474,7 +482,7 @@ async fn prepare(
             "an export runs without the client connection check"
         );
     }
-    lock(&mut conn, signer, account, env, deadline).await?;
+    lock(&mut conn, by, account, env, deadline).await?;
     let exported_at = store::peek_hub_clock(&mut conn, env).await?;
     hook!(env, ExportLocked);
     Ok(Prepared { conn, exported_at })
@@ -489,13 +497,13 @@ async fn prepare(
 /// connection.
 async fn lock(
     conn: &mut PgConnection,
-    signer: Option<&dyn ExportHeaderSigner>,
+    by: ExportFor<'_>,
     account: &AccountId,
     env: &Env,
     deadline: Instant,
 ) -> Result<(), Failure> {
     for _ in 0..LOCK_ATTEMPTS {
-        match store::lock_for_export(conn, signer, account, env, deadline).await? {
+        match store::lock_for_export(conn, by, account, env, deadline).await? {
             ExportLock::Held => return Ok(()),
             ExportLock::Unusable(why) => return Err(Failure::HubKeyUnusable(why)),
             ExportLock::InProgress => {
