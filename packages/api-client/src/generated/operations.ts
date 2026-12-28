@@ -35,6 +35,30 @@ export const operationTable = {
       }
     }
   },
+  "/collaborations/objections": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/objections/{id}": {
+    "get": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/objections/{id}/decision": {
+    "post": {
+      "signed": true,
+      "success": {
+        "204": "none"
+      }
+    }
+  },
   "/collaborations/reach/{account}": {
     "get": {
       "signed": true,
@@ -148,6 +172,22 @@ export const operationTable = {
     }
   },
   "/collaborations/requests/{id}/drafts/{draft}/figures": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/objections": {
+    "post": {
+      "signed": true,
+      "success": {
+        "200": "json"
+      }
+    }
+  },
+  "/collaborations/requests/{id}/objections/answer": {
     "post": {
       "signed": true,
       "success": {

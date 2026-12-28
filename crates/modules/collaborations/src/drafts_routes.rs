@@ -10,8 +10,8 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use ws_core::{
-    AppState, LimitClass, PaidPart, PartStage, PathId, PathIds, Problem, SignedRequest, limited,
-    organisation_query, parse_hex,
+    AppState, LimitClass, PaidPart, PartStage, PathId, PathIds, Problem, SignedRequest, hex,
+    limited, organisation_query, parse_hex,
 };
 use ws_protocol::ContentId;
 use ws_protocol::limits::MAX_ENVELOPE_LEN;
@@ -23,6 +23,7 @@ use crate::answers::{self, Answer};
 use crate::drafts::{self, Draft, PartNow, Whole};
 use crate::error::{Code, Failure, unverified};
 use crate::figures;
+use crate::objections_routes::{CollaborationObjection, objection_view};
 use crate::prices;
 use crate::routes::ORGANISATION;
 use crate::submitted::Submitted;
@@ -138,6 +139,8 @@ pub enum CollaborationAnswer {
     ApprovedBySilence,
     /// It asked for changes, in the words of the note.
     Changes,
+    /// It objected, and the part takes no other draft.
+    Objected,
 }
 
 impl From<Answer> for CollaborationAnswer {
@@ -146,6 +149,7 @@ impl From<Answer> for CollaborationAnswer {
             Answer::Approved => Self::Approved,
             Answer::BySilence => Self::ApprovedBySilence,
             Answer::Changes => Self::Changes,
+            Answer::Objected => Self::Objected,
         }
     }
 }
@@ -174,6 +178,8 @@ pub enum CollaborationMoney {
     NotPaid,
     /// It waits until the part was live for seven days.
     Paid,
+    /// The side that paid objected to the part, and staff decide.
+    Objected,
     /// As `paid`, but the bank of whoever paid asks for the money. Until it has
     /// decided, the part takes no new draft and nobody publishes one.
     Disputed,
@@ -193,6 +199,7 @@ impl From<Option<PaidPart>> for CollaborationMoney {
         match paid.stage {
             PartStage::Waits | PartStage::Live if paid.is_disputed => Self::Disputed,
             PartStage::Waits | PartStage::Live => Self::Paid,
+            PartStage::Objected => Self::Objected,
             PartStage::Done => Self::Released,
             PartStage::Back => Self::Returned,
         }
@@ -204,8 +211,18 @@ impl From<Option<PaidPart>> for CollaborationMoney {
 pub struct CollaborationPart {
     /// Its drafts, the newest first.
     pub drafts: Vec<CollaborationDraft>,
+    /// The key of a part with a price, 64 lowercase hex digits, the same in each
+    /// version of the terms. An objection names the part by it. Null without a
+    /// price.
+    pub key: Option<String>,
     /// Where its money is. Null for a part without a price.
     pub money: Option<CollaborationMoney>,
+    /// Until when the reader, who paid for it, can object to the live part, in
+    /// seconds since the Unix epoch. Null otherwise. They can object to a draft
+    /// that waits for them too, once they can ask for no more changes.
+    pub object_until: Option<i64>,
+    /// What the side that paid has against it.
+    pub objection: Option<CollaborationObjection>,
 }
 
 /// Where the parts of the terms that hold stand.
@@ -312,15 +329,24 @@ pub(crate) fn draft_view(draft: Draft) -> CollaborationDraft {
 }
 
 /// The parts of `request` as the caller of `signed` reads them.
-async fn read(
+pub(crate) async fn read(
     state: &AppState,
     signed: &SignedRequest,
     request: &[u8; 16],
 ) -> Result<Json<CollaborationParts>, Failure> {
     let now = drafts::read(state, signed, request).await?;
-    let part = |part: PartNow| CollaborationPart {
-        drafts: part.drafts.into_iter().map(draft_view).collect(),
-        money: part.money.map(CollaborationMoney::from),
+    let part = |part: PartNow| {
+        let paid = part.money.and_then(|(_, paid)| paid);
+        let waits = paid.filter(|paid| paid.stage == PartStage::Objected);
+        let decide_by = waits.and_then(|paid| paid.until);
+        let objection = part.objection;
+        CollaborationPart {
+            drafts: part.drafts.into_iter().map(draft_view).collect(),
+            key: part.money.map(|(key, _)| hex(&key)),
+            money: part.money.map(|(_, paid)| paid.into()),
+            object_until: part.object_until,
+            objection: objection.map(|objection| objection_view(objection, decide_by)),
+        }
     };
     Ok(Json(CollaborationParts {
         paid_work_open: now.commission.is_some(),
@@ -428,7 +454,7 @@ async fn read_collaboration_draft(
         (status = 401, description = "The signature of the request is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "`wrong_account`: the draft names another account than the side that submits it. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`request_not_found`, `organisation_not_found`. `part_not_found`: the caller delivers no such part by the terms that hold.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `part_disputed`: the bank of whoever paid asks for the money for this part. `part_not_paid`: the part has a price, and its money is not there. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `part_objected`: staff decide about the part. `part_disputed`: the bank of whoever paid asks for the money for this part. `part_not_paid`: the part has a price, and its money is not there. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`, `post_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
         (status = 422, description = "`not_reachable`, `last_day_passed`. `missing_partnership_label`: the part has a price, and the draft lacks the paid-partnership label. `video_too_long`: the video of a story plays for more than 60 seconds. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status.", body = Problem, content_type = "application/problem+json"),
@@ -610,7 +636,7 @@ async fn ask_for_draft_changes(
         (status = 400, description = "`malformed`.", body = Problem, content_type = "application/problem+json"),
         (status = 401, description = "The signature is missing or was refused.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "`request_not_found`, `organisation_not_found`. `part_not_found`: the caller pays for no such part by the terms that hold.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "`terms_changed`: another version holds. `part_open`: the part can still come. `part_live`.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "`terms_changed`: another version holds. `part_open`: the part can still come. `part_live`. `part_objected`: staff decide about the part.", body = Problem, content_type = "application/problem+json"),
         (status = 410, description = "`account_deleted`.", body = Problem, content_type = "application/problem+json"),
         (status = 413, description = "The body is too large.", body = Problem, content_type = "application/problem+json"),
     ),

@@ -299,6 +299,12 @@ pub enum StaffAction {
     TransfersResume,
     /// They noted that what the hub told staff of a payment is dealt with.
     PaymentClose,
+    /// They read an objection to a part of a collaboration, with the terms, the
+    /// drafts and what both sides say.
+    ObjectionRead,
+    /// They decided about the money of that part. The entry commits before the hub
+    /// asks the provider.
+    ObjectionDecide,
     /// A moderator entered an order of an authority against content.
     OrderEnter,
     /// A moderator said that the authority has the answer to an order, or that
@@ -365,6 +371,8 @@ impl StaffAction {
         StaffAction::TransfersSuspend,
         StaffAction::TransfersResume,
         StaffAction::PaymentClose,
+        StaffAction::ObjectionRead,
+        StaffAction::ObjectionDecide,
         StaffAction::OrderEnter,
         StaffAction::OrderAnswer,
         StaffAction::TransparencyPublish,
@@ -417,6 +425,8 @@ impl StaffAction {
             StaffAction::TransfersSuspend => "transfers_suspend",
             StaffAction::TransfersResume => "transfers_resume",
             StaffAction::PaymentClose => "payment_close",
+            StaffAction::ObjectionRead => "objection_read",
+            StaffAction::ObjectionDecide => "objection_decide",
             StaffAction::OrderEnter => "order_enter",
             StaffAction::OrderAnswer => "order_answer",
             StaffAction::TransparencyPublish => "transparency_publish",
@@ -453,6 +463,8 @@ pub enum StaffResource {
     Account(AccountId),
     /// A payment, by its 16-byte id.
     Payment([u8; 16]),
+    /// An objection to a part of a collaboration, by its 16-byte id.
+    Objection([u8; 16]),
     /// A year, its four decimal digits two to a byte: 2026 is `20 26`, so the
     /// hex the log answers reads as the year.
     Year([u8; 2]),
@@ -477,8 +489,8 @@ impl StaffResource {
         Self::CollectionPost(id)
     }
 
-    /// The id's bytes: 16 for a staff id, a case id, an order id, an account id
-    /// a payment id or a collection id, 49 for a post in a collection, 32 for a
+    /// The id's bytes: 16 for a staff id, a case id, an order id, an account id,
+    /// a payment id, a collection id or an objection id, 49 for a post in a collection, 32 for a
     /// key id, 8 for a server, 2 for a year, 1 (a zero byte) for the ledger.
     pub fn as_bytes(&self) -> &[u8] {
         match self {
@@ -487,7 +499,8 @@ impl StaffResource {
             StaffResource::Case(id)
             | StaffResource::Order(id)
             | StaffResource::Payment(id)
-            | StaffResource::Collection(id) => id,
+            | StaffResource::Collection(id)
+            | StaffResource::Objection(id) => id,
             StaffResource::CollectionPost(ids) => ids,
             StaffResource::Server(server) => server,
             StaffResource::Ledger => &[0],
@@ -542,7 +555,9 @@ impl StaffAction {
             | StaffAction::TransferReverse
             | StaffAction::TransfersSuspend
             | StaffAction::TransfersResume
-            | StaffAction::PaymentClose => Permission::EnterCosts,
+            | StaffAction::PaymentClose
+            | StaffAction::ObjectionRead
+            | StaffAction::ObjectionDecide => Permission::EnterCosts,
             StaffAction::CollectionOpen
             | StaffAction::CollectionEdit
             | StaffAction::CollectionOrder

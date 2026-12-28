@@ -194,10 +194,11 @@ pub(crate) async fn newest_drafts(
 }
 
 /// [`ws_core::CollaborationDrafts::has_open_part`]. A part is open until it is
-/// live, its money went back or its last day is over, and beyond that day while a draft waits, or
-/// was approved in the last days. Where the two sides cannot act on the request
-/// any more, because of a block, a closed or deleted account or a decision, no
-/// part holds anybody in the project.
+/// live, its last day is over, or its money went back or is a matter of an
+/// objection, and beyond that day while a draft waits, or was approved in the
+/// last days. Where the two sides cannot act on the request any more, because of
+/// a block, a closed or deleted account or a decision, no part holds anybody in
+/// the project.
 pub(crate) async fn has_open_part(
     state: &AppState,
     conn: &mut PgConnection,
@@ -237,11 +238,11 @@ pub(crate) async fn has_open_part(
     let mut parts = keys(&terms).into_iter().zip(&terms.fields().parts);
     Ok(parts.any(|(key, part)| {
         let (live, holds) = newest.get(&key).copied().unwrap_or_default();
-        let is_back = || {
+        let has_ended = || {
             let paid = stages.get(&key.of_money());
-            paid.is_some_and(|paid| paid.stage == PartStage::Back)
+            paid.is_some_and(|paid| paid.stage != PartStage::Waits)
         };
-        let is_over = live || part.price.is_some() && is_back();
+        let is_over = live || part.price.is_some() && has_ended();
         !is_over && (holds || u64::from(part.last_day) >= today)
     }))
 }

@@ -5,9 +5,9 @@ use std::collections::HashMap;
 
 use sqlx::PgConnection;
 use ws_core::{
-    ActingRole, AgreedParts, AppState, BasisPoints, KeyDirectory, LookupFuture, PaidPart,
-    PaidWorkOpen, PartMoney, PartName, PartStage, PartToPay, PartsMoney, ProjectFounding,
-    ProjectsOpen, SignedRequest, acting_account_on, begin_write,
+    AgreedParts, AppState, BasisPoints, KeyDirectory, LookupFuture, PaidPart, PaidWorkOpen,
+    PartMoney, PartName, PartStage, PartToPay, PartsMoney, ProjectFounding, ProjectsOpen,
+    SignedRequest, begin_write,
 };
 use ws_crypto::ContentHash;
 use ws_protocol::terms::{Payment, Terms};
@@ -17,8 +17,8 @@ use crate::drafts::{DAY, PartKey, keys, part_of};
 use crate::error::{Code, Failure};
 use crate::moderation::lookup;
 use crate::parts::newest_drafts;
-use crate::store::{ACCEPTED, id, not_found};
-use crate::terms::{changed, held, sides, stored};
+use crate::store::{ACCEPTED, id};
+use crate::terms::{acting_side, changed, held, stored};
 
 /// From how many days before its last day a part can be paid. The money of a
 /// part waits at most 90 days: section 8 of the decision.
@@ -65,7 +65,7 @@ pub(crate) fn projects(state: &AppState) -> Result<&dyn ProjectFounding, Failure
     projects.ok_or(Failure::Internal("the app makes no projects"))
 }
 
-fn money(state: &AppState) -> Result<&dyn PartMoney, Failure> {
+pub(crate) fn money(state: &AppState) -> Result<&dyn PartMoney, Failure> {
     let missing = Failure::Internal("the app has no money of parts");
     let PartsMoney(money) = state.extension::<PartsMoney>().ok_or(missing)?;
     Ok(&**money)
@@ -82,6 +82,15 @@ pub(crate) async fn stages(
     if terms.fields().payment.is_none() {
         return Ok(HashMap::new());
     }
+    paid(state, conn, request).await
+}
+
+/// The same whatever the terms say, also for what stands in none.
+pub(crate) async fn paid(
+    state: &AppState,
+    conn: &mut PgConnection,
+    request: &[u8; 16],
+) -> Result<HashMap<[u8; 32], PaidPart>, Failure> {
     let paid = money(state)?.paid(conn, request).await?;
     Ok(paid.into_iter().map(|part| (part.key, part)).collect())
 }
@@ -173,10 +182,17 @@ pub(crate) async fn agreed(
     Ok(agreed)
 }
 
+/// The refusal while staff decide about the money of a part.
+pub(crate) fn objected() -> Failure {
+    Failure::refuse(
+        Code::PartObjected,
+        "The side that paid for this part objected, and staff decide.",
+    )
+}
+
 /// The side that pays takes the money of the part `part` of the version
 /// `number` back, because nothing came by its last day. A repeat changes
-/// nothing. It asks neither for a block nor for the standing of the other side:
-/// neither is a reason to keep the money.
+/// nothing.
 pub(crate) async fn take_back(
     state: &AppState,
     signed: &SignedRequest,
@@ -184,25 +200,14 @@ pub(crate) async fn take_back(
     (number, part): (u32, usize),
 ) -> Result<(), Failure> {
     let mut tx = begin_write(state.pool()).await?;
-    let sides = sides(&mut tx, request).await?.map(|(sides, ..)| sides);
-    let locked = sides.as_ref().map_or(&[][..], |sides| &sides[..]);
-    let me = acting_account_on(state, &mut tx, signed, ActingRole::Admin, locked).await?;
-    sides
-        .filter(|sides| sides.contains(&me))
-        .ok_or_else(not_found)?;
-    let removed: Option<bool> = sqlx::query_scalar(
-        "SELECT removed_by <> '{}' FROM collaborations.requests WHERE id = $1 FOR UPDATE",
-    )
-    .bind(&request[..])
-    .fetch_optional(&mut *tx)
-    .await?;
+    let ((_, side), _, removed) = acting_side(state, &mut tx, signed, request).await?;
     let held = held(&mut tx, request).await?;
     let (_, terms) = held
         .filter(|(held, _)| *held == number)
         .ok_or_else(changed)?;
-    let payer = terms.fields().payment.map(|p| terms.account(p.payer));
+    let payer = terms.fields().payment.map(|p| p.payer);
     let paid = terms.fields().parts.get(part);
-    let paid = paid.filter(|part| part.price.is_some() && payer == Some(me));
+    let paid = paid.filter(|part| part.price.is_some() && payer == Some(side));
     let key = keys(&terms).get(part).copied();
     let (key, paid) = key.zip(paid).ok_or(Failure::refuse(
         Code::PartNotFound,
@@ -213,13 +218,16 @@ pub(crate) async fn take_back(
     if let Some(PartStage::Live | PartStage::Done) = stage {
         return Err(Failure::refuse(Code::PartLive, "This part is live."));
     }
+    if stage == Some(PartStage::Objected) {
+        return Err(objected());
+    }
     let directory = state
         .key_directory()
         .ok_or(Failure::Internal("the app has no key directory"))?;
     let now = directory.peek_hub_clock(&mut tx).await?;
     let newest = newest_drafts(&mut tx, request, now).await?;
     // After a removal nobody answers or publishes a draft.
-    let holds = newest.get(&key).is_some_and(|(_, holds)| *holds) && removed == Some(false);
+    let holds = newest.get(&key).is_some_and(|(_, holds)| *holds) && !removed;
     if holds || u64::from(paid.last_day) >= now.as_secs() / DAY {
         return Err(Failure::refuse(
             Code::PartOpen,

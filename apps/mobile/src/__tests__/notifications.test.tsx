@@ -581,6 +581,8 @@ it.each<[string, string, Record<string, unknown>, RegExp, string[]]>([
   ["a draft that still waits", "draft_answer_due", { request: CASE }, /still waits/, [PARTS]],
   ["a paid part", "part_paid", { request: CASE }, /is paid/, [PARTS]],
   ["the money for a part", "part_returned", { request: CASE }, /went back/, [PARTS]],
+  ["an objection", "part_objected", { request: CASE }, /objected/, [PARTS]],
+  ["what staff decided", "objection_decided", { request: CASE }, /decided/, [PARTS]],
   ["what no organisation gets", "followed", { account: ADA }, /this version of the app/, []],
 ])(
   "an entry of an organisation for %s does not speak of the reader",

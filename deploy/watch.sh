@@ -3,7 +3,8 @@
 # service or a background step that failed, a hub that does not answer at its
 # public address, a comment that waits for its review for more than an hour, a
 # video that waits as long for its smaller versions, a picture that waits as
-# long for the list of known pictures, payments that do not add up.
+# long for the list of known pictures, payments that do not add up, an objection
+# to a paid part that nobody decides.
 # Runs as root from whitespace-watch.timer, on every server. check.sh says
 # once a day what is slow to look at.
 set -uo pipefail
@@ -40,6 +41,21 @@ UNION ALL SELECT 'payments: the ledger was not compared with the provider for mo
   WHERE coalesce(read_at, (SELECT min(opened_at) FROM payments.payments)) < extract(epoch FROM now()) - 86400;
 SQL
   ) || { echo "nobody can tell whether the payments add up" && grep '^payments: ' told; }
+  # The other side has seven days to answer. The money goes back without a
+  # decision 83 days after it was paid.
+  waits=$(cd / && runuser -u postgres -- psql -qAt -v ON_ERROR_STOP=1 whitespace <<'SQL'
+SELECT pg_is_in_recovery() OR num_nulls(to_regclass('collaborations.objections'),
+  to_regclass('payments.parts')) > 0 AS early \gset
+\if :early
+\quit
+\endif
+SELECT EXISTS (
+  SELECT FROM collaborations.objections o JOIN payments.parts p USING (request, part)
+  WHERE o.decided_at IS NULL AND p.stage = 'objected' AND NOT p.ended
+    AND o.objected_at < extract(epoch FROM now()) - 10 * 86400);
+SQL
+  ) || echo "nobody can tell whether an objection waits for a decision"
+  [ "$waits" != t ] || echo "an objection to a paid part waits for a decision for more than ten days"
   # A job that no server takes is put off for longer each time, for the tenth
   # time after about an hour (`Progress::Postponed` in the media module).
   if [ -n "${WS_TRANSCODER_URLS:-}" ]; then

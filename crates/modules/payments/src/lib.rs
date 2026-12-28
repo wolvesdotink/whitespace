@@ -244,6 +244,11 @@ impl Module for Payments {
                 "live_parts",
                 include_str!("../migrations/0022_live_parts.sql"),
             ),
+            Migration::new(
+                23,
+                "objections",
+                include_str!("../migrations/0023_objections.sql"),
+            ),
         ]
     }
 

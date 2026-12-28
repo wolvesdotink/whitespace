@@ -672,8 +672,9 @@ pub(crate) async fn answer(
     }
 }
 
-/// Whoever acts takes back a request it sent, and with it the figures. Succeeds when there is none to
-/// take back, also for one that expired or is somebody else's.
+/// Whoever acts takes back a request it sent, and with it the figures. Succeeds
+/// when there is none to take back, also for one that expired or is somebody
+/// else's.
 pub(crate) async fn withdraw(
     state: &AppState,
     signed: &SignedRequest,
@@ -1021,6 +1022,18 @@ pub(crate) async fn erase(
             .bind(&kept)
             .execute(&mut *tx)
             .await?;
+        sqlx::query(
+            "UPDATE collaborations.objections o
+             SET text = CASE WHEN o.side <> own.side THEN o.text END,
+                 statement = CASE WHEN o.side = own.side THEN o.statement END
+             FROM (SELECT id, CASE WHEN sender = $2 THEN 1 ELSE 2 END AS side
+                   FROM collaborations.requests WHERE id = ANY($1)) own
+             WHERE own.id = o.request",
+        )
+        .bind(&kept)
+        .bind(id(account))
+        .execute(&mut *tx)
+        .await?;
         sqlx::query(
             "UPDATE collaborations.terms t SET note = '' FROM collaborations.requests r
              WHERE r.id = t.request AND r.id = ANY($1)

@@ -49,6 +49,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/collaborations/objections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The objections that wait for staff. Requires `enter_costs`.
+         * @description One whose money went back, because both sides signed the part away or because
+         *     nobody decided in time, is not among them.
+         */
+        get: operations["list_collaboration_objections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/objections/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One objection with everything that belongs to it. Requires `enter_costs`.
+         * @description Every read writes an entry `objection_read` to the staff log.
+         */
+        get: operations["read_collaboration_objection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/objections/{id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide about an objection. Requires `enter_costs`.
+         * @description The money goes out or back as a whole, and both sides read the decision with
+         *     its reason. Nobody takes it back. The entry `objection_decide` in the staff log
+         *     commits with it, before the hub asks the payment provider. A repeat of the
+         *     same member changes nothing.
+         */
+        post: operations["decide_collaboration_objection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/collaborations/reach/{account}": {
         parameters: {
             query?: never;
@@ -321,6 +385,51 @@ export interface paths {
          *     Nothing changes them or takes them back. A repeat changes nothing.
          */
         post: operations["share_collaboration_figures"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/requests/{id}/objections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Object to a part.
+         * @description The side that paid for it does it within seven days after the part went live,
+         *     or to a draft that waits for it once it can ask for no more changes. The money
+         *     waits until staff decide. An objection cannot be taken back. A repeat with the
+         *     same text changes nothing.
+         */
+        post: operations["object_to_collaboration_part"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/collaborations/requests/{id}/objections/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer an objection.
+         * @description The side that delivers the part does it once, within seven days. Staff decide
+         *     after that, or without an answer once the days are over. Open to a suspended
+         *     account. A repeat with the same text changes nothing.
+         */
+        post: operations["answer_collaboration_objection"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3263,10 +3372,11 @@ export interface paths {
          *     `project_owned`, `project_announced`, `project_part_expected`, `key_shared`,
          *     `collaboration_requested`, `collaboration_accepted`, `terms_written`,
          *     `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
-         *     `draft_answer_due`, `part_paid`, `part_returned`, `support_received`, `support_given_back`,
+         *     `draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,
+         *     `objection_decided`, `support_received`, `support_given_back`,
          *     `support_taken_back`, `monthly_charge_failed`, `monthly_ended`,
          *     `monthly_terms_changed` and `monthly_commission_changed`.
-         *     Those from `comment_not_published` to `part_returned` are left out while the
+         *     Those from `comment_not_published` to `objection_decided` are left out while the
          *     comments, the mention, the follow, the invitation, the ownership, the announcement, the
          *     role or the request do not stand, a mention, a follow, an invitation and a request that
          *     waits for an answer also while a block stands between the caller and the
@@ -6693,6 +6803,16 @@ export interface components {
             request: string;
         } | {
             /** @enum {string} */
+            kind: "part_objected";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
+            kind: "objection_decided";
+            /** @description The request's id, 32 lowercase hex digits. */
+            request: string;
+        } | {
+            /** @enum {string} */
             kind: "thread_offered";
             /**
              * @description The organisation's id, 32 lowercase hex digits. Absent in the account
@@ -7493,11 +7613,30 @@ export interface components {
          * @description The answer to a draft.
          * @enum {string}
          */
-        CollaborationAnswer: "approved" | "approved_by_silence" | "changes";
+        CollaborationAnswer: "approved" | "approved_by_silence" | "changes" | "objected";
         /** @description The body of `POST /collaborations/requests/{id}/drafts/{draft}/changes`. */
         CollaborationChangesInput: {
             /** @description What to change: 1 to 500 characters. */
             note: string;
+        };
+        /** @description A decision of staff about an objection. */
+        CollaborationDecision: {
+            /**
+             * Format: int64
+             * @description When, in seconds since the Unix epoch.
+             */
+            decided_at: number;
+            /** @description What becomes of the money. */
+            outcome: components["schemas"]["CollaborationOutcome"];
+            /** @description Why. */
+            reason: string;
+        };
+        /** @description The body of `POST /collaborations/objections/{id}/decision`. */
+        CollaborationDecisionInput: {
+            /** @description What becomes of the money. */
+            outcome: components["schemas"]["CollaborationOutcome"];
+            /** @description Why, 1 to 2000 grapheme clusters. Both sides read it. */
+            reason: string;
         };
         /** @description A draft of a part. */
         CollaborationDraft: {
@@ -7640,12 +7779,146 @@ export interface components {
          * @description Where the money for a part is.
          * @enum {string}
          */
-        CollaborationMoney: "not_paid" | "paid" | "disputed" | "released" | "returned";
+        CollaborationMoney: "not_paid" | "paid" | "objected" | "disputed" | "released" | "returned";
+        /** @description What the side that paid for a part has against it. */
+        CollaborationObjection: {
+            /**
+             * Format: int64
+             * @description Until when the other side can answer.
+             */
+            answer_by: number;
+            /**
+             * Format: int64
+             * @description Until when staff decide. After that the money goes back to the side that
+             *     paid. Null once they have, or the money went back without them.
+             */
+            decide_by?: number | null;
+            decision?: components["schemas"]["CollaborationDecision"] | null;
+            /**
+             * Format: int64
+             * @description When it objected, in seconds since the Unix epoch.
+             */
+            objected_at: number;
+            /**
+             * Format: int64
+             * @description When it said so.
+             */
+            stated_at?: number | null;
+            /**
+             * @description What the other side says to it, by the same rules as `text`. Null until it
+             *     has written.
+             */
+            statement?: string | null;
+            /**
+             * @description What it says. Null once its account is deleted, and for the other side
+             *     after a moderator removed the request.
+             */
+            text?: string | null;
+        };
+        /** @description Everything that staff read to decide about an objection. */
+        CollaborationObjectionCase: {
+            /**
+             * @description Whether staff can decide now: the other side has answered, or its days are
+             *     over, and the money still waits.
+             */
+            can_decide: boolean;
+            /** @description The drafts of the part, the newest first. */
+            drafts: components["schemas"]["CollaborationObjectionDraft"][];
+            /**
+             * @description The account that sent the request, 32 lowercase hex digits. Null once it
+             *     is deleted.
+             */
+            first?: string | null;
+            /** @description Which of their parts it is, from 0. Null if it stands in none. */
+            index?: number | null;
+            /** @description What both sides say. */
+            objection: components["schemas"]["CollaborationObjection"];
+            /** @description The key of the part, 64 lowercase hex digits. */
+            part: string;
+            /** @description The side that paid and objects. */
+            payer: components["schemas"]["CollaborationSide"];
+            /** @description The request, 32 lowercase hex digits. */
+            request: string;
+            /** @description The account that was asked, by the same rule. */
+            second?: string | null;
+            terms?: components["schemas"]["CollaborationVersion"] | null;
+        };
+        /** @description A draft of a part as staff read it. */
+        CollaborationObjectionDraft: {
+            /** @description What both sides read of it. */
+            draft: components["schemas"]["CollaborationDraft"];
+            /**
+             * @description The post envelope, in base64url without padding, while the hub keeps it.
+             *     One that is live is at `GET /posts/{post_id}`.
+             */
+            post?: string | null;
+            /** @description The story envelope, in base64url without padding, while the hub keeps it. */
+            story?: string | null;
+        };
+        /**
+         * @description The body of `POST /collaborations/requests/{id}/objections`, and of the answer
+         *     to one.
+         */
+        CollaborationObjectionInput: {
+            /**
+             * @description The key of the part, 64 lowercase hex digits, as
+             *     `GET /collaborations/requests/{id}/parts` has it.
+             */
+            part: string;
+            /** @description What the side says, 1 to 2000 grapheme clusters. It cannot be changed. */
+            text: string;
+        };
+        /** @description The objections that wait for staff. */
+        CollaborationObjectionList: {
+            /** @description At most 100, the oldest first. */
+            objections: components["schemas"]["CollaborationObjectionSummary"][];
+        };
+        /** @description An objection in the list of staff. */
+        CollaborationObjectionSummary: {
+            /**
+             * Format: int64
+             * @description Until when the other side can answer.
+             */
+            answer_by: number;
+            /** @description Whether it has. */
+            answered: boolean;
+            /**
+             * Format: int64
+             * @description Until when staff decide.
+             */
+            decide_by: number;
+            /** @description Its id, 32 lowercase hex digits. */
+            id: string;
+            /**
+             * Format: int64
+             * @description When the side that paid objected, in seconds since the Unix epoch.
+             */
+            objected_at: number;
+        };
+        /**
+         * @description What staff decided about the money of a part.
+         * @enum {string}
+         */
+        CollaborationOutcome: "released" | "returned";
         /** @description Where a part stands. */
         CollaborationPart: {
             /** @description Its drafts, the newest first. */
             drafts: components["schemas"]["CollaborationDraft"][];
+            /**
+             * @description The key of a part with a price, 64 lowercase hex digits, the same in each
+             *     version of the terms. An objection names the part by it. Null without a
+             *     price.
+             */
+            key?: string | null;
             money?: components["schemas"]["CollaborationMoney"] | null;
+            /**
+             * Format: int64
+             * @description Until when the reader, who paid for it, can object to the live part, in
+             *     seconds since the Unix epoch. Null otherwise. They can object to a draft
+             *     that waits for them too, once they can ask for no more changes.
+             */
+            object_until?: number | null;
+            objection?: components["schemas"]["CollaborationObjection"] | null;
         };
         /** @description One part of the terms. */
         CollaborationPartInput: {
@@ -12695,8 +12968,8 @@ export interface components {
          */
         RequestWords: {
             /**
-             * @description What this side said to drafts of the other one, the oldest first. Absent
-             *     without a word.
+             * @description What this side said to drafts of the other one and in an objection to a
+             *     part, the oldest first. Absent without a word.
              */
             answers?: string[];
             /** @description The brief. Empty like the title. */
@@ -13029,7 +13302,7 @@ export interface components {
          *     log. A module that logs a new kind of action adds it here.
          * @enum {string}
          */
-        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "legal_notice_remove" | "picture_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "order_enter" | "order_answer" | "transparency_publish" | "match_tell" | "match_view" | "collection_open" | "collection_edit" | "collection_order" | "collection_close" | "collection_add" | "collection_take";
+        StaffAction: "enrol_first_owner" | "enrol_member" | "add_key" | "set_roles" | "revoke_key" | "revoke_member" | "case_read" | "case_decide" | "media_delist" | "account_suspend" | "suspension_end" | "reports_set_aside" | "account_close" | "account_close_grave" | "handle_remove" | "display_name_remove" | "bio_remove" | "goal_remove" | "links_remove" | "title_remove" | "legal_notice_remove" | "picture_remove" | "complaint_decide" | "server_reboot" | "costs_enter" | "account_export" | "account_delete" | "kept_export" | "kept_extend" | "payment_refund" | "refund_settle" | "transfer_send" | "transfer_reverse" | "transfers_suspend" | "transfers_resume" | "payment_close" | "objection_read" | "objection_decide" | "order_enter" | "order_answer" | "transparency_publish" | "match_tell" | "match_view" | "collection_open" | "collection_edit" | "collection_order" | "collection_close" | "collection_add" | "collection_take";
         /**
          * @description What started a case.
          * @enum {string}
@@ -14328,6 +14601,155 @@ export interface operations {
             };
         };
     };
+    list_collaboration_objections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The objections. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationObjectionList"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `enter_costs`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    read_collaboration_objection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The objection, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The objection. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationObjectionCase"];
+                };
+            };
+            /** @description `malformed`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. `not_staff` also when the signer lost `enter_costs` or was revoked before the read's log entry. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `enter_costs`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `objection_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    decide_collaboration_objection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The objection, 32 lowercase hex digits. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description It is decided. */
+            204: {
+                content?: never;
+            };
+            /** @description `malformed`, `invalid_note`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not_staff`, `not_yet_valid`, `expired`, `replayed`: see docs/protocol/staff.md. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `missing_permission`: the signer does not hold `enter_costs`. */
+            403: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `objection_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `objection_waits`: the other side can still answer. `objection_closed`: it is decided, or the money went back. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `staff`. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     read_reach: {
         parameters: {
             query?: {
@@ -15003,7 +15425,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `part_disputed`: the bank of whoever paid asks for the money for this part. `part_not_paid`: the part has a price, and its money is not there. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status. */
+            /** @description `terms_changed`: another version holds. `draft_waits`: the part has a draft that waits for its answer. `draft_used`: it is public, or the draft of another part. `part_live`. `part_objected`: staff decide about the part. `part_disputed`: the bank of whoever paid asks for the money for this part. `part_not_paid`: the part has a price, and its money is not there. `request_removed`. And what `PUT /posts/{post_id}` or `PUT /stories/{story_id}` answers with this status. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
@@ -15331,6 +15753,144 @@ export interface operations {
             };
         };
     };
+    object_to_collaboration_part: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationObjectionInput"];
+            };
+        };
+        responses: {
+            /** @description Staff decide about the money. The parts as they stand now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationParts"];
+                };
+            };
+            /** @description `malformed`, `invalid_note`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `cannot_object`: the caller did not pay for the part, can still ask for changes, or its seven days are over. `objection_closed`: it objected already with another text. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    answer_collaboration_objection: {
+        parameters: {
+            query?: {
+                /** @description Act for this organisation, 32 lowercase hex digits. The caller is one of its owners or admins. */
+                organisation?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The request, 32 lowercase hex digits. It was accepted. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationObjectionInput"];
+            };
+        };
+        responses: {
+            /** @description Staff read the answer. The parts as they stand now. */
+            200: {
+                content: {
+                    "application/json": components["schemas"]["CollaborationParts"];
+                };
+            };
+            /** @description `malformed`, `invalid_note`. */
+            400: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The signature is missing or was refused. */
+            401: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `request_not_found`, `organisation_not_found`. `objection_not_found`: the other side did not object to such a part. */
+            404: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `objection_closed`: it is answered or decided, or its days are over. */
+            409: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `account_deleted`. */
+            410: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large. */
+            413: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `rate_limited`: the client sent too many requests of the rate limit class `invitation_write`, or, for a signed request whose signature verified, its account did. The response includes `Retry-After` in seconds. */
+            429: {
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     read_collaboration_parts: {
         parameters: {
             query?: {
@@ -15433,7 +15993,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `terms_changed`: another version holds. `part_open`: the part can still come. `part_live`. */
+            /** @description `terms_changed`: another version holds. `part_open`: the part can still come. `part_live`. `part_objected`: staff decide about the part. */
             409: {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];

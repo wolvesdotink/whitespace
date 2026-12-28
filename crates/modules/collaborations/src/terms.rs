@@ -107,6 +107,31 @@ pub(crate) async fn sides(
     }))
 }
 
+/// The side that `signed` acts for about the money of a part, then the other one,
+/// and whether a decision withholds the request, which this locks after both
+/// accounts. Neither a block nor the standing of the other side keeps it from
+/// that: neither is a reason to keep the money.
+pub(crate) async fn acting_side(
+    state: &AppState,
+    tx: &mut Transaction<'static, Postgres>,
+    signed: &SignedRequest,
+    request: &[u8; 16],
+) -> Result<((AccountId, Side), AccountId, bool), Failure> {
+    let sides = sides(tx, request).await?.map(|(sides, ..)| sides);
+    let locked = sides.as_ref().map_or(&[][..], |sides| &sides[..]);
+    let me = acting_account_on(state, tx, signed, ActingRole::Admin, locked).await?;
+    let sides = sides.ok_or_else(not_found)?;
+    let side = side_of(&sides, &me).ok_or_else(not_found)?;
+    let removed: bool = sqlx::query_scalar(
+        "SELECT removed_by <> '{}' FROM collaborations.requests WHERE id = $1 FOR UPDATE",
+    )
+    .bind(&request[..])
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(not_found)?;
+    Ok(((me, side), other_side(&sides, side), removed))
+}
+
 impl<'a> Party<'a> {
     /// [`on`](Self::on) a transaction that this begins.
     async fn begin(

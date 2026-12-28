@@ -16,6 +16,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::comments::{comment, comment_id, review, send};
 use common::devices::{self, Device, Setup, hex, manual_registry};
 use common::reports::{Site, id, removal, removed, reversed, text};
+use common::staff::staff_call;
 use common::storage::{PROVIDER, TempDir, grant_body, manifest, photo_post, set_picture, upload};
 use common::{LEGAL_TEXTS, Reply, get, hub, lock_waiters, relay, run_outbox, stories};
 use serde_json::{Value, json};
@@ -2592,6 +2593,8 @@ const NO_READ_OF_ANOTHERS_POST: &[&str] = &[
     // A draft that nobody published, for the two sides of its request.
     "GET /collaborations/requests/{id}/drafts/{draft}",
     "POST /collaborations/requests/{id}/drafts",
+    // The drafts of a part, for staff who decide about an objection to it.
+    "GET /collaborations/objections/{id}",
     // What the caller wrote, liked or reported, or a decision about it.
     "DELETE /social/post-likes/{post_id}",
     "GET /comments/mine",
@@ -3574,8 +3577,11 @@ async fn refused_to(
     let mut asked = 0;
     for (route, operations) in doc["paths"].as_object().unwrap() {
         // A signature is in the body, so the test of the terms asks that one. A
-        // thread is read by each of its people for themselves.
-        let own = route.ends_with("/signatures") || route.ends_with("/thread");
+        // thread is read by each of its people for themselves, and staff act for
+        // nobody.
+        let own = route.ends_with("/signatures")
+            || route.ends_with("/thread")
+            || route.starts_with("/collaborations/objections");
         if !route.starts_with(module) || own {
             continue;
         }
@@ -3585,6 +3591,12 @@ async fn refused_to(
             // An unsigned read acts for nobody.
             if operation["security"] != json!([{ws_core::SIGNATURE_SECURITY_SCHEME: []}]) {
                 continue;
+            }
+            let mut words = words.clone();
+            // The other routes name a part by its place.
+            if route.contains("/objections") {
+                words["part"] = json!("07".repeat(32));
+                words["text"] = json!("Later.");
             }
             let body = operation.get("requestBody").map(|_| words.to_string());
             let body = body.as_deref().unwrap_or_default();
@@ -3751,7 +3763,7 @@ async fn an_organisation_and_a_person_ask_each_other_to_work_together(pool: PgPo
     ];
     let below = ("/collaborations", &filled[..]);
     let asked = refused_to(&site, &org, [&editor, person], below, &words(person)).await;
-    assert_eq!(asked, 25);
+    assert_eq!(asked, 27);
 
     // Whoever chose nothing takes requests from an organisation while its page
     // is public, and none from its admin.
@@ -4451,6 +4463,8 @@ const NO_READ_OF_ANOTHERS_STORY: &[&str] = &[
     // A draft that nobody published, for the two sides of its request.
     "GET /collaborations/requests/{id}/drafts/{draft}",
     "POST /collaborations/requests/{id}/drafts",
+    // The drafts of a part, for staff who decide about an objection to it.
+    "GET /collaborations/objections/{id}",
     // What the caller reported, or a decision about it.
     "GET /moderation/reports",
     "GET /moderation/held",
@@ -6977,6 +6991,130 @@ async fn a_paid_part_goes_live_or_its_money_goes_back(pool: PgPool) {
     assert_eq!(ended.status, StatusCode::NO_CONTENT, "{:?}", ended.body);
     site.run_outbox().await;
     assert!(!site.export(person).await.contains(r#""paid_by""#));
+}
+
+/// The organisation objects to two live parts. The reporter answers the first
+/// objection, and not the second. Staff who are there for money decide.
+#[sqlx::test(migrations = false)]
+async fn staff_decide_where_the_money_of_a_part_goes_after_an_objection(pool: PgPool) {
+    let mut till = Till::start(pool.clone()).await;
+    let work = Work::start(&mut till).await;
+    let (site, org) = (&till.site, &till.org);
+    let (setup, person, owner) = (&site.setup, &site.reporter, &site.owner);
+    let mut team = Vec::new();
+    for role in ["finance", "moderator"] {
+        let key = SigningKey::generate(SignatureAlgorithm::MlDsa65).unwrap();
+        let member = json!({"key": b64(key.verifying_key().as_bytes()), "roles": [role]});
+        let enrolled = site.staff("POST", "/staff/members", Some(member)).await;
+        team.push((key, text(&enrolled["staff"])));
+    }
+    let [finance, moderator] = team.as_slice() else {
+        panic!("two roles")
+    };
+    let staff = async |by: &(SigningKey, String), method, path: &str, body| {
+        let path = format!("/collaborations/objections{path}");
+        staff_call(setup, (&by.0, by.1.as_str()), method, &path, body).await
+    };
+    let of_org = |path: &str| as_org(&format!("{}/{path}", work.path), org);
+    let mut charges = Vec::new();
+    for index in 0..2 {
+        charges.push(work.pay(&till, 1, index).await);
+        let words = TextBlock::new(&format!("At {index}.")).unwrap();
+        let post = Post::new(person.account, setup.now(), None, vec![Block::Text(words)]);
+        let post = post.unwrap().with_paid_partnership(true).sign(&person.key);
+        let post = post.unwrap();
+        let post_id = work.approve(&till, (1, index), post.as_bytes()).await;
+        let body = json!({"post": b64(post.as_bytes())}).to_string();
+        let live = put(setup, person, &(format!("/posts/{post_id}"), body)).await;
+        assert_eq!(live.status, StatusCode::CREATED, "{:?}", live.body);
+        let part = site.own(owner, &of_org("parts")).await["parts"][usize::from(index)].clone();
+        assert!(part["object_until"].is_i64(), "{part}");
+        let body = json!({"part": part["key"], "text": "It names no studio."});
+        worked(&tell(setup, owner, "POST", &of_org("objections"), &body).await);
+        if index == 0 {
+            let open = staff(finance, "GET", "", None).await.1["objections"].clone();
+            let early = json!({"outcome": "returned", "reason": "Nobody answered."});
+            let path = format!("/{}/decision", text(&open[0]["id"]));
+            let (status, waits) = staff(finance, "POST", &path, Some(early)).await;
+            assert_eq!(
+                (status.as_u16(), &waits["code"]),
+                (409, &json!("objection_waits"))
+            );
+            let body = json!({"part": part["key"], "text": "The last line names it."});
+            let answer = format!("{}/objections/answer", work.path);
+            suspend(setup, person).await;
+            worked(&tell(setup, person, "POST", &answer, &body).await);
+            run(&pool, "DELETE FROM identity.suspensions").await;
+        }
+    }
+    site.run_outbox().await;
+    let about = |kind: &str| json!({"kind": kind, "request": work.request}).to_string();
+    let heard = told(site, person, NOTIFICATIONS).await;
+    assert!(heard.contains(&about("part_objected")), "{heard:?}");
+    // Nobody waits for ever.
+    let later = "UPDATE collaborations.objections SET objected_at = objected_at - 8 * 86400";
+    run(&pool, later).await;
+    till.work(8 * ONE_DAY).await;
+    assert_eq!(work.money(&till).await, ["objected", "objected"]);
+    assert_eq!(till.given_back().await, []);
+
+    let (status, refusal) = staff(moderator, "GET", "", None).await;
+    assert_eq!(
+        (status.as_u16(), &refusal["code"]),
+        (403, &json!("missing_permission"))
+    );
+    let open = staff(finance, "GET", "", None).await.1["objections"].clone();
+    let open = open.as_array().unwrap();
+    assert_eq!(open.len(), 2);
+    for one in open {
+        let path = format!("/{}", text(&one["id"]));
+        let (_, case) = staff(finance, "GET", &path, None).await;
+        assert_eq!(
+            [&case["first"], &case["second"]],
+            [&json!(id(person)), &json!(id(org))]
+        );
+        assert_eq!(
+            [&case["payer"], &case["can_decide"]],
+            [&json!("second"), &json!(true)]
+        );
+        let is_answered = one["answered"] == true;
+        let said = &case["objection"]["statement"];
+        assert_eq!(*said == "The last line names it.", is_answered);
+        assert_eq!(case["index"], u8::from(!is_answered));
+        assert!(case["drafts"][0]["draft"]["live_at"].is_i64(), "{case}");
+        let outcome = if is_answered { "released" } else { "returned" };
+        let body = |reason: &str| Some(json!({"outcome": outcome, "reason": reason}));
+        let decision = format!("{path}/decision");
+        for _ in 0..2 {
+            let (status, _) = staff(finance, "POST", &decision, body("As agreed.")).await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+        }
+        let (status, other) = staff(finance, "POST", &decision, body("Moss.")).await;
+        assert_eq!(
+            (status.as_u16(), &other["code"]),
+            (409, &json!("objection_closed"))
+        );
+    }
+    let left = staff(finance, "GET", "", None).await.1;
+    assert_eq!(left, json!({"objections": []}));
+    till.work(9 * ONE_DAY).await;
+    assert_eq!(work.money(&till).await, ["released", "returned"]);
+    assert_eq!(till.given_back().await, charges[1..]);
+    let decided = site.own(person, &format!("{}/parts", work.path)).await;
+    let decided = decided["parts"][1]["objection"]["decision"].clone();
+    let read = [&decided["outcome"], &decided["reason"]];
+    assert_eq!(read, [&json!("returned"), &json!("As agreed.")]);
+    let log = "SELECT action FROM staff.log WHERE action LIKE 'objection_%' ORDER BY seq";
+    let log: Vec<String> = sqlx::query_scalar(log).fetch_all(&pool).await.unwrap();
+    assert_eq!(log, ["objection_read", "objection_decide"].repeat(2));
+    site.run_outbox().await;
+    for (by, list) in [
+        (person, NOTIFICATIONS.to_owned()),
+        (owner, as_org(NOTIFICATIONS, org)),
+    ] {
+        let heard = told(site, by, &list).await;
+        assert!(heard.contains(&about("objection_decided")), "{heard:?}");
+    }
 }
 
 /// Two parts go live and the project's owner archives it, all at once, while

@@ -396,6 +396,20 @@ pub enum About {
         /// The request's id, 32 lowercase hex digits.
         request: String,
     },
+    /// The side that paid for a part that the caller delivers objected to it. The
+    /// caller has seven days to answer. One notification for the request. What it
+    /// says stands in `GET /collaborations/requests/{id}/parts`.
+    PartObjected {
+        /// The request's id, 32 lowercase hex digits.
+        request: String,
+    },
+    /// Staff decided about an objection to a part. One notification
+    /// for the request. The decision with its reason stands in
+    /// `GET /collaborations/requests/{id}/parts`.
+    ObjectionDecided {
+        /// The request's id, 32 lowercase hex digits.
+        request: String,
+    },
     /// An organisation added the caller to the message thread of a request, and
     /// the caller hides being its member. So they belong to the thread only once
     /// they say so at
@@ -622,6 +636,12 @@ pub(crate) fn view(stored: Stored, known: &Known) -> Notification {
         Subject::PartReturned(request) => About::PartReturned {
             request: hex(&request),
         },
+        Subject::PartObjected(request) => About::PartObjected {
+            request: hex(&request),
+        },
+        Subject::ObjectionDecided(request) => About::ObjectionDecided {
+            request: hex(&request),
+        },
         Subject::ThreadOffered(request) => About::ThreadOffered {
             request: hex(&request),
             organisation: (known.offered.iter())
@@ -687,10 +707,11 @@ fn position(signed: &SignedRequest, name: &'static [u8]) -> Result<Option<i64>, 
 /// `project_owned`, `project_announced`, `project_part_expected`, `key_shared`,
 /// `collaboration_requested`, `collaboration_accepted`, `terms_written`,
 /// `terms_signed`, `draft_submitted`, `draft_approved`, `draft_changes_asked`,
-/// `draft_answer_due`, `part_paid`, `part_returned`, `support_received`, `support_given_back`,
+/// `draft_answer_due`, `part_paid`, `part_returned`, `part_objected`,
+/// `objection_decided`, `support_received`, `support_given_back`,
 /// `support_taken_back`, `monthly_charge_failed`, `monthly_ended`,
 /// `monthly_terms_changed` and `monthly_commission_changed`.
-/// Those from `comment_not_published` to `part_returned` are left out while the
+/// Those from `comment_not_published` to `objection_decided` are left out while the
 /// comments, the mention, the follow, the invitation, the ownership, the announcement, the
 /// role or the request do not stand, a mention, a follow, an invitation and a request that
 /// waits for an answer also while a block stands between the caller and the

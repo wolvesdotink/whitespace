@@ -367,8 +367,9 @@ impl Event for PayoutFailed {
 /// it in the transaction that stores the change, and none for a repeat, for a
 /// request that was declined or for one that was taken back. It does not name
 /// the other side. The exceptions are [`CollaborationChange::ThreadOffered`],
-/// which comes from the own side of `account`, and the two of the money of a
-/// part, which the payments module publishes once its ledger has it.
+/// which comes from the own side of `account`,
+/// [`CollaborationChange::ObjectionDecided`], which staff did, and the two of the
+/// money of a part, which the payments module publishes once its ledger has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CollaborationChanged {
     /// The request's id, as 32 lowercase hex digits.
@@ -409,6 +410,11 @@ pub enum CollaborationChange {
     /// it, unless it came for a part that nobody was to pay any more: then only
     /// the side that pays.
     PartReturned,
+    /// The side that paid for a part that `account` delivers objected to it, and
+    /// `account` has seven days to answer.
+    PartObjected,
+    /// Staff decided about an objection. Both sides hear of it.
+    ObjectionDecided,
 }
 
 impl Event for CollaborationChanged {
@@ -513,8 +519,8 @@ pub struct RequestWords {
     /// hub keeps after the story ended. Absent without one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drafts: Vec<String>,
-    /// What this side said to drafts of the other one, the oldest first. Absent
-    /// without a word.
+    /// What this side said to drafts of the other one and in an objection to a
+    /// part, the oldest first. Absent without a word.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<String>,
 }
