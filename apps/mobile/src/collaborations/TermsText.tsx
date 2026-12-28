@@ -125,12 +125,11 @@ export function paid(
     : intl.formatMessage({ id: "collaborations.terms.payment" }, { rate, who: name });
 }
 
-export const samePart = (a: TermsPart, b: TermsPart) =>
-  a.kind === b.kind &&
-  a.by === b.by &&
-  a.lastDay === b.lastDay &&
-  a.shows === b.shows &&
-  a.price === b.price;
+/** Whether both have the words by which the hub knows a part from one version to the next. The price is none of them. */
+export const sameWords = (a: TermsPart, b: TermsPart) =>
+  a.kind === b.kind && a.by === b.by && a.lastDay === b.lastDay && a.shows === b.shows;
+
+export const samePart = (a: TermsPart, b: TermsPart) => sameWords(a, b) && a.price === b.price;
 
 /** The parts of `of` that `among` does not have. The same part twice needs two there. */
 export function partsBeyond(of: readonly TermsPart[], among: readonly TermsPart[]): TermsPart[] {
@@ -158,6 +157,22 @@ const PARTS = {
   monthly: "collaborations.terms.monthParts",
 } as const satisfies Record<string, MessageId>;
 
+/**
+ * What became of the parts of `before`. `was` has each part that is new, with
+ * `null`, or that has another price, with the part it was. `gone` are the others
+ * that no longer stand there.
+ */
+function changesOf(parts: readonly TermsPart[], before: readonly TermsPart[]) {
+  const gone = partsBeyond(before, parts);
+  const was = new Map<TermsPart, TermsPart | null>();
+  for (const part of partsBeyond(parts, before)) {
+    const at = gone.findIndex((other) => sameWords(part, other));
+    const [other = null] = at < 0 ? [] : gone.splice(at, 1);
+    was.set(part, other);
+  }
+  return { was, gone };
+}
+
 /** The words of one version, with what stood in `before` where it says something else. */
 export function TermsText({
   terms,
@@ -170,8 +185,7 @@ export function TermsText({
 }) {
   const intl = useIntl();
   const earlier = before && linesOf(before, intl, who);
-  const added = new Set(before === null ? [] : partsBeyond(terms.parts, before.parts));
-  const gone = before === null ? [] : partsBeyond(before.parts, terms.parts);
+  const { was, gone } = changesOf(terms.parts, before?.parts ?? terms.parts);
   return (
     <>
       <Panel testID="terms-lines">
@@ -201,7 +215,7 @@ export function TermsText({
         {terms.parts.map((part, at) => (
           // Parts have no id, and two can say the same.
           // biome-ignore lint/suspicious/noArrayIndexKey: a version never changes.
-          <PartPanel key={at} {...{ part, who }} payment={terms.payment} isNew={added.has(part)} />
+          <PartPanel key={at} {...{ part, who }} payment={terms.payment} was={was.get(part)} />
         ))}
       </Section>
       {gone.length > 0 && (
@@ -220,18 +234,27 @@ function PartPanel({
   part,
   payment,
   who,
-  isNew = false,
+  was,
 }: {
   part: TermsPart;
   payment: CollaborationTerms["payment"];
   who: Who;
-  isNew?: boolean;
+  /** The part with its earlier price, `null` for a new one. */
+  was?: TermsPart | null | undefined;
 }) {
   const intl = useIntl();
+  const amount = (price: number | null) => (price === null ? "none" : euros(intl, price));
   return (
     <Panel testID="terms-part">
-      {isNew && (
-        <Text variant="label">{intl.formatMessage({ id: "collaborations.terms.partNew" })}</Text>
+      {was !== undefined && (
+        <Text variant="label">
+          {was === null
+            ? intl.formatMessage({ id: "collaborations.terms.partNew" })
+            : intl.formatMessage(
+                { id: "collaborations.terms.partPrice" },
+                { was: amount(was.price), now: amount(part.price) },
+              )}
+        </Text>
       )}
       <PartWords {...{ part, payment, who }} />
     </Panel>

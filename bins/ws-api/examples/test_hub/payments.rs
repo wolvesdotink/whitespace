@@ -27,11 +27,11 @@ use uuid::Uuid;
 use ws_core::payment_double::InMemoryProvider;
 use ws_core::{
     AccountStatus, AppState, BalanceOwner, BalanceTransactionKind, ChargeId, CheckoutId,
-    CheckoutState, ConnectedAccountId, Currency, DisputeStatus, Money, PaymentProvider,
-    SubscriptionId, WebhookEvent,
+    CheckoutState, ConnectedAccountId, Currency, DisputeStatus, LookupFuture, Money, MonthMoney,
+    NextMonth, PaidMonths, PaymentProvider, SubscriptionId, WebhookEvent,
 };
 use ws_payments::{
-    PaymentService, SupportKind, closing_step, monthly_step, part_step, payout_step,
+    PartPayments, PaymentService, SupportKind, closing_step, monthly_step, part_step, payout_step,
     reconcile_step, refund_step, share_step, transfer_step,
 };
 use ws_protocol::UnixTime;
@@ -68,6 +68,41 @@ pub async fn movable_clock(url: &str, database: &str) -> Result<(), Error> {
     .await?;
     conn.close().await?;
     Ok(())
+}
+
+/// The months of a partnership with their times by the hub's own clock, which
+/// stays: the payments module has them by the clock that [`Provider`] moves.
+pub struct Months;
+
+impl MonthMoney for Months {
+    fn months<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, PaidMonths> {
+        Box::pin(async move {
+            let mut paid = PartPayments.months(&mut *conn, request).await?;
+            let ahead = sqlx::query_scalar("SELECT seconds FROM test_clock.ahead");
+            let ahead: i64 = ahead.fetch_one(conn).await?;
+            for month in &mut paid.months {
+                month.begins_at -= ahead;
+                month.ends_at = month.ends_at.map(|at| at - ahead);
+                month.confirm_by = month.confirm_by.map(|at| at - ahead);
+            }
+            if let Some(NextMonth::Ended(at)) = &mut paid.next {
+                *at -= ahead;
+            }
+            Ok(paid)
+        })
+    }
+
+    fn end<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        request: &'a [u8; 16],
+    ) -> LookupFuture<'a, ()> {
+        MonthMoney::end(&PartPayments, conn, request)
+    }
 }
 
 /// The provider of one hub.
@@ -130,10 +165,17 @@ impl Provider {
         events.push(event);
     }
 
-    /// Lets `seconds` pass for the hub's money and at the provider.
+    /// Lets `seconds` pass for the hub's money and at the provider. By the hub's
+    /// own clock, which stays, the likes and views of a part come nearer instead,
+    /// and what was published for a month is longer ago, as the month is by
+    /// [`Months`].
     async fn pass(&self, seconds: i64) -> Result<UnixTime, Error> {
         let ahead = "UPDATE test_clock.ahead SET seconds = seconds + $1";
         sqlx::query(ahead).bind(seconds).execute(&self.pool).await?;
+        let due = "UPDATE collaborations.drafts SET figures_due = figures_due - $1";
+        sqlx::query(due).bind(seconds).execute(&self.pool).await?;
+        let posts = "UPDATE collaborations.partnership_posts SET published_at = published_at - $1";
+        sqlx::query(posts).bind(seconds).execute(&self.pool).await?;
         let now = "SELECT floor(extract(epoch FROM now()))::bigint";
         let now: i64 = sqlx::query_scalar(now).fetch_one(&self.pool).await?;
         self.double.set_time(now);
@@ -142,6 +184,7 @@ impl Provider {
 
     /// Does what the worker does at `now`, until nothing is due.
     async fn work(&self, state: &AppState, now: UnixTime) -> Result<(), Error> {
+        ws_collaborations::take_figures(state).await?;
         let (pool, service) = (&self.pool, &self.service);
         for _ in 0..ROUNDS {
             let did = part_step(pool, now).await?
@@ -275,9 +318,9 @@ async fn deliver(State((provider, _, hub)): Test) -> Result<StatusCode, Wrong> {
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Lets time pass, has the worker do what is due, and answers what the
-/// recipients have at the provider and what the last comparison of the
-/// ledger with the provider found.
+/// Lets time pass, has the worker do what is due, and answers what time it is
+/// for money, in Unix seconds, what the recipients have at the provider and
+/// what the last comparison of the ledger with the provider found.
 async fn later(
     State((provider, state, _)): Test,
     Path(seconds): Path<u32>,
@@ -294,7 +337,11 @@ async fn later(
     }
     let faults = "SELECT alerts FROM payments.reconciled";
     let faults: Vec<String> = sqlx::query_scalar(faults).fetch_one(&provider.pool).await?;
-    let found = serde_json::json!({ "balances": balances, "faults": faults });
+    let found = serde_json::json!({
+        "now": now.as_secs(),
+        "balances": balances,
+        "faults": faults,
+    });
     Ok(Json(found))
 }
 

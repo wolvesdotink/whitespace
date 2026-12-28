@@ -13,6 +13,7 @@ import type { DraftRead, PartsStand } from "../collaborations/api";
 import { DraftScreen } from "../collaborations/DraftScreen";
 import { PartDraftScreen } from "../collaborations/PartDraftScreen";
 import { PartsScreen } from "../collaborations/PartsScreen";
+import { partKey } from "../collaborations/parts";
 import { storesFor } from "../state/accountStores";
 import { memoryApi, OWN, photo, profileOf, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
@@ -394,6 +395,11 @@ it.each(["post", "story"] as const)(
     ).toMatchObject([{ paidPartnership: true }, { paidPartnership: true }]);
   },
 );
+
+it("keeps the drafts of two parts apart that differ in their price alone", () => {
+  const parts = [50_000, 90_000].map((price) => ({ part: part("The loft at night.", { price }) }));
+  expect(partKey(REQUEST, parts, 0)).not.toBe(partKey(REQUEST, parts, 1));
+});
 
 it("opens no form for a part whose draft waits", async () => {
   const memory = hub([[part("The loft at night."), [waiting]]]);

@@ -157,11 +157,14 @@ it("says who pays, the commission and what is left of a price before anybody sig
     /Every part that has a price is paid by .*Mira.* keeps 5% of it as its commission, any VAT included.* the project becomes public/,
   );
   expect(lines).toHaveTextContent(/Before: .*No part has a price\./);
-  const [paid, free, gone] = screen.getAllByTestId("terms-part");
+  const [paid, free, ...others] = screen.getAllByTestId("terms-part");
   expect(paid).toHaveTextContent(
-    /^New or changed.*Price: €500\.00\. .* keeps €25\.00 .*Your side gets the rest: €475\.00 less the fee/,
+    /^Price: none, now €500\.00Post .*Price: €500\.00\. .* keeps €25\.00 .*Your side gets the rest: €475\.00 less the fee/,
   );
-  for (const part of [free, gone]) expect(part).not.toHaveTextContent(/Price/);
+  expect(free).toHaveTextContent(/^New or changed/);
+  expect(free).not.toHaveTextContent(/Price/);
+  // The first is the part of before with a price, so nothing is gone.
+  expect(others).toHaveLength(0);
   await press("Sign version 2");
   expect(screen.getByTestId("confirm-question")).toHaveTextContent(
     /private project.* It becomes public once the first part with a price goes live\./,
@@ -194,14 +197,20 @@ it("says of a partnership what each month costs and brings, and how it ends, bef
   expect(screen.getByTestId("confirm-question")).not.toHaveTextContent(/project/);
 });
 
-it("shows the old price of a part whose price is gone", async () => {
+it("shows a part whose price changed or is gone once, with both prices", async () => {
   const terms = {
-    parts: [{ ...PART, price: 50_000 }] as const,
+    parts: [
+      { ...PART, price: 50_000 },
+      { ...PART, price: 90_000 },
+    ] as const,
     payment: { payer: "first", commissionRate: 500 } as const,
   };
-  await open(hub([version(2), version(1, terms)]));
-  const gone = screen.getAllByTestId("terms-part")[1];
-  expect(gone).toHaveTextContent(/Price: €500\.00\. .* keeps €25\.00 /);
+  // One of two alike keeps its price, and the other has none any more.
+  await open(hub([version(2, { parts: [PART, { ...PART, price: 90_000 }] }), version(1, terms)]));
+  const [without, same, ...others] = screen.getAllByTestId("terms-part");
+  expect(without).toHaveTextContent(/^Price: €500\.00, now nonePost by you/);
+  expect(same).toHaveTextContent(/^Post by you/);
+  expect(others).toHaveLength(0);
 });
 
 it("marks what changed against the version that holds, not against the one before", async () => {
