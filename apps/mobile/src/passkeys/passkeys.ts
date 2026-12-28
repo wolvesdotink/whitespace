@@ -3,6 +3,7 @@
 
 import type { KeyFrom, NewOpeners, OwnOpener } from "@whitespace/crypto";
 import type { OpenedPasskey, PasskeyQuestion } from "@whitespace/crypto/passkey";
+import type { IntlShape } from "react-intl";
 import { isolate } from "../i18n/isolate";
 import type { Outcome } from "../session/controller";
 import { PagedList } from "../state/pagedList";
@@ -10,6 +11,10 @@ import { PagedList } from "../state/pagedList";
 export const PASSKEYS_PATH = "/passkeys";
 
 const DAY = 86_400;
+
+/** A day of a passkey is one in UTC, wherever the reader is. */
+export const dayOf = (intl: IntlShape, seconds: number) =>
+  intl.formatDate(seconds * 1000, { dateStyle: "long", timeZone: "UTC" });
 
 export type Passkey = {
   /** The id of its opener, 64 lowercase hex digits. */

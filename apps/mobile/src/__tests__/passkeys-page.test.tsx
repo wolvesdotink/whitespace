@@ -4,10 +4,11 @@
 
 import { MESSAGES } from "@whitespace/i18n";
 import { fireEvent, screen } from "expo-router/testing-library";
+import { createIntl } from "react-intl";
 import { Text } from "react-native";
 import type { Device } from "../devices/devices";
 import { PasskeysScreen } from "../passkeys/PasskeysScreen";
-import { type NewPasskey, PASSKEYS_PATH, type Passkey } from "../passkeys/passkeys";
+import { dayOf, type NewPasskey, PASSKEYS_PATH, type Passkey } from "../passkeys/passkeys";
 import type { Outcome } from "../session/controller";
 import { memoryApi, profileOf, refused } from "../testing/memoryApi";
 import { renderScreens } from "../testing/screens";
@@ -55,6 +56,11 @@ const press = async (id: keyof typeof en, at = 0) => {
   await fireEvent.press(button);
 };
 const announced = (id: keyof typeof en) => screen.findByText(en[id]);
+
+it("names the day of a passkey as everybody does, also west of Greenwich", () => {
+  const intl = createIntl({ locale: "en", timeZone: "America/Los_Angeles" });
+  expect(dayOf(intl, Date.UTC(2027, 0, 15) / 1000)).toBe("January 15, 2027");
+});
 
 it("says of each who added it and when, and what it could not know", async () => {
   await open(

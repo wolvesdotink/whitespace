@@ -17,7 +17,7 @@ import { storesFor, useSnapshot } from "../state/accountStores";
 import { DecisionsPage, type DecisionsWords } from "../statements/DecisionsPage";
 import { dateOf } from "../statements/sentences";
 import { type KnownPasskey, without } from "./known";
-import { type NewPasskey, namedOr, type Passkey, type PasskeyChange } from "./passkeys";
+import { dayOf, type NewPasskey, namedOr, type Passkey, type PasskeyChange } from "./passkeys";
 import { useOwnKey } from "./useOwnKey";
 import { useOneAtATime, useQuestion } from "./useQuestion";
 
@@ -318,16 +318,16 @@ function PasskeyPanel({
         {namedOr(name, say("passkeys.noName"))}
       </Text>
       {credentialId === null && <Text>{say("passkeys.keyFile")}</Text>}
-      <Text>{intl.formatMessage({ id: "passkeys.madeOn" }, { date: dateOf(madeAt) })}</Text>
+      <Text>{intl.formatMessage({ id: "passkeys.madeOn" }, { date: dayOf(intl, madeAt) })}</Text>
       {takenAt !== null && (
         <Text>
           {by === undefined
-            ? intl.formatMessage({ id: "passkeys.byUnknown" }, { date: dateOf(takenAt) })
+            ? intl.formatMessage({ id: "passkeys.byUnknown" }, { date: dayOf(intl, takenAt) })
             : by.own
-              ? intl.formatMessage({ id: "passkeys.byThis" }, { date: dateOf(takenAt) })
+              ? intl.formatMessage({ id: "passkeys.byThis" }, { date: dayOf(intl, takenAt) })
               : intl.formatMessage(
                   { id: "passkeys.byOther" },
-                  { date: dateOf(takenAt), signedIn: dateOf(by.signedInAt) },
+                  { date: dayOf(intl, takenAt), signedIn: dateOf(by.signedInAt) },
                 )}
         </Text>
       )}
