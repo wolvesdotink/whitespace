@@ -1978,8 +1978,10 @@ export function memoryApi(
           ok: true,
           value: { passkeys: state.passkeys ?? [], list: null, holdsRootKey: false },
         },
-      use: async ([first]) => {
-        const id = first?.credentialId ?? new Uint8Array();
+      use: async (among) => {
+        // As the system's: an empty list names none, so no sheet opens.
+        if (among?.length === 0) return refused({ kind: "passkey", why: "dismissed" });
+        const id = among?.[0]?.credentialId ?? new Uint8Array();
         const used = { ok: true, id, account: null, secret: new Uint8Array(32) } as const;
         const answer = await sheet.asking<Outcome<OpenedPasskey>>(
           async () => queued<OpenedPasskey>("usePasskey") ?? { ok: true, value: used },

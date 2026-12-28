@@ -16,7 +16,9 @@ import { useQuestion } from "./useQuestion";
  * button of the act opens, or the 24 words, where the account has no passkey,
  * this device cannot use one or the person asks for them, also while the
  * sheet is open. The sheet does not say what it is for, so the button names
- * the act. `among` tells which passkeys do, or all of them.
+ * the act. `among` tells which passkeys do, or all of them. Until the list is
+ * read the sheet offers every passkey of the app, and the act takes only one
+ * that opens this account.
  */
 export function useOwnKey(
   api: AccountApi,
@@ -35,15 +37,21 @@ export function useOwnKey(
   const { first, items: all } = useSnapshot(passkeys);
   const items = all.filter((one) => one.credentialId !== null && among(one));
   const [asked, setAsked] = useState(false);
+  /** What stood there when the person asked for the words, which answers it. */
+  const [answered, setAnswered] = useState<Problem | null>(null);
   const [typed, setTyped] = useState("");
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const { offered, question } = api.passkeys;
   const { ask, isAsked, close } = useQuestion(question);
+  const isRead = first.kind === "ready";
   useEffect(() => {
-    if (offered) void passkeys.load();
+    if (!offered) return;
+    // `load` leaves a read that failed as it is.
+    const failed = passkeys.getSnapshot().first.kind === "error";
+    void (failed ? passkeys.retry() : passkeys.load());
   }, [offered, passkeys]);
   // Until the list is read, a passkey may do, and the words are one press away.
-  const can = offered && !(first.kind === "ready" && items.length === 0);
+  const can = offered && !(isRead && items.length === 0);
   const byWords = !can || asked;
   const wrong =
     byWords && (problem?.kind === "phrase" || problem?.kind === "sign_in") ? problem : null;
@@ -54,7 +62,7 @@ export function useOwnKey(
 
   /** What was typed, or the passkey: the sheet opens at once, so call it straight from a press. */
   const take = async (): Promise<Outcome<KeyFrom>> =>
-    byWords ? { ok: true, value: typed } : ask(() => api.passkeys.use(items));
+    byWords ? { ok: true, value: typed } : ask(() => api.passkeys.use(isRead ? items : null));
   /** Forgets the words, once they did it or the person goes, and ends a question that is still open. */
   const drop = () => {
     close();
@@ -87,12 +95,15 @@ export function useOwnKey(
           whileBusy: isAsked,
           onPress: () => {
             close();
+            setAnswered(problem);
             setAsked(true);
           },
         },
       };
-  // Who asked for the words needs no answer from the passkey any more.
-  const told = wrong !== null || (asked && problem?.kind === "passkey");
+  // Who asked for the words needs no answer from the sheet any more. What the
+  // hub says of the act itself still counts.
+  const isSheet = problem?.kind === "passkey" && problem.why === "dismissed";
+  const told = wrong !== null || (asked && problem !== null && (isSheet || problem === answered));
   return {
     byWords,
     isAsked,

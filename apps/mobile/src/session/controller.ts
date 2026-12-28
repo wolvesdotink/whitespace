@@ -4661,7 +4661,7 @@ export class SessionController {
           }
         },
         use: async (among) => {
-          const ids = among.flatMap(({ credentialId }) => credentialId ?? []);
+          const ids = among?.flatMap(({ credentialId }) => credentialId ?? []);
           const used = await (env.passkeys?.open(ids) ?? NO_PASSKEYS);
           return used.ok
             ? { ok: true, value: used }

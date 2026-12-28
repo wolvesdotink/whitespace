@@ -254,6 +254,28 @@ it.each([
   expect(memory.requests.filter((sent) => sent.startsWith("block"))).toEqual([]);
 });
 
+it.each([
+  // The sheet offers what there is, and the account decides.
+  ["while the list of passkeys is still being read", new Promise<never>(() => {}), null],
+  [
+    "after the list could not be read, which it tries again",
+    refused({ kind: "unreachable" }),
+    [passkey],
+  ],
+])("a passkey blocks a device also %s", async (_, answer, among) => {
+  const memory = memoryApi({ devices: [own, device("a", AT + 1)], passkeys: [passkey] });
+  const { api } = memory;
+  memory.queue("readPasskeys", answer);
+  const read = storesFor(api).passkeys.load();
+  if (among !== null) await read;
+  const use = jest.spyOn(api.passkeys, "use");
+  await renderScreens(api, { index: () => <DevicesScreen api={api} /> });
+  await fireEvent.press(await screen.findByRole("button", { name: en["devices.block"] }));
+  await fireEvent.press(screen.getByRole("button", { name: en["devices.blockPasskey"] }));
+  expect(await screen.findByText(/^Blocked, and signed out for good from/)).toBeOnTheScreen();
+  expect(use).toHaveBeenLastCalledWith(among);
+});
+
 it("two presses at once open one sheet", async () => {
   const memory = memoryApi({ devices: [own, device("a", AT + 1)], passkeys: [passkey] });
   const { api } = memory;

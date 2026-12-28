@@ -187,6 +187,21 @@ describe("removing a passkey", () => {
     expect(did()).toEqual(["sign with the words", "send remove phone"]);
   });
 
+  it("says what the hub refused, also after the person took the words", async () => {
+    const memory = await open([phone, key]);
+    memory.queue("usePasskey", refused({ kind: "passkey", why: "failed" }));
+    await press("passkeys.remove");
+    await press("passkeys.nobodyElse");
+    await press("passkeys.removeWith");
+    expect(await screen.findByText(en["passkey.error.failed"])).toBeOnTheScreen();
+    await press("passkey.words");
+    expect(screen.queryByText(en["passkey.error.failed"])).toBeNull();
+    await fireEvent.changeText(screen.getByTestId("phrase"), "the words");
+    memory.queue("sendPasskeys", refused({ kind: "passkey", why: "list_changed" }));
+    await press("passkeys.removeWords");
+    expect(await screen.findByText(en["passkey.error.list_changed"])).toBeOnTheScreen();
+  });
+
   it("waits until this device is not new", async () => {
     await open([phone, key], [{ ...own, newUntil: AT + 14 * DAY }]);
     expect(screen.queryByRole("button", { name: en["passkeys.remove"] })).toBeNull();

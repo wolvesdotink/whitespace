@@ -63,9 +63,10 @@ export type PasskeyApi = {
   read(): Promise<Outcome<PasskeyList>>;
   /**
    * Opens the system's sheet in the same moment, so call it straight from a
-   * press. `among`: only one of these does.
+   * press. `among`: only one of these does, or any of the app with `null`,
+   * while nobody knows which there are.
    */
-  use(among: readonly Pick<Passkey, "credentialId">[]): Promise<Outcome<OpenedPasskey>>;
+  use(among: readonly Pick<Passkey, "credentialId">[] | null): Promise<Outcome<OpenedPasskey>>;
   /**
    * Makes one that a person finds by `handle`, in a provider that has none of
    * `known`. It opens the sheet as `use` does, and opens nothing before a list has it.
