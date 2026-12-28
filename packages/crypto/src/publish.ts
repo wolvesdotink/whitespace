@@ -1083,7 +1083,7 @@ export function hubTime(headers: Headers): number | null {
 }
 
 /** Seconds from `Retry-After`, bounded, or `DEFAULT_WAIT`. */
-function retryAfter(headers: Headers | null): number {
+export function retryAfter(headers: Headers | null): number {
   const value = headers?.get("retry-after");
   const seconds =
     value !== null && value !== undefined && /^\d+$/.test(value) ? Number(value) : NaN;

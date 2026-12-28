@@ -40,16 +40,20 @@ export interface ServedRootKey {
   readonly changes?: readonly string[];
 }
 
-function decoded({ statement, changes }: ServedRootKey) {
-  const decode = (text: string) => {
-    try {
-      return fromBase64(text);
-    } catch {
-      throw new CryptoError("malformed");
-    }
-  };
-  return { statement: decode(statement), changes: (changes ?? []).map(decode) };
+/** What `read` takes out of an answer of the hub. One of another shape is `malformed`. */
+export function shaped<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (error: unknown) {
+    throw error instanceof CryptoError ? error : new CryptoError("malformed");
+  }
 }
+
+const decoded = (answer: ServedRootKey) =>
+  shaped(() => ({
+    statement: fromBase64(answer.statement),
+    changes: (answer.changes ?? []).map((change) => fromBase64(change)),
+  }));
 
 /**
  * Pins the root key of `account` in `viewer` from the hub's answer to
@@ -170,7 +174,7 @@ const BUSY_RETRIES = 2;
 const BUSY_PAUSE = 1000;
 
 /** Resolves after `ms` milliseconds, or as soon as `signal` aborts. */
-function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+export function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
   return new Promise((resolve) => {
     const done = () => {
       clearTimeout(timer);
