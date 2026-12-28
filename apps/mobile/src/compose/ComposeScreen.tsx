@@ -126,6 +126,8 @@ export function refusalText(
       );
     case "undecodable":
       return intl.formatMessage({ id: "compose.refused.undecodable" }, { name });
+    case "not_loaded":
+      return intl.formatMessage({ id: "compose.refused.notLoaded" });
     case "duplicate":
       return intl.formatMessage({ id: "compose.refused.duplicate" }, { name });
     case "recording":

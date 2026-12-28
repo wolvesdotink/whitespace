@@ -665,7 +665,10 @@ export type Problem =
   /** The hub or the provider did not take a story's photo, or has no room for it. */
   | { readonly kind: "story_photo"; readonly fault: PhotoFault | "no_room" }
   /** The same for a story's video. `too_slow`: the time of its upload passed before it was there. */
-  | { readonly kind: "story_video"; readonly fault: "refused" | "too_slow" | "no_room" | "not_yet" }
+  | {
+      readonly kind: "story_video";
+      readonly fault: "refused" | "too_slow" | "no_room" | "not_yet" | "gone";
+    }
   /**
    * A story did not become a highlight. `full`: the profile holds as many as
    * there can be (409 `too_many_highlights`). `no_photo`, `no_video`: neither the hub nor
@@ -1297,7 +1300,12 @@ export function messageOf(problem: Problem): {
     case "story_photo":
       return { id: `storyWriter.photo.${problem.fault}` };
     case "story_video":
-      return { id: `storyWriter.video.${problem.fault}` };
+      return {
+        id:
+          problem.fault === "gone"
+            ? "compose.recording.notHere"
+            : `storyWriter.video.${problem.fault}`,
+      };
     case "complaint_text":
       return { id: "complaint.error.text" };
     case "decision_gone":

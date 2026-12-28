@@ -37,7 +37,8 @@ import {
   speaking,
 } from "./draft";
 import { KeptWords } from "./keptWords";
-import { type DraftRecording, RecordingFiles, recordingReady, takeBack } from "./recording";
+import { heldUploads, type LastDraft, type LoadPicture, lastRecording } from "./lastDraft";
+import { type DraftRecording, isHere, RecordingFiles, recordingReady, takeBack } from "./recording";
 import { type Keeping, StoryArchive } from "./storyArchive";
 import { isStep, UploadReport } from "./uploadReport";
 
@@ -311,6 +312,10 @@ export class StoryDraftStore {
   /** Follows the runs of one story. */
   #report = new UploadReport(() => {}, false);
   #part: PartToDeliver | null;
+  /** The id of the last draft of the part that the form sent or began with. */
+  #last: string | null = null;
+  /** The video that a run asked for and that this device does not have. */
+  #isGone = false;
 
   constructor(
     api: AccountApi,
@@ -349,6 +354,53 @@ export class StoryDraftStore {
       },
       say: (id) => announcer.say(id),
     });
+  }
+
+  /** As `DraftStore.beginsWith`. */
+  beginsWith(id: string): boolean {
+    return this.#open() && id !== this.#last && !unfinishedStory(this.#draft);
+  }
+
+  /** As `DraftStore.begin`, for the last draft of a story, which mentions `mention`. */
+  async begin(
+    { id, content, shows, held }: LastDraft<"story">,
+    mention: Mentioned | null,
+    load: LoadPicture,
+  ): Promise<void> {
+    if (content === null) return;
+    this.removeMedia();
+    this.#last = id;
+    const { language, paidPartnership } = shows;
+    const text = content.kind === "text" ? content.text : "";
+    const begun = { ...EMPTY, text, language, paidPartnership, mention, submitted: true };
+    this.#set(begun);
+    if (content.kind === "text" || held === null) return;
+    const { signer, provider } = held;
+    const resumable: MediaStoryResumable = {
+      ...{ contentId: "", signer, uploads: heldUploads(held), manifest: null, story: null },
+      provider: { id: provider, baseUrl: "" },
+    };
+    const media = { words: content.words ?? NEW_MEDIA.words, resumable };
+    const refused = { name: "", refusal: { kind: "not_loaded" } } as const;
+    if (content.kind === "video") {
+      const recording = lastRecording(content.recording, held);
+      if (recording === null) return;
+      const came = this.#recording.takeOver(recording, load);
+      if (this.#draft.kind === "video") this.#set({ ...this.#draft, ...media, submitted: true });
+      if (!(await came) && !this.#stop.signal.aborted) this.#set({ ...begun, pick: refused });
+      return;
+    }
+    this.#picks += 1;
+    const pick = this.#picks;
+    this.#set({ ...begun, pick: "making" });
+    const photo = await load(content.image, STORY_ASPECT);
+    const now = this.#draft;
+    if (this.#stop.signal.aborted || now.kind !== "text" || pick !== this.#picks) photo?.release();
+    else if (photo === null) this.#set({ ...now, pick: refused });
+    else {
+      const { kept: _, pick: __, ...shared } = now;
+      this.#set({ ...shared, kind: "photo", photo, altText: content.image.altText, ...media });
+    }
   }
 
   getSnapshot = (): StoryDraft => this.#draft;
@@ -679,6 +731,7 @@ export class StoryDraftStore {
     const keeping = await this.#keep(story.storyIdText, draft, language);
     const { voice, project } = draft;
     const empty = project === null ? EMPTY : { ...EMPTY, voice, project };
+    this.#last = story.storyIdText;
     this.#set(this.#part === null ? empty : { ...draft, kept: null, submitted: true });
     return keeping;
   }
@@ -709,6 +762,7 @@ export class StoryDraftStore {
       show();
       const abort = new AbortController();
       this.#abort = abort;
+      this.#isGone = false;
       const ended = await this.#run(draft, language, abort.signal, (progress) => {
         if (abort.signal.aborted) return;
         if (report.told(progress)) streak = 0;
@@ -728,6 +782,8 @@ export class StoryDraftStore {
           this.#set({ ...afterRun(draft, answer.resumable, true), status: OPEN });
           return null;
         case "submitted":
+          // As in `DraftStore`: a video that is not here plays from the draft before.
+          this.#last = draft.kind === "photo" || isHere(draft.recording) ? answer.storyId : null;
           this.#set({ ...draft, status: OPEN, resumable: answer.resumable, submitted: true });
           return "off";
         case "published": {
@@ -749,7 +805,9 @@ export class StoryDraftStore {
           return keeping;
         }
         case "refused": {
-          const { problem } = answer;
+          const problem: Problem = this.#isGone
+            ? { kind: "story_video", fault: "gone" }
+            : answer.problem;
           // A story that is over is settled, and the next press makes a new one.
           const keeps = problem.kind !== "story_over" && keepsStory(problem);
           const next = keeps || !answer.resumable?.story ? answer.resumable : null;
@@ -813,8 +871,9 @@ export class StoryDraftStore {
     if (recording === null) return Promise.resolve({ kind: "aborted", resumable });
     const bytes = async (contentId: string) => {
       const file = this.#recording.bytesOf(contentId);
-      if (file === undefined) throw new Error("no copy holds these bytes");
-      return file;
+      if (file !== undefined) return file;
+      this.#isGone = true;
+      throw new Error("no copy holds these bytes");
     };
     return this.#api.publishVideoStory({ ...run, recording, bytes });
   }

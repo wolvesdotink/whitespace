@@ -14,7 +14,7 @@ import type { PostRecording } from "../player/read";
 import { MAX_SECONDS, type RecordingRefusal, type RecordingUse } from "../recordings/prepare";
 
 import type { ImageStore } from "../state/images";
-import type { DraftRecording } from "../state/recording";
+import { type DraftRecording, isHere } from "../state/recording";
 import { altRoomOf, titleRoomOf } from "./rules";
 
 const REFUSALS: Record<RecordingRefusal, MessageId> = {
@@ -31,6 +31,7 @@ const REFUSALS: Record<RecordingRefusal, MessageId> = {
   no_room: "compose.recording.refused.noRoom",
   no_picture: "compose.recording.refused.noPicture",
   too_slow: "compose.recording.refused.tooSlow",
+  gone: "compose.recording.notHere",
 };
 
 /** Where a story takes less than a post. */
@@ -105,6 +106,7 @@ export function RecordingDraft({
   const { name, words, copy, cover } = recording;
   const ready = copy.kind === "ready" ? copy : null;
   const poster = ready?.poster ?? null;
+  const here = isHere(recording);
   const shown = useMemo(
     (): PostRecording | null =>
       ready && {
@@ -116,7 +118,7 @@ export function RecordingDraft({
         ratio: poster === null ? 1 : poster.width / poster.height,
         seconds: ready.durationMillis / 1000,
         removed: false,
-        open: ready.uri,
+        open: ready.open,
       },
     [ready, poster, words, cover],
   );
@@ -156,25 +158,32 @@ export function RecordingDraft({
           near={focused}
           testID="compose-recording-player"
           {...(over !== undefined && { over })}
-          {...(poster !== null && editable && { onMoment })}
+          {...(poster !== null && editable && here && { onMoment })}
         />
       )}
-      {poster !== null && editable && (
+      {!here && editable && (
+        <Text testID="compose-recording-not-here">
+          {intl.formatMessage({ id: "compose.recording.notHere" })}
+        </Text>
+      )}
+      {poster !== null && editable && here && (
         <Text variant="caption" tone="muted">
           {intl.formatMessage({ id: "compose.recording.pictureHint" })}
         </Text>
       )}
-      <Text testID="compose-recording-file" variant="caption" tone="muted">
-        {copy.kind === "making"
-          ? intl.formatMessage(
-              { id: "compose.recording.making" },
-              { name, share: intl.formatNumber(copy.percent / 100, { style: "percent" }) },
-            )
-          : intl.formatMessage(
-              { id: "compose.recording.file" },
-              { name, size: formatBytes(intl, BigInt(copy.size)) },
-            )}
-      </Text>
+      {here && (
+        <Text testID="compose-recording-file" variant="caption" tone="muted">
+          {copy.kind === "making"
+            ? intl.formatMessage(
+                { id: "compose.recording.making" },
+                { name, share: intl.formatNumber(copy.percent / 100, { style: "percent" }) },
+              )
+            : intl.formatMessage(
+                { id: "compose.recording.file" },
+                { name, size: formatBytes(intl, BigInt(copy.size)) },
+              )}
+        </Text>
+      )}
       {ready?.hiddenStart === true && (
         <Notice
           testID="compose-recording-trimmed"

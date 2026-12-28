@@ -15,17 +15,31 @@ import type {
 } from "@whitespace/crypto";
 import type { MessageId } from "@whitespace/i18n";
 import type { Area } from "../areas/areas";
+import type { HeldFiles } from "../collaborations/api";
 import type { OwnPartnership } from "../collaborations/partners";
 import { type ComposeProblem, type NamedPhoto, placeOf } from "../compose/refusals";
 import type { Speaker } from "../compose/voices";
-import type { FileBytes, PhotoPrep, PhotoRefusal, PickedPhoto } from "../photos/prepare";
+import type {
+  FileBytes,
+  PhotoPrep,
+  PhotoRefusal,
+  PickedPhoto,
+  PreparedPhoto,
+} from "../photos/prepare";
 import { type ChosenPages, NO_PAGES, type PlacePage, placesOfNew } from "../places/pages";
 import type { PickedRecording, RecordingRefusal } from "../recordings/prepare";
 import type { AccountApi, CommentsFrom, ComposedPhoto } from "../session/controller";
 import { mayHaveArrived, type PageKind, type Problem, problemOf } from "../session/problems";
 import type { Topic } from "../topics/topics";
 import { KeptWords, type PageIds } from "./keptWords";
-import { type DraftRecording, RecordingFiles, recordingReady, takeBack } from "./recording";
+import {
+  aspectOf,
+  heldUploads,
+  type LastDraft,
+  type LoadPicture,
+  lastRecording,
+} from "./lastDraft";
+import { type DraftRecording, isHere, RecordingFiles, recordingReady, takeBack } from "./recording";
 import { isStep, type Upload, UploadReport } from "./uploadReport";
 
 /**
@@ -105,6 +119,8 @@ export type PickRefusal = {
   readonly refusal:
     | PhotoRefusal
     | { readonly kind: "duplicate" }
+    /** A picture of the last draft of a part, which did not load. */
+    | { readonly kind: "not_loaded" }
     | { readonly kind: "recording"; readonly why: RecordingRefusal };
 };
 
@@ -339,6 +355,12 @@ export class DraftStore {
    * uploads what is gone by then.
    */
   #sent: PendingPost | null = null;
+  /** The same of a last draft that the hub gave the form (`begin`). */
+  #held: HeldFiles | null = null;
+  /** The id of the last draft that the form sent or began with. */
+  #last: string | null = null;
+  /** The recording that a run asked for and that this device does not have. */
+  #isGone = false;
   #part: PartToDeliver | null;
   /** The picked file of each photo, for a copy in another frame. Never uploaded. */
   readonly #sources = new Map<string, FileBytes>();
@@ -406,6 +428,72 @@ export class DraftStore {
   /** Where the part stands now: a newer version of the terms can move it. */
   setPart(part: PartToDeliver): void {
     this.#part = part;
+  }
+
+  /**
+   * Whether the form for the next draft is to begin with the last one, `id`:
+   * it holds nothing that the hub does not have, and has not begun with it.
+   */
+  beginsWith(id: string): boolean {
+    return this.#open() && id !== this.#last && !unfinished(this.#draft);
+  }
+
+  /**
+   * Fills the form with the last draft of the part: its words and its files, of
+   * which the next run uploads none. A picture that `load` does not bring joins
+   * `refused`. The person says of a video or a sound anew that they may publish it.
+   * Only right after `beginsWith` said yes: it replaces what the form holds.
+   */
+  async begin(last: LastDraft<"text">, load: LoadPicture): Promise<void> {
+    const { id, parts, language, paidPartnership, held } = last;
+    this.#clear();
+    this.#last = id;
+    this.#sent = null;
+    this.#held = held;
+    const text = parts.flatMap((part) => (part.kind === "text" ? part.text : [])).join("\n\n");
+    const pictures = parts.flatMap((part) => {
+      const aspect = part.kind === "image" && held !== null ? aspectOf(part.image, held) : null;
+      if (part.kind !== "image" || aspect === null) return [];
+      this.#keys += 1;
+      return { key: `photo-${this.#keys}`, image: part.image, aspect };
+    });
+    const photos = pictures.map(({ key, image, aspect }): DraftPhoto => {
+      return { key, name: "", aspect, altText: image.altText, copy: { kind: "making" } };
+    });
+    const now = { ...this.#draft, text, language, paidPartnership, photos };
+    this.#set({ ...now, publishing: { kind: "published" } });
+    const shown = parts.find((part) => part.kind === "recording")?.recording;
+    const recording = shown && held && lastRecording(shown, held);
+    /** Says of a picture that did not come that it is missing, and lets go of what cannot be without it. */
+    const settle = async (key: string, came: Promise<boolean>) => {
+      if ((await came) || this.#ended) return;
+      const { photos, recording, refused } = this.#draft;
+      this.#set({
+        ...this.#draft,
+        photos: photos.filter((photo) => photo.key !== key),
+        recording: this.#recording.contentId === undefined ? null : recording,
+        refused: [...refused, { key, name: "", refusal: { kind: "not_loaded" } }],
+      });
+    };
+    await Promise.all([
+      recording && settle("recording", this.#recording.takeOver(recording, load)),
+      ...pictures.map(({ key, image, aspect }) =>
+        settle(key, this.#takeOver(key, load(image, aspect))),
+      ),
+    ]);
+  }
+
+  /** Makes a photo of the last draft one of this one. Answers whether it came, or left the draft before. */
+  async #takeOver(key: string, loading: Promise<PreparedPhoto | null>): Promise<boolean> {
+    const copy = await loading;
+    if (this.#ended || !this.#draft.photos.some((photo) => photo.key === key)) {
+      copy?.release();
+      return true;
+    }
+    if (copy === null) return false;
+    this.#sources.set(key, copy.blob);
+    this.#ready(key, copy);
+    return true;
   }
 
   getSnapshot = (): Draft => this.#draft;
@@ -709,7 +797,11 @@ export class DraftStore {
       });
       return;
     }
-    const made = prep.photo;
+    this.#ready(key, prep.photo);
+  }
+
+  /** The photo `key` has its copy. */
+  #ready(key: string, made: PreparedPhoto): void {
     this.#copies.set(key, { blob: made.blob, release: made.release });
     this.#set({
       ...this.#draft,
@@ -754,6 +846,7 @@ export class DraftStore {
     }
     const file = this.#recording.bytesOf(contentId);
     if (file !== undefined) return file;
+    this.#isGone = contentId === this.#recording.contentId;
     throw new Error("no copy holds these bytes");
   };
 
@@ -829,7 +922,7 @@ export class DraftStore {
           this.#publishing({ kind: "open", problem: placeOf(code, block, [], this.#named()) });
           return false;
         }
-        if (!goesOn) this.#pending.put(prepared.pending);
+        if (!goesOn) this.#pending.put(this.#withHeld(prepared.pending));
         else if (!(await this.#pending.save(prepared.pending))) {
           this.#publishing({
             kind: "open",
@@ -851,6 +944,15 @@ export class DraftStore {
     }
     this.#streak = 0;
     return this.#run();
+  }
+
+  /** `pending` without an upload of what the provider holds since the last draft. */
+  #withHeld(pending: PendingPost): PendingPost {
+    if (this.#held === null) return pending;
+    const held = heldUploads(this.#held);
+    const uploads = Object.entries(pending.uploads).map(([id, one]) => [id, held[id] ?? one]);
+    const provider = { id: this.#held.provider, baseUrl: "" };
+    return { ...pending, provider, uploads: Object.fromEntries(uploads) };
   }
 
   /** While a run waits for its time: starts it now. */
@@ -882,6 +984,7 @@ export class DraftStore {
     const controller = new AbortController();
     this.#abort = controller;
     const report = this.#report;
+    this.#isGone = false;
     let step: PublishProgress | null = null;
     const show = () => {
       const upload = report.upload && report;
@@ -934,6 +1037,13 @@ export class DraftStore {
       case "submitted":
         // The hub deletes the manifest with the draft that names it.
         this.#sent = { ...result.pending, manifest: null, post: null };
+        this.#held = null;
+        // A recording that is not here plays from the draft before, which has no files now:
+        // the form then begins with this draft.
+        this.#last =
+          this.#draft.recording === null || isHere(this.#draft.recording)
+            ? (result.pending.post?.id ?? null)
+            : null;
         return this.#published(null);
       case "retry": {
         if (result.reason === "scan_pending") {
@@ -974,8 +1084,9 @@ export class DraftStore {
       case "refused": {
         const { code, block, objects } = result.refusal;
         const { pages, voice } = this.#draft;
-        const problem: ComposeProblem =
-          code === "project_public" && voice !== null
+        const problem: ComposeProblem = this.#isGone
+          ? { at: "recording", refusal: "gone" }
+          : code === "project_public" && voice !== null
             ? { at: "screen", problem: { kind: "voice", why: "now_public" } }
             : placeOf(code, block, objects, this.#named());
         if (code === "project_public" && pages.project !== null) {

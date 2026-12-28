@@ -32,6 +32,15 @@ export type FileBytes = Pick<Blob, "size" | "arrayBuffer"> & {
   release?(): void;
 };
 
+/** Bytes in memory as a file. */
+export function inMemory(bytes: Uint8Array): FileBytes {
+  return {
+    size: bytes.length,
+    arrayBuffer: async () => new Uint8Array(bytes).buffer,
+    slice: (start, end) => inMemory(bytes.slice(start, end)),
+  };
+}
+
 /** A file the person picked, as the platform's picker hands it over. */
 export type PickedPhoto = { readonly name: string; readonly blob: FileBytes };
 

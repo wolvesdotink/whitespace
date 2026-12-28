@@ -48,7 +48,9 @@ export type RecordingRefusal =
   /** The browser makes no picture of the video. */
   | "no_picture"
   /** The time of an upload passed before the file was there. */
-  | "too_slow";
+  | "too_slow"
+  /** The provider lost it, and this device has none: it came with the last draft of a part. */
+  | "gone";
 
 export type RecordingKit = {
   /** Whether the build offers a video as a story too. */

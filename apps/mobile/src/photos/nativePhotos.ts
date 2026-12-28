@@ -21,7 +21,7 @@ import { Platform } from "react-native";
 import type { KeyValue } from "../stories/opened";
 import { type Camera, SHOT_NAME } from "./camera";
 import { PICK_MAX_BYTES, PUBLISH_QUALITY, sniff, withoutMetadata } from "./plan";
-import type { FileBytes, PhotoEncoder, PickedPhoto } from "./prepare";
+import { type FileBytes, inMemory, type PhotoEncoder, type PickedPhoto } from "./prepare";
 
 const FOLDER = "whitespace-images";
 
@@ -257,14 +257,6 @@ export const nativePhotoEncoder: PhotoEncoder = async (source, mediaType, crop) 
   }
 };
 
-function inMemory(bytes: Uint8Array): FileBytes {
-  return {
-    size: bytes.length,
-    arrayBuffer: async () => new Uint8Array(bytes).buffer,
-    slice: (start, end) => inMemory(bytes.slice(start, end)),
-  };
-}
-
 /**
  * Keeps verified bytes in a file for the screen, once the platform's decoder
  * read them to a small bitmap. That shows whether the orientation turns the
@@ -283,6 +275,7 @@ export const nativeDecoder: ImageDecoder = async (bytes, mediaType) => {
       width: turned ? stated.height : stated.width,
       height: turned ? stated.width : stated.height,
       bytes: bytes.length,
+      read: () => file.arrayBuffer(),
       release: () => discard(file),
     };
   } catch {
