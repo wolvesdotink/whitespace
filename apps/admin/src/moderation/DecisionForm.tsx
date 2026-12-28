@@ -596,29 +596,26 @@ function ProfileParts({
   name: (text: string) => string;
 }) {
   const t = useText();
-  const theme = useTheme();
   const words =
     content.kind === "profile" && content.shown?.kind === "profile" ? content.shown : null;
   const heading = t(content.kind === "profile" ? "decide.fields" : "decide.page_fields");
+  /** What a screen reader says with the box of `field`: its reported words, and that they changed. */
+  const saidOf = (field: (typeof chosen)[number]) => {
+    if (words === null) return [];
+    const reported = field === "picture" ? "" : plain(words.reported[field] ?? "");
+    return [reported, saysOther(words, field) ? t("decide.field_changed") : ""].filter(Boolean);
+  };
   return (
     <Faults label={heading} {...group}>
       {offeredFields(content).map((field) => (
-        <View key={field} style={{ gap: theme.space.xs }}>
-          <Checkbox
-            label={t(content.kind === "profile" ? FIELD_LABELS[field] : "decide.picture_alone")}
-            checked={chosen.includes(field)}
-            onChange={(on) => onChoose(on ? [...chosen, field] : chosen.filter((f) => f !== field))}
-            disabled={locked}
-          />
-          {words !== null && field !== "picture" && (
-            <Text variant="caption">{plain(words.reported[field] ?? "")}</Text>
-          )}
-          {words !== null && saysOther(words, field) && (
-            <Text variant="caption" tone="muted">
-              {t("decide.field_changed")}
-            </Text>
-          )}
-        </View>
+        <Checkbox
+          key={field}
+          label={t(content.kind === "profile" ? FIELD_LABELS[field] : "decide.picture_alone")}
+          hint={saidOf(field)}
+          checked={chosen.includes(field)}
+          onChange={(on) => onChoose(on ? [...chosen, field] : chosen.filter((f) => f !== field))}
+          disabled={locked}
+        />
       ))}
     </Faults>
   );

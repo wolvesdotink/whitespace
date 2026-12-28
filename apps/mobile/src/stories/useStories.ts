@@ -9,6 +9,7 @@ import {
   storyStopsAt,
 } from "../session/controller";
 import { storesFor } from "../state/accountStores";
+import type { BlockStore } from "../state/blocks";
 
 /** The longest time between two checks of which stories still show. */
 const LONGEST_WAIT_MS = 60_000;
@@ -100,8 +101,17 @@ export function useHasStories(
   from: (signal: AbortSignal) => Promise<Outcome<AccountStories>>,
   /** Whether the account may have changed them since. The same function while the page is open. */
   again: () => boolean,
+  /** Where `from` left out who the reader blocks: a block made since takes their stories away too. */
+  blocks: Pick<BlockStore, "onChange"> | null = null,
 ): boolean {
   const [stories, setStories] = useState<readonly Story[]>([]);
+  useEffect(
+    () =>
+      blocks?.onChange((blocked, on) => {
+        if (on) setStories((now) => now.filter(({ account }) => account !== blocked));
+      }),
+    [blocks],
+  );
   const read = useCallback(() => {
     const stop = new AbortController();
     void from(stop.signal).then((answer) => {

@@ -2,7 +2,7 @@
 // each one is, and what its author, a member and the project's owner can do.
 
 import { MESSAGES } from "@whitespace/i18n";
-import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { Share, Text } from "react-native";
 import StoriesRoute from "../app/account-stories/[account]";
 import { FeedScreen } from "../feed/FeedScreen";
@@ -138,6 +138,19 @@ it("leaves out the stories of who the reader blocks, and the way to them if no o
   await waitFor(() => expect(memory.count(`GET /stories/by-project/${ID}`)).toBe(2));
   await screen.findByRole("link", { name: en["projectPosts.title"] });
   expect(screen.queryByRole("link", { name: en["stories.open"] })).toBeNull();
+});
+
+it("takes the way to them away once the only author is blocked on another page", async () => {
+  const { api, world } = hub("contributor");
+  world.stories.set(ID, [story("s1", MIRA, 7200), story("s3", NOA, 60)]);
+  await renderScreens(api, { index: () => <ProjectScreen api={api} id={ID} /> });
+  const way = { name: en["stories.open"] };
+  expect(await screen.findByRole("link", way)).toBeOnTheScreen();
+  const { blockStore } = storesFor(api);
+  await act(async () => void (await blockStore.change(NOA, true)));
+  expect(screen.getByRole("link", way)).toBeOnTheScreen();
+  await act(async () => void (await blockStore.change(MIRA, true)));
+  expect(screen.queryByRole("link", way)).toBeNull();
 });
 
 it("lets an admin take somebody's story off, after a question that names both", async () => {

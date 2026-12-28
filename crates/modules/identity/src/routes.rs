@@ -586,9 +586,8 @@ async fn sign_up(State(state): State<AppState>) -> Json<SignUpView> {
 /// invitation keeps its use until the account is created, so of two people
 /// who reserve with the last one, the first to create an account gets it.
 ///
-/// There is no email verification yet. When it comes, this request will
-/// carry the email address and the account will be created only after the
-/// address is confirmed.
+/// Nobody gives an email address: the device key and the recovery phrase are
+/// all an account has.
 #[utoipa::path(
     post,
     path = "/reservations",

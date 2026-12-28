@@ -269,6 +269,10 @@ test("a follower opens an account's new story from the row above the feed, and t
   await expect(opened).toBeVisible();
   await opened.click();
   await expect(heart).toHaveAttribute("aria-pressed", "true");
+  // Its address alone, without the feed, shows the like too.
+  await page.reload();
+  await appReady(page);
+  await expect(heart).toHaveAttribute("aria-pressed", "true");
   expect(new URL(page.url()).href).not.toContain(story.storyIdText);
   expect(
     new Set(

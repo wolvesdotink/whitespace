@@ -4,6 +4,7 @@
 
 import { png } from "@whitespace/crypto/test-png";
 import { MESSAGES } from "@whitespace/i18n";
+import { router, Stack } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { ComposeScreen } from "../compose/ComposeScreen";
 import { placeOf } from "../compose/refusals";
@@ -193,6 +194,26 @@ it.each([
     );
   },
 );
+
+it("says no more that a file goes to the computer once the person disconnected it on another screen", async () => {
+  const { api, draft, memory, finish } = setup();
+  // The composer stays under the other screen, as in the app.
+  const routes = {
+    _layout: () => <Stack />,
+    index: () => <ComposeScreen api={api} />,
+    account: () => null,
+  };
+  memory.queue("readNode", { ok: true, value: OWN_NODE }, { ok: true, value: null });
+  await renderScreens(api, routes);
+  await act(async () => {
+    void draft.addRecording(PICKED);
+    await finish();
+  });
+  expect(screen.getByTestId("compose-recording-computer")).toBeOnTheScreen();
+  await act(() => router.push("/account"));
+  await act(() => router.back());
+  await waitFor(() => expect(screen.queryByTestId("compose-recording-computer")).toBeNull());
+});
 
 it("keeps the text and names the file and the reason when the copy is refused", async () => {
   const { draft, refuse } = setup();

@@ -1558,6 +1558,9 @@ test("a moderator removes the bio of a reported profile, which says other words 
   await expect(page.getByText("I like maps.", { exact: true })).toBeVisible();
   const removeProfile = page.getByRole("button", { name: of("profile", "decide.outcome_removed") });
   await removeProfile.click();
+  const bioBox = page.getByRole("checkbox", { name: en["case.profile_bio"] });
+  // With the box a screen reader says the reported words, and that others stand there now.
+  await expect(bioBox).toHaveAccessibleDescription(`${reported.bio} ${en["decide.field_changed"]}`);
   await expect(page.getByText(en["decide.field_changed"])).toHaveCount(1);
   await checkStep(page, "profile case, other words now", shoot);
 
@@ -1907,6 +1910,15 @@ test("a finance member finds nothing to do, then refunds a payment once, also wh
   expect((await saving).suggestedFilename()).toBe("whitespace-2025-03-accounts.csv");
   await expectAnnounced(page, "announcement", en["payments.books.saved"]);
   const booksLog = await admin.owner.log();
+  // A browser that cannot save the table says so, and the button works again.
+  await page.evaluate(() => {
+    URL.createObjectURL = () => {
+      throw new Error("no room");
+    };
+  });
+  await saveBooks.click();
+  await expect(page.getByText(en["payments.books.unsaved"])).toBeVisible();
+  await expect(saveBooks).toBeEnabled();
   if (!booksLog.ok) throw new Error(booksLog.error.message);
   const booksRead = booksLog.data.entries.filter(({ action }) => action === "books_read");
   expect(booksRead.map(({ resource }) => resource)).toEqual(["202503"]);

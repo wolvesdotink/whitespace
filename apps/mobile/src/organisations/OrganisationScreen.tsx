@@ -8,6 +8,7 @@ import { MESSAGES_OFFERED } from "../messages/offered";
 import { OrganisationMoney } from "../money/ReceiveScreen";
 import type { AccountApi } from "../session/controller";
 import { storesFor } from "../state/accountStores";
+import { HeldNotice } from "../statements/HeldNotice";
 import { ifDecides } from "../voice/decides";
 import { VoicePart } from "../voice/VoicePart";
 import { isPublic, type Organisation, type OrganisationEntry, type Role } from "./api";
@@ -73,6 +74,7 @@ export function OrganisationScreen({ api, id }: { api: AccountApi; id: string })
       }
       part={(page, change, edit) => (
         <>
+          {VOICES_OFFERED && page.role !== "member" && <HeldNotice api={api} organisation={page} />}
           <PublicPart api={api} page={page} change={change} edit={edit} />
           {VOICES_OFFERED && page.role !== "member" && (
             <VoicePart api={api} page={page} change={change} />
